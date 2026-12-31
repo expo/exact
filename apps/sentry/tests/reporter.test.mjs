@@ -104,7 +104,7 @@ test('a caught error keeps safe frames, causes and an event ID without starting 
 
 test('settled Contract failures expose a stable subject and infrastructure code without private details', async () => {
   const { reporter, items } = await readyReceiver();
-  for (const code of ['offline', 'timeout', 'refused', 'shape', 'storage', 'error', 'private']) {
+  for (const code of ['offline', 'unknown', 'timeout', 'refused', 'shape', 'storage', 'error', 'private']) {
     const expected = code === 'private' ? 'domain' : code;
     const failure = { kind: 'write', subject: 'saved', code, message: 'private', reason: 'private' };
     const id = await reportContractFailure(reporter, failure, { level: 'warning' });
@@ -121,7 +121,7 @@ test('settled Contract failures expose a stable subject and infrastructure code 
   await expect(reportContractFailure(reporter, { ...failure, kind: 'private' })).rejects.toThrow('name');
   await expect(reportContractFailure({ ...reporter, beforeSend: () => null }, failure)).rejects.toThrow('filtered');
   await reporter.destroy();
-  expect(items).toHaveLength(7);
+  expect(items).toHaveLength(8);
   expect(JSON.stringify(items)).not.toContain('private');
 });
 

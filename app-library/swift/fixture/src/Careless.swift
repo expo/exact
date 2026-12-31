@@ -108,8 +108,8 @@ private struct StopEarly: Error {}
 private struct CarelessCrash: Error {}
 
 private final class Careless: App {
-  private var heldTable: Table?
-  private var closeCheckTable: Table?
+  private var heldTable: RawTable?
+  private var closeCheckTable: RawTable?
   private var lentOutcome: Result<Value, any Error>?
   private var borrower: CheckedContinuation<Value, any Error>?
   private var trackDeinit = false
@@ -137,7 +137,7 @@ private final class Careless: App {
     }
   }
 
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+  func call(source: String, args: [Value], tables: [RawTable]) async throws -> Value {
     switch source {
     case "keep twice":
       let table = tables[0]
@@ -207,30 +207,17 @@ private final class Careless: App {
       }
 
     case "large":
-      return .text(String(repeating: "x", count: Int(EXACT_BYTES)))
-
-    case "large boundary":
-      // 28 bytes of record overhead + 16_777_122 = 16_777_150, in [EXACT_BYTES - 68, EXACT_BYTES - 64].
-      return .text(String(repeating: "x", count: Int(EXACT_BYTES) - 64 - 28 - 2))
+      return .text(String(repeating: "x", count: 18 << 20))
 
     case "large post":
-      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES))
-      do {
-        _ = try await HTTP.post("https://notes.test/", body: body).send()
-        return .number(0)
-      } catch {
-        return .number(1)
-      }
+      let body = [UInt8](repeating: 42, count: 18 << 20)
+      let reply = try await HTTP.post("https://notes.test/", body: body).send()
+      return .number(Double(reply.status))
 
-    case "large post boundary":
-      // 80 bytes of SEND record overhead + 16_777_070 = 16_777_150.
-      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES) - 64 - 80 - 2)
-      do {
-        _ = try await HTTP.post("https://notes.test/", body: body).send()
-        return .number(0)
-      } catch {
-        return .number(1)
-      }
+    case "keep large":
+      let kept = try await tables[0].keep()
+      _ = try await HTTP.get("https://notes.test/").send()
+      return .number(Double(kept.count))
 
     case "deep":
       let depth = args.first?.number.map(Int.init) ?? 100
@@ -432,6 +419,27 @@ private final class Careless: App {
       }
       return .number(Double(v))
 
+    case "platform main":
+      let callerTid = currentTid()
+      let (onUi, kindTag, winAddr, vcAddr) = try await Platform.mainThread { handles in
+        let isOtherThread = currentTid() != callerTid
+        let kind: Double
+        switch handles.kind {
+        case .ios: kind = 1
+        case .macos: kind = 2
+        default: kind = 0
+        }
+        let win = UInt(bitPattern: handles.rawMacOSWindow)
+        let vc = UInt(bitPattern: handles.rawIOSViewController)
+        return (isOtherThread, kind, win, vc)
+      }
+      return .record([
+        .bool(onUi),
+        .number(kindTag),
+        .number(Double(winAddr)),
+        .number(Double(vcAddr)),
+      ])
+
     case "thread checks":
       let entryTid = currentTid()
       let helperTid = await asyncHelper()
@@ -494,7 +502,7 @@ private final class Careless: App {
 private final class Waiting: App {
   init(afterFailure: Bool) {}
 
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+  func call(source: String, args: [Value], tables: [RawTable]) async throws -> Value {
     if source == "jobs" {
       return .number(Double(ExactApp.lastTurnJobCount()))
     }

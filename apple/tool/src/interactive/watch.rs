@@ -71,7 +71,6 @@ struct Installed {
     sync: Vec<String>,
     watch_state: Vec<String>,
     carried: bool,
-    provider: Option<(String, String)>,
     digest: Option<[u8; 32]>,
 }
 
@@ -131,21 +130,37 @@ impl WatchApp {
             }
         };
         self.missing = None;
-        let plan = watch::plan(app, &entry)?;
+        let plan = watch::plan(app, &entry, true)?;
         let given = watch::given(phone)?;
-        let archive = if carried.is_none() {
-            plan.query_archive(true, &out.join("work"))?
-        } else {
-            None
-        };
         let binary = carried
             .as_ref()
             .map(|bundle| bundle.join(&given.executable_name));
-        let mut digest = None;
+        let app_code_files: Vec<std::path::PathBuf> = if carried.is_none() && plan.app_code {
+            let mut files: Vec<std::path::PathBuf> =
+                crate::build::app_code::detect_all_for(app, crate::build::app_code::Host::Watchos)
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .map(|(_, path)| path)
+                    .collect();
+            let cargo = app.join("Cargo.toml");
+            if cargo.is_file() {
+                files.push(cargo);
+            }
+            files
+        } else {
+            Vec::new()
+        };
+        let mut digest = plan.script.as_ref().map(|script| {
+            let mut hash = Sha256::new();
+            hash.update([u8::from(script.worker)]);
+            hash.update(&script.bytes);
+            hash
+        });
         for file in binary
             .iter()
-            .chain(archive.iter())
             .chain(plan.provider_inputs())
+            .chain(app_code_files.iter())
         {
             let hash = digest.get_or_insert_with(Sha256::new);
             hash.update(file.as_os_str().as_encoded_bytes());
@@ -156,14 +171,6 @@ impl WatchApp {
         let digest = digest.map(|hash| hash.finalize().into());
         let wanted = Installed {
             digest,
-            provider: plan.queries.as_ref().map(|q| {
-                (
-                    crate::build::queries::package(app, &manifest)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    q.package.clone(),
-                )
-            }),
             watch: watch.udid.clone(),
             plan: plan.plan.encode(),
             info: plan.simulator_info(&given, &manifest),
@@ -180,7 +187,7 @@ impl WatchApp {
                         "exact dev (iOS): building the watch app for {}...",
                         watch.name
                     );
-                    watch::for_host(&manifest, &entry, &plan, &given, out, archive)?
+                    watch::for_host(Some(app), &manifest, &entry, &plan, &given, out)?
                 }
             };
             simctl(&["bootstatus", &watch.udid])?;

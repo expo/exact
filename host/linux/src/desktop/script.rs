@@ -75,7 +75,7 @@ pub(super) fn opener<S: Requests + Default>(
 }
 
 #[cfg(feature = "origin")]
-type Capability = exact_engine_origin::Capability;
+pub(super) type Capability = exact_engine_origin::Capability;
 
 /// Opens the calls of a collection's window once its plan is known.
 #[cfg(feature = "origin")]
@@ -120,6 +120,8 @@ enum Destination {
     Script(Box<dyn Script>),
     #[cfg(feature = "providers")]
     Linked(Box<crate::providers::Services>),
+    #[cfg(feature = "app-code")]
+    AppCode(Box<dyn crate::Calls + Send>),
 }
 
 #[cfg(feature = "origin")]
@@ -130,6 +132,21 @@ impl Destination {
             Self::Script(worker) => worker.cancel(key),
             #[cfg(feature = "providers")]
             Self::Linked(services) => crate::Calls::cancel(&mut **services, key),
+            #[cfg(feature = "app-code")]
+            Self::AppCode(calls) => calls.cancel(key),
+        }
+    }
+
+    fn poll(&mut self) {
+        match self {
+            #[cfg(feature = "script")]
+            Self::Script(_) => {}
+            #[cfg(all(feature = "providers", feature = "app-code"))]
+            Self::Linked(services) => crate::Calls::poll(&mut **services),
+            #[cfg(all(feature = "providers", not(feature = "app-code")))]
+            Self::Linked(_) => {}
+            #[cfg(feature = "app-code")]
+            Self::AppCode(calls) => calls.poll(),
         }
     }
 }
@@ -145,6 +162,10 @@ pub(super) enum Arrived {
 
 #[cfg(feature = "origin")]
 pub(super) struct CollectionCalls<C> {
+    /// The client that `dataActor` keeps for the window. It ends first, because it can still ask a
+    /// package until then.
+    #[cfg(feature = "data-actor")]
+    actor: Option<Box<crate::data_actor::Actor<C>>>,
     worker: Destination,
     replies: Arc<crate::answer::Mailbox>,
     pending: HashMap<u64, C>,
@@ -180,8 +201,17 @@ pub(super) fn copied(engine: &mut exact_engine_origin::Collecting) -> Vec<Copied
 #[cfg(feature = "origin")]
 impl<C: Clone> CollectionCalls<C> {
     #[cfg(feature = "providers")]
-    pub(super) fn linked(services: crate::providers::Services, input: Sender<Action>) -> Self {
+    pub(super) fn linked(mut services: crate::providers::Services, input: Sender<Action>) -> Self {
+        #[cfg(feature = "notifications")]
+        crate::Calls::begin(&mut services);
         Self::new(Destination::Linked(Box::new(services)), move || {
+            let _ = input.send(Action::Wake);
+        })
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(super) fn app_code(calls: Box<dyn crate::Calls + Send>, input: Sender<Action>) -> Self {
+        Self::new(Destination::AppCode(calls), move || {
             let _ = input.send(Action::Wake);
         })
     }
@@ -204,7 +234,29 @@ impl<C: Clone> CollectionCalls<C> {
             replies,
             pending: HashMap::new(),
             next: 0,
+            #[cfg(feature = "data-actor")]
+            actor: None,
         }
+    }
+
+    #[cfg(feature = "script-actor")]
+    pub(super) fn keeping(mut self, actor: crate::data_actor::Actor<C>) -> Self {
+        self.actor = Some(Box::new(actor));
+        self
+    }
+
+    /// Let the actor take its own calls out of `calls`. Returns whether the engine has something
+    /// new.
+    #[cfg(feature = "data-actor")]
+    pub(super) fn run_actor(
+        &mut self,
+        engine: &mut impl crate::data_actor::Owner<Capability = C>,
+        calls: &mut Vec<exact_engine_api::Call<C>>,
+        press: bool,
+        streams: bool,
+    ) -> bool {
+        let actor = self.actor.as_mut();
+        actor.is_some_and(|actor| actor.turn(engine, &self.replies, calls, press, streams))
     }
 
     /// End the calls that the engine cancelled, and with them what they started.
@@ -259,9 +311,25 @@ impl<C: Clone> CollectionCalls<C> {
                 Destination::Linked(services) => {
                     use crate::Calls;
                     use exact_plan::Value;
+                    #[cfg(feature = "app-code")]
+                    let Some(answer) = services.call_bytes(&call.source, &call.args, answer) else {
+                        continue;
+                    };
                     match Value::from_bytes(&call.args) {
                         Ok(Value::List(args)) => services.call(&call.source, &args, answer),
                         Ok(arg) => services.call(&call.source, &[arg], answer),
+                        Err(e) => answer.give(Err(format!("Invalid collection call: {e:?}"))),
+                    }
+                }
+                #[cfg(feature = "app-code")]
+                Destination::AppCode(calls) => {
+                    use exact_plan::Value;
+                    let Some(answer) = calls.call_bytes(&call.source, &call.args, answer) else {
+                        continue;
+                    };
+                    match Value::from_bytes(&call.args) {
+                        Ok(Value::List(args)) => calls.call(&call.source, &args, answer),
+                        Ok(arg) => calls.call(&call.source, &[arg], answer),
                         Err(e) => answer.give(Err(format!("Invalid collection call: {e:?}"))),
                     }
                 }
@@ -272,6 +340,8 @@ impl<C: Clone> CollectionCalls<C> {
             Destination::Linked(services) => crate::Calls::flush_reminders(&mut **services),
             #[cfg(feature = "script")]
             Destination::Script(_) => {}
+            #[cfg(feature = "app-code")]
+            Destination::AppCode(_) => {}
         }
     }
 
@@ -308,10 +378,15 @@ impl<C: Clone> CollectionCalls<C> {
             Destination::Linked(services) => crate::Calls::write_text(&**services, text),
             #[cfg(feature = "script")]
             Destination::Script(_) => {}
+            #[cfg(feature = "app-code")]
+            Destination::AppCode(_) => {}
         }
     }
 
-    #[cfg(all(feature = "script", any(test, feature = "account")))]
+    #[cfg(all(
+        any(feature = "script", feature = "app-code"),
+        any(test, feature = "account")
+    ))]
     pub(super) fn drain(&mut self, mut deliver: impl FnMut(C, exact_engine_api::Reply)) {
         self.receive(|capability, arrived| {
             #[cfg_attr(not(feature = "providers"), allow(irrefutable_let_patterns))]
@@ -326,11 +401,18 @@ impl<C: Clone> CollectionCalls<C> {
     /// whose value it cannot take.
     pub(super) fn receive(&mut self, mut deliver: impl FnMut(&C, Arrived) -> Verdict) {
         use crate::answer::Mail;
+        self.worker.poll();
         for message in self.replies.take(true) {
             match message {
                 Mail::Called(id, result) => {
                     if let Some(capability) = self.pending.remove(&id) {
                         deliver(&capability, Arrived::Reply(Reply::Called(result)));
+                    }
+                }
+                #[cfg(feature = "app-code")]
+                Mail::CalledTable(id, table) => {
+                    if let Some(capability) = self.pending.remove(&id) {
+                        deliver(&capability, Arrived::Reply(Reply::CalledTable(table)));
                     }
                 }
                 #[cfg(feature = "providers")]
@@ -354,6 +436,17 @@ impl<C: Clone> CollectionCalls<C> {
                         }
                     }
                 }
+                // `exact build` refuses app.ts that reads a stream beside a collection.
+                #[cfg(all(feature = "providers", feature = "script-worker"))]
+                Mail::Read(id, _) => {
+                    self.worker.cancel(id);
+                    let why =
+                        "A window with a collection shows one answer of a function".to_owned();
+                    let failure = CallFailure::new(CallFailureKind::Unavailable, why);
+                    if let Some(capability) = self.pending.remove(&id) {
+                        deliver(&capability, Arrived::Reply(Reply::Called(Err(failure))));
+                    }
+                }
                 _ => unreachable!("only application calls use this mailbox"),
             }
         }
@@ -362,6 +455,8 @@ impl<C: Clone> CollectionCalls<C> {
 
 #[cfg(all(feature = "account", feature = "script"))]
 mod account;
+#[cfg(feature = "script-actor")]
+pub mod actor;
 #[cfg(all(feature = "account", feature = "script"))]
 pub(super) use account::AccountCalls;
 

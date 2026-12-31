@@ -1175,6 +1175,8 @@ impl Session {
                     id,
                     dark,
                     false,
+                    #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
+                    || self.engine.placeholder_size(id),
                     #[cfg(all(exact_native, exact_android_slider))]
                     || self.engine.slider_parts(id),
                     #[cfg(exact_dynamic_colours)]
@@ -1191,6 +1193,8 @@ impl Session {
             &self.snapshot,
             if whole { None } else { _rev },
             node_entries,
+            #[cfg(any(test, exact_android_animation_start))]
+            self.deadline.clock.origin_ms(),
             |id| material::effective_dark(&self.snapshot, id, host_dark, ignore_colour_scope),
         );
         crate::gestures::encode_gesture_tail(

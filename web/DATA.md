@@ -62,7 +62,7 @@ Use `on failed(e)` to act once per accepted failure. The handler gets that send'
 
 When a resource's or mutation's TypeScript export throws or rejects, the `code` of its `Failure` is the error's `code` data property, such as `"E_CONFLICT"`, if that is a string of 1 to 64 printable ASCII characters without spaces. Otherwise the code is `"error"`. Read it with `match failure(saved) { case some(x) => x.code, case none => "" }`.
 
-On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the member that `refusal` names on the source or its `api`, or the nested one at its JSON Pointer. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
+On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the member that `refusal` names on the source or its `api`, or the nested one at its JSON Pointer. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `reason` is `""`; `code` is `"unknown"` for a mutation answered 502 or 504, otherwise `"error"`. Only successful replies use `pointer`.
 
 Move each authenticated write from the old `answer` dispatcher to a declared HTTP source. The source owns the method, URL, headers and body. The action sends the mutation and its `refreshes` clause names the reads to reload. Express an optimistic local change on the web as a Contract state write and handle the mutation's pending and failure states in the UI.
 
@@ -76,7 +76,7 @@ Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the 
 
 If a source needs browser APIs, opt in with `"modules": ["app-sources"]` in `app.json`. This gives the module the page's full origin privileges. Publish only trusted code and keep secrets out of the module and its assets.
 
-Without a `modules/web` directory, export a function for each source from `app.ts`. The publisher checks the signatures with the TypeScript tools and bundles the selected exports with esbuild. Functions can share module state and call a helper with `await import('./helper')`. Declare public settings in `app.json` with `"env": ["API_BASE_URL"]` and read them directly as `import.meta.env.API_BASE_URL`. The build takes the first value from the environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`.
+Without a `modules/web` directory, export a function for each source from `app.ts`. The publisher checks the signatures with the TypeScript tools and bundles the selected exports with esbuild, or [with Bun](../docs/site/pages/typescript.md#check-your-code) if you set `EXACT_TS_BUNDLER=bun`. Functions can share module state and call a helper with `await import('./helper')`. Declare public settings in `app.json` with `"env": ["API_BASE_URL"]` and read them directly as `import.meta.env.API_BASE_URL`. The build takes the first value from the environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`.
 
 In this mode, named TypeScript sources can read `import.meta.storage.fs` in the entry or an imported helper. The publisher includes this adapter only when selected. The browser stores bytes in IndexedDB under the site's origin and `app.id`. On an account page the database also depends on the configured issuer and the signed-in subject. File calls fail while signed out. Returning to an account reopens its files.
 
@@ -127,7 +127,7 @@ export async function sendPart(path: string, start: number, end: number) {
 
 Call `sendPart` from a mutation. The browser sends bytes from `start` up to but excluding `end`. Omit `end` for the rest of the file or pass just the path for the whole file. The browser sets the length. Supply a `Content-Type` header if needed. After a failed part, repeat that call. To resume after reload, keep the upload ID and the first unacknowledged offset or ask the server for them.
 
-The web import supports file uploads and returns a browser `Response`. It sends no cookies. Grant `net.fetch self` for the page origin or name an exact HTTP or HTTPS origin per line. The browser follows redirects and replays the part on 307 and 308. Exact checks the initial and final origins. Use a trusted endpoint because the browser can send the body before Exact sees the final URL.
+The web import supports file uploads and returns a browser `Response`. It sends no cookies. While files are on their way, `uploadProgress()` from `exact:http` returns their `loaded` and `total` bytes. A file for the page's own origin adds to `total` alone, because the browser tells no progress for it. Grant `net.fetch self` for the page origin or name an exact HTTP or HTTPS origin per line. The browser follows redirects and replays the part on 307 and 308. Exact checks the initial and final origins. Use a trusted endpoint because the browser can send the body before Exact sees the final URL.
 
 #### Send the parts from Rust
 
@@ -264,7 +264,7 @@ component App:
 
 A browser reports a closed sheet and some of its own failures as the same [`AbortError`](https://www.w3.org/TR/web-share/#share-method). Exact answers `"cancelled"` only when the error's message says that the share was cancelled, so a browser that words it otherwise gives a failure. Firefox can translate that message, and a closed sheet then counts as a failure. The web never answers `"completed"`, which is for a host that knows the share was finished.
 
-Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. On iOS and macOS the activity or service can report `"completed"` or `"cancelled"`. Android, Linux and Windows refuse a share sent to a mutation.
+Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. On iOS and macOS the activity or service can report `"completed"` or `"cancelled"`. Windows also reports both, or `"handoff"` when the chosen app does not say how it ended. Android and Linux refuse a share sent to a mutation.
 
 ### Share a file
 
@@ -342,7 +342,7 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 
 A static web build cannot open a collection. Both `exact check web` and `exact --static-web build` report `web.input-invalid` at the collection's declaration, and the build publishes no site.
 
-For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Any change to the fields of a saved record does this. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
+For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Record fields read by name, also inside lists and options. New fields take their declared default, `none` or `[]`; removed fields are ignored. The web has no publishing check for saved types. `exact push` compares saved records on iOS, Android, the Mac and signed Linux packages. The first field default needs a new build on iOS and the Mac. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
 
 List a state in `web_settings.slots` to import a value from an older key, share it with another app on the origin or start it again with a new `version`. To keep a choice in the current tab across reloads, declare the state with [`restore`](../docs/site/pages/data.md#keep-a-value-with-its-window) instead of listing it. A listed `persist` state can do the same with `"draft": {"scope": "window"}`, for example to import an older sessionStorage key. Listing a state gives it a new key, so its earlier value stays behind. Each listed value must fit in 16 KiB of UTF-8 JSON and accepts any `persist` type, including records. `restore` accepts only a number, string, bool, string enum or ID, or one option or list of those.
 
@@ -695,7 +695,7 @@ On iOS and macOS, a `textarea` with `markup="markdown"` shows a checkbox in plac
 
 In a standalone Android app, a task shows an empty or checked box, except while the field has the focus and the caret or the selection touches the task's paragraph. There the field shows the source. To tick or clear a task in an editable field, move the caret into it and change the character between the brackets.
 
-Windows refuses `markup="markdown"` on both `textarea` and `text`. Leave it out there, and both show the source.
+On Windows, a `textarea` takes a literal `markup="markdown"`. Its marks stay visible, and [`format` works from a toolbar](../docs/site/pages/controls.md#show-a-long-value-on-several-lines). Windows refuses `-exact-block-handles=true` on the field. It also refuses `markup="markdown"` on a `text`. Leave it out there, and the `text` shows the source.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

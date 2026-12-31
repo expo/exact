@@ -1094,6 +1094,8 @@ impl<P: Into<Motion> + 'static, C: Calls> Backend for Session<P, C> {
                 typed: &self.typed,
                 pictures: &self.pictures,
                 size: self.size,
+                #[cfg(feature = "custom-sidebar")]
+                sidebar_host: None,
             },
             sampling: Default::default(),
             joins_press: false,
@@ -1442,6 +1444,7 @@ impl FieldEvents {
             }
             Action::Submit(t, _) if current(t) => engine.terminal_submit(t.node)?,
             Action::Resize(t) if current(t) => engine.terminal_resize(t.node)?,
+            Action::Truncation(t) if current(t) => engine.terminal_truncation(t.node)?,
             _ => {}
         }
         Ok(())

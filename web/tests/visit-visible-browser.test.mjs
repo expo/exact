@@ -368,6 +368,36 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
+  test(`a page's task reads the answer to its own visit, ${form}`, async () => {
+    const items = [];
+    const source = 'source loadItem(id: string) -> string:\n  url "https://notes.example/items/{id}"\n\n' + edit(
+      ['"/note" Note', '"/note/:id" Note'],
+      ['href="/note"', 'href="/note/a"'],
+      ['component Note:\n', `component Note(id: string):
+  resource item = loadItem(id) as shape string else empty()
+  state copy = ""
+  action fill:
+    copy = \`\${id} \${item}\`
+  task seed when copy == "" && item != "":
+    after(1, fill)
+`],
+      ['text "Note"\n', 'text copy testId="copy"\n      link "Next" href="/note/b" testId="next"\n'],
+    );
+    const at = await open(`answer-${form}`, source, '/', {flags, items});
+    const copied = text => at.page.waitForFunction(text => {
+      advance(1);
+      return [...document.querySelectorAll('[data-testid=copy]')].some(node => !node.closest('[inert]') && node.textContent === text);
+    }, text);
+    await at.press('note');
+    await copied('a item 1');
+    await at.page.locator('[data-testid=next]').last().click();
+    await copied('b item 2');
+    await at.press('back');
+    await copied('a item 1');
+    expect(items.map(url => url.at(-1))).toEqual(['a', 'b']);
+    await at.close();
+  }, 60000);
+
   for (const [name, ...split] of [
     ['a stack'],
     // Over a page that was never shown, the browser draws a sheet as a whole page.

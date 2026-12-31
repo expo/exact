@@ -158,11 +158,22 @@ impl<'a> Output<'a> {
     pub(super) fn claim(path: &'a Path) -> Result<Self> {
         fs::create_dir_all(path)?;
         let lock = fs::File::open(path)?;
-        lock.try_lock().map_err(|e| {
-            format!("resident output {} is unavailable: {e}; wait for its owning session or use another output directory", path.display())
+        lock.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => format!("another build or development session of this app{} holds {}. Wait until it ends, or stop it, and run this again", holder(path).unwrap_or_default(), path.display()),
+            fs::TryLockError::Error(e) => format!("cannot lock {}: {e}", path.display()),
         })?;
         Ok(Self { path, lock })
     }
+}
+
+/// The other process that keeps `folder` open, as ` (process 42)`. A shell whose directory it is
+/// does not count.
+fn holder(folder: &Path) -> Option<String> {
+    let mut lsof = std::process::Command::new("/usr/sbin/lsof");
+    let own = format!("^{}", std::process::id());
+    lsof.args(["-ta", "-d", "^cwd", "-p", &own]).arg(folder);
+    let found = String::from_utf8(lsof.output().ok()?.stdout).ok()?;
+    Some(format!(" (process {})", found.lines().next()?))
 }
 
 impl std::ops::Deref for Publication {
@@ -427,7 +438,7 @@ type Extension = (
 );
 
 /// The nested bundles that need a profile and entitlements of their own.
-fn extensions(bundle: &Path) -> [Extension; 3] {
+fn extensions(bundle: &Path) -> [Extension; 4] {
     [
         (
             share_target::EXTENSION.into(),
@@ -438,6 +449,11 @@ fn extensions(bundle: &Path) -> [Extension; 3] {
             widgets::EXTENSION.into(),
             exact_apple_stamp::stamp::WIDGET_ENTITLEMENTS,
             Entitlements::widget_extension,
+        ),
+        (
+            watch::path(bundle).join(widgets::EXTENSION),
+            "watch-widget-entitlements.plist",
+            Entitlements::watch_widget_extension,
         ),
         (
             watch::path(bundle),

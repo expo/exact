@@ -8,12 +8,27 @@ pub(in crate::desktop) struct Port {
     /// The content starts at its right edge and continues to the left.
     pub leftward: bool,
     pub joins_press: bool,
+    /// Whether the worker hears of each quarter of its view that it moves, for the pictures in it.
+    pub pictured: bool,
     pub quiet: Option<(f64, f64)>,
     /// Whether the window reports how far it has scrolled across, not down.
     pub across: bool,
+    pub end: End,
     pub rows: Option<Box<scroll::MountedRows>>,
     pub program: Option<Snapshot>,
     pub snap: [scroll::Stops; 2],
+}
+
+/// What a scroller does at the end of its axis.
+#[derive(Clone, Copy, Default)]
+pub(in crate::desktop) struct End {
+    /// It opens there: a list once its rows are there, and a sideways `scroll` each time its
+    /// content becomes wider than its box.
+    pub opens: bool,
+    /// A reader at the end of a list stays there.
+    pub follows: bool,
+    /// The length of the box, which GTK has yet to measure when a window opens.
+    pub page: i32,
 }
 
 #[derive(Default)]
@@ -100,6 +115,33 @@ pub(in crate::desktop) struct Jump {
     pub completion: std::sync::Arc<std::sync::OnceLock<Option<Target>>>,
 }
 
+/// Send the arrow keys of [`Action::Spin`], each with its release.
+pub(super) fn spin(host: &mut impl Backend, target: Target, to: f64) -> Result<(), String> {
+    let focus = Some((target.node, target.generation));
+    exact_core_engine::spin_to(to, |key| {
+        if let Some(key) = key {
+            let stroke = keydown::Stroke {
+                code: 0,
+                name: key.into(),
+                held: crate::Held::NONE,
+                repeat: false,
+                locks: 0,
+            };
+            let (answer, _) = futures_channel::oneshot::channel();
+            host.input(Action::Key(target.visit, focus, stroke.clone(), answer))?;
+            host.input(Action::Release(keydown::Down {
+                focus,
+                dialog: None,
+                stroke,
+            }))?;
+        }
+        let surface = host.surface();
+        let live = surface.engine.node_generation(target.node) == Some(target.generation)
+            && !surface.inert(target.node);
+        Ok(surface.engine.spin_value(target.node).filter(|_| live))
+    })
+}
+
 impl Action {
     pub(super) fn activates(&self) -> bool {
         #[cfg(feature = "commands")]
@@ -123,7 +165,7 @@ impl Action {
 
 #[cfg(all(feature = "origin", feature = "providers"))]
 impl Action {
-    /// Whether the person pressed something, or Enter in a field, whose action can use the
+    /// Whether the person pressed something, Enter in a field or a reminder, whose action can use the
     /// clipboard.
     pub(in crate::desktop) fn presses(&self) -> bool {
         #[cfg(feature = "commands")]
@@ -135,6 +177,10 @@ impl Action {
         }
         #[cfg(feature = "tray")]
         if matches!(self, Action::Status(..)) {
+            return true;
+        }
+        #[cfg(feature = "notifications")]
+        if matches!(self, Action::Reminder(reminders::Tap::Run(_))) {
             return true;
         }
         matches!(
@@ -171,7 +217,7 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Open(u64, String),
     #[cfg(feature = "notifications")]
-    Reminder(String),
+    Reminder(reminders::Tap),
     Presented(u64),
     Appearance(appearance::System),
     /// Whether the window fills its display.
@@ -186,6 +232,9 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "origin")]
     WriterReleased,
     Size(i32, i32),
+    /// GTK sidebar allocation. Zero width returns the aside to the page.
+    #[cfg(feature = "custom-sidebar")]
+    Sidebar(crate::paint::SidebarHost),
     /// How far the window has scrolled its page to the right and down.
     Page([f32; 2]),
     /// Where the window shows what is over its page, from the back.
@@ -199,11 +248,19 @@ pub(in crate::desktop) enum Action {
         keydown::Stroke,
         futures_channel::oneshot::Sender<bool>,
     ),
+    KeyUp(keydown::Stroke),
+    /// The window lost focus with these locks on.
+    KeysLeft(u8),
+    /// The worker has matched a release to the element that heard the press.
+    Release(keydown::Down),
     Scroll(Target, exact_engine_api::ScrollPosition),
-    /// A scroller moved for the first time, to where the engine needs no report.
-    Scrolled(Target),
+    /// A scroller moved to where the engine needs no report. How far it is across and down, if that
+    /// can be told.
+    Scrolled(Target, Option<[f32; 2]>),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
+    /// Assistive technology asks for this value of the app's own spinbutton.
+    Spin(Target, f64),
     Click(Target, exact_engine_api::MouseRelease),
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
@@ -263,6 +320,8 @@ pub(in crate::desktop) enum Action {
     Intersect(Target, exact_core_engine::Intersection),
     /// An element with a `resize` action has another size.
     Resize(Target),
+    /// A text with a `truncationchange` action is cut or whole again.
+    Truncation(Target),
     Moved(Ended),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
@@ -276,6 +335,8 @@ pub(in crate::desktop) enum Action {
     Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
+    #[cfg(feature = "app-code")]
+    StreamFrame,
     RequestClose,
     End,
 }

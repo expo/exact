@@ -621,6 +621,13 @@ impl<'a> Rewriter<'a> {
             self.ty(&mut res.shape)?;
             if let Some(p) = &mut res.placeholder {
                 self.source(&p.source, p.span);
+                // The `fn` or shape that this file sees by the name, for the checker to refuse.
+                let visible = self.scope.get(Kind::Call, &p.source);
+                if let Some(to) = visible.filter(|to| !self.scope.modules.contains(*to)) {
+                    if p.source != "empty" {
+                        p.source = to.to_owned();
+                    }
+                }
                 self.exprs(&mut p.args)?;
             }
         }
@@ -724,6 +731,10 @@ impl<'a> Rewriter<'a> {
         for ((mut owner, field), most) in std::mem::take(&mut vn.byte_bounds) {
             self.scope.rename(Kind::Call, &mut owner, Span::default())?;
             vn.byte_bounds.insert((owner, field), most);
+        }
+        for ((mut owner, field), span) in std::mem::take(&mut vn.skipped_fields) {
+            self.scope.rename(Kind::Call, &mut owner, span)?;
+            vn.skipped_fields.insert((owner, field), span);
         }
         for ((mut comp, fname), frag) in std::mem::take(&mut vn.fragments) {
             self.scope.rename(Kind::Component, &mut comp, frag.span)?;

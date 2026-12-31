@@ -742,3 +742,155 @@ fn seeded_scrolling_plain_text_reuses_rows_with_places() {
     let after = scrolled.visited;
     assert!(after < before, "{after} of {before}");
 }
+
+#[test]
+fn an_element_offers_the_buttons_that_it_names() {
+    let mut display = open(
+        r##"component App:
+  state step = 0
+  state boxes = 2
+  action advance:
+    step = step + 1
+  action add:
+    boxes = boxes + 1
+  action adjust(key: string):
+    boxes = boxes + 1
+  view:
+    column:
+      button press=advance testId="advance":
+        text "Advance"
+      list height=200:
+        for word in ["cat", "dog"] key=word:
+          column role="group" a11y-merge=true aria-actions="hear open":
+            text word
+          button id="hear" press=add disabled=(step == 1 && word == "dog"):
+            text (step == 0 ? `Hear ${word}` : `Hear ${word} again`)
+          if step < 2:
+            button id="open" press=advance:
+              text `Open ${word}`
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-actions="add":
+        text `${boxes}`
+      button id="add" press=add aria-actions="more":
+        text `Add to ${boxes}`
+      button id="more" press=advance:
+        text "More"
+"##,
+    );
+    let watch = read(&mut display);
+    let offered = |watch: &Watch, name: &str| {
+        let tree = watch.tree();
+        let buttons = tree.actions(named(&tree, name).id);
+        buttons.map(|e| e.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(offered(&watch, "cat"), ["Hear cat", "Open cat"]);
+    assert_eq!(offered(&watch, "dog"), ["Hear dog", "Open dog"]);
+    assert_eq!(offered(&watch, "Boxes"), ["Add to 2"]);
+    assert_eq!(offered(&watch, "Add to 2"), ["More"]);
+    assert_eq!(offered(&watch, "Advance"), [""; 0]);
+
+    // The action is the button's own element, so a client presses it as one.
+    let tree = watch.tree();
+    let add = tree.actions(named(&tree, "Boxes").id).next().unwrap().id;
+    let message = display.targets().act(add, Action::Press);
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    assert_eq!(offered(&watch, "Boxes"), ["Add to 3"]);
+
+    act(&mut display, &watch, "Advance", Action::Press);
+    assert_eq!(offered(&watch, "cat"), ["Hear cat again", "Open cat"]);
+    assert_eq!(offered(&watch, "dog"), ["Open dog"], "a disabled button");
+    act(&mut display, &watch, "Advance", Action::Press);
+    assert_eq!(
+        offered(&watch, "dog"),
+        ["Hear dog again"],
+        "a button that left"
+    );
+}
+
+#[test]
+fn an_own_spinbutton_has_a_value_that_a_client_can_set() {
+    let mut display = open(
+        r##"component App:
+  state boxes = 2
+  state most = 9
+  action adjust(key: string):
+    if key == "ArrowUp":
+      boxes = min(most, boxes + 1)
+    elif key == "ArrowDown":
+      boxes = max(0, boxes - 1)
+  action cut:
+    most = 5
+  view:
+    column:
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=boxes aria-valuemin=0 aria-valuemax=most aria-valuetext=(boxes == 1 ? "1 box" : `${boxes} boxes`):
+        text `${boxes}`
+      row role="spinbutton" tabindex=0 keydown=adjust aria-label="Bare" aria-valuenow=boxes:
+        text "Plain"
+      button press=cut:
+        text "Cut"
+"##,
+    );
+    let watch = read(&mut display);
+    let shown = |watch: &Watch, name: &str| {
+        let tree = watch.tree();
+        let e = named(&tree, name);
+        assert_eq!(e.kind, Kind::Spin);
+        (e.value.clone().unwrap(), e.range.unwrap())
+    };
+    let boxes = |now: f64, most: f64, text: &str| (text.to_string(), [now, 0., most, 1., 1.]);
+    assert_eq!(shown(&watch, "Boxes"), boxes(2., 9., "2 boxes"));
+    let endless = [2., f64::NEG_INFINITY, f64::INFINITY, 1., 1.];
+    assert_eq!(shown(&watch, "Bare"), ("2".into(), endless));
+
+    act(&mut display, &watch, "Boxes", Action::Spin(4.));
+    assert_eq!(shown(&watch, "Boxes"), boxes(4., 9., "4 boxes"));
+    act(&mut display, &watch, "Cut", Action::Press);
+    assert_eq!(shown(&watch, "Boxes"), boxes(4., 5., "4 boxes"));
+    // Past the end, the app stops at its own limit.
+    act(&mut display, &watch, "Bare", Action::Spin(8.));
+    assert_eq!(shown(&watch, "Boxes"), boxes(5., 5., "5 boxes"));
+    act(&mut display, &watch, "Boxes", Action::Spin(1.));
+    assert_eq!(shown(&watch, "Boxes"), boxes(1., 5., "1 box"));
+}
+
+#[test]
+fn an_own_spinbutton_that_the_app_takes_away_gets_no_more_keys() {
+    const APP: &str = r##"component App:
+  state boxes = 2
+  state heard = 0
+  state locked = false
+  action adjust(key: string):
+    if boxes == 3:
+      STOP
+    boxes = boxes + 1
+  action hear(key: string):
+    heard = heard + 1
+  view:
+    column keydown=hear:
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=boxes testId="boxes" STATE:
+        text "Plain"
+      text `${boxes} after ${heard}` testId="seen"
+      dialog id="full" aria-label="Full":
+        text `${boxes} after ${heard}`
+"##;
+    for (stop, state) in [
+        ("locked = true", "inert=locked"),
+        ("locked = true", "disabled=locked"),
+        ("locked = true", "display=(locked ? \"none\" : \"flex\")"),
+        (
+            "locked = true",
+            "visibility=(locked ? \"hidden\" : \"visible\")",
+        ),
+        ("showModal(\"full\")", ""),
+    ] {
+        let source = APP
+            .replace("STOP", stop)
+            .replace(" STATE", &format!(" {state}"));
+        let mut display = open(&source);
+        let watch = read(&mut display);
+        act(&mut display, &watch, "Boxes", Action::Spin(8.));
+        let tree = watch.tree();
+        let tree = outline(&tree);
+        let seen = tree.iter().any(|(_, name)| *name == "4 after 0");
+        assert!(seen, "{stop} {state}: {tree:?}");
+    }
+}

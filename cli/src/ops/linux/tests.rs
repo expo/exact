@@ -1,4 +1,8 @@
+mod actor;
+mod notebook;
+mod ranges;
 mod reminders;
+mod videos;
 
 use super::Path;
 
@@ -132,6 +136,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Script,
         MotionWindow(Window::Script),
         ScriptHttp,
+        ScriptActor,
         AppCode,
         AppCodeHttp,
         ScriptAppCode,
@@ -152,6 +157,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         AccountScript,
         OriginScript,
         OriginScriptHttp,
+        OriginScriptActor,
         Account,
         Providers,
         Documents,
@@ -197,6 +203,17 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
 }
 
 #[test]
+fn a_kept_row_requires_presenter_verification() {
+    for (attribute, verify) in [("", false), ("keep-mounted=[4]", true)] {
+        let source = format!(
+            "component App:\n  view:\n    list virtualized=true height=90 {attribute}:\n      for i in range(9) key=i:\n        text `Row ${{i}}` height=20\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(super::plan_needs_verification(&plan), verify, "{attribute}");
+    }
+}
+
+#[test]
 fn a_key_listener_or_tab_stop_requires_presenter_verification() {
     let source = r#"component App:
   state last = ""
@@ -212,6 +229,8 @@ fn a_key_listener_or_tab_stop_requires_presenter_verification() {
     };
     assert!(!verified(""));
     assert!(verified("keydown=key"));
+    assert!(verified("keyup=key"));
+    assert!(verified("keycapture=key"));
     assert!(verified("tabindex=0"));
 }
 
@@ -261,12 +280,12 @@ fn seeded_dev_closes_a_window_that_saves_before_it_opens_the_next() {
 
 #[test]
 fn seeded_local_notebook_uses_checked_typescript_imports() {
-    notebook_script("fixtures/local", "exact-linux-origin-script");
+    notebook::script("fixtures/local", "exact-linux-origin-script");
 }
 
 #[test]
 fn seeded_account_notes_uses_checked_typescript_imports() {
-    notebook_script("release", "exact-linux-account-script");
+    notebook::script("release", "exact-linux-account-script");
 }
 
 #[test]
@@ -817,6 +836,10 @@ fn with(source: &str, extra: &str) -> String {
             "link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Tea\"):\n@  text \"Tea\"\n",
         ),
         "translation" => ("", "text t(\"probe\")\n"),
+        "sidebar" => (
+            "",
+            "aside toolbarPlacement=\"sidebar\":\n@  text \"Side\"\n",
+        ),
         "frame counts" => {
             let shape = "type Frames = { late: number }\ncomponent ";
             let source = source.replacen("component ", shape, 1);
@@ -824,6 +847,14 @@ fn with(source: &str, extra: &str) -> String {
                 &source,
                 "  resource frames = exactFrames() as shape Frames\n",
                 "text `Late ${frames.late}`\n",
+            );
+        }
+        "ranges" => {
+            let source = format!("decoration comment color=\"#15803d\"\n{source}");
+            return shown_with(
+                &source,
+                "  state probe = \"\"\n  action probed(next: string):\n    probe = next\n",
+                "textarea aria-label=\"Probe\" value=probe input=probed decorations=TextDecorations(value=probe, spans=[])\n",
             );
         }
         "fade" => (
@@ -872,6 +903,7 @@ pub(super) fn open(
         ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
             api::script::decode_sending::<false>(&bytes, provider).map(drop)
         }
+        ScriptActor => api::script::decode_actor(&bytes).map(drop),
         AppCode | AppCodeHttp => api::app_code::decode_window::<true>(&bytes, provider).map(drop),
         ScriptAppCode => {
             api::app_code::decode_script_window::<true>(&bytes, provider, false).map(drop)
@@ -898,6 +930,7 @@ pub(super) fn open(
         Origin | OriginCommands => api::origin::decode(&bytes).map(drop),
         OriginScript => api::origin::decode_script(&bytes).map(drop),
         OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
+        OriginScriptActor => api::origin::decode_actor(&bytes).map(drop),
         Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
         Providers if matches!(app.payload, Some(api::Payload::Account(_))) => {
             api::account::decode(&bytes).map(drop)
@@ -932,6 +965,15 @@ fn drawing() -> super::api::activity::Drawing {
 #[test]
 fn seeded_every_presenter_opens_what_the_packager_accepts() {
     use super::api;
+    /// The windows that draw an `aside` in the page.
+    const PAGED: [&str; 6] = [
+        "account",
+        "chronobounce",
+        "drawing",
+        "origin",
+        "swarm",
+        "updates",
+    ];
     const NAMED: &str = r#"{"app":{"id":"org.example.probe","name":"Probe"}}"#;
     const MODULE: &str = r#"{"app":{"id":"org.example.probe","name":"Probe"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
     let read = |path: &str| {
@@ -948,6 +990,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let twice = "export const twice = (s: string): number => 2 * s.length;";
     let ask = "  mutation reply as shape string\n  action go:\n    send reply = ask()\n";
     let sends = "import { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\nexport const ask = (): string => String(fetch(\"https://a.test/\", {}).status);";
+    let keeps = "import { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\nexport const ask = async (): Promise<string> => String((await fetch(\"https://a.test/\", {})).status);";
     let trip = "host/linux/trials/gtk/departure";
     let tracked = read(&format!("{trip}/app.contract"));
     let queried = tracked
@@ -980,6 +1023,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             )
     };
     let (origin, account) = ("apps/notes/fixtures/local", "apps/notes/release");
+    let asking = read(&format!("{origin}/app.contract"))
+        .replace(
+            "  resource wall",
+            "  mutation reply as shape string\n  resource wall",
+        )
+        .replace(
+            "  action add:",
+            "  action go:\n    send reply = ask()\n  action add:",
+        );
     let rows = [
         ("exact-linux-reads", loads(""), "", ""),
         (
@@ -1062,6 +1114,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ),
         ("exact-linux-script", app(count), "", twice),
         ("exact-linux-script-http", app(ask), "", sends),
+        ("exact-linux-script-actor", app(ask), "", keeps),
         (
             "exact-linux-origin-script",
             with_script(origin),
@@ -1070,18 +1123,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ),
         (
             "exact-linux-origin-script-http",
-            read(&format!("{origin}/app.contract"))
-                .replace(
-                    "  resource wall",
-                    "  mutation reply as shape string\n  resource wall",
-                )
-                .replace(
-                    "  action add:",
-                    "  action go:\n    send reply = ask()\n  action add:",
-                ),
+            asking.clone(),
             origin,
             sends,
         ),
+        ("exact-linux-origin-script-actor", asking, "", keeps),
         (
             "exact-linux-account-script",
             with_script(account),
@@ -1104,7 +1150,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "swipe",
             "swipe and a text command",
             "translation",
+            "sidebar",
             "fade",
+            "ranges",
             "frame counts",
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -1118,6 +1166,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                     "exact-linux-provider" => MODULE,
                     "exact-linux-picture-cache" => {
                         r#"{"app":{"id":"org.example.probe","name":"Probe"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#
+                    }
+                    "exact-linux-script-actor" | "exact-linux-origin-script-actor" => {
+                        r#"{"app":{"id":"org.example.probe","name":"Probe"},"dataActor":{"scope":"session-reset","sources":["ask"]}}"#
                     }
                     _ => NAMED,
                 },
@@ -1221,6 +1272,24 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 optional && extra == "context menu",
                 "{runner}, {extra}"
             );
+            let named = parts.contains(&(api::SIDEBAR, api::SIDEBAR_REPAIR));
+            assert_eq!(
+                named,
+                extra == "sidebar" && !PAGED.iter().any(|kind| runner.contains(kind)),
+                "{runner}, {extra}"
+            );
+            let named = parts.contains(&(api::DECORATIONS, api::DECORATIONS_REPAIR));
+            assert_eq!(
+                named,
+                extra == "ranges"
+                    && ["activit", "updates"]
+                        .iter()
+                        .any(|kind| runner.contains(kind)),
+                "{runner}, {extra}"
+            );
+            if extra == "sidebar" {
+                assert_eq!(app.provider(&plan).runner(), runner);
+            }
             opened
                 .lock()
                 .unwrap()
@@ -1238,10 +1307,18 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let opened = opened.into_inner().unwrap();
     for wanted in [
         ("exact-linux-account", "translation"),
+        ("exact-linux-activities", "sidebar"),
+        ("exact-linux-activity-queries", "sidebar"),
+        ("exact-linux-activities", "ranges"),
+        ("exact-linux-activity-queries", "ranges"),
+        ("exact-linux-commands", "ranges"),
         ("exact-linux-commands", "context menu"),
         ("exact-linux-commands", "text command"),
         ("exact-linux-commands-motion", "swipe and a text command"),
         ("exact-linux-documents", "context menu"),
+        ("exact-linux-drawing-activities", "ranges"),
+        ("exact-linux-desktop", "sidebar"),
+        ("exact-linux-documents", "sidebar"),
         ("exact-linux-documents", "text command"),
         ("exact-linux-documents", "translation"),
         ("exact-linux-motion", "swipe"),
@@ -1249,147 +1326,40 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-origin-commands", "text command"),
         ("exact-linux-origin-motion", "fade"),
         ("exact-linux-origin-script", "text command"),
+        ("exact-linux-origin-script-actor", "text command"),
         ("exact-linux-origin-script-http", "text command"),
+        ("exact-linux-provider", "sidebar"),
         ("exact-linux-provider", "translation"),
         ("exact-linux-local", "translation"),
         ("exact-linux-queries", "context menu"),
+        ("exact-linux-queries", "sidebar"),
         ("exact-linux-query-commands", "context menu"),
+        ("exact-linux-query-commands", "fade"),
+        ("exact-linux-query-commands", "swipe"),
         ("exact-linux-query-commands", "text command"),
+        ("exact-linux-reads", "sidebar"),
         ("exact-linux-reads", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
         ("exact-linux-script", "text command"),
         ("exact-linux-script", "translation"),
+        ("exact-linux-script-actor", "context menu"),
+        ("exact-linux-script-actor", "swipe and a text command"),
+        ("exact-linux-script-actor", "translation"),
         ("exact-linux-script-http", "context menu"),
+        ("exact-linux-script-http", "sidebar"),
         ("exact-linux-script-http", "text command"),
         ("exact-linux-script-http-transfer", "drag"),
         ("exact-linux-script-transfer", "drag"),
         ("exact-linux-script-motion", "swipe and a text command"),
         ("exact-linux-timed-queries", "context menu"),
+        ("exact-linux-updates", "ranges"),
         ("exact-linux-updates", "translation"),
     ] {
         assert!(opened.contains(&wanted) || !runs(wanted.0), "{wanted:?}");
     }
     // Its window draws no menus.
     assert!(!opened.contains(&("exact-linux-drawing-activities", "context menu")));
-}
-
-fn notebook_script(path: &str, runner: &str) {
-    use std::fs;
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let fixture = super::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../apps/notes")
-        .join(path);
-    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
-    let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
-    let source = source
-        .replace(
-            "  resource wall",
-            "  resource summary = heading(draft) as shape string else empty()\n  resource wall",
-        )
-        .replace("    column gap=8:", "    column gap=8:\n      text summary");
-    fs::write(root.join("app.contract"), &source).unwrap();
-    let script = r#"import type { TypeScriptSources } from "./app.contract";
-import { preview } from "./preview";
-export const heading: TypeScriptSources["heading"] = preview;"#;
-    fs::write(root.join("app.ts"), script).unwrap();
-    let build = || super::compile(root, false, None);
-    let module = root.join("preview.ts");
-    let preview = "export const preview = (s: string) => s.trim();";
-    fs::write(&module, preview).unwrap();
-    if exact_js_ts_build::Tools::resolve().is_err() {
-        assert!(build().err().unwrap().contains("EXACT_TS_TOOLS_DIR"));
-        return;
-    }
-    let extra = root.join("app.ibc");
-    fs::write(&extra, "extra bytecode").unwrap();
-    assert!(build().err().unwrap().contains("bytecode"));
-    fs::remove_file(extra).unwrap();
-    let (app, plan, _) = build().unwrap();
-    let presenter = app.provider(&plan);
-    assert_eq!(presenter.runner(), runner);
-    assert!(super::needs_verification(presenter, false));
-    assert!(!super::can_prelaunch(presenter));
-    let sends = r#"import { fetch } from "exact:http";
-export const grants = "net.fetch https://a.test";
-export const heading = (s: string) => s + fetch("https://a.test/", {}).status;"#;
-    fs::write(root.join("app.ts"), sends).unwrap();
-    match runner {
-        "exact-linux-origin-script" => {
-            let (app, plan, _) = build().unwrap();
-            let presenter = app.provider(&plan);
-            assert_eq!(presenter.runner(), "exact-linux-origin-script-http");
-            assert!(super::debian_dependencies(&app, &plan, false).contains("ca-certificates"));
-        }
-        _ => {
-            let refusal = build().err().unwrap();
-            assert!(refusal.contains("without an account"), "{refusal}");
-        }
-    }
-    fs::write(root.join("app.ts"), script).unwrap();
-    fs::write(
-        &module,
-        "export const preview = (s: string): string => s.length;",
-    )
-    .unwrap();
-    assert!(build().err().unwrap().contains("app.ts"));
-    fs::write(&module, preview).unwrap();
-    let manifest = root.join("app.json");
-    let mut json: serde_json::Value =
-        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    json["packages"] = serde_json::json!(["@exact/notifications"]);
-    json["grants"] = serde_json::json!(["notifications.deliver"]);
-    fs::write(manifest, json.to_string()).unwrap();
-    let body = source
-        .replace(
-            "  action add:",
-            r#"  action remind:
-    post(id="one", title=summary, tapUrl="/")
-  action add:"#,
-        )
-        .replace(
-            "      text summary",
-            r#"      button "Remind" press=remind"#,
-        );
-    fs::write(
-        root.join("app.contract"),
-        format!("use scheduleLocal as post from \"@exact/notifications\"\n{body}"),
-    )
-    .unwrap();
-    if path == "fixtures/local" {
-        let (linked, plan, _) = build().unwrap();
-        assert_eq!(linked.provider(&plan), super::api::Provider::Providers);
-        assert!(super::debian_dependencies(&linked, &plan, false)
-            .contains("xdg-desktop-portal (>= 1.20)"));
-        let bytes = super::api::encode(&linked, &plan).unwrap();
-        use sha2::{Digest, Sha256};
-        let decode = super::api::providers::decode;
-        assert!(decode(&bytes, [0; 32]).is_err());
-        let (_, decoded) = decode(&bytes, Sha256::digest(&bytes).into()).unwrap();
-        assert_eq!(decoded, plan);
-    } else {
-        let reason = build().err().unwrap();
-        assert!(
-            reason.contains("scheduleLocal") && reason.contains("account partition"),
-            "{reason}"
-        );
-        json["packages"] = serde_json::json!(["@exact/clipboard"]);
-        json["grants"] = serde_json::json!(["clipboard.write"]);
-        fs::write(root.join("app.json"), json.to_string()).unwrap();
-        let copies = body.replace(
-            r#"post(id="one", title=summary, tapUrl="/")"#,
-            "writeUrl(url=summary)",
-        );
-        fs::write(
-            root.join("app.contract"),
-            format!("use writeUrl from \"@exact/clipboard\"\n{copies}"),
-        )
-        .unwrap();
-        let (linked, plan, _) = build().unwrap();
-        assert_eq!(linked.provider(&plan), super::api::Provider::Providers);
-        open(&linked, &plan, root).unwrap();
-    }
 }
 
 #[test]
@@ -1420,6 +1390,7 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         surfaces: None,
         app_code: None,
         streams: String::new(),
+        data_actor: Vec::new(),
         drag_reads: String::new(),
         regions: None,
         workspace: None,
@@ -1433,6 +1404,8 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         images: Default::default(),
         vectors: Default::default(),
         hint_delays: Default::default(),
+        uniform: false,
+        updated_ranges: false,
     };
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let package = super::debian(made.path(), &app, "1", "libc6", &plan).unwrap();

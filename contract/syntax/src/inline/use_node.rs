@@ -141,7 +141,7 @@ fn value_names(c: &Component) -> BTreeSet<String> {
 }
 
 /// `expr`, which the root evaluates, inside the view `let`s that it reads.
-fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
+pub(super) fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
     // The type of a state is read from the outermost expression.
     if let Expr::Typed(value, ty, span) = expr {
         return Expr::Typed(Box::new(with_lets(*value, lets)), ty, span);
@@ -580,10 +580,11 @@ fn prepare_use<'a>(
     // at its exact node site, so intervening `if`/`match`
     // frames and arbitrarily nested rows cannot change what the
     // lifted action reads.
-    let captures: Vec<(Param, Expr, String)> = c
-        .props
+    let action_inputs = action_data
         .iter()
-        .chain(&c.injects)
+        .flat_map(|_| c.props.iter().chain(&c.injects));
+    let mut captures: Vec<_> = action_inputs
+        .clone()
         .filter(|prop| !prop.ty.as_ref().is_some_and(is_action))
         .enumerate()
         .map(|(i, prop)| {
@@ -603,9 +604,8 @@ fn prepare_use<'a>(
     // 1089 D7): the action it names and the arguments it was
     // curried with, captured as the props above are (they are
     // the parent's), and where it was bound.
-    let mut captures = captures;
     let mut called: BTreeMap<String, (String, Vec<Expr>, crate::Span)> = BTreeMap::new();
-    for (pi, prop) in c.props.iter().chain(&c.injects).enumerate() {
+    for (pi, prop) in action_inputs.enumerate() {
         let is_action = prop
             .ty
             .as_ref()
@@ -645,8 +645,8 @@ fn prepare_use<'a>(
             let hidden = format!("@capture:{n}:a{pi}:{j}");
             let written = j.checked_sub(inherited).and_then(|i| written.get(i));
             if written.is_some_and(|e| e.span() == arg.span()) {
-                ctx.curried_args
-                    .insert(hidden.clone(), (arg.clone(), owner));
+                let typed = with_lets(arg.clone(), &ctx.lets);
+                ctx.curried_args.insert(hidden.clone(), (typed, owner));
             }
             held.push(Expr::Ident(hidden.clone(), prop.span));
             captures.push((
@@ -708,7 +708,7 @@ fn prepare_use<'a>(
             routes
                 .rows
                 .iter()
-                .position(|r| r.name == visit.route)
+                .position(|r| r.name == visit.routes[0])
                 .map(|index| (routes, visit, index))
         });
     let routed = route.is_some();
@@ -748,7 +748,7 @@ fn prepare_use<'a>(
     if let Some((routes_decl, visit, _)) = route.filter(|_| !data_resources.is_empty()) {
         let entry_var = visit.entry.clone();
         let visits_expr =
-            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.route, *span);
+            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.routes, *span);
         // Actual arguments have already passed through every enclosing
         // component. Evaluate them with the resource family's visit as the binder.
         let visit_row = BTreeMap::from([(entry_var.clone(), "@rv".to_owned())]);
@@ -756,7 +756,10 @@ fn prepare_use<'a>(
         let mut visit_subst: BTreeMap<_, _> = child_subst
             .iter()
             .filter(|(name, _)| value_names.contains(*name) || name.starts_with("./"))
-            .map(|(name, value)| (name.clone(), subst_expr(value, &mut rename)))
+            .map(|(name, value)| {
+                let value = with_lets(value.clone(), &ctx.lets);
+                (name.clone(), subst_expr(&value, &mut rename))
+            })
             .collect();
         let restore = route
             .filter(|(_, v, _)| v.parent_instance == ctx.instance)
@@ -1086,25 +1089,29 @@ fn prepare_use<'a>(
     } else {
         let start = ctx.framed_tasks.len();
         for t in &c.tasks {
-            if visit_task || t.gate.is_some() || t.key.is_some() {
-                let mut task = t.clone();
-                task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
-                task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
-                task.timer.0 = subst_expr(&t.timer.0, &mut child);
-                if visit_task {
-                    task.timer.1 = owned::callback(
-                        &t.timer.1,
-                        t.timer.2,
-                        child.map(),
-                        || lifted(&format!("@task:{}", t.name), n),
-                        &[],
-                        &mut callbacks,
-                    );
-                } else if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
-                    task.timer.1.clone_from(action);
-                }
-                ctx.framed_tasks.push(task);
+            let mut task = t.clone();
+            (task.gate, task.key, task.timer.0) = owned::task_inputs(t, &mut child, &ctx.lets);
+            if visit_task {
+                task.timer.1 = owned::callback(
+                    &t.timer.1,
+                    t.timer.2,
+                    child.map(),
+                    &ctx.lets,
+                    || lifted(&format!("@task:{}", t.name), n),
+                    &[],
+                    &mut callbacks,
+                );
+            } else if let Some(Expr::Call(action, held, _)) = child.map().get(&t.timer.1) {
+                task.timer.1.clone_from(action);
+                ctx.framed_task_calls.push((
+                    action.clone(),
+                    held.iter()
+                        .map(|e| with_lets(e.clone(), &ctx.lets))
+                        .collect(),
+                    owner,
+                ));
             }
+            ctx.framed_tasks.push(task);
         }
         if visit_task {
             ctx.visit_tasks.push((
@@ -1147,11 +1154,8 @@ fn prepare_use<'a>(
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),
-            resources: subst
-                .resources
-                .filter(|r| r.row_operation.is_some())
-                .cloned()
-                .unwrap_or_default(),
+            // A screen reads a value by visit, but status calls still name the lifted resource.
+            resources: subst.resources.cloned().unwrap_or_default(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
             exposes: c

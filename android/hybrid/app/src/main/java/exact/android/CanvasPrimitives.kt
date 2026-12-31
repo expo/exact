@@ -15,6 +15,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR
 import android.text.TextUtils
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -368,14 +369,16 @@ internal class CanvasPrimitives(
     ) {
         val caption = scene.buttonCaption(node)
         val symbol = caption.symbol
-        val face = caption.face ?: symbol ?: return
         fun tint(part: SceneNode): Int {
             val color = captionInk(node, part, fallbackInk)
             val alpha = (color ushr 24) * (if (node.isDisabled) 0.38f else 1f)
             return (alpha.roundToInt() shl 24) or (color and 0xffffff)
         }
+        val menu = SELECT_MENUS && scene.isSelect(node.id) && !node.isFieldBare
+        if (menu) canvas.drawArrow(node, wPx, hPx, density, fillPaint.apply { color = tint(node) })
+        val face = caption.face ?: symbol ?: return
         val paint = measurer.drawPaintFor(face, tint(face))
-        val hints = node.fieldHints
+        val hints = if (menu) besideArrow(node) else node.fieldHints
         val packed = hints?.traits ?: 0
         val placement = packed and 7
         val faceFlags = packed ushr 3
@@ -459,20 +462,24 @@ internal class CanvasPrimitives(
 
     fun drawBackground(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
         if (!EXACT_GRADIENTS_ENABLED || (node.bgColor != 0 && !scene.gradients.isOpaque(node.id))) {
-            val blurred = MATERIAL_BACKDROPS && node.backdrop != null && drawBackdrop(
-                canvas, node, density, wPx, hPx, if (hasRadius) roundPath(node, wPx, hPx) else null,
-            )
-            if (!blurred) {
-                val paint = if (hasRadius) fillPaint else rectFillPaint
-                paint.color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
-                drawFill(canvas, paint, node, wPx, hPx, hasRadius)
-            }
+            drawColour(canvas, node, wPx, hPx, hasRadius)
         }
         if (EXACT_GRADIENTS_ENABLED) {
             val gradient = scene.gradients.paintFor(node.id, wPx, hPx) ?: return
             drawFill(canvas, gradient, node, wPx, hPx, hasRadius)
             gradient.shader = null
         }
+    }
+
+    /** Draws the background of a box beneath its gradient: the page behind it, blurred and tinted, or a colour. */
+    fun drawColour(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
+        val blurred = MATERIAL_BACKDROPS && node.backdrop != null && drawBackdrop(
+            canvas, node, density, wPx, hPx, if (hasRadius) roundPath(node, wPx, hPx) else null,
+        )
+        if (blurred) return
+        val paint = if (hasRadius) fillPaint else rectFillPaint
+        paint.color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
+        drawFill(canvas, paint, node, wPx, hPx, hasRadius)
     }
 
     internal fun canUseBelowPage(scene: SceneState, page: SceneNode, width: Int, hasGesture: Boolean): Boolean =
@@ -747,8 +754,10 @@ internal class CanvasPrimitives(
             if (text.indexOf('\n') < 0 && (!oneLine || text.indexOf('\r') < 0)) {
                 val tw = paint.measureText(text)
                 if (tw <= wPx || (!oneLine && tw <= wPx + 1.5f)) {
-                    // The layout places a line that a glyph of another font makes higher.
-                    node.singleLineState = if (grows) 3 else 1
+                    // drawText takes the direction of the first letter. The layout takes the authored one, and
+                    // places a line that a glyph of another font makes higher.
+                    val turns = node.flags and FLAG_LAYOUT_RTL != 0 && !FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+                    node.singleLineState = if (grows || turns) 3 else 1
                     node.singleLineWidthPx = tw
                 }
             }
@@ -840,7 +849,7 @@ internal class CanvasPrimitives(
         val layout = measurer.layout(
             text, drawPaint, lineWidth, if (plain is String && !grows) drawnLine(node, drawPaint) else line, node.maxLines, align, node.ellipsize,
             if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END, lineRoom(node.lineHeight),
-            wraps = !node.singleLine,
+            wraps = !node.singleLine, rtl = node.flags and FLAG_LAYOUT_RTL != 0,
         )
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt

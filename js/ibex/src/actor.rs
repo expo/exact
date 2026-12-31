@@ -277,13 +277,25 @@ impl IbexActorRuntime {
         let mut http = None;
         if let Some(services) = services {
             let mut policy = crate::CapSecResolver::new(services.session.clone());
-            let keeps = mint.is_some();
+            #[cfg_attr(not(feature = "direct"), allow(unused_mut))]
+            let mut needs_resolver = mint.is_some();
             if let Some(mint) = mint {
                 policy = policy.with_secrets(mint);
             }
+            #[cfg(feature = "direct")]
+            if let Some((app_mint, table_mint)) = &services.direct {
+                if let Some(mint) = app_mint.clone() {
+                    policy = policy.with_direct_app(mint);
+                    needs_resolver = true;
+                }
+                if let Some(mint) = table_mint.clone() {
+                    policy = policy.with_direct_table(mint);
+                    needs_resolver = true;
+                }
+            }
             if let Some(install) = self.install_http.filter(|_| services.fetches) {
                 http = Some(install(engine, services, policy));
-            } else if keeps {
+            } else if needs_resolver {
                 engine.install_resolver(policy);
             }
         }
@@ -815,9 +827,13 @@ impl Turn<'_> {
         self.vm.mark_promise_rejection_observed(value);
         let result =
             crate::unwrap_promise(self.vm, value, source, self.config).and_then(|v| match shape {
-                Some(shape) => rows
-                    .encode(self.vm, source, v, shape, self.config.memory_limit_bytes)
-                    .map_err(Host::encode_fault),
+                Some(shape) => {
+                    let bytes =
+                        rows.encode(self.vm, source, v, shape, self.config.memory_limit_bytes);
+                    #[cfg(exact_skipped_lists)]
+                    exact_js_value::skipped::log(shape);
+                    bytes.map_err(Host::encode_fault)
+                }
                 None => Host::encode(self.vm, self.config, v, None),
             });
         self.drain(result)

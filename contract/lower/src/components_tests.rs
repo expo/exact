@@ -536,8 +536,9 @@ fn the_root_of_a_page_stays_out_of_a_shared_body() {
     let named = "component Panel\n  slot\n  slot body\n  view\n    @body\n";
     let body = "Panel()\n      @body\n        Page()";
     let bodies = [using("Home", body), using("Far", body)].concat();
+    // Two routes of one component share its page.
+    assert_eq!(routed(&format!("{}{page}", routes("Page", "Page"))).1, 3);
     for (source, uses) in [
-        (format!("{}{page}", routes("Page", "Page")), 0),
         (format!("{}{page}{home}{far}", routes("Home", "Far")), 0),
         (format!("{}{frame}{filled}", routes("Home", "Far")), 4),
         (format!("{}{frame}{often}", routes("Home", "Far")), 8),
@@ -1356,3 +1357,100 @@ mod families;
 
 #[path = "components_verdicts.rs"]
 mod verdicts;
+
+const PAD: &str = include_str!("../tests/fixtures/pad/app.contract");
+
+#[test]
+fn a_shared_component_reads_a_prop_only_passed_to_its_own_action() {
+    let (plan, _) = lower_with_census(PAD, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 2);
+}
+
+#[test]
+fn a_nested_call_reads_its_argument_inside_if_and_match() {
+    let source = PAD.replace(
+        "move(3 * gain)",
+        "if n == 0:
+      match first([3]):
+        case some(step):
+          move(step * gain)
+        case none:
+          move(0)",
+    );
+    assert_ne!(source, PAD);
+    let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_uses.len(), 2);
+}
+
+#[test]
+fn a_send_reads_both_the_request_argument_and_the_local_key() {
+    let file = contract_syntax::parse(
+        r#"component Pad(item: string, token: string):
+  mutation archived as shape string parallel
+  action run:
+    send archived = archive(item) key=token
+  view:
+    button "Archive" press=run
+"#,
+    )
+    .unwrap();
+    let (reads, _) = component_reads(&file.components[0], false);
+    assert!(
+        reads.contains("item") && reads.contains("token"),
+        "{reads:?}"
+    );
+}
+
+#[test]
+fn a_shared_screen_needs_the_stack_if_its_action_reads_it() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab other "/other"
+  notfound
+component App:
+  view:
+    main:
+      for tab in nav.tabs key=tab.name:
+        Screen(tab=tab)
+        Screen(tab=tab)
+component Screen(tab: Tab):
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    button appearance="none" press=more:
+      text `${tab.name} ${count}`
+"#;
+    for (read, kind) in [
+        ("1", exact_plan::TypeKind::String),
+        ("tab.stack.length", exact_plan::TypeKind::Record),
+    ] {
+        let source = source.replace("count + 1", &format!("count + {read}"));
+        let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
+        assert_eq!(plan.component_uses.len(), 2);
+        let prop = plan.component_defs[0].props.start;
+        assert_eq!(plan.type_(plan.derives[prop as usize].ty).kind, kind);
+    }
+}
+
+#[test]
+fn a_user_defined_tab_keeps_its_numeric_name() {
+    let source = r#"type Tab = { name: number }
+component App:
+  view:
+    main:
+      Screen(tab=Tab(name=1))
+      Screen(tab=Tab(name=2))
+component Screen(tab: Tab):
+  view:
+    text `${tab.name + 1}`
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_uses.len(), 2);
+    let prop = plan.component_defs[0].props.start;
+    assert_eq!(
+        plan.type_(plan.derives[prop as usize].ty).kind,
+        exact_plan::TypeKind::Record
+    );
+}

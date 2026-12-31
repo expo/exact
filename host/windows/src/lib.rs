@@ -45,7 +45,10 @@ pub use display::app_code::ScriptWithAppCode;
 pub use display::app_code::{self, AppCode};
 #[cfg(feature = "script-http")]
 pub use display::{app_files::AppFiles, worker::Requests};
-use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
+use exact_core_plan::{
+    app_source_names, native_tables::NativeTables, vocab::NodeType, Admitted, IntoPlan, Links,
+    StyleColumn,
+};
 #[cfg(all(windows, feature = "screen-capture"))]
 pub use exact_pkg_screen_capture as screen_capture;
 use exact_plan::Plan;
@@ -62,6 +65,10 @@ mod artwork;
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(all(windows, feature = "clipboard-read-image"))]
+use clipboard::data as clipboard_data;
+#[cfg(all(test, not(windows)))]
+mod clipboard_data;
 #[cfg(all(feature = "clipboard-read-image", any(windows, test)))]
 mod paste;
 #[cfg(feature = "artwork")]
@@ -94,19 +101,34 @@ mod playlist;
 pub use playlist::PlaylistNames;
 #[cfg(feature = "dialog-blur")]
 mod backdrop;
+#[cfg(any(feature = "taskbar-badge", feature = "reminders"))]
+pub mod badge;
 #[cfg(feature = "canvas-capture")]
 mod canvas_capture;
+#[cfg(any(test, all(windows, feature = "taskbar-badge")))]
+mod overlay;
+#[cfg(feature = "reminders")]
+pub mod reminders;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]
 mod surfaces;
 #[cfg(feature = "canvas-capture")]
 pub use canvas_capture::CanvasRead;
+#[cfg(all(feature = "appearance", any(windows, test)))]
+mod colours;
+#[cfg(all(feature = "system-theme", any(windows, test)))]
+mod newest;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
 #[cfg(all(feature = "titlebar", any(windows, test)))]
 mod caption;
+#[cfg(any(
+    all(windows, feature = "custom-sidebar"),
+    all(test, feature = "titlebar")
+))]
+mod divider;
 #[cfg(all(windows, feature = "titlebar"))]
 pub mod titlebar;
 #[cfg(windows)]
@@ -159,6 +181,8 @@ mod loopback;
 pub use loopback::LocalForm;
 #[cfg(feature = "loopback")]
 pub use loopback::LocalGet;
+#[cfg(feature = "tray")]
+pub mod popover;
 mod preview;
 #[cfg(feature = "semantics")]
 pub mod tree;
@@ -174,6 +198,8 @@ pub use reads::Host;
 pub use sources::Sources;
 #[cfg(feature = "surfaces")]
 pub use sources::SurfaceLibrary;
+#[cfg(all(feature = "authored-tests", any(windows, test)))]
+mod authored;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
@@ -293,20 +319,39 @@ const fn forms<C: Sources>() -> bool {
     }
 }
 
+#[cfg(feature = "pointers")]
+const fn cursor_columns(base: Links) -> exact_core_plan::ColumnLink {
+    exact_core_plan::ColumnLink {
+        windows_cursor: true,
+        ..base.columns.unwrap().with_visibility()
+    }
+}
+
 const LINKS: Links = Links {
+    #[cfg(feature = "pointers")]
+    columns: Some(&cursor_columns(exact_core_link::dynamic(
+        StyleColumn::Neutral,
+    ))),
     data: None,
     fetches: None,
     ..exact_core_link::dynamic(StyleColumn::Neutral)
 };
+
+const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTables {
+    #[cfg(feature = "share")]
+    let tables = tables.with_share_panel();
+    tables
+        .with_windows_display(forms::<C>())
+        .with_uniform_renderer(cfg!(feature = "uniform"))
+}
 
 #[cfg(any(
     feature = "range-text",
     all(feature = "text-export", not(feature = "outside")),
     feature = "before-unload"
 ))]
-const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeTables {
-    let tables =
-        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(forms::<C>());
+const fn display_tables<C: Sources>() -> NativeTables {
+    let tables = window_tables::<C>(NativeTables::DYNAMIC);
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -315,14 +360,10 @@ const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeT
 }
 
 #[cfg(feature = "player")]
-use exact_core_plan::native_tables::NativeTables;
-
-#[cfg(feature = "player")]
 const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
-    let tables = tables
-        .with_windows_display(forms::<C>())
+    let tables = window_tables::<C>(tables)
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
@@ -414,13 +455,43 @@ mod stream;
 #[cfg(all(windows, feature = "player"))]
 pub use stream::LocalTrack;
 
-/// A window grants either immutable snapshots or selected local handles.
+/// The player can open only the snapshots, handles or network addresses the window grants.
 #[cfg(feature = "player")]
 #[derive(Clone)]
 pub enum MediaFiles {
     Snapshots(AudioFiles),
+    #[cfg(feature = "video-feed")]
+    Online(
+        AudioFiles,
+        Arc<dyn Fn(&str) -> bool + Send + Sync + std::panic::RefUnwindSafe>,
+    ),
     #[cfg(windows)]
     Selected(Arc<HashMap<String, LocalTrack>>),
+}
+
+#[cfg(feature = "player")]
+impl MediaFiles {
+    /// Whether the player supplies the pictures of `key`.
+    #[cfg(feature = "video-feed")]
+    pub fn movie(&self, key: &str) -> bool {
+        key.starts_with("\0video/")
+    }
+
+    #[cfg(not(feature = "video-feed"))]
+    pub fn movie(&self, key: &str) -> bool {
+        let mime = match self {
+            Self::Snapshots(files) => files.get(key).map(|file| file.mime),
+            #[cfg(windows)]
+            Self::Selected(files) => files.get(key).map(|file| file.mime),
+        };
+        mime == Some("video/mp4")
+    }
+
+    /// Whether the window may open `source` as a network address.
+    #[cfg(feature = "video-feed")]
+    pub fn remote(&self, source: &str) -> bool {
+        matches!(self, Self::Online(_, permit) if permit(source))
+    }
 }
 
 #[cfg(any(feature = "loopback", feature = "global-shortcuts"))]
@@ -512,7 +583,7 @@ impl Program {
             || !C::NAMES.is_empty()
             || !offline;
         let mut links = Links {
-            native: Some(&const { LINKS.native.unwrap().with_windows_display(forms::<C>()) }),
+            native: Some(&const { window_tables::<C>(*LINKS.native.unwrap()) }),
             ..LINKS
         };
         if needs_wake {
@@ -520,15 +591,17 @@ impl Program {
             let window = {
                 const DESKTOP: Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
                 Links {
-                    native: Some(
-                        &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
-                    ),
+                    native: Some(&const { window_tables::<C>(*DESKTOP.native.unwrap()) }),
+                    #[cfg(feature = "pointers")]
+                    columns: Some(&const { cursor_columns(DESKTOP) }),
                     ..DESKTOP
                 }
             };
             #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
             let window = Links {
                 native: links.native,
+                #[cfg(feature = "pointers")]
+                columns: links.columns,
                 ..match pictures {
                     true => exact_core_link::dynamic_images(StyleColumn::Neutral),
                     false => exact_core_link::dynamic(StyleColumn::Neutral),
@@ -555,6 +628,10 @@ impl Program {
         };
         #[cfg(not(feature = "copy-text"))]
         let writer = false;
+        #[cfg(feature = "motion")]
+        {
+            links.styles = exact_linux_api::desktop_links().styles;
+        }
         let links = links.with_clipboard_writer(writer);
         #[cfg(feature = "surfaces")]
         let links = links.with_surface_errors(!plan.surfaces.is_empty());
@@ -580,7 +657,7 @@ impl Program {
         #[cfg(feature = "player")]
         let mut audio = _calls.media().is_some();
         #[cfg(feature = "player")]
-        let mut video = C::VIDEO && audio && !pictures;
+        let mut video = C::VIDEO && audio;
         #[cfg(feature = "text-export")]
         let links = if C::TEXT_EXPORT
             && exact_core_plan::any_command(&plan, |name, n| name == "saveFile" && n == 4)
@@ -608,7 +685,18 @@ impl Program {
         let links = if audio {
             Links {
                 native: Some(if video {
-                    &const { media_tables::<C>(NativeTables::DESKTOP_VIDEO) }
+                    &const {
+                        let tables = NativeTables::DESKTOP_VIDEO;
+                        #[cfg(feature = "artwork")]
+                        let tables = if C::DATA {
+                            *exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+                                .native
+                                .unwrap()
+                        } else {
+                            tables
+                        };
+                        media_tables::<C>(tables.with_video_parts())
+                    }
                 } else {
                     &const { media_tables::<C>(NativeTables::DESKTOP_AUDIO) }
                 }),
@@ -631,6 +719,12 @@ impl Program {
         if !cfg!(feature = "shell") && exact_core_plan::lists::uses_strip(&plan) {
             return Err("This display does not scroll sideways. Build exact-windows with --features shell, or omit virtualized=true from the list with display=\"flex\".".into());
         }
+        if !cfg!(feature = "shell") && exact_core_plan::lists::has_scroll_from_end(&plan) {
+            return Err("This display does not scroll sideways. Build exact-windows with --features shell, or remove scroll-start from the scroll.".into());
+        }
+        if !cfg!(feature = "shell") && exact_core_plan::snap_changes(&plan) {
+            return Err("This display does not rest on elements. Build exact-windows with --features shell, or remove scrollsnapchange from the scroll.".into());
+        }
         let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;
@@ -648,6 +742,12 @@ impl Program {
                 #[cfg(not(feature = "controls"))]
                 Some(Control) if exact_core_plan::file_input(&plan, &node) => {
                     return Err("Enable the controls feature for input type=file on Windows".into());
+                }
+                Some(TextInput) if exact_core_plan::color_input(&plan, &node) => {
+                    #[cfg(not(feature = "controls"))]
+                    return Err(
+                        "Enable the controls feature for input type=color on Windows".into(),
+                    );
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 #[cfg(feature = "surfaces")]
@@ -670,7 +770,7 @@ impl Program {
                 }
                 #[cfg(feature = "player")]
                 Some(Video) if video && !exact_core_plan::native_tables::is_audio(&plan, &node) => {
-                    video = false;
+                    video = C::DATA && cfg!(feature = "video-feed");
                 }
                 #[cfg(feature = "fields")]
                 Some(TextInput) if C::INPUTS != 0 => (),
@@ -699,12 +799,18 @@ impl Program {
         let linked = _calls.modules();
         #[cfg(not(feature = "modules"))]
         let linked = false;
-        if !linked && !plan.modules.is_empty() {
+        if !linked
+            && plan
+                .modules
+                .iter()
+                .any(|row| !exact_core_plan::clipboard_module(&plan, &row))
+        {
             return Err("Windows preview cannot load native modules".into());
         }
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
-            ("focus" | "setLocale", 1)
+            ("focus" | "haptic" | "setLocale", 1)
+            | ("setMode", 2)
             | ("preventDefault" | "stopPropagation", 0)
             | ("scrollIntoView", 4)
             | ("scrollBy", 2 | 3) => false,
@@ -714,16 +820,23 @@ impl Program {
             ("close" | "focus" | "hideWindow" | "requestFullscreen" | "exitFullscreen", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
+            #[cfg(feature = "tray")]
+            ("showPopover" | "togglePopover", 2) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
             #[cfg(feature = "forms")]
             ("setSelectionRange", 3 | 4) | ("setRangeText", 2 | 4 | 5) if C::FORMS => false,
-            ("copyText", 1) if writer => false,
+            #[cfg(all(feature = "forms", feature = "field-markdown"))]
+            ("format", 2 | 3) if C::FORMS => false,
+            (name, 1) if writer && exact_core_plan::clipboard_command(&plan, name) => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
+            #[cfg(feature = "share")]
+            // Admission refuses a `preview=`, the sixth argument, that this window could reach.
+            ("share", 4..=6) if C::OUTSIDE => false,
             #[cfg(feature = "outside")]
-            ("openURL" | "setScheme", 1) | ("blur", 0) if C::OUTSIDE => false,
+            ("openURL" | "setScheme", 1) | ("blur", 0 | 1) if C::OUTSIDE => false,
             #[cfg(feature = "player")]
             ("fastSeek", 2) if C::MEDIA_SEEK && C::MEDIA_TIME => false,
             #[cfg(feature = "text-export")]
@@ -732,8 +845,12 @@ impl Program {
             ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             #[cfg(feature = "surfaces")]
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "controls")]
+            ("showPicker", 1) => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
+            // With no player every change already takes effect at once.
+            ("motion", 1) => false,
             #[cfg(feature = "motion")]
             (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
             // It does nothing in an app without an `iframe`.
@@ -838,6 +955,8 @@ pub enum Input {
     FieldFocus(bool),
     #[cfg(feature = "fields")]
     FieldTab(bool),
+    #[cfg(feature = "custom-sidebar")]
+    SidebarWidth(u32),
     Expose,
     Tick,
     Close,
@@ -846,6 +965,8 @@ pub enum Input {
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
+    #[cfg(all(windows, feature = "surfaces"))]
+    canvas: Arc<std::sync::Mutex<Option<surfaces::composition::Target>>>,
     #[cfg(feature = "semantics")]
     tree: tree::Slot,
     #[cfg(feature = "button-access")]
@@ -857,7 +978,7 @@ pub struct Targets {
     #[cfg(all(windows, feature = "player"))]
     playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
     #[cfg(all(windows, feature = "system-theme"))]
-    dark: Arc<std::sync::atomic::AtomicBool>,
+    dark: Arc<newest::Newest<bool>>,
     #[cfg(all(windows, feature = "appearance"))]
     look: Arc<win32::appearance::Look>,
     #[cfg(windows)]
@@ -878,6 +999,8 @@ pub struct Targets {
     cursor: Arc<std::sync::atomic::AtomicU8>,
     #[cfg(all(windows, feature = "copy-text"))]
     copies: Arc<std::sync::Mutex<win32::copies::Pending>>,
+    #[cfg(all(windows, feature = "share"))]
+    share: Arc<win32::share::Panel>,
     #[cfg(all(windows, feature = "controls"))]
     options: Arc<std::sync::Mutex<win32::options::Pending>>,
     #[cfg(all(windows, feature = "hints"))]
@@ -888,9 +1011,13 @@ pub struct Targets {
     tray: Arc<win32::tray::Slot>,
     #[cfg(all(windows, feature = "tray"))]
     bar: Arc<win32::bar::Slot>,
+    #[cfg(all(windows, feature = "tray"))]
+    popover: Arc<win32::popover::Slot>,
 }
 
 pub struct Message {
+    #[cfg(all(windows, feature = "surfaces"))]
+    composition: Option<Box<(Arc<()>, surfaces::composition::Update)>>,
     #[cfg(feature = "semantics")]
     element: Option<tree::Request>,
     #[cfg(all(windows, feature = "text-drag"))]
@@ -919,9 +1046,11 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
-    /// The number of a test driver's request to keep the window still.
+    /// The menu of a button that the system closed, and the row that the person picked in it.
+    #[cfg(all(windows, feature = "tray"))]
+    popover: Option<win32::popover::Closed>,
     #[cfg(all(windows, feature = "authored-tests"))]
-    hold: Option<usize>,
+    request: Option<win32::observations::Request>,
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
@@ -1017,14 +1146,28 @@ impl Display {
 }
 
 impl<C: Sources> Display<C> {
+    /// The videos that have a player.
+    #[cfg(feature = "video-feed")]
+    pub fn active_videos(&self) -> Vec<u32> {
+        self.host
+            .presented()
+            .map_or_else(Vec::new, |frame| frame.active_videos(self.host.companion()))
+    }
+
+    /// How the layout maps to the pixels of the last frame.
+    #[cfg(feature = "player")]
+    pub fn grid(&self) -> display::frame::Grid {
+        display::frame::Grid::new(self.host.size(), self.view.shown)
+    }
+
     /// How many pixels of the last frame the box of `node` covers.
     #[cfg(feature = "player")]
     pub fn box_size(&self, node: u32) -> (u32, u32) {
-        let shown = self.view.shown;
-        let Some(item) = self.host.snapshot().item(node).filter(|_| shown.0 != 0) else {
+        let shown = self.view.shown.0 != 0;
+        let Some(item) = self.host.snapshot().item(node).filter(|_| shown) else {
             return (0, 0);
         };
-        let (x, y) = display::frame::Grid::new(self.host.size(), shown).scale();
+        let (x, y) = self.grid().scale();
         let pixels = |length: f32, scale: f32| (length * scale).round() as u32;
         (pixels(item.node.width, x), pixels(item.node.height, y))
     }
@@ -1068,7 +1211,7 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "forms"))]
         let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
         // A standalone display has no window thread to watch the settings.
-        #[cfg(all(windows, feature = "dialog-blur", not(feature = "uniform")))]
+        #[cfg(all(windows, feature = "dialog-blur"))]
         if !targets.look.blur.active() && exact_core_plan::backdrops::has_blur(program.app.plan()) {
             targets.look.blur.update(win32::appearance::read_effects());
         }
@@ -1081,9 +1224,24 @@ impl<C: Sources> Display<C> {
             labels
         });
         #[cfg(all(windows, feature = "uniform"))]
-        let prepare = uniform::measure;
+        let prepare = {
+            let fonts = calls.fonts().cloned();
+            move |engine: &mut _| uniform::prepare(engine, fonts)
+        };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
+        #[cfg(feature = "share")]
+        let prepare = {
+            let share = exact_core_plan::share_required(program.app.plan());
+            let files = calls.preview_files();
+            let files = files.is_some_and(|(_, grants)| !grants.is_empty());
+            move |engine: &mut _| {
+                prepare(engine);
+                if share {
+                    display::host::can_share(engine, files);
+                }
+            }
+        };
         // The first requests of the page can depend on the turn of the display, and on the
         // person's wish for less motion.
         #[cfg(all(windows, feature = "appearance"))]
@@ -1224,6 +1382,13 @@ impl<C: Sources> Display<C> {
         })
     }
 
+    /// Tell the page whether its window has the keyboard. The next frame reports what a field
+    /// gains or loses with it.
+    #[cfg(feature = "forms")]
+    pub fn follow_keyboard(&mut self, here: bool) {
+        self.view.forms.away = !here;
+    }
+
     /// The editor that the shown frame needs, and the fields that keep a draft.
     #[cfg(feature = "forms")]
     pub fn forms(&self) -> forms::Shown {
@@ -1327,5 +1492,7 @@ impl<C: Sources> Display<C> {
     }
 }
 
+#[cfg(all(feature = "share", any(windows, test)))]
+mod share;
 #[cfg(all(feature = "outside", any(windows, test)))]
 mod shown_file;

@@ -4,8 +4,17 @@ let groupedSeparatorEnd: CGFloat = 20
 
 func suppressLayerActions(_ layer: CALayer) {}
 
-enum SceneTable: UInt32 { case site, imagesource, href, entry }
+enum SceneTable: UInt32 { case site, imagesource, href, entry, routesource, paint }
+struct ExactSceneRouteSource {
+  var node: UInt32 = 20
+  var source: UInt32
+}
+struct SceneRevision {
+  var sites: [ExactSceneSite] = []
+  var route_sources: [ExactSceneRouteSource] = []
+}
 struct ExactSceneEntry {
+  var node: UInt32 = 20
   var visit: UInt64
   var modal_group: UInt32 = 0
 }
@@ -62,6 +71,7 @@ final class Snapshot {
   func role(_ id: UInt32) -> SceneRole { id == 11 ? .listitem : .none }
   var raw: Snapshot { self }
   let visit = UInt64.max - 7
+  var source: UInt32?
   var path = "/one"
   var links: [UInt64: String] = [2: "/one", 3: "/two"]
   var rows: [UInt32] = [2, 3, 4]
@@ -88,13 +98,17 @@ final class Snapshot {
     }
   }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
+  var filledCount = false
   var arrow = false
   var disclosure = "chevron.forward+fill"
   var boxed = false
   var sourceKind: UInt32 = 2
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .paint: return id == 18 && filledCount ? ExactScenePaint() as? T : nil
     case .entry: return nil
+    case .routesource:
+      return id == 20 ? source.map { ExactSceneRouteSource(source: $0) } as? T : nil
     case .href: return links[UInt64(id)].map { _ in ExactSceneHref(external: 0) } as? T
     case .site: return marks[id].map { ExactSceneSite(node: id, grouped_edges: $0) } as? T
     case .imagesource:
@@ -112,7 +126,7 @@ extension GroupedLines {
   @MainActor func apply(
     _ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
   ) {
-    apply(host, snapshot, touched, ancestors, [])
+    apply(host, snapshot, touched, ancestors, SceneRevision())
   }
 }
 
@@ -217,7 +231,7 @@ final class List: UIScrollView {
     // A border that only hides a line names its row in the site records and nowhere else.
     for (mark, line) in [(UInt32(1), 76..<342), (5, nil), (1, 76..<342)] {
       scene.marks[3] = mark
-      painter.apply(host, scene, [], [], [scene.row(3, .site)!])
+      painter.apply(host, scene, [], [], SceneRevision(sites: [scene.row(3, .site)!]))
       check(20..<342, line)
     }
     scene.marks[4] = 3
@@ -376,6 +390,17 @@ final class List: UIScrollView {
       page.view.tag = 20
       let primary = UINavigationController(rootViewController: home)
       let detail = UINavigationController(rootViewController: page)
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1200, height: 800))
+      let split = UISplitViewController(style: .doubleColumn)
+      split.preferredDisplayMode = .oneBesideSecondary
+      split.traitOverrides.horizontalSizeClass = .regular
+      split.setViewController(primary, for: .primary)
+      split.setViewController(detail, for: .secondary)
+      let tabs = UITabBarController()
+      tabs.viewControllers = [split, UIViewController()]
+      window.rootViewController = tabs
+      window.isHidden = false
+      window.layoutIfNeeded()
       host.entryByNode[20] = ExactSceneEntry(visit: scene.visit)
       painter.apply(host, scene, [2, 3], [])
       precondition(fill.sublayers?.count == 1)
@@ -389,15 +414,167 @@ final class List: UIScrollView {
       precondition(host.views[5]!.isHidden && !host.views[6]!.isHidden)
       let first = host.views[2]!
       let second = host.views[3]!
-      let plate = first.subviews.first
+      var plate = first.subviews.first
       precondition(plate != nil && first.accessibilityTraits.contains(.selected))
       precondition(count.isHighlighted && count.highlightedTextColor != nil)
+      first.accessibilityLabel = "Birds"
+      second.accessibilityLabel = "Trees"
+      first.isAccessibilityElement = true
+      second.isAccessibilityElement = true
+      home.view.addSubview(first)
+      home.view.addSubview(second)
+      home.view.accessibilityElements = [first, second]
+      let heading = UILabel()
+      heading.text = "Deck"
+      let cards = UIButton()
+      cards.isAccessibilityElement = true
+      cards.accessibilityLabel = "Cards"
+      let notes = UITextField()
+      notes.isAccessibilityElement = true
+      for view in [heading, cards, notes] { page.view.addSubview(view) }
+      page.view.accessibilityElements = [heading, cards, notes]
+      func rotor(_ nav: UINavigationController) -> UIAccessibilityCustomRotor? {
+        nav.view.accessibilityCustomRotors?.first { $0.name == "Sidebar and detail" }
+      }
+      func jump(_ rotor: UIAccessibilityCustomRotor?, _ start: UIView, back: Bool = false)
+        -> AnyObject?
+      {
+        let query = UIAccessibilityCustomRotorSearchPredicate()
+        query.currentItem = UIAccessibilityCustomRotorItemResult(
+          targetElement: start, targetRange: nil)
+        query.searchDirection = back ? .previous : .next
+        return rotor?.itemSearchBlock(query)?.targetElement
+      }
+      let retained = rotor(primary)
+      precondition(jump(retained, first) === cards, "selected row to detail")
+      precondition(jump(rotor(detail), cards, back: true) === first)
+      cards.isEnabled = false
+      precondition(jump(retained, first) === notes)
+      cards.isEnabled = true
+      scene.path = "/two"
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(jump(retained, first) == nil)
+      precondition(jump(rotor(primary), second) === cards)
+      precondition(jump(rotor(detail), cards, back: true) === second)
+      precondition(first.accessibilityLabel == "Birds" && cards.accessibilityLabel == "Cards")
+      precondition(home.view.accessibilityElements as? [UIView] == [first, second])
+      precondition(page.view.accessibilityElements as? [UIView] == [heading, cards, notes])
+      precondition(
+        jump(retained, heading, back: true) == nil && jump(retained, second, back: true) == nil)
+      let empty = UIAccessibilityCustomRotorSearchPredicate()
+      empty.searchDirection = .next
+      precondition(retained?.itemSearchBlock(empty) == nil)
+      precondition(jump(retained, notes, back: true) == nil)
+      notes.isUserInteractionEnabled = false
+      page.view.accessibilityElements = [notes, cards]
+      precondition(jump(retained, second) === cards, "read-only field")
+      notes.isUserInteractionEnabled = true
+      let wrapper = UIScrollView()
+      page.view.addSubview(wrapper)
+      wrapper.addSubview(cards)
+      page.view.accessibilityElements = [wrapper]
+      precondition(jump(retained, second) === cards, "native scroll container")
+      wrapper.accessibilityViewIsModal = true
+      wrapper.accessibilityElements = [cards]
+      precondition(rotor(primary) == nil && jump(retained, second) == nil, "inline modal")
+      page.view.addSubview(cards)
+      wrapper.removeFromSuperview()
+      page.view.accessibilityElements = [cards]
+      split.preferredSplitBehavior = .overlay
+      split.preferredDisplayMode = .oneOverSecondary
+      window.layoutIfNeeded()
+      precondition(split.displayMode == .oneOverSecondary && jump(retained, second) == nil)
+      split.preferredSplitBehavior = .tile
+      split.preferredDisplayMode = .oneBesideSecondary
+      window.layoutIfNeeded()
+      let area = UITextView()
+      area.isAccessibilityElement = true
+      page.view.addSubview(area)
+      page.view.accessibilityElements = [area, cards]
+      precondition(jump(retained, second) === area)
+      area.isEditable = false
+      precondition(jump(retained, second) === cards, "read-only area")
+      area.isEditable = true
+      area.isUserInteractionEnabled = false
+      precondition(jump(retained, second) === cards, "disabled area")
+      page.view.accessibilityElements = [cards]
+      page.view.isHidden = true
+      precondition(jump(retained, second) == nil, "hidden page")
+      page.view.isHidden = false
+      tabs.selectedIndex = 1
+      window.layoutIfNeeded()
+      precondition(rotor(primary) == nil && jump(retained, second) == nil, "inactive tab")
+      tabs.selectedIndex = 0
+      window.layoutIfNeeded()
+      precondition(jump(retained, second) === cards)
+      split.hide(.primary)
+      window.layoutIfNeeded()
+      precondition(!split.isShowing(.primary) && jump(retained, second) == nil)
+      split.show(.primary)
+      window.layoutIfNeeded()
+      precondition(jump(rotor(detail), cards, back: true) === second)
+      page.view.accessibilityElements = []
+      precondition(rotor(primary) == nil && rotor(detail) == nil)
+      page.view.accessibilityElements = [cards]
+      refreshSidebar(host, primary, nil, force: false)
+      precondition(rotor(primary) == nil && rotor(detail) == nil && jump(retained, second) == nil)
+      scene.path = "/one"
+      refreshSidebar(host, primary, detail, force: false)
+      precondition(jump(rotor(primary), first) === cards)
+      let replacement = UINavigationController(rootViewController: UIViewController())
+      refreshSidebar(host, primary, replacement, force: false)
+      refreshSidebar(host, primary, detail, force: false)
+      precondition(rotor(replacement) == nil && jump(rotor(primary), first) === cards)
+      final class Picker: UITableViewController {
+        override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
+        { 2 }
+        override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath)
+          -> UITableViewCell
+        {
+          let cell = UITableViewCell()
+          cell.accessibilityLabel = "Option"
+          cell.isAccessibilityElement = true
+          cell.accessibilityTraits = indexPath.row == 0 ? [.button, .notEnabled] : .button
+          return cell
+        }
+      }
+      let picker = Picker()
+      detail.pushViewController(picker, animated: false)
+      detail.view.layoutIfNeeded()
+      picker.tableView.frame = detail.view.bounds
+      picker.tableView.reloadData()
+      picker.tableView.layoutIfNeeded()
+      let option = picker.tableView.cellForRow(at: IndexPath(row: 1, section: 0))!
+      precondition(jump(rotor(primary), first) === option, "picker")
+      let active = rotor(primary)
+      precondition(jump(active, first) === option)
+      tabs.present(UIViewController(), animated: false)
+      precondition(tabs.presentedViewController != nil)
+      precondition(rotor(primary) == nil && rotor(detail) == nil && jump(active, first) == nil)
+      tabs.dismiss(animated: false)
+      detail.popViewController(animated: false)
+      plate = first.subviews.first
       let reads = scene.reads
       painter.apply(host, scene, [9], [10])
       precondition(reads > 0 && scene.reads == reads)
       detail.pushViewController(UIViewController(), animated: false)
       refreshSidebar(host, primary, detail, force: false)
       precondition(first.subviews.first === plate)
+      scene.path = "/one/cards?q=owl"
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(!first.accessibilityTraits.contains(.selected))
+      scene.source = 2
+      painter.apply(
+        host, scene, [], [], SceneRevision(route_sources: [scene.row(20, .routesource)!]))
+      precondition(first.accessibilityTraits.contains(.selected), "cards lost the selected deck")
+      scene.source = 4
+      painter.apply(
+        host, scene, [], [], SceneRevision(route_sources: [scene.row(20, .routesource)!]))
+      precondition(!first.accessibilityTraits.contains(.selected))
+      scene.source = nil
+      scene.path = "/one"
+      painter.apply(host, scene, [20], [])
+      precondition(first.accessibilityTraits.contains(.selected))
       host.chromeRow.implicit_backgrounds = 1
       scene.links[3] = "/one"
       painter.apply(host, scene, [3], [9])
@@ -442,6 +619,34 @@ final class List: UIScrollView {
           }
         }
       }
+      scene.filledCount = true
+      count.textColor = .white
+      count.backgroundColor = .systemRed
+      count.textAlignment = .center
+      count.frame = CGRect(x: 0, y: 0, width: 42, height: 22)
+      count.layer.cornerRadius = 11
+      count.clipsToBounds = true
+      let renderer = UIGraphicsImageRenderer(size: count.bounds.size)
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        for contrast in [UIAccessibilityContrast.normal, .high] {
+          count.overrideUserInterfaceStyle = style
+          count.traitOverrides.accessibilityContrast = contrast
+          count.traitCollection.performAsCurrent {
+            func pixels() -> Data {
+              renderer.pngData { count.layer.render(in: $0.cgContext) }
+            }
+            refreshSidebar(host, primary, nil, force: true)
+            let plain = pixels()
+            refreshSidebar(host, primary, detail, force: true)
+            precondition(first.accessibilityTraits.contains(.selected))
+            precondition(!count.isHighlighted && pixels() == plain, "selected badge changed")
+          }
+        }
+      }
+      count.backgroundColor = nil
+      scene.filledCount = false
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(count.isHighlighted)
       resetInspectorCard(host, 18, count)
       precondition(!count.isHighlighted && count.highlightedTextColor == nil, "recycled count")
       refreshSidebar(host, primary, detail, force: true)

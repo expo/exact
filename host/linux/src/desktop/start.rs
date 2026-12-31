@@ -31,8 +31,8 @@ fn with_sends(
     let (sender, notices) = unbounded();
     options.drain_on_close = true;
     options.notices = Some(notices);
-    let name = app.name.clone();
-    let start = worker::work::<false, _, _>(plan, false, catalogue, move |plan| {
+    let (name, reorder) = (app.name.clone(), options.reorder);
+    let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |plan| {
         let path = data_dir(&app)?.join("submissions");
         let http = crate::sends::Service::open(&path, plan)?.window(
             1,
@@ -56,6 +56,8 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
     let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
+    #[cfg(feature = "query-files")]
+    let app = query_pictures(app, &plan)?;
     entry.admit(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
@@ -69,18 +71,23 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
     result
 }
 
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+const QUERY_MOTION: bool = cfg!(feature = "query-motion");
+
 /// Opens the windows of an app with Rust queries that needs commands. Each window has a session of
 /// its own, and so a worker.
 #[cfg(all(feature = "query-clock", feature = "commands"))]
 pub fn run_query_windows() -> Result<(), String> {
     let provider = api::Provider::QueryCommands;
-    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
+    let Some((bundle, dev, entry)) = package_for::<QUERY_MOTION>(provider)? else {
         return Ok(());
     };
     let file = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
     let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
+    #[cfg(feature = "query-files")]
+    let app = query_pictures(app, &plan)?;
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
     }
@@ -99,20 +106,32 @@ pub(super) fn query_windows(
     dev: bool,
     file: std::path::PathBuf,
 ) -> Result<(), String> {
+    let transport = linked_transport(&app, &plan)?;
     let supervisors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let started = supervisors.clone();
     // What a worker may ask for does not depend on the pictures, which can be large.
     let images = std::mem::take(&mut app.images);
     let asks = app.clone();
     app.images = images;
-    let result = windows::run::<false, _>(app, plan, entry, dev, move |_| {
+    let open = move || {
         let needs = query_needs(&asks)?;
         let (calls, supervisor) = crate::live::Queries::start(file.clone(), needs)?;
         let mut started = started.lock().unwrap();
         started.retain(|s: &std::thread::JoinHandle<()>| !s.is_finished());
         started.push(supervisor);
         Ok(calls)
-    });
+    };
+    let result = match transport {
+        api::Transport::Offline => {
+            windows::run::<QUERY_MOTION, _>(app, plan, entry, dev, move |_| open())
+        }
+        #[cfg(feature = "reads")]
+        api::Transport::Reads => data::read_windows::<QUERY_MOTION, _>(app, plan, entry, dev, open),
+        #[cfg(feature = "sends")]
+        api::Transport::Sends => data::send_windows::<QUERY_MOTION, _>(app, plan, entry, dev, open),
+        #[cfg(not(feature = "sends"))]
+        _ => unreachable!("refused above"),
+    };
     for supervisor in supervisors.lock().unwrap().drain(..) {
         supervisor
             .join()
@@ -121,9 +140,39 @@ pub(super) fn query_windows(
     result
 }
 
+/// How the app reaches the network, if this build links the client for it.
+#[cfg(any(
+    feature = "providers",
+    all(feature = "query-clock", feature = "commands")
+))]
+pub(super) fn linked_transport(
+    app: &api::App,
+    plan: &exact_plan::Plan,
+) -> Result<api::Transport, String> {
+    let transport = api::transport(app, plan);
+    let linked = match transport {
+        api::Transport::Offline => true,
+        api::Transport::Reads => cfg!(feature = "reads"),
+        api::Transport::Sends => cfg!(feature = "sends"),
+    };
+    if !linked {
+        return Err("This Linux presenter lacks the required HTTP transport".into());
+    }
+    Ok(transport)
+}
+
+#[cfg(feature = "query-files")]
+fn query_pictures(mut app: api::App, plan: &exact_plan::Plan) -> Result<api::App, String> {
+    if api::live::keeps_files(&app) {
+        let folder = data_dir(&app)?;
+        api::live::open_pictures(&mut app, plan, Some(folder));
+    }
+    Ok(app)
+}
+
 /// What the live queries of `app` may ask for.
 #[cfg(feature = "queries")]
-fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
+pub(super) fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
     let secrets = query_secrets(app)?;
     if !api::live::keeps_files(app) {
         return Ok(secrets);
@@ -239,7 +288,7 @@ pub(super) struct Linked<'a> {
 #[cfg(feature = "providers")]
 #[derive(Default)]
 pub(super) struct Launch<'a> {
-    entry: LaunchUrl,
+    pub entry: LaunchUrl,
     dev: bool,
     /// The first argument of a packaged program.
     flag: Option<std::ffi::OsString>,
@@ -324,7 +373,11 @@ pub(super) fn show_providers(
         folder,
         size,
     } = launch;
-    app.images.open_saved(&plan, data_dir(&app).ok());
+    let data = data_dir(&app).ok();
+    #[cfg(feature = "queries")]
+    api::live::open_pictures(&mut app, &plan, data);
+    #[cfg(not(feature = "queries"))]
+    app.images.open_saved(&plan, data);
     entry.check(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());
@@ -358,7 +411,12 @@ pub(super) fn show_providers(
     } = connect(&app, &plan, linked)?;
     calls.install_decoders(&mut app.images);
     let module_commands = api::module_commands(&app, &plan);
-    if module_commands && !cfg!(feature = "commands") {
+    let row = api::providers::WindowServices::for_app(&app, &plan);
+    let row_commands = row.is_some_and(|row| row.commands());
+    // The clipboard brings `commands` into the row of a collection also when its plan needs none.
+    let spare = api::providers::clipboard(&plan) && !api::providers::reminders(&plan);
+    let needed = module_commands || row_commands && !spare;
+    if needed && !cfg!(feature = "commands") {
         return Err("Linux module presenter lacks the required window commands".into());
     }
     #[cfg(all(feature = "notifications", feature = "tray"))]
@@ -386,22 +444,45 @@ pub(super) fn show_providers(
     let (receiver, entry) = {
         let mut entry = entry;
         let service = flag.is_some_and(|flag| flag == "--dbus");
-        let receiver = if exact_module_schema::local::routed_reminders(&plan) {
+        let receiver = if exact_module_schema::local::answers_reminders(&plan) {
             let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
             else {
                 return Ok(());
             };
             Some(receiver)
         } else if service {
-            return Err("D-Bus activation requires a reminder with tapUrl.".into());
+            return Err(
+                "D-Bus activation requires a reminder with tapUrl or notificationclick.".into(),
+            );
         } else {
             None
         };
         (receiver, entry)
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
-    let commands = module_commands
-        || api::providers::WindowServices::for_app(&app, &plan).is_some_and(|row| row.commands());
+    let commands = module_commands || row_commands;
+    #[cfg(feature = "script-actor")]
+    let mut client = (!app.data_actor.is_empty())
+        .then(|| script::actor::Client::take(&mut app))
+        .transpose()?;
+    #[cfg(feature = "script-actor")]
+    let collected =
+        matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some());
+    #[cfg(feature = "script-actor")]
+    let (keeps_client, mut actor) = (client.is_some(), None);
+    #[cfg(not(feature = "script-actor"))]
+    let keeps_client = false;
+    #[cfg(feature = "app-code")]
+    let beside_code = app_code_lib.is_some();
+    #[cfg(not(feature = "app-code"))]
+    let beside_code = false;
+    #[cfg(feature = "script-actor")]
+    if let Some(client) = client.take_if(|_| !beside_code) {
+        let keep = client.keep();
+        actor = client.link(&mut calls, &plan, keep, collected)?;
+    }
+    #[cfg(not(feature = "script-actor"))]
+    let _ = beside_code;
     #[cfg(feature = "app-code")]
     #[cfg_attr(not(feature = "script"), allow(unused_variables))]
     let opened_app_code = if let Some((digest, path, code_http)) = app_code_lib {
@@ -415,9 +496,14 @@ pub(super) fn show_providers(
             cfg!(feature = "app-code-http") && code_http,
         )?
         .with_dev_nav(dev_nav);
+        #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
+        if let Some(client) = client.take() {
+            let keep = app_code.lending(client.keep());
+            actor = client.link(&mut calls, &plan, keep, collected)?;
+        }
         #[cfg(feature = "script")]
         if let Some(api::Payload::Providers(data)) = &app.payload {
-            if let Some(module) = &data.module {
+            if let Some(module) = data.module.as_ref().filter(|_| !keeps_client) {
                 #[cfg(feature = "app-code-direct")]
                 calls.run_script_with_libraries(&plan, module.clone(), app_code.libraries())?;
                 #[cfg(not(feature = "app-code-direct"))]
@@ -429,10 +515,10 @@ pub(super) fn show_providers(
     } else {
         false
     };
-    #[cfg(not(feature = "app-code"))]
+    #[cfg(all(not(feature = "app-code"), feature = "script"))]
     let opened_app_code = false;
     #[cfg(feature = "script")]
-    if !opened_app_code {
+    if !opened_app_code && !keeps_client {
         if let Some(api::Payload::Providers(data)) = &app.payload {
             if let Some(module) = &data.module {
                 calls.run_script(&plan, module.clone())?;
@@ -449,41 +535,44 @@ pub(super) fn show_providers(
         }
     };
     #[cfg(feature = "origin")]
-    if let Some(api::Payload::Providers(data)) = &app.payload {
-        if let Some(envelope) = data.envelope()? {
-            fonts()?;
-            let mut options = Options::collection(&app.id, commands, &plan, dev);
-            options.entry = entry;
-            options.size = size;
-            options.hint_delays = app.hint_delays;
-            #[cfg(feature = "surfaces")]
-            {
-                options.surfaces = surface::App::new(&app);
-            }
-            options.editors = editors;
-            #[cfg(feature = "notifications")]
-            {
-                options.reminders = receiver;
-            }
-            #[cfg(all(feature = "notifications", feature = "tray"))]
-            {
-                options.badges = badges;
-            }
-            return window(app.name.clone(), options, move |font, channels| {
-                origin::run::<false>(
-                    data_dir(&app)?,
-                    app,
-                    envelope,
-                    catalogue,
-                    font,
-                    channels,
-                    dev,
-                    Some(Box::new(|_, input| {
-                        Ok(script::CollectionCalls::linked(calls, input))
-                    })),
-                )
-            });
+    if let Some(envelope) = api::origin::collection(&app)? {
+        fonts()?;
+        let mut options = Options::collection(&app.id, commands, &plan, dev);
+        options.entry = entry;
+        options.size = size;
+        options.hint_delays = app.hint_delays;
+        #[cfg(feature = "surfaces")]
+        {
+            options.surfaces = surface::App::new(&app);
         }
+        options.editors = editors;
+        #[cfg(feature = "notifications")]
+        {
+            options.reminders = receiver;
+        }
+        #[cfg(all(feature = "notifications", feature = "tray"))]
+        {
+            options.badges = badges;
+        }
+        return window(app.name.clone(), options, move |font, channels| {
+            origin::run::<false>(
+                data_dir(&app)?,
+                app,
+                envelope,
+                catalogue,
+                font,
+                channels,
+                dev,
+                Some(Box::new(move |_, input| {
+                    let calls = script::CollectionCalls::linked(calls, input);
+                    #[cfg(feature = "script-actor")]
+                    if let Some(actor) = actor {
+                        return Ok(calls.keeping(actor));
+                    }
+                    Ok(calls)
+                })),
+            )
+        });
     }
     #[cfg(not(feature = "origin"))]
     if matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some()) {
@@ -492,16 +581,8 @@ pub(super) fn show_providers(
                 .into(),
         );
     }
-    use api::providers::Transport;
-    let transport = api::providers::transport(&app, &plan);
-    let linked = match transport {
-        Transport::Offline => true,
-        Transport::Reads => cfg!(feature = "reads"),
-        Transport::Sends => cfg!(feature = "sends"),
-    };
-    if !linked {
-        return Err("Linux module presenter lacks the required HTTP transport".into());
-    }
+    use api::Transport;
+    let transport = linked_transport(&app, &plan)?;
     fonts()?;
     let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
@@ -524,22 +605,24 @@ pub(super) fn show_providers(
         size,
         dev,
         hint_delays: app.hint_delays,
-        ..Default::default()
-    };
+        ..Options::of(&plan)
+    }
+    .linked_motion(&plan);
+    let reorder = options.reorder;
     #[cfg(feature = "queries")]
     let supervisor = worker
         .map(|(file, needs)| calls.run_queries(file, needs))
         .transpose()?;
     let result = match transport {
         Transport::Offline => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
+            let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
                 Ok((app.images, calls, ()))
             });
             window(app.name, options, start)
         }
         #[cfg(feature = "reads")]
         Transport::Reads => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
+            let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
                 let reads = crate::reads::Reads::open()?;
                 Ok((app.images, calls, reads))
             });
@@ -611,6 +694,11 @@ pub(super) fn show<const MOTION: bool, H: Http + 'static>(
     });
     window(name, options, start)
 }
+
+#[cfg(all(test, feature = "notifications"))]
+#[cfg_attr(not(feature = "clipboard"), allow(dead_code))]
+#[path = "reminder_click_tests.rs"]
+mod reminder_click_tests;
 
 #[cfg(all(test, feature = "clipboard"))]
 #[path = "start_tests.rs"]

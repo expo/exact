@@ -4,7 +4,7 @@
 //! window's half is `win32/tree.rs`.
 use super::*;
 #[cfg(feature = "toggles")]
-use display::host::choosing::Choice;
+use display::host::choosing::{colour, Choice};
 use display::{bars::Axis, frame::Grid, paint::Control, Rect};
 use exact_scene::{flag, state, Authored, Kind as SceneKind, Role, Snapshot, Text};
 use std::{
@@ -44,6 +44,8 @@ pub enum Kind {
     /// A checkbox or a switch.
     Toggle,
     Slider,
+    /// A spinbutton that the app draws itself.
+    Spin,
     /// A select.
     Choice,
     Image,
@@ -72,13 +74,14 @@ pub struct Element {
     pub id: Id,
     pub kind: Kind,
     pub name: String,
-    /// A field's text or a select's option. A password has none.
+    /// A field's text, a select's option or the words for a spinbutton's number. A password has none.
     pub value: Option<String>,
-    /// A file button’s selection and the text that `aria-describedby` names.
+    /// A file button’s selection or a colour, and the text that `aria-describedby` names.
     pub description: String,
     /// The keys that press it, as `aria-keyshortcuts` spells them.
     pub keys: Option<String>,
-    /// Value, minimum, maximum and two steps. Progress has no steps.
+    /// Value, minimum, maximum and two steps. Progress has no steps. A spinbutton can have infinite
+    /// limits.
     pub range: Option<[f64; 5]>,
     /// Horizontal and vertical scroll percentages and visible shares.
     pub scroll: Option<[Scroll; 2]>,
@@ -106,6 +109,8 @@ pub struct Tree {
     index: HashMap<u32, u32>,
     /// Only elements with more than one painted rectangle need a finer hit test.
     fragments: HashMap<u32, Vec<Rect>>,
+    /// The buttons that `aria-actions` names, by the node of the element that names them.
+    actions: HashMap<u32, Vec<Id>>,
 }
 
 impl Tree {
@@ -121,6 +126,17 @@ impl Tree {
     pub fn roots(&self) -> impl DoubleEndedIterator<Item = u32> + '_ {
         let all = 0..self.items.len() as u32;
         all.filter(|&i| self.items[i as usize].parent.is_none())
+    }
+
+    /// Whether an element offers buttons.
+    pub fn has_actions(&self) -> bool {
+        !self.actions.is_empty()
+    }
+
+    /// The buttons whose presses this element offers now.
+    pub fn actions(&self, id: Id) -> impl Iterator<Item = &Element> {
+        let named = self.at(id).and_then(|e| self.actions.get(&e.id.node));
+        named.into_iter().flatten().filter_map(|&id| self.at(id))
     }
 
     /// The deepest element at a point of the window.
@@ -167,14 +183,19 @@ pub enum Movement {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Press,
+    /// Close what this element expanded.
+    Collapse,
     CloseDialog,
     Focus,
     Show,
     Write(String),
     Slide(f64),
+    Spin(f64),
     Scroll([Option<Movement>; 2]),
     #[cfg(feature = "toggles")]
     Choose(Choice),
+    #[cfg(feature = "toggles")]
+    Colour(String),
 }
 
 pub(super) struct Request {
@@ -185,6 +206,8 @@ pub(super) struct Request {
 #[derive(Default)]
 struct Shown {
     tree: Arc<Tree>,
+    /// Whether an element of the app has `aria-actions`, once a tree is built.
+    acts: Option<bool>,
     #[cfg(windows)]
     window: usize,
 }
@@ -225,10 +248,16 @@ impl Watch {
 }
 
 impl Viewport {
-    /// Keep what a tree needs only while a client reads the page.
+    /// Keep the places of all elements only while a client reads the page or a menu needs one.
     pub(super) fn follow_readers<C: Sources>(&self, host: &mut Host<C>) {
+        // A menu can stand beside a box that nobody presses.
+        #[cfg(feature = "tray")]
+        let beside = host.menu_anchor().is_some();
+        #[cfg(not(feature = "tray"))]
+        let beside = false;
         host.keep_places(
-            cfg!(feature = "authored-tests")
+            beside
+                || cfg!(feature = "authored-tests")
                 || self.targets.tree.0.lock().unwrap().strong_count() > 0,
         );
     }
@@ -238,10 +267,7 @@ impl Viewport {
         let Some(slot) = self.targets.tree.0.lock().unwrap().upgrade() else {
             return;
         };
-        // A frame from before the client arrived has no places.
-        if places.is_empty() {
-            return;
-        }
+        // Hiding the last element publishes an empty tree to existing clients.
         let grid = Grid::new(host.size(), self.shown);
         let written = |node| {
             #[cfg(feature = "forms")]
@@ -249,7 +275,9 @@ impl Viewport {
             #[cfg(not(feature = "forms"))]
             None::<String>.filter(|_: &String| node == 0)
         };
-        let tree = build(host, &written, grid, places);
+        let acts = || host.has_access_actions();
+        let acts = *slot.lock().unwrap().acts.get_or_insert_with(acts);
+        let tree = build(host, &written, grid, places, acts);
         let mut shown = slot.lock().unwrap();
         if *shown.tree == tree {
             return;
@@ -277,7 +305,10 @@ impl Viewport {
         match request.action {
             Action::Show => host.show_node(node),
             _ if !host.usable(node) => (),
-            Action::Press => host.press(node)?,
+            // A press on the button of a menu would also run its action.
+            #[cfg(feature = "tray")]
+            Action::Collapse if host.unfolds(node).is_some() => host.fold(node),
+            Action::Press | Action::Collapse => host.press(node)?,
             Action::CloseDialog => host.request_dialog_close(node, request.id.opening)?,
             Action::Scroll(moves) => {
                 // Resolve relative moves here so successive calls before a paint add up.
@@ -296,12 +327,15 @@ impl Viewport {
                     }
                 }
             }
+            Action::Spin(value) => host.spin(node, value)?,
             Action::Focus => {
                 host.set_focus(Some(node));
                 host.show_node(node);
             }
             #[cfg(feature = "toggles")]
             Action::Choose(choice) => host.choose(node, &choice)?,
+            #[cfg(feature = "toggles")]
+            Action::Colour(value) => host.pick_colour(node, value)?,
             #[cfg(feature = "toggles")]
             Action::Write(title) if host.choices(node).is_some() => {
                 let all = host.choices(node).unwrap().options;
@@ -325,15 +359,15 @@ impl Viewport {
 }
 
 /// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
-pub(super) fn visible_text(scene: &Snapshot, node: u32) -> String {
+pub(super) fn visible_text<C: Sources>(host: &Host<C>, node: u32) -> String {
     let mut all = String::new();
-    words(scene, node, &mut all);
+    words(host.snapshot(), &|id| host.hides(id), node, &mut all);
     // A paragraph with no shown text leaves its separator behind.
     all.truncate(all.trim_end().len());
     all
 }
 
-pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
+pub(super) fn words(scene: &Snapshot, hides: &dyn Fn(u32) -> bool, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
     if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() && !out.ends_with(' ') {
@@ -344,8 +378,10 @@ pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
     }
     for &child in scene.item(node).map_or(&[][..], |i| &i.children) {
         let authored = scene.row::<Authored>(child);
-        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0) {
-            words(scene, child, out);
+        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0)
+            && !hides(child)
+        {
+            words(scene, hides, child, out);
         }
     }
 }
@@ -355,6 +391,7 @@ fn build<C: Sources>(
     written: &impl Fn(u32) -> Option<String>,
     grid: Grid,
     painted: &[Control],
+    acts: bool,
 ) -> Tree {
     let mut tree = Tree::default();
     for (name, opening) in host.dialog_openings() {
@@ -395,7 +432,7 @@ fn build<C: Sources>(
         });
         for id in ids.split_ascii_whitespace() {
             if let Some(text) = named.find(scene, node, id) {
-                words(scene, text, all);
+                words(scene, &|id| host.hides(id), text, all);
             }
         }
     };
@@ -413,6 +450,12 @@ fn build<C: Sources>(
         };
         let authored = scene.row::<Authored>(node).map(|(row, _)| *row);
         let states = authored.map_or(0, |row| row.state);
+        #[cfg(feature = "tray")]
+        let states = match host.unfolds(node) {
+            Some(true) => states & !state::COLLAPSED | state::EXPANDED,
+            Some(false) => states & !state::EXPANDED | state::COLLAPSED,
+            None => states,
+        };
         if states & (state::HIDDEN | state::DISPLAYNONE) != 0 || host.hides(node) {
             continue;
         }
@@ -430,7 +473,10 @@ fn build<C: Sources>(
                     id = *top;
                 }
             }
+            let facts = companion.node(node);
+            let spin = facts.and_then(|m| m.widget.as_ref()?.spin.as_ref());
             let value = match kind {
+                Kind::Spin => spin.map(|s| s.words()),
                 Kind::Field { secure: false } => Some(written(node).unwrap_or_default()),
                 #[cfg(feature = "toggles")]
                 Kind::Choice => host
@@ -443,6 +489,14 @@ fn build<C: Sources>(
                 (Kind::Slider, _) => host
                     .slider_value(node)
                     .map(|s| [s.value, s.min, s.max, s.small_change, s.large_change]),
+                // ARIA has no word for the step of a spinbutton, so this is HTML's for a number.
+                (Kind::Spin, _) => spin.and_then(|s| {
+                    let (min, max) = (
+                        s.min.unwrap_or(-f64::INFINITY),
+                        s.max.unwrap_or(f64::INFINITY),
+                    );
+                    Some([s.now?, min, max, 1., 1.])
+                }),
                 // The frame carries the filled fraction in millionths.
                 (Kind::Progress, Some(row)) if states & state::VALUED != 0 => {
                     Some([f64::from(row.value) / 10_000., 0., 100., 0., 0.])
@@ -457,11 +511,15 @@ fn build<C: Sources>(
             let flags = item.node.flags;
             let usable = host.usable(node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-            let facts = host.companion().nodes.get(&node);
             let mut description = String::new();
             if cfg!(feature = "controls") && SceneKind::of(item.node.kind) == Some(SceneKind::File)
             {
                 description.push_str(host.field_text(node));
+            }
+            #[cfg(feature = "toggles")]
+            if SceneKind::of(item.node.kind) == Some(SceneKind::Color) {
+                let shown = colour(host.field_text(node)) >> 8;
+                description = format!("#{shown:06x}");
             }
             if let Some(ids) = facts.and_then(|m| m.described_by.as_deref()) {
                 explain(node, ids, &mut description);
@@ -513,6 +571,22 @@ fn build<C: Sources>(
                 .map(|&child| (child, inside, part)),
         );
     }
+    let named = match acts {
+        true => host.access_actions(tree.items.iter().map(|e| e.id.node)),
+        false => Vec::new(),
+    };
+    for (node, buttons) in named {
+        let shown = buttons
+            .iter()
+            .filter_map(|button| Some(&tree.items[*tree.index.get(button)? as usize]));
+        let offered: Vec<_> = shown
+            .filter(|e| e.enabled && !e.name.trim().is_empty())
+            .map(|e| e.id)
+            .collect();
+        if !offered.is_empty() {
+            tree.actions.insert(node, offered);
+        }
+    }
     tree
 }
 
@@ -522,13 +596,16 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     let item = scene.item(node)?.node;
     let meta = host.companion().nodes.get(&node);
     let tag = meta.and_then(|m| m.semantic_tag.as_deref());
-    let label = || scene.name(node).unwrap_or_default();
+    let label = || {
+        let name = scene.name_without(node, |id| host.hides(id));
+        name.unwrap_or_default()
+    };
     let content = || {
         let name = label();
         if !name.is_empty() {
             return name;
         }
-        visible_text(scene, node)
+        visible_text(host, node)
     };
     if SceneKind::of(item.kind) == Some(SceneKind::Field) {
         let secure = meta.is_some_and(|m| m.secure);
@@ -538,6 +615,10 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     }
     if SceneKind::of(item.kind) == Some(SceneKind::Select) {
         return Some((Kind::Choice, label()));
+    }
+    if SceneKind::of(item.kind) == Some(SceneKind::Color) {
+        let name = Some(label()).filter(|n| !n.is_empty());
+        return Some((Kind::Button, name.unwrap_or_else(|| "Choose color".into())));
     }
     #[cfg(feature = "web")]
     if SceneKind::of(item.kind) == Some(SceneKind::WebView) {
@@ -562,6 +643,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Role::Checkbox | Role::Switch => Kind::Toggle,
         Role::Radio => Kind::Radio,
         Role::Slider => Kind::Slider,
+        Role::Spinbutton => Kind::Spin,
         Role::Button | Role::Menuitem => Kind::Button,
         Role::Image | Role::GraphicsDocument | Role::GraphicsSymbol => Kind::Image,
         Role::Progressbar | Role::Meter => Kind::Progress,

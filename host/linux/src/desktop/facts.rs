@@ -33,6 +33,7 @@ pub(super) fn resource_window(
     let installed = api::delivery::installed(&app).map(|v| v.facts());
     #[cfg(feature = "surfaces")]
     let surfaces = surface::App::new(&app);
+    let window = Options::of(&plan);
     show(
         app,
         plan,
@@ -46,7 +47,7 @@ pub(super) fn resource_window(
             dev,
             #[cfg(feature = "surfaces")]
             surfaces,
-            ..Default::default()
+            ..window
         },
     )
 }
@@ -57,13 +58,15 @@ pub(super) fn show(
     catalogue: vector::Catalogue,
     calls: impl crate::Calls + Send + 'static,
     installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
-    mut options: Options,
+    options: Options,
 ) -> Result<(), String> {
+    let mut options = options.linked_motion(&plan);
     options.hint_delays = app.hint_delays;
+    let reorder = options.reorder;
     window(app.name, options, move |font, channels| {
-        worker::work_session::<false, _>(
+        worker::work_session::<LINKED_MOTION, _>(
             plan,
-            false,
+            reorder,
             (calls, ()),
             catalogue,
             app.images,

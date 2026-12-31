@@ -25,11 +25,22 @@ struct Abi {
     version: u32,
     session: u64,
     session_doc: String,
-    limit: Vec<LimitConst>,
+    wasm_limit: Vec<LimitConst>,
     export: Vec<NamedConst>,
     event: Vec<NamedConst>,
     work: Vec<NamedConst>,
     value_tag: Vec<NamedConst>,
+    #[serde(default)]
+    sub_enum: Vec<SubEnumGroup>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubEnumGroup {
+    rust_mod: String,
+    js_prefix: String,
+    kt_prefix: String,
+    item: Vec<NamedConst>,
 }
 
 #[derive(Deserialize)]
@@ -325,11 +336,16 @@ fn emit(table: &Table) -> String {
         table.abi.session_doc
     )
     .unwrap();
-    for lim in &table.abi.limit {
-        writeln!(out, "pub const LIMIT_{}: usize = {};", lim.name, lim.value).unwrap();
+    for lim in &table.abi.wasm_limit {
+        writeln!(
+            out,
+            "pub const WASM_LIMIT_{}: usize = {};",
+            lim.name, lim.value
+        )
+        .unwrap();
     }
-    out.push_str("\npub const ABI_LIMITS: &[AbiLimit] = &[\n");
-    for lim in &table.abi.limit {
+    out.push_str("\npub const ABI_WASM_LIMITS: &[AbiLimit] = &[\n");
+    for lim in &table.abi.wasm_limit {
         writeln!(
             out,
             "    AbiLimit {{ name: {:?}, c_name: {:?}, js_name: {:?}, kt_name: {:?}, value: {}, doc: {:?}, reason: {:?} }},",
@@ -356,6 +372,26 @@ fn emit(table: &Table) -> String {
         }
         out.push_str("];\n");
     }
+
+    out.push_str("\npub const ABI_SUB_ENUMS: &[AbiSubEnum] = &[\n");
+    for group in &table.abi.sub_enum {
+        writeln!(
+            out,
+            "    AbiSubEnum {{ rust_mod: {:?}, js_prefix: {:?}, kt_prefix: {:?}, items: &[",
+            group.rust_mod, group.js_prefix, group.kt_prefix
+        )
+        .unwrap();
+        for c in &group.item {
+            writeln!(
+                out,
+                "        AbiConst {{ name: {:?}, c_name: {:?}, value: {}, doc: {:?} }},",
+                c.name, c.c_name, c.value, c.doc
+            )
+            .unwrap();
+        }
+        out.push_str("    ] },\n");
+    }
+    out.push_str("];\n");
 
     // Host enum
     out.push_str(

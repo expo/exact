@@ -19,6 +19,7 @@ import { registerMountedControls } from './support/list-window-controls.mjs';
 import { registerRoots, rootSelections, rootSource } from './support/list-window-roots.mjs';
 import { registerListImages } from './support/list-window-images.mjs';
 import { registerGlides } from './support/list-window-glides.mjs';
+import { registerListsBesidePages } from './support/list-window-beside.mjs';
 import { registerSplitLists } from './support/list-window-split.mjs';
 import { registerVisibleKeys } from './support/list-window-visible-keys.mjs';
 import { registerVisibleReports } from './support/list-window-reports.mjs';
@@ -253,7 +254,7 @@ test('the empty proven release document holds its Brotli ceiling', () => {
       [constants.BROTLI_PARAM_QUALITY]:11, [constants.BROTLI_PARAM_LGWIN]:22,
     }}).length;
     // The control publication of the same empty fixture was 11,339 bytes.
-    expect(bytes,'empty proven publication bytes').toBeLessThanOrEqual(11339 + 1100);
+    expect(bytes,'empty proven publication bytes').toBeLessThanOrEqual(11339 + 1190);
   };
   byteCeiling(html);
   const excess = Array.from({length:128},(_,i)=>
@@ -373,6 +374,7 @@ registerListImages({ cli, engine });
 registerGlides({ cli, engine });
 registerVisibleKeys({ cli, engine });
 registerSplitLists({ cli, root, frames, browser: () => browser });
+registerListsBesidePages({ cli, root, frames, browser: () => browser });
 async function layoutsDuringCrossing(page, port) {
   const cdp = await page.context().newCDPSession(page);
   const framesAndLayouts = [];

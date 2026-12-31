@@ -61,7 +61,11 @@ component Feed
 "#;
 
 fn boot() -> Host {
-    let mut h = Host::new(&contract::compile(SOURCE).unwrap());
+    boot_from(SOURCE)
+}
+
+fn boot_from(source: &str) -> Host {
+    let mut h = Host::new(&contract::compile(source).unwrap());
     h.engine.select_dialog_commands().unwrap();
     h.engine.open("/").unwrap();
     assert!(h.apply(&Op::Present).starts_with("taken"));
@@ -416,5 +420,68 @@ component App
         );
         assert!(h.apply(&Op::Present).starts_with("taken"));
         assert_eq!(command(&h.scene), expected);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn rows_with_ids_beside_a_dialog_leave_a_scroll_report_the_published_scene() {
+    let source = SOURCE
+        .replace("testId=`item-${i}`", "testId=`item-${i}` id=`row-${i}`")
+        .replace("list testId=\"feed\"", "list testId=\"feed\" id=\"feed\"");
+    let mut h = boot_from(&source);
+    let port = target(&mut h, "feed");
+    let button = target(&mut h, "target");
+    let before = h.engine.table_work().unwrap().pending_projected;
+    for tick in 1..=96 {
+        let y = tick * 128 + tick % 2;
+        assert_eq!(scroll(&mut h, port, y), Verdict::Accepted, "tick {tick}");
+    }
+    let after = h.engine.table_work().unwrap().pending_projected;
+    assert_eq!(after, before);
+    compare(&h, button, port);
+}
+
+#[cfg(all(debug_assertions, exact_invokers))]
+#[test]
+fn pending_input_walks_for_a_new_or_removed_element_with_a_dialogs_id_alone() {
+    let source = r#"routes nav
+  home "/"
+component App
+  state edits = 0
+  action edit
+    edits = edits + 1
+  view
+    column
+      button "Edit" press=edit testId="edit"
+      button "Open" commandfor="panel" command="show-modal" testId="open"
+      if edits == 1
+        text "A" id="count"
+      if edits == 3
+        text "A" id="panel"
+      dialog id="panel" testId="panel"
+        text "Details"
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    h.engine.open("/").unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    let open = h.node("open");
+    let panel = Some(h.node("panel"));
+    let command = |s: &exact_scene::Snapshot| {
+        s.row::<exact_scene::Invocation>(open)
+            .map(|(call, _)| call.target)
+    };
+    // Another id comes and goes, then the dialog's own does, before the dialog.
+    for (expected, walk) in [(panel, false), (panel, false), (None, true), (panel, true)] {
+        assert_eq!(h.apply(&Op::Press("edit")), "(Queued, Accepted)");
+        let before = h.engine.table_work().unwrap().pending_projected;
+        assert_eq!(h.engine.with_input_scene(command).unwrap(), expected);
+        assert_eq!(
+            h.engine.table_work().unwrap().pending_projected > before,
+            walk
+        );
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        assert_eq!(command(&h.scene), expected);
+        crate::work_tests::in_place_equals_rebuild(&mut h.engine);
     }
 }

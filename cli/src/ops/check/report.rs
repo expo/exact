@@ -101,9 +101,9 @@ pub(super) fn check_report(
         let compiled = session.check_target(&path, request.host, &mut report.files);
         let mut account = false;
         let (plan, map, is_origin) = match compiled {
-            Ok(Ordinary(plan, map)) if host == "ios" => {
-                match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
-                    Ok(plan) => Some((plan, map, false)),
+            Ok(Ordinary(mut plan, map)) if host == "ios" => {
+                match exact_apple_tool::build::admit_ordinary(&mut plan, &map) {
+                    Ok(()) => Some((plan, map, false)),
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
                         None
@@ -287,7 +287,6 @@ pub(super) fn check_report(
     if let Some((host, mut plan, ref map, is_origin, account)) = admission_plan {
         if !is_origin {
             match host {
-                "ios" => ios::select_scroll_views(&mut plan, map),
                 "macos" => exact_macos::admit::select_scroll_views(&mut plan, map),
                 "android" => map.select_native_scroll_views(&mut plan, host, |_, _| ()),
                 "linux" => linux::select_scroll_views(map, &mut plan),
@@ -301,11 +300,15 @@ pub(super) fn check_report(
         if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
             // Play's worker takes the icon from `--icon` and sets its own version.
             let play = profile(request).is_some_and(|p| p.eq_ignore_ascii_case("play"));
-            if matches!(request.verb, "check" | "build") && !play {
-                findings.extend(icon_warning(manifest, app_dir, "Android"));
-                if let Err(message) =
-                    exact_android_tool::HybridVerifyOptions::check_apk_version(manifest)
-                {
+            if matches!(request.verb, "check" | "build") {
+                use exact_android_tool::HybridVerifyOptions;
+                let checked = if play {
+                    HybridVerifyOptions::check_play_renderer(manifest)
+                } else {
+                    findings.extend(icon_warning(manifest, app_dir, "Android"));
+                    HybridVerifyOptions::check_apk_version(manifest)
+                };
+                if let Err(message) = checked {
                     findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                 }
             }
@@ -356,6 +359,10 @@ pub(super) fn check_report(
             }
         }
         findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
+        let unused = settings.and_then(|m| contract::native::unused_share_target(m, host));
+        findings.extend(
+            unused.map(|why| Diagnostic::new(ids::CHECK_WARNING, why).actual("share_target")),
+        );
         if let Some(message) =
             exact_macos::admit::unsaved(&plan).filter(|_| host == "macos" && !is_origin)
         {
@@ -413,7 +420,8 @@ pub(super) fn check_report(
         let watch = ios
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let watch = watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry));
+        let watch =
+            watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry, true));
         let watch = watch.and_then(|result| match result {
             Ok(product) => Some(product),
             Err(errors) => {
@@ -574,6 +582,13 @@ pub(super) fn check_report(
                         if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
                             continue;
                         }
+                        if key == "NSFaceIDUsageDescription"
+                            && map.admitted_manifest().is_some_and(|(m, _)| {
+                                exact_library_build::services_need(app_dir, &m.json).secrets
+                            })
+                        {
+                            continue;
+                        }
                         let field = format!("apple.permissions.{key}");
                         let message = format!(
                             "No selected iOS or watchOS provider copies {field:?} from app.json to Info.plist. Check the supported grants in modules/AUTHORING.md or remove the unused entry."
@@ -636,7 +651,7 @@ pub(super) fn check_report(
         }
         if !is_origin {
             findings.extend(admit::app_module(&ctx, request, bundles.as_mut()));
-            findings.extend(admit::android_driver(&ctx, request.verb));
+            findings.extend(admit::android_tools(&ctx, request.verb));
         }
         if host == "linux" {
             if !is_origin {
@@ -702,18 +717,6 @@ pub(super) fn check_report(
             }
         }
         if host == "windows" {
-            for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
-                let name = key.trim_start_matches("prop.");
-                let hint = format!(
-                    "Remove `{name}` or use a video on the web, iOS, macOS, Android or Linux."
-                );
-                refuse(
-                    format!("The `{host}` host cannot play part of a video. {hint}"),
-                    Some(key.into()),
-                    Some(hint),
-                    [AdmissionSite::Binding(id)].into(),
-                );
-            }
             for refusal in windows::check(
                 app_dir,
                 map,
@@ -742,9 +745,16 @@ pub(super) fn check_report(
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
             let has_app_code = exact_android_tool::app_code::present(app_dir);
             if has_app_code {
+                let installed_missing_sdk =
+                    std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some_and(|root| {
+                        let root = std::path::PathBuf::from(root);
+                        !root.join("app-library/sdk/Cargo.toml").is_file()
+                            && !exact_toolchain::manifest(&root)
+                                .is_ok_and(|core| core.parts.contains_key("android-builder"))
+                    });
                 let has_pack = pack
                     || request.flags.get("export-host-pack") == Some(&true)
-                    || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+                    || installed_missing_sdk
                     || (cfg!(windows) && request.verb == "build");
                 if let Err(message) = exact_android_tool::app_code::check_android(
                     app_dir,
@@ -752,9 +762,9 @@ pub(super) fn check_report(
                     map.collection_source().is_some(),
                     has_pack,
                 ) {
-                    let key = exact_android_tool::app_code::detect(app_dir)
+                    let key = exact_android_tool::app_code::detect_all(app_dir)
                         .ok()
-                        .flatten()
+                        .and_then(|v| v.into_iter().next())
                         .map(|(lang, _)| lang.file_name().to_owned())
                         .unwrap_or_else(|| "app.rs".into());
                     refuse(message, Some(key), None, Default::default());
@@ -904,6 +914,7 @@ pub(super) fn check_report(
                 refuse(message, Some("command.copyText".into()), None, [].into());
             }
         }
+        admit::name_bar_buttons(&ctx, &mut ios_refusals);
         for r in ios_refusals {
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
@@ -1007,10 +1018,20 @@ pub(super) fn check_report(
     {
         let app_dir = path.parent().unwrap_or(&request.cwd);
         if path.file_name().and_then(|s| s.to_str()) == Some("app.contract") {
-            // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
-            let release = request.flags.get("release") == Some(&true);
-            if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
+            let manifest_json = contract::Manifest::read(app_dir)
+                .ok()
+                .map(|m| m.json)
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(message) =
+                exact_library_build::check_service_grants(app_dir, &manifest_json, None)
+            {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+            } else {
+                // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
+                let release = request.flags.get("release") == Some(&true);
+                if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
+                    findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                }
             }
         }
     }
@@ -1058,9 +1079,10 @@ fn check_rust_app_code(
     host: Option<&str>,
     release: bool,
 ) -> Result<(), String> {
-    let Some((exact_library_build::Language::Rust, _)) = exact_library_build::detect(app)? else {
+    let langs = exact_library_build::detect_all(app)?;
+    if !langs.iter().any(|(l, _)| l.needs_plans()) {
         return Ok(());
-    };
+    }
     if !app.join("app.contract").is_file() {
         return Ok(());
     }
@@ -1068,11 +1090,29 @@ fn check_rust_app_code(
     let sdk = contract::root::sdk_root();
     let root = if sdk.join("app-library/sdk/Cargo.toml").is_file() {
         sdk.canonicalize().unwrap_or_else(|_| sdk.to_path_buf())
+    } else if host == Some("android") && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+        exact_toolchain::manifest(sdk)
+            .ok()
+            .and_then(|core| {
+                exact_toolchain::install_core_parts(
+                    sdk,
+                    &core,
+                    exact_toolchain::Use::AndroidBuild,
+                    app,
+                )
+                .ok()
+            })
+            .and_then(|mut parts| parts.remove("android-builder").map(|p| p.directory))
+            .filter(|dir| dir.join("app-library/sdk/Cargo.toml").is_file())
+            .unwrap_or_else(contract::root::checkout)
     } else {
         contract::root::checkout()
     };
     let work = exact_library_build::check_work_dir(app);
-    let target = check_rust_target(host);
+    let has_rust = langs
+        .iter()
+        .any(|(l, _)| *l == exact_library_build::Language::Rust);
+    let target = check_rust_target(host, has_rust);
     exact_library_build::Package {
         app,
         root: &root,
@@ -1082,10 +1122,10 @@ fn check_rust_app_code(
         env: &[],
         plans: Some(&plans),
     }
-    .check(release)
+    .check_all(release)
 }
 
-fn check_rust_target(host: Option<&str>) -> String {
+fn check_rust_target(host: Option<&str>, has_rust: bool) -> String {
     let native = exact_library_build::host_target();
     let want = match host {
         Some("ios") if cfg!(target_os = "macos") => Some(if cfg!(target_arch = "aarch64") {
@@ -1099,6 +1139,9 @@ fn check_rust_target(host: Option<&str>) -> String {
     let Some(want) = want else {
         return native;
     };
+    if !has_rust {
+        return want.to_owned();
+    }
     static SYSROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     let sysroot = SYSROOT.get_or_init(|| {
         std::process::Command::new("rustc")

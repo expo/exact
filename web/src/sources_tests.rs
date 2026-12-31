@@ -191,6 +191,9 @@ component App:
     let compiled = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     plan.facts.covered_regions.set(true);
+    let helpers = super::helpers(&plan);
+    assert!(helpers.contains("function $scalar("));
+    assert!(!helpers.contains("function $record("));
     let turn = crate::mutation::plan_transaction(&plan);
     let wired = super::wire(&plan, turn, &Default::default(), false, false).unwrap();
     let turn = wired.split_once("function turn(body,retry){").unwrap().1;
@@ -251,7 +254,7 @@ component App:
     .unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
-    let app = super::decode_app(&plan, ty, "items", Some("1")).unwrap();
+    let app = super::decode_app(&plan, ty, "items", Some("1"), super::Marks::Strict).unwrap();
     let json = super::decode(&plan, ty, "v", None).unwrap();
     crate::tests::run_js(&format!(
         r#"{}{}
@@ -272,8 +275,103 @@ component App:
           if (fields.size !== 2) throw Error('field tables: ' + fields.size);
         }}"#,
         super::helpers(&plan),
-        super::APP_FIELDS,
+        super::app_fields(&plan),
     ));
+}
+
+#[test]
+fn sibling_lists_share_a_reader_but_read_every_record_in_order() {
+    let source = r#"type Item = { label: string, enabled: bool = true, rank: number = 0 }
+type Group = { first: Item[], last: Item[] }
+component App:
+  resource group = load() as shape Group
+  view:
+    text group.first.length.toString()
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let decoder = super::decode_app(
+        &plan,
+        plan.resources[0].ty,
+        "group",
+        Some("app"),
+        super::Marks::Strict,
+    )
+    .unwrap();
+    assert_eq!(
+        decoder.matches(r#"["label","enabled","rank"]"#).count(),
+        1,
+        "{decoder}"
+    );
+    crate::tests::run_js(&format!(
+        r#"{}{}
+        const decode=(v,app)=>{decoder};
+        let n=0;
+        const item=Object.create({{get label(){{return String(++n)}}}});
+        const reply={{first:[item],last:[item,{{label:'3',enabled:false}}]}};
+        if(JSON.stringify(decode(reply,1))!=='[[["1",true,0]],[["2",true,0],["3",false,0]]]')throw Error('record order');
+        let error;
+        try{{decode(reply,0)}}catch(e){{error=e.message}}
+        if(error!=='field `first`: field `label` is missing'||n!==2)throw Error(error);
+        "#,
+        super::helpers(&plan),
+        super::app_fields(&plan),
+    ));
+}
+
+#[test]
+fn a_deep_tree_of_sibling_lists_reads_each_type_once() {
+    // Two lists at each of 31 levels have 2^31 paths. Reading every path would never end.
+    let mut source = String::from("type T0 = { enabled: bool }\n");
+    for level in 1..=31 {
+        let below = level - 1;
+        source += &format!("type T{level} = {{ first: T{below}[], last: T{below}[] }}\n");
+    }
+    source += "component App:\n  resource tree = load() as shape T31\n  view:\n    text tree.first.length.toString()\n";
+    let (done, decoded) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        let ty = plan.resources[0].ty;
+        done.send(super::decode_app(
+            &plan,
+            ty,
+            "tree",
+            Some("app"),
+            super::Marks::Strict,
+        ))
+    });
+    let limit = std::time::Duration::from_secs(30);
+    let decoder = decoded.recv_timeout(limit).expect("a finished reader");
+    assert_eq!(decoder.unwrap().matches(r#"["enabled"]"#).count(), 1);
+}
+
+#[test]
+fn each_mutation_keeps_its_own_reply_sources() {
+    let raw = contract::compile(
+        r#"component App:
+  mutation first as shape string
+  mutation second as shape string
+  mutation third as shape string
+  action save:
+    send first = local()
+    send second = remote()
+    send third = remote()
+  action retry:
+    send third = local()
+  view:
+    column:
+      button "Save" press=save
+      button "Retry" press=retry
+"#,
+    )
+    .unwrap();
+    let mut plan = crate::plan::Plan::new(&raw);
+    plan.facts.app_module.exports.insert("local".into());
+    assert_eq!(
+        [2, 1, 0].map(|i| super::sends_app(&plan, i)),
+        [true, false, true]
+    );
 }
 
 #[test]
@@ -287,7 +385,7 @@ component App:
     let compiled = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
-    let decoder = super::decode_app(&plan, ty, "item", Some("app")).unwrap();
+    let decoder = super::decode_app(&plan, ty, "item", Some("app"), super::Marks::Strict).unwrap();
     // Required scalars share the validator even beside an optional field and a default.
     assert!(!decoder.contains("v=>$scalar("), "{decoder}");
     let json = super::decode(&plan, ty, "v", None).unwrap();
@@ -320,7 +418,7 @@ component App:
         refuses({{id:1n}},'field `id`: expected a string, got a bigint');
         refuses(()=>1,'expected an object, got a function');"#,
         super::helpers(&plan),
-        super::engine_words(&plan, super::APP_FIELDS.into()),
+        super::app_fields(&plan),
     );
     crate::tests::run_js(&script);
 }

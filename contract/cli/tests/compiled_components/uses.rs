@@ -254,9 +254,7 @@ fn a_body_and_its_fill_are_read_where_they_stand() {
                 Body(line) => vec![above + line],
                 Nowhere => Vec::new(),
             };
-            // One compile says at most twenty warnings.
-            let shown = expected.len().min(20);
-            assert_eq!(lines, expected[..shown], "{id}, {uses} calls\n{src}");
+            assert_eq!(lines, expected, "{id}, {uses} calls\n{src}");
         }
     }
 }

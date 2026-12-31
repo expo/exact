@@ -16,7 +16,17 @@ impl List {
             return (requested.max(-index.leading()), 0);
         }
         let steps = self.placement.steps_back;
-        let Some(first) = self.window_rows().next() else {
+        // A reveal can keep its row mounted apart. Step back from the rows around the viewport.
+        let shown = index.band(self.offset, self.offset + height).start;
+        let mut run = None::<Range<usize>>;
+        for row in self.window_rows() {
+            match &mut run {
+                Some(run) if run.end == row => run.end += 1,
+                Some(_) if row > shown => break,
+                _ => run = Some(row..row + 1),
+            }
+        }
+        let Some(Range { start: first, .. }) = run else {
             return (end, 0);
         };
         if first == 0 || index.range_measured(0..first) {
@@ -241,7 +251,7 @@ impl List {
         })
     }
 
-    fn window_mounts(&self) -> &[Mounted] {
+    pub(super) fn window_mounts(&self) -> &[Mounted] {
         #[cfg(exact_list_pins)]
         if let Some(pins) = self.options.policy.as_ref().and_then(|r| r.pins.as_ref()) {
             let ordinary =

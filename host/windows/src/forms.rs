@@ -1,8 +1,10 @@
 //! Any number of fields, of which the window edits one (LLP 1271.002).
 //!
 //! This is the engine thread's half. The window's half is `win32/forms.rs`.
+#[cfg(feature = "field-decorations")]
+pub(crate) mod decorations;
 use crate::{
-    field::{Event, Face, Keyboard},
+    field::{Copied, Event, Face, Keyboard, Paste},
     Host, Input, Sources, Targets,
 };
 use display::{host::Editor, EditorCommand, Rect};
@@ -14,6 +16,16 @@ use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 /// The text a field holds when its author sets no limit.
 pub const MOST: usize = 1 << 20;
+
+// The caret, hit testing and scrolling share a uniform pitch. Leave room
+// for a first-level heading even on a line that starts out empty.
+pub(crate) fn line_height(height: Option<f32>, size: f32, markdown: bool) -> Option<f32> {
+    if markdown {
+        Some(height.unwrap_or_default().max(2.1 * size))
+    } else {
+        height.filter(|&h| h > 0.)
+    }
+}
 
 /// The font and line box of a field's text, as the painter resolves them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,7 +49,12 @@ pub struct Active {
     pub face: Face,
     pub style: Style,
     pub published: Published,
+    #[cfg(feature = "field-decorations")]
+    pub decorations: Option<Box<[exact_windows_editor::Decoration]>>,
+    pub high_contrast: bool,
     pub writing_suggestions: bool,
+    /// Set for a field that hears `paste`: whether its action reads the HTML.
+    pub pastes: Option<bool>,
     /// The visible part of the field's border box. A press on its padding
     /// moves the caret.
     pub outer: Rect,
@@ -54,6 +71,51 @@ pub struct Shown {
     pub active: Option<Active>,
 }
 
+#[cfg(any(
+    windows,
+    all(test, feature = "field-decorations", feature = "field-markdown")
+))]
+pub(crate) struct FieldPaint {
+    pub top: Top,
+    #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
+    pub markdown: Option<Box<MarkdownPaint>>,
+    #[cfg(feature = "field-decorations")]
+    pub runs: Option<Box<[exact_windows_editor::Decoration]>>,
+}
+
+#[cfg(all(
+    any(test, windows),
+    feature = "field-decorations",
+    feature = "field-markdown"
+))]
+pub(crate) struct MarkdownPaint {
+    version: (Field, u64, u64, bool),
+    view: exact_windows_editor::Markdown,
+    visible: std::ops::Range<usize>,
+}
+
+#[cfg(all(
+    any(test, windows),
+    feature = "field-decorations",
+    feature = "field-markdown"
+))]
+impl FieldPaint {
+    pub fn prepare_markdown(&mut self, start: usize, text: &str) {
+        let Some(markdown) = &mut self.markdown else {
+            return;
+        };
+        let visible = start..start + text.encode_utf16().count();
+        if markdown.visible != visible {
+            let mut runs = markdown.view.field_runs(visible.clone());
+            for run in &mut runs {
+                run.rgba = run.field_ink(markdown.version.3);
+            }
+            self.runs = Some(runs);
+            markdown.visible = visible;
+        }
+    }
+}
+
 struct Form {
     field: Field,
     ledger: Ledger,
@@ -61,6 +123,57 @@ struct Form {
 }
 
 impl Form {
+    #[cfg(all(
+        any(test, windows),
+        feature = "field-decorations",
+        feature = "field-markdown"
+    ))]
+    fn paint_markdown(
+        &self,
+        fields: &mut HashMap<u32, FieldPaint>,
+        focused: bool,
+        contrast: bool,
+    ) -> bool {
+        let node = self.field.node;
+        if self.ledger.text().is_empty() {
+            return false;
+        }
+        let version = (
+            self.field,
+            self.ledger.serial(),
+            self.ledger.applied(),
+            contrast,
+        );
+        if let Some(paint) = fields
+            .get_mut(&node)
+            .filter(|p| p.markdown.as_ref().is_some_and(|m| m.version == version))
+        {
+            paint.top = self.top;
+            return true;
+        }
+        // After a keystroke the native editor owns the new layout. Rebuild
+        // the page's index only when the field loses focus.
+        if focused {
+            return false;
+        }
+        let doc = exact_windows_editor::Document::new(self.field, 0, self.ledger.text())
+            .expect("field text fits the editor")
+            .with_markdown();
+        fields.insert(
+            node,
+            FieldPaint {
+                top: self.top,
+                markdown: Some(Box::new(MarkdownPaint {
+                    version,
+                    view: doc.markdown().unwrap(),
+                    visible: 0..0,
+                })),
+                runs: None,
+            },
+        );
+        true
+    }
+
     /// Text that the app or a tool wrote is shown from its start.
     fn written(&mut self, write: impl FnOnce(&mut Ledger)) {
         let serial = self.ledger.serial();
@@ -75,8 +188,16 @@ impl Form {
 pub(crate) struct Forms {
     fields: HashMap<u32, Form>,
     mounted: Arc<[Field]>,
+    /// The mounted elements with `autofocus`. Each asks for the focus once.
+    asked: Vec<Field>,
     revision: Option<(u64, u64)>,
     focus: Option<Editor>,
+    /// Whether the app has heard that this editor has the focus.
+    heard: bool,
+    /// The element that had the focus at the last call, with its generation.
+    was: Option<(u32, u32)>,
+    /// Another window has the keyboard. The page keeps its focus and hears that the field lost it.
+    pub away: bool,
     serial: u64,
 }
 
@@ -92,15 +213,24 @@ impl Forms {
             if left.is_some() && left == host.focus() {
                 host.set_focus(None);
             }
-            let next = host.focused_field().and_then(|node| {
+            let known = |node| {
                 let generation = host.snapshot().item(node)?.node.generation;
                 Some((node, generation))
-            });
-            if next == self.focus.map(|f| (f.node, f.generation)) {
+            };
+            let next = host.focused_field().and_then(known);
+            let now = host.focus().and_then(known);
+            let same = next == self.focus.map(|f| (f.node, f.generation));
+            if same && (next.is_none() || self.heard != self.away) {
+                self.was = now.filter(|_| !self.away);
                 break;
             }
-            if let Some(old) = self.focus.take() {
-                host.editor_focus(old, false, None)?;
+            let old = self.focus.take();
+            if let Some(old) = old.filter(|_| std::mem::take(&mut self.heard)) {
+                let other = now.filter(|_| !self.away);
+                host.editor_focus(old, false, other)?;
+                self.was = Some((old.node, old.generation)).filter(|_| !self.away);
+                // The app can have moved the focus on.
+                continue;
             }
             if let Some((node, generation)) = next {
                 self.serial += 1;
@@ -110,7 +240,10 @@ impl Forms {
                     serial: self.serial,
                 };
                 self.focus = Some(editor);
-                host.editor_focus(editor, true, None)?;
+                if !self.away {
+                    self.heard = true;
+                    host.editor_focus(editor, true, self.was)?;
+                }
             }
         }
         Ok(())
@@ -122,8 +255,8 @@ impl Forms {
         if self.revision.replace((session, revision)) == Some((session, revision)) {
             return;
         }
+        self.autofocus(host, session);
         let mut mounted = Vec::new();
-        let mut focus = None;
         for node in host.mounted_fields() {
             let Some(item) = host.snapshot().item(node) else {
                 continue;
@@ -143,11 +276,6 @@ impl Forms {
                     let ledger = Ledger::new(given);
                     let top = Top::default();
                     self.fields.insert(node, Form { field, ledger, top });
-                    let meta = host.companion().nodes.get(&node);
-                    let wants = meta.and_then(|m| m.preferences.as_ref());
-                    if wants.is_some_and(|p| p.autofocus) && host.displayed(node) {
-                        focus = focus.or(Some(node));
-                    }
                 }
             }
             // The page can publish a value that is older than the person's text.
@@ -157,8 +285,33 @@ impl Forms {
         if *self.mounted != *mounted {
             self.mounted = mounted.into();
         }
-        if host.focus().is_none() && focus.is_some() {
-            host.set_focus(focus);
+    }
+
+    /// Give a page without a focus to the first new element that asks for it and can take it.
+    fn autofocus<C: Sources>(&mut self, host: &mut Host<C>, session: u64) {
+        let nodes = host.companion().nodes.iter();
+        let asks = nodes.filter(|(_, m)| m.preferences.as_ref().is_some_and(|p| p.autofocus));
+        let asked: Vec<_> = asks
+            .filter_map(|(&node, _)| {
+                let generation = host.snapshot().item(node)?.node.generation.into();
+                Some(Field {
+                    session,
+                    generation,
+                    node,
+                })
+            })
+            .collect();
+        let before = std::mem::replace(&mut self.asked, asked);
+        let new = |node: u32| {
+            let field = self.asked.iter().find(|f| f.node == node);
+            field.is_some_and(|f| !before.contains(f))
+        };
+        if host.focus().is_none() && self.asked.iter().any(|f| new(f.node)) {
+            let order = host.snapshot().all_reading_order();
+            let first = order.into_iter().find(|&n| new(n) && host.takes_focus(n));
+            if first.is_some() {
+                host.set_focus(first);
+            }
         }
     }
 
@@ -174,6 +327,7 @@ impl Forms {
         };
         match event {
             Event::Draft(sent, marked) => self.edit(host, sent, marked)?,
+            Event::Paste(paste) => self.paste(host, *paste)?,
             Event::CompositionStart(field, serial) => {
                 self.read(host);
                 let form = self.fields.get(&field.node);
@@ -248,6 +402,33 @@ impl Forms {
         self.fields.get(&node).map(|form| form.ledger.text())
     }
 
+    /// The action hears of the paste before the field's `input`, as in a browser. The window
+    /// has the text in its editor already and takes it back if the action keeps it out.
+    fn paste<C: Sources>(&mut self, host: &mut Host<C>, paste: Paste) -> Result<(), String> {
+        let Paste {
+            field,
+            copied,
+            sent,
+        } = paste;
+        self.read(host);
+        let mounted = |form: &&mut Form| form.field == field;
+        if self.fields.get_mut(&field.node).filter(mounted).is_none() {
+            return Ok(());
+        }
+        let prevented = host.paste(field.node, &copied.text, copied.html.as_deref())?;
+        self.read(host);
+        let Some(sent) = sent else {
+            return Ok(());
+        };
+        if !prevented {
+            return self.edit(host, sent, false);
+        }
+        if let Some(form) = self.fields.get_mut(&field.node).filter(mounted) {
+            form.ledger.refuse(&sent);
+        }
+        Ok(())
+    }
+
     fn edit<C: Sources>(
         &mut self,
         host: &mut Host<C>,
@@ -282,12 +463,42 @@ impl Forms {
         Ok(())
     }
 
-    /// Where each scrolled field's text starts, for the painter.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn tops(&self, tops: &mut HashMap<u32, Top>) {
-        tops.clear();
-        let scrolled = self.fields.iter().filter(|(_, f)| f.top != Top::default());
-        tops.extend(scrolled.map(|(&node, form)| (node, form.top)));
+    /// Only scrolled or decorated fields need anything beyond their label.
+    #[cfg(windows)]
+    pub fn paint_fields<C: Sources>(&self, _host: &Host<C>, fields: &mut HashMap<u32, FieldPaint>) {
+        fields.retain(|node, _| self.fields.contains_key(node));
+        for (&node, form) in &self.fields {
+            #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
+            if _host
+                .companion()
+                .node(node)
+                .is_some_and(|m| m.markup_markdown)
+                && form.paint_markdown(
+                    fields,
+                    self.focus.is_some_and(|f| f.node == node),
+                    _host.palette_at(node).contrast().is_some(),
+                )
+            {
+                continue;
+            }
+            let paint = FieldPaint {
+                top: form.top,
+                #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
+                markdown: None,
+                #[cfg(feature = "field-decorations")]
+                runs: decorations::field(_host, node, form.ledger.text()),
+            };
+            #[cfg(feature = "field-decorations")]
+            if paint.runs.is_some() {
+                fields.insert(node, paint);
+                continue;
+            }
+            if form.top != Top::default() {
+                fields.insert(node, paint);
+            } else {
+                fields.remove(&node);
+            }
+        }
     }
 
     /// Describe the editor for the frame that `host` has just presented.
@@ -330,21 +541,26 @@ impl Forms {
         let paper = covers.and_then(|c| c.paper).map(|argb| argb << 8 | 255);
         face.colors = Some((paper.unwrap_or(palette.canvas()), host.text_ink(node)));
         let facts = meta.paragraph.unwrap_or_default();
+        let size = if facts.size > 0. { facts.size } else { 16. };
         Some(Active {
+            high_contrast: palette.contrast().is_some(),
             writing_suggestions: !face.secure
                 && mode.and_then(|p| p.writing_suggestions).unwrap_or(true),
             face,
             style: Style {
                 family: facts.family,
-                size: if facts.size > 0. { facts.size } else { 16. },
+                size,
                 weight: if facts.weight > 0 { facts.weight } else { 400 },
                 italic: meta.font_slant != 0,
                 spacing: facts.spacing,
                 tabular: facts.numeric != 0,
                 rtl: wrap.is_some() && facts.rtl.unwrap_or(false),
-                line_height: facts.line_height.filter(|&h| h > 0.),
+                line_height: line_height(facts.line_height, size, meta.markup_markdown),
                 wrap,
             },
+            #[cfg(feature = "field-decorations")]
+            decorations: decorations::field(host, node, &published.text),
+            pastes: host.pastes(node),
             published,
             outer: grid.rect(outer.rect.intersect(outer.clip)),
             clip,
@@ -376,7 +592,10 @@ pub(crate) fn append(kept: &mut Vec<EditorCommand>, mut next: Vec<EditorCommand>
     if kept.is_empty() {
         *kept = next;
     } else if !next.is_empty() {
-        if kept.iter().any(|c| matches!(c, EditorCommand::Replace(_))) {
+        if kept
+            .iter()
+            .any(|c| matches!(c, EditorCommand::Replace(_) | EditorCommand::Format(_)))
+        {
             forget_places(&mut next);
         }
         kept.append(&mut next);
@@ -385,7 +604,11 @@ pub(crate) fn append(kept: &mut Vec<EditorCommand>, mut next: Vec<EditorCommand>
 
 #[cfg(any(windows, test))]
 fn forget_places(commands: &mut Vec<EditorCommand>) {
-    commands.retain(|c| matches!(c, EditorCommand::Replace(edit) if edit.range.is_none()));
+    commands.retain(|c| match c {
+        EditorCommand::Replace(edit) => edit.range.is_none(),
+        EditorCommand::Format(_) => true,
+        _ => false,
+    });
 }
 
 /// Commands wait for the field's draft and its keyboard focus. Take the queue
@@ -434,12 +657,18 @@ impl Commands {
         follow: &std::cell::Cell<bool>,
         mut select: impl FnMut([u32; 2], bool) -> Result<(), E>,
         mut replace: impl FnMut(&display::TextReplacement) -> Result<bool, E>,
+        mut format: impl FnMut(&[String; 2]) -> Result<bool, E>,
     ) -> Result<(), E> {
         for command in self.pending.take() {
             match command {
                 EditorCommand::Range {
                     offsets, backward, ..
                 } => select(offsets, backward)?,
+                EditorCommand::Format(words) => {
+                    if !format(&words)? {
+                        continue;
+                    }
+                }
                 EditorCommand::Replace(edit) => {
                     if !replace(&edit)? {
                         continue;
@@ -494,6 +723,17 @@ impl Targets {
     pub fn composition_start(&self, field: Field, serial: u64) -> crate::Message {
         let mut message = self.capture(Input::Tick);
         message.field = Some(Event::CompositionStart(field, serial));
+        message
+    }
+
+    /// A paste into a field that hears of it, with the edit that it made.
+    pub fn paste(&self, field: Field, copied: Copied, sent: Option<Sent>) -> crate::Message {
+        let mut message = self.capture(Input::Tick);
+        message.field = Some(Event::Paste(Box::new(Paste {
+            field,
+            copied,
+            sent,
+        })));
         message
     }
 
@@ -555,12 +795,13 @@ mod tests {
     }
 
     #[test]
-    fn only_replacements_without_offsets_survive_composition() {
+    fn edits_at_the_live_selection_survive_composition() {
+        let bold = || EditorCommand::Format(Box::new(["bold".into(), String::new()]));
         for already_composing in [false, true] {
             let commands = Commands::default();
             commands.held.set(true);
             commands.install(
-                vec![replace("old", Some([0, 1])), replace("live", None)],
+                vec![replace("old", Some([0, 1])), replace("live", None), bold()],
                 already_composing,
             );
             if !already_composing {
@@ -570,7 +811,7 @@ mod tests {
             assert!(commands.can_settle(false));
             commands.held.take();
             assert!(commands.ready());
-            assert_eq!(commands.pending.take(), [replace("live", None)]);
+            assert_eq!(commands.pending.take(), [replace("live", None), bold()]);
         }
     }
 
@@ -596,6 +837,7 @@ mod tests {
                             doc.replacement(edit.range, &edit.text, AfterReplacement::Preserve);
                         Ok::<_, ()>(result.is_ok())
                     },
+                    |_| panic!(),
                 )
                 .unwrap();
             assert_eq!(follow.get(), accepted);
@@ -614,5 +856,50 @@ mod tests {
             renewed.pending.take(),
             [replace("X", None), replace("Z", None)]
         );
+    }
+}
+
+#[test]
+fn markdown_reserves_heading_space_even_with_tight_leading() {
+    assert_eq!(line_height(Some(16.), 16., true), Some(33.6));
+    assert_eq!(line_height(Some(40.), 16., true), Some(40.));
+    assert_eq!(line_height(Some(16.), 16., false), Some(16.));
+}
+
+#[cfg(all(test, feature = "field-decorations", feature = "field-markdown"))]
+mod markdown {
+    use super::*;
+
+    fn form(text: &str) -> Form {
+        Form {
+            field: Field {
+                node: 1,
+                session: 2,
+                generation: 3,
+            },
+            ledger: Ledger::new(Some(text)),
+            top: Top::default(),
+        }
+    }
+
+    #[test]
+    fn focus_keeps_the_markdown_window_until_an_edit() {
+        let mut form = form("**a**");
+        let mut fields = HashMap::new();
+        assert!(form.paint_markdown(&mut fields, false, false));
+        fields.get_mut(&1).unwrap().prepare_markdown(0, "**a**");
+        for focused in [true, false] {
+            assert!(form.paint_markdown(&mut fields, focused, false));
+            assert!(!fields[&1].runs.as_ref().unwrap().is_empty());
+        }
+        form.ledger.replace("**b**");
+        assert!(!form.paint_markdown(&mut fields, true, false));
+        assert!(form.paint_markdown(&mut fields, false, false));
+        assert!(fields[&1].runs.is_none());
+    }
+
+    #[test]
+    fn a_placeholder_needs_no_markdown_paint() {
+        assert!(!form("").paint_markdown(&mut HashMap::new(), false, false));
     }
 }

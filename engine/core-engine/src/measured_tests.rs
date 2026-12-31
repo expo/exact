@@ -325,6 +325,32 @@ fn a_plain_list_reads_the_corrected_offset_after_layout() {
 }
 
 #[test]
+fn a_reader_displays_the_measured_landing_of_an_absolute_jump() {
+    for ranged in [false, true] {
+        let mut host = metrics(
+            "s",
+            r#"      text seen testId="position"
+      list id="s" testId="s" height=200 listStyle="none" virtualized=true estimated-item-height=40:
+        for i in range(80) key=i:
+          column height=(i == 73 ? 20 : 40)
+"#,
+        );
+        if ranged {
+            scroll_within(&mut host, 2990., 3000.);
+        } else {
+            scroll(&mut host, 2990.);
+        }
+        host.apply(&Op::Present);
+        read(&mut host);
+        let node = host.node("position");
+        let Ok(Answered::Texts(text)) = host.engine.sync(Question::Text { node }) else {
+            panic!("missing scroll metrics");
+        };
+        assert_eq!(text.join(""), "0,2980 200x3180 200x200");
+    }
+}
+
+#[test]
 fn a_virtual_list_answers_with_its_whole_height() {
     let list = "      list id=\"s\" testId=\"s\" height=100 virtualized=true estimated-item-height=20:\n        \
                 for n in range(500) key=n:\n          column height=20\n";
@@ -407,6 +433,26 @@ fn a_range_is_read_from_the_field_that_shows_the_id() {
     for wrong in ["back", "below", "box"] {
         assert_eq!(press(&mut host, wrong), (none(), vec![]), "{wrong}");
     }
+}
+
+#[test]
+fn a_later_box_takes_the_range_of_a_field_with_its_id() {
+    let mut host = open(
+        r#"component App:
+  state seen = ""
+  action look:
+    let range = rangeFrame("sample", 0, 1)
+    seen = `${frame("sample").width} ${range.unavailable}`
+  view:
+    column:
+      input id="sample" aria-label="Earlier" value="abc" width=80
+      column id="sample" width=100 height=24
+      button "Look" press=look testId="look"
+"#,
+    );
+    host.engine
+        .read_ranges(std::rc::Rc::new(|_, _| panic!("read the field")));
+    assert_eq!(read(&mut host), "100 true");
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]

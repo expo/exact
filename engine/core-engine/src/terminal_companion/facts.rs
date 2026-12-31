@@ -197,6 +197,8 @@ pub(super) fn tint(
 pub struct SnapFacts {
     pub axes: (bool, bool, bool),
     pub align: [u8; 2],
+    /// Whether a swipe stops here rather than pass this element (`scroll-snap-stop`).
+    pub always: bool,
     /// Whether this container's inline axis starts at the right.
     pub rtl: bool,
     pub margin: [i32; 4],
@@ -218,6 +220,7 @@ pub(super) fn presentation<const SPARSE: bool>(
             margin: exact_core_plan::native_tables::scroll_edges(core, row.id, true),
             padding: exact_core_plan::native_tables::scroll_edges(core, row.id, false),
             align: [false, true].map(|y| scroll_snap_align_along(snap >> 4, y)),
+            always: snap & exact_core::style_ir::literal::SNAP_STOP_ALWAYS != 0,
             rtl: style.direction == exact_core_plan::Direction::Rtl,
         });
     }
@@ -350,6 +353,8 @@ pub struct TerminalNodeMeta {
 #[cfg(feature = "pointer-events")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PointerHandlers {
+    #[cfg(feature = "windows-cursor")]
+    pub cursor: exact_schema::Cursor,
     pub down: bool,
     pub moves: bool,
     pub up: bool,
@@ -362,6 +367,11 @@ pub struct PointerHandlers {
 
 #[cfg(feature = "pointer-events")]
 impl PointerHandlers {
+    /// A cursor alone leaves the press to the element underneath.
+    pub fn takes_pointer(self) -> bool {
+        self.any() || self.crosses
+    }
+
     pub fn any(self) -> bool {
         self.down || self.moves || self.up || self.cancel
     }
@@ -427,8 +437,57 @@ pub struct AudioTrack {
     pub paused: bool,
 }
 
+/// Settings can change without replacing the track or its decoder.
+#[cfg(feature = "desktop-audio")]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlaybackSettings {
+    pub volume: Option<f64>,
+    pub rate: Option<f64>,
+    pub part: Option<VideoPart>,
+}
+
+#[cfg(feature = "desktop-audio")]
+pub(super) fn playback_settings(row: &TextNode) -> Option<PlaybackSettings> {
+    let settings = PlaybackSettings {
+        volume: audio_volume(row),
+        rate: audio_rate(row),
+        part: video_part(row),
+    };
+    (settings != PlaybackSettings::default()).then_some(settings)
+}
+
+/// Absolute times in the source. A missing bound follows that end of the file.
+#[cfg(feature = "desktop-audio")]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VideoPart {
+    pub start: Option<f64>,
+    pub end: Option<f64>,
+    pub repeat: bool,
+    pub current: Option<f64>,
+}
+
+#[cfg(feature = "desktop-audio")]
+pub(super) fn video_part(row: &TextNode) -> Option<VideoPart> {
+    let set = row.properties.carried()?;
+    use PropId::{CurrentTime, EndTime, Loop, StartTime};
+    // A false loop can become true on the same load.
+    [StartTime, EndTime, Loop, CurrentTime]
+        .iter()
+        .any(|id| set.get(*id as u16).is_some())
+        .then(|| VideoPart {
+            start: crate::carried::number(set.as_ref(), StartTime),
+            end: crate::carried::number(set.as_ref(), EndTime),
+            repeat: carried_bool(Some(set.as_ref()), Loop),
+            current: crate::carried::number(set.as_ref(), CurrentTime),
+        })
+}
+
 #[cfg(feature = "desktop-audio")]
 pub enum AudioEvent {
+    Play,
+    Playing(f64),
+    Pause,
+    Seeked,
     Ended,
     Error,
     RateChanged(f64),
@@ -558,12 +617,8 @@ pub struct TerminalCompanion {
     pub nodes: BTreeMap<u32, Arc<TerminalNodeMeta>>,
     #[cfg(feature = "desktop-audio")]
     pub audio: BTreeMap<u32, AudioTrack>,
-    /// Effective level per media node, only for elements with volume or muted.
     #[cfg(feature = "desktop-audio")]
-    pub audio_volume: BTreeMap<u32, f64>,
-    /// Requested speed for elements with an explicit playbackRate.
-    #[cfg(feature = "desktop-audio")]
-    pub audio_rate: BTreeMap<u32, f64>,
+    pub playback: BTreeMap<u32, Box<PlaybackSettings>>,
     /// What the app asks of the player of each video.
     #[cfg(feature = "gtk-video")]
     pub videos: BTreeMap<u32, super::VideoFacts>,
@@ -573,12 +628,37 @@ pub struct TerminalCompanion {
     /// The top, right, bottom and left distances from a box to its text. A field that has none
     /// gets the host's own margins.
     pub insets: BTreeMap<u32, [f32; 4]>,
-    pub scopes: Option<Box<BTreeMap<u32, exact_core_plan::paint::ColourScope>>>,
+    pub(super) presentation: Option<Box<Presentation>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Presentation {
+    pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
+    pub custom_sidebar: Option<u32>,
+    pub still_transitions: bool,
 }
 
 impl TerminalCompanion {
+    /// Whether this update jumps straight to changed transition targets.
+    pub fn still_transitions(&self) -> bool {
+        self.presentation
+            .as_ref()
+            .is_some_and(|p| p.still_transitions)
+    }
+
+    /// The visible aside selected for this revision.
+    pub fn custom_sidebar(&self) -> Option<u32> {
+        self.presentation.as_ref()?.custom_sidebar
+    }
+
+    pub fn has_colour_scopes(&self) -> bool {
+        self.presentation
+            .as_ref()
+            .is_some_and(|p| !p.scopes.is_empty())
+    }
+
     pub fn colour_scope(&self, id: u32) -> Option<exact_core_plan::paint::ColourScope> {
-        self.scopes.as_ref()?.get(&id).copied()
+        self.presentation.as_ref()?.scopes.get(&id).copied()
     }
 
     #[cfg(any(windows, test))]
@@ -657,6 +737,45 @@ pub(super) fn button_style(set: Columns<'_>) -> u8 {
     carried::style_index(set, PropId::ButtonStyle, exact_schema::BUTTON_STYLES) as u8
 }
 
+pub(super) fn popover(
+    plan: &Plan,
+    site: u32,
+    row: &TextNode,
+    columns: Columns<'_>,
+    windows: bool,
+) -> Option<Box<terminal_menus::Popover>> {
+    let (target, hide) = menu_action(columns)?;
+    let root = windows && target.is_none();
+    let menu = root && row.properties.has_role_token("menu");
+    let area = plan
+        .node(exact_plan::NodesId(site))
+        .bindings
+        .iter()
+        .find_map(|id| {
+            let binding = plan.binding(id);
+            if !binding.is_style(exact_schema::StyleId::PositionArea) {
+                return None;
+            }
+            exact_schema::PositionArea::from_name(binding.direct_text(plan)?.trim())
+        });
+    Some(Box::new(terminal_menus::Popover {
+        system_menu: menu,
+        anchored: root
+            && columns.is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
+        panel: (root && !menu && !row.properties.has_role_token("tooltip")).then(|| {
+            terminal_menus::Panel {
+                manual: text(columns, PropId::Popover).as_deref() == Some("manual"),
+                default_surface: carried_bool(columns, PropId::DefaultSurface),
+            }
+        }),
+        site,
+        target,
+        hide,
+        anchor: None,
+        area: area.unwrap_or_default(),
+    }))
+}
+
 pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)> {
     let set = columns?;
     let text = |key| carried::column_text(set, key);
@@ -725,7 +844,11 @@ pub(super) fn widget(columns: Columns<'_>) -> Option<Box<carried::WidgetFacts>> 
     if set.get(PropId::ListItemKey as u16).is_some() {
         return None;
     }
-    carried::WidgetFacts::read(set).map(Box::new)
+    let mut facts = carried::WidgetFacts::read(set).map(Box::new);
+    if let Some(spin) = carried::SpinFacts::read(set) {
+        facts.get_or_insert_default().spin = Some(Box::new(spin));
+    }
+    facts
 }
 
 // List identity and accessibility ordinals belong to the scene. They do
@@ -773,4 +896,44 @@ pub(super) fn carried_metadata(
     meta.disabled_styled = carried_bool(columns, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
+    pub(super) fn take_companion<const SPARSE: bool>(
+        &mut self,
+        previous: Option<&TerminalCompanion>,
+    ) -> Result<Option<(Revision, TerminalCompanion)>, String> {
+        // The first publication selects the presenter for this scene. Both
+        // companion hosts resolve menu targets and track open modals themselves.
+        #[cfg(exact_native)]
+        if self.view.last.is_none() {
+            self.view.sites.dialogs = false;
+        }
+        // Consume the policy even when this turn publishes nothing.
+        let still = self.session.as_mut().is_some_and(|s| {
+            !s.drain_matching_commands(|name| name == "motion")
+                .is_empty()
+        });
+        let mut walked = false;
+        let rev = match self.take_revision_observing_edits(|_| walked = true)? {
+            Some(rev) => rev,
+            None if walked
+                && previous.is_some_and(|p| self.has_terminal_metadata_change::<SPARSE>(p)) =>
+            {
+                self.metadata_revision()?
+            }
+            None => return Ok(None),
+        };
+        let mut companion =
+            self.extract_terminal_companion::<SPARSE>(rev.header.revision, previous);
+        if still {
+            companion
+                .presentation
+                .get_or_insert_default()
+                .still_transitions = true;
+        }
+        Ok(Some((rev, companion)))
+    }
 }

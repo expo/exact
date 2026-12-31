@@ -127,7 +127,7 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend((used(plan) || waits(plan)).then_some(notifications::PACKAGE_ID));
     ids.extend(pictures(plan).map(local::provider_interface));
     ids.extend(sharing::used(plan).then_some(sharing::ID));
-    ids.extend(exact_core_plan::show_file_required(plan).then_some(sharing::SHOWN_ID));
+    ids.extend(crate::lends_files(plan).then_some(sharing::SHOWN_ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(language_model::provider(plan).map(|_| language_model::ID));
     ids.extend(vision::provider(plan).map(|_| vision::ID));
@@ -144,6 +144,15 @@ pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u
     bytes.transpose().map_err(|e| e.to_string())
 }
 
+/// The module whose files differ between the release record of a build and the one of `now`.
+pub(crate) fn changed<'a>(was: &'a local::Release, now: Option<&[u8]>) -> &'a str {
+    let now = now.and_then(|now| serde_json::from_slice::<local::Release>(now).ok());
+    let now = now.map_or_else(BTreeMap::new, |now| now.implementations);
+    let mut was = was.implementations.iter();
+    let module = was.find(|(id, digest)| now.get(*id) != Some(digest));
+    module.map_or("app.json or a module.contract", |(id, _)| id)
+}
+
 pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<local::Release>> {
     let mut linked = Vec::new();
     let model = language_model::provider(plan);
@@ -152,11 +161,7 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     } else {
         None
     };
-    let config = if local::uses_sign_in(plan, "google") {
-        crate::hybrid_verify::app_config(app)?
-    } else {
-        serde_json::Value::Null
-    };
+    let config = crate::hybrid_verify::app_config(app)?;
     let credentials = credential_manager(plan, &config)?;
     let project_files = language_model::project(plan, credentials, lock.as_ref());
     let shared = project_files.as_ref().map(|files| files.as_slice());
@@ -165,7 +170,6 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let schema = local::reminder_provider(plan, &id, notifications::schema())?;
         let mut hash = Sha256::new();
         if used(plan) {
-            let config = crate::hybrid_verify::app_config(app)?;
             if config["quiet_push_when_shown"] == true {
                 hash.update(b"quiet_push_when_shown");
             }
@@ -241,9 +245,12 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let sources = [sharing::PROVIDER, sharing::LENT_FILES];
         linked.push(host_record(sharing::ID, sources));
     }
-    if exact_core_plan::show_file_required(plan) {
+    if crate::lends_files(plan) {
         let sources = [sharing::SHOWN_PROVIDER, sharing::LENT_FILES];
         linked.push(host_record(sharing::SHOWN_ID, sources));
+    }
+    if let Some(route) = contract::native::android_share_target(plan, &config)? {
+        linked.push(host_record(sharing::TARGET_ID, [sharing::TARGET, &route]));
     }
     if webkit::used(plan) {
         linked.push(host_record(
@@ -273,7 +280,7 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         linked.push(scanner::record(plan)?);
     }
     if maps::used(plan) {
-        let style = maps::style(&crate::hybrid_verify::app_config(app)?, app)?;
+        let style = maps::style(&config, app)?;
         linked.push(maps::record(plan, &style, shared));
     }
     local::release_record(app, plan, Target::Android, linked)

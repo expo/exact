@@ -146,6 +146,9 @@ pub const STARTED: i32 = 0;
 pub const COMMITTED: i32 = 2;
 pub const FINISHED: i32 = 3;
 
+/// The kind of a step to a page of the history, which can be the one that is there.
+pub const BACK: &str = "";
+
 /// The address that a decision is about, and how the page came to ask.
 pub struct Step {
     pub address: String,
@@ -153,8 +156,24 @@ pub struct Step {
     pub link: bool,
     /// It goes through the history.
     pub history: bool,
+    /// It loads the page again.
+    pub again: bool,
+    pub form: bool,
     pub redirect: bool,
     pub get: bool,
+}
+
+impl Step {
+    /// The `navigationType` for an app that decides, or `BACK` for a page that it has allowed.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self { history: true, .. } | Self { again: true, .. } => BACK,
+            Self { redirect: true, .. } => "redirect",
+            Self { gesture: false, .. } => "automatic",
+            Self { form: true, .. } => "form",
+            _ => "push",
+        }
+    }
 }
 
 /// What a server has answered with, and whether it is the page itself.
@@ -472,7 +491,9 @@ impl WebKit {
 
     unsafe fn read(&self, action: gpointer) -> Step {
         const LINK_CLICKED: i32 = 0;
+        const FORM_SUBMITTED: i32 = 1;
         const BACK_FORWARD: i32 = 2;
+        const RELOAD: i32 = 3;
         let kind = (self.webkit_navigation_action_get_navigation_type)(action);
         let request = (self.webkit_navigation_action_get_request)(action);
         let address: Option<String> = from_glib_none((self.webkit_uri_request_get_uri)(request));
@@ -483,6 +504,8 @@ impl WebKit {
             gesture: from_glib((self.webkit_navigation_action_is_user_gesture)(action)),
             link: kind == LINK_CLICKED,
             history: kind == BACK_FORWARD,
+            again: kind == RELOAD,
+            form: kind == FORM_SUBMITTED,
             redirect: from_glib((self.webkit_navigation_action_is_redirect)(action)),
             get: method.is_none_or(|method| method == "GET"),
         }

@@ -1,10 +1,15 @@
 //! What the glyphs of the platform's fonts draw.
 use crate::encoded::Encoded;
+use exact_uniform::Face;
 use exact_vector::record::Seg;
-use objc2_core_foundation::{CFRetained, CGPoint, CGRect};
+use objc2_core_foundation::{CFData, CFNumber, CFRetained, CGPoint, CGRect};
 use objc2_core_graphics::*;
-use objc2_core_text::{CTFont, CTFontOrientation, CTFontSymbolicTraits};
+use objc2_core_text::{
+    CTFont, CTFontManagerCreateFontDescriptorFromData, CTFontOrientation, CTFontSymbolicTraits,
+};
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     ffi::c_void,
     ptr::{NonNull, null, null_mut},
 };
@@ -18,7 +23,9 @@ const DENSEST: f64 = 3.;
 /// The host's fonts.
 pub struct Fonts {
     pub context: *mut c_void,
-    pub lend: Lend,
+    lend: Lend,
+    /// Those that it has given, by the face and the bits of the size.
+    known: RefCell<HashMap<(u32, u32), CFRetained<CTFont>>>,
 }
 
 /// What a glyph draws, in points right and down from the pen.
@@ -29,12 +36,49 @@ pub enum Drawn {
 }
 
 impl Fonts {
+    pub fn new(context: *mut c_void, lend: Lend) -> Self {
+        Self {
+            context,
+            lend,
+            known: RefCell::default(),
+        }
+    }
+
+    pub fn has(&self, face: u32, size: u32) -> bool {
+        self.known.borrow().contains_key(&(face, size))
+    }
+
+    /// Asks the host for a font that it has not given yet, on its own thread.
     pub fn font(&self, face: u32, size: u32) -> Option<CFRetained<CTFont>> {
+        let mut known = self.known.borrow_mut();
+        if let Some(font) = known.get(&(face, size)) {
+            return Some(font.clone());
+        }
         // SAFETY: the header says that this gives a CTFont or null, and may be called now.
         let font = unsafe { (self.lend)(self.context, face, size) };
         let font = NonNull::new(font.cast_mut().cast::<CTFont>())?;
-        Some(unsafe { CFRetained::retain(font) })
+        let font = unsafe { CFRetained::retain(font) };
+        known.insert((face, size), font.clone());
+        Some(font)
     }
+}
+
+/// One of the renderer's own fonts, for a text view that lays the renderer's text out again. None for a
+/// font of the platform.
+pub fn own(face: u32, size: f32) -> Option<CFRetained<CTFont>> {
+    let face = Face::of(face);
+    if face.platform().is_some() {
+        return None;
+    }
+    let file = CFData::from_static_bytes(face.bytes());
+    let mut font = unsafe { CTFontManagerCreateFontDescriptorFromData(&file) }?;
+    for (axis, place) in face.axes(size) {
+        let axis = axis
+            .bytes()
+            .fold(0, |tag, letter| tag << 8 | i32::from(letter));
+        font = unsafe { font.copy_with_variation(&CFNumber::new_i32(axis), place.into()) };
+    }
+    Some(unsafe { CTFont::with_font_descriptor(&font, size.into(), null()) })
 }
 
 /// What a glyph of the font draws. Nothing for one without ink.

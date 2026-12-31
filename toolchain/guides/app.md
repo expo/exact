@@ -49,6 +49,10 @@ HTTPS `origin` URL (or literal loopback HTTP for local testing), and the
 build's `target`, `runtime_abi`, `plan_format` and `schema_version`.
 Omit credentials, query strings and fragments from the URL.
 
+A [variant](../../contract/reference/APP-JSON.md#install-a-development-build-beside-the-app)
+of the app reads `delivery.<variant>.json` instead, and its `domain` must be
+the variant's app id.
+
 - On iOS, the [Mac worker](store.md#prepare-on-a-mac) validates and
   bundles the file when it builds a native app from source. The prebuilt
   development host used by `exact build ios` refuses it. The build adds
@@ -104,10 +108,39 @@ setting helps from the next binary on.
 
 Updates to that binary can use every operator and function that the
 platform supports, new text, and new calculations in `derive`s and
-actions. These changes still need a new binary:
+actions. The setting also lets an update change a literal box length.
+For example, ship the app with `padding-top=24` and `count == 1`, then send
+this update.
 
-- a kind of style value that the binary does not read, such as the first
-  `padding-top="env(safe-area-inset-top)"`
+```contract
+component App:
+  state count = 1
+  view:
+    column padding-top="env(safe-area-inset-top)":
+      text (count > 0 && count < 3 ? "Today" : "Away")
+```
+
+With the default iOS viewport the column already starts below the safe
+area, so this adds zero padding. With `viewport-fit="cover"` on the root
+in both versions, the padding moves the text below the top inset. If the
+root is a `scroll`, the padding and the automatic scroll adjustment
+count that inset only once. If the build lacks `viewport-fit`, adding
+it in the update fails the iOS build check with `prop.viewportFit`.
+
+For padding, margins, offsets and box sizes, the reader accepts literal
+numbers, `px`, `em`, `rem`, percentages and all four
+`env(safe-area-inset-*)` values. Use lowercase units and function names.
+In `calc()`, put a space on each side of `+` or `-`. The reader accepts
+a percentage or inset adjusted by a fixed pixel length when the sum fits
+the layout engine’s compact form, as in `calc(50% - 5px)` and
+`calc(env(safe-area-inset-bottom) + 8px)`.
+For an inset with no adjustment, use `env()` alone. Adding `0px` to an
+inset needs a calculation table built into the app.
+
+You still need a new binary in these cases.
+
+- a style value that the binary does not read, such as a first gradient
+  in `background-image`
 - a kind of element, attribute, event, command or declaration that the app
   uses nowhere yet, such as its first `input`, `if`, `for`, `disabled`,
   timer or `fetch`
@@ -129,24 +162,29 @@ app also refuses an update with a missing kind when it next starts, keeps
 the release that it ran before, and names the kind in its log, for example
 `node.TextInput` for a first `input`.
 
-For a Mac update, run [`exact push macos --check`](#sign-a-mac-update) against
-the shipped app. It names the features and kinds that the app lacks, and says
+For a Mac update, run [`exact push macos --against Acme.app --check`](#sign-a-mac-update)
+with the shipped app. It names the features and kinds that the app lacks, and says
 if the update needs expression code that the app lacks. The installed app also
 refuses such an update and keeps its current release.
 
-The Mac check can miss a style value that the app does not read. If the app
-cannot open an update that it accepted, it returns to its last good release
-after two failed launches.
+The Mac check also compares the style values in the update with the readers
+in the shipped app. The app checks the downloaded plan with its own engine
+before selecting the update. A refusal keeps the running release selected.
 
-The binary grows by the part of the evaluator that the app does not use
-itself. Hello grows most, because its own release cannot even change its
-text. For arm64 devices we measured these executables:
+The setting adds the parts of the evaluator the app does not already use.
+These arm64 iPhone measurements isolate that cost by leaving out the box
+length reader in both builds.
 
 | App | Without the setting | With the setting |
 | --- | --- | --- |
 | Hello, one line of text | 1.62 MB | 3.19 MB |
 | One `state` and one condition | 3.15 MB | 3.57 MB |
 | [Shop](../../apps/shop/README.md) | 8.78 MB | 8.83 MB |
+
+The length reader added 16,384 bytes to the arm64 iPhone executable for
+the example above with `padding-top=24`. With signed updates and the
+setting in both builds, the executable grew from 4,107,552 to 4,123,936
+bytes. Plain Hello stayed at 682,024 bytes.
 
 Android, Linux and web apps evaluate any expression that an update brings
 and need no setting. The same holds for an iOS app with a `canvas`.
@@ -178,6 +216,11 @@ exact keys config.json --out ../private/notes
 cp ../private/notes/delivery.json ../my-app/delivery.json
 ```
 
+For a static origin without a daily signing job, add `--signed-head` to
+`exact keys` when creating the root. This lets the origin serve the same
+signed release for up to 30 days. Creating new keys does not change the
+root trusted by installed apps.
+
 Only `delivery.json` goes into the app. It contains the signed public
 root, valid for 90 days. Keep `root.pk8` offline. Transfer the
 `release` directory privately to one signing machine and preserve its
@@ -200,10 +243,15 @@ exact sign next/manifest.json --keys ../private/notes/release \
   --sequence 2 --commit "$revision"
 ```
 
-The signer checks the exact manifest bytes, signs targets and a timestamp
-valid for up to 24 hours, verifies the result against the build and
-writes `next/update.json` beside the manifest. It refuses to overwrite a
-file. If writing fails after reserving a sequence, use a higher one.
+Both `exact sign` and `exact push macos` follow the bundled root. By default,
+the signer signs targets and a timestamp for up to 24 hours. With a
+`--signed-head` root, it signs only targets for up to 30 days. The release
+expires no later than the root.
+
+The signer checks the manifest bytes, verifies the signed result against
+the build and writes `next/update.json` beside the manifest. It refuses
+to overwrite a file. If writing fails after reserving a sequence, use a
+higher one.
 Keep the private keys and sequence file together on the signing machine.
 Stage the update to check its blobs and compatibility before publishing.
 
@@ -277,7 +325,8 @@ with `"target": "macos-arm64"` and an origin ending in `/update.json`.
 Use a separate origin directory and release keys for each native build.
 To change text and calculations later, [allow new expressions](#let-updates-use-new-expressions)
 before you ship. Keep the original `delivery.json` in the app source and
-save the shipped `.app` or its `Contents/Resources/delivery.json`.
+save the shipped `.app`. If you keep just the build records, keep
+`Contents/Resources/delivery.json` and `Contents/Resources/plan.bin` together.
 
 After editing Contract or TypeScript, run these commands from the app
 directory with a CLI built from source on a Mac. Here the shipped release
@@ -298,9 +347,20 @@ You can omit `macos` if `app.json` lists `host.macos`.
 The second command repeats the check, signs the update, reserves its
 sequence and writes `blobs/<sha256>` before replacing `update.json` in
 `../origin`. Serve that directory at the configured origin. Keep old blobs
-available for downloads in progress. The app checks after its first frame
-and runs the update on the next launch, even offline. The executable and
-any helpers stay in the installed bundle.
+available for downloads in progress.
+
+Ship a new Mac executable once to enable repeated checks. With
+`delivery.json` bundled, the app checks after its first frame, when the
+Mac wakes and about every 15 minutes while open. Each interval varies
+from 13½ to 16½ minutes to spread requests across the origin. Checks
+pause while offline or in Low Power Mode and resume when both conditions
+clear. A local test server at `127.0.0.1` or `::1` also works offline.
+
+For example, leave sequence 1 open and publish sequence 2 with the
+commands above. The next check downloads and verifies sequence 2 while
+sequence 1 keeps running. Once the update is staged, quit and reopen the
+app to run sequence 2, even offline. The executable and any helpers stay
+in the installed bundle.
 
 If the check names a missing feature such as `host.macos.v1.tooltips`,
 remove the change or ship a new executable. A refusal at this step leaves
@@ -318,9 +378,37 @@ also covers expressions:
   remove an expression.
 
 The check and the installed app refuse an update that lists a feature, kind or
-expression that the shipped app's list lacks. The list does not name style
-values. If the installed app cannot open an update that it accepted, it returns
-to the last good release after two failed launches.
+expression that the shipped app's list lacks. Keep the same expression setting
+in `app.json` as in the shipped build.
+
+`exact push macos --against` applies the style rules of `exact check macos`
+and checks which values the shipped app can read before signing.
+For values that need generated code, it verifies the shipped `plan.bin`
+against the digest in `delivery.json` and compares the two plans' style cases.
+The prepared release check with `--bootstrap`, `--recovery` and `--candidate`
+verifies the Mac manifest and files. It leaves plan decoding pending.
+
+For example, ship the following view with
+[the setting for new expressions](#let-updates-use-new-expressions).
+
+```contract
+component App:
+  state count = 1
+  view:
+    column padding-top=24:
+      text (count == 1 ? "Today" : "Away")
+```
+
+Change the condition to `count > 0 && count < 3` and the padding to
+`padding-top="env(safe-area-inset-top)"`. The check accepts both changes.
+Try `padding-top="calc(33.333% + 8px)"` instead. The shipped app lacks that
+calculation. The refusal names the element and `padding-top`. Use a value
+the app can read or ship a new executable.
+
+A Mac app built with this check also validates the downloaded plan before
+selecting it. It quarantines an incompatible revision and keeps the current
+plan and bytecode. If the same update is offered again, `exactDelivery()`
+still reports `incompatible`. Publish a correction at a higher sequence.
 
 An app with its own `font-family` lists names the digest
 of its font table, so it refuses an update with another one. The list also
@@ -436,7 +524,8 @@ Use this workflow when a release operator has supplied all of the following.
 - `next/manifest.json` contains the proposed bundle manifest. Each generation
   has its own `blobs/<sha256>` files. Mobile manifests include `evolution.json`.
   Mac manifests keep the shipped schema version and include `plan.bin`,
-  `vectors.bin` and any `app.ibc`.
+  `vectors.bin` and any `app.ibc`. For Mac style checks, run
+  [`exact push macos --against`](#sign-a-mac-update) from source.
   Linux manifests list `app.exact` alone for next launch and also include
   the build's unchanged `evolution.json` for live updates.
 
@@ -505,15 +594,22 @@ later version of Exact added the function.
 Omitting the option skips the check and leaves the receipt unchanged.
 
 The check counts missing expression uses and style bindings that need
-a value or reader key absent from the record. Changing `padding-top` from
-`env(safe-area-inset-top)` to `env(safe-area-inset-bottom)` can keep the
-same expression bytes and still need a new style value. Reusing a text
-expression for padding can require a computed length reader. The check also
-catches a first `letter-spacing` without typography support, a computed
-border width on an unlinked edge and changes to linked keyframe stops.
-If the check reports `evaluator.body-unlinked` or `style.value-unlinked`,
-ship a new binary or revert the edit. To avoid the first report in later
-updates, [build the new binary for any expression](#let-updates-use-new-expressions).
+a value or reader key absent from the record. It names each missing style
+property with its first offset. For builds with the length reader, the
+check covers
+[literal box lengths and fixed-point sums](#let-updates-use-new-expressions),
+including a change from `padding-top=24` to
+`padding-top="env(safe-area-inset-top)"`. Older records can lack this
+reader even when the build accepts any expression.
+A computed value such as `padding-top=(count > 0 ? "12px" : "8px")` can
+still need a separate binding even when both lengths work on their own.
+
+The check also catches a first `letter-spacing` without typography support,
+a computed border width on an unlinked edge and changes to linked
+keyframe stops. If the check reports `evaluator.body-unlinked` or
+`style.value-unlinked`, ship a new binary or revert the edit. To avoid
+the first report in later updates,
+[build the new binary for any expression](#let-updates-use-new-expressions).
 Such a build can report `plan.kind-unlinked` for a first `input` or `if`.
 The installed app refuses the same kinds.
 

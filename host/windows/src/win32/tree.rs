@@ -9,15 +9,15 @@ use std::{cell::RefCell, ptr::null_mut, sync::Arc};
 use windows::Win32::{
     Foundation::{E_INVALIDARG, E_OUTOFMEMORY, HWND, LPARAM, WPARAM},
     System::{
-        Com::SAFEARRAY,
+        Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, SAFEARRAY},
         Ole::{SafeArrayCreateVector, SafeArrayDestroy, SafeArrayPutElement},
-        Variant::{VARIANT, VT_I4},
+        Variant::{VARENUM, VARIANT, VT_ARRAY, VT_I4, VT_UNKNOWN},
     },
     UI::Accessibility::*,
 };
 use windows_core::{
-    implement, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, Weak, BOOL, BSTR,
-    HRESULT, PCWSTR,
+    implement, w, ComObject, Error, IUnknown, IUnknownImpl, Interface, Result, Weak, BOOL, BSTR,
+    GUID, HRESULT, PCWSTR,
 };
 use windows_sys::Win32::{
     Foundation::POINT,
@@ -71,6 +71,7 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
                         previous: Default::default(),
                         exposed: RefCell::default(),
                         editor: RefCell::default(),
+                        actions: Default::default(),
                     });
                     let simple = root.to_interface::<IRawElementProviderSimple>();
                     provider.read.replace(simple.downgrade().ok()?);
@@ -131,7 +132,18 @@ struct Root {
     /// Openings that have appeared in the accessible tree, including those now covered.
     exposed: RefCell<std::collections::HashSet<Id>>,
     editor: RefCell<Option<Editor>>,
+    /// The number of [`ACCESSIBLE_ACTIONS`], once the tree has an element with actions. Windows 10
+    /// has none, because it takes no list of elements as the value of such a property.
+    actions: std::cell::OnceCell<Option<i32>>,
 }
+
+/// The property in which browsers give a client the buttons of `aria-actions`, as the elements that
+/// it can invoke.
+const ACCESSIBLE_ACTIONS: UIAutomationPropertyInfo = UIAutomationPropertyInfo {
+    guid: GUID::from_u128(0x8c787ac3_0405_4c94_ac09_7a56a173f7ef),
+    pProgrammaticName: w!("AccessibleActions"),
+    r#type: UIAutomationType_ElementArray,
+};
 
 #[implement(
     IRawElementProviderSimple,
@@ -169,6 +181,14 @@ fn editor(port: &Port) -> Option<Editor> {
     None.filter(|_| port.hwnd.is_null())
 }
 
+/// UI Automation has NaN for a number that an element does not have, such as a limit.
+fn reported(number: f64) -> f64 {
+    if number.is_infinite() {
+        return f64::NAN;
+    }
+    number
+}
+
 fn code(code: u32) -> Error {
     HRESULT(code as i32).into()
 }
@@ -184,7 +204,22 @@ fn options() -> ProviderOptions {
 impl Root {
     fn tree(&self) -> Result<Arc<Tree>> {
         self.live()?;
-        Ok(self.watch.tree())
+        let tree = self.watch.tree();
+        // UI Automation passes on a client's question for this property only once this process has
+        // registered it, so the first call that meets an element with actions does.
+        if tree.has_actions() && self.actions.get().is_none() {
+            let register = || unsafe {
+                let registrar: IUIAutomationRegistrar =
+                    CoCreateInstance(&CUIAutomationRegistrar, None, CLSCTX_INPROC_SERVER).ok()?;
+                registrar.RegisterProperty(&ACCESSIBLE_ACTIONS).ok()
+            };
+            let _ = self.actions.set(register());
+        }
+        Ok(tree)
+    }
+
+    fn names_actions(&self, id: UIA_PROPERTY_ID) -> bool {
+        self.actions.get() == Some(&Some(id.0))
     }
 
     fn live(&self) -> Result<()> {
@@ -318,7 +353,7 @@ impl Node {
             return Err(code(UIA_E_ELEMENTNOTENABLED));
         }
         #[cfg(feature = "copy-text")]
-        let press = action == Action::Press;
+        let press = matches!(action, Action::Press | Action::Collapse);
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
         let mut message = self.root.targets.act(self.id, action);
         // A press in a window in the background cannot reach the clipboard.
@@ -342,8 +377,22 @@ impl Node {
         match self.read(|e, _| (e.kind, e.range))? {
             (_, None) => Err(retired()),
             (Kind::Progress, _) if part >= 3 => Ok(f64::NAN),
-            (_, Some(values)) => Ok(values[part]),
+            (_, Some(values)) => Ok(reported(values[part])),
         }
+    }
+
+    fn set_number(&self, value: f64) -> Result<()> {
+        let (kind, range) = self.read(|e, _| (e.kind, e.range))?;
+        let action = match kind {
+            Kind::Slider => Action::Slide(value),
+            Kind::Spin => Action::Spin(value),
+            _ => return Err(code(UIA_E_INVALIDOPERATION)),
+        };
+        let [_, min, max, ..] = range.ok_or_else(|| code(UIA_E_INVALIDOPERATION))?;
+        if !value.is_finite() || !(min..=max).contains(&value) {
+            return Err(E_INVALIDARG.into());
+        }
+        self.act(action)
     }
 
     fn state(&self, bits: u32) -> Result<bool> {
@@ -393,6 +442,9 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 self.pattern::<IExpandCollapseProvider>()
             }
             (UIA_ValuePatternId, Kind::Field { secure: false } | Kind::Choice) => {
+                self.pattern::<IValueProvider>()
+            }
+            (UIA_ValuePatternId, Kind::Spin) if self.read(|e, _| e.value.is_some())? => {
                 self.pattern::<IValueProvider>()
             }
             (UIA_RangeValuePatternId, _) if ranged => self.pattern::<IRangeValueProvider>(),
@@ -450,7 +502,21 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 }
                 _ => VARIANT::default(),
             },
-            _ => VARIANT::default(),
+            _ => {
+                let mut offered = tree.actions(e.id).peekable();
+                if offered.peek().is_none() || !self.root.names_actions(id) {
+                    return VARIANT::default();
+                }
+                let buttons = offered.map(|button| {
+                    let button = Node {
+                        root: self.root.clone(),
+                        id: button.id,
+                        closing: false,
+                    };
+                    ComObject::new(button).to_interface::<IRawElementProviderSimple>()
+                });
+                elements(&buttons.collect::<Vec<_>>()).unwrap_or_default()
+            }
         })
     }
 
@@ -464,6 +530,29 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
         // Naming the editor's window here makes Windows look for the field
         // inside itself. The root maps that window to this element instead.
         Err(Error::empty())
+    }
+}
+
+/// A property value that lists elements.
+fn elements(all: &[IRawElementProviderSimple]) -> Result<VARIANT> {
+    // SAFETY: The array holds as many interfaces as it is made for, and takes its own reference to
+    // each. The value owns the array.
+    unsafe {
+        let array = SafeArrayCreateVector(VT_UNKNOWN, 0, all.len() as u32);
+        if array.is_null() {
+            return Err(E_OUTOFMEMORY.into());
+        }
+        for (i, element) in all.iter().enumerate() {
+            if let Err(error) = SafeArrayPutElement(array, &(i as i32), element.as_raw()) {
+                let _ = SafeArrayDestroy(array);
+                return Err(error);
+            }
+        }
+        let mut value = VARIANT::default();
+        let inner = &mut *value.Anonymous.Anonymous;
+        inner.vt = VARENUM(VT_ARRAY.0 | VT_UNKNOWN.0);
+        inner.Anonymous.parray = array;
+        Ok(value)
     }
 }
 
@@ -486,6 +575,7 @@ fn control(kind: Kind) -> UIA_CONTROLTYPE_ID {
         Kind::Field { .. } => UIA_EditControlTypeId,
         Kind::Progress => UIA_ProgressBarControlTypeId,
         Kind::Slider => UIA_SliderControlTypeId,
+        Kind::Spin => UIA_SpinnerControlTypeId,
         Kind::Choice => UIA_ComboBoxControlTypeId,
         Kind::List => UIA_ListControlTypeId,
         Kind::Row => UIA_ListItemControlTypeId,
@@ -731,7 +821,8 @@ impl Node_Impl {
         }
         match expanded == open {
             true => Ok(()),
-            false => self.act(Action::Press),
+            false if open => self.act(Action::Press),
+            false => self.act(Action::Collapse),
         }
     }
 }
@@ -763,6 +854,9 @@ impl IValueProvider_Impl for Node_Impl {
         if text.contains(['\r', '\n']) && !self.read(|e, _| e.multiline)? {
             return Err(E_INVALIDARG.into());
         }
+        if self.read(|e, _| e.kind == Kind::Spin)? {
+            return self.set_number(text.trim().parse().map_err(|_| E_INVALIDARG)?);
+        }
         self.act(Action::Write(text))
     }
 
@@ -771,19 +865,16 @@ impl IValueProvider_Impl for Node_Impl {
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
-        self.read(|e, _| (!e.enabled || e.read_only).into())
+        self.read(|e, _| {
+            let fixed = e.kind == Kind::Spin && e.range.is_none();
+            (!e.enabled || e.read_only || fixed).into()
+        })
     }
 }
 
 impl IRangeValueProvider_Impl for Node_Impl {
     fn SetValue(&self, value: f64) -> Result<()> {
-        match self.read(|e, _| (e.kind, e.range))? {
-            (Kind::Slider, Some([_, min, max, ..])) if (min..=max).contains(&value) => {
-                self.act(Action::Slide(value))
-            }
-            (Kind::Slider, Some(_)) => Err(E_INVALIDARG.into()),
-            _ => Err(code(UIA_E_INVALIDOPERATION)),
-        }
+        self.set_number(value)
     }
 
     fn Value(&self) -> Result<f64> {
@@ -791,7 +882,7 @@ impl IRangeValueProvider_Impl for Node_Impl {
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
-        self.read(|e, _| (!e.enabled || e.kind != Kind::Slider).into())
+        self.read(|e, _| (!e.enabled || !matches!(e.kind, Kind::Slider | Kind::Spin)).into())
     }
 
     fn Maximum(&self) -> Result<f64> {
@@ -1001,9 +1092,17 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
                 turned(UIA_ValueValuePropertyId, words(from), words(to));
             }
         }
-        if let (Some([from, ..]), Some([to, ..])) = (p.range, e.range) {
-            if from != to {
-                turned(UIA_RangeValueValuePropertyId, from.into(), to.into());
+        if let (Some(before), Some(after)) = (p.range, e.range) {
+            let properties = [
+                UIA_RangeValueValuePropertyId,
+                UIA_RangeValueMinimumPropertyId,
+                UIA_RangeValueMaximumPropertyId,
+            ];
+            for (part, property) in properties.into_iter().enumerate() {
+                let (from, to) = (before[part], after[part]);
+                if from != to {
+                    turned(property, reported(from).into(), reported(to).into());
+                }
             }
         }
         if p.enabled != e.enabled {

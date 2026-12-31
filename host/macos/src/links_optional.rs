@@ -12,6 +12,12 @@ use crate::links_router::emit_router_and_href_links;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
+impl SelectedPlan {
+    pub(crate) fn local_collection_back(&self) -> bool {
+        self.origin && self.router && self.account.is_none()
+    }
+}
+
 pub(crate) fn emit_wheel_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift;
         selected.scroll || selected.wheel || selected.history_swipe || selected.surfaces => [include_str!("../swift/WheelDelta.swift")];
@@ -56,6 +62,11 @@ extension SceneTextView {
         else r#"struct MacHistoryInput {
   @inline(__always) func cancel() {}
   @inline(__always) func begin(_ event: NSEvent, _ send: @escaping (String) -> Void) -> Bool { false }
+}
+"#);
+    swift_sources!(swift; selected.local_collection_back() && selected.history_swipe => [include_str!("../swift/CollectionSwipe.swift")]
+        else r#"extension MacHistoryInput {
+  @inline(__always) func beginBack(_ event: NSEvent, _ host: SessionView) -> Bool { false }
 }
 "#);
 }
@@ -163,7 +174,10 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_replace => [
         include_str!("../swift/SymbolReplace.swift")
     ]);
-    swift_sources!(swift; selected.archive_plan.images && selected.symbol_paint => [
+    swift_sources!(swift; selected.archive_plan.images && selected.symbol_modes => [
+        include_str!("../../../apple/image-pipeline/SymbolModes.swift")
+    ]);
+    swift_sources!(swift; selected.archive_plan.images && (selected.symbol_paint || selected.symbol_modes) => [
         exact_scene_images::SYMBOL_INK_SWIFT,
         include_str!("../../../apple/image-pipeline/SymbolPaint.swift")
     ]);
@@ -235,9 +249,9 @@ let macKeyFlags = SceneFlag.fieldKey
 "#] else r#"struct MacKeyListeners { var order: [UInt32] { [] } }
 @inline(__always) func syncMacKeyListeners(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ changed: Set<UInt32>, _ removed: [UInt32], _ reordered: Bool) {}
 "#);
-    if selected.viewport && (!selected.origin || selected.reads_screen()) {
+    if selected.viewport {
+        let prefix = selected.view_prefix();
         if selected.origin {
-            let prefix = selected.view_prefix();
             bindings! { header, swift, prefix;
                 true, "bool", "viewport_cover", "void *" => "let exact_session_viewport_cover";
             }
@@ -247,6 +261,18 @@ let macKeyFlags = SceneFlag.fieldKey
         } else {
             "exact_session_viewport_cover(session)".to_owned()
         };
+        let worker_sidebar = selected.sidebar_list && selected.worker_engine;
+        swift_sources!(header; worker_sidebar => ["uint32_t exact_worker_sidebar_size(void *);\n"]);
+        swift_sources!(swift;
+            worker_sidebar => [r#"@MainActor private func macSidebarSceneSize(_ host: SessionView) -> UInt32 {
+  host.session.map(exact_worker_sidebar_size) ?? 0
+}
+"#];
+            selected.sidebar_list && !worker_sidebar => [r#"@MainActor private func macSidebarSceneSize(_ host: SessionView) -> UInt32 {
+  host.sidebarLists.sampledSize
+}
+"#];
+        );
         swift.push_str(&format!(
             "func openingViewportCover(_ session: UnsafeMutableRawPointer) -> Bool {{ {opening} }}\n"
         ));
@@ -256,7 +282,6 @@ let macKeyFlags = SceneFlag.fieldKey
             || selected.screen_insets
         {
             swift_sources!(swift; selected.archive_plan.mac_margins => [include_str!("../swift/ContainerMargins.swift")]);
-            let prefix = selected.view_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
             let flags = optional(
                 selected.system_scheme,
@@ -300,17 +325,18 @@ let macKeyFlags = SceneFlag.fieldKey
             if selected.native_chain
                 && (selected.route_sheets
                     || selected.dialog_sheets
-                    || selected.archive_plan.mac_sidebar_content)
+                    || selected.archive_plan.mac_sidebar_content
+                    || selected.custom_sidebar)
                 && selected.captured.is_some()
             {
                 header.push_str("typedef struct { ExactWindowRect pane, presenter, session, display; ExactSafeAreaInsets pane_safe, presenter_safe, session_safe, content, screen; uint32_t has_screen; ExactWindowRect auxiliary[2]; bool reads_auxiliary; } ExactSheetGeometry;\n");
                 bindings! { header, swift, prefix;
                     true, "int32_t", "update_sheet",
                         "void *, ExactContentOwnerId, const ExactOwnerSample *, const ExactSheetGeometry *" => "private let reportSheet";
-                    selected.route_inspectors, "int32_t", "update_column",
+                    selected.route_inspectors || selected.custom_sidebar, "int32_t", "update_column",
                         "void *, ExactContentOwnerId, const ExactOwnerSample *, const ExactSheetGeometry *, const ExactWindowFrames *" => "private let reportColumn";
                 }
-                swift_sources!(swift; !selected.route_inspectors => ["private func reportColumn(_ h: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ geometry: UnsafePointer<ExactSheetGeometry>, _ frames: UnsafePointer<ExactWindowFrames>) -> Int32 { -1 }\n"]);
+                swift_sources!(swift; !(selected.route_inspectors || selected.custom_sidebar) => ["private func reportColumn(_ h: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ geometry: UnsafePointer<ExactSheetGeometry>, _ frames: UnsafePointer<ExactWindowFrames>) -> Int32 { -1 }\n"]);
             }
             swift.push_str(include_str!("../swift/WindowInsets.swift"));
             swift_sources!(swift; selected.archive_plan.glass_availability => [include_str!("../../../apple/glass/Availability.swift")]);
@@ -333,11 +359,17 @@ let macKeyFlags = SceneFlag.fieldKey
 @inline(__always) func observeMacBorders(_: @escaping @MainActor () -> Void) -> NSObject? { nil }
 "#]);
         } else {
+            if selected.origin {
+                bindings! { header, swift, prefix;
+                    true, "int32_t", "resize_with_insets",
+                        "void *, float, float, float, ExactSafeAreaInsets" => "let exact_session_resize_with_insets";
+                }
+            }
             swift.push_str(include_str!("../swift/ViewInsets.swift"));
         }
         if selected.window_corners {
-            if selected.worker_engine {
-                bindings! { header, swift, "exact_worker_";
+            if selected.worker_engine || selected.origin {
+                bindings! { header, swift, prefix;
                     true, "int32_t", "window_corners",
                         "void *, float, float, float, float, float, float, float, float" => "let exact_session_window_corners";
                 }
@@ -415,10 +447,50 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    if selected.archive_plan.box_transforms {
+        let forms = selected.form_controls && selected.native_hints;
+        for (enabled, class) in [
+            (selected.field, "SceneTextField"),
+            (selected.field, "SceneSecureTextField"),
+            (selected.field, "SceneTextAreaView"),
+            (selected.field, "SceneTextAreaScroll"),
+            (forms, "MacFormView"),
+            (forms, "MacSwitch"),
+            (forms, "MacCheckbox"),
+            (forms, "MacSlider"),
+            (forms, "MacSelectButton"),
+            (forms && selected.archive_plan.date_picker, "MacTimePicker"),
+            (forms && selected.day_picker, "MacDatePicker"),
+            (forms && selected.archive_plan.file_picker, "MacFilePicker"),
+            (forms && selected.archive_plan.color_well, "MacColorWell"),
+            (forms && selected.stepper, "MacStepper"),
+        ] {
+            if enabled {
+                writeln!(
+                    swift,
+                    r#"extension {class} {{
+  override func accessibilityFrame() -> NSRect {{
+    projectedFrame() ?? super.accessibilityFrame()
+  }}
+}}"#
+                )
+                .unwrap();
+            }
+        }
+    } else {
+        swift.push_str("typealias MacListView = NSView\n");
+        swift_sources!(swift; selected.links && (selected.inline_paragraphs || selected.origin) => [
+            "extension NSView { @inline(__always) func projectedFrame(_: NSRect) -> NSRect? { nil } }\n"
+        ]);
+    }
     swift_sources!(swift; selected.archive_plan.mac_access_sets => [
         &format!("private let macTreeExpanded: UInt32 = {}, macTreeCollapsed: UInt32 = {}\n", exact_scene::state::EXPANDED, exact_scene::state::COLLAPSED),
         include_str!("../swift/AccessSets.swift")
-    ] else include_str!("../swift/NoAccessSets.swift"));
+    ] else if selected.archive_plan.box_transforms {
+        "typealias MacCollectionView = MacListView\nextension NSView { @inline(__always) func clearMacCollection() {} }\n"
+    } else {
+        include_str!("../swift/NoAccessSets.swift")
+    });
     if selected.archive_plan.mac_key_groups {
         header.push_str(exact_apple_tool::selection::FOCUS_HEADER);
     }
@@ -447,6 +519,7 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     let list_keys = selected.list_keys();
     swift_sources!(swift; list_keys => [include_str!("../swift/ListKeys.swift")]
         else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
+@inline(__always) func macSelectionRow(_ scene: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macListTabOrigin(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macListKeyNode(_ focused: NSResponder?) -> UInt32? { nil }
@@ -568,6 +641,10 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         optional(panes, "  host.syncRouteHeader()\n"),
         "}\n"
     ]);
+    swift_sources!(swift; selected.custom_sidebar => [include_str!("../swift/CustomSidebar.swift")] else r#"@MainActor @inline(__always) func customSidebarContainer(_ tabs: NSView) -> NSView { tabs }
+@MainActor @inline(__always) func macSyncCustomSidebar(_ sidebar: AnyObject, _ snapshot: Snapshot) -> Bool { false }
+@MainActor @inline(__always) func macCustomSidebarPane(_ host: SessionView) -> NSView? { nil }
+"#);
     let menus = selected.sidebar_menus && selected.context_menus && selected.native_hints;
     swift_sources!(swift; menus => [
         include_str!("../swift/SidebarMenus.swift")
@@ -734,6 +811,10 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, s
         active, "void", "scroll_active", "void *, bool" => "let setAppScrollActive";
     }
     swift_sources!(swift; selected.scroll && !active => ["@inline(__always) func setAppScrollActive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}\n"]);
+    swift_sources!(swift; selected.text_shadow && selected.native_hints && !selected.uniform => [
+        if selected.box_shadow { "" } else { exact_scene::SHADOW_SWIFT },
+        include_str!("../swift/TextShadow.swift")
+    ]);
     swift_sources!(swift; selected.scroll || (selected.box_shadow && selected.native_hints) => [include_str!("../swift/BitmapCache.swift")]);
     swift_sources!(swift; !selected.scroll => ["@inline(__always) func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?, centered: Bool = false) -> CGImage? { draw() }\n"]);
     if selected.grouped_rows {

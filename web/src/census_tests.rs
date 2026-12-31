@@ -32,6 +32,7 @@ pub(crate) fn record_visit(counter: &std::cell::Cell<usize>) {
 #[derive(Default)]
 pub(crate) struct PublicationWork {
     pub(crate) asset_indexes: std::cell::Cell<usize>,
+    pub(crate) asset_writers: std::cell::Cell<usize>,
     pub(crate) location_checks: std::cell::Cell<usize>,
     pub(crate) rebuild_location_table: bool,
     pub(crate) location_validation_visits: std::cell::Cell<usize>,
@@ -61,6 +62,7 @@ pub(crate) struct PublicationWork {
     pub(crate) owner_paths: std::cell::Cell<usize>,
     pub(crate) selection_tables: std::cell::Cell<usize>,
     pub(crate) live_image_proofs: std::cell::Cell<usize>,
+    pub(crate) row_subject_proofs: std::cell::Cell<usize>,
     pub(crate) arithmetic_scans: std::cell::Cell<usize>,
     pub(crate) route_hash_rows: std::cell::Cell<usize>,
     pub(crate) codec_builds: std::cell::Cell<usize>,
@@ -646,6 +648,53 @@ component App:
         "expected resource-to-derive fix hint, got: {:?}",
         d.fixes
     );
+}
+
+#[test]
+fn a_refused_task_of_a_component_is_named_with_its_place() {
+    let read = r#"current(item) ? "a" : "b""#;
+    for (gate, value, actual) in [
+        (r#"copy == """#, read, "task `seed` (def_timer:0)"),
+        ("!current(item)", "copy", "task `seed` (def_timer:0:gate)"),
+    ] {
+        let source = format!(
+            r#"source load(id: string) -> string:
+  url "https://example.com/{{id}}"
+
+routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource item = load("a") as shape string else empty()
+  state copy = ""
+  action fill:
+    copy = {value}
+  task seed when {gate}:
+    after(1, fill)
+  view:
+    column:
+      text copy
+"#
+        );
+        let (_temp, request) = crate::regressions_tests::fixture(&source);
+        let findings = crate::build(&request).findings;
+        let [refused] = &findings[..] else {
+            panic!("{findings:?}");
+        };
+        assert_eq!(refused.actual.as_deref(), Some(actual));
+        let line = source[refused.range.as_ref().unwrap().start..]
+            .lines()
+            .next();
+        assert!(
+            ["action fill:", "after(1, fill)"].contains(&line.unwrap()),
+            "{line:?}"
+        );
+    }
 }
 
 #[test]

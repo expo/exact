@@ -103,12 +103,31 @@ impl Face {
     }
 }
 
+/// What a paste brings to a field that hears `paste`.
+#[cfg(feature = "forms")]
+#[derive(Clone, PartialEq, Eq)]
+pub struct Copied {
+    /// The whole text, with each line break as a line feed.
+    pub text: String,
+    pub html: Option<String>,
+}
+
+#[cfg(feature = "forms")]
+pub(crate) struct Paste {
+    pub field: Field,
+    pub copied: Copied,
+    /// The field with the text in it, or none if the field had no room for any of it.
+    pub sent: Option<exact_windows_editor::draft::Sent>,
+}
+
 pub(crate) enum Event {
     Edit(Edit),
     #[cfg(feature = "forms")]
     Draft(exact_windows_editor::draft::Sent, bool),
     #[cfg(feature = "forms")]
     CompositionStart(Field, u64),
+    #[cfg(feature = "forms")]
+    Paste(Box<Paste>),
     /// Where a multiline editor is scrolled to, in the text of this app write.
     #[cfg(feature = "forms")]
     Scroll(Field, u64, exact_windows_editor::Top, Option<[f32; 3]>),
@@ -334,7 +353,10 @@ impl Entry {
         let edit = match event {
             Event::Edit(edit) => edit,
             #[cfg(feature = "forms")]
-            Event::Draft(..) | Event::CompositionStart(..) | Event::Scroll(..) => return Ok(()),
+            Event::Draft(..)
+            | Event::CompositionStart(..)
+            | Event::Paste(..)
+            | Event::Scroll(..) => return Ok(()),
             Event::Route(_, input) => return self.route(host, input),
             Event::Find(_, _, revision, shift) => {
                 if C::FIND_KEYS && self.focused(host) && revision == self.accepted {
@@ -471,6 +493,8 @@ impl<C: Sources> Display<C> {
             Event::Draft(sent, _) => (sent.field, shown),
             #[cfg(feature = "forms")]
             Event::CompositionStart(field, _) | Event::Scroll(field, ..) => (*field, shown),
+            #[cfg(feature = "forms")]
+            Event::Paste(paste) => (paste.field, shown),
         };
         if displayed > 0 && displayed <= shown {
             if let Some(entry) = self.view.entries.iter_mut().flatten().find(|e| {

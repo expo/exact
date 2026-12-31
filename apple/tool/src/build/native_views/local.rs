@@ -30,6 +30,7 @@ pub(in crate::build) use editor::publish as publish_commands;
 
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
+pub use provider_inputs::fixture;
 
 #[path = "local_mac.rs"]
 mod mac;
@@ -37,7 +38,10 @@ pub use mac::{macos, macos_mapped, MacWidgets};
 
 #[derive(Debug, Default)]
 pub struct Packages {
+    preview_report: bool,
+    preview_rate: bool,
     providers: Vec<Provider>,
+    preview_database: Option<String>,
     pub(crate) call_transport: Option<String>,
     #[cfg(target_os = "macos")]
     pub(in crate::build) editor: Option<PathBuf>,
@@ -1108,7 +1112,15 @@ impl Packages {
         search.extend(plugins);
         let inputs = self.provider_inputs(ctx, mode, &search, &plugin_inputs)?;
         let compile = |(provider, files): &(&Provider, Vec<PathBuf>)| {
-            let options = provider.compiler_flags(ctx, flags)?;
+            let mut options = provider.compiler_flags(ctx, flags)?;
+            if provider.module == "ExactMedia" {
+                if self.preview_report {
+                    options.extend(strings(&["-D", "EXACT_PREVIEW_REPORT"]));
+                }
+                if self.preview_rate {
+                    options.extend(strings(&["-D", "EXACT_PREVIEW_RATE"]));
+                }
+            }
             ctx.compile(&provider.module, files, &search, product, &options)
                 .map_err(|error| readable(at_class(error, provider)))
         };
@@ -1149,6 +1161,14 @@ impl Packages {
 
     fn emit_registration(&self, registry: &mut String, mode: Composition<'_>) {
         let installed = matches!(mode, Composition::Installed(_));
+        if installed || self.installed_abi || self.preview_database.is_some() {
+            let prepare = if self.preview_database.is_some() {
+                "preparePreviewDatabase(owner, context, type)"
+            } else {
+                ""
+            };
+            writeln!(registry, "@MainActor public func prepareRegisteredPreview(_ owner: AnyObject, _ context: ExactModuleContext, _ type: ExactModule.Type) {{ {prepare} }}").unwrap();
+        }
         let separate = mode.separate();
         if self.calls || installed {
             super::calls::registry(
@@ -1427,6 +1447,11 @@ impl Packages {
             if self.installed_abi {
                 registry.push_str(LAUNCH_HOST);
             }
+        }
+        if self.preview_database.is_some()
+            || self.installed_abi && ctx.sdk_name == "iphonesimulator"
+        {
+            registry.push_str("@MainActor func prepareProviderPreview(_ host: AppModuleHost, _ context: ExactModuleContext, _ type: ExactModule.Type) { prepareRegisteredPreview(host, context, type) }\n");
         }
         if self.has_module("ExactLoginItem") {
             registry.push_str(

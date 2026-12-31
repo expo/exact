@@ -566,7 +566,7 @@ fn a_platform_colour_is_a_plan_literal_never_data() {
     named = v
   view
     column
-      text "a" testId="chosen" color=(on ? "-exact-platform-color(ios lintTestOnColor, #010203)" : "-exact-platform-color(ios lintTestOffColor, #040506)")
+      text "a" testId="chosen" color=(on ? "-exact-platform-color(ios systemPinkColor, #010203)" : "-exact-platform-color(ios systemMintColor, #040506)")
       text "b" testId="named" color=named
 "##;
     let mut live = Live::new(contract::compile(source).unwrap(), |id, _| {
@@ -581,12 +581,12 @@ fn a_platform_colour_is_a_plan_literal_never_data() {
     };
     assert_eq!(
         platform(color(&live, "chosen")).as_deref(),
-        Some("lintTestOffColor")
+        Some("systemMintColor")
     );
     live.runner.act("toggle", vec![]).unwrap();
     assert_eq!(
         platform(color(&live, "chosen")).as_deref(),
-        Some("lintTestOnColor")
+        Some("systemPinkColor")
     );
     let data = Value::str("-exact-platform-color(ios lintTestDataColor, #070809)");
     live.runner.act("name", vec![data.clone()]).unwrap();
@@ -808,7 +808,13 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (
             app("  resource todo = todoOf() as shape Todo else Todo(title=\"…\")\n", "text todo.title"),
             "type-placeholder-shape",
-            "`todo`'s placeholder calls the shape `Todo`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+            "`todo`'s placeholder calls a shape: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
+        ),
+        (
+            app("  resource todo = todoOf() as shape Todo else first()\n", "text todo.title")
+                + "fn first() -> Todo = Todo(title=\"…\")\n",
+            "type-placeholder-fn",
+            "`todo`'s placeholder calls a `fn`, and a placeholder is a source's answer: write `else empty(field=…)`, the shape's zero with `field=constant` overrides",
         ),
     ] {
         let e = contract::compile(&src).unwrap_err();

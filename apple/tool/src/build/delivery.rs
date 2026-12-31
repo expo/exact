@@ -47,6 +47,9 @@ impl LinkedValues {
             (linked_bodies(plan, images)?, None)
         };
         let mut styles = std::collections::BTreeSet::new();
+        if any_expression.is_some() {
+            styles.insert(length_reader_key());
+        }
         each_style(plan, |_, key| {
             styles.insert(key);
         })?;
@@ -99,6 +102,13 @@ pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<Strin
         };
         Some(exact_core_link::instruction(step.op, call))
     })
+}
+
+fn length_reader_key() -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(exact_core_plan::update_lengths::READER)
+    )
 }
 
 fn each_style(
@@ -162,11 +172,19 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
+        let lengths = self
+            .links
+            .styles
+            .binary_search(&length_reader_key())
+            .is_ok();
         let mut last = None;
         each_style(plan, |id, key| {
             if last != Some(id) && self.links.styles.binary_search(&key).is_err() {
                 last = Some(id);
                 let row = plan.binding(id);
+                if lengths && exact_core_link::reads_update_length(plan, &row) {
+                    return;
+                }
                 missing(
                     row.style_id().map_or("style", |id| id.name()),
                     row.expr.offset,
@@ -297,12 +315,12 @@ pub fn prepare(
 }
 
 fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
-    let path = app_dir.join("delivery.json");
+    let path = contract::delivery_file(app_dir);
     return_if!(!path.is_file() => Ok(None));
     let file = path.display();
     let raw = fs::read(&path)
         .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
-    let (cfg, _) = exact_delivery::DeliveryBootstrap::parse_and_validate(&raw)
+    let cfg = contract::delivery_bootstrap(app_dir, &raw)
         .map_err(|e| format!("invalid {file}: {e}; fix the signed root or delivery.json fields"))?;
     use exact_module_schema::local::Release;
     reject_if!(cfg
@@ -434,6 +452,34 @@ const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_ios(
+    paths: (&Path, &Path),
+    app: (&exact_plan::Plan, &contract::Manifest),
+    packages: &native_views::local::Packages,
+    flags: (bool, bool),
+    out: (&mut String, &mut Vec<PathBuf>),
+) -> Result<Option<Vec<u8>>> {
+    let (bundle, app_dir) = paths;
+    let (plan, manifest) = app;
+    let (secrets, app_code) = flags;
+    let bootstrap = prepare(app_dir, out.0, out.1, packages)?;
+    let app_code_digest = if app_code {
+        super::app_code::delivery_digest(app_dir, plan, &manifest.json).map_err(Failure::check)?
+    } else {
+        None
+    };
+    record_ios_needs(
+        bundle,
+        bootstrap,
+        plan,
+        app_dir,
+        manifest,
+        secrets,
+        app_code_digest.as_deref(),
+    )
+}
+
 pub(super) fn record_ios_needs(
     bundle: &Path,
     bootstrap: Option<Vec<u8>>,
@@ -441,12 +487,17 @@ pub(super) fn record_ios_needs(
     app_dir: &Path,
     manifest: &contract::Manifest,
     secrets: bool,
+    app_code_digest: Option<&str>,
 ) -> Result<Option<Vec<u8>>> {
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
     if secrets {
         cfg.linked_capabilities.insert(SECRET_STORE.into());
+    }
+    if let Some(digest) = app_code_digest {
+        cfg.linked_capabilities
+            .insert(format!("{}{digest}", exact_delivery::IOS_APP_CODE));
     }
     file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
     let worlds = publication::worlds(&manifest.json)?;
@@ -488,6 +539,11 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if !plan.declared_defaults().is_empty()
+        && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
+    {
+        return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+    }
     if needs.contains(CONFIRM_LEAVE) && !listed.contains(CONFIRM_LEAVE) {
         return Err(format!(
             "The update uses `-exact-confirm-leave`. Ship a binary with the departure prompt. {COPY}"
@@ -816,8 +872,11 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
+    pub app_modules: bool,
     pub opening_display: bool,
     pub app_socket: bool,
+    pub app_code: bool,
+    pub app_http: bool,
     pub restoration_state: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
@@ -842,6 +901,7 @@ pub(super) struct AccountArchive<'a> {
     pub touch_facts: bool,
     pub context_events: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
@@ -891,6 +951,7 @@ fn archive_variant(
             refusals || account.is_some_and(|a| a.archive.update_refusals),
             "-refusals",
         ),
+        (account.is_some_and(|a| a.app_modules), "-app-modules"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
@@ -916,6 +977,10 @@ fn archive_variant(
             "-access-actions",
         ),
         (account.is_some_and(|a| a.apple_backdrop), "-apple-backdrop"),
+        (
+            account.is_some_and(|a| a.backdrop_colour),
+            "-backdrop-colour",
+        ),
         (
             account.is_some_and(|a| a.origin.account_modal_panels),
             "-modal-panels",
@@ -1011,10 +1076,19 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.list_selection),
             "-list-selection",
         ),
+        (
+            account.is_some_and(|a| a.archive.list_primary),
+            "-list-primary",
+        ),
         (account.is_some_and(|a| a.archive.geometry), "-geometry"),
         (
             account.is_some_and(|a| a.origin.account_windows),
             "-windows",
+        ),
+        (account.is_some_and(|a| a.app_code), "-app-code"),
+        (
+            account.is_some_and(|a| a.app_code && a.app_http),
+            "-app-http",
         ),
     ])
     .collect();
@@ -1080,6 +1154,7 @@ fn archive_variant(
             (account.touch_facts, "exact_touch_facts"),
             (account.context_events, "exact_context_events"),
             (account.apple_backdrop, "exact_apple_backdrop"),
+            (account.backdrop_colour, "exact_backdrop_colour"),
             (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),
@@ -1127,12 +1202,16 @@ fn archive_variant(
             ),
             (account.archive.list_pins, "exact_list_pins"),
             (account.archive.list_selection, "exact_list_selection"),
+            (account.archive.list_primary, "exact_list_primary"),
             (account.archive.geometry, "exact_geometry_observers"),
+            (account.app_code, "exact_app_library"),
+            (account.app_code && account.app_http, "exact_app_http"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
+            (account.app_modules, "account-modules"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),

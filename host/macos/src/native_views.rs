@@ -105,10 +105,12 @@ struct MacImageOriginal {
             r#"
 struct MacNativeKeyViews {
   @inline(__always) func changed(_ resolve: (UInt32) -> NSView?) -> Bool { false }
+  @inline(__always) func recordLinks() {}
   @inline(__always) func reset() {}
   @inline(__always) func record(_ id: UInt32, in host: SessionView, target: NSView?) {}
 }
 @inline(__always) func macNativeKeyView(_ view: NSView) -> NSView? { nil }
+@inline(__always) func macModule(_ view: NSView) -> NSView? { nil }
 @MainActor @inline(__always) func linkMacKeyView(_ entry: NSView, to next: NSView) { entry.nextKeyView = next }
 @inline(__always) func macModuleExit(_ entry: NSView) -> NSView { entry }
 @inline(__always) func macNativeTabOrigin(_ host: SessionView, _ snapshot: Snapshot, _ view: NSView, forward: Bool) -> UInt32? { nil }

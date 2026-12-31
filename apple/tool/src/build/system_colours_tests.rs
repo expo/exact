@@ -55,6 +55,16 @@ fn a_drawing_names_the_colours_that_it_paints() {
         );
         assert_eq!(hooks.vector_colours, expected);
     }
+    // The uniform renderer asks one function for them, and only while the contrast is raised.
+    let mut sources = Vec::new();
+    let mut hooks = crate::build::swift_hooks::SwiftHooks {
+        uniform: true,
+        ..Default::default()
+    };
+    attach_colours(&mut hooks, &plan, false, false, &mut sources);
+    assert_eq!(hooks.background_colours, BTreeSet::from(named));
+    assert!(sources.iter().any(|p| p.ends_with("UniformContrast.swift")));
+
     let plain = contract::compile(include_str!("../../../../apps/apple-vectors/app.contract"));
     assert!(exact_vector::uikit_system_colors(&plain.unwrap()).is_empty());
 }
@@ -272,4 +282,36 @@ component App:
         );
     }
     assert_eq!(vectors(&plan), BTreeSet::from([id]));
+}
+
+#[test]
+fn only_backdrops_naming_a_colour_for_this_host_link_the_lookup() {
+    for color in [
+        "#ff00ff",
+        "veil",
+        "-exact-platform-color(ios systemTealColor, #ff00ff)",
+    ] {
+        let plan = contract::compile(&format!(
+            r#"theme:
+  veil="-exact-platform-color(ios tintColor, #ff00ff)"
+component App:
+  view:
+    dialog aria-label="Grid":
+      ::backdrop:
+        background-color="{color}"
+      text "Grid"
+"#
+        ))
+        .unwrap();
+        for (mac, host) in [(true, "macos"), (false, "ios")] {
+            let named = exact_core_plan::backdrops::names_colour(&plan, host);
+            assert_eq!(named, !mac && color != "#ff00ff");
+            let mut swift = String::new();
+            if named {
+                emit_backdrop_colours(mac, &mut swift);
+            }
+            assert_eq!(swift.contains("exact_snapshot_backdrop_colour"), named);
+            assert_eq!(swift.contains("systemTealColor"), named);
+        }
+    }
 }

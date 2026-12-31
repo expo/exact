@@ -1,7 +1,20 @@
 use super::SwiftFiles;
 use crate::selection;
 use exact_schema::PropId;
+use std::collections::BTreeSet;
 use std::fmt::Write;
+
+/// The host indexes its native style names with the same row number as the engine.
+pub fn font_leading_swift(ios: bool) -> String {
+    let font = if ios { "UIFont" } else { "NSFont" };
+    let styles = exact_schema::TEXT_STYLES
+        .iter()
+        .map(|row| format!(".{}", if ios { row.ios } else { row.macos }))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = include_str!("../../../fonts/FontLeading.swift");
+    format!("{source}\nprivate let leadingStyles: [{font}.TextStyle] = [{styles}]\n")
+}
 
 // A hook has one signature for both implementations. Omit the body when
 // the selected host supplies it. Omit the fallback for a no-op.
@@ -65,6 +78,16 @@ pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> 
     }
 }
 
+pub(super) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
+    manifest
+        .pointer("/host/ios/appGroups/0")
+        .and_then(|v| {
+            v.as_str()
+                .or_else(|| v.get("id").and_then(|id| id.as_str()))
+        })
+        .map(str::to_owned)
+}
+
 #[path = "background.rs"]
 pub(super) mod background;
 #[path = "control_hooks.rs"]
@@ -82,7 +105,7 @@ mod hook_selection;
 #[path = "host_hooks.rs"]
 mod host_hooks;
 #[path = "row_raster.rs"]
-mod row_raster;
+pub(super) mod row_raster;
 pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
 #[path = "page_ground.rs"]
 mod page_ground;
@@ -136,6 +159,15 @@ func originDeliveryPlan(_ startup: OriginStartup) -> String? { DeliveryHost.orig
 func transferOriginDelivery(_ startup: OriginStartup, to view: SessionView) { DeliveryHost.transfer(from: startup, to: view) }
 func closeOriginDelivery(_ startup: OriginStartup) { DeliveryHost.detach(from: startup) }
 ";
+
+pub(super) const SCENE_DELIVERY_HOOKS: &str = r#"
+func originDeliveryPlan(_ startup: OriginStartup) -> String? { DeliveryHost.originPlanPath(attachedTo: startup) }
+@MainActor func transferOriginDelivery(_: OriginStartup, to view: SessionView) {
+  DeliveryHost.attach(DeliveryHost.attached(to: OriginScenes.shared()), to: view)
+}
+func releaseCollectionDelivery(_ view: SessionView) { DeliveryHost.attach(nil, to: view) }
+func closeCollectionDelivery(_ scenes: OriginScenes) { DeliveryHost.detach(from: scenes) }
+"#;
 
 /// The delivery hooks of an account product's scene (`account_origin.rs`).
 pub(super) fn account_delivery_hooks() -> &'static str {
@@ -231,6 +263,7 @@ pub(super) enum DeliveryHooks {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LayoutPan {
     axis: bool,
+    disabled_boundary: bool,
     selection: bool,
 }
 
@@ -345,7 +378,7 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
-    use exact_core_plan::presentation::{hears_pan, resolve};
+    use exact_core_plan::presentation::{hears_pan, resolve, PAN_STOP};
     use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
     // A region, component or slot can add children beyond the static node tree.
     let mut candidates = mount_parents(plan).chain(plan.nodes.iter().filter_map(|n| {
@@ -356,9 +389,21 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
         std::iter::successors(Some(id), |&i| plan.node(i).parent)
             .any(|i| handles(plan, &plan.node(i), exact_plan::EventKind::Pan))
     };
-    hears_pan(plan).then(|| LayoutPan {
+    if !hears_pan(plan) {
+        return None;
+    }
+    let policies = resolve(plan);
+    Some(LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        axis: resolve(plan).iter().any(|(_, row)| row.touch & 0x306 == 6),
+        axis: policies.iter().any(|(_, row)| row.touch & 0x306 == 6),
+        disabled_boundary: policies.iter().any(|&(site, ref row)| {
+            row.touch & PAN_STOP != 0
+                && selection::has_prop(
+                    plan,
+                    &plan.node(exact_plan::NodesId(site)),
+                    PropId::Disabled,
+                )
+        }),
         selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }
@@ -410,6 +455,7 @@ pub(super) struct SwiftHooks {
     pub typography: bool,
     pub middle_ellipsis: bool,
     pub line_room: bool,
+    pub font_leading: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -440,15 +486,18 @@ pub(super) struct SwiftHooks {
     pub key_caps: bool,
     pub press_caps: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub popover_range: bool,
     pub box_transforms: bool,
+    pub box_tilts: bool,
     pub list_transitions: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
+    pub shortcut_only: bool,
     /// The page lists rows in the menu of the app's icon.
     pub icon_rows: bool,
     /// `host.ios.infoPlist` gives that menu items of its own.
@@ -529,6 +578,7 @@ pub(super) struct SwiftHooks {
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
+    pub symbol_modes: bool,
     pub symbol_scale: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
@@ -560,6 +610,7 @@ pub(super) struct SwiftHooks {
     pub keyboard_context: bool,
     pub slider_marks: bool,
     pub suggestions: bool,
+    pub field_suggestions: bool,
     pub date_suggestions: bool,
     pub switch_control: bool,
     pub checkbox: bool,
@@ -583,6 +634,7 @@ pub(super) struct SwiftHooks {
     pub refresh: bool,
     pub motion: bool,
     pub shared_press: bool,
+    pub animation_start: bool,
     pub scroll_timelines: bool,
     pub view_timelines: bool,
     pub drag_timelines: bool,
@@ -660,6 +712,7 @@ pub(super) struct SwiftHooks {
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
     pub surface_colours: bool,
+    pub surface_platform: bool,
     pub surface_editor: bool,
     pub shaders: bool,
     pub canvas_capture: bool,
@@ -693,6 +746,8 @@ pub(super) struct SwiftHooks {
     pub ibex_carrier: bool,
     pub app_code: bool,
     pub app_code_loaded: bool,
+    pub app_services: exact_library_build::ServicesNeed,
+    pub app_group: Option<String>,
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
@@ -706,6 +761,8 @@ pub(super) struct SwiftHooks {
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     /// Each activity with buttons, and the app source that a press runs.
     pub activity_presses: Vec<(String, String)>,
+    /// Background task and Live Activity press handlers answered by compiled app code.
+    pub compiled_background_handlers: BTreeSet<String>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
@@ -726,6 +783,7 @@ pub(super) struct SwiftHooks {
     pub modal_sheets: bool,
     /// A page of a stack can continue its fill behind the bar and the safe areas.
     pub page_grounds: bool,
+    pub inspector_widths: String,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
@@ -796,7 +854,11 @@ pub(super) fn launch_hooks(
         let _ = writeln!(out, "typealias LaunchScreen = {screen}");
         let _ = writeln!(out, "typealias LaunchAppDelegate = {delegate}");
         out += "@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {}\n";
-        out += swift(origin_observation, "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n", "@inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}\n");
+        out += swift(
+            origin_observation,
+            "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n",
+            "@inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}\n",
+        );
     } else if !audit {
         out += "@inline(__always) func readLaunchAudit(_ view: SessionView) {}\n";
     }
@@ -884,6 +946,44 @@ impl SwiftHooks {
             || self.native_callback_acceptance
     }
 
+    pub(super) fn emit_pointer_stubs(&self, out: &mut String) {
+        out.when(
+            self.pointer_events && !self.touch_facts,
+            r#"
+@MainActor struct TouchFacts {
+  @inline(__always) func sample(_: UITouch, _: CGPoint, _: CGPoint, _: Bool, on _: UIGestureRecognizer) {}
+  @inline(__always) static func locks(_: UIKeyModifierFlags) -> Int { 0 }
+  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.context_events && !self.touch_facts,
+            r#"
+@MainActor struct MenuFacts {
+  @inline(__always) func sample(_: UITouch) {}
+  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
+  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
+  @inline(__always) func value(_ point: String) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.pointer_events && !self.pointer_samples,
+            r#"
+@MainActor struct PointerSamples {
+  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
+    touch.location(in: view)
+  }
+  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
+  @inline(__always) var full: Bool { false }
+  @inline(__always) func append(_: CGPoint, _: UITouch) {}
+  @inline(__always) func take() -> String { "" }
+}
+"#,
+        );
+    }
+
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
         self.emit_scroll_links(out);
@@ -963,6 +1063,10 @@ impl SwiftHooks {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
+        if self.owner.scroll_drag_start {
+            let _ = writeln!(out, "typealias DragInputScrollBase = {scroll}");
+            scroll = "DragInputScroll";
+        }
         if self.owner.scroll_drag_end {
             let _ = writeln!(out, "typealias DragScrollBase = {scroll}");
             out.push_str(include_str!("../../../scroll/DragScroll.swift"));
@@ -981,7 +1085,11 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.press_activation && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", self.plain_control())),
+            swift(
+                self.press_activation && !self.appearance,
+                "PressControl",
+                swift(self.appearance, "SceneControl", self.plain_control())
+            ),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)
@@ -1021,41 +1129,7 @@ struct HistoryPop {
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
-        out.when(
-            self.pointer_events && !self.touch_facts,
-            r#"
-@MainActor struct TouchFacts {
-  @inline(__always) func sample(_: UITouch, _: UIEvent, _: CGPoint, _: CGPoint, _: Bool, on _: UIGestureRecognizer) {}
-  @inline(__always) func flags(_ device: Int) -> Int { device }
-  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
-}
-"#,
-        );
-        out.when(
-            self.context_events && !self.touch_facts,
-            r#"
-@MainActor struct MenuFacts {
-  @inline(__always) func sample(_: UITouch) {}
-  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
-  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
-  @inline(__always) func value(_ point: String) -> String { point }
-}
-"#,
-        );
-        out.when(
-            self.pointer_events && !self.pointer_samples,
-            r#"
-@MainActor struct PointerSamples {
-  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
-    touch.location(in: view)
-  }
-  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
-  @inline(__always) var full: Bool { false }
-  @inline(__always) func append(_: CGPoint, _: UITouch) {}
-  @inline(__always) func take() -> String { "" }
-}
-"#,
-        );
+        self.emit_pointer_stubs(out);
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
         out.when(self.shaders, "@MainActor func isShaderCanvas(_ view: UIView) -> Bool { (view as? SurfaceView)?.isShader == true }\n");
         out.push_str("extension SessionView {\n");
@@ -1104,6 +1178,11 @@ struct HistoryPop {
         super::world::emit_view_hooks(out, self);
         let menu_interactions = self.uses_menu_interactions();
         let controls = self.inline_controls;
+        if self.tier2_text || self.accessibility {
+            methods! { out;
+                self.appearance, "labelInk(_ ink: ExactSceneTextColour?) -> UIColor", ".label";
+            }
+        }
         if self.tier2_text {
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
@@ -1216,7 +1295,7 @@ struct HistoryPop {
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
             self.shortcuts || self.icon_rows || self.keyboard_actions, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
                 &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
-                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0 || ShortcutOwners.changed(self), usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
                   swift(self.keyboard_actions, "\n    refreshKeyboardActions()\n ", ""),
                   swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";
@@ -1371,7 +1450,9 @@ pub fn frame_layer_hook(viewport: bool, transform: bool) -> String {
     );
     let f = format!("if l.frame != f {{ {j}{{ l.frame = f }} }}");
     let body = if transform {
-        format!("if CATransform3DIsIdentity(l.transform) {{ {f} }} else {{ let c = CGPoint(x: f.midX, y: f.midY); if l.bounds.size != f.size || l.position != c {{ {j}{{ (l.bounds.size, l.position) = (f.size, c) }} }} }}")
+        format!(
+            "if CATransform3DIsIdentity(l.transform) {{ {f} }} else {{ let c = CGPoint(x: f.midX, y: f.midY); if l.bounds.size != f.size || l.position != c {{ {j}{{ (l.bounds.size, l.position) = (f.size, c) }} }} }}"
+        )
     } else {
         f
     };

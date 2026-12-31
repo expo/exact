@@ -39,24 +39,39 @@ final class SceneImageView: UIImageView {
   #if UNIFORM
     /// The renderer resamples the whole picture, whatever its fit is.
     private static let wholeFit: UInt32 = 4
-    /// What the renderer draws in place of this view, by the name that the scene gives it.
+    /// What the renderer draws in place of this view, by the name that the scene gives it. A template
+    /// without a tint has the colour that UIKit gives it.
     var uniformPicture: (source: String, image: CGImage)? {
-      guard kind != 2, authoredTint == nil, let image = displayedImage,
-        image.renderingMode != .alwaysTemplate, let pixels = image.cgImage
+      let shown = displayedImage.map { (source, $0) } ?? standIn(self).map { ($0.2, $0.0) }
+      guard kind != 2, let (name, image) = shown,
+        image.renderingMode != .alwaysTemplate || authoredTint != nil, let pixels = image.cgImage
       else { return nil }
-      return (source, pixels)
+      return (name, pixels)
     }
+    func lendPicture(to host: SessionView, standsIn: Bool = false) {
+      guard let picture = uniformPicture else { return }
+      UniformPages.of(host)?.give(picture.source, picture.image, standsIn: standsIn)
+    }
+    private func lendStandIn() {
+      if let given = uniformPicture { uniformPages(self)?.give(given.source, given.image) }
+    }
+    private var ownPicture: UIImage? {
+      uniformPicture == nil ? displayedImage ?? standIn(self)?.0 : nil
+    }
+    private var requestedFit: UInt32 { Self.wholeFit }
+  #else
+    func lendPicture(to _: SessionView, standsIn _: Bool = false) {}
+    private func lendStandIn() {}
+    private var ownPicture: UIImage? { displayedImage ?? standIn(self)?.0 }
+    private var requestedFit: UInt32 { fit }
   #endif
   private func refreshBitmap() {
     lastBlurBounds = bounds.size
-    var image = displayedImage ?? standIn(self)?.0
+    var image = ownPicture
     if let blur = imageBlur, let original = image, !bounds.isEmpty {
       image = blur.render(original, bounds.size, contentMode) ?? original
     }
     if kind == 1, authoredTint != nil { image = image?.withRenderingMode(.alwaysTemplate) }
-    #if UNIFORM
-      if uniformPicture != nil { image = nil }
-    #endif
     if let backdrop { backdrop.1.image = image } else { super.image = image }
   }
   override func didMoveToWindow() {
@@ -124,10 +139,7 @@ final class SceneImageView: UIImageView {
     guard kind == 0, !lazyLoading, pixels != .zero, let url = URL(string: source),
       url.scheme == "https" || url.scheme == "http", url.host != nil
     else { return nil }
-    #if UNIFORM
-      let fit = Self.wholeFit
-    #endif
-    return (url, pixels, fit, window?.screen.scale ?? UIScreen.main.scale)
+    return (url, pixels, requestedFit, window?.screen.scale ?? UIScreen.main.scale)
   }
   private(set) var loadPriority: ImagePriority = .visible
   var renewed = false
@@ -366,6 +378,7 @@ final class SceneImageView: UIImageView {
   func refreshStandIn() {
     updateMode()
     refreshBitmap()
+    lendStandIn()
   }
   private func updateMode() {
     let mode: UIView.ContentMode
@@ -505,7 +518,21 @@ func mountImageEdges<T: UIView>(_: T, _: UInt32) -> (UIView, UIImageView)? { nil
   return view.image
 }
 
-@inline(__always) private func standIn<T>(_: T) -> (UIImage, CGSize)? { nil }
+#if UNIFORM
+  /// The drawing of the window that a view is in.
+  @MainActor private func uniformPages(_ view: UIView) -> UniformPages? {
+    let above = sequence(first: view, next: \.superview).lazy
+    return above.compactMap { $0 as? SessionView }.first.flatMap(UniformPages.of)
+  }
+
+  /// Has the renderer fade the picture of an image in.
+  @MainActor func fadesDrawing(_ view: SceneImageView, _ seconds: Float) -> Bool {
+    uniformPages(view)?.arrives(UInt32(view.tag), in: seconds)
+    return true
+  }
+#endif
+
+@inline(__always) private func standIn<T>(_: T) -> (UIImage, CGSize, String)? { nil }
 @inline(__always) private func clearArrival<T>(_: T) {}
 @inline(__always) private func awaitPicture<T>(_: T, _: CGSize, _: UInt32, _: CGFloat) {}
 @inline(__always) private func pictureArrived<T>(_: T) {}

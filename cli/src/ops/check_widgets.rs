@@ -51,8 +51,19 @@ pub(super) fn widgets(
         || exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false))
     .then_some(contract::PLACED_ON_IOS);
     contract::placed_widgets(manifest, plan, needs)?;
-    let valued = |kind: &str| !account && timelines.iter().any(|t| t.kind == kind);
-    let missing = entries.iter().filter(|(kind, _)| !valued(kind));
+    let app_code_sources = exact_apple_tool::build::app_code::sources(app_dir).unwrap_or_default();
+    let valued = |kind: &str, entry: &contract::snapshot::Entry| {
+        if let contract::snapshot::Declaration::Widget(widget) = &entry.declaration {
+            if app_code_sources
+                .iter()
+                .any(|source| source == &widget.refresh)
+            {
+                return true;
+            }
+        }
+        !account && timelines.iter().any(|t| t.kind == kind)
+    };
+    let missing = entries.iter().filter(|(kind, entry)| !valued(kind, entry));
     warnings.extend(missing
         .filter_map(|(kind, entry)| {
             if let contract::snapshot::Declaration::Activity(_) = entry.declaration {
@@ -77,7 +88,7 @@ pub(super) fn no_android_widgets(app_dir: &Path, installed: bool) -> Option<&'st
         );
     }
     // An app has one of these files, which can be for its iOS build.
-    let updates = std::fs::read_to_string(app_dir.join("delivery.json")).ok()?;
+    let updates = std::fs::read_to_string(contract::delivery_file(app_dir)).ok()?;
     let updates: serde_json::Value = serde_json::from_str(&updates).unwrap_or_default();
     let target = updates["target"].as_str().unwrap_or("android-arm64");
     (target == "android-arm64").then_some(

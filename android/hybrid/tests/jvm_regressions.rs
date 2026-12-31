@@ -57,6 +57,8 @@ mod frame_counts;
 mod kept_secrets;
 #[path = "jvm/library_http.rs"]
 mod library_http;
+#[path = "jvm/library_services.rs"]
+mod library_services;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;
@@ -64,9 +66,13 @@ mod orientation;
 mod pan;
 #[path = "jvm/quiet.rs"]
 mod quiet;
+#[path = "jvm/share_target.rs"]
+mod share_target;
 #[path = "jvm/steps.rs"]
 mod steps;
-use steps::{collect_files, native_event_tags, repo_root, run_checked, TempDir};
+use steps::{
+    collect_files, names_no_settings_stub, native_event_tags, repo_root, run_checked, TempDir,
+};
 #[cfg(exact_window_requests)]
 #[path = "jvm/window_requests.rs"]
 mod window_requests;
@@ -166,10 +172,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             && !p.ends_with("world/ExactSurfaceHost.kt")
             && !p.ends_with("world/SurfaceNative.kt")
     });
-    // A release uses AppCode.kt, an app without inline atoms no MarkdownLabels.kt.
+    // A release uses AppCode.kt, an app without inline atoms no MarkdownLabels.kt,
+    // an app that transfers files LibraryTransferService.kt.
     let left_out = [
         "appcode/AppCodeDev.kt",
         "appcode/AppCodeKotlinDev.kt",
+        "appcode/LibraryTransfersUnused.kt",
         "atoms/MarkdownLabels.kt",
     ];
     full_kt.retain(|p| !left_out.iter().any(|name| p.ends_with(name)));
@@ -223,6 +231,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageDiskCacheTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageRedirectTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageRoomTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SourcePicturesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
@@ -346,6 +355,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/LineRoomTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/BaseDirectionTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFadeTest.java"));
@@ -553,6 +563,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         jdk.command("java")
             .arg("-cp")
             .arg(&gesture_run_cp)
+            .arg("exact.android.BaseDirectionTest"),
+        "java BaseDirectionTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
             .arg("exact.android.PixelGridTest"),
         "java PixelGridTest",
     );
@@ -606,7 +623,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
                                 | "SurfaceKeyboardStub.kt"
-                                // It needs the page of an iframe.
+                                // These need the page of an iframe.
+                                | "FrameFormsStub.kt"
                                 | "FrameTabsStub.kt"
                                 // It stands in for a part of EventStreams.kt.
                                 | "SocketStreamStub.kt"
@@ -1208,7 +1226,10 @@ object PlainStubParityTest {
     ])
     .unwrap();
     let stub_video_stdout = run_checked(
-        jdk.command("java").arg("-cp").arg(&stub_video_run_cp).arg("exact.android.VideoCanvasTest"),
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&stub_video_run_cp)
+            .arg("exact.android.VideoCanvasTest"),
         "java VideoCanvasTest (plain-video stub variant with ExactNativeViewHostStubKt.class deleted)",
     );
     assert!(

@@ -28,6 +28,53 @@ pub unsafe extern "C" fn exact_widget_time(raw: *mut c_void, node: u32, unix_ms:
     }
 }
 
+/// Give WidgetKit the interval that produced the fraction in the settled frame.
+///
+/// # Safety
+/// The session is live and exclusive. The three outputs are writable.
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_widget_interval(
+    raw: *mut c_void,
+    node: u32,
+    start_ms: *mut f64,
+    end_ms: *mut f64,
+    countdown: *mut bool,
+) -> bool {
+    let session = &mut *raw.cast::<Session>();
+    let Some(interval) = session
+        .engine()
+        .ok()
+        .and_then(|loaded| loaded.engine.live_progress(node))
+    else {
+        return false;
+    };
+    (*start_ms, *end_ms, *countdown) = interval;
+    true
+}
+
+/// The nearest accent in both appearances. False leaves the choice to the system.
+///
+/// # Safety
+/// The session is live and exclusive. Both outputs are writable.
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_widget_accent(
+    raw: *mut c_void,
+    node: u32,
+    light: *mut u32,
+    dark: *mut u32,
+) -> bool {
+    let session = &mut *raw.cast::<Session>();
+    let Some(pair) = session
+        .engine()
+        .ok()
+        .and_then(|loaded| loaded.engine.node_accent(node))
+    else {
+        return false;
+    };
+    [*light, *dark] = pair;
+    true
+}
+
 /// The state in `text` for the plan of an activity, or none for the plan of a widget.
 #[cfg(any(exact_activities, test))]
 fn activity_state(
@@ -98,7 +145,7 @@ pub unsafe extern "C" fn exact_widget_choose(
     })
 }
 
-#[cfg(any(feature = "ibex-carrier", test))]
+#[cfg(any(feature = "ibex-carrier", exact_app_library, test))]
 fn refresh_plan(plan: &[u8]) -> Option<exact_plan::Plan> {
     use exact_plan::{Plan, TypeKind};
 
@@ -144,7 +191,7 @@ fn refresh_config() -> exact_js_api::EngineConfig {
     }
 }
 
-#[cfg(any(feature = "ibex-carrier", test))]
+#[cfg(any(feature = "ibex-carrier", exact_app_library, test))]
 fn timeline(plan: &exact_plan::Plan, value: exact_plan::Value) -> Option<String> {
     let ty = plan.source(plan.snapshot_refresh?).ty;
     if !value.conforms(plan, ty) {
@@ -217,6 +264,182 @@ unsafe fn run_refresh(
     }
     out.copy_from_nonoverlapping(text.as_ptr(), text.len());
     text.len() as isize
+}
+
+#[cfg(exact_app_library)]
+pub(crate) fn refresh_library(
+    plan: &[u8],
+    libraries: &exact_library_session::AppLibraries,
+    now_ms: f64,
+    #[cfg(exact_app_http)] http: Option<crate::library_http::Hooks>,
+) -> Option<String> {
+    use exact_engine_api::Reply;
+    use exact_library_session::{abi, Libraries, NoNetwork};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    if !now_ms.is_finite() {
+        return None;
+    }
+    let plan = refresh_plan(plan)?;
+    let name = plan
+        .str(plan.source(plan.snapshot_refresh?).name)
+        .to_owned();
+    let ready = Arc::new((Mutex::new(false), Condvar::new()));
+    let wake = ready.clone();
+    let mut libs = Libraries::<()>::new(move || {
+        let (lock, cv) = &*wake;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cv.notify_one();
+    });
+    // SAFETY: `libraries` is the static entry table linked into this extension.
+    #[cfg(exact_app_http)]
+    let installed = match http {
+        Some(hooks) => unsafe {
+            libs.install(libraries, &abi::Platform::NONE, |grants| {
+                exact_library_session::network::Network::new(
+                    grants,
+                    Arc::new(move || hooks.open_client()),
+                )
+            })
+        },
+        None => unsafe { libs.install(libraries, &abi::Platform::NONE, |_| Ok((NoNetwork, ()))) },
+    };
+    #[cfg(not(exact_app_http))]
+    let installed =
+        unsafe { libs.install(libraries, &abi::Platform::NONE, |_| Ok((NoNetwork, ()))) };
+    installed.ok()?;
+    libs.set_plan(&plan);
+    let args = exact_plan::Value::list(vec![exact_plan::Value::Number(now_ms)]).to_bytes();
+    if !libs.ask(0, (), &name, args) {
+        return None;
+    }
+    let reply = loop {
+        if let Some((_, reply)) = libs.answers().pop() {
+            break reply;
+        }
+        let (lock, cv) = &*ready;
+        let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !*done {
+            done = cv.wait(done).unwrap_or_else(|e| e.into_inner());
+        }
+        *done = false;
+    };
+    drop(libs);
+    let Reply::Called(Ok(bytes)) = reply else {
+        return None;
+    };
+    let value = exact_plan::Value::from_bytes(&bytes).ok()?;
+    let ty = plan.source(plan.snapshot_refresh?).ty;
+    if !value.conforms(&plan, ty) {
+        return None;
+    }
+    let props = plan.slot(exact_plan_observe::snapshot_slot(&plan).ok()?).ty;
+    exact_plan_observe::save_entries_unbounded(&plan, props, &value)
+}
+
+/// Callback that receives a formatted widget timeline of any length before Rust frees it.
+#[cfg(exact_app_library)]
+pub type TimelineWrite = unsafe extern "C" fn(*mut c_void, *const u8, usize);
+
+/// Run the snapshot's refresh through the app's linked compiled library (LLP 1279 step 4).
+///
+/// # Safety
+/// `plan` is readable for `plan_len`, `libraries` is the extension's linked `exact_app_libraries()`
+/// table, and `write` borrows the output bytes only for the duration of the call.
+#[cfg(exact_app_library)]
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_widget_library_refresh(
+    plan: *const u8,
+    plan_len: usize,
+    libraries: *const exact_library_session::AppLibraries,
+    now_ms: f64,
+    write_ctx: *mut c_void,
+    write: Option<TimelineWrite>,
+) -> bool {
+    let (Some(libraries), Some(write)) = (libraries.as_ref(), write) else {
+        return false;
+    };
+    if plan.is_null() {
+        return false;
+    }
+    let plan = std::slice::from_raw_parts(plan, plan_len);
+    let Some(text) = refresh_library(
+        plan,
+        libraries,
+        now_ms,
+        #[cfg(exact_app_http)]
+        None,
+    ) else {
+        return false;
+    };
+    write(write_ctx, text.as_ptr(), text.len());
+    true
+}
+
+/// Run the snapshot's refresh through the app's linked compiled library with pooled `URLSession`
+/// HTTP requests (LLP 1279 step 4).
+///
+/// # Safety
+/// As for [`exact_widget_library_refresh`], and the six HTTP callbacks follow the
+/// `LibraryHttpPool` ownership contract for the lifetime of the process.
+#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_widget_library_refresh_http(
+    plan: *const u8,
+    plan_len: usize,
+    libraries: *const exact_library_session::AppLibraries,
+    now_ms: f64,
+    open: unsafe extern "C" fn(
+        *mut c_void,
+        crate::library_http::OnHttpEvent,
+        crate::library_http::Release,
+    ) -> *mut c_void,
+    start: unsafe extern "C" fn(
+        *mut c_void,
+        u64,
+        *const u8,
+        usize,
+        u8,
+        *const u8,
+        usize,
+        u64,
+        i64,
+        u8,
+        *const u8,
+        usize,
+        u8,
+        u64,
+    ),
+    read_next: unsafe extern "C" fn(*mut c_void, u64),
+    push_body: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize, bool),
+    cancel: unsafe extern "C" fn(*mut c_void, u64),
+    close: unsafe extern "C" fn(*mut c_void),
+    write_ctx: *mut c_void,
+    write: Option<TimelineWrite>,
+) -> bool {
+    let (Some(libraries), Some(write)) = (libraries.as_ref(), write) else {
+        return false;
+    };
+    if plan.is_null() {
+        return false;
+    }
+    let plan = std::slice::from_raw_parts(plan, plan_len);
+    let hooks = crate::library_http::Hooks {
+        http: crate::library_http::ExactLibraryHttpHooks {
+            open,
+            start,
+            read_next,
+            push_body,
+            cancel,
+            close,
+        },
+        transfers: None,
+    };
+    let Some(text) = refresh_library(plan, libraries, now_ms, Some(hooks)) else {
+        return false;
+    };
+    write(write_ctx, text.as_ptr(), text.len());
+    true
 }
 
 #[cfg(any(

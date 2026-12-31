@@ -10,6 +10,8 @@ mod captions;
 mod composition;
 #[path = "count.rs"]
 mod count;
+#[path = "cuts.rs"]
+mod cuts;
 #[path = "dialogs.rs"]
 mod dialogs;
 #[cfg(feature = "commands")]
@@ -37,6 +39,8 @@ mod intersect;
 mod lines;
 #[path = "motion.rs"]
 mod motion;
+#[path = "named_actions.rs"]
+mod named_actions;
 #[path = "offsets.rs"]
 mod offsets;
 #[path = "opacity.rs"]
@@ -56,6 +60,8 @@ mod text_selection;
 
 #[path = "sizes.rs"]
 mod sizes;
+#[path = "spin.rs"]
+mod spin;
 
 #[test]
 fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {
@@ -834,7 +840,7 @@ fn replies_showing<const MOTION: bool>(
     .unwrap()
 }
 
-fn worker_frames(
+pub(in crate::desktop) fn worker_frames(
     options: Options,
     actions: impl IntoIterator<Item = Action>,
     run: impl FnOnce(Channels) -> Result<(), String>,
@@ -860,6 +866,8 @@ fn worker_frames(
         commands: options.commands.is_some(),
         #[cfg(feature = "commands")]
         port: None,
+        #[cfg(feature = "app-code")]
+        platform_main: None,
         input,
         events,
         frames,

@@ -13,7 +13,74 @@ use std::{
 };
 
 use exact_engine_carrier::contents;
-use exact_module_schema::local::linked;
+use exact_module_schema::local::{linked, variant::selected};
+
+/// A save only wakes the next metadata scan. The timer still covers nested
+/// and external inputs, deletions, unavailable watches and dropped events.
+pub fn idle(_app: &Path) -> impl Fn(Duration) -> bool {
+    #[cfg(target_os = "linux")]
+    let events = {
+        use rustix::fs::inotify::{add_watch, init, CreateFlags, WatchFlags};
+        init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
+            .and_then(|fd| {
+                // An editor can move or delete the old file before it writes the new
+                // one. A scan between the two would build without the source.
+                let mask = WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO;
+                add_watch(&fd, _app, mask)?;
+                Ok(fd)
+            })
+            .ok()
+    };
+    move |delay: Duration| {
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = &events {
+            if let Ok(saved) = wait_for_input(fd, delay) {
+                return saved;
+            }
+        }
+        std::thread::sleep(delay);
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_input(fd: &rustix::fd::OwnedFd, delay: Duration) -> rustix::io::Result<bool> {
+    use rustix::event::{poll, PollFd, PollFlags};
+    use rustix::fs::inotify::Reader;
+    let start = std::time::Instant::now();
+    let mut descriptors = [PollFd::new(fd, PollFlags::IN)];
+    let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
+    let mut events = Reader::new(fd, &mut buffer);
+    let mut left = delay;
+    loop {
+        if poll(&mut descriptors, Some(&left.try_into().unwrap()))? == 0 {
+            return Ok(false);
+        }
+        // A log and a save can arrive in the same batch.
+        loop {
+            let event = events.next()?;
+            let saved = |name: &str| listed(name) && !name.ends_with('~');
+            if event
+                .file_name()
+                .is_none_or(|s| s.to_str().is_ok_and(saved))
+            {
+                return Ok(true);
+            }
+            if events.is_buffer_empty() {
+                break;
+            }
+        }
+        left = delay.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Ok(false);
+        }
+    }
+}
+
+// A program can write to its log all the time. A log that the app reads is an import.
+fn listed(name: &str) -> bool {
+    !matches!(name, "target" | "node_modules") && !name.starts_with('.') && !name.ends_with(".log")
+}
 
 type Stamp = (u64, Option<SystemTime>, (u64, u64));
 
@@ -47,6 +114,7 @@ pub struct InputWatch {
     readers: BTreeMap<PathBuf, u8>,
     seen: Snapshot,
     scratch: Snapshot,
+    watch_ios: bool,
     ts_imports: Option<Vec<(PathBuf, Option<Stamp>)>>,
     data: Option<Data>,
     /// The last capture began before the build read any inputs.
@@ -96,26 +164,7 @@ impl Snapshot {
         data_dir: Option<&Path>,
     ) {
         self.files.clear();
-        walk(root, &mut self.files, data_dir);
-        // The walk follows no links, but `modules/<slug>` can be one to a shared module.
-        for entry in fs::read_dir(root.join("modules"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let (path, name) = (entry.path(), entry.file_name());
-            let linked = || linked::module(root, name.to_str()?, None).ok();
-            if path.is_symlink() && linked().is_some_and(|dir| dir.is_dir()) {
-                walk(&path, &mut self.files, data_dir);
-            }
-        }
-        // Every build writes to stderr. To watch a file that receives it would build without end.
-        #[cfg(unix)]
-        if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
-            let meta = fs::File::from(fd).metadata().ok();
-            let own = meta.map(|meta| stamp(root, meta, false).2);
-            self.files.retain(|(_, (_, _, id))| Some(*id) != own);
-        }
+        walk_app(root, &mut self.files, data_dir);
         self.files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         self.imports.clear();
         self.imports.extend(imports.map(|p| (p.clone(), probe(p))));
@@ -144,6 +193,7 @@ impl InputWatch {
             data_dir: data_dir.map(Path::to_owned),
             surface_path,
             readers: BTreeMap::new(),
+            watch_ios: false,
             ts_imports: None,
             data: None,
             captured,
@@ -242,6 +292,7 @@ impl InputWatch {
     /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
     pub fn opens(&mut self, host: Option<&str>) {
         if matches!(host, Some("macos" | "ios" | "android")) {
+            self.watch_ios |= host == Some("ios");
             self.watch_typescript();
             self.remember();
         }
@@ -256,8 +307,15 @@ impl InputWatch {
     }
 
     pub fn watch_typescript(&mut self) {
+        let mut paths = exact_js_ts_build::calls::watch_inputs(&self.root);
+        if self.watch_ios && self.root.join("watchos.ts").is_file() {
+            paths.extend(exact_js_ts_build::watch_hoisted_inputs(
+                &self.root,
+                "watchos.ts",
+            ));
+        }
         self.ts_imports = Some(
-            exact_js_ts_build::calls::watch_inputs(&self.root)
+            paths
                 .into_iter()
                 .map(|path| {
                     let stamp = probe(&path);
@@ -388,12 +446,27 @@ impl InputWatch {
             std::mem::swap(&mut self.seen, &mut self.scratch);
             self.remember();
             manual = false;
+            // Do not replace a running variant or its published page while its declaration is missing.
+            if let Some(why) = undeclared_variant(&self.root) {
+                eprintln!("exact dev: {why}");
+                return;
+            }
             build(self);
         }
     }
 }
 
-fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {
+/// A build reports any other mistake in `app.json`.
+fn undeclared_variant(root: &Path) -> Option<String> {
+    let name = contract::variant()?;
+    let json = match fs::read(root.join("app.json")) {
+        Ok(raw) => serde_json::from_slice(&raw).ok()?,
+        Err(_) => serde_json::Value::Null,
+    };
+    selected(&json["variants"], &name).err()
+}
+
+pub(super) fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {
     #[cfg(unix)]
     let id = {
         use std::os::unix::fs::MetadataExt;
@@ -477,7 +550,7 @@ fn unchanged(path: &Path, root: &Path, time: SystemTime) -> bool {
 }
 
 /// Unix change time covers renames and copies that preserve the write time.
-fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
+pub(super) fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -491,16 +564,41 @@ fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     None
 }
 
+/// The files that a change to the app's directory can touch.
+pub(super) fn files(app: &Path) -> BTreeSet<PathBuf> {
+    let mut entries = Vec::new();
+    walk_app(app, &mut entries, None);
+    entries.into_iter().map(|(path, _)| path).collect()
+}
+
+fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
+    walk(root, entries, data_dir);
+    // The walk follows no links, but `modules/<slug>` can be one to a shared module.
+    for entry in fs::read_dir(root.join("modules"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let (path, name) = (entry.path(), entry.file_name());
+        let linked = || linked::module(root, name.to_str()?, None).ok();
+        if path.is_symlink() && linked().is_some_and(|dir| dir.is_dir()) {
+            walk(&path, entries, data_dir);
+        }
+    }
+    // Every build writes to stderr. To watch a file that receives it would build without end.
+    #[cfg(unix)]
+    if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
+        let meta = fs::File::from(fd).metadata().ok();
+        let own = meta.map(|meta| stamp(root, meta, false).2);
+        entries.retain(|(_, (_, _, id))| Some(*id) != own);
+    }
+}
+
 fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let name = entry.file_name();
-        if !name
-            .to_str()
-            .is_some_and(|n| !matches!(n, "target" | "node_modules") && !n.starts_with('.'))
-            // A program can write to its log all the time. A log that the app reads is an import.
-            || name.to_string_lossy().ends_with(".log")
-        {
+        if !name.to_str().is_some_and(listed) {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };

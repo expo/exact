@@ -6,10 +6,13 @@ use core::cell::{Cell, OnceCell, UnsafeCell};
 use exact_scene::{Authored, Entry, Font, Node, Role, Side, Snapshot, Table, Text};
 #[cfg(not(exact_core_no_std))]
 use std::collections::BTreeSet;
+#[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+pub mod ahead;
 #[derive(Default)]
 pub struct Held {
     pub(crate) scene: Snapshot,
     grid: exact_scene::PixelGrid,
+    // Between walks the empty traversal stack can hold one verified place shift.
     stack: UnsafeCell<Vec<u32>>,
     order: UnsafeCell<Vec<u32>>,
     order_ready: Cell<bool>,
@@ -22,6 +25,8 @@ pub struct Held {
     filled: Cell<Option<u64>>,
     name: String,
     error: Box<str>,
+    #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+    ahead: ahead::Next,
 }
 /// # Safety
 /// A nonnull consumer must remain live and unchanged during the borrow.
@@ -155,15 +160,23 @@ impl Held {
         self.inert.get().is_some()
     }
 
+    #[cfg(all(test, exact_native))]
+    pub(super) fn cached_inert(&self, node: u32) -> Option<bool> {
+        let slots = self.inert.get()?;
+        let (id, value) = slots[node as usize % slots.len()].get()?;
+        (id == node).then_some(value)
+    }
+
     fn clear_inert(&mut self) {
         if let Some(slots) = self.inert.get_mut() {
             **slots = Default::default();
         }
     }
 
-    // Repeated rows share a parent, and controls within different rows often
-    // share a grandparent. Beyond those two levels use the iterative scene walk.
-    fn inert_ancestor(&self, node: u32, parent: bool) -> bool {
+    // The cache is direct-mapped over eight slots. Native bar coverage can
+    // require a walk to the root, so check up to eight ancestors against it.
+    // Otherwise check two before walking iteratively to the nearest inert flag.
+    fn inert_ancestor(&self, node: u32, depth: usize) -> bool {
         let slots = self.inert.get_or_init(Box::default);
         let slot = &slots[node as usize % slots.len()];
         if let Some((id, value)) = slot.get() {
@@ -171,9 +184,9 @@ impl Held {
                 return value;
             }
         }
-        let value = if parent {
+        let value = if depth == 0 || (depth + 1 < slots.len() && self.scene.has_covered()) {
             self.scene
-                .inert_with_parent(node, |id| self.inert_ancestor(id, false))
+                .inert_with_parent(node, |id| self.inert_ancestor(id, depth + 1))
         } else {
             self.scene.inert(node)
         };
@@ -258,6 +271,7 @@ impl Held {
         let stack = unsafe { &mut *self.stack.get() };
         let all = unsafe { &mut *self.all.get() };
         all.clear();
+        stack.clear();
         stack.extend(self.scene.roots().iter().rev());
         while let Some(id) = stack.pop() {
             visit();
@@ -297,7 +311,8 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
         h.error = e.into();
         return false;
     }
-    match h.scene.apply_tracking_orders(r) {
+    let ahead = h.take_ahead(r);
+    match ahead.map_or_else(|| h.scene.apply_tracking_orders(r), Ok) {
         Ok(orders) => {
             // A fixed text leaf has no siblings, modals or navigation entries.
             if cfg!(exact_text_root) {
@@ -372,9 +387,9 @@ pub unsafe extern "C" fn exact_snapshot_name(
         return exact_snapshot_text(raw, node, len);
     }
     let h = &mut *raw.cast::<Held>();
-    h.name = h.scene.name(node).unwrap_or_default();
-    *len = h.name.len();
-    h.name.as_ptr()
+    let name = h.scene.name_with(node, &mut h.name).unwrap_or_default();
+    *len = name.len();
+    name.as_ptr()
 }
 /// # Safety
 /// Consumer is live. Returns the generated role discriminant.
@@ -388,7 +403,7 @@ pub unsafe extern "C" fn exact_snapshot_role(raw: *const c_void, node: u32) -> u
 pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> bool {
     let h = &*raw.cast::<Held>();
     h.scene
-        .inert_with_parent(node, |parent| h.inert_ancestor(parent, true))
+        .inert_with_parent(node, |parent| h.inert_ancestor(parent, 0))
 }
 
 /// # Safety
@@ -464,6 +479,24 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
     width: *mut f32,
     height: *mut f32,
 ) {
+    let (w, h) = (*raw.cast::<Held>()).asked_extent(scroll, inset);
+    *width = w;
+    *height = h;
+}
+
+#[cfg(not(all(exact_host_appkit, not(exact_core_no_std))))]
+impl Held {
+    fn take_ahead(&mut self, _: &Revision) -> Option<(bool, bool)> {
+        None
+    }
+
+    fn asked_extent(&self, scroll: u32, inset: f32) -> (f32, f32) {
+        extent(&self.scene, scroll, inset)
+    }
+}
+
+/// What a scroller holds, inside its borders of `inset` points.
+fn extent(scene: &Snapshot, scroll: u32, inset: f32) -> (f32, f32) {
     fn walk(scene: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32, f32, f32) {
         let mut min_x = 0.0f32;
         let mut min_y = 0.0f32;
@@ -514,8 +547,7 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
         }
         (min_x, min_y, max_x, max_y)
     }
-    let scene = &(*raw.cast::<Held>()).scene;
-    let (w, h) = scene.item(scroll).map_or((0.0, 0.0), |item| {
+    scene.item(scroll).map_or((0.0, 0.0), |item| {
         let (w, h) = scene
             .row::<exact_scene::ScrollExtent>(scroll)
             .map_or((0., 0.), |(e, _)| (e.width, e.height));
@@ -530,9 +562,7 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
             if w > 0. { inner(w) } else { x1 - x0 },
             if h > 0. { inner(h) } else { y1 - y0 },
         )
-    });
-    *width = w;
-    *height = h;
+    })
 }
 /// # Safety
 /// Consumer and count are live; elements are borrowed until next apply.
@@ -618,9 +648,30 @@ pub unsafe extern "C" fn exact_snapshot_all(raw: *const c_void, count: *mut usiz
 /// held; -1 for a node the scene does not show.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_place(raw: *const c_void, node: u32) -> i64 {
-    let all = (*raw.cast::<Held>()).ensure_all();
-    let place = all.iter().position(|id| *id == node);
-    place.map_or(-1, |at| at as i64)
+    let held = &*raw.cast::<Held>();
+    let Some(slot) = held.scene.item_slot(node) else {
+        return -1;
+    };
+    // A whole scene usually arrives in preorder. A move can change it without moving the slot.
+    let all = held.ensure_all();
+    if all.get(slot) == Some(&node) {
+        return slot as i64;
+    }
+    // An insertion can shift a whole run by the same amount. Verify the hint even
+    // within a revision, since the next query may name a different run.
+    // The walk is complete and no reader borrows its scratch space. Slots fit in u32.
+    let scratch = &mut *held.stack.get();
+    if let Some(&shift) = scratch.first() {
+        let shifted = (slot as u32).wrapping_add(shift) as usize;
+        if all.get(shifted) == Some(&node) {
+            return shifted as i64;
+        }
+    }
+    all.iter().position(|&id| id == node).map_or(-1, |at| {
+        scratch.clear();
+        scratch.push((at as u32).wrapping_sub(slot as u32));
+        at as i64
+    })
 }
 
 /// # Safety
@@ -1093,4 +1144,22 @@ pub unsafe extern "C" fn exact_snapshot_visit_shared_labels(
     {
         visit(context, row.node, name.as_ptr(), name.len());
     }
+}
+
+/// # Safety
+/// The snapshot and count are live. The name is borrowed until the next apply.
+#[cfg(exact_backdrop_colour)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_backdrop_colour(
+    raw: *const c_void,
+    node: u32,
+    count: *mut usize,
+) -> *const u8 {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let Some((_, name)) = scene.row::<exact_scene::BackdropColour>(node) else {
+        *count = 0;
+        return ptr::null();
+    };
+    *count = name.len();
+    name.as_ptr()
 }

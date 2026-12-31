@@ -12,6 +12,8 @@ pub struct MacWidgets {
     entries: Entries,
     kinds: Vec<contract::EntityKind>,
     refreshes: Option<Refreshes>,
+    library_refreshes: Vec<String>,
+    library_http: bool,
     requires_secrets: bool,
     app_swift: String,
 }
@@ -49,7 +51,7 @@ pub(crate) fn select_mapped(
     if widgets.is_empty() {
         return Ok(None);
     }
-    if app_dir.join("delivery.json").is_file() {
+    if contract::delivery_file(app_dir).is_file() {
         return Err(
             "Mac widget plans ship in the app extension. Remove delivery.json or the Mac widgets."
                 .into(),
@@ -62,8 +64,25 @@ pub(crate) fn select_mapped(
     let entries = super::entries(app_dir, &manifest).map_err(|e| e.to_string())?;
     let (saved, offered) =
         super::saved_values(&entries, &manifest, plan).map_err(|e| e.to_string())?;
+    let library_refreshes =
+        super::library_refreshes(app_dir, &entries, crate::build::app_code::Host::Macos)
+            .map_err(|e| e.to_string())?;
+    let library_http =
+        !library_refreshes.is_empty() && crate::build::app_code::sends(&manifest.json);
+    if !library_refreshes.is_empty() {
+        exact_library_build::grants(&manifest.json)?;
+    }
     let mut standalone = Vec::new();
     for widget in &widgets {
+        if library_refreshes.iter().any(|kind| kind == &widget.kind) {
+            if widget.requires_secrets {
+                return Err(format!(
+                    "Widget {} runs compiled app code. Remove requiresSecrets.",
+                    widget.kind
+                ));
+            }
+            continue;
+        }
         if !saved.iter().any(|row| row.kind == widget.kind) {
             standalone.push(widget);
         } else if widget.requires_secrets {
@@ -74,7 +93,7 @@ pub(crate) fn select_mapped(
             ));
         }
     }
-    // Every standalone kind runs the same module with the same grants.
+    // Every standalone app.ts kind runs the same module with the same grants.
     let requires_secrets = standalone.iter().any(|w| w.requires_secrets);
     if requires_secrets && standalone.iter().any(|w| !w.requires_secrets) {
         return Err(
@@ -140,6 +159,8 @@ pub(crate) fn select_mapped(
         entries,
         kinds: manifest.entity_kinds(&widgets)?,
         refreshes,
+        library_refreshes,
+        library_http,
         requires_secrets,
         app_swift,
     }))
@@ -273,6 +294,18 @@ impl MacWidgets {
         self.refreshes.is_some()
     }
 
+    pub fn has_library_refresh(&self) -> bool {
+        !self.library_refreshes.is_empty()
+    }
+
+    pub fn library_refresh_kinds(&self) -> &[String] {
+        &self.library_refreshes
+    }
+
+    pub fn library_http(&self) -> bool {
+        self.library_http
+    }
+
     pub fn requires_secrets(&self) -> bool {
         self.requires_secrets
     }
@@ -297,18 +330,33 @@ impl MacWidgets {
         super::write_plans(resources, &self.entries).map_err(|e| e.to_string())?;
         if let Some(refreshes) = &self.refreshes {
             fs::write(resources.join("widget.ibc"), &refreshes.code).map_err(|e| e.to_string())?;
-            for kind in &refreshes.kinds {
-                // The drawing session opens an ordinary plan. Only the refresh reader
-                // admits a snapshot, and checks its entry against the prefixed kind.
-                let mut snapshot = format!("{kind}\0").into_bytes();
-                snapshot.extend(self.entries[kind].plan.encode());
-                fs::write(resources.join(format!("{kind}.refresh")), snapshot)
-                    .map_err(|e| e.to_string())?;
-            }
-        }
-        let (mut args, choices) =
-            super::module(work, &self.entries, &self.kinds, "macosx", sdk, triple)
+            super::write_refreshes(resources, &self.entries, &refreshes.kinds)
                 .map_err(|e| e.to_string())?;
+        }
+        if !self.library_refreshes.is_empty() {
+            super::write_refreshes(resources, &self.entries, &self.library_refreshes)
+                .map_err(|e| e.to_string())?;
+        }
+        let refresh_link = match (self.refreshes.is_some(), !self.library_refreshes.is_empty()) {
+            (true, true) => super::RefreshLink::Mixed {
+                http: self.library_http,
+            },
+            (false, true) => super::RefreshLink::Library {
+                http: self.library_http,
+            },
+            (_, false) => super::RefreshLink::External,
+        };
+        let (mut args, choices) = super::module(
+            work,
+            &self.entries,
+            &self.kinds,
+            "macosx",
+            sdk,
+            triple,
+            false,
+            refresh_link,
+        )
+        .map_err(|e| e.to_string())?;
         if choices {
             fs::write(work.join("protocols.json"), INTENTS).map_err(|e| e.to_string())?;
             super::collect_values(work, &mut args, "widget", "protocols.json");

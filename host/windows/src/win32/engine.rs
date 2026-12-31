@@ -31,6 +31,8 @@ pub(super) fn engine<C: crate::Sources>(
     let preview = exact_core_plan::show_file_required(app.program.app.plan())
         .then(|| app.calls.preview_files())
         .flatten();
+    #[cfg(feature = "share")]
+    let shared = app.calls.preview_files();
     #[cfg(feature = "controls")]
     let mut files = exact_core_plan::needs_file_picker(app.program.app.plan())
         .then(Box::<crate::files::Files>::default);
@@ -47,6 +49,18 @@ pub(super) fn engine<C: crate::Sources>(
         targets.clone(),
         wake.clone(),
     )?;
+    #[cfg(feature = "custom-sidebar")]
+    let mut sidebar_shown = None;
+    #[cfg(feature = "custom-sidebar")]
+    {
+        display
+            .host
+            .set_custom_sidebar(Some(display::paint::SidebarHost {
+                width: sidebar::DEFAULT_WIDTH as u32,
+                height: 0,
+                separated: false,
+            }))?;
+    }
     #[cfg(all(windows, feature = "uniform"))]
     let elsewhere = display.present_uniform(handle, wake.clone())?;
     #[cfg(not(all(windows, feature = "uniform")))]
@@ -117,6 +131,8 @@ pub(super) fn engine<C: crate::Sources>(
                 })
             });
             use display::host::Launch;
+            #[cfg(feature = "share")]
+            let panel = targets.share.clone();
             display.host.on_launch(move |request| match request {
                 Launch::Web(address) => queue(copies::Output::Open(address.into())),
                 Launch::File { path, title } => {
@@ -127,6 +143,8 @@ pub(super) fn engine<C: crate::Sources>(
                         eprintln!("showFile: viewer queue unavailable");
                     }
                 }
+                #[cfg(feature = "share")]
+                Launch::Share(request) => share::offer(handle, &panel, *request, shared.clone()),
             });
         }
         display
@@ -151,6 +169,8 @@ pub(super) fn engine<C: crate::Sources>(
     let start = display.host.origin().unwrap_or(start);
     let now = move || start.elapsed().as_secs_f64() * 1000.0;
     display.host.lend_clock(Box::new(now))?;
+    #[cfg(feature = "motion")]
+    display.motion_clock(now);
 
     #[cfg(feature = "warp")]
     let premultiplied = cfg!(feature = "quads")
@@ -162,24 +182,26 @@ pub(super) fn engine<C: crate::Sources>(
     thread::scope(|scope| {
         #[cfg(feature = "player")]
         let playback = audio.map(|files| {
+            let players = playback::Players::connect(&mut display, &files);
             let slot = targets.playback.clone();
-            let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
-            let playback = playback::Playback::start(
-                scope,
-                handle,
-                files,
-                C::MEDIA_TIME,
-                C::MEDIA_SEEK,
-                wake,
-                publish,
-            );
-            if C::MEDIA_SEEK {
-                display.host.on_media_seek(playback.seeker());
-            }
-            if C::VIDEO {
-                display.host.pictures_with(playback.pictures());
-            }
-            playback
+            #[cfg(feature = "video-feed")]
+            let rates = playback::Rates::default();
+            let start_player = move || {
+                let slot = slot.clone();
+                let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
+                playback::Playback::start(
+                    scope,
+                    handle,
+                    files.clone(),
+                    C::MEDIA_TIME,
+                    C::MEDIA_SEEK,
+                    #[cfg(feature = "video-feed")]
+                    rates.clone(),
+                    wake.clone(),
+                    publish,
+                )
+            };
+            (players, start_player)
         });
         scope.spawn(move || {
             let aware =
@@ -222,10 +244,15 @@ pub(super) fn engine<C: crate::Sources>(
             done.recv().map_err(|_| "presenter stopped")?
         };
         #[cfg(feature = "authored-tests")]
-        let (mut buttons, mut hold) = (Some(0), None);
+        let (mut delivered, mut hold, mut dragging) = (Some(0), None, false);
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
+        #[cfg(feature = "app-code")]
+        let mut last_stream_frame: Option<Duration> = None;
         let mut minimized = false;
+        // The window was asked to come back and has not yet.
+        #[cfg(feature = "controls")]
+        let mut returns = false;
         #[cfg(feature = "resident")]
         let mut page = size;
         #[cfg(feature = "post-attention")]
@@ -245,8 +272,15 @@ pub(super) fn engine<C: crate::Sources>(
         };
         loop {
             #[cfg(feature = "authored-tests")]
-            {
-                hold = input.hold.take().or(hold);
+            if let Some(request) = input.request.take() {
+                match request {
+                    observations::Request::Hold(n) => hold = Some(n),
+                    request => {
+                        delivered = delivered
+                            .filter(|_| request.accepted(&mut display))
+                            .map(|n| n + 1);
+                    }
+                }
             }
             #[cfg(feature = "slider")]
             if let Some(drag) = input.drag.take() {
@@ -262,7 +296,17 @@ pub(super) fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "controls")]
             if let Some(files) = &mut files {
-                if let Some(why) = files.finish(&mut display.host)? {
+                #[cfg(feature = "copy-text")]
+                let refused = files.finish_with_press(&mut display.host, |interval| {
+                    let active = interval == targets.copies.lock().unwrap().interval();
+                    press.set(active.then_some(interval));
+                    active
+                })?;
+                #[cfg(feature = "copy-text")]
+                press.set(None);
+                #[cfg(not(feature = "copy-text"))]
+                let refused = files.finish(&mut display.host)?;
+                if let Some(why) = refused {
                     let why = options::failure(why);
                     if unsafe { PostMessageW(handle as HWND, options::FAILED, why, 0) } == 0 {
                         return Err(error("posting a file import error"));
@@ -270,9 +314,7 @@ pub(super) fn engine<C: crate::Sources>(
                 }
             }
             #[cfg(feature = "system-theme")]
-            display
-                .host
-                .set_dark(targets.dark.load(std::sync::atomic::Ordering::Acquire));
+            display.host.set_dark(targets.dark.get());
             #[cfg(feature = "post-attention")]
             if matches!(input.input, Input::Size(..) | Input::Resize(..)) {
                 minimized_at = input.minimized_at;
@@ -306,6 +348,10 @@ pub(super) fn engine<C: crate::Sources>(
             if let Some((node, generation)) = input.status.take() {
                 display.host.press_placed(node, generation)?;
             }
+            #[cfg(feature = "tray")]
+            if let Some(closed) = input.popover.take() {
+                display.host.close_menu(closed.serial, closed.picked)?;
+            }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;
             #[cfg(feature = "before-unload")]
@@ -313,17 +359,16 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "picker-result")]
             let accepts = input.picker_acceptance();
             #[cfg(feature = "player")]
-            if let (Input::Expose, Some(player)) = (&input.input, &playback) {
-                player.expose();
+            if let (Input::Expose, Some((players, _))) = (&input.input, &playback) {
+                players.expose();
             }
             #[cfg(feature = "authored-tests")]
-            if observations::button(&input.input) {
-                let accepted = display.view.accept_for::<C>(&input);
-                buttons = if accepted.as_ref().is_some_and(observations::button) {
-                    buttons.map(|n| n + 1)
-                } else {
-                    None
-                };
+            {
+                delivered = crate::authored::observe(&display, &input, delivered, &mut dragging);
+            }
+            #[cfg(feature = "surfaces")]
+            if let Some(event) = input.composition.take() {
+                display.view.surfaces.edit(&event.0, event.1);
             }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
@@ -336,6 +381,15 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "shell")]
             {
                 shell::point(handle, &targets, display.host.cursor());
+                #[cfg(feature = "custom-sidebar")]
+                {
+                    let active = display.host.has_custom_sidebar();
+                    if sidebar_shown.replace(active) != Some(active) {
+                        let _ = unsafe {
+                            PostMessageW(handle as HWND, sidebar::ACTIVE, usize::from(active), 0)
+                        };
+                    }
+                }
                 if let Some(opened) = opened.take() {
                     opened(shell::Window::new(handle));
                 }
@@ -380,6 +434,10 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "resident")]
             if let Some(show) = display.host.take_window() {
                 resident::ask(handle, show);
+                #[cfg(feature = "controls")]
+                {
+                    returns = show;
+                }
             }
             #[cfg(feature = "resident")]
             if let Some(full) = display.host.take_screen() {
@@ -415,15 +473,22 @@ pub(super) fn engine<C: crate::Sources>(
             if !minimized {
                 entry::publish(handle, &mut display)?;
             }
+            #[cfg(feature = "surfaces")]
+            ime::publish(handle, &targets, display.view.surfaces.target())?;
             // A document goes on behind a minimized window.
             #[cfg(feature = "web")]
             frames::publish(handle, &mut display)?;
             #[cfg(feature = "controls")]
-            if minimized {
-                targets.options.lock().unwrap().hide(&mut display.host);
-            } else {
-                options::queue(handle, &mut display, files.as_deref_mut(), &sender);
+            {
+                let mut pending = targets.options.lock().unwrap();
+                let here = pending.follow(&mut display.host, minimized, &mut returns);
+                drop(pending);
+                if here {
+                    options::queue(handle, &mut display, files.as_deref_mut(), &sender);
+                }
             }
+            #[cfg(feature = "tray")]
+            popover::publish(handle, &mut display, minimized)?;
             #[cfg(feature = "hints")]
             let active = !minimized && targets.look.active();
             #[cfg(feature = "hints")]
@@ -437,63 +502,51 @@ pub(super) fn engine<C: crate::Sources>(
                 shortcut::queue(handle, &display, at)?;
             }
             #[cfg(feature = "player")]
-            if let Some(player) = &playback {
-                let companion = display.host.companion();
-                let mut tracks = companion.audio.values();
-                let track = tracks.next();
-                if tracks.next().is_some() {
-                    return Err("Windows supports one active media element.".into());
-                }
-                let video = track.map(|t| t.node).filter(|node| {
-                    let meta = companion.nodes.get(node);
-                    C::VIDEO && meta.is_some_and(|m| m.semantic_tag.as_deref() != Some("audio"))
-                });
-                let video = video.map(|node| {
-                    let room = display.box_size(node);
-                    let shown = display.host.presented().and_then(|p| p.video);
-                    let target = if room.0 == 0 || room.1 == 0 {
-                        playback::Target::Hidden
-                    } else {
-                        let grid =
-                            display::frame::Grid::new(display.host.size(), display.view.shown);
-                        playback::Target::for_video(shown.filter(|v| v.node == node), grid)
-                    };
-                    (room, target)
-                });
-                let timed = C::MEDIA_TIME || C::MEDIA_RATE;
-                let admission = targets.buttons.media().filter(|_| timed);
+            if let Some((players, start)) = &playback {
                 let pressed = display.host.pointer_pressed();
-                let idle = || {
-                    if timed && pending.is_none() {
-                        pending = rx.try_recv().ok();
-                    }
-                    timed && pending.is_none() && !pressed
-                };
-                let volume = track.and_then(|t| companion.audio_volume.get(&t.node).copied());
-                let rate = track
-                    .filter(|_| C::MEDIA_RATE)
-                    .map(|t| companion.audio_rate.get(&t.node).copied().unwrap_or(1.));
-                let (event, clear) =
-                    player.update(track, volume, rate, video, minimized, admission, idle);
-                if let Some(track) = track.filter(|_| clear || event.is_some()).cloned() {
-                    if clear {
-                        display.host.forget_picture(&track.source);
-                    }
-                    let redraw = event.is_some() || display.host.stale();
-                    if let Some(event) = event {
-                        display.host.audio_event(&track, event)?;
-                    }
-                    if redraw {
-                        pending.get_or_insert_with(|| targets.capture(Input::Tick));
-                    }
+                let changed = players.update(
+                    &mut display,
+                    minimized,
+                    targets.buttons.media(),
+                    start,
+                    || {
+                        if pending.is_none() {
+                            pending = rx.try_recv().ok();
+                        }
+                        pending.is_none() && !pressed
+                    },
+                )?;
+                if changed {
+                    pending.get_or_insert_with(|| targets.capture(Input::Tick));
                 }
             }
             // The window has its messages about fields and documents by now.
             #[cfg(feature = "authored-tests")]
-            if observations::publish(&display, handle, buttons, !elsewhere, hold)? {
+            if observations::publish(&display, handle, delivered, !elsewhere, hold)? {
                 observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();
+            #[cfg(feature = "app-code")]
+            let stream_due = if display.host.has_pending_latest_streams() {
+                let period = if minimized {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_secs_f64(frame_time() / 1000.0)
+                };
+                let due = last_stream_frame.map(|last| last + period).unwrap_or(clock);
+                if clock >= due {
+                    display.host.flush_latest_streams()?;
+                    last_stream_frame = Some(clock);
+                    if display.host.stale() {
+                        pending.get_or_insert_with(|| targets.capture(Input::Tick));
+                    }
+                    None
+                } else {
+                    Some(due)
+                }
+            } else {
+                None
+            };
             let deadline = display
                 .host
                 .deadline()
@@ -504,11 +557,19 @@ pub(super) fn engine<C: crate::Sources>(
                 .filter(|_| !minimized)
                 .and_then(Animation::deadline);
             #[cfg(feature = "motion")]
-            let motion = display.motion_due(appearance::frame_time);
+            let motion = display.motion_due(frame_time);
             #[cfg(feature = "motion")]
             let sample = sample.into_iter().chain(motion.map(|wait| clock + wait));
             #[cfg(feature = "hints")]
             let sample = sample.into_iter().chain(display.hint_due());
+            #[cfg(feature = "shell")]
+            let sample = {
+                let rest = display.host.rest_due();
+                let wait = rest.map(|at| at.saturating_duration_since(Instant::now()));
+                sample.into_iter().chain(wait.map(|wait| clock + wait))
+            };
+            #[cfg(feature = "app-code")]
+            let sample = sample.into_iter().chain(stream_due);
             input = if let Some(event) = pending.take() {
                 event
             } else {
@@ -533,4 +594,23 @@ pub(super) fn engine<C: crate::Sources>(
         }
         Ok(())
     })
+}
+
+/// How long the display shows one frame, in milliseconds.
+#[cfg(any(feature = "motion", feature = "app-code"))]
+fn frame_time() -> f64 {
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
+    let mut timing = DWM_TIMING_INFO {
+        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
+    let read = unsafe { DwmGetCompositionTimingInfo(std::ptr::null_mut(), &mut timing) };
+    let rate = timing.rateRefresh;
+    let frame = 1000. * f64::from(rate.uiDenominator) / f64::from(rate.uiNumerator);
+    let sane = read >= 0 && (1. ..=100.).contains(&frame);
+    if sane {
+        frame
+    } else {
+        1000. / 60.
+    }
 }

@@ -74,6 +74,8 @@ struct PublishedMeta {
     error: Option<String>,
     closed: bool,
     wake: Option<Arc<WakeBox>>,
+    #[cfg(all(exact_host_appkit, any(test, feature = "uniform")))]
+    ahead: Option<Arc<ahead::Ahead>>,
     ready_cond: bool,
     publish_seq: u64,
 }
@@ -381,7 +383,7 @@ impl WorkerCore {
                 Some(WorkerSignal::Buttons(snapshot)) => snapshot.install(&mut self.loaded.engine),
                 #[cfg(exact_wall_clock)]
                 Some(WorkerSignal::WallClock) => match self.loaded.engine.refresh_wall_clock() {
-                    Ok(()) => Verdict::Accepted,
+                    Ok(_) => Verdict::Accepted,
                     Err(_) => Verdict::CommitRefused,
                 },
                 #[cfg(any(exact_page, test))]
@@ -1454,6 +1456,9 @@ pub unsafe extern "C" fn exact_worker_free(raw: *mut c_void) {
 mod boot;
 #[cfg(target_os = "macos")]
 pub use boot::exact_worker_scroll_active;
+#[cfg(all(exact_host_appkit, any(test, feature = "uniform")))]
+#[path = "worker_ahead.rs"]
+mod ahead;
 #[path = "worker_commands.rs"]
 mod commands;
 #[cfg(any(test, feature = "worker-haptics"))]

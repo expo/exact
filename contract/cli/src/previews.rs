@@ -228,7 +228,13 @@ fn file_for_span(srcs: &crate::sources::Sources, app_root: &Path, span: Span) ->
         .unwrap_or_default()
 }
 
+/// A memory fixture runs in the selected Swift provider's process.
+pub fn memory_setup(value: &str) -> Option<&str> {
+    value.strip_suffix(":memory")
+}
+
 fn valid_setup(value: &str) -> bool {
+    let value = memory_setup(value).unwrap_or(value);
     let Some((module, function)) = value.split_once('/') else {
         return false;
     };
@@ -303,10 +309,10 @@ fn parse_preview_options<T>(
                 )),
             },
             "now" => match &attr.value {
-                Expr::Number(n, _) if n.is_finite() => opts.now = *n,
+                Expr::Number(n, _) if exact_core_plan::live_time::instant(*n) => opts.now = *n,
                 _ => diags.push(diagnostic(
                     "preview-invalid-option",
-                    "preview option `now` must be a finite epoch millisecond number",
+                    "preview option `now` must be Unix milliseconds in years 1 through 9999",
                     attr.span,
                 )),
             },
@@ -510,6 +516,8 @@ pub(crate) fn isolate(manifest: &mut crate::Manifest) {
 pub struct PreviewLaunch {
     /// A Swift fixture relative to its module, and where the example names it.
     pub(crate) setup: Option<Box<(String, Span)>>,
+    /// A fixed instant belongs to the launch. Changing it starts a new sample.
+    pub now: Option<f64>,
     /// Validated overrides for the preview window.
     pub display: serde_json::Value,
 }
@@ -583,6 +591,11 @@ pub(crate) fn select(
     Ok((
         build_preview_file((&base, file), types.as_ref(), p),
         Box::new(PreviewLaunch {
+            now: p
+                .options
+                .iter()
+                .any(|option| option.name == "now")
+                .then_some(options.now),
             setup: options.setup,
             display,
         }),

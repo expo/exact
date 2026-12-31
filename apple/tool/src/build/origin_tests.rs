@@ -292,7 +292,6 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
     let guard = routed.replace("    column:", "    column navigationBack=\"back\":");
     let dialogs = "alerts, dialogs or Back guards";
     for (name, text, lacks) in [
-        ("routes", routed, "`routes`"),
         (
             "dialog",
             child(r#"dialog id="review" aria-label="Review""#),
@@ -997,141 +996,6 @@ fn origin_registry_selects_only_the_envelope_and_order_the_product_uses() -> Res
 }
 
 #[test]
-fn duo_lab_keeps_live_viewports_after_loading_fixed_answers() {
-    let dir = root().join("apps/duo-lab");
-    let source = dir.join("app.contract");
-    let (plan, map) = origin::compile(&source, origin::Target::Standalone(&dir, false), |errors| {
-        contract::format_compile_errors(&errors).into()
-    })
-    .unwrap();
-    let names = exact_core_plan::app_sources(&plan);
-    assert!(names.is_empty(), "still needs app sources: {names:?}");
-    assert!(plan
-        .resources
-        .iter()
-        .any(|r| plan.str(r.source) == "exactViewport"));
-    for source in ["exactGeometry", "exactNativeChain"] {
-        let reading = plan
-            .resources
-            .iter()
-            .find(|r| plan.str(r.source) == source)
-            .unwrap();
-        assert_eq!(reading.initial.len, 0, "{source}");
-        assert_eq!(reading.initial_args.len, 0, "{source}");
-    }
-    for name in ["items", "rows", "doc", "feed", "keyboardRows"] {
-        assert!(
-            plan.derives.iter().any(|row| plan.str(row.name) == name),
-            "{name}"
-        );
-    }
-    assert!(app_bytecode::resolve(&dir, &plan, &map, false, false)
-        .unwrap()
-        .is_none());
-}
-
-#[test]
-fn ios_rejects_stale_or_competing_duo_lab_answers() {
-    let dir = root().join("apps/duo-lab");
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios").unwrap()
-    else {
-        panic!("expected ordinary Duo Lab plan");
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let app = tmp.path();
-    fs::create_dir_all(app.join("rust/src")).unwrap();
-    for file in ["app.json", "rust/Cargo.toml", "rust/src/lib.rs"] {
-        fs::copy(dir.join(file), app.join(file)).unwrap();
-    }
-    let refusal = |why: &str| {
-        let error = origin::fixed_answers(app, plan.clone()).err().unwrap();
-        assert!(error.contains(why), "{error}");
-    };
-    refusal("rust/answers.json");
-    let answers = "rust/answers.json";
-    fs::copy(dir.join(answers), app.join(answers)).unwrap();
-    assert!(origin::fixed_answers(app, plan.clone()).is_ok());
-    for (name, message) in [("app.ibc", "app.ibc"), ("app.ts", "script")] {
-        fs::write(app.join(name), "").unwrap();
-        refusal(message);
-        fs::remove_file(app.join(name)).unwrap();
-    }
-    fs::create_dir(app.join("logic")).unwrap();
-    refusal("live logic");
-    fs::remove_dir(app.join("logic")).unwrap();
-    fs::write(app.join("rust/src/lib.rs"), "").unwrap();
-    refusal("Rust inputs changed");
-}
-
-#[test]
-fn duo_lab_validates_arrangement_menus_when_the_guard_can_select_them() {
-    let dir = root().join("apps/duo-lab");
-    let contract::PortCompiled::Ordinary(live, _) =
-        contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios").unwrap()
-    else {
-        panic!("expected ordinary Duo Lab plan");
-    };
-    crate::admit::admit_ios_plan(&live, &dir, false).unwrap();
-    let fixed = origin::fixed_answers(&dir, live).unwrap();
-    crate::admit::admit_ios_plan(&fixed, &dir, false).unwrap();
-    // A fixed data snapshot cannot disable a live capability guard.
-    let mut broken = fixed.clone();
-    let groups = fixed
-        .nodes
-        .iter()
-        .filter(|n| {
-            n.bindings.iter().any(|i| {
-                let b = fixed.binding(i);
-                b.kind == exact_plan::BindingKind::Style
-                    && b.id == exact_schema::StyleId::PositionArea as u16
-            })
-        })
-        .map(|n| {
-            n.bindings
-                .iter()
-                .find(|&i| {
-                    let b = fixed.binding(i);
-                    b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_schema::PropId::Id as u16
-                })
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(groups.len(), 4);
-    broken.bindings.to_mut()[groups[0].0 as usize].expr = fixed.binding(groups[1]).expr;
-    let errors = crate::admit::admit_ios_plan(&broken, &dir, false).unwrap_err();
-    for expected in ["position-area", "menuitemradio", "popover"] {
-        assert!(
-            errors.iter().any(|e| e.message.contains(expected)),
-            "{expected}"
-        );
-    }
-    // The same malformed target in a provably inactive arm is harmless.
-    let group = fixed
-        .nodes
-        .iter()
-        .find(|n| n.bindings.iter().any(|i| i == groups[0]))
-        .unwrap();
-    let region = fixed.region(fixed.arm(group.arm.unwrap()).region);
-    let mut builder = exact_plan::builder::PlanBuilder::from_plan(broken);
-    let ty = builder.primitive(exact_plan::TypeKind::Bool);
-    let body = builder.constant(&exact_plan::Value::Bool(false));
-    let guard = builder.derive("#app-data-guard-false", ty, body);
-    let mut asm = exact_plan::asm::Asm::new();
-    asm.load_derive(guard);
-    let code = builder.code(asm);
-    let mut inactive = builder.finish().unwrap();
-    for row in &mut inactive.regions {
-        if fixed.code(row.subject) == fixed.code(region.subject) {
-            row.subject = code;
-        }
-    }
-    inactive.validate().unwrap();
-    crate::admit::admit_ios_plan(&inactive, &dir, false).unwrap();
-}
-
-#[test]
 fn arrangement_controllers_only_link_for_the_routed_panes_hatch() {
     use crate::build::swift_hooks::{owner_policy, SwiftHooks};
     for name in ["hello", "shop", "notes", "caltrain", "duo-lab"] {
@@ -1386,6 +1250,11 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         )?;
         let geometry = selects.contains(&"-geometry");
         let bound = selects.contains(&"-list-selection") || geometry;
+        account_origin::assert_wall_clock_links(
+            &plan,
+            selects.contains(&"-clock"),
+            selects.contains(&"-localized"),
+        );
         selected.account_images = bound;
         selected.account_secrets = selects.contains(&"-secrets");
         let target = catalogue::target(true);
@@ -1493,4 +1362,115 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_local_app_that_can_open_another_window_shares_its_origin() {
+    use super::swift_hooks::SwiftHooks;
+    for (link, several) in [
+        ("", false),
+        (r#"link "New" href="/" target="_blank""#, true),
+    ] {
+        let text = ORIGIN
+            .replace("component App:", "routes nav:\n  library \"/\"\n  note \"/note\"\ncomponent App:\n  state selection = \"\" restore")
+            .replace("    column:", &format!("    column:\n      {link}"));
+        let app = App::new("local-scenes", &text);
+        let target = origin::Target::Standalone(&app.0, false);
+        let (mapped, selected) =
+            origin::compile_for_build(None, &app.source(), target, false, |errors| {
+                contract::format_compile_errors(&errors).into()
+            })
+            .unwrap();
+        let origin = selected.unwrap();
+        assert_eq!(origin.account_windows, several);
+        let mut hooks = SwiftHooks {
+            local_collection: true,
+            account_windows: origin.account_windows,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&mapped.0, true, false, true, false, false);
+        let (_, args) = origin_product::command(
+            &app.0,
+            (catalogue::target(true), false),
+            ("rust-native", "shown"),
+            (false, origin.archive, &hooks),
+        )
+        .unwrap();
+        assert_eq!(args.iter().any(|arg| arg == "windows"), several);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        let links = |name: &str| sources.iter().any(|path| path.ends_with(name));
+        assert_eq!(links("OriginScenes.swift"), several);
+        assert!(links("OriginLinks.swift"));
+        hooks.test_identifiers = true;
+        for (name, simulator, expected) in [
+            ("notes", true, false),
+            ("notebook-scenes", false, false),
+            ("notebook-scenes", true, several),
+        ] {
+            let mut fixture = Vec::new();
+            hooks.attach_scene_fixture(name, simulator, &mut fixture);
+            assert_eq!(
+                fixture.iter().any(|p| p.ends_with("Scenes.swift")),
+                expected,
+                "{name}"
+            );
+        }
+        assert!(links("OriginRecord.swift") && !links("WindowHost.swift"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn collection_delivery_lasts_until_the_last_scene_leaves() {
+    use super::swift_hooks::{DeliveryHooks, SwiftHooks};
+    let mut hooks = String::new();
+    SwiftHooks {
+        local_collection: true,
+        account_windows: true,
+        delivery: DeliveryHooks::Origin,
+        ..Default::default()
+    }
+    .emit(&mut hooks);
+    let body = super::swift_hooks::SCENE_DELIVERY_HOOKS;
+    assert!(hooks.contains(body));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Delivery.swift");
+    let probe = r#"
+class OriginStartup { var host: DeliveryHost? }
+typealias SessionView = OriginStartup
+class OriginScenes: OriginStartup {
+  static let scenes = OriginScenes()
+  static func shared() -> OriginScenes { scenes }
+}
+class DeliveryHost {
+  var closed = false
+  static func originPlanPath(attachedTo owner: OriginStartup) -> String? {
+    owner.host = DeliveryHost()
+    return "plan"
+  }
+  static func attached(to owner: OriginStartup) -> DeliveryHost? { owner.host }
+  static func attach(_ host: DeliveryHost?, to owner: OriginStartup) { owner.host = host }
+  static func detach(from owner: OriginStartup) {
+    owner.host?.closed = true
+    owner.host = nil
+  }
+}
+MainActor.assumeIsolated {
+  let scenes = OriginScenes.shared()
+  let a = SessionView(), b = SessionView()
+  precondition(originDeliveryPlan(scenes) == "plan")
+  let host = scenes.host!
+  transferOriginDelivery(a, to: a)
+  transferOriginDelivery(b, to: b)
+  precondition(a.host === host && b.host === host)
+  releaseCollectionDelivery(a)
+  precondition(a.host == nil && b.host === host && scenes.host === host && !host.closed)
+  releaseCollectionDelivery(b)
+  closeCollectionDelivery(scenes)
+  precondition(b.host == nil && scenes.host == nil && host.closed)
+}
+"#;
+    std::fs::write(&path, format!("{body}\n{probe}")).unwrap();
+    crate::run("xcrun", &["swift".into(), path.display().to_string()]).unwrap();
 }

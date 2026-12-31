@@ -64,6 +64,13 @@ pub(super) struct Modules {
     checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
     preview_id: Option<String>,
+    staged: Option<Box<StagedPreview>>,
+}
+
+// Simulator entitlements bind the executable to the identifier it was linked for.
+struct StagedPreview {
+    id: String,
+    executable: module_pack::SimulatorLink,
 }
 
 pub(super) struct Linked {
@@ -99,6 +106,7 @@ impl Modules {
         app: &Path,
         out: &Path,
         preview: Option<&str>,
+        stage: bool,
     ) -> Result<Linked> {
         if matches!(host, InteractiveHost::Standalone(_)) {
             let product = actor::link_interactive(app, &standalone(app))?;
@@ -108,10 +116,17 @@ impl Modules {
                 setup: None,
             });
         }
-        let id = if preview.is_some() {
-            self.preview_id
-                .get_or_insert_with(|| format!("org.exact.preview.{}", super::run_id()))
-                .clone()
+        let new_id = || format!("org.exact.preview.{}", super::run_id());
+        let id = if stage {
+            let staged = self.staged.get_or_insert_with(|| {
+                Box::new(StagedPreview {
+                    id: new_id(),
+                    executable: module_pack::SimulatorLink::default(),
+                })
+            });
+            staged.id.clone()
+        } else if preview.is_some() {
+            self.preview_id.clone().unwrap_or_else(new_id)
         } else {
             bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?
         };
@@ -123,11 +138,33 @@ impl Modules {
         })
     }
 
-    pub(super) fn close_preview(&mut self, sim: &str) {
-        if let Some(id) = self.preview_id.take() {
-            if let Err(why) = exact_apple_tool::simulator::simctl(&["uninstall", sim, &id]) {
-                eprintln!("exact dev (iOS): could not uninstall preview {id}: {why}");
+    pub(super) fn installed_preview(&mut self, sim: &str, id: &str, success: bool) {
+        if self.preview_id.as_deref() == Some(id) {
+            return;
+        }
+        if success {
+            if let Some(old) = self.preview_id.replace(id.into()) {
+                Self::uninstall(sim, &old);
+                if let Some(staged) = &mut self.staged {
+                    staged.id = old;
+                    std::mem::swap(&mut self.executable, &mut staged.executable);
+                }
             }
+        } else {
+            Self::uninstall(sim, id);
+        }
+    }
+
+    pub(super) fn close_preview(&mut self, sim: &str) {
+        self.staged = None;
+        if let Some(id) = self.preview_id.take() {
+            Self::uninstall(sim, &id);
+        }
+    }
+
+    fn uninstall(sim: &str, id: &str) {
+        if let Err(why) = exact_apple_tool::simulator::simctl(&["uninstall", sim, id]) {
+            eprintln!("exact dev (iOS): could not uninstall preview {id}: {why}");
         }
     }
 
@@ -159,6 +196,11 @@ impl Modules {
             self.checkout_pack = Some(pack.clone());
             (pack, None, None)
         };
+        let executable = self
+            .staged
+            .as_ref()
+            .filter(|staged| staged.id == id)
+            .map_or(&self.executable, |staged| &staged.executable);
         assemble_selection(
             &StampRequest {
                 app_dir: app,
@@ -175,7 +217,7 @@ impl Modules {
                 part_pin: pin.as_ref(),
             },
             Tools {
-                link: Some(&|input| self.executable.link(input)),
+                link: Some(&|input| executable.link(input)),
                 icons: Some(module_pack::stamp_icons),
                 prepare_signer: Some(&|_| sign::simulator(true)),
                 archive: false,
@@ -190,6 +232,20 @@ impl Modules {
 /// and every resource outside the publication and its signature.
 pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
     resource_files(bundle, Path::new("Hello"), false)
+}
+
+// Standalone builds overwrite the same directory. Keep the link token and
+// resource digests from launch, including any app bytecode.
+pub(super) fn edit_key(bundle: &Path) -> Option<String> {
+    if !bundle.join(actor::EDIT_LINK).is_file() {
+        return None;
+    }
+    let files = resource_files(bundle, Path::new(bundle.file_stem()?), false).ok()?;
+    Some(exact_toolchain::digest(format!("{files:?}").as_bytes()))
+}
+
+pub(super) fn publish_linked(dir: &Path, bundle: &Path) -> Result<()> {
+    send_edit(dir, &edit(bundle, false)?)
 }
 
 // The cohort records the unsigned executable and plan. Signing changes the executable
@@ -381,7 +437,7 @@ pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
 }
 
 #[cfg(unix)]
-fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
+pub(super) fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixStream,
@@ -596,6 +652,16 @@ fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
         fs::read(base.join(app_code::IOS_BUNDLED)).unwrap(),
         b"new-bytes"
     );
+}
+
+#[test]
+fn ios_preview_reopens_when_only_the_date_changes() {
+    let bundle = tempfile::tempdir().unwrap();
+    let date = bundle.path().join("preview.now");
+    std::fs::write(&date, "1799999999999").unwrap();
+    let before = resources(bundle.path()).unwrap();
+    std::fs::write(date, "1800000000000").unwrap();
+    assert_ne!(before, resources(bundle.path()).unwrap());
 }
 
 #[test]

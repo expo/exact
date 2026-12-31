@@ -5,6 +5,9 @@ use exact_plan::{EventKind, NodesRow, Opcode};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
+/// The box of a video with a list of cuts. The page's script puts the `video` elements that take turns
+/// into its shadow.
+pub(crate) const CUTS: &str = "exact-video";
 const SELECT_ROLE: &str = "combobox";
 pub(crate) const FILE_INPUT: &str =
     "file inputs need picker and file-record delivery; use an app web module with pickFiles";
@@ -47,6 +50,10 @@ pub(crate) fn default_css(kind: NodeType, tag: &str, explicit_overflow: bool) ->
         (NodeType::View, _) if tag == "legend" => "padding:0;",
         (NodeType::List | NodeType::ScrollView, false) => "overflow-y:auto;",
         (NodeType::Canvas, _) => crate::drawing::WRAPPER,
+        // As the browser's own rules for `video`.
+        (NodeType::Video, _) if tag == CUTS => {
+            "display:inline-block;object-fit:contain;overflow:clip;"
+        }
         _ => "",
     }
 }
@@ -287,6 +294,9 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
     if kind == NodeType::Pressable && props.str(PropId::Href).is_some() {
         return Ok(("a", HTML));
     }
+    if kind == NodeType::Video && props.contains(PropId::VideoCuts) {
+        return Ok((CUTS, HTML));
+    }
     if let Some(semantic) = props.str(PropId::SemanticTag) {
         if kind == NodeType::Video && semantic == "audio" {
             return Ok(("audio", HTML));
@@ -331,6 +341,10 @@ pub(crate) fn needs_control(
     site: usize,
     node: &exact_plan::NodesRow,
 ) -> bool {
+    // A module view can supply its own tag.
+    if node.node_type != NodeType::Control as u8 && node.node_type != NodeType::NativeView as u8 {
+        return false;
+    }
     let Ok((tag, _)) = plan_element(plan, node) else {
         return false;
     };
@@ -505,7 +519,7 @@ pub(crate) struct LiveRows {
     pub exits: bool,
     pub symbols: bool,
     pub artwork: bool,
-    pub file_mask: bool,
+    pub file_mask: Option<super::props::artwork::Retry>,
     pub kept: bool,
     pub lines: bool,
 }
@@ -537,7 +551,7 @@ impl LiveRows {
             exits: self.exits && other.exits,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
-            file_mask: self.file_mask && other.file_mask,
+            file_mask: self.file_mask.min(other.file_mask),
             kept: false,
             lines: self.lines && other.lines,
         }
@@ -553,7 +567,7 @@ impl LiveRows {
         self.exits |= other.exits;
         self.symbols |= other.symbols;
         self.artwork |= other.artwork;
-        self.file_mask |= other.file_mask;
+        self.file_mask = self.file_mask.max(other.file_mask);
         self.kept |= other.kept;
         self.lines |= other.lines;
     }
@@ -568,6 +582,10 @@ impl LiveRows {
 
     pub fn helpers(self, plan: &crate::plan::Plan, shared: Self, defer_art: bool) -> String {
         let mut helpers = String::new();
+        // A session keeps one parsed copy of each drawing that it painted.
+        if self.has_artwork() && !shared.has_artwork() {
+            helpers.push_str(include_str!("paint-symbol.js"));
+        }
         if defer_art && self.has_artwork() {
             helpers.push_str(super::props::artwork::METHODS);
         }
@@ -624,7 +642,9 @@ pub(crate) fn insert_helpers(html: &mut String, helpers: &str) -> Result<(), Str
     Ok(())
 }
 
-const ART: &str = "else if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}";
+// A missing live symbol owns an empty drawing. Its paths are outside the list's row map.
+const ART: &str =
+    "else if(row.attrs['data-symbol']!=null)$paintSymbol(node,row.attrs['data-symbol']);";
 const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
 
 // Reserve the branch before focus guards and ranges rewrite child traversal.
@@ -716,13 +736,26 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
             if b.kind == exact_plan::BindingKind::Prop {
                 muted |= b.id == PropId::Muted as u16;
                 presence = presence || removes_attribute(site, b);
+            } else if b.kind == exact_plan::BindingKind::Style
+                && b.id == StyleId::AnimationStartTime as u16
+            {
+                presence = true;
             }
         }
         if presence && muted {
             break;
         }
     }
-    if presence || muted {
+    let image = if super::props::image_aliases(plan) {
+        dom.push_str(&super::props::image_writer(false));
+        concat!(
+            "if(name==='$source')continue;",
+            "else if(name==='src'&&row.attrs.$source!=null)image(node,row.attrs.$source,value);else ",
+        )
+    } else {
+        ""
+    };
+    if presence || muted || !image.is_empty() {
         let guard = [
             "if(fresh||node.getAttribute(name)!==String(value))",
             "if((fresh&&!row.control)||node.getAttribute(name)!==String(value))",
@@ -757,7 +790,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         hook(
             dom,
             &from,
-            &format!("{remove}{guard}{write}"),
+            &format!("{remove}{image}{guard}{write}"),
             "attribute projection",
         )?;
     }
@@ -782,7 +815,7 @@ pub(crate) fn plan_element_in(
     let mut props = PropList::new();
     for b in crate::plan::bindings(plan, node).filter(|b| b.kind == exact_plan::BindingKind::Prop) {
         let id = PropId::from_wire(b.id).ok_or("unknown property")?;
-        if id == PropId::Href {
+        if matches!(id, PropId::Href | PropId::VideoCuts) {
             props.set(id, "".into());
         }
         if id == PropId::Editable {

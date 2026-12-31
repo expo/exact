@@ -1,6 +1,8 @@
+type Frame = { cbor: bytes, workspace: string }
 type Message = { number: number, text: string? }
 type Sent = { values: number, refused: number, closed: number }
 module:
+  stream frames(count: number, how: string): Frame lossless(2)
   stream messages(count: number, how: string): Message lossless(2)
   stream recent(count: number, how: string): number loss-tolerant(2)
   stream newest(count: number, how: string): number latest-value

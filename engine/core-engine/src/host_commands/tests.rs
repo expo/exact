@@ -274,6 +274,26 @@ mod modal_blur {
     }
 
     #[test]
+    #[cfg(any(exact_native, exact_engine_development))]
+    fn escape_is_no_press_and_can_use_an_earlier_one() {
+        for pressed in [false, true] {
+            let mut host = open(r#"showPicker("files")"#);
+            if pressed {
+                host.apply(&Op::Press("prime"));
+                assert_eq!(settled(&mut host), [Blur]);
+            }
+            let query = host.engine.command_targets()["query"].slot;
+            let escape = ("Escape".to_owned(), exact_plan::Value::NONE);
+            let heard = exact_plan::EventKind::Key;
+            let verdict = host
+                .engine
+                .deliver_key(query, heard, escape, &mut Vec::new());
+            assert_eq!(verdict, Verdict::Accepted);
+            assert_eq!(settled(&mut host).len(), usize::from(pressed));
+        }
+    }
+
+    #[test]
     fn only_an_eligible_picker_spends_the_activation() {
         for (button, first) in [("open", "missing"), ("open", "locked"), ("prime", "clock")] {
             let mut host = open(&format!(
@@ -320,6 +340,8 @@ component App:
     send result = fetch()
   action pick:
     {action}
+  action typed(key: string):
+    {action}
   action prime:
     blur()
   task later mount:
@@ -329,7 +351,7 @@ component App:
       button "Prime" testId="prime" press=prime
       input id="locked" type="file" disabled=true aria-label="Locked"
       input id="files" type="file" display="none" aria-label="Documents" testId="files"
-      input id="query" aria-label="Query" testId="query"
+      input id="query" keydown=typed aria-label="Query" testId="query"
       input type="time" id="clock" testId="clock" aria-label="Time"
       button "Open" testId="open" press=pick
       button "Load" testId="load" press=load
@@ -722,6 +744,9 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
         r#"component App:
   state rows = ["a", "b"]
   state rename = false
+  state hide = false
+  action toggle:
+    hide = !hide
   action swap:
     rows = ["b", "a"]
   action change:
@@ -731,12 +756,14 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
       dialog id="help":
         text "Help"
       column inert=true:
-        button "First" id="field"
-        button "Second" id="field"
+        button "First" id="field" testId="first"
+        button "Second" id="field" testId="second"
+      button "Toggle" press=toggle testId="toggle"
       button "Swap" press=swap testId="swap"
       button "Rename" press=change testId="rename"
       for row in rows key=row:
-        input id=(rename && row=="b" ? "other" : "field") testId=row aria-label=row
+        column inert=(hide && row == "a"):
+          input id=(rename && row=="b" ? "other" : "field") testId=row aria-label=row
 "#,
     )
     .unwrap();
@@ -752,10 +779,40 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
         assert_eq!((target.node, target.unique), (node, unique));
     };
     check(&host, a, false);
+    #[cfg(debug_assertions)]
+    {
+        let work = core::cell::Cell::new([0; 3]);
+        let help = host.engine.targets(Some("help"), &[], |scene, node| {
+            scene.counted_inert(node, &work)
+        });
+        assert!(help["help"].unique);
+        assert_eq!(work.get(), [0; 3]);
+
+        for candidate in [host.node("first"), host.node("second"), a, b] {
+            let fields = host.engine.targets(Some("field"), &[], |scene, node| {
+                if node == candidate {
+                    scene.counted_inert(node, &work)
+                } else {
+                    scene.inert(node)
+                }
+            });
+            assert_eq!(fields["field"].node, a);
+            let actual = work.replace([0; 3]);
+            host.scene.counted_inert(candidate, &work);
+            let once = work.replace([0; 3]);
+            assert!(once[2] > 0);
+            assert_eq!(actual, once, "node {candidate}");
+        }
+    }
     let slot = host.engine.test_target("b").unwrap();
     let scope = row_scope(host.engine.session.as_ref().unwrap().core(), slot);
     let scoped = &host.engine.targets_in_scope(&scope)["field"];
     assert_eq!((scoped.node, scoped.unique), (b, false));
+    for (node, unique) in [(b, true), (a, false)] {
+        host.apply(&Op::Press("toggle"));
+        host.apply(&Op::Present);
+        check(&host, node, unique);
+    }
     for (action, node, unique) in [("swap", b, false), ("rename", a, true)] {
         host.apply(&Op::Press(action));
         check(&host, node, unique);
@@ -929,4 +986,25 @@ fn share_template_has_its_own_layout_inside_a_hidden_box_or_scroll() {
             assert!(extent.height <= 100. && extent.width <= 240., "{extent:?}");
         }
     }
+}
+
+#[test]
+fn caret_affinity_checks_offsets_before_conversion() {
+    let range = |a, b| {
+        let args = [
+            Value::str("note"),
+            Value::Number(a),
+            Value::Number(b),
+            Value::NONE,
+            Value::str("upstream"),
+        ];
+        assert!(EditorCommand::read("setSelectionRange", &args).is_none());
+        element_command("setSelectionRange", &args, &[])
+    };
+    assert!(range(1.2, 1.8).is_none());
+    let Some(TextRange(_, caret)) = range(-1., -1.) else {
+        panic!()
+    };
+    let expected = if cfg!(exact_host_appkit) { u32::MAX } else { 0 };
+    assert_eq!(caret.offsets, [expected; 2]);
 }

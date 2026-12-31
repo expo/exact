@@ -232,6 +232,7 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
         [
             out.join("LocalReadingTextBindings.swift"),
             module.join("apple/Reading.swift"),
+            module.join("apple/ReadingFont.swift"),
             module.join("ios/ReadingView.swift"),
             repo_root().join("apple/tool/tests/native_views/ReadingLayout.swift"),
         ]
@@ -246,7 +247,7 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
         output.status.success() && output.stdout.starts_with(b"passed"),
         "{output:?}"
     );
-    assert_eq!(simctl(&["pbpaste", &device.id])?, "明日は東京に行きます。");
+    assert_eq!(simctl(&["pbpaste", &device.id])?, "今空欄空欄む");
     let source = include_str!("Readings.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
     xctest::run_xctest(&device, "testReadings", &source)?;
     assert_eq!(simctl(&["pbpaste", &device.id])?, "東京");

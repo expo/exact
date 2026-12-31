@@ -155,6 +155,9 @@ fn only_plans_with_an_expanded_state_link_it() {
 #[test]
 fn only_plans_that_ask_for_a_sidebar_link_one() {
     let cfg = MacosAppConfig::defaults_for("tabs");
+    let mut hover = cfg.clone();
+    hover.window.auto_hide_toolbar = true;
+    let presentation = "willUseFullScreenPresentationOptions";
     for (placement, linked) in [
         ("", false),
         (r#" toolbarPlacement="sidebar-adaptable""#, true),
@@ -188,6 +191,11 @@ component App:
         let links = emit_links(&selected).1;
         assert_eq!(links.contains("class MacTabSidebar"), linked, "{placement}");
         assert!(!links.contains("class SidebarHeading"));
+        assert!(!links.contains(presentation));
+        let selected = select_for_plan(&plan, &hover, true);
+        assert!(selected.router && !selected.nav_chrome);
+        let links = emit_links(&selected).1;
+        assert_eq!(links.contains(presentation), linked);
     }
     let plan = contract::compile(include_str!("sections/app.contract")).unwrap();
     let selected = select_for_plan(&plan, &cfg, true);
@@ -210,6 +218,10 @@ component App:
         .archive_plan
         .product_rustflags()
         .contains(&"exact_sidebar_content"));
+    assert!(!selected
+        .archive_plan
+        .product_rustflags()
+        .contains(&"exact_custom_sidebar"));
     let mut content = selected;
     content.native_chain = true;
     let links = emit_links(&content).1;
@@ -282,5 +294,50 @@ fn only_section_disclosures_link_the_indicator() {
         assert_eq!(emit_links(&selected).1.contains(indicator), section);
         selected.disclosures = false;
         assert!(!emit_links(&selected).1.contains(indicator));
+    }
+}
+
+#[test]
+fn only_a_custom_sidebar_aside_links_custom_sidebar_projection() {
+    let config = MacosAppConfig::defaults_for("Sidebar");
+    for (attrs, expected) in [
+        ("", false),
+        (r#"toolbarPlacement="sidebar" appearance="none""#, false),
+        (r#"toolbarPlacement="sidebar""#, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    row width="100%" height="100%":
+      aside {attrs} aria-label="Sidebar":
+        text "Custom"
+      column flex=1:
+        text "Body"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert_eq!(selected.custom_sidebar, expected, "{attrs}");
+        assert!(!selected.archive_plan.mac_sidebar_sections, "{attrs}");
+        assert_eq!(selected.tab_sidebar, expected, "{attrs}");
+        let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(flags.contains(&"exact_custom_sidebar"), expected, "{attrs}");
+        assert!(!flags.contains(&"exact_sidebar_content"), "{attrs}");
+        let (_, links) = emit_links(&selected);
+        assert_eq!(
+            links.contains("private final class MacCustomSidebarHost"),
+            expected,
+            "{attrs}"
+        );
+        assert_eq!(
+            links.contains("let exact_session_update_owner ="),
+            expected,
+            "{attrs}"
+        );
+        assert_eq!(
+            links.contains("final class AppRoutePane"),
+            expected,
+            "{attrs}"
+        );
     }
 }

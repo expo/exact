@@ -6,12 +6,7 @@ use exact_windows_app::Standard;
 
 type Display = exact_windows::Display<Standard>;
 
-const NONE: Held = Held {
-    control: false,
-    alt: false,
-    shift: false,
-    meta: false,
-};
+const NONE: Held = Held::NONE;
 
 fn open_at(source: &str, dpi: u32) -> Display {
     let mut display = support::open(source);
@@ -793,7 +788,7 @@ fn parent_reads_press_in_its_own_padding_box() {
   action child:
     preventDefault()
   action parent(e: MouseEvent):
-    log = `${e.offsetX},${e.offsetY},${e.target},${e.defaultPrevented}`
+    log = `${e.offsetX},${e.offsetY},${e.target},${e.defaultPrevented},${e.pointerType}`
   view:
     column:
       button press=parent padding=12 aria-label="Parent":
@@ -805,7 +800,7 @@ fn parent_reads_press_in_its_own_padding_box() {
     support::click(&mut display, "child");
     assert_eq!(
         display.host.text("log").unwrap(),
-        format!("{x},{y},inner,true")
+        format!("{x},{y},inner,true,mouse")
     );
 }
 
@@ -847,7 +842,7 @@ fn a_keyboard_press_keeps_the_target_at_the_parent() {
         r#"component App:
   state log = ""
   action parent(e: MouseEvent):
-    log = `${e.target}:${e.detail}:${e.pointerType}`
+    log = `${e.target}:${e.detail}:${e.pointerType}:${e.isTrusted}`
   view:
     column:
       button press=parent id="outer" aria-label="Parent":
@@ -855,7 +850,165 @@ fn a_keyboard_press_keeps_the_target_at_the_parent() {
       text log testId="log"
 "#,
     );
+    support::click(&mut display, "plain");
+    assert_eq!(
+        display.host.text("log").as_deref(),
+        Some("inner:1:mouse:true")
+    );
     display.host.set_focus(display.host.find("plain"));
     send(&mut display, [Stroke("Enter", NONE, false)]);
-    assert_eq!(display.host.text("log").as_deref(), Some("inner:0:"));
+    assert_eq!(display.host.text("log").as_deref(), Some("inner:0::true"));
+}
+
+#[test]
+fn mouse_contact_and_movement_use_layout_pixels() {
+    let mut display = open_at(
+        r#"component App:
+  state log = ""
+  action hear(e: PointerEvent):
+    log = `${log}${e.target} ${e.width}x${e.height} ${e.movementX},${e.movementY};`
+  view:
+    column:
+      box id="rail" height=60 width=200 pointerdown=hear pointermove=hear pointerup=hear:
+        box id="thumb" width=50 height=60
+      text log testId="log"
+"#,
+        144,
+    );
+    send(
+        &mut display,
+        [
+            MouseDown(15, 30, NONE),
+            drag(15, 30, NONE),
+            MouseUp(15, 30, NONE),
+            MouseDown(15, 30, NONE),
+            // A batch can end back at the press point, without delivering a move.
+            drag(15, 30, NONE),
+            drag(30, 15, NONE),
+            drag(60, 15, NONE),
+            MouseUp(63, 18, NONE),
+        ],
+    );
+    assert_eq!(
+        display.host.text("log").unwrap(),
+        concat!(
+            "thumb 1x1 0,0;thumb 1x1 0,0;",
+            "thumb 1x1 0,0;thumb 1x1 10,-10;rail 1x1 20,0;rail 1x1 2,2;"
+        )
+    );
+}
+
+#[test]
+fn locks_follow_each_message_without_changing_the_shortcut() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action key(k: string, e: KeyboardEvent):
+    log = `${log}key ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")};`
+  action over(inside: bool, e: PointerEvent):
+    log = `${log}hover ${e.target} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")};`
+  action down(e: PointerEvent):
+    log = `${log}down ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")};`
+  action up(e: PointerEvent):
+    log = `${log}up ${e.getModifierState("ScrollLock")};`
+  action click(e: MouseEvent):
+    log = `${log}press ${e.pointerType} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")};`
+  view:
+    column keydown=key:
+      button "Go" id="go" aria-keyshortcuts="K" width=100 height=60 hover=over pointerdown=down pointerup=up press=click
+      text log testId="log"
+"#,
+    );
+    let caps = Held {
+        locks: exact_core_plan::CAPS_LOCK,
+        ..NONE
+    };
+    let num = Held {
+        locks: exact_core_plan::NUM_LOCK | exact_core_plan::POINTER_SCROLL_LOCK,
+        ..NONE
+    };
+    send(
+        &mut display,
+        [
+            Typed('x', num, false),
+            MouseMove(20, 20, num, Button::Up),
+            MouseDown(20, 20, caps),
+            MouseUp(20, 20, num),
+            Typed('k', caps, false),
+        ],
+    );
+    assert_eq!(
+        display.host.text("log").unwrap(),
+        concat!(
+            "key false true;hover go false true true;down true false false;",
+            "up true;press mouse false true;press  false false;"
+        )
+    );
+}
+
+#[test]
+fn movement_starts_again_on_entry_and_a_new_press() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action hear(e: PointerEvent):
+    log = `${log}${e.target}:${e.movementX},${e.movementY}:${e.getModifierState("ScrollLock")};`
+  view:
+    column:
+      box id="a" width=100 height=40 pointermove=hear pointercancel=hear
+      box id="b" width=100 height=40 pointermove=hear
+      text log testId="log"
+"#,
+    );
+    let over = |x, y| MouseMove(x, y, NONE, Button::Up);
+    let scroll = Held {
+        locks: exact_core_plan::POINTER_SCROLL_LOCK,
+        ..NONE
+    };
+    send(
+        &mut display,
+        [
+            over(10, 20),
+            over(14, 15),
+            over(10, 50),
+            Leave,
+            over(12, 52),
+            MouseDown(20, 20, NONE),
+            drag(27, 17, scroll),
+            Cancel,
+        ],
+    );
+    assert_eq!(
+        display.host.text("log").unwrap(),
+        "a:0,0:false;a:4,-5:false;b:0,0:false;b:0,0:false;a:7,-3:true;a:0,0:true;"
+    );
+}
+
+#[test]
+fn targets_follow_horizontal_scroll_without_a_scroll_handler() {
+    let mut targets = Vec::new();
+    for (listener, record) in [("pointerdown", "PointerEvent"), ("press", "MouseEvent")] {
+        let mut display = open(&format!(
+            r##"component App:
+  state log = ""
+  action hit(e: {record}):
+    log = `${{log}}${{e.target}};`
+  view:
+    column:
+      button aria-label="Strip" width=120 height=80 padding=0 border-width=0 {listener}=hit:
+        scroll width=120 height=80 overflow-x="scroll" overflow-y="hidden":
+          row width=240 height=60:
+            box id="first" width=120 height=60
+            box id="second" width=120 height=60 background-color="#ff0000"
+      text log testId="log"
+"##
+        ));
+        let click = [MouseDown(20, 20, NONE), MouseUp(20, 20, NONE)];
+        send(&mut display, click);
+        send(&mut display, [Pan(20, 20, 120.)]);
+        assert_eq!(support::pixel(&display, 20, 20), 0xff0000);
+        send(&mut display, click);
+        targets.push(display.host.text("log").unwrap_or_default());
+    }
+    assert_eq!(targets, ["first;second;", "first;second;"]);
 }

@@ -184,11 +184,23 @@ impl PaintRows {
             return None;
         }
         let (id, written) = (binding.id, binding.written);
+        // Unknown input from an open cursor expression clears the declaration.
+        // Do not intern arbitrary strings from the input.
+        #[cfg(all(feature = "windows-cursor", not(exact_host_appkit)))]
+        if id == crate::vocab::StyleId::Cursor as u16
+            && (self.parse)(plan, binding, value).is_none()
+        {
+            return Some(u32::MAX);
+        }
         // A drag can change the angle or symbol level every frame. Keep its bits on the row
         // so neither the intern table nor a design reload owns the sample.
         if id == crate::vocab::StyleId::Rotate as u16 {
             let Value::Number(n) = value else { return None };
             return degrees(*n).map(f32::to_bits);
+        }
+        // Every start of a take would add a number to the intern table.
+        if id == crate::vocab::StyleId::AnimationStartTime as u16 {
+            return super::session_ms(value.as_number()?);
         }
         if id == crate::vocab::StyleId::SymbolValue as u16 {
             return match value {
@@ -311,7 +323,7 @@ impl PaintRows {
         journal: Option<(&mut Vec<String>, u32)>,
     ) -> Result<(), CoreFault> {
         let clear = |turn: &mut Turn<'_>| {
-            if kind == PaintField::TranslateZ {
+            if matches!(kind, PaintField::TranslateZ | PaintField::AnimationStart) {
                 turn.clear_style_choice(site, ordinal)
             } else {
                 turn.clear_style_choice_pair(site, ordinal)
@@ -319,6 +331,12 @@ impl PaintRows {
         };
         if matches!(value, Value::Option(None)) {
             return clear(turn);
+        }
+        if kind == PaintField::AnimationStart {
+            let at = self
+                .intern_binding(plan, binding, value)
+                .ok_or(CoreFault::InvalidPlan)?;
+            return turn.set_style_choice(site, ordinal, at);
         }
         // A refreshed list gives each field its part of a `translate` in numbers.
         match (kind, value) {

@@ -1,6 +1,7 @@
 //! A native button measures its captions itself: which button owns a caption, what its label
 //! says, and the box a caption gets when it leaves its button.
 use super::*;
+use alloc::borrow::Cow;
 
 pub(super) fn captions_children(kind: LayoutKind) -> bool {
     matches!(
@@ -8,6 +9,19 @@ pub(super) fn captions_children(kind: LayoutKind) -> bool {
         LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video
     ) || kind.is_form_control()
         || (!cfg!(exact_native_slots) && kind == LayoutKind::NativeView)
+}
+
+impl NodeMeta {
+    /// `text`, which this caption can show, in the case of its `text-transform`. A Markdown source
+    /// stays as written.
+    pub(super) fn cased<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let transform = if self.markdown {
+            0
+        } else {
+            self.style.text_transform()
+        };
+        exact_core::style_ir::apply_text_transform(text, transform)
+    }
 }
 
 impl CoreLayoutDriver {
@@ -62,9 +76,9 @@ impl CoreLayoutDriver {
                     *custom_caption |= meta.style.text.font()
                         || [P::FONT_SIZE, P::FONT_FAMILY, P::WEIGHT, P::FONT_STYLE]
                             .iter()
-                            .any(|&p| meta.style.written(p));
+                            .any(|&p| meta.style.authored(p));
                 }
-                let text = meta.text.trim();
+                let text = meta.cased(meta.text.trim());
                 let listed = self.looks_for_titles() && self.reservations.contains_key(&child);
                 if first_caption_font.is_none() && (listed || !text.is_empty()) {
                     *first_caption_font = Some(font_size(meta.kind, &meta.style));
@@ -74,7 +88,7 @@ impl CoreLayoutDriver {
                     if !label.is_empty() {
                         label.push(' ');
                     }
-                    label.push_str(text);
+                    label.push_str(&text);
                 }
             }
             if meta.kind == LayoutKind::Image && symbol.is_none() {
@@ -161,7 +175,7 @@ impl CoreLayoutDriver {
             }
         }
         self.table_on_mount(slot, owner, kind);
-        Ok(())
+        owner.map_or(Ok(()), |owner| self.refit_canvas(owner))
     }
 
     /// Give a box its solver's style.

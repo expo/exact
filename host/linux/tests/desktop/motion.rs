@@ -7,6 +7,8 @@ use gtk4::{graphene::Point, PickFlags};
 mod drags;
 #[path = "motion_ends.rs"]
 mod ends;
+#[path = "motion_start.rs"]
+mod start;
 #[path = "visibility.rs"]
 mod visibility;
 
@@ -48,7 +50,7 @@ impl Stage {
     fn show(frames: Vec<Frame>, target: Target, held: bool) -> Self {
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.window.set_default_size(400, 300);
-        let player = player(&state.window, None);
+        let player = player(&state.window, state.groups.groups.clone(), None);
         player.held.set(held);
         state.motion = Some(Box::new(player.clone()));
         state.gesture = Some(gesture::attach);

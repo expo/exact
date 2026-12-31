@@ -276,7 +276,7 @@ fn a_new_window_reads_each_repeated_declaration_once() {
     {
         let core = engine.session.as_ref().unwrap().core();
         let before = core.counters().reader_row_reads;
-        let replay = engine.extract_terminal_companion::<true>(next.revision);
+        let replay = engine.extract_terminal_companion::<true>(next.revision, None);
         let reads = core.counters().reader_row_reads - before;
         assert_eq!(replay, next);
         let items = engine.view.last.as_ref().unwrap().tables.items.len();
@@ -412,8 +412,8 @@ fn seeded_a_hidden_audio_element_delivers_pause_and_replacement() {
         );
         assert_eq!(next.audio.len(), 1);
         let track = next.audio.values().next().unwrap().clone();
-        assert_eq!(next.audio_volume[&track.node], volume);
-        assert_eq!(next.audio_rate[&track.node], rate);
+        assert_eq!(next.playback[&track.node].volume.unwrap(), volume);
+        assert_eq!(next.playback[&track.node].rate.unwrap(), rate);
         previous = Some(next);
         track
     };

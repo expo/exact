@@ -25,6 +25,7 @@ extension SceneNativeViewContainer: ExactButtonNavigation {
     weak var target: NSView?
     weak var exit: NSView?
     let occupied: Bool
+    var linked = false
   }
   private var stops: [Stop] = []
 
@@ -33,6 +34,14 @@ extension SceneNativeViewContainer: ExactButtonNavigation {
       let target = resolve(stop.id)
       return (stop.occupied && stop.target == nil) || target !== stop.target
         || target.map(macModuleExit) !== stop.exit
+        || (stop.linked && stop.exit?.nextKeyView == nil)
+    }
+  }
+
+  // A module can lose its successor and restore both endpoints between Tab presses.
+  mutating func recordLinks() {
+    for index in stops.indices {
+      stops[index].linked = stops[index].exit?.nextKeyView != nil
     }
   }
 
@@ -46,7 +55,7 @@ extension SceneNativeViewContainer: ExactButtonNavigation {
   }
 }
 
-private func macModule(_ view: NSView) -> NSView? {
+func macModule(_ view: NSView) -> NSView? {
   sequence(first: view, next: \.superview).first { $0 is SceneNativeViewContainer }
 }
 

@@ -59,13 +59,21 @@ pub fn hears_pan(plan: &Plan) -> bool {
 
 /// A native pan reads its dataset when a condition or a start band governs recognition.
 pub fn conditional_pan(plan: &Plan) -> bool {
-    ["exact-pan", "exact-pan-start"].into_iter().any(|key| {
-        plan.strings.iter().any(|s| s == key)
-            && crate::native_tables::listeners(plan, EventKind::Pan).any(|(_, node)| {
-                dataset_key::<false>(plan, &node, key, None) != Some(DatasetKey::Absent)
-            })
-    })
+    let reads = |node: &NodesRow, key| {
+        dataset_key::<false>(plan, node, key, None) != Some(DatasetKey::Absent)
+    };
+    hears_pan(plan)
+        && (plan.strings.iter().any(|s| s == "exact-pan")
+            && crate::native_tables::listeners(plan, EventKind::Pan)
+                .any(|(_, node)| reads(&node, "exact-pan"))
+            || plan.strings.iter().any(|s| s == PAN_START)
+                && plan.nodes.iter().any(|node| reads(&node, PAN_START)))
 }
+
+const PAN_START: &str = "exact-pan-start";
+
+/// The bits of [`pan_start`] for `none`: a side without a length.
+pub const PAN_STOP: u32 = 1 << 6;
 
 pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
     may_have_gesture(plan, node)
@@ -342,7 +350,9 @@ impl Presentation {
                 return None;
             };
             match &first {
-                Some(base) => (base.compatible(&list) && (choices || base == &list)).then_some(()),
+                Some(base) => (base.compatible(&list)
+                    && (choices || base.layer().eq(list.layer())))
+                .then_some(()),
                 None => {
                     first = Some(list);
                     Some(())
@@ -497,6 +507,13 @@ pub fn refuses_condition(plan: &Plan, site: crate::AdmissionSite) -> bool {
         && !scalar_choice::<ROTATION_GUARDS>(plan, plan.node(node).arm, &b, true, false)
 }
 
+pub fn uikit_carries(plan: &Plan, binding: &BindingsRow) -> bool {
+    if binding.is_style(StyleId::Transition) {
+        return transition_supported(plan, binding, AdmissionHost::UIKit, css_declaration);
+    }
+    carries(plan, binding)
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16
@@ -534,13 +551,13 @@ fn layout_policy(plan: &Plan, binding: &BindingsRow) -> Option<Presentation> {
 /// A layout declaration that can move a box selects the Android presenter.
 pub fn uses_layout_motion(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| layout_policy(plan, &b).is_some_and(|p| p.transitions & 16 != 0))
 }
 
 /// A full turn leaves the canvas at identity, even in a computed arm.
 pub fn uses_planar_rotation(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_style(StyleId::Rotate)
             && matches!(
                 angles::<ROTATION_GUARDS>(plan, &b, true),
@@ -577,7 +594,7 @@ pub(crate) fn android_motion_refusal(
 
 /// AppKit plays box geometry, height, planar transforms, opacity and background color on native
 /// layers.
-pub(crate) fn transition_supported(
+pub fn transition_supported(
     plan: &Plan,
     binding: &BindingsRow,
     host: AdmissionHost,
@@ -683,27 +700,20 @@ pub fn has_section_disclosures(plan: &Plan) -> bool {
 }
 
 pub fn has_grouped_counts(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| grouped_count(&b))
+    plan.bindings.unique_iter().any(|b| grouped_count(&b))
 }
 
 pub use crate::translate::grouped_margin;
 
 pub fn has_grouped_rows(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| grouped_row(&b))
+    plan.bindings.unique_iter().any(|b| grouped_row(&b))
 }
 
 pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-/// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
-/// row where it is written.
-pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
-    b.is_prop(PropId::ToolbarPlacement)
-        && crate::literal_values(plan, b).is_some_and(|all| {
-            (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
-        })
-}
+pub use literals::optional_sidebar;
 
 fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::SwipeTrailing) && swipe_group(plan, b).is_none()
@@ -820,6 +830,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let selection = crate::uses_selection_group(plan, uikit);
     let grouped = host == AdmissionHost::UIKit && has_grouped_rows(plan);
     let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
+    let stops_pan = hears_pan(plan) && plan.strings.iter().any(|s| s == PAN_START);
     let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         // A part of a drawing has no box to present.
@@ -828,15 +839,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
-        if uikit || host == AdmissionHost::AppKit {
-            if let Some(scale) = template_scale(plan, &node) {
-                row.grouped_edges = scale << 14;
-            }
-        }
-        if uikit && list_symbol(plan, &node) {
-            row.grouped_edges = 8;
-        }
+        let mut scale = None;
         for b in node_bindings(plan, &node) {
+            if (uikit || host == AdmissionHost::AppKit) && b.is_prop(PropId::SemanticTag) {
+                scale = b.direct_text(plan).and_then(crate::sites::report_scale);
+            }
             if (uikit || host == AdmissionHost::AppKit)
                 && b.is_prop(PropId::ListStyle)
                 && (b.direct_text(plan) == Some("sidebar")
@@ -924,6 +931,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 }
             }
         }
+        if uikit && list_symbol(plan, &node) {
+            row.grouped_edges |= 8;
+        } else if let Some(scale) = scale {
+            row.grouped_edges |= scale << 14;
+        }
         // Only a `scroll` that zooms tells `manipulation` from `auto`.
         if row.touch == 32 && !node_bindings(plan, &node).any(|b| b.is_prop(PropId::MaxZoom)) {
             row.touch = 0;
@@ -952,6 +964,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             if hears(EventKind::Pancancel) {
                 row.touch |= 16;
             }
+        } else if stops_pan
+            && dataset_key::<false>(plan, &node, PAN_START, None) != Some(DatasetKey::Absent)
+        {
+            // The engine reads whether the value is `none` now.
+            row.touch |= PAN_STOP;
         }
         if selection {
             let id = NodesId(i as u32);
@@ -1252,12 +1269,15 @@ fn pan_policy(open: u32) -> u32 {
 }
 
 /// Bits 6 and 7 of the transform's touch policy name the physical side. The high
-/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto.
+/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto. Bit 6 without a
+/// length is `none`: a pan around the element does not start in it.
 pub fn pan_start(dataset: &str, rtl: bool) -> u32 {
-    let Some(value) = exact_core_eval::native_props::string_property(dataset, "exact-pan-start")
-    else {
+    let Some(value) = exact_core_eval::native_props::string_property(dataset, PAN_START) else {
         return 0;
     };
+    if value == "none" {
+        return PAN_STOP;
+    }
     let Some((side, length)) = value.split_once(' ') else {
         return 0;
     };

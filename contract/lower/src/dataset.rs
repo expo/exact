@@ -10,7 +10,7 @@
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::{Scope, Ty};
-use exact_kernel_style::PropId;
+use exact_kernel_style::{PropId, StyleValue};
 use exact_plan::asm::Asm;
 use exact_plan::BindingsRow;
 
@@ -423,7 +423,8 @@ pub const EDITOR_FIND: &str = "-exact-find";
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
 pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
-/// The part of an element's box where its layout pan can start.
+/// The part of an element's box where its layout pan can start. On an element inside that box,
+/// `none` keeps the pan from starting there.
 pub const PAN_START: &str = "-exact-pan-start";
 /// Reserved dataset key for the start of a layout pan.
 pub const PAN_START_KEY: &str = "exact-pan-start";
@@ -493,6 +494,7 @@ pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
         "exact-slider-thumb-transition",
         "transition",
     ),
+    (HINT_SIZE, HINT_SIZE_KEY, "font-size"),
     ("::slider-thumb width", "exact-slider-thumb-size", "width"),
     (
         "::slider-thumb background-color",
@@ -535,12 +537,53 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Dataset key for the size of a text field's hint.
+pub const HINT_SIZE_KEY: &str = "exact-placeholder-size";
+pub(crate) const HINT_SIZE: &str = "::placeholder font-size";
+
+/// Use the field font's parser and relative units without changing its metrics.
+pub fn hint_size(value: &str) -> Option<String> {
+    hint_css(match value.parse() {
+        Ok(n) => StyleValue::Number(n),
+        Err(_) => StyleValue::Text(value.into()),
+    })
+}
+
+fn hint_css(input: StyleValue<'_>) -> Option<String> {
+    use exact_kernel_style::{style::css, StyleId, StyleProps};
+    if let StyleValue::Text(value) = &input {
+        if value.contains(['"', '\\', '<', '>']) || value.chars().any(char::is_control) {
+            return None;
+        }
+    }
+    let mut style = StyleProps::default();
+    let id = StyleId::FontSize;
+    // The publisher reads this literal without the app's theme.
+    if exact_kernel_style::style::theme::measured(id, &input).is_some() {
+        return None;
+    }
+    style.set_dynamic(id, &input).ok()?;
+    crate::cx::check_range(id, &style).ok()?;
+    if !style.mask.has(id) || !style.font_size.is_finite() || style.font_size < 0.0 {
+        return None;
+    }
+    let mut size = String::new();
+    if let Some((unit, n)) = style.relative.get(id) {
+        css::relative_into(&mut size, unit, n, None).then_some(size)
+    } else {
+        css::number_into(&mut size, style.font_size);
+        size.push_str("px");
+        Some(size)
+    }
+}
+
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
+        "font-size" => hint_size(value).is_some(),
         BLOCK_HANDLES | EDITOR_FIND => value == "true",
         MAXLENGTH_BOUNDARY => value == "grapheme",
-        PAN_START => value == "auto" || pan_start_band(value),
+        PAN_START => pan_start_inside(value) || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
@@ -577,6 +620,16 @@ pub fn part_value(property: &str, value: &str) -> bool {
     }
 }
 
+/// Whether a `pan` around the element can start in it.
+fn pan_start_inside(value: &str) -> bool {
+    matches!(value, "auto" | "none")
+}
+
+/// Whether every choice of `value` is one that an element without a `pan` can have.
+pub(crate) fn bounds_outer_pan(value: &Expr) -> bool {
+    literals(value, pan_start_inside)
+}
+
 /// A side of the box, a space and a positive length in pixels.
 fn pan_start_band(value: &str) -> bool {
     value.split_once(' ').is_some_and(|(side, length)| {
@@ -602,7 +655,8 @@ fn literals(value: &Expr, accepts: fn(&str) -> bool) -> bool {
 }
 
 pub(crate) fn paint_part(name: &str) -> bool {
-    name.starts_with("::selection ")
+    name == HINT_SIZE
+        || name.starts_with("::selection ")
         || matches!(
             name,
             "scrollbar-color"
@@ -621,6 +675,78 @@ pub(crate) fn paint_part(name: &str) -> bool {
 }
 
 impl Lowerer<'_> {
+    // Resolve fixed lengths before the dataset loses the distinction between
+    // numbers and text. The browser can then use the same rules for every arm.
+    fn resolve_hint_size(&self, value: &mut Expr, from_class: bool) -> Option<()> {
+        match value {
+            // An absent class leaves the hint at the editor's size.
+            Expr::None(_) if from_class => {}
+            Expr::Ternary(_, yes, no, _) => {
+                self.resolve_hint_size(yes, from_class)?;
+                self.resolve_hint_size(no, from_class)?;
+            }
+            Expr::Str(text, _) => {
+                if let Some((kind, values)) = crate::theme::measure_values(&self.cx, text) {
+                    let (exact_forma::Kind::Length, [length]) = (kind, values.as_slice()) else {
+                        return None;
+                    };
+                    text.clone_from(length);
+                }
+                hint_css(StyleValue::Text(text.as_str().into()))?;
+            }
+            Expr::Number(n, _) => {
+                hint_css(StyleValue::Number(*n))?;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
+        let android = self.cx.android_target;
+        let (id, message) = if !(android || self.cx.web_target)
+            || self.profile == crate::Profile::Terminal
+        {
+            ("lower-attr-tag", "`::placeholder font-size` requires the web or Android. Remove it to use the field's font size.")
+        } else {
+            let mut resolved = attr.clone();
+            if self
+                .resolve_hint_size(&mut resolved.value, from_class)
+                .is_some()
+            {
+                if !android {
+                    return Some(resolved);
+                }
+                let pixels = match &resolved.value {
+                    Expr::Number(n, _) => Some(*n),
+                    Expr::Str(s, _) => s.strip_suffix("px").and_then(|v| v.parse().ok()),
+                    _ => None,
+                };
+                if let Some(size) = pixels.filter(|n| (1.0..=127.0).contains(n) && n.fract() == 0.0)
+                {
+                    resolved.value = Expr::Str(size.to_string(), attr.span);
+                    return Some(resolved);
+                }
+            }
+            let remedy = if android {
+                "On Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
+            } else {
+                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#
+            };
+            ("lower-attr-value", remedy)
+        };
+        let error = LowerError {
+            id,
+            message: message.into(),
+            span: attr.span,
+        };
+        // A shared style can bring the same invalid declaration to many fields.
+        if !self.errors.contains(&error) {
+            self.errors.push(error);
+        }
+        None
+    }
+
     fn check_custom(&self, attr: &Attr, scope: &Scope) -> Result<(), LowerError> {
         if let Some(error) = refused(attr) {
             return Err(error);
@@ -649,6 +775,7 @@ impl Lowerer<'_> {
         &mut self,
         tag: &str,
         attrs: &[Attr],
+        class_len: usize,
         scope: &Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -719,7 +846,12 @@ impl Lowerer<'_> {
         if let (Some(sites), "dialog") = (&mut self.sites, tag) {
             sites.backdrops.extend(crate::sites::Backdrop::of(attrs));
         }
-        for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+        let mut hint_size = None;
+        for (index, a) in attrs
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| paint_part(&a.name))
+        {
             if a.name == MAXLENGTH_BOUNDARY {
                 let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
                 let field = tag == "textarea"
@@ -809,7 +941,15 @@ impl Lowerer<'_> {
                 if !literals(&a.value, |start| part_value(PAN_START, start)) {
                     self.errors.push(LowerError {
                         id: "lower-attr-value",
-                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. Write a literal or a choice between literals."#.into(),
+                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. On an element inside the one with `pan`, `none` keeps the pan from starting there. Write a literal or a choice between literals."#.into(),
+                        span: a.span,
+                    });
+                } else if attrs.iter().any(|a| a.name == "pan")
+                    && !literals(&a.value, |start| start != "none")
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: "`-exact-pan-start=\"none\"` goes on an element inside the one with `pan`. To turn off the pan of this element, write `pan=(off ? none : action)`.".into(),
                         span: a.span,
                     });
                 } else if !literals(&a.value, |start| start == "auto") {
@@ -861,6 +1001,28 @@ impl Lowerer<'_> {
                 }
                 continue;
             }
+            if a.name == HINT_SIZE {
+                if self.cx.android_target
+                    && (tag == "textarea" || attrs.iter().any(|a| a.name == "-exact-text-axis"))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "On Android, use `::placeholder font-size` on a single-line text input. Remove it to use the field’s size.".into(),
+                        span: a.span,
+                    });
+                    continue;
+                }
+                if let Some(message) = crate::fields::placeholder_refusal(&a.name, tag, attrs) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message,
+                        span: a.span,
+                    });
+                } else {
+                    hint_size = self.check_hint_size(a, index < class_len);
+                }
+                continue;
+            }
             let swatch = a.name.starts_with("::color-swatch ");
             let slider = a.name.contains("::slider-");
             let owner = if swatch || slider {
@@ -904,6 +1066,7 @@ impl Lowerer<'_> {
                 words.push(g);
             }
         }
+        words.extend(hint_size.as_ref());
         if words.is_empty() {
             return;
         }

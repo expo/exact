@@ -8,6 +8,7 @@ import android.net.http.UploadDataProvider
 import android.net.http.UploadDataSink
 import android.net.http.UrlRequest
 import android.net.http.UrlResponseInfo
+import java.net.SocketException
 import java.net.URL
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
@@ -163,7 +164,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         maxBytes: Int,
         priority: Int,
         onDone: (HttpReply) -> Unit,
-    ): HttpCallHandle = executeWithin(0, method, url, headers, body, maxBytes, priority, { false }, onDone)
+    ): HttpCallHandle = executeWithin(0, method, url, headers, body, false, maxBytes, priority, { false }, onDone)
 
     override fun executeWithin(
         limitMs: Int,
@@ -171,6 +172,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         url: String,
         headers: List<Pair<String, String>>,
         body: ByteArray,
+        writes: Boolean,
         maxBytes: Int,
         priority: Int,
         withdrawn: () -> Boolean,
@@ -178,6 +180,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
     ): HttpCallHandle {
         val finished = AtomicBoolean(false)
         val refusal = AtomicReference<String?>(null)
+        val redirect = AtomicReference<String?>()
         val timedOut = AtomicBoolean(false)
         val reqRef = AtomicReference<UrlRequest?>(null)
         var out = ReplyBody(0)
@@ -248,6 +251,8 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 info: UrlResponseInfo,
                 newLocationUrl: String,
             ) {
+                val location = info.headers.asList.firstOrNull { it.key.equals("Location", ignoreCase = true) }
+                redirect.set(redirectDestination(info.httpStatusCode, info.url, location?.value))
                 refusal.compareAndSet(
                     null,
                     "redirect-admission: the engine must admit the next hop before a redirect; request the destination explicitly",
@@ -309,6 +314,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                             HTTP_FAIL_REFUSED,
                             msg,
                             HTTP_FAIL_CATEGORY_REFUSED,
+                            redirect.get(),
                         ),
                     )
                 } else {
@@ -337,6 +343,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                             HTTP_FAIL_REFUSED,
                             msg,
                             HTTP_FAIL_CATEGORY_REFUSED,
+                            redirect.get(),
                         ),
                     )
                 } else if (timedOut.get()) {
@@ -370,11 +377,11 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 if (k.equals("content-type", ignoreCase = true)) hasContentType = true
                 builder.addHeader(k, v)
             }
-            if (body.isNotEmpty()) {
+            if (body.isNotEmpty() || writes) {
                 if (!hasContentType) {
                     builder.addHeader("Content-Type", "application/octet-stream")
                 }
-                builder.setUploadDataProvider(ByteArrayUploadProvider(body), callbackExecutor)
+                builder.setUploadDataProvider(RequestUploadProvider(body, writes), callbackExecutor)
             }
 
             val built = builder.build()
@@ -412,10 +419,19 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
     }
 }
 
-private class ByteArrayUploadProvider(private val bytes: ByteArray) : UploadDataProvider() {
+/**
+ * `HttpEngine` sends any request again when a reused connection closes before the reply. It asks
+ * for a [rewind] first, so a write that refuses is sent once. It repeats a body of length 0
+ * without asking, so an empty write declares no length.
+ */
+private class RequestUploadProvider(
+    private val bytes: ByteArray,
+    private val writes: Boolean,
+) : UploadDataProvider() {
+    private val chunkedEmpty = writes && bytes.isEmpty()
     private var offset = 0
 
-    override fun getLength(): Long = bytes.size.toLong()
+    override fun getLength(): Long = if (chunkedEmpty) -1L else bytes.size.toLong()
 
     override fun read(uploadDataSink: UploadDataSink, byteBuffer: ByteBuffer) {
         val count = minOf(byteBuffer.remaining(), bytes.size - offset)
@@ -423,11 +439,15 @@ private class ByteArrayUploadProvider(private val bytes: ByteArray) : UploadData
             byteBuffer.put(bytes, offset, count)
             offset += count
         }
-        uploadDataSink.onReadSucceeded(false)
+        uploadDataSink.onReadSucceeded(chunkedEmpty)
     }
 
     override fun rewind(uploadDataSink: UploadDataSink) {
-        offset = 0
-        uploadDataSink.onRewindSucceeded()
+        if (writes) {
+            uploadDataSink.onRewindError(SocketException("the connection closed before the reply to a write"))
+        } else {
+            offset = 0
+            uploadDataSink.onRewindSucceeded()
+        }
     }
 }

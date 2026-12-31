@@ -1098,7 +1098,9 @@ fn seeded_early_cancel_without_gate_lets_retired_exchange_send() {
             id: 1,
             picture: None,
             #[cfg(feature = "account-actor")]
-            peer: None,
+            peers: None,
+            #[cfg(feature = "account-actor")]
+            stream: None,
             method: "POST".into(),
             url: world.auth().token_endpoint,
             headers: vec![(

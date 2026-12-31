@@ -1,4 +1,4 @@
-//! The fixtures `frame`, `talk`, `pages`, `browse`, `mail` and `chapter` in the packaged program, with the WebView2
+//! The fixtures `frame`, `talk`, `pages`, `browse`, `decide`, `mail` and `chapter` in the packaged program, with the WebView2
 //! of this computer. Its pages ask nothing of the network but of this test.
 use super::*;
 use std::{
@@ -258,6 +258,10 @@ const PAGE_ONE: &str = r#"<p>Page one<p id="ran"></p><a href="/two">Two</a> <a h
   const turn = () => { history.pushState(null, "", "?turned"); document.title = "Turned"; };
 </script>"#;
 
+const WAYS: &str = r#"<p>Ways</p><a href="/two">Two</a> <a href="/two?window" target="_blank">Window</a>
+<button onclick="setTimeout(() => location = '/two?script', 6000)">Script</button>
+<form action="/two?form" method="post"><button>Send</button></form><a href="/two?allow">Allow</a>"#;
+
 /// Answer for `pages.test` on this computer alone, at the port that this returns.
 fn serve() -> (u16, Arc<Served>) {
     let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pages");
@@ -317,6 +321,9 @@ fn answer(
                 ),
             )
         }
+        // Every way that a page can leave.
+        Some("/ways") => ("200 OK", WAYS.to_owned()),
+        Some("/turn") => ("302 Found\r\nLocation: /two?allow", String::new()),
         Some("/gone") => ("404 Not Found", "<p>Nothing here".to_owned()),
         Some("/late") => ("200 OK", "<p>Page late".to_owned()),
         _ => (members, "<p>Members only".to_owned()),
@@ -615,29 +622,83 @@ fn seeded_the_app_hears_what_a_web_page_does() -> Result<()> {
 
 #[test]
 #[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_the_app_decides_where_a_web_page_goes() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let (port, served) = serve();
+        let window = Window::open_with(desktop, program, Some(&[(QUIET.0, &mapped(port))]))?;
+        window.shows("Ways");
+        window.shows("1 arrived");
+        let press = |name: &str| -> Result<()> {
+            let button: IUIAutomationInvokePattern = window.pattern(name, UIA_InvokePatternId);
+            button.Invoke()
+        };
+        let asks = |count: u32, step: &str| {
+            window.shows(&format!(
+                "Asked {count} {step} from https://pages.test/ways"
+            ));
+        };
+        press("Two")?;
+        asks(1, "push https://pages.test/two");
+        press("Window")?;
+        asks(2, "push https://pages.test/two?window");
+        press("Send")?;
+        asks(3, "push https://pages.test/two?form");
+        // By then the press before it counts no longer.
+        press("Script")?;
+        asks(4, "automatic https://pages.test/two?script");
+        window.shows("Ways");
+        window.shows("1 arrived");
+        assert_eq!(served.visits.load(Ordering::Relaxed), 0);
+        press("Allow")?;
+        window.shows("Page two, visit 1");
+        window.shows("2 arrived");
+        asks(5, "push https://pages.test/two?allow");
+        // What the app allowed before needs no answer.
+        window.press("Return")?;
+        window.shows("Ways");
+        window.shows("3 arrived");
+        // The app asks for a page whose server sends it on.
+        window.press("Turn")?;
+        asks(6, "redirect https://pages.test/two?allow");
+        window.shows("Page two, visit 2");
+        window.shows("4 arrived");
+        close(window)
+    }
+    packaged("decide", check)
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
 fn seeded_the_app_takes_the_links_of_a_document() -> Result<()> {
     unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
         let (port, served) = serve();
         let window = Window::open_with(desktop, program, Some(&[(QUIET.0, &mapped(port))]))?;
         window.shows("Loads 1");
         follow(&window, "Same")?;
-        window.shows("Link 1 https://pages.test/two from about:blank");
+        window.shows("Link 1 push https://pages.test/two from about:blank");
         follow(&window, "Window")?;
-        window.shows("Link 2 https://pages.test/two?window from about:blank");
-        // Neither a form nor a link that no web page has reports anything. A place in the
-        // document is no other page.
+        window.shows(
+            "Link 2 push https://form.invalid/#https://pages.test/two?window from about:blank",
+        );
+        // A form reports its own address, or that of its button, without what it would send.
         window.press("Send")?;
+        window.shows("Link 3 form https://pages.test/two?list=1 from about:blank");
+        window.press("Save")?;
+        window.shows("Link 4 form https://pages.test/two?second from about:blank");
+        window.press("Order")?;
+        window.shows("Link 5 form https://pages.test/two?order from about:blank");
+        // A link that no web page has reports nothing. A place in the document is no other page.
         follow(&window, "Elsewhere")?;
         follow(&window, "Place")?;
         follow(&window, "Same")?;
-        window.shows("Link 3 https://pages.test/two from about:blank");
+        window.shows("Link 6 push https://pages.test/two from about:blank");
         window.shows("Loads 1");
         assert_eq!(served.visits.load(Ordering::Relaxed), 0);
         // The next document has no history either.
         window.press("Next")?;
         window.shows("Loads 2");
         follow(&window, "Second")?;
-        window.shows("Link 4 https://pages.test/two?second from about:blank");
+        window.shows("Link 7 push https://pages.test/two?second from about:blank");
         assert_eq!(served.visits.load(Ordering::Relaxed), 0);
         close(window)
     }
@@ -656,17 +717,18 @@ fn seeded_a_document_with_scripts_reports_only_what_the_person_presses() -> Resu
         window.press("Turn")?;
         window.shows("Page two");
         follow(&window, "Same")?;
-        window.shows("Link 1 https://pages.test/two from about:blank");
+        window.shows("Link 1 push https://pages.test/two from about:blank");
         follow(&window, "Window")?;
-        window.shows("Link 2 https://pages.test/two?window from about:blank");
-        // A form reports nothing. A script can press a link while it answers a press.
+        window.shows("Link 2 push https://pages.test/two?window from about:blank");
         window.press("Send")?;
+        window.shows("Link 3 form https://pages.test/two?send from about:blank");
+        // A script can press a link while it answers a press.
         window.press("Script")?;
-        window.shows("Link 3 https://pages.test/two from about:blank");
+        window.shows("Link 4 push https://pages.test/two from about:blank");
         window.shows("Page two");
         // This document has no `message` handler.
         follow(&window, "Endnotes")?;
-        window.shows("Link 4 https://pages.test/two?notes from about:blank");
+        window.shows("Link 5 push https://pages.test/two?notes from about:blank");
         assert_eq!(served.visits.load(Ordering::Relaxed), 0);
         close(window)
     }

@@ -104,11 +104,15 @@ fn notes_reaches_each_route_and_names_each_control() {
     let r = receipt(&tree().join("apps/notes"), &Options::default());
     states_every_fact(&r).unwrap();
     assert_eq!(r.execution(), ExecutionOutcome::ZeroDefects);
-    assert_eq!(r.coverage(), CoverageOutcome::Incomplete);
-    assert!(!r.exit_ok());
-    // The app's own tests and six facts of every app hold.
+    assert_eq!(r.coverage(), CoverageOutcome::Complete);
+    assert!(r.exit_ok());
+    // The outlet can retain any number of visits, even with a bounded notes reply.
+    assert_eq!(r.claim(Fact::Termination).verdict(), "not-proven");
     let held = r.properties().len() + 6;
-    assert_eq!(r.verdict(), format!("incomplete (hostless): {held} held, 0 false, 1 unknown"));
+    assert_eq!(
+        r.verdict(),
+        format!("verified (hostless): {held} held, 0 false, 0 unknown, 1 not proven")
+    );
     let line = r.claim(Fact::Reachability).to_string();
     for route in [
         "notes by `open /`",
@@ -437,20 +441,29 @@ fn a_shortcut_label_validates_without_a_host() {
     let source = r#"component App:
   state said = ""
   state chord = "Mod+J"
-  derive label = formatShortcut("Mod+K")
+  derive label = formatShortcut("Physical+Mod+[")
+  derive back = formatShortcut("Mod+[")
   derive chosen = formatShortcut(chord)
   action say:
-    said = formatShortcut("Mod+S")
+    said = formatShortcut("Physical+Mod+S")
     chord = "Mod+L"
   view:
-    column:
+    column direction="rtl":
+      text formatShortcut("Mod+[")
+      text back
       button "Say" press=say
       text label
       text chosen
       text said
 "#;
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
-    for platform in [None, Some("macos"), Some("windows"), Some("linux"), Some("web")] {
+    let strings = dir.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    for lang in ["ar", "en"] {
+        std::fs::write(strings.join(format!("{lang}.json")), r#"{"ok":"OK"}"#).unwrap();
+    }
+    for platform in [None, Some("ios"), Some("macos"), Some("windows"), Some("linux"), Some("web")]
+    {
         let options = Options { platform, strict_lowering: true, ..Options::default() };
         let r = receipt(dir.path(), &options);
         let validated = r.world().iter().any(|line| line.contains("VM lowering validated"));
@@ -826,7 +839,7 @@ component App:
         button "Retry" press=retry testId="retry"
 "#,
     );
-    let build = AppBuilder { typescript: quote, rust: |_, _| Ok(None), web: |_, _, _| false };
+    let build = AppBuilder { typescript: quote, web: |_, _, _| false };
     let r = receipt(app, &Options { depth: 2, build: Some(build), ..Options::default() });
     assert!(r.to_string().contains("left the calls to lookup waiting"), "{r}");
     assert!(r.exit_ok(), "{r}");
@@ -905,7 +918,7 @@ fn a_schema_package_is_in_scope_only_when_the_app_uses_it() {
             );
         }
         write("app.contract", &source);
-        let build = AppBuilder { typescript: quote, rust: |_, _| Ok(None), web: |_, _, _| false };
+        let build = AppBuilder { typescript: quote, web: |_, _, _| false };
         let r = receipt(app, &Options { depth: 0, build: Some(build), ..Options::default() });
         let has = |line: String| r.world().iter().any(|s| s.contains(&line));
         assert_eq!(has(format!("not modeled: native module `{package}`")), in_scope, "{source}{r}");

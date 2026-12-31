@@ -22,6 +22,12 @@ fn is_run_image(kind: LayoutKind) -> bool {
     cfg!(exact_run_room) && kind == LayoutKind::Image
 }
 
+/// A `display: none` run makes no run and no width (CSS Display 3 §2.5).
+fn makes_runs(row: &LayoutRow) -> bool {
+    (is_text_slot(row.kind) || is_run_image(row.kind))
+        && row.style.get().display != crate::style_ir::Display::None
+}
+
 pub fn run_decorations(style: &ComputedStyle) -> u8 {
     #[cfg(exact_typography)]
     {
@@ -55,6 +61,9 @@ impl crate::Turn<'_> {
                     &mut s.layout_links.driver,
                 )?;
             } else if let Some(driver) = s.layout_links.driver.as_mut() {
+                if s.layout.pending_paragraph.get() == Some(id) {
+                    s.layout.pending_paragraph = CompactSlot::NONE;
+                }
                 driver.set_text_runs(id, None)?;
                 s.layout.needs_flush = true;
             }
@@ -130,8 +139,10 @@ impl Runs {
         };
         let ends =
             |run: &dyn Fn(&usize) -> bool| Some((own.clone().find(run)?, own.clone().rfind(run)?));
-        let (Some((first, last)), true) = (ends(&stays).or_else(|| ends(&shown)), PLACES_ROOM)
-        else {
+        let found = ends(&stays)
+            .or_else(|| ends(&shown))
+            .or_else(|| ends(&|_| true));
+        let Some((first, last)) = found else {
             return;
         };
         // The box that a percentage reads is not known yet, so it counts as nothing.
@@ -154,28 +165,38 @@ impl Runs {
             _ => (left, right),
         };
         for (i, side, units) in [(first, 0, before), (last, 1, after)] {
-            self.rooms[i].1[side] += units;
+            self.rooms[i].1[side] += if places_room() { units } else { 0 };
             self.list[i].room[side] += points(units);
         }
     }
 }
 
-/// Hosts that measure the room with the text and place it on the same line.
-#[cfg(exact_run_room)]
-const PLACES_ROOM: bool = cfg!(any(
-    test,
-    target_os = "linux",
-    exact_host_appkit,
-    all(
-        target_os = "ios",
-        not(any(exact_apple_canvas, exact_android_canvas))
-    )
-));
+/// Whether the host measures the room with the text and places it on the same line.
+#[cfg(all(exact_run_room, not(test)))]
+fn places_room() -> bool {
+    cfg!(any(
+        target_os = "linux",
+        exact_host_appkit,
+        all(
+            target_os = "ios",
+            not(any(exact_apple_canvas, exact_android_canvas))
+        )
+    ))
+}
+#[cfg(all(exact_run_room, test))]
+use tests::places_room;
 
 /// The text that a host measures for a run with room beside it, in points. Unicode reserves this
-/// character for a program's own use.
+/// character for a program's own use. A line without words gets a joiner without width, so that
+/// each host measures one. On Linux the word joiner is an image.
 #[cfg(exact_run_room)]
-pub(super) fn with_room([before, after]: [f32; 2], text: &str) -> String {
+pub(super) fn with_room([before, after]: [f32; 2], mut text: &str) -> String {
+    if text.is_empty() {
+        text = ["\u{2060}", "\u{FEFF}"][usize::from(cfg!(target_os = "linux"))];
+    }
+    if !places_room() {
+        return text.into();
+    }
     alloc::format!("\u{FDD0}{before} {after}\u{FDD0}{text}")
 }
 
@@ -199,10 +220,20 @@ impl LayoutSeam {
         root
     }
 
-    /// The output of a row. A run shrinks by as much as its paragraph.
+    /// The output of a row. A run shrinks by as much as its paragraph, and a version of a
+    /// `-exact-view-that-fits` box that layout did not choose has no display.
     pub(super) fn row_output(&self, row: &LayoutRow, style: &ComputedStyle) -> LayoutOutput {
-        #[cfg_attr(not(exact_text_fit), allow(unused_mut))]
+        #[cfg_attr(not(any(exact_text_fit, exact_view_that_fits)), allow(unused_mut))]
         let mut output = row.output_with_style(style);
+        #[cfg(exact_view_that_fits)]
+        if !row.participates
+            && !row.kind.is_top_layer()
+            && (row.parent)
+                .and_then(|parent| self.rows.get(parent))
+                .is_some_and(|parent| parent.style.get().view_that_fits())
+        {
+            output.display = crate::style_ir::Display::None;
+        }
         #[cfg(exact_text_fit)]
         if let Some(root) = (row.parent)
             .filter(|_| is_text_slot(row.kind))
@@ -215,6 +246,22 @@ impl LayoutSeam {
             output.font_size = points::shrunk_size(own, root.shrunk, from);
         }
         output
+    }
+
+    /// Mark the children of a box that becomes a `-exact-view-that-fits` box or stops being one.
+    /// `row_output` reads that of the box.
+    #[cfg(exact_view_that_fits)]
+    pub(super) fn touch_versions(
+        &mut self,
+        owner: SlotId,
+        j: &mut TxnJournal,
+    ) -> Result<(), CoreFault> {
+        let mut next = self.row(owner)?.first.get();
+        while let Some(id) = next {
+            j.before_layout(id, &mut self.rows)?;
+            next = self.row(id)?.next.get();
+        }
+        Ok(())
     }
 
     /// Mark the runs of a paragraph that shrinks to another size.
@@ -250,6 +297,47 @@ impl LayoutSeam {
         Ok(row.text.with_str(|text| read(text, &style)))
     }
 
+    /// The elements in a paragraph that `paints` picks, in tree order, each with the numbers of its
+    /// texts among those that `collect_descendant_runs` finds. `None` for `next` counts no texts,
+    /// which reads no Markdown.
+    pub(super) fn find_runs(
+        &self,
+        slot: SlotId,
+        paints: &dyn Fn(SlotId) -> bool,
+        next: &mut Option<usize>,
+        out: &mut Vec<(SlotId, core::ops::Range<usize>)>,
+    ) -> Result<(), CoreFault> {
+        let mut cur = self.rows.get(slot).and_then(|r| r.first.get());
+        while let Some((child, row)) = cur.and_then(|id| Some((id, self.rows.get(id)?))) {
+            cur = row.next.get();
+            if !makes_runs(row) {
+                continue;
+            }
+            let picked = (is_text_slot(row.kind) && paints(child)).then_some(out.len());
+            if picked.is_some() {
+                out.push((child, next.unwrap_or(0)..0));
+            }
+            if row.first.is_some() && !row.formatted_time {
+                self.find_runs(child, paints, next, out)?;
+            } else if let Some(next) =
+                (next.as_mut()).filter(|_| row.kind != LayoutKind::AbsentText)
+            {
+                #[cfg(exact_markdown_runs)]
+                let texts = match row.markdown {
+                    true => self.read_markdown(row)?.len(),
+                    false => 1,
+                };
+                #[cfg(not(exact_markdown_runs))]
+                let texts = 1;
+                *next += texts;
+            }
+            if let Some(at) = picked {
+                out[at].1.end = next.unwrap_or(0);
+            }
+        }
+        Ok(())
+    }
+
     fn collect_descendant_runs(
         &self,
         slot: SlotId,
@@ -262,10 +350,7 @@ impl LayoutSeam {
                 break;
             };
             let next = row.next.get();
-            // A `display: none` run makes no run and no width (CSS Display 3 §2.5).
-            if (is_text_slot(row.kind) || is_run_image(row.kind))
-                && row.style.get().display != crate::style_ir::Display::None
-            {
+            if makes_runs(row) {
                 #[cfg(exact_run_room)]
                 let start = out.list.len();
                 if row.first.is_some() && !row.formatted_time {
@@ -327,23 +412,47 @@ impl LayoutSeam {
         Ok(())
     }
 
-    /// Rebuilds the outermost enclosing text paragraph's `OwnedTextRun` list when
-    /// `slot` participates in a nested multi-run paragraph. O(1) no-op on ordinary
-    /// single-run text nodes and non-text containers.
+    /// Mounting a paragraph visits its children in order. Keep just its root until the
+    /// next paragraph or layout read so the driver never journals each longer prefix.
     pub(super) fn sync_paragraph_runs(
         &mut self,
         slot: SlotId,
         was_child_of: Option<SlotId>,
+        j: &mut TxnJournal,
+        driver: &mut Option<Box<dyn LayoutDriver>>,
+    ) -> Result<(), CoreFault> {
+        if cfg!(exact_text_root) {
+            return Ok(());
+        }
+        let Some(para) = self.paragraph_root(was_child_of.unwrap_or(slot)) else {
+            return Ok(());
+        };
+        if self.pending_paragraph.get() == Some(para) {
+            return Ok(());
+        }
+        let row = self.row(para)?;
+        #[cfg(exact_markdown_runs)]
+        let plain = !row.markdown;
+        #[cfg(not(exact_markdown_runs))]
+        let plain = true;
+        if plain && row.first.is_none() && was_child_of.is_none() {
+            return Ok(());
+        }
+        self.flush_paragraph(j, driver)?;
+        self.pending_paragraph = CompactSlot::some(para);
+        self.needs_flush = true;
+        Ok(())
+    }
+
+    pub(super) fn flush_paragraph(
+        &mut self,
         _j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
         if cfg!(exact_text_root) {
             return Ok(());
         }
-        let Some(para) = was_child_of
-            .and_then(|p| self.paragraph_root(p))
-            .or_else(|| self.paragraph_root(slot))
-        else {
+        let Some(para) = core::mem::take(&mut self.pending_paragraph).get() else {
             return Ok(());
         };
         let Some(prow) = self.rows.get(para) else {
@@ -354,12 +463,7 @@ impl LayoutSeam {
             if let Some(d) = driver.as_mut() {
                 let runs = self.read_markdown(prow)?;
                 d.set_text_runs(para, Some(runs.into_boxed_slice()))?;
-                self.needs_flush = true;
             }
-            return Ok(());
-        }
-        // Fast path: plain single-run text with no children and not recovering from child unmount.
-        if prow.first.is_none() && was_child_of.is_none() {
             return Ok(());
         }
         let para_color = prow.style.get().color;
@@ -384,7 +488,6 @@ impl LayoutSeam {
         if let Some(d) = driver.as_mut() {
             d.set_text_runs(para, payload)?;
         }
-        self.needs_flush = true;
         Ok(())
     }
 }

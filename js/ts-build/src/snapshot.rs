@@ -17,6 +17,8 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+mod links;
+
 const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
 
 /// Keep the latest scan per file. A symlink can change the parser language
@@ -107,6 +109,8 @@ pub(super) struct CheckerWork {
     pub(super) storage: bool,
     pub(super) http: bool,
     pub(super) runtime_http: bool,
+    /// Whether a file imports `uploadProgress` from `exact:http`.
+    pub(super) upload_progress: bool,
     pub(super) reader: bool,
     pub(super) convex: bool,
     pub(super) secrets: bool,
@@ -316,6 +320,7 @@ fn stage_inner(
         stage: stage.path().to_path_buf(),
         staged: HashSet::new(),
         checked_pkg_dirs: HashSet::new(),
+        members: HashMap::new(),
         json_cache: HashMap::new(),
         locals: BTreeMap::new(),
         work: CheckerWork {
@@ -369,6 +374,7 @@ struct Stager<'a> {
     stage: PathBuf,
     staged: HashSet<PathBuf>,
     checked_pkg_dirs: HashSet<PathBuf>,
+    members: HashMap<PathBuf, PathBuf>,
     json_cache: HashMap<PathBuf, Option<Value>>,
     locals: BTreeMap<String, bool>,
     work: CheckerWork,
@@ -506,7 +512,7 @@ impl Stager<'_> {
             )));
         };
         let canonical = source.canonicalize()?;
-        if !canonical.starts_with(root) {
+        if !canonical.starts_with(root) && !self.admits_link(rel, &canonical) {
             return Err(bundle_error(format!(
                 "input {} escapes its source root or forms a cycle",
                 source.display()
@@ -559,6 +565,7 @@ impl Stager<'_> {
             }
             self.work.direct_imports.extend(refs.direct_imports);
             self.work.direct_wildcard |= refs.direct_wildcard;
+            self.work.upload_progress |= refs.upload_progress;
             let dir = rel.parent().unwrap_or_else(|| Path::new(""));
             for path_ref in refs.reference_paths {
                 self.resolve_relative(dir, &path_ref)?;
@@ -568,7 +575,7 @@ impl Stager<'_> {
             }
             for (spec, runtime) in refs.specifiers {
                 self.work.reader |= runtime && spec == "exact:fetch";
-                self.work.convex |= runtime && spec == exact_js_admit::CONVEX;
+                self.work.convex |= runtime && crate::local::written(&spec).is_some();
                 self.work.http |= spec == "exact:fetch" || spec == crate::HTTP_CAPABILITY;
                 self.work.runtime_http |= runtime && spec == crate::HTTP_CAPABILITY;
                 self.work.keeps |= runtime && spec == exact_js_admit::secrets::IMPORT;
@@ -612,6 +619,9 @@ impl Stager<'_> {
         self.arena.reset();
         let refs = scan_module(&self.arena, &mut text, SourceType::ts())?;
         for (spec, _) in &refs.specifiers {
+            if spec.starts_with("exact:") || crate::local::written(spec).is_some() {
+                continue;
+            }
             let (package, _) = split_package_specifier(spec);
             if !self.is_existing_dir(&Path::new("node_modules").join(package)) {
                 return Err(bundle_error(format!(
@@ -1201,6 +1211,7 @@ struct ModuleRefs {
     specifiers: Vec<(String, bool)>,
     direct_imports: BTreeSet<String>,
     direct_wildcard: bool,
+    upload_progress: bool,
     reference_paths: Vec<String>,
     reference_types: Vec<String>,
 }
@@ -1289,6 +1300,14 @@ impl<'a> Visit<'a> for ModuleRefs {
                 }
             }
         }
+        if runtime && id == crate::HTTP_CAPABILITY {
+            self.upload_progress |= it.specifiers.iter().flatten().any(|row| match row {
+                ImportDeclarationSpecifier::ImportSpecifier(row) => {
+                    !row.import_kind.is_type() && row.imported.name() == "uploadProgress"
+                }
+                _ => true,
+            });
+        }
         self.specifiers.push((id, runtime));
     }
 
@@ -1304,6 +1323,12 @@ impl<'a> Visit<'a> for ModuleRefs {
                 }
             }
         }
+        if runtime && id == crate::HTTP_CAPABILITY {
+            self.upload_progress |= it
+                .specifiers
+                .iter()
+                .any(|row| !row.export_kind.is_type() && row.local.name() == "uploadProgress");
+        }
         self.specifiers.push((id, runtime));
     }
 
@@ -1312,6 +1337,7 @@ impl<'a> Visit<'a> for ModuleRefs {
         if !it.export_kind.is_type() && id == crate::direct::APP_CAPABILITY {
             self.direct_wildcard = true;
         }
+        self.upload_progress |= !it.export_kind.is_type() && id == crate::HTTP_CAPABILITY;
         self.specifiers.push((id, !it.export_kind.is_type()));
     }
 

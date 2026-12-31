@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
+    /// The strings that the calls of a shared component pass for each prop.
+    passed: RefCell<HashMap<u32, Option<Value>>>,
     reached: Cell<OnceCell<std::sync::Arc<crate::active::Reached>>>,
     writes: Cell<crate::plan::NumberChecks>,
 }
@@ -112,7 +114,47 @@ impl Entry {
             }
             _ => return,
         };
+        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
+            self.among = passed(plan, id as u32);
+        }
     }
+}
+
+/// The strings that the calls of a shared component pass for the prop `id`, where the build knows
+/// them all. A prop that a caller passes on has the strings of the caller's own calls.
+fn passed(plan: &Plan, id: u32) -> Option<Value> {
+    let (def, prop) = plan.component_prop(id)?;
+    if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
+        return known.clone();
+    }
+    let mut probe = plan.unselected();
+    probe.facts.styles.clone_from(&plan.facts.styles);
+    let mut found = Vec::new();
+    let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
+    let closed = calls.all(|call| {
+        let mut scope = Scope::at_use(&probe, call);
+        scope.string_choices = true;
+        scope.validate_only = true;
+        // Any style makes lowering keep the types of the values.
+        scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
+        let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
+        finite_lower(
+            &probe,
+            arg,
+            &scope,
+            &mut |value| {
+                if !found.contains(value) {
+                    found.push(value.clone());
+                }
+                Ok(String::new())
+            },
+            None,
+        )
+        .is_ok()
+    });
+    let known = closed.then(|| Value::list(found));
+    (plan.facts.styles.passed.borrow_mut()).insert(id, known.clone());
+    known
 }
 
 fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
@@ -595,13 +637,21 @@ pub(super) fn unfold(
     Ok(())
 }
 
+/// A style can share the outer test, but each arm still supplies its own CSS.
+pub(crate) struct StyleChoice {
+    pub test: String,
+    pub yes: String,
+    pub no: String,
+}
+
 /// Evaluate `expr::finite()` with on-demand lazy derive unfolding for value leaves
 /// while keeping branch conditions as short `dN(...)` calls.
-pub(super) fn finite_lower(
+pub(crate) fn finite_lower(
     plan: &Plan,
     code: Code,
     scope: &Scope,
     map: &mut impl FnMut(&Value) -> Checked<String>,
+    choice: Option<&mut Option<Box<StyleChoice>>>,
 ) -> Checked<(String, bool)> {
     if scope.string_choices {
         if let Some(value) = crate::bindings::fixed_value(plan, code) {
@@ -613,6 +663,7 @@ pub(super) fn finite_lower(
         code: Code,
         scope: &'a Scope,
         traps: &'a mut bool,
+        choice: Option<&'a mut Option<Box<StyleChoice>>>,
         unfolded_cache: HashMap<(u32, u32), Entry>,
     }
 
@@ -630,6 +681,8 @@ pub(super) fn finite_lower(
     ) -> Checked<String> {
         let numeric = value.style_type != Some(StyleType::Text) || value.template.is_some();
         if let Some((condition, yes, no)) = value.choice.as_deref() {
+            // Only the first choice can enclose the whole declaration.
+            let outer = cx.choice.take();
             let cond_key = condition.key();
             if let Some(taken) = condition.taken {
                 let chosen = visit(if taken { yes } else { no }, dimension, path, cx, map)?;
@@ -654,7 +707,15 @@ pub(super) fn finite_lower(
             // A cached derive can still double the result at each join.
             cx.scope
                 .spend(condition.printed_len() + printed_len(&yes) + printed_len(&no))?;
-            Ok(condition.select(&yes, &no))
+            let js = condition.select(&yes, &no);
+            if let Some(outer) = outer.filter(|_| condition.subject.is_none()) {
+                *outer = Some(Box::new(StyleChoice {
+                    test: condition.js.clone(),
+                    yes,
+                    no,
+                }));
+            }
+            Ok(js)
         } else if let Some(value) = &value.value {
             map(value)
         } else if let Some((id, owner)) = value.lazy_derive {
@@ -688,7 +749,11 @@ pub(super) fn finite_lower(
                 crate::projection::styles::css_name(id),
                 if matches!(id, X | Y) { "" } else { "||v<0" },
             ))
-        } else if let Some(id) = cx.scope.numeric_style.filter(|_| numeric) {
+        } else if let Some(id) = cx
+            .scope
+            .numeric_style
+            .filter(|_| numeric && !cx.scope.validate_only)
+        {
             *cx.traps = true;
             numeric_css(cx.plan, id, value, dimension, cx.scope.block_gutter, map)
         } else if let Some(Swatch { id, reset, arm }) = &cx.scope.swatch {
@@ -705,16 +770,20 @@ pub(super) fn finite_lower(
             if let Some(slot) = value.slot {
                 names.extend(crate::option_color::tokens(cx.plan, slot).map(String::from));
             }
-            let mut arms = String::new();
+            let mut colours = Vec::with_capacity(names.len());
             for text in names {
                 let css = map(&Value::str(&text)).map_err(|e| {
                     format!(
                         "{row} can receive {text:?}; write a colour such as \"transparent\" ({e})"
                     )
                 })?;
-                let key = crate::resource::quote(&text);
-                arms.push_str(&format!("if(v==={key})return {css};"));
+                colours.push((text, css));
             }
+            // JavaScript compares strings by UTF-16 code unit.
+            if colours.len() > PALETTE_GROUP {
+                colours.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            }
+            let arms = colour_cases(&colours);
             Ok(format!(
                 "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
@@ -747,6 +816,7 @@ pub(super) fn finite_lower(
         code,
         scope: &scope,
         traps: &mut traps,
+        choice,
         unfolded_cache: HashMap::new(),
     };
     let js = if scope.string_choices {
@@ -769,6 +839,29 @@ pub(super) fn finite_lower(
         crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
     Ok((js, traps))
+}
+
+const PALETTE_GROUP: usize = 16;
+
+// Search one short group of literal keys. A miss falls through to the hex check.
+fn colour_cases(colours: &[(String, String)]) -> String {
+    use crate::resource::{comma, quote};
+    if colours.len() < 4 {
+        return colours
+            .iter()
+            .map(|(key, css)| format!("if(v==={})return {css};", quote(key)))
+            .collect();
+    }
+    if colours.len() <= PALETTE_GROUP {
+        let keys = comma(colours.iter().map(|(key, _)| quote(key)));
+        let css = comma(colours.iter().map(|(_, css)| css));
+        return format!("{{const i=[{keys}].indexOf(v);if(i>=0)return [{css}][i];}}");
+    }
+    let (left, right) = colours.split_at(colours.len() / 2);
+    let pivot = quote(&right[0].0);
+    let left = colour_cases(left);
+    let right = colour_cases(right);
+    format!("if(typeof v==='string'&&v<{pivot}){{{left}}}else{{{right}}}")
 }
 
 /// Helper for `LoadDerive` under `scope.lazy_conditions`: returns a lazy `Entry` that calls

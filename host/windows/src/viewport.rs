@@ -91,6 +91,8 @@ impl Viewport {
 impl Targets {
     pub fn capture(&self, input: Input) -> Message {
         Message {
+            #[cfg(all(windows, feature = "surfaces"))]
+            composition: None,
             #[cfg(all(windows, feature = "text-drag"))]
             lift: None,
             #[cfg(feature = "button-access")]
@@ -124,8 +126,10 @@ impl Targets {
             choice: None,
             #[cfg(all(windows, feature = "tray"))]
             status: None,
+            #[cfg(all(windows, feature = "tray"))]
+            popover: None,
             #[cfg(all(windows, feature = "authored-tests"))]
-            hold: None,
+            request: None,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
             #[cfg(feature = "motion")]

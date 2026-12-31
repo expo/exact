@@ -16,6 +16,11 @@ mod installed;
 mod opened;
 #[path = "module/platform.rs"]
 mod platform;
+#[cfg(unix)]
+#[path = "module/script_streams.rs"]
+mod script_streams;
+#[path = "module/speech.rs"]
+mod speech;
 
 /// The TypeScript build itself admits the import and its grant.
 #[cfg(unix)]
@@ -98,7 +103,7 @@ component App:
             "words.ts",
             &format!(
                 r#"function read(table: Record<string, string>, key: string): string {{
-  return key in table ? table[key] : {empty}
+  return key in table ? table[key] + Date.now() : {empty}
 }}
 export function words(key: string): string {{
   return read(JSON.parse("{{}}"), key)
@@ -141,7 +146,7 @@ test "two":
     let said = run();
     for reason in [
         "app.ts:3:1: declare grants",
-        "`[<dynamic>]` in app at words.ts:2:",
+        "`Date.now` in app at words.ts:2:",
         "`new Function` in app at app.ts:5:",
     ] {
         assert!(said[0].contains(reason), "{reason}: {}", said[0]);
@@ -149,6 +154,7 @@ test "two":
     }
     // Only the page calls `shareFiles`.
     assert!(!said[0].contains("navigator"), "{}", said[0]);
+    assert!(!said[0].contains("[<dynamic>]"), "{}", said[0]);
     let last = "The tests of this app need the browser run, `exact test web`";
     assert!(
         said[0].lines().last().unwrap().starts_with(last),
@@ -171,6 +177,19 @@ test "two":
     let plain = run();
     assert!(plain[0].contains("new Function"), "{plain:?}");
     assert!(!plain[0].contains("browser run"), "{plain:?}");
+
+    // The full build can run an entry that the standalone compiler cannot admit.
+    write(
+        "app.ts",
+        r#"const labels: Record<string, string> = { en: "Hello1" };
+function label(code: string) {
+  if (typeof window === "undefined") return labels[code] ?? code;
+  return window.location.origin;
+}
+export function readSaid() { return { words: ["en"].map(label)[0] } }"#,
+    );
+    let tested = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(tested.verdict, Verdict::Pass, "{:?}", tested.findings);
 
     // The hint must use the Contract that produced the refusal, even after an edit.
     write(
@@ -1398,4 +1417,74 @@ fn swift_module_test_refuses_receipts_and_lists_its_host_refusal() {
         assert!(!finding.fixes.is_empty());
     }
     assert!(refusals.iter().any(|id| id == "cli.host-unsupported"));
+}
+
+#[test]
+fn optional_module_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+        let out = exact_cli::run(&args, tmp.path());
+        assert_eq!(
+            out.verdict,
+            Verdict::Pass,
+            "{args:?}: {:?} {}",
+            out.findings,
+            out.result
+        );
+    };
+    let write = |path: &str, src: &str| fs::write(tmp.path().join(path), src).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.reader","name":"Reader"}}"#,
+    );
+    run(&["module", "install", "speech-synthesis"]);
+    let mut page = String::from(
+        r#"use speak, SpeechUtteranceInfo from "local/speech-synthesis"
+enum Mode = Auto | Manual
+type Preferences = { voice: string? }
+component Reader:
+  state mode = Mode.Auto
+  state policy: string? = none
+  state saved = Preferences(voice=some("first"))
+  state enabled = true
+  mutation reading as shape SpeechUtteranceInfo
+"#,
+    );
+    let mut buttons = String::from("  view:\n    column:\n");
+    let mut test = String::from("test \"voices\":\n  answer call \"speak\" with {\"id\": \"a\"}\n");
+    for (i, (value, expected)) in [
+        ("policy", "none"),
+        (r#"enabled ? policy : "second""#, "none"),
+        ("policy ?? saved.voice", r#""first""#),
+        ("saved.voice ?? policy ?? none", r#""first""#),
+        (r#"enabled ? "x" : enabled ? "y" : none"#, r#""x""#),
+        (
+            r#"match mode { case Auto => "x", case Manual => none }"#,
+            r#""x""#,
+        ),
+        ("saved.voice", r#""first""#),
+        ("saved.voice ?? none", r#""first""#),
+        ("policy ?? none", "none"),
+        (r#"enabled ? "second" : none"#, r#""second""#),
+        (r#"enabled ? none : "second""#, "none"),
+        (r#""third""#, r#""third""#),
+        ("none", "none"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        page.push_str(&format!("  action read{i}:\n    send reading = speak(text=\"tea\", lang=\"en-US\", voice=({value}))\n"));
+        buttons.push_str(&format!("      button \"Read {i}\" press=read{i}\n"));
+        test.push_str(&format!(
+            "  tap \"Read {i}\"\n  clock settle\n  expect sent speak.0.voice == {expected}\n"
+        ));
+    }
+    page.push_str(&buttons);
+    write("app.contract", &page);
+    for host in ["ios", "android", "web", "macos"] {
+        run(&["check", host]);
+    }
+    write("app.test.contract", &test);
+    run(&["test"]);
 }

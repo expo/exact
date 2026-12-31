@@ -38,6 +38,14 @@ pub(super) trait RowReuse {
         depth: usize,
         kept: Kept,
     ) -> Result<(), ReplyDecodeErr>;
+
+    /// How many elements are remembered.
+    #[cfg(exact_skipped_lists)]
+    fn kept(&self) -> usize;
+
+    /// The elements remembered since there were `from` lost their bytes.
+    #[cfg(exact_skipped_lists)]
+    fn forget_bytes(&mut self, from: usize);
 }
 
 pub(super) enum Found {
@@ -318,6 +326,19 @@ impl RowReuse for Pass<'_> {
         array_push(vm, held, vm.root_at(root)).map_err(|_| full(vm))?;
         self.rows.push(Row { shape, depth, kept });
         Ok(())
+    }
+
+    #[cfg(exact_skipped_lists)]
+    fn kept(&self) -> usize {
+        self.rows.len()
+    }
+
+    #[cfg(exact_skipped_lists)]
+    fn forget_bytes(&mut self, from: usize) {
+        // The rows stay in step with the elements that the realm holds for them.
+        for row in &mut self.rows[from..] {
+            row.kept = Kept::Seen;
+        }
     }
 }
 

@@ -13,6 +13,9 @@ use windows::Win32::{
 };
 use windows_core::{Interface, Result, BSTR, HSTRING};
 
+#[cfg(feature = "standard")]
+#[path = "support/actions.rs"]
+mod actions;
 #[cfg(feature = "modules")]
 #[path = "support/bounds.rs"]
 mod bounds;
@@ -22,11 +25,17 @@ mod fonts;
 #[cfg(feature = "standard")]
 #[path = "support/hints.rs"]
 mod hints;
+#[path = "support/installed.rs"]
+mod installed;
+use installed::*;
 #[path = "../../tests/desktop/isolated.rs"]
 mod isolated;
 #[cfg(feature = "standard")]
 #[path = "support/keyboard.rs"]
 mod keyboard_events;
+#[cfg(feature = "standard")]
+#[path = "support/menus.rs"]
+mod menus;
 #[cfg(feature = "standard")]
 #[path = "support/pointers.rs"]
 mod pointers;
@@ -233,101 +242,36 @@ unsafe fn blank(hwnd: HWND) -> bool {
     same
 }
 
-/// Copy `program` beside a package of `source`, and run `check` against it.
-fn packaged(
-    program: &str,
-    source: &str,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    installed(program, source, Default::default(), check)
-}
-
-fn installed(
-    program: &str,
-    source: &str,
-    window: exact_windows_api::Window,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    let root = tempfile::tempdir().unwrap();
-    installed_from(root.path(), program, source, window, check)
-}
-
-fn installed_from(
-    root: &Path,
-    program: &str,
-    source: &str,
-    window: exact_windows_api::Window,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    let plan = contract::compile(source).unwrap();
-    installed_plan(root, program, source, plan, window, check)
-}
-
-fn installed_plan(
-    root: &Path,
-    program: &str,
-    source: &str,
-    plan: exact_plan::Plan,
-    window: exact_windows_api::Window,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    let folder = tempfile::tempdir().unwrap();
-    let mut app = App {
-        id: format!("test.exact.desktop{}", std::process::id()),
-        window,
-        ..describe(root, false).unwrap()
-    };
-    let copies = source.contains("copyText(");
-    app.grants = copies
-        .then(|| "clipboard.write".into())
-        .into_iter()
-        .collect();
-    let runner = admit(&plan, &app).unwrap();
-    assert!(program.contains(&runner.program()), "{runner:?}");
-    let art = Art::collect(root, &plan).unwrap();
-    let copy = folder.path().join("App.exe");
-    std::fs::copy(program, &copy).unwrap();
-    let bytes = encode(&app, &plan, &art).unwrap();
-    std::fs::write(folder.path().join("app.exact"), bytes).unwrap();
-    operated(&copy, &app.id, check)
-}
-
-/// The folder of an app that these tests run.
-fn kept(id: &str) -> std::path::PathBuf {
-    let data = std::env::var_os("LOCALAPPDATA").unwrap();
-    Path::new(&data).join("Exact").join("apps").join(id)
-}
-
-/// Clears that folder when the test ends, also when it fails.
-struct Kept(std::path::PathBuf);
-
-impl Drop for Kept {
-    fn drop(&mut self) {
-        // A process that was just ended frees its files a little later.
-        let gone = soon(|| {
-            let _ = std::fs::remove_dir_all(&self.0);
-            (!self.0.exists()).then_some(())
-        });
-        if gone.is_none() {
-            eprintln!("left behind: {}", self.0.display());
-        }
+#[cfg(feature = "video")]
+#[test]
+#[ignore = "requires a private Windows desktop and the H.264 decoder"]
+fn seeded_ended_starts_the_next_part_in_the_packaged_program() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state start = 0
+  state stop = 2.5
+  state count = 0
+  action next:
+    count = count + 1
+    start = 2.5
+    stop = 4
+  view:
+    column:
+      video "assets/numbers.mp4" muted=true autoplay=true startTime=start endTime=stop ended=next width=128 height=32
+      text `Played ${count}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Played 2");
+        window.close()
     }
-}
-
-/// Run `check` against `program` on a desktop of its own, and forget what the app keeps.
-fn operated(
-    program: &Path,
-    id: &str,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    let _kept = Kept(kept(id));
-    let desktop = isolated::enter()?;
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        let result = check(desktop.as_ref(), program);
-        CoUninitialize();
-        result
-    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../web/tests/fixtures/video-part");
+    installed_from(
+        &root,
+        env!("CARGO_BIN_EXE_exact-windows-video"),
+        PAGE,
+        Default::default(),
+        check,
+    )
 }
 
 #[test]
@@ -1479,3 +1423,37 @@ unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
 #[cfg(feature = "modules")]
 #[path = "support/queries.rs"]
 mod queries;
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn visibility_removes_the_closed_drawer_from_automation() -> Result<()> {
+    const PAGE: &str = r#"component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Menu" press=toggle
+      column visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms":
+        button "Settings" press=toggle
+      button "After" press=toggle
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Settings");
+        let top = area(&window, "After").top;
+        window.press("Menu")?;
+        until("Settings to leave the tree", || {
+            let names = window.names().ok()?;
+            (!names.iter().any(|n| n.to_string() == "Settings")
+                && names.iter().any(|n| n.to_string() == "After"))
+            .then_some(())
+        });
+        assert_eq!(area(&window, "After").top, top);
+        window.press("Menu")?;
+        window.shows("Settings");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

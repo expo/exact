@@ -26,6 +26,7 @@ pub struct Selection {
     /// No archive has it: a prebuilt session serves Apple, which refuses these colours.
     pub surface_colors: bool,
     pub restoration_state: bool,
+    pub skipped_lists: bool,
 }
 
 impl Selection {
@@ -55,6 +56,7 @@ impl Selection {
             dials: links.contains(code_links::DIALS),
             surface_colors: links.contains(code_links::SURFACE_COLORS),
             restoration_state: links.contains(code_links::RESTORATION_STATE),
+            skipped_lists: links.contains(code_links::SKIPPED_LISTS),
         }
     }
 }
@@ -115,6 +117,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.restoration_state {
         println!("cargo:rustc-cfg=exact_restoration_state");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_skipped_lists)");
+    if selection.skipped_lists {
+        println!("cargo:rustc-cfg=exact_skipped_lists");
+    }
     if selection.surface_colors {
         println!("cargo:rustc-cfg=exact_surface_colors");
     }
@@ -141,6 +147,7 @@ fn readers(plan: &str) -> Selection {
         dates: code.dates,
         route_results: code.route_results,
         send_keys: code.send_keys,
+        skipped_lists: code.skipped_lists,
         dials: code.dials,
         surface_colors: false,
         restoration_state: std::env::var_os("CARGO_CFG_EXACT_RESTORATION_STATE").is_some(),
@@ -167,6 +174,8 @@ fn readers(plan: &str) -> Selection {
         let route_results =
             general && std::env::var_os("CARGO_CFG_EXACT_NO_ROUTE_RESULTS").is_none();
         let send_keys = general && std::env::var_os("CARGO_CFG_EXACT_NO_SEND_KEYS").is_none();
+        let skipped_lists =
+            general && std::env::var_os("CARGO_CFG_EXACT_NO_SKIPPED_LISTS").is_none();
         let code = Archive {
             paged: true,
             defaults,
@@ -183,8 +192,10 @@ fn readers(plan: &str) -> Selection {
             route_results,
             shared_answers,
             send_keys,
+            skipped_lists,
             shared_derives: true,
             run_room: true,
+            font_leading: true,
             text_language: true,
             text_size_limit: true,
             decoration_ink: true,
@@ -195,6 +206,7 @@ fn readers(plan: &str) -> Selection {
             visit_visible: general,
             swipe_groups: general,
             action_calls: general,
+            bottom_bar: general,
             dials: general,
         };
         return Selection {
@@ -252,7 +264,7 @@ pub fn fixed_boxes() {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn style_readers() -> [bool; 8] {
+pub fn style_readers() -> [bool; 9] {
     [
         marked("exact_inline_sides", code_links::INLINE_SIDES),
         marked("exact_grid_rows", code_links::GRID_ROWS),
@@ -262,5 +274,6 @@ pub fn style_readers() -> [bool; 8] {
         marked("exact_text_limit", code_links::TEXT_SIZE_LIMIT),
         marked("exact_numerals", code_links::NUMERALS),
         marked("exact_decoration_ink", code_links::DECORATION_INK),
+        marked("exact_view_that_fits", code_links::VIEW_THAT_FITS),
     ]
 }

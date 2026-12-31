@@ -224,12 +224,18 @@ export function validate({draft}: {draft: string}) {
     )
     .unwrap();
     let report = plan("--release --profile direct");
+    let keys =
+        &report["result"]["bundle_requirements"]["com.exact.notebookauth.share"]["info_plist"];
     assert_eq!(
-        report["result"]["bundle_requirements"]["com.exact.notebookauth.share"]["info_plist"]
-            ["ExactShareSession"][0],
-        "auth.access_token",
+        keys["ExactShareSession"][0], "auth.access_token",
         "{report}"
     );
+    let endpoint = shared["auth"]["tokenEndpoint"].as_str().unwrap();
+    assert!(keys["ExactShareAccount"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .any(|line| line == endpoint));
     fs::write(dir.join("app.contract"), original).unwrap();
     fs::copy(notes.join("app.json"), dir.join("app.json")).unwrap();
 
@@ -586,10 +592,6 @@ component App:
         .unwrap()
         .contains("<string>group.org.example.league.share</string>"));
     refuses("check ios --host-pack pack", "standalone");
-    for host in ["android", "macos", "windows", "linux"] {
-        refuses(&format!("check {host}"), "Remove");
-        refuses(&format!("build {host} --plan"), "Remove");
-    }
     for profile in ["app-store", "app-drop"] {
         let release = run(&format!("build ios --release --profile {profile} --plan"));
         assert_eq!(release.result["state"], "blocked", "{:?}", release.findings);
@@ -605,9 +607,7 @@ component App:
     let mut claimed = manifest.clone();
     claimed["share_target"]["claim"] = "acknowledged".into();
     fs::write(dir.join("app.json"), claimed.to_string()).unwrap();
-    for host in ["android", "macos", "windows", "linux", "web"] {
-        refuses(&format!("check {host}"), "share_target.claim");
-    }
+    refuses("check web", "share_target.claim");
     for command in ["check", "check ios", cmd] {
         refuses(command, "shareId");
     }
@@ -629,13 +629,8 @@ component App:
     let mut handled = manifest.clone();
     handled["share_target"]["handle"] = "submitShared".into();
     fs::write(dir.join("app.json"), handled.to_string()).unwrap();
-    for command in ["check", "check --strict", "check ios", cmd, "check web"] {
+    for command in ["check", "check --strict", "check ios", cmd] {
         refuses(command, "share_target.handle");
-    }
-    refuses("build web", "share_target.handle");
-    for host in ["android", "macos", "windows", "linux"] {
-        refuses(&format!("check {host}"), "share_target.handle");
-        refuses(&format!("build {host} --plan"), "share_target.handle");
     }
     fs::write(
         dir.join("share.ts"),
@@ -930,8 +925,19 @@ fn a_build_from_a_checkout_links_an_app_that_no_prebuilt_host_holds() {
             .contains("--sdk iphonesimulator"),
         "{sim}"
     );
+    let drop = run(&["--profile", "app-drop", "--unsigned"]);
+    assert!(
+        drop["message"].as_str().unwrap().contains("--sdk iphoneos"),
+        "app-drop: {drop}"
+    );
     for args in [
-        &["--profile", "app-drop", "--unsigned"][..],
+        &[
+            "--profile",
+            "app-drop",
+            "--unsigned",
+            "--host-pack",
+            "missing",
+        ][..],
         &["--sdk", "simulator", "--host-pack", "missing"],
     ] {
         let finding = run(args);
@@ -1296,11 +1302,11 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         ("build ios --unsigned --plan", "For a standalone build use"),
         (
             "check ios --release --profile app-store",
-            "host.ios.extensions needs a standalone iOS build with the direct profile",
+            "ios/Keyboard.appex",
         ),
         (
             "build ios --release --profile app-store --plan",
-            "host.ios.extensions needs a standalone iOS build with the direct profile",
+            "ios/Keyboard.appex",
         ),
         (
             "build ios --sdk device --unsigned --plan",
@@ -1352,7 +1358,10 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
     }
     for args in [
         "check ios --sdk device --release",
+        "check ios --release --profile app-store",
         "build ios --sdk device --unsigned --release --plan",
+        "build ios --release --profile app-store --plan",
+        "build ios --profile app-drop --plan",
     ] {
         let result = mobile(dir, args, false);
         assert_eq!(result["exit_code"], 0, "{args}: {result}");

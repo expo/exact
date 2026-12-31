@@ -1,4 +1,4 @@
-use super::{ReplyDecodeErr, ReplyWriter, RuntimeFault, MAX_COUNT};
+use super::{JsValue, ReplyDecodeErr, ReplyWriter, RuntimeFault, Vm, MAX_COUNT};
 
 impl ReplyWriter<'_> {
     fn reserve_string(&mut self, len: usize) -> Result<(), ReplyDecodeErr> {
@@ -125,5 +125,23 @@ fn append_chars(chars: impl Iterator<Item = char>, out: &mut Vec<u8>) {
             3 => out.extend_from_slice(&buf[..3]),
             _ => out.extend_from_slice(&buf),
         }
+    }
+}
+
+pub(super) fn write_reply_string(
+    vm: &mut Vm,
+    val: JsValue,
+    out: &mut ReplyWriter,
+) -> Result<(), ReplyDecodeErr> {
+    let ptr = val.as_ptr().unwrap();
+    let (_, _, units, _) = unsafe { ibex_vm::string::string_parts(&vm.heap, ptr) };
+    out.charge(vm, u64::from(units))?;
+    out.check_additional(5usize.saturating_add(units as usize))?;
+    // Borrow only after charging the VM. Growing the reply cannot move the VM heap.
+    let (raw, wide, _, _) = unsafe { ibex_vm::string::string_parts(&vm.heap, ptr) };
+    if wide {
+        out.write_utf16(raw)
+    } else {
+        out.write_latin1(raw)
     }
 }

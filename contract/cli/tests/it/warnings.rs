@@ -1058,7 +1058,8 @@ component App
         link href="/a" class=Wide
           text "inline on the web"
 "##;
-    let named = [11, 13, 17, 20].map(|line| (WIDTH_PADDING.to_string(), line));
+    // The places of one style follow one another.
+    let named = [11, 20, 13, 17].map(|line| (WIDTH_PADDING.to_string(), line));
     assert_eq!(warned(source), named);
 }
 
@@ -1081,16 +1082,13 @@ component App:
 "#;
     assert_eq!(
         warned(source),
-        [7, 8, 9].map(|line| (WIDTH_PADDING.to_string(), line))
+        [7, 9, 8].map(|line| (WIDTH_PADDING.to_string(), line))
     );
     let (_, warnings) = contract::compile_warned(source);
-    assert!(
-        warnings[0]
-            .message
-            .ends_with("right side: say `box-sizing=\"border-box\"`"),
-        "{}",
-        warnings[0]
-    );
+    let repair = "right side: say `box-sizing=\"border-box\"`";
+    let styled = format!("{repair}. This comes from `style Field`, line 2");
+    assert!(warnings[0].message.ends_with(&styled), "{}", warnings[0]);
+    assert!(warnings[2].message.ends_with(repair), "{}", warnings[2]);
 }
 
 #[test]
@@ -1317,6 +1315,12 @@ fn a_header_a_box_below_its_route_is_named_with_the_repair() {
         "      row\n        header\n          text \"Home\" role=\"heading\" aria-level=1\n",
     );
     assert_eq!(warned(&deeper), [(NESTED.to_string(), 13)]);
+    // So is a stack that chooses each screen's component inside one route column.
+    let chosen = nested.replace(
+        "          Home()\n",
+        "          if e.name == \"away\"\n            text \"Away\"\n          if e.name == \"home\"\n            Home()\n",
+    );
+    assert_eq!(warned(&chosen), [(NESTED.to_string(), 15)]);
     // A route that draws its own chrome, a section (a grouped list's own
     // header), a scroller, and a header hidden or not first: no bar is
     // missed, so nothing is warned.

@@ -194,7 +194,7 @@ fn dev_server_serves_pages_routes_redirects_404_and_reload_script() {
     let dir = temp_dir("routes");
     fs::write(dir.join("app.contract"), ROUTED_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -237,7 +237,7 @@ fn dev_server_finishes_development_scripts_across_a_rebuild() {
     let app = tempfile::tempdir().unwrap();
     fs::write(app.path().join("app.json"), SAMPLE_MANIFEST).unwrap();
     let entry = app.path().join("app.contract");
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let port = server.port();
     let publish = |server: &mut DevServer, suffix: &str| {
         let rows = format!("      text \"Row{suffix}\"\n").repeat(800);
@@ -313,7 +313,7 @@ component Example:
         r#"{"app":{"id":"com.exact.example","name":"Example"},"packages":["@exact/keyboard"]}"#,
     )
     .unwrap();
-    let mut server = DevServer::bind(dir.path().to_owned(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.path().to_owned(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -362,7 +362,7 @@ fn dev_server_decodes_an_asset_path() {
     )
     .unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -390,7 +390,7 @@ fn dev_server_advances_version_on_error_and_recovers_on_fix() {
     let dir = temp_dir("error-recover");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let ok1 = server.rebuild();
     assert!(ok1.passed, "{}", ok1.summary);
 
@@ -433,7 +433,7 @@ fn a_file_the_site_does_not_use_leaves_open_pages_alone() {
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
     let mut inputs = InputWatch::new(&dir);
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let first = server.rebuild().revision;
     let mut save = |name: &str, text: &str| {
         fs::write(dir.join(name), text).unwrap();
@@ -476,7 +476,7 @@ fn dev_watch_detects_edits_and_new_optional_files() {
     });
     assert_eq!(builds, 2);
 
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let mut publications = Vec::new();
     fs::create_dir_all(dir.join("components/strings")).unwrap();
     inputs.rebuild(false, |_| panic!("unrelated empty directory rebuilt"));
@@ -530,7 +530,7 @@ fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
     let dir = temp_dir("hardened");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
     let port = server.port();
@@ -608,7 +608,7 @@ fn lan_dev_server_admits_only_a_private_ipv4_host() {
         let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n");
         request_status(port, request.as_bytes())
     };
-    let mut local = DevServer::bind(app.into(), Some(0), false).unwrap();
+    let mut local = DevServer::bind(app.into(), Some(0), false, false).unwrap();
     let port = local.port();
     let host = format!("{private}:{port}");
     let origin = format!("http://{host}");
@@ -616,7 +616,7 @@ fn lan_dev_server_admits_only_a_private_ipv4_host() {
     assert_eq!(status(port, &format!("localhost:{port}"), &origin), 403);
     local.shutdown();
 
-    let mut lan = DevServer::bind(app.into(), Some(0), true).unwrap();
+    let mut lan = DevServer::bind(app.into(), Some(0), true, false).unwrap();
     assert!(lan.rebuild().passed);
     let port = lan.port();
     for ip in [
@@ -684,16 +684,20 @@ fn macos_publication_explains_the_last_build_without_running_it() {
 }
 
 #[test]
-fn only_inexpensive_mac_scans_use_the_terminal_tick() {
-    assert_eq!(
-        poll_interval(true, Duration::from_micros(500)).as_millis(),
-        100
-    );
-    assert_eq!(
-        poll_interval(true, Duration::from_millis(2)).as_millis(),
-        300
-    );
-    assert_eq!(poll_interval(false, Duration::ZERO).as_millis(), 300);
+fn inexpensive_web_and_native_scans_use_the_terminal_tick() {
+    for (web, native, expected) in [
+        (true, false, 100),
+        (false, true, 100),
+        (true, true, 100),
+        (false, false, 300),
+    ] {
+        let tick = poll_interval(web, native, Duration::from_millis(1));
+        assert_eq!(tick.as_millis(), expected);
+        assert_eq!(
+            poll_interval(web, native, Duration::from_millis(2)).as_millis(),
+            300
+        );
+    }
 }
 
 #[test]
@@ -733,12 +737,21 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
             "--release",
             "--plan",
         ][..],
+        &[
+            "build",
+            "ios",
+            "--profile",
+            "app-store",
+            "--release",
+            "--plan",
+        ][..],
+        &["build", "ios", "--profile", "app-drop", "--plan"][..],
     ] {
         let env = run(args);
         assert_eq!(env.verdict, Verdict::Pass, "{args:?}: {}", messages(&env));
     }
 
-    // A device build needs a signing choice.
+    // A prebuilt host pack is refused, and a device build without --unsigned / signing is refused.
     let ios_standalone = exact_apple_tool::build::app_code::ios_standalone("app.rs");
     for (args, expected) in [
         (
@@ -747,17 +760,6 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         ),
         (
             &["build", "ios", "--host-pack", "pack", "--plan"][..],
-            ios_standalone.as_str(),
-        ),
-        (
-            &[
-                "build",
-                "ios",
-                "--profile",
-                "app-store",
-                "--release",
-                "--plan",
-            ][..],
             ios_standalone.as_str(),
         ),
         (
@@ -774,77 +776,56 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         );
     }
 
-    // Refused: delivery.json.
-    write("delivery.json", "{}");
-    let no_delivery = exact_apple_tool::build::app_code::no_delivery("app.rs");
-    for args in [
-        &["check", "ios"][..],
-        &["build", "ios", "--sdk", "simulator", "--plan"][..],
-    ] {
-        let env = run(args);
-        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
-        assert!(
-            messages(&env).contains(&no_delivery),
-            "{args:?}: {}",
-            messages(&env)
-        );
-    }
-    fs::remove_file(root.join("delivery.json")).unwrap();
-
-    // Refused: collections.
+    // Combined features: collections pass `check ios` beside app.rs.
     write(
         "app.contract",
-        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    column:\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n",
+        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  resource greeting = greeting() as shape string\n  view:\n    column:\n      text greeting\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n",
     );
-    let no_collections = exact_apple_tool::build::app_code::no_collections("app.rs");
-    for args in [
-        &["check", "ios"][..],
-        &["build", "ios", "--sdk", "simulator", "--plan"][..],
-    ] {
-        let env = run(args);
-        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
-        assert!(
-            messages(&env).contains(&no_collections),
-            "{args:?}: {}",
-            messages(&env)
-        );
-    }
+    let coll_check = run(&["check", "ios"]);
+    assert_eq!(
+        coll_check.verdict,
+        Verdict::Pass,
+        "{}",
+        messages(&coll_check)
+    );
     write("app.contract", contract);
 
-    // Refused: rust.module.package, dataActor, background_tasks.
-    write("app.ts", "export function greeting() { return 'ts'; }\n");
-    let no_queries = exact_apple_tool::build::app_code::no_queries("app.rs");
-    let no_data_actor = exact_apple_tool::build::app_code::no_data_actor("app.rs");
-    let no_background_tasks = exact_apple_tool::build::app_code::no_background_tasks("app.rs");
-    for (manifest, expected) in [
-        (
-            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"data"}}}"#,
-            no_queries.as_str(),
-        ),
-        (
-            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
-            no_data_actor.as_str(),
-        ),
-        (
-            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"background_tasks":[{"id":"sync","kind":"refresh","handler":"greeting"}]}"#,
-            no_background_tasks.as_str(),
-        ),
-    ] {
-        write("app.json", manifest);
-        for args in [
-            &["check", "ios"][..],
-            &["build", "ios", "--sdk", "simulator", "--plan"][..],
-        ] {
-            let env = run(args);
-            assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
-            assert!(
-                messages(&env).contains(expected),
-                "{args:?}: {}",
-                messages(&env)
-            );
-        }
-    }
+    // Combined features: dataActor (disjoint app.ts source) and background_tasks pass `check ios`
+    // beside app.rs, while overlapping dataActor / app.ts sources are refused.
+    write(
+        "app.contract",
+        "component App:\n  resource greeting = greeting() as shape string\n  resource tsNote = tsNote() as shape string\n  view:\n    column:\n      text greeting\n      text tsNote\n",
+    );
+    write(
+        "app.ts",
+        "export function tsNote(): string { return 'ts'; }\n",
+    );
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["tsNote"]}}"#,
+    );
+    let actor_ok = run(&["check", "ios"]);
+    assert_eq!(actor_ok.verdict, Verdict::Pass, "{}", messages(&actor_ok));
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
+    );
+    let actor_overlap = run(&["check", "ios"]);
+    assert_ne!(actor_overlap.verdict, Verdict::Pass);
+    assert!(
+        messages(&actor_overlap).contains("dataActor")
+            && messages(&actor_overlap).contains("greeting"),
+        "{}",
+        messages(&actor_overlap)
+    );
     fs::remove_file(root.join("app.ts")).unwrap();
+    write("app.contract", contract);
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"background_tasks":[{"id":"sync","kind":"refresh","handler":"greeting"}]}"#,
+    );
+    let bg_ok = run(&["check", "ios"]);
+    assert_eq!(bg_ok.verdict, Verdict::Pass, "{}", messages(&bg_ok));
     write("app.json", base_manifest);
 
     // Refused: missing source not covered by app.rs or app.ts.
@@ -984,7 +965,7 @@ final class MeterModule: ExactModule {
             assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
             assert!(mac.child.as_mut().unwrap().try_wait().unwrap().is_none());
             assert!(start.elapsed() < Duration::from_secs(30), "{expected}");
-            thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
         if expected == "1++" {
             fs::rename(&folder, root.join("moved")).unwrap();
@@ -1022,11 +1003,14 @@ component App:
     Words()
 
 component Words:
+  state filter = ""
   resource value = read() as shape string
   view:
-    text value
+    column:
+      input aria-label="Filter" height=44 bind=filter
+      text value
 
-preview "Three words"(setup="words/threeWords"):
+preview "Three words"(setup="words/threeWords", width=320):
   Words()
 
 preview "Empty"(setup="words/empty"):
@@ -1041,6 +1025,33 @@ preview "Empty"(setup="words/empty"):
 import struct ExactModules.CallContext
 import Foundation
 
+import AppKit
+
+@MainActor func editFilter(_ folder: URL) async throws {
+  func field(_ view: NSView) -> NSTextField? {
+    if let input = view as? NSTextField, input.isEditable { return input }
+    return view.subviews.lazy.compactMap(field).first
+  }
+  while true {
+    for window in NSApp.windows {
+      guard let frame = window.contentView, let page = frame.subviews.first,
+        page.bounds.width == 320, let input = field(page),
+        window.makeFirstResponder(input), let editor = input.currentEditor() as? NSTextView
+      else { continue }
+      editor.insertText("two", replacementRange: NSRange(location: 0, length: 0))
+      editor.setSelectedRange(NSRange(location: 1, length: 0))
+      try "ready".write(to: folder.appendingPathComponent("typed"), atomically: true, encoding: .utf8)
+      while page.bounds.width != 1200 { try await Task.sleep(nanoseconds: 50_000_000) }
+      window.layoutIfNeeded()
+      precondition(input.window === window && window.firstResponder === editor)
+      precondition(editor.string == "two" && editor.selectedRange() == NSRange(location: 1, length: 0))
+      try "kept".write(to: folder.appendingPathComponent("edited"), atomically: true, encoding: .utf8)
+      return
+    }
+    try await Task.sleep(nanoseconds: 50_000_000)
+  }
+}
+
 final class WordsModule: ExactModule {
   func read(context: CallContext, args: LocalWords_ReadArgs) async throws -> String {
     guard let folder = self.context.developmentDataDirectory else { throw CocoaError(.fileNoSuchFile) }
@@ -1050,6 +1061,7 @@ final class WordsModule: ExactModule {
     if words.count == 3 && FileManager.default.fileExists(atPath: archive.path) {
       try FileManager.default.removeItem(at: archive)
       words.removeFirst()
+      Task { try await editFilter(folder) }
       try words.joined(separator: ",").write(to: file, atomically: true, encoding: .utf8)
     }
     let result = "\(words.count) " + words.joined(separator: ",")
@@ -1089,22 +1101,56 @@ func threeWords(_ folder: URL) throws {
         let start = Instant::now();
         while !folder.join("seen").exists() {
             assert!(runner.is_running() && start.elapsed() < Duration::from_secs(30));
-            thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(fs::read_to_string(folder.join("seen")).unwrap(), expected);
         folder
     };
     let zero = seen(&mut empty, "0 ");
     let original = seen(&mut three, "2 two,three");
+    let wait = |runner: &mut MacosRunner, file: &str| {
+        let start = Instant::now();
+        while !original.join(file).exists() {
+            assert!(
+                runner.is_running() && start.elapsed() < Duration::from_secs(30),
+                "{file}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    wait(&mut three, "typed");
+    let pid = three.child.as_ref().unwrap().id();
+    let mut inputs = InputWatch::new(root);
+    // A relink can happen to produce identical bytes and keep the same process.
+    let decision = three.cache_dir.join("host-decision.json");
+    fs::remove_file(&decision).unwrap();
+    for display in [
+        "width=1200",
+        "width=1200, height=400",
+        "scheme=\"dark\"",
+        "text-scale=1.5",
+        "reduced-motion=true",
+        "width=320",
+    ] {
+        write("app.contract", &source.replace("width=320", display));
+        inputs.rebuild(false, |inputs| three.reload(inputs).unwrap());
+        assert_eq!(three.child.as_ref().unwrap().id(), pid);
+        assert!(!decision.exists(), "rebuilt for {display}");
+        if display == "width=1200" {
+            wait(&mut three, "edited");
+        }
+        assert_eq!(
+            fs::read_to_string(original.join("words")).unwrap(),
+            "two,three"
+        );
+    }
     fs::remove_file(original.join("seen")).unwrap();
     write(
         "app.contract",
-        &source.replace(
-            "text value",
-            "column:\n      text value\n      text \"Updated\"",
-        ),
+        &source.replace("text value", "text value\n      text \"Updated\""),
     );
-    three.reload(&mut inputs).unwrap();
+    inputs.rebuild(false, |inputs| three.reload(inputs).unwrap());
+    assert!(decision.is_file());
     assert_eq!(seen(&mut three, "2 two,three"), original);
     write(
         "modules/words/previews/threeWords.swift",

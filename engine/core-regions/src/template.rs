@@ -19,6 +19,7 @@ mod selectors;
 mod store;
 pub use components::{component_fills, component_scopes, Call, ComponentScope};
 pub use leaves::{LeafBinding, LeafBindingPlan, RetainedLabel};
+pub use selectors::{over_tabs, same_tab};
 pub(crate) use store::{eval_literal, ExecBody};
 
 type Body = Vec<Step>;
@@ -91,7 +92,7 @@ type Lower = fn(&[u8]) -> Result<Body, String>;
 /// item and index.
 #[derive(Clone)]
 pub struct Keyed {
-    pub identity: String,
+    pub identity: Rc<str>,
     pub key: Value,
     pub item: Value,
     pub bytes: usize,
@@ -114,7 +115,7 @@ pub struct Occurrence<'a> {
 /// What an earlier render kept of a keyed region's occurrences, by index.
 pub trait Kept {
     /// The identity kept at `index`, when it was given the same `key`.
-    fn identity(&self, index: usize, key: &Value) -> Option<String>;
+    fn identity(&self, index: usize, key: &Value) -> Option<Rc<str>>;
     /// The bytes of the key kept at `index`, when `item` is the item kept there, one
     /// allocation, under a key that read nothing but its item and index: that key and its
     /// identity stand without running it.
@@ -138,7 +139,7 @@ pub trait Kept {
 /// No earlier render: every key runs, after the bytes that the render charged before them.
 pub struct Fresh(pub usize);
 impl Kept for Fresh {
-    fn identity(&self, _: usize, _: &Value) -> Option<String> {
+    fn identity(&self, _: usize, _: &Value) -> Option<Rc<str>> {
         None
     }
     fn stands(&self, _: usize, _: &Value) -> Option<usize> {

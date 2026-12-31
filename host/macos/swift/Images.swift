@@ -9,13 +9,14 @@ import UniformTypeIdentifiers
 // Each loader owns one session. Its delegate limits encoded bytes before decode (LLP 1240.003).
 final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let lock = NSLock()
-  typealias Completion = (Data?, HTTPURLResponse?, Error?) -> Void
+  typealias Completion = (Data?, HTTPURLResponse?, Error?, Bool) -> Void
 
   private struct Transfer {
     let done: Completion
     var data = Data()
     var response: HTTPURLResponse?
     var refusal: Error?
+    var hops = 0
   }
   private var transfers: [Int: Transfer] = [:]
 
@@ -28,11 +29,18 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
-    lock.withLock {
-      transfers[task.taskIdentifier]?.refusal = NSError(
-        domain: "redirect-admission: image redirect refused", code: response.statusCode)
+    let next = lock.withLock { () -> URLRequest? in
+      guard var transfer = transfers[task.taskIdentifier] else { return nil }
+      defer { transfers[task.taskIdentifier] = transfer }
+      transfer.hops += 1
+      let next = ImagePixels.redirect(request, hop: transfer.hops)
+      if next == nil {
+        transfer.refusal = NSError(
+          domain: "redirect-admission: image redirect refused", code: response.statusCode)
+      }
+      return next
     }
-    completionHandler(nil)
+    completionHandler(next)
   }
 
   func urlSession(
@@ -72,7 +80,8 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     }
     guard let transfer else { return }
     let failure = transfer.refusal ?? error
-    transfer.done(failure == nil ? transfer.data : nil, transfer.response, failure)
+    transfer.done(
+      failure == nil ? transfer.data : nil, transfer.response, failure, transfer.hops > 0)
   }
 }
 
@@ -256,7 +265,7 @@ final class MacImageLoader {
     let clean = raw.lowercased().filter {
       ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "." || $0 == "-" || $0 == "_"
     }
-    return clean.isEmpty ? "exact-macos" : String(clean.prefix(64))
+    return clean.isEmpty ? "exact-macos" : clean
   }
 
   private func unlink(_ entry: Entry) {
@@ -612,15 +621,17 @@ final class MacImageLoader {
       req.setValue(
         "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8", forHTTPHeaderField: "Accept")
       let task = self.remoteSession().dataTask(with: req)
-      self.delegate.register(task) { [weak self, weak flight] data, resp, err in
+      self.delegate.register(task) { [weak self, weak flight] data, resp, err, redirected in
         guard let self, let flight else { return }
         let code = resp?.statusCode ?? 0
         if err == nil, let data, !data.isEmpty, (200..<300).contains(code) {
           // Defer EXIC disk persistence until decoding succeeds so corrupt HTTP 200 bytes
           // can never poison `ImageDiskCache` across relaunches (`LLP 1240.003`, `Wave 6b Bug #1`).
+          // The first address can lead to another picture next time (LLP 1240.003 D1).
           let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-          if let meta = Self.parseDiskMeta(
-            url: url.absoluteString, response: resp, nowWallMs: nowMs)
+          if !redirected,
+            let meta = Self.parseDiskMeta(
+              url: url.absoluteString, response: resp, nowWallMs: nowMs)
           {
             flight.lock.withLock { (flight.pendingMeta, flight.diskFile) = (meta, file) }
           }
@@ -1166,7 +1177,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       drawing.tint
       ?? (drawing.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ? Self.darkSymbolInk : Self.lightSymbolInk)
-    let tint = icon != nil || drawing.paint == nil ? effectiveTint : nil
+    let tint = icon != nil || symbolIsTemplate(drawing.paint) ? effectiveTint : nil
     if replace, icon == nil,
       macReplacingSymbol(
         self, nil, img, resolved, nodeId, imageGeneration, tint, value: drawing.value)
@@ -1268,16 +1279,32 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     }
   }
 
-  /// Gives the uniform renderer the decoded picture, once this view is on a page.
-  func givePicture() {
-    guard kind != 2, let currentImage else { return }
+  /// Gives the uniform renderer the decoded picture. A view that is on no page needs to be told whose
+  /// it is.
+  func givePicture(to host: SessionView? = nil) {
+    let shown = currentImage.map { (source, $0) } ?? standIn(self).map { ($0.2, $0.0) }
+    guard kind != 2, let (name, image) = shown else { return }
     let above = sequence(first: self as NSView, next: \.superview)
-    guard let host = above.first(where: { $0 is SessionView }) as? SessionView else { return }
-    giveMacUniform(host, source, currentImage)
+    guard let host = host ?? above.first(where: { $0 is SessionView }) as? SessionView
+    else { return Self.unplaced.add(self) }
+    giveMacUniform(host, name, image)
+  }
+
+  /// Views that had a picture for the uniform renderer while they were on no page.
+  private static let unplaced = NSHashTable<SceneImageView>.weakObjects()
+
+  /// Gives the pictures of a page's views that had them before they were on it.
+  static func givePictures(to host: SessionView) {
+    guard unplaced.count > 0 else { return }
+    for view in unplaced.allObjects where host.views[view.nodeId] === view {
+      unplaced.remove(view)
+      view.givePicture(to: host)
+    }
   }
 
   func applyImageLayer() {
-    if macosIsUniform { return givePicture() }
+    // A symbol is AppKit's own drawing.
+    if macosIsUniform && kind != 2 { return givePicture() }
     let preview = standIn(self)
     let currentImage = self.currentImage ?? preview?.0
     let natural = preview?.1 ?? self.natural
@@ -1328,6 +1355,7 @@ func mountImageEdges<T: NSView>(_: T, _: UInt32) -> (NSView, NSView)? { nil }
 
 @inline(__always) private func macSVGSize<T>(_: T, _ measured: CGSize) -> CGSize { measured }
 
+@inline(__always) private func symbolIsTemplate<T>(_ paint: T?) -> Bool { paint == nil }
 private func variableSymbol<T>(_: String, _: T, _: String?) -> NSImage? { nil }
 
 func macSymbol(_ name: String, _ value: UInt32, _ label: String?) -> NSImage? {
@@ -1340,7 +1368,7 @@ func macSymbol(_ name: String, _ value: UInt32, _ label: String?) -> NSImage? {
   value: UInt32 = 0
 ) -> Bool { false }
 
-@inline(__always) private func standIn<T>(_: T) -> (CGImage, CGSize)? { nil }
+@inline(__always) private func standIn<T>(_: T) -> (CGImage, CGSize, String)? { nil }
 @inline(__always) private func clearArrival<T>(_: T) {}
 @inline(__always) private func awaitPicture<T>(_: T, _: CGSize, _: UInt32, _: CGFloat) {}
 @inline(__always) private func pictureArrived<T>(_: T) {}

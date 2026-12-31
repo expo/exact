@@ -18,7 +18,7 @@ fn seeded_live_rust_queries_cannot_be_repaired_by_generating_a_snapshot() {
             ("app.contract", contract),
             (
                 "app.json",
-                include_bytes!("../../../apps/web-fixture/data/app.rust.json"),
+                br#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"rust":{"module":{"package":"web-fixture-rust-data"}}}"#,
             ),
         ],
     );
@@ -239,6 +239,10 @@ fn live_rust_queries_require_a_linked_provider() {
         ("exact check ios", &files),
         ("exact check ios", &drawing),
         ("exact build ios --sdk simulator --plan", &files),
+        (
+            "exact build ios --release --profile app-store --plan",
+            &files,
+        ),
     ] {
         let (answer, dir) = run(command, files);
         assert_eq!(answer.exit_code, 0, "{command}: {:?}", answer.findings);
@@ -251,13 +255,6 @@ fn live_rust_queries_require_a_linked_provider() {
     assert_ne!(mac.exit_code, 0);
     let refused = |d: &exact_diag::Diagnostic| d.message.contains("cannot show its canvas");
     assert!(mac.findings.iter().any(refused), "{:?}", mac.findings);
-    let (store, _) = run(
-        "exact build ios --release --profile app-store --plan",
-        &files,
-    );
-    assert!(store.findings.iter().any(|d| {
-        d.message.contains("rust.module.package need a") && d.message.contains("`--release`")
-    }));
     let without = |folder: &str| -> Vec<_> {
         let kept = files.iter().filter(|(name, _)| !name.starts_with(folder));
         kept.copied().collect()

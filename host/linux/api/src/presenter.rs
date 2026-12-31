@@ -18,7 +18,9 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydown`. Remove the handler from its Linux entry or use an ordinary GTK window.";
+pub(super) const GAME_KEYS_REFUSAL: &str = "A Linux game sends its keys to the game and none to its page. Remove `keydown`, `keyup` and `keycapture` from its Linux entry.";
+
+pub(super) const DRAWING_KEYS_REFUSAL: &str = "A Linux app with a Rust drawing sends `keydown` only to the focused text field, and sends no `keyup` or `keycapture`. Put `keydown` on the field itself, and remove `keyup` and `keycapture` from its Linux entry.";
 
 pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` does not hear how the display is turned. Remove `orientationType` or `orientationAngle` from its Linux entry.";
 
@@ -38,7 +40,7 @@ pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
 }
 
-pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game. Without a collection, it also cannot with reminders, or with `openWindow` beside native modules or the clipboard. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
 
 /// Whether an action hears what is selected in a paragraph, or clears it.
 pub(super) fn text_selection(plan: &Plan) -> bool {
@@ -47,7 +49,12 @@ pub(super) fn text_selection(plan: &Plan) -> bool {
         || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
 }
 
-pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Without a collection, it also has none with reminders, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
+pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
+
+/// Ends the protocol of a presenter that draws `decorations`.
+pub const DECORATIONS: &str = "+decorations";
+
+pub const DECORATIONS_REPAIR: &str = "This presenter was built without `decorations`. Install it again with the `field-decorations` Cargo feature.";
 
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
@@ -87,14 +94,87 @@ pub const CONTEXT: &str = "+context";
 
 pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
 
+/// Ends the protocol of a presenter that links the pane of an `aside`.
+pub const SIDEBAR: &str = "+sidebar";
+
+pub const SIDEBAR_REPAIR: &str = "This presenter was built without the sidebar of `aside toolbarPlacement=\"sidebar\"`. Install it again with the `custom-sidebar` Cargo feature.";
+
+/// Whether the app's window gives an `aside` a pane of its own. The window of a collection, an
+/// account, a drawing, a game or signed updates draws the `aside` in the page.
+pub fn sidebar(app: &App, plan: &Plan) -> bool {
+    let paned = match app.provider(plan).base() {
+        #[cfg(feature = "account")]
+        Provider::Account => false,
+        #[cfg(feature = "drawing-activities")]
+        Provider::DrawingActivities => false,
+        #[cfg(feature = "signed-live")]
+        Provider::Live => false,
+        #[cfg(feature = "providers")]
+        Provider::Providers => {
+            matches!(&app.payload, Some(Payload::Providers(data)) if data.collection.is_none())
+        }
+        Provider::Origin | Provider::World(_) => false,
+        _ => true,
+    };
+    paned && exact_core_link::plan_uses_custom_sidebar(plan)
+}
+
 /// Whether context menus are an optional part of the app's presenter.
 pub fn context_part(app: &App, plan: &Plan) -> bool {
     app.provider(plan).queries() && context_menus(plan)
 }
 
+/// A window that draws no `decorations` has already refused an app with them.
+#[cfg(feature = "field-decorations")]
+pub(super) fn decorations(p: &Plan) -> Result<(), super::Refusals> {
+    use super::AdmissionSite;
+    use exact_core_plan::AdmissionHost::Gtk;
+    if !exact_core_plan::field_decorations(p) {
+        return Ok(());
+    }
+    let mut refusals = super::Refusals::default();
+    for (i, n) in p.nodes.iter().enumerate() {
+        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
+    }
+    refusals.finish()
+}
+
+impl App {
+    /// Whether the app has `decorations` in a window that draws them without needing the commands.
+    pub fn draws_ranges(&self, plan: &Plan) -> bool {
+        let alone = match self.provider(plan) {
+            Provider::Regions | Provider::World(_) => false,
+            _ if self.updated_ranges => true,
+            #[cfg(feature = "signed-live")]
+            Provider::Live => true,
+            #[cfg(feature = "activity-queries")]
+            provider => provider.has_activities(),
+            #[cfg(all(feature = "activities", not(feature = "activity-queries")))]
+            Provider::Activities => true,
+            #[cfg(not(feature = "activity-queries"))]
+            _ => false,
+        };
+        alone && exact_core_plan::field_decorations(plan)
+    }
+
+    fn uses(&self, plan: &Plan) -> Interactions {
+        match self.updated_ranges {
+            true => super::window::beside_decorations(plan, false),
+            false => interactions(plan, false),
+        }
+    }
+}
+
 /// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
 /// clock has a presenter of its own.
 pub fn clock(app: &App, plan: &Plan) -> bool {
+    #[cfg(feature = "providers")]
+    if let Some(Payload::Providers(data)) = &app.payload {
+        return data.collection.is_none()
+            && data.module.is_none()
+            && super::origin::reads_time(plan);
+    }
     app.payload.is_none()
         && app.regions.is_none()
         && (app.binding.is_some() || !plan.fetches.is_empty())
@@ -115,7 +195,6 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         "command.openURL" => Some(OPEN_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
-        "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
@@ -227,6 +306,16 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if clock(app, plan) {
         protocol.push_str("-clock");
     }
+    if super::frames::decides(plan) {
+        protocol.push_str("-decides");
+    }
+    if plan
+        .nodes
+        .iter()
+        .any(|node| exact_core_link::reader::reports_all(plan, &node))
+    {
+        protocol.push_str("-automatic");
+    }
     protocol
 }
 
@@ -236,22 +325,25 @@ pub fn reads_formats(plan: &Plan) -> bool {
     handlers.any(|h| h.event == exact_plan::EventKind::Select)
 }
 
-/// Whether the presenter that an app builds for its modules or the clipboard links the window's
-/// commands and facts. One with a collection or reminders has rules of its own.
+/// Whether the presenter that an app builds for its modules, the clipboard or reminders links the
+/// window's commands and facts. One with a collection has rules of its own.
 pub fn module_commands(app: &App, plan: &Plan) -> bool {
     #[cfg(feature = "providers")]
     if let Some(Payload::Providers(data)) = &app.payload {
-        let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
-        return data.collection.is_none()
-            && !super::providers::reminders(plan)
-            && !commands(plan).open_window
-            && (interactions(plan, false).collection_commands
-                || opens_browser(plan)
-                || sources
-                    .any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")));
+        return data.collection.is_none() && window_commands(plan);
     }
     let _ = (app, plan);
     false
+}
+
+#[cfg(feature = "providers")]
+pub(super) fn window_commands(plan: &Plan) -> bool {
+    let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
+    !commands(plan).open_window
+        && (interactions(plan, false).collection_commands
+            || exact_core_plan::native_tables::plan_uses_transfers(plan)
+            || opens_browser(plan)
+            || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")))
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.
@@ -273,8 +365,7 @@ pub(super) const COLLECTION_MENUS: bool = cfg!(all(
 
 /// Whether an app needs the window with commands for more than a menu.
 #[cfg(feature = "wall-clock")]
-pub(super) fn needs_commands(plan: &Plan) -> bool {
-    let needs = interactions(plan, false);
+pub(super) fn needs_commands(plan: &Plan, needs: &Interactions) -> bool {
     needs.collection_commands || needs.other_commands || opens_browser(plan)
 }
 
@@ -429,20 +520,39 @@ impl DataWindow {
 
 impl Provider {
     #[cfg(feature = "transfers")]
-    pub(super) fn transfers(self) -> bool {
-        matches!(self, Self::Transfer | Self::DataTransfer(_))
+    pub(super) fn query_drops(self, app: &App) -> bool {
+        #[cfg(feature = "providers")]
+        if let Some(Payload::Providers(data)) = &app.payload {
+            return data.has_queries();
+        }
+        let _ = app;
+        self.query_window()
     }
 
     /// Whether this presenter links the motion runtime.
     pub(super) fn supports_motion(self) -> bool {
         match self {
             Self::Motion | Self::MotionWindow(_) => true,
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => true,
+            #[cfg(feature = "query-motion")]
+            Self::QueryCommands => true,
             #[cfg(feature = "app-code")]
             Self::AppCode | Self::AppCodeHttp => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
             Self::ScriptAppCode | Self::ScriptAppCodeHttp => true,
             _ => false,
         }
+    }
+
+    /// Whether the presenter keeps the client of `dataActor` for its window.
+    #[cfg(feature = "data-actor")]
+    pub fn keeps_client(self) -> bool {
+        #[cfg(feature = "providers")]
+        if self == Self::Providers {
+            return true;
+        }
+        matches!(self, Self::ScriptActor | Self::OriginScriptActor)
     }
 
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
@@ -454,6 +564,8 @@ impl Provider {
             | Self::OriginScriptHttp
             | Self::MotionWindow(MotionWindow::ScriptHttp)
             | Self::DataTransfer(DataWindow::ScriptHttp) => true,
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor | Self::OriginScriptActor => true,
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -511,6 +623,10 @@ impl Provider {
             Self::QueryCommands => Self::TimedQueries,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => Self::Script,
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => Self::Origin,
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => Self::AppCode,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -566,6 +682,14 @@ impl Provider {
             Self::TimedQueries | Self::QueryCommands => true,
             _ => false,
         }
+    }
+
+    /// Whether this is the window with commands of an app with Rust queries.
+    pub fn query_window(self) -> bool {
+        #[cfg(feature = "query-clock")]
+        return self == Self::QueryCommands;
+        #[cfg(not(feature = "query-clock"))]
+        false
     }
 
     pub(super) fn context_menus(self) -> bool {
@@ -689,6 +813,10 @@ impl Provider {
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "script-http-v1",
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => "script-actor-v1",
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => "origin-script-actor-v1",
             #[cfg(feature = "app-code")]
             Self::AppCode => "app-code-v1",
             #[cfg(feature = "app-code")]
@@ -764,6 +892,10 @@ impl Provider {
             Self::Script => "exact-linux-script",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "exact-linux-script-http",
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => "exact-linux-script-actor",
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => "exact-linux-origin-script-actor",
             #[cfg(feature = "app-code")]
             Self::AppCode => "exact-linux-app-code",
             #[cfg(feature = "app-code")]
@@ -815,7 +947,10 @@ impl App {
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
-                return if needs_commands(plan) || pointed_menus(plan) || self.workspace.is_some() {
+                return if needs_commands(plan, &self.uses(plan))
+                    || pointed_menus(plan)
+                    || self.workspace.is_some()
+                {
                     Provider::TimedCommands
                 } else if services::needs_clock(plan) {
                     Provider::TimedFacts
@@ -828,9 +963,13 @@ impl App {
             #[cfg(feature = "signed-live")]
             Some(Payload::Live(_)) => return Provider::Live,
             #[cfg(feature = "queries")]
-            Some(Payload::Queries(_)) => return live::provider(plan),
+            Some(Payload::Queries(_)) => return live::provider(self, plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
+                #[cfg(feature = "data-actor")]
+                if !self.data_actor.is_empty() {
+                    return Provider::ScriptActor;
+                }
                 #[cfg(feature = "app-code")]
                 if let Some(code) = &self.app_code {
                     return match code.http || super::script::sends(module) {
@@ -852,10 +991,14 @@ impl App {
             }
             #[cfg(feature = "script")]
             Some(Payload::DeviceScript(_, module)) => {
+                #[cfg(feature = "data-actor")]
+                if !self.data_actor.is_empty() {
+                    return Provider::OriginScriptActor;
+                }
                 return match super::script::sends(module) {
                     true => Provider::OriginScriptHttp,
                     false => Provider::OriginScript,
-                }
+                };
             }
             Some(Payload::Device(_)) if super::motion::used(plan) => {
                 return MotionWindow::Origin.presenter(true)
@@ -881,7 +1024,7 @@ impl App {
             collection_commands,
             other_commands,
             ..
-        } = interactions(plan, false);
+        } = self.uses(plan);
         let mut window = collection_commands
             || other_commands
             || self.workspace.is_some()

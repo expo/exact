@@ -33,7 +33,11 @@ struct WidgetContent: View {
 
   /// These families are one target: a tap anywhere opens their only link.
   private var small: Bool {
-    ![.systemMedium, .systemLarge, .systemExtraLarge].contains(family)
+    #if os(watchOS)
+      true
+    #else
+      ![.systemMedium, .systemLarge, .systemExtraLarge].contains(family)
+    #endif
   }
 
   @ViewBuilder private func content(_ size: CGSize) -> some View {
@@ -83,6 +87,8 @@ extension DynamicTypeSize {
   var body: CGFloat {
     #if os(macOS)
       NSFont.preferredFont(forTextStyle: .body).pointSize
+    #elseif os(watchOS)
+      UIFont.preferredFont(forTextStyle: .body).pointSize
     #else
       let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(self))
       return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
@@ -162,7 +168,8 @@ struct WidgetItemView: View {
           .accessibilityHidden(item.hidden || item.name.isEmpty)
       }
       if let progress = item.progress {
-        ProgressView(value: min(1, progress))
+        progress.draw(item)
+          .tint(progress.accent.map { colour($0.light, $0.dark, scheme) })
           .accessibilityLabel(Text(verbatim: item.name))
           .accessibilityHidden(item.hidden)
           .frame(width: item.frame.width, height: item.frame.height)
@@ -342,7 +349,7 @@ private struct WidgetParagraphView: View {
 }
 
 extension ExactScenePaint {
-  fileprivate var radii: [CGSize] {
+  var radii: [CGSize] {
     [
       CGSize(width: Double(top_left_x), height: Double(top_left_y)),
       CGSize(width: Double(top_right_x), height: Double(top_right_y)),

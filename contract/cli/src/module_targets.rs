@@ -26,6 +26,15 @@ pub(crate) use web_provider::source_web_providers;
 /// Targets accepted by the Contract build command.
 pub const MODULE_TARGETS: &[&str] = &["ios", "macos", "tvos", "android", "web", "linux", "windows"];
 
+pub(crate) fn name_operation_in_refusal(package: &str, slice: &str) -> bool {
+    matches!(
+        (package, slice),
+        (local::NOTIFICATIONS, "badge" | "push")
+            | ("local/documents", "android")
+            | ("local/speech-synthesis", "ios")
+    )
+}
+
 struct ModuleName<'a> {
     source: &'a str,
     declared: &'a str,
@@ -85,6 +94,22 @@ pub fn reached_module_slices(plan: &Plan) -> Vec<(String, String)> {
         }))
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .collect()
+}
+
+/// The sources of a plan whose calls open a screen of the system, which only a press can do.
+pub fn presenting_sources(plan: &Plan, map: &SourceMap) -> BTreeSet<String> {
+    let sources = map.parts().1;
+    reached(plan)
+        .filter(|(_, name, _, digest)| {
+            let declaration = declaration_text(sources, digest)
+                .and_then(|text| serde_json::from_str::<Value>(text).ok());
+            declaration.is_some_and(|d| {
+                let mut operations = d["operations"].as_array().into_iter().flatten();
+                operations.any(|op| op["name"] == name.declared && op["activation"] == true)
+            })
+        })
+        .map(|(_, name, _, _)| name.source.into())
         .collect()
 }
 
@@ -229,11 +254,6 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
-    if map.is_none() && exact_core_plan::access_actions(plan) {
-        if let Some(error) = access_actions_refusal(target, Span::default()) {
-            return Err(vec![error]);
-        }
-    }
     if map.is_none() && exact_core_plan::declares_text_language(plan) {
         if let Some(error) = text_language_refusal(target, Span::default()) {
             return Err(vec![error]);
@@ -241,6 +261,11 @@ pub fn check_plan_target(
     }
     if map.is_none() {
         if let Some(error) = saved_suggestions_refusal(plan, target) {
+            return Err(vec![error]);
+        }
+    }
+    if map.is_none() && exact_core_plan::has_bottom_bar(plan) {
+        if let Some(error) = bottom_bar_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
     }
@@ -294,11 +319,19 @@ pub(crate) fn check_target(
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = visible_visits_refusal(plan, target, None) {
+        return Err(vec![error]);
+    }
     if let Some(error) = detent_change_refusal(plan, target, None) {
         return Err(vec![error]);
     }
     if !plan.route_sheet_placements.is_empty() {
         if let Some(error) = placement_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
+    if !plan.route_inspector_widths.is_empty() {
+        if let Some(error) = inspector_width_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
     }
@@ -326,7 +359,8 @@ pub(crate) fn check_target(
     })
 }
 
-fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
+/// Whether a native view with this tag receives the named property.
+pub fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
     use exact_core_plan::BindingKey;
     use exact_plan::bytecode::stack::{Detail, StackTypes};
     plan.nodes.iter().any(|node| {
@@ -498,7 +532,7 @@ fn check_target_with(
                 }
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
-                } else if package_reason.is_none() && matches!((pkg, slice), (local::NOTIFICATIONS, "badge" | "push") | ("local/documents", "android")) {
+                } else if package_reason.is_none() && name_operation_in_refusal(pkg, slice) {
                     format!("Remove `{}` from `{pkg}` on `{target}`. {why}", name.declared)
                 } else if package_reason.is_some() {
                     let names = || {

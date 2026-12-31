@@ -258,6 +258,15 @@ fn served_part(
         );
     }
     let source = &plan.sources[fetch.source.0 as usize];
+    if plan.skips_answer(source) {
+        return err(
+            "lower-collection-skip-invalid",
+            format!(
+                "remove `skip invalid` from `source {name}()`: a collection deletes the stored rows that its reply leaves out"
+            ),
+            from.span,
+        );
+    }
     if source.params.len != 0 {
         return err(
             "lower-collection-argument",
@@ -439,7 +448,7 @@ impl Lowerer<'_> {
             empty.list(0);
             return Ok((self.b.code(empty), ty));
         }
-        self.typed_code(list, scope, locals)
+        self.sharing_general(|l| l.typed_code(list, scope, locals))
     }
 
     pub(super) fn origin_status(

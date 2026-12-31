@@ -89,7 +89,7 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
 
 fn session_readers(
     [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles,
-     route_results, shared_answers, send_keys]: [bool; 11],
+     route_results, shared_answers, send_keys, skipped_lists]: [bool; 12],
 ) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
@@ -104,6 +104,7 @@ fn session_readers(
         (!route_results, "exact_no_route_results"),
         (!shared_answers, "exact_no_shared_answers"),
         (!send_keys, "exact_no_send_keys"),
+        (!skipped_lists, "exact_no_skipped_lists"),
     ])
     .collect()
 }
@@ -132,7 +133,7 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers([false; 11]));
+            push_rustflags(&mut args, &session_readers([false; 12]));
             push_rustflags(&mut args, release_size_flags(target, false));
             push_own_std(&mut args, target, false);
             recipes.push(args);
@@ -161,14 +162,21 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
 }
 
 /// The WidgetKit extension lays out its own plans, with no window or app modules.
+#[allow(clippy::too_many_arguments)]
 pub fn mac_widget_archive(
     target: &str,
     minimum_os: &str,
     release: bool,
     refresh: bool,
     authenticated: bool,
+    library: bool,
+    library_http: bool,
 ) -> Result<PathBuf> {
-    let directory = if authenticated {
+    let directory = if library && library_http {
+        "target/mac-widget-app-http"
+    } else if library {
+        "target/mac-widget-app"
+    } else if authenticated {
         "target/mac-widget-auth"
     } else if refresh {
         "target/mac-widget-ibex"
@@ -183,8 +191,9 @@ pub fn mac_widget_archive(
     catalogue_flags(&mut flags, "rust-native", true);
     flags.extend(["--cfg", "exact_host_appkit"]);
     flags.extend(cfgs([
-        (authenticated, "exact_app_http"),
+        (authenticated || library_http, "exact_app_http"),
         (authenticated, "exact_app_secrets"),
+        (library, "exact_app_library"),
     ]));
     flags.extend_from_slice(release_size_flags(target, !release));
     push_rustflags(&mut args, &flags);

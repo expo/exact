@@ -231,6 +231,7 @@ pub unsafe extern "C" fn exact_carrier_failure(message: *const c_char, kind: u32
         1 => FailureKind::Refused,
         2 => FailureKind::Timeout,
         3 => FailureKind::Decode,
+        4 => FailureKind::Unsent,
         _ => panic!("unknown carrier failure; use network, refused, timeout or decode"),
     };
     Box::into_raw(Box::new(Reply::Failed {

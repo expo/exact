@@ -23,7 +23,7 @@ pub(crate) fn menu_placement(
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. On iOS use `shortcut only` for a page shortcut. A link takes only `icon`",
             attr.span,
         )
     };
@@ -40,7 +40,9 @@ pub(crate) fn menu_placement(
     if !(link || tag == "button") || rest.is_empty() {
         return invalid();
     }
-    if !link && (rest == "status" || contract_syntax::selection_menu(value)) {
+    if !link
+        && (rest == "status" || value == "shortcut only" || contract_syntax::selection_menu(value))
+    {
         return Ok(attr.clone());
     }
     let mut destination = None;
@@ -222,6 +224,7 @@ pub(crate) fn shortcut(
 ) -> Result<(), LowerError> {
     if let Expr::Str(text, span) = value {
         for chord in text.split_whitespace() {
+            let chord = chord.strip_prefix("Physical+").unwrap_or(chord);
             let why = contract_analyze::split_chord(chord, "Mod").err();
             if let Some(why) = why.or_else(|| gamepad(chord, host)) {
                 return err(
@@ -243,8 +246,20 @@ pub(crate) fn shortcut(
                 );
             }
         }
+        if !matches!(host, Some("ios" | "macos")) && text.contains("Physical+") {
+            *text = text.replace("Physical+", "");
+        }
         if let Some(key) = command.filter(|_| text.contains("Mod+")) {
             *text = text.replace("Mod+", &format!("{key}+"));
+        }
+        if matches!(host, Some("ios" | "macos"))
+            && text.split_whitespace().any(|c| opposite(c).is_some())
+        {
+            *value = Expr::Call(
+                "$shortcut".into(),
+                vec![Expr::Str(std::mem::take(text), *span)],
+                *span,
+            );
         }
     }
     Ok(())
@@ -634,9 +649,8 @@ pub(crate) fn implied_closedby(
     Some(attrs)
 }
 
-/// With `only` the menu item takes the button's place, and the page draws none (LLP 1253.001 D1).
-/// A menu of the bar does so on the Mac alone. In the menu of selected text, `display` shows and
-/// hides the item: without `only` a button that `display` hides is not in that menu.
+/// With `only` the command takes the button's place (LLP 1253.001 D1).
+/// For a selection action, `display` then controls membership in the menu.
 pub(crate) fn menu_only(
     lowerer: &Lowerer,
     tag: &str,
@@ -646,9 +660,35 @@ pub(crate) fn menu_only(
 ) -> Result<Option<Vec<Attr>>, LowerError> {
     let host = lowerer.cx.shortcut_platform;
     let placement = literal(attrs, "-exact-menu").filter(|_| tag == "button");
+    if placement == Some("shortcut only") {
+        let fix = if !matches!(host, None | Some("ios")) {
+            Some("requires iOS. Remove the placement and keep the visible button here.")
+        } else if !has(attrs, "press")
+            || !has(attrs, "aria-keyshortcuts")
+            || literal(attrs, "aria-keyshortcuts").is_some_and(|keys| keys.trim().is_empty())
+        {
+            Some("needs press= and at least one chord in aria-keyshortcuts on the same button.")
+        } else if ["command", "commandfor", "popovertarget", "toolbarPlacement"]
+            .iter()
+            .any(|name| has(attrs, name))
+        {
+            Some("takes a press action alone. Put command, commandfor, popovertarget or toolbarPlacement on a separate button.")
+        } else if has(attrs, "display") {
+            Some("has no box. Remove display and use disabled to suspend the shortcut.")
+        } else {
+            None
+        };
+        if let Some(fix) = fix {
+            return err(
+                "lower-menu-placement",
+                format!(r#"`-exact-menu="shortcut only"` {fix}"#),
+                span,
+            );
+        }
+    }
     let Some(placement) = placement.filter(|placement| {
-        let (_, words) = contract_syntax::menu_words(placement);
-        words.contains(&"only") && (words.contains(&"selection") || host == Some("macos"))
+        matches!(*placement, "selection only" | "shortcut only")
+            || host == Some("macos") && contract_syntax::menu_words(placement).1.contains(&"only")
     }) else {
         return Ok(None);
     };
@@ -1020,6 +1060,28 @@ impl Lowerer<'_> {
         let dialog = tag == "dialog";
         let confirmation =
             literal(attrs, "role") == Some("alertdialog") && (dialog || has(attrs, "popover"));
+        if let Some(a) = attrs
+            .iter()
+            .find(|a| a.name == "-exact-prevents-app-termination")
+        {
+            if !confirmation {
+                return err(
+                    "lower-attr-tag",
+                    r#"`-exact-prevents-app-termination` needs a `dialog` with `role="alertdialog"`. Move it there or remove it"#,
+                    a.span,
+                );
+            }
+            if !matches!(a.value, Expr::Bool(..)) {
+                return err(
+                    "lower-attr-value",
+                    "Write `-exact-prevents-app-termination=true` or `false`, or omit it for the macOS default",
+                    a.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.alert_quit.get_or_insert(a.span);
+            }
+        }
         if let Some(a) = attrs.iter().rev().find(|a| a.name == SEVERITY) {
             if !confirmation {
                 return err(
@@ -1314,5 +1376,125 @@ impl Lowerer<'_> {
                 arms.pop();
             }
         }
+    }
+}
+
+/// The other key in a directional pair, unless the chord is physical.
+pub fn opposite(chord: &str) -> Option<String> {
+    if chord.starts_with("Physical+") {
+        return None;
+    }
+    let key = chord.rsplit('+').next()?;
+    let other = match key {
+        "[" => "]",
+        "]" => "[",
+        "{" => "}",
+        "}" => "{",
+        "(" => ")",
+        ")" => "(",
+        "<" => ">",
+        ">" => "<",
+        "ArrowLeft" => "ArrowRight",
+        "ArrowRight" => "ArrowLeft",
+        _ => return None,
+    };
+    Some(format!("{}{other}", &chord[..chord.len() - key.len()]))
+}
+
+impl Lowerer<'_> {
+    // Keep the names visible at the declaration, counting intervening
+    // regions so item and match reads still address the outer frame.
+    pub(super) fn direction_scope(declared: &Scope, here: &Scope) -> Scope {
+        let mut scope = declared.clone();
+        for _ in declared.region_depth()..here.region_depth() {
+            scope.push_region(None);
+        }
+        scope
+    }
+
+    /// Emit a binding or its label from the same pair of effective chords.
+    pub(super) fn directional_shortcut(
+        &mut self,
+        asm: &mut exact_plan::asm::Asm,
+        text: &str,
+        label: Option<&str>,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<bool, LowerError> {
+        use exact_plan::Opcode;
+        if !text.split_whitespace().any(|c| opposite(c).is_some()) {
+            return Ok(false);
+        }
+        let render = |rtl: bool| {
+            if let Some(host) = label {
+                let flipped = rtl.then(|| opposite(text)).flatten();
+                return exact_stdlib::shortcut::label(flipped.as_deref().unwrap_or(text), host);
+            }
+            text.split_whitespace()
+                .map(|c| match opposite(c) {
+                    Some(other) => format!("Physical+{}", if rtl { &other } else { c }),
+                    None => c.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let end = asm.label();
+        if let Some(direction) = self.shortcut_direction.take() {
+            if let Expr::Str(word, _) = &direction.0 {
+                asm.str(self.b.str(&render(word == "rtl")));
+                self.shortcut_direction = Some(direction);
+                return Ok(true);
+            }
+            // The direction expression may itself call formatShortcut.
+            let outer = Self::direction_scope(&direction.1, scope);
+            // A shared component called outside a directed subtree passes
+            // the empty string. Keep the locale or system default there.
+            if matches!(&direction.0, Expr::Ident(name, _) if name == crate::components::DIRECTION)
+            {
+                let explicit = asm.label();
+                crate::expr::compile(self, asm, &direction.0, &outer, locals)?;
+                asm.str(self.b.str(""))
+                    .simple(Opcode::Eq)
+                    .jump_if_false(explicit);
+                if !self.directional_shortcut(asm, text, label, scope, locals)? {
+                    let fallback = label.map(|_| render(false));
+                    asm.str(self.b.str(fallback.as_deref().unwrap_or(text)));
+                }
+                asm.jump(end).place(explicit);
+            }
+            crate::expr::compile(self, asm, &direction.0, &outer, locals)?;
+            self.shortcut_direction = Some(direction);
+            asm.str(self.b.str("rtl")).simple(Opcode::Eq);
+        } else if let Some(strings) = &self.types.shapes.strings {
+            let direction = icu_locale::LocaleDirectionality::new_extended();
+            let rtl: Vec<_> = strings
+                .tables
+                .keys()
+                .filter(|name| {
+                    name.parse::<icu_locale::Locale>()
+                        .ok()
+                        .is_some_and(|locale| direction.is_right_to_left(&locale.id))
+                })
+                .cloned()
+                .collect();
+            if rtl.is_empty() {
+                return Ok(false);
+            }
+            let slot = self.locale_slot()?;
+            for name in &rtl {
+                asm.str(self.b.str(name));
+            }
+            asm.list(crate::expr::members(rtl.len(), self.root.span)?)
+                .load_slot(slot)
+                .call(exact_plan::Stdlib::Includes);
+        } else {
+            return Ok(false);
+        }
+        let ltr = asm.label();
+        asm.jump_if_false(ltr)
+            .str(self.b.str(&render(true)))
+            .jump(end);
+        asm.place(ltr).str(self.b.str(&render(false))).place(end);
+        Ok(true)
     }
 }

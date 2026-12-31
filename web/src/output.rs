@@ -254,7 +254,11 @@ pub(crate) const COVERED_UNDER_MODALS: &str = r#"[data-route-pane=""][inert]:not
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
         let overlay = has_overlay(plan);
-        let covered = if overlay {
+        let stacked;
+        let covered = if overlay && crate::routes::split::stacked_sheets(plan) {
+            stacked = format!("{COVERED_UNDER_MODALS}:not(:has(+dialog[data-route-sheet]:modal))");
+            &stacked
+        } else if overlay {
             COVERED_UNDER_MODALS
         } else {
             r#"[data-route-pane=""][inert]"#
@@ -301,7 +305,10 @@ pub(crate) fn document_sheet(css: &str) -> String {
 }
 
 /// Keep the script in place so it can still read its parent through document.currentScript.
-pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])> {
+pub(crate) fn session_asset<'a>(
+    activation: &'a str,
+    app: Option<&str>,
+) -> Option<(String, String, &'a [u8])> {
     let script = activation
         .strip_prefix("<script>")?
         .strip_suffix("</script>")?;
@@ -311,7 +318,10 @@ pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])>
     let digest = Sha256::digest(script.as_bytes());
     let file = format!("assets/session.{}.js", &format!("{digest:x}")[..12]);
     let integrity = STANDARD.encode(digest);
-    let tag = format!(r#"<script src="/{file}" integrity="sha256-{integrity}"></script>"#);
+    let entry = app
+        .map(|path| format!(r#" data-exact-module="/{}""#, escape(path)))
+        .unwrap_or_default();
+    let tag = format!(r#"<script src="/{file}" integrity="sha256-{integrity}"{entry}></script>"#);
     Some((file, tag, script.as_bytes()))
 }
 
@@ -319,13 +329,14 @@ pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])>
 pub(crate) fn cache_session(
     files: &mut BTreeMap<String, Vec<u8>>,
     activations: &BTreeMap<String, std::ops::Range<usize>>,
+    app: Option<&str>,
 ) {
     for (document, range) in activations {
         let html = files
             .get_mut(document)
             .expect("a published document exists");
         let activation = std::str::from_utf8(&html[range.clone()]).expect("generated script");
-        let Some((file, tag, script)) = session_asset(activation) else {
+        let Some((file, tag, script)) = session_asset(activation, app) else {
             continue;
         };
         let bytes = script.to_vec();
@@ -397,6 +408,21 @@ pub(crate) fn open_document(
     html.push_str(scripts);
     html.push_str(&page.activation);
     html
+}
+
+/// The page for an address that no document has, in an app that declares none.
+pub(crate) fn not_found(manifest: &serde_json::Value, lang: &str, head: &str) -> Vec<u8> {
+    let mut page = Page::default();
+    let rows = manifest.pointer("/host/web/head");
+    if rows
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        page.app_head = head.to_owned();
+    }
+    page.html.push_str("<h1>Not found</h1>");
+    let page = open_document("Not found", (lang, false), &page, ("", "", ""), "", false);
+    (page + DOCUMENT_END).into_bytes()
 }
 
 #[cfg(test)]

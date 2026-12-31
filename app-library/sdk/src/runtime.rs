@@ -1,8 +1,8 @@
 use crate::{
-    __private::{Answering, App},
-    abi,
-    http::Reply,
-    table::{bytes, RawTable},
+    __private::{Answer, Answering, App},
+    abi, files, life,
+    random::ChaChaRng,
+    table::{bytes, drop_view, AnswerTable, ExactHold, RawTable, SlabBuf},
     timeout::Timeout,
     value::Value,
     Error,
@@ -15,10 +15,12 @@ use std::{
     ffi::c_void,
     future::{poll_fn, Future},
     panic::{catch_unwind, AssertUnwindSafe},
+    path::PathBuf,
     pin::Pin,
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard},
     task::{Context, Poll, Wake, Waker},
+    time::Duration,
 };
 
 /// Maximum poll waves per turn so a task that yields forever cannot prevent the turn ending.
@@ -42,6 +44,16 @@ pub(crate) fn current<T>(with: impl FnOnce(&Runtime) -> T) -> T {
     with(&runtime.expect("only the code of a source can do this, on the library's thread"))
 }
 
+pub(crate) fn try_current<T>(with: impl FnOnce(&Runtime) -> T) -> Option<T> {
+    let runtime = CURRENT.with_borrow(Clone::clone)?;
+    Some(with(&runtime))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn is_turn_thread() -> bool {
+    CURRENT.with_borrow(Option::is_some)
+}
+
 /// What other threads can reach.
 struct Shared {
     #[cfg(not(target_arch = "wasm32"))]
@@ -53,14 +65,29 @@ struct Shared {
     released: Condvar,
 }
 
+struct HeldEntry {
+    /// Number of live `Hold` references in the library.
+    count: usize,
+    /// True once `EXACT_KEEP(handle)` has been emitted (or confirmed by `EXACT_KEPT`).
+    kept_sent: bool,
+    /// True when the handle arrived in this turn and needs `EXACT_KEEP` if still held in `out()`.
+    pending_keep: bool,
+}
+
 #[derive(Default)]
 struct State {
     ready: BTreeSet<TaskId>,
+    /// Stream call ids that have pending samples or a sender-close waiting to drain on a turn.
+    ready_streams: BTreeSet<u64>,
+    /// Pending `refresh_all()` signal from any thread.
+    refresh_all: bool,
+    /// Pending targeted `refresh(name)` signals from any thread.
+    refresh_names: Vec<String>,
     /// Whether the library's thread runs a turn, which looks at this state again before it ends.
     turning: bool,
-    /// How many times this library holds each table that Exact keeps for it.
-    held: BTreeMap<u64, usize>,
-    /// The tables that nothing holds any more.
+    /// Exact-owned table handles currently held by the library.
+    held: BTreeMap<u64, HeldEntry>,
+    /// Handles whose last `Hold` dropped after `EXACT_KEEP` was sent and need `EXACT_RELEASE`.
     free: Vec<u64>,
 }
 
@@ -92,7 +119,7 @@ impl Shared {
     }
 }
 
-/// Holds a kept table until it is dropped.
+/// Holds an Exact-owned table handle until dropped.
 pub(crate) struct Hold {
     shared: Arc<Shared>,
     handle: u64,
@@ -101,14 +128,16 @@ pub(crate) struct Hold {
 impl Drop for Hold {
     fn drop(&mut self) {
         let mut state = self.shared.state();
-        let holds = state.held.get_mut(&self.handle).expect("a held table");
-        *holds -= 1;
-        if *holds == 0 {
-            state.held.remove(&self.handle);
-            state.free.push(self.handle);
+        let entry = state.held.get_mut(&self.handle).expect("a held table");
+        entry.count -= 1;
+        if entry.count == 0 {
+            let entry = state.held.remove(&self.handle).expect("a held table");
             #[cfg(not(target_arch = "wasm32"))]
             self.shared.released.notify_all();
-            self.shared.ask(state);
+            if entry.kept_sent {
+                state.free.push(self.handle);
+                self.shared.ask(state);
+            }
         }
     }
 }
@@ -127,7 +156,7 @@ impl Wake for Ready {
 }
 
 /// A result that a later turn brings.
-struct Slot<T>(Rc<RefCell<(Option<T>, Option<Waker>)>>);
+pub(crate) struct Slot<T>(Rc<RefCell<(Option<T>, Option<Waker>)>>);
 
 impl<T> Clone for Slot<T> {
     fn clone(&self) -> Self {
@@ -136,11 +165,15 @@ impl<T> Clone for Slot<T> {
 }
 
 impl<T> Slot<T> {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Rc::new(RefCell::new((None, None))))
     }
 
-    fn give(self, value: T) {
+    pub(crate) fn is_waiting(&self) -> bool {
+        Rc::strong_count(&self.0) > 1
+    }
+
+    pub(crate) fn give(self, value: T) {
         let mut slot = self.0.borrow_mut();
         slot.0 = Some(value);
         let waker = slot.1.take();
@@ -150,58 +183,168 @@ impl<T> Slot<T> {
         }
     }
 
-    async fn wait(self) -> T {
-        poll_fn(|context| {
-            let mut slot = self.0.borrow_mut();
-            match slot.0.take() {
-                Some(value) => Poll::Ready(value),
-                None => {
-                    slot.1 = Some(context.waker().clone());
-                    Poll::Pending
-                }
+    pub(crate) fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<T> {
+        let mut slot = self.0.borrow_mut();
+        match slot.0.take() {
+            Some(value) => Poll::Ready(value),
+            None => {
+                slot.1 = Some(cx.waker().clone());
+                Poll::Pending
             }
-        })
-        .await
+        }
+    }
+
+    async fn wait(self) -> T {
+        poll_fn(|context| self.poll_ready(context)).await
     }
 }
 
-type ReplySlot = Slot<Result<Reply, String>>;
+type LifeTaskSlot = Slot<Result<(u64, Option<u64>), Error>>;
+type DataMetaSlot = Slot<Result<(Option<Vec<u8>>, Value), Error>>;
+type ValueSlot = Slot<Result<Value, Error>>;
+type PackageSlot = Slot<Result<(Value, Vec<Vec<u8>>), Error>>;
+type UnitSlot = Slot<Result<(), Error>>;
 
-/// An answer, a failure or a request, which waits for a turn with room for it.
+enum ServiceSlot {
+    LifeTask(LifeTaskSlot),
+    Secret(DataMetaSlot),
+    File(DataMetaSlot),
+    FileOpenPicked(DataMetaSlot),
+    FileWatchStart(DataMetaSlot),
+    Bg(ValueSlot),
+    Package(PackageSlot),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    PlatformMain(UnitSlot),
+    Transfer(ValueSlot),
+}
+
+impl ServiceSlot {
+    fn fail(self, err: Error) {
+        match self {
+            Self::LifeTask(s) => s.give(Err(err)),
+            Self::Secret(s) | Self::File(s) | Self::FileOpenPicked(s) | Self::FileWatchStart(s) => {
+                s.give(Err(err))
+            }
+            Self::Bg(s) => s.give(Err(err)),
+            Self::Package(s) => s.give(Err(err)),
+            Self::PlatformMain(s) => s.give(Err(err)),
+            Self::Transfer(s) => s.give(Err(err)),
+        }
+    }
+}
+
+enum WorkPayload {
+    /// Plan-encoded answer, failure, or control work without a view.
+    Record,
+    /// Service work whose optional view place is written at `fields[index]`.
+    ViewAt { index: usize, bytes: Vec<u8> },
+    /// Service work whose list of sidecar view places is written at `fields[index]`.
+    ViewsAt { index: usize, views: Vec<Vec<u8>> },
+    /// `EXACT_PLATFORM_MAIN` closure packed into a single handle-0 view at `fields[index]`.
+    #[cfg(not(target_arch = "wasm32"))]
+    ClosureView {
+        index: usize,
+        closure: PendingMainClosure,
+    },
+    /// `EXACT_HTTP_OPEN` work whose body spec at `fields[index]` is `[HTTP_BODY_BYTES, place]`.
+    BodySpecView { index: usize, bytes: Vec<u8> },
+    /// Zero-copy owned table answer (`EXACT_ANSWER_VIEW`).
+    AnswerOwned(Arc<SlabBuf>),
+    /// Zero-copy Exact-owned table answer (`EXACT_ANSWER_HANDLE`).
+    AnswerHandle(Arc<ExactHold>),
+    /// Zero-copy owned table or `Bytes` stream sample (`EXACT_STREAM_EMIT_VIEW`).
+    StreamOwned {
+        buf: Arc<SlabBuf>,
+        #[allow(dead_code)]
+        is_bytes: bool,
+    },
+    /// Zero-copy Exact-owned table stream sample (`EXACT_STREAM_EMIT_HANDLE`).
+    StreamHandle(Arc<ExactHold>),
+}
+
+/// Target notified when a work record exceeds WebAssembly's 16 MiB batch limit.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Clone, Copy)]
+enum WasmRefuse {
+    Call,
+    Ignore,
+    Service(u64),
+    Http(u64),
+    WsConnect(u64),
+    WsSend { socket: u64, seq: u64 },
+}
+
+/// An answer, a failure, or a request waiting to leave on a turn batch.
 struct Work {
     call: u64,
-    /// The number of a request.
-    request: Option<u64>,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    refuse: WasmRefuse,
     fields: Vec<Value>,
-    /// The body of a request. Its place becomes the second-to-last field of `EXACT_SEND`.
-    body: Option<Vec<u8>>,
-    /// The timeout of a request (`EXACT_SEND` last field).
-    timeout: Option<Timeout>,
+    payload: WorkPayload,
 }
+
+#[path = "runtime_net.rs"]
+mod net;
+#[path = "runtime_services.rs"]
+mod services;
+use net::NetState;
+pub(crate) use net::{HttpStreamState, OpenBody, OpenResponse, UploadChannelState, WsSocketState};
+use services::ClockState;
+#[cfg(not(target_arch = "wasm32"))]
+use services::PendingMainClosure;
+pub(crate) use services::{RefreshHandle, StreamWaker};
+
+type PackageSubEntry = (
+    u64,
+    VecDeque<Result<(Value, Vec<Vec<u8>>), Error>>,
+    bool,
+    Option<Waker>,
+);
 
 pub(crate) struct Runtime {
     shared: Arc<Shared>,
     work: RefCell<VecDeque<Work>>,
-    /// The tables to keep, which Exact takes only in the turn that brought them.
+    /// Explicit `RawTable::keep()` handles requested during this turn.
     keeps: RefCell<Vec<u64>>,
     after_failure: Cell<bool>,
     reopen: Cell<bool>,
     turn: Cell<u64>,
     call: Cell<u64>,
     requests: Cell<u64>,
+    next_timer: Cell<u64>,
     next_spawned: Cell<u64>,
     new_spawned: RefCell<Vec<(u64, SpawnedFuture)>>,
-    /// The call of each request (or `abi::SESSION`), and where its reply goes.
-    replies: RefCell<BTreeMap<u64, (u64, ReplySlot)>>,
+    /// Pending service replies keyed by request id.
+    service_replies: RefCell<BTreeMap<u64, (u64, ServiceSlot)>>,
+    /// Active timers keyed by timer id.
+    timers: RefCell<BTreeMap<u64, (u64, Slot<()>)>>,
+    /// Turn clock + CSPRNG state updated by `EXACT_CLOCK`.
+    clock: RefCell<ClockState>,
+    /// Lifecycle state and broadcast subscribers.
+    life_state: Cell<u8>,
+    next_life_sub: Cell<u64>,
+    life_subs: RefCell<BTreeMap<u64, (VecDeque<life::Event>, Option<Waker>)>>,
+    /// Active file watchers keyed by host watch id.
+    watchers: RefCell<BTreeMap<u64, (VecDeque<files::Change>, Option<Waker>)>>,
+    /// Active device-package event subscriptions keyed by subscription id.
+    next_pkg_sub: Cell<u64>,
+    pkg_subs: RefCell<BTreeMap<u64, PackageSubEntry>>,
+    /// Active Contract stream channels keyed by call id.
+    streams: RefCell<BTreeMap<u64, Arc<dyn crate::stream::StreamSource>>>,
+    /// Streaming HTTP, background transfer, and WebSocket state.
+    net: RefCell<NetState>,
     keeping: RefCell<BTreeMap<u64, Vec<Slot<Option<Hold>>>>>,
     #[cfg(not(target_arch = "wasm32"))]
     threads: RefCell<Vec<JoinHandle<()>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    blocking_pool: RefCell<Option<crate::blocking::Pool>>,
 }
 
 impl Runtime {
     pub fn after_failure(&self) -> bool {
         self.after_failure.get()
     }
+
     /// Names this turn. A thread can outlive one opening of the library, and so can what it stored.
     pub fn turn(&self) -> (u64, u64) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -222,67 +365,70 @@ impl Runtime {
         self.shared.state().ready.insert(TaskId::Spawned(id));
     }
 
-    fn work(&self, call: u64, kind: u8, fields: impl IntoIterator<Item = Value>) -> Work {
+    /// Registers an Exact-owned table arriving in this turn so it is automatically kept if still
+    /// live when the turn ends, and costs no `EXACT_KEEP`/`EXACT_RELEASE` if dropped sooner.
+    pub fn acquire_table(&self, handle: u64) -> Hold {
+        let mut state = self.shared.state();
+        let entry = state.held.entry(handle).or_insert(HeldEntry {
+            count: 0,
+            kept_sent: false,
+            pending_keep: true,
+        });
+        entry.count += 1;
+        Hold {
+            shared: self.shared.clone(),
+            handle,
+        }
+    }
+
+    fn work(
+        &self,
+        call: u64,
+        kind: u8,
+        fields: impl IntoIterator<Item = Value>,
+        payload: WorkPayload,
+    ) -> Work {
         let start = [Value::Number(f64::from(kind)), Value::Number(call as f64)];
         Work {
             call,
-            request: None,
+            refuse: if call == abi::SESSION {
+                WasmRefuse::Ignore
+            } else {
+                WasmRefuse::Call
+            },
             fields: start.into_iter().chain(fields).collect(),
-            body: None,
-            timeout: None,
+            payload,
         }
     }
 
-    /// Sends a request for the call whose code runs now (or the session for spawned work).
-    pub fn send(
-        &self,
-        method: String,
-        url: String,
-        headers: Vec<(String, String)>,
-        body: Option<Vec<u8>>,
-        timeout: Timeout,
-    ) -> impl Future<Output = Result<Reply, String>> {
-        let (call, number) = (self.call.get(), self.requests.get() + 1);
+    fn next_request(&self) -> (u64, u64) {
+        let call = self.call.get();
+        let number = self.requests.get() + 1;
         self.requests.set(number);
-        let slot = Slot::new();
-        let mut replies = self.replies.borrow_mut();
-        replies.insert(number, (call, slot.clone()));
-        let headers = headers
-            .into_iter()
-            .map(|(name, value)| Value::List(vec![Value::Text(name), Value::Text(value)]))
-            .collect();
-        let fields = [
-            Value::Number(number as f64),
-            Value::Text(method),
-            Value::Text(url),
-            Value::List(headers),
-        ];
-        self.work.borrow_mut().push_back(Work {
-            request: Some(number),
-            body,
-            timeout: Some(timeout),
-            ..self.work(call, abi::work::SEND, fields)
-        });
-        slot.wait()
+        (call, number)
     }
 
-    /// Refuses work that no batch can hold.
-    fn refuse(&self, call: u64, request: Option<u64>) {
-        let why = "it is larger than Exact takes from a library at once";
-        match request {
-            Some(request) => self.reply(request, Err(why.into())),
-            None => {
-                let fields = ["E_TOO_LARGE".into(), why.into()];
-                let failure = self.work(call, abi::work::FAIL, fields);
-                self.work.borrow_mut().push_front(failure);
+    /// Refuses work that no WebAssembly batch can hold.
+    #[cfg(target_arch = "wasm32")]
+    fn refuse_wasm(&self, call: u64, refuse: WasmRefuse) {
+        let why = "WebAssembly memory limit: payload exceeds 16 MiB batch limit";
+        match refuse {
+            WasmRefuse::Ignore => {}
+            WasmRefuse::Http(request) => self.refuse_wasm_http(request, why),
+            WasmRefuse::WsConnect(socket) => self.refuse_wasm_ws_connect(socket, why),
+            WasmRefuse::WsSend { socket, seq } => self.refuse_wasm_ws_send(socket, seq, why),
+            WasmRefuse::Service(request) => {
+                if let Some((_, slot)) = self.service_replies.borrow_mut().remove(&request) {
+                    slot.fail(Error::code("E_TOO_LARGE", why));
+                }
             }
-        }
-    }
-
-    fn reply(&self, request: u64, reply: Result<Reply, String>) {
-        let waits = self.replies.borrow_mut().remove(&request);
-        if let Some((_, slot)) = waits {
-            slot.give(reply);
+            WasmRefuse::Call => {
+                if call != abi::SESSION {
+                    let fields = ["E_TOO_LARGE".into(), why.into()];
+                    let failure = self.work(call, abi::work::FAIL, fields, WorkPayload::Record);
+                    self.work.borrow_mut().push_front(failure);
+                }
+            }
         }
     }
 
@@ -290,7 +436,11 @@ impl Runtime {
         let slot = Slot::new();
         let mut keeping = self.keeping.borrow_mut();
         let mut keeps = self.keeps.borrow_mut();
-        if keeping.contains_key(&handle) || keeps.len() < abi::limit::RECORDS / 2 {
+        #[cfg(target_arch = "wasm32")]
+        let allowed = keeping.contains_key(&handle) || keeps.len() < abi::wasm_limit::RECORDS / 2;
+        #[cfg(not(target_arch = "wasm32"))]
+        let allowed = true;
+        if allowed {
             let slots = keeping.entry(handle).or_default();
             if slots.is_empty() {
                 keeps.push(handle);
@@ -344,10 +494,18 @@ fn said(panic: &(dyn Any + Send)) -> String {
         .unwrap_or_else(|| "it panicked".into())
 }
 
-/// The work of a turn, whose addresses are good until Exact gives it back.
+/// Keeps handle-0 buffers valid until Exact calls `release`.
+#[allow(dead_code)]
+enum OutBacking {
+    Body(Vec<u8>),
+    #[cfg(target_arch = "wasm32")]
+    Slab(Arc<SlabBuf>),
+}
+
+/// The work of a turn, whose handle-0 addresses are good until Exact calls `release`.
 struct Out {
     records: Vec<u8>,
-    bodies: Vec<Vec<u8>>,
+    _backings: Vec<OutBacking>,
     views: Vec<abi::View>,
 }
 
@@ -378,6 +536,7 @@ pub const fn library<A: App>(
         turn: turn::<A>,
         release: release::<A>,
         close: close::<A>,
+        drop_view: Some(drop_view),
     }
 }
 
@@ -420,12 +579,25 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
         turn: Cell::default(),
         call: Cell::default(),
         requests: Cell::default(),
+        next_timer: Cell::default(),
         next_spawned: Cell::default(),
         new_spawned: RefCell::default(),
-        replies: RefCell::default(),
+        service_replies: RefCell::default(),
+        timers: RefCell::default(),
+        clock: RefCell::default(),
+        life_state: Cell::new(abi::life_kind::FOREGROUND),
+        next_life_sub: Cell::default(),
+        life_subs: RefCell::default(),
+        watchers: RefCell::default(),
+        next_pkg_sub: Cell::default(),
+        pkg_subs: RefCell::default(),
+        streams: RefCell::default(),
+        net: RefCell::default(),
         keeping: RefCell::default(),
         #[cfg(not(target_arch = "wasm32"))]
         threads: RefCell::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        blocking_pool: RefCell::default(),
     };
     let open: Open<A> = Open {
         app: None,
@@ -489,9 +661,25 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     quietly(&mut || drop(open.app.take()));
     drop(open);
     CURRENT.set(None);
+    // Mark open streams closed before joining external threads so blocked `send_blocking` calls
+    // wake and exit cleanly instead of deadlocking shutdown.
+    for (_, stream) in runtime.streams.take() {
+        stream.close_from_host();
+    }
+    // Drop any queued work holding `ExactHold`s or `PendingMainClosure`s before waiting on threads.
+    runtime.work.take();
     runtime.keeping.take();
+    runtime.service_replies.take();
+    runtime.timers.take();
+    runtime.life_subs.take();
+    runtime.watchers.take();
+    runtime.pkg_subs.take();
+    runtime.net.take();
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if let Some(pool) = runtime.blocking_pool.take() {
+            pool.shutdown();
+        }
         for thread in runtime.threads.take() {
             let _ = thread.join();
         }
@@ -554,6 +742,14 @@ pub mod wasm {
             // SAFETY: caller guarantees `ptr` came from `alloc(length)`.
             unsafe { std::alloc::dealloc(ptr, layout) };
         }
+    }
+
+    /// Releases a `Table<T>` handle returned from a direct function on WebAssembly.
+    ///
+    /// # Safety
+    /// `handle` must come from a direct function returning `Table<T>` and be called once.
+    pub unsafe fn drop_view(handle: u64) {
+        unsafe { crate::table::drop_view(handle) };
     }
 
     /// # Safety
@@ -623,6 +819,7 @@ impl<A: App> Open<A> {
         for (id, task) in runtime.new_spawned.take() {
             self.spawned.insert(id, task);
         }
+        services::drain_streams_and_refreshes(&runtime);
         #[cfg(not(target_arch = "wasm32"))]
         for thread in runtime
             .threads
@@ -666,71 +863,63 @@ impl<A: App> Open<A> {
             }
             abi::event::DROPPED => {
                 let id = next()?.whole()?;
+                runtime.drop_call_net(id);
                 self.calls.remove(&id);
+                if let Some(stream) = runtime.streams.borrow_mut().remove(&id) {
+                    stream.close_from_host();
+                }
                 runtime.work.borrow_mut().retain(|work| work.call != id);
-                // Another call can wait for a request of this one.
-                let mut replies = runtime.replies.borrow_mut();
-                let stopped = replies.extract_if(.., |_, (call, _)| *call == id);
-                let stopped: Vec<_> = stopped.collect();
-                drop(replies);
-                for (_, (_, slot)) in stopped {
-                    slot.give(Err("the call that sent it was dropped".into()));
+                let mut svc = runtime.service_replies.borrow_mut();
+                let stopped_svc: Vec<_> = svc.extract_if(.., |_, (call, _)| *call == id).collect();
+                drop(svc);
+                for (_, (_, slot)) in stopped_svc {
+                    slot.fail(Error::code("E_CANCELLED", "the call was dropped"));
                 }
-            }
-            abi::event::REPLY => {
-                let (request, status) = (next()?.whole()?, next()?.whole()?);
-                let Value::List(raw_headers) = next()? else {
-                    return None;
-                };
-                let mut headers = Vec::with_capacity(raw_headers.len());
-                for pair in raw_headers {
-                    let Value::List(mut pair) = pair else {
-                        return None;
-                    };
-                    if pair.len() != 2 {
-                        return None;
+                let mut subs = runtime.pkg_subs.borrow_mut();
+                let stopped_subs: Vec<_> = subs
+                    .extract_if(.., |_, (call, _, _, _)| *call == id)
+                    .collect();
+                drop(subs);
+                for (_, (_, _, _, waker)) in stopped_subs {
+                    if let Some(w) = waker {
+                        w.wake();
                     }
-                    let Value::Text(value) = pair.pop()? else {
-                        return None;
-                    };
-                    let Value::Text(name) = pair.pop()? else {
-                        return None;
-                    };
-                    headers.push((name, value));
                 }
-                let view = views.get(next()?.whole()? as usize)?;
-                let body = read_view(view)?;
-                let status = u16::try_from(status).ok()?;
-                runtime.reply(
-                    request,
-                    Ok(Reply {
-                        status,
-                        headers,
-                        body,
-                    }),
-                );
-            }
-            abi::event::REPLY_FAILED => {
-                let request = next()?.whole()?;
-                let reason = next()?.text()?.to_owned();
-                runtime.reply(request, Err(reason));
+                runtime
+                    .timers
+                    .borrow_mut()
+                    .retain(|_, (call, _)| *call != id);
             }
             abi::event::KEPT => {
                 let handle = next()?.whole()?;
                 let kept = next()? == Value::Bool(true);
-                let slots = runtime.keeping.borrow_mut().remove(&handle)?;
-                if kept {
+                if let Some(slots) = runtime.keeping.borrow_mut().remove(&handle) {
+                    if kept {
+                        let mut state = runtime.shared.state();
+                        let entry = state.held.entry(handle).or_insert(HeldEntry {
+                            count: 0,
+                            kept_sent: true,
+                            pending_keep: false,
+                        });
+                        entry.count += slots.len();
+                        entry.kept_sent = true;
+                        entry.pending_keep = false;
+                    }
+                    for slot in slots {
+                        slot.give(kept.then(|| Hold {
+                            shared: runtime.shared.clone(),
+                            handle,
+                        }));
+                    }
+                } else if !kept {
+                    // WebAssembly rejected an auto-keep (256 MiB cap): stop expecting release.
                     let mut state = runtime.shared.state();
-                    state.held.insert(handle, slots.len());
-                }
-                for slot in slots {
-                    slot.give(kept.then(|| Hold {
-                        shared: runtime.shared.clone(),
-                        handle,
-                    }));
+                    if let Some(entry) = state.held.get_mut(&handle) {
+                        entry.kept_sent = false;
+                    }
                 }
             }
-            _ => return None,
+            other => services::hear_service_event(runtime, other, next, views)?,
         }
         Some(())
     }
@@ -750,10 +939,33 @@ impl<A: App> Open<A> {
                 };
                 self.calls.remove(&id);
                 let work = match answer {
-                    Ok(value) => self.runtime.work(id, abi::work::ANSWER, [value]),
+                    Ok(Answer::Value(value)) => {
+                        self.runtime
+                            .work(id, abi::work::ANSWER, [value], WorkPayload::Record)
+                    }
+                    Ok(Answer::Table(AnswerTable::Owned(buf))) => self.runtime.work(
+                        id,
+                        abi::work::ANSWER_VIEW,
+                        [],
+                        WorkPayload::AnswerOwned(buf),
+                    ),
+                    Ok(Answer::Table(AnswerTable::Exact(hold))) => {
+                        let handle = hold.handle();
+                        self.runtime.work(
+                            id,
+                            abi::work::ANSWER_HANDLE,
+                            [Value::Number(handle as f64)],
+                            WorkPayload::AnswerHandle(hold),
+                        )
+                    }
+                    Ok(Answer::StreamDone) => return,
                     Err(Error { code, message }) => {
+                        if let Some(stream) = self.runtime.streams.borrow_mut().remove(&id) {
+                            stream.close_from_host();
+                        }
                         let fields = [Value::Text(code), Value::Text(message)];
-                        self.runtime.work(id, abi::work::FAIL, fields)
+                        self.runtime
+                            .work(id, abi::work::FAIL, fields, WorkPayload::Record)
                     }
                 };
                 self.runtime.work.borrow_mut().push_back(work);
@@ -770,60 +982,180 @@ impl<A: App> Open<A> {
         }
     }
 
-    /// As much work as one batch may hold. The rest goes with the next turn.
+    /// Packs the turn's work into a batch. Native hosts impose no record-count or byte-size limit;
+    /// WebAssembly splits across turns with `EXACT_AGAIN` at the WebAssembly memory limits.
     fn out(&mut self) -> abi::Batch {
         let runtime = &self.runtime;
         let mut out = Out {
             records: Vec::new(),
-            bodies: Vec::new(),
+            _backings: Vec::new(),
             views: Vec::new(),
         };
         Value::List(Vec::new()).encode(&mut out.records);
+        #[cfg(target_arch = "wasm32")]
         let head = out.records.len();
-        let mut count = 0;
-        // Another turn, or a new library, is always the last record.
-        let room = abi::limit::RECORDS - 1;
+        let mut count = 0usize;
+
+        // Reserve room on WebAssembly for pending auto-keeps (they must leave in this turn) and
+        // the trailing AGAIN/REOPEN record. Native hosts impose no byte cap or refusal, chunking
+        // large bursts across turns with `EXACT_AGAIN` so dropped calls stop promptly.
+        #[cfg(target_arch = "wasm32")]
+        let (room, max_bytes) = (abi::wasm_limit::RECORDS - 1, abi::wasm_limit::BYTES);
+        #[cfg(not(target_arch = "wasm32"))]
+        let room = 4_096usize;
+
         for handle in runtime.keeps.take() {
             record(abi::work::KEEP, Some(handle), &mut out.records);
             count += 1;
         }
-        let mut state = runtime.shared.state();
-        let releases = state.free.len().min(room - count);
-        for handle in state.free.drain(..releases) {
-            record(abi::work::RELEASE, Some(handle), &mut out.records);
-            count += 1;
-        }
-        drop(state);
+
+        #[cfg(target_arch = "wasm32")]
+        let pending_keeps_reserve = runtime
+            .shared
+            .state()
+            .held
+            .values()
+            .filter(|e| e.pending_keep)
+            .count();
+        #[cfg(not(target_arch = "wasm32"))]
+        let pending_keeps_reserve = 0usize;
+
+        let work_room = room.saturating_sub(pending_keeps_reserve);
         let mut more = false;
-        let mut size = 0;
+        #[cfg(target_arch = "wasm32")]
+        let mut view_bytes = 0usize;
+
         loop {
             let next = runtime.work.borrow_mut().pop_front();
             let Some(mut work) = next else { break };
             let start = out.records.len();
-            if work.request.is_some() {
-                let place = work.body.as_ref().map(|_| out.bodies.len() as f64);
-                let place = place.map(|place| Box::new(Value::Number(place)));
-                work.fields.push(Value::Option(place));
-                work.fields.push(work.timeout.unwrap_or_default().encode());
+            match &work.payload {
+                WorkPayload::Record
+                | WorkPayload::AnswerHandle(_)
+                | WorkPayload::StreamHandle(_) => {}
+                WorkPayload::ViewAt { index, .. } => {
+                    work.fields[*index] =
+                        Value::Option(Some(Box::new(Value::Number(out.views.len() as f64))));
+                }
+                WorkPayload::ViewsAt { index, views } => {
+                    let base = out.views.len();
+                    let places = (0..views.len())
+                        .map(|i| Value::Number((base + i) as f64))
+                        .collect();
+                    work.fields[*index] = Value::List(places);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                WorkPayload::ClosureView { index, .. } => {
+                    work.fields[*index] = Value::Number(out.views.len() as f64);
+                }
+                WorkPayload::BodySpecView { index, .. } => {
+                    work.fields[*index] = Value::List(vec![
+                        Value::Number(f64::from(abi::http_body_kind::BYTES)),
+                        Value::Number(out.views.len() as f64),
+                    ]);
+                }
+                WorkPayload::AnswerOwned(_) => {
+                    work.fields.push(Value::Number(out.views.len() as f64));
+                }
+                WorkPayload::StreamOwned { .. } => {
+                    work.fields[2] = Value::Number(out.views.len() as f64);
+                }
             }
+
             let fields = Value::List(work.fields);
             fields.encode(&mut out.records);
-            let body = work.body.as_ref().map_or(0, Vec::len);
-            // What the last record needs.
-            let spare = 64;
-            if head + out.records.len() - start + body + spare > abi::limit::BYTES {
-                out.records.truncate(start);
-                runtime.refuse(work.call, work.request);
-                continue;
+
+            #[cfg(target_arch = "wasm32")]
+            {
+                let payload_bytes = match &work.payload {
+                    WorkPayload::ViewAt { bytes, .. } | WorkPayload::BodySpecView { bytes, .. } => {
+                        bytes.len()
+                    }
+                    WorkPayload::ViewsAt { views, .. } => views.iter().map(Vec::len).sum(),
+                    WorkPayload::AnswerOwned(buf) | WorkPayload::StreamOwned { buf, .. } => {
+                        buf.len()
+                    }
+                    WorkPayload::Record
+                    | WorkPayload::AnswerHandle(_)
+                    | WorkPayload::StreamHandle(_) => 0,
+                };
+                // Room for pending auto-keeps + trailing AGAIN/REOPEN record.
+                let spare = 64 + pending_keeps_reserve * 24;
+                if head + out.records.len() - start + payload_bytes + spare > max_bytes {
+                    out.records.truncate(start);
+                    runtime.refuse_wasm(work.call, work.refuse);
+                    continue;
+                }
+                if count >= work_room
+                    || out.records.len() + view_bytes + payload_bytes + spare > max_bytes
+                {
+                    out.records.truncate(start);
+                    let Value::List(mut fields) = fields else {
+                        unreachable!("it was made a list above")
+                    };
+                    match &work.payload {
+                        WorkPayload::ViewAt { index, .. } => {
+                            fields[*index] = Value::Option(None);
+                        }
+                        WorkPayload::ViewsAt { index, .. } => {
+                            fields[*index] = Value::List(Vec::new());
+                        }
+                        WorkPayload::BodySpecView { index, .. } => {
+                            fields[*index] = Value::List(vec![
+                                Value::Number(f64::from(abi::http_body_kind::BYTES)),
+                                Value::Number(0.0),
+                            ]);
+                        }
+                        WorkPayload::AnswerOwned(_) => {
+                            fields.pop();
+                        }
+                        WorkPayload::StreamOwned { .. } => {
+                            fields[2] = Value::Number(0.0);
+                        }
+                        WorkPayload::Record
+                        | WorkPayload::AnswerHandle(_)
+                        | WorkPayload::StreamHandle(_) => {}
+                    }
+                    runtime
+                        .work
+                        .borrow_mut()
+                        .push_front(Work { fields, ..work });
+                    more = true;
+                    break;
+                }
+                view_bytes += payload_bytes;
             }
-            if count == room || out.records.len() + size + body + spare > abi::limit::BYTES {
+            #[cfg(not(target_arch = "wasm32"))]
+            if count >= work_room {
                 out.records.truncate(start);
                 let Value::List(mut fields) = fields else {
                     unreachable!("it was made a list above")
                 };
-                if work.request.is_some() {
-                    fields.pop();
-                    fields.pop();
+                match &work.payload {
+                    WorkPayload::ViewAt { index, .. } => {
+                        fields[*index] = Value::Option(None);
+                    }
+                    WorkPayload::ViewsAt { index, .. } => {
+                        fields[*index] = Value::List(Vec::new());
+                    }
+                    WorkPayload::ClosureView { index, .. } => {
+                        fields[*index] = Value::Number(0.0);
+                    }
+                    WorkPayload::BodySpecView { index, .. } => {
+                        fields[*index] = Value::List(vec![
+                            Value::Number(f64::from(abi::http_body_kind::BYTES)),
+                            Value::Number(0.0),
+                        ]);
+                    }
+                    WorkPayload::AnswerOwned(_) => {
+                        fields.pop();
+                    }
+                    WorkPayload::StreamOwned { .. } => {
+                        fields[2] = Value::Number(0.0);
+                    }
+                    WorkPayload::Record
+                    | WorkPayload::AnswerHandle(_)
+                    | WorkPayload::StreamHandle(_) => {}
                 }
                 runtime
                     .work
@@ -832,14 +1164,114 @@ impl<A: App> Open<A> {
                 more = true;
                 break;
             }
+
             count += 1;
-            size += body;
-            out.bodies.extend(work.body);
+            match work.payload {
+                WorkPayload::Record => {}
+                WorkPayload::AnswerHandle(hold) | WorkPayload::StreamHandle(hold) => {
+                    // Dropping `hold` after writing `ANSWER_HANDLE` / `STREAM_EMIT_HANDLE` queues
+                    // `RELEASE` below if kept across turns, or skips `KEEP`+`RELEASE` if same-turn.
+                    drop(hold);
+                }
+                WorkPayload::ViewAt { bytes: body, .. }
+                | WorkPayload::BodySpecView { bytes: body, .. } => {
+                    let view = abi::View {
+                        handle: 0,
+                        bytes: abi::Bytes {
+                            data: body.as_ptr(),
+                            length: body.len(),
+                        },
+                    };
+                    out._backings.push(OutBacking::Body(body));
+                    out.views.push(view);
+                }
+                WorkPayload::ViewsAt { views, .. } => {
+                    for body in views {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let buf = Arc::new(SlabBuf::from_raw_bytes(body));
+                            out.views.push(crate::table::into_raw_view(buf));
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let view = abi::View {
+                                handle: 0,
+                                bytes: abi::Bytes {
+                                    data: body.as_ptr(),
+                                    length: body.len(),
+                                },
+                            };
+                            out._backings.push(OutBacking::Body(body));
+                            out.views.push(view);
+                        }
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                WorkPayload::ClosureView { mut closure, .. } => {
+                    let body = closure.take_bytes();
+                    let view = abi::View {
+                        handle: 0,
+                        bytes: abi::Bytes {
+                            data: body.as_ptr(),
+                            length: body.len(),
+                        },
+                    };
+                    out._backings.push(OutBacking::Body(body));
+                    out.views.push(view);
+                }
+                WorkPayload::AnswerOwned(buf) | WorkPayload::StreamOwned { buf, .. } => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        out.views.push(crate::table::into_raw_view(buf));
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        let view = abi::View {
+                            handle: 0,
+                            bytes: abi::Bytes {
+                                data: buf.bytes().as_ptr(),
+                                length: buf.len(),
+                            },
+                        };
+                        out._backings.push(OutBacking::Slab(buf));
+                        out.views.push(view);
+                    }
+                }
+            }
         }
+
+        // Emit `EXACT_KEEP` for any incoming `Table<T>` still alive after this turn's work, and
+        // emit `EXACT_RELEASE` for previously kept tables whose last clone dropped.
         let mut state = runtime.shared.state();
+        let auto_keep_cap = room.saturating_sub(count);
+        let mut auto_keeps = Vec::new();
+        for (&handle, entry) in state.held.iter_mut() {
+            if entry.pending_keep && auto_keeps.len() < auto_keep_cap {
+                entry.pending_keep = false;
+                entry.kept_sent = true;
+                auto_keeps.push(handle);
+            }
+        }
+        let release_cap = room.saturating_sub(count + auto_keeps.len());
+        let release_count = state.free.len().min(release_cap);
+        let releases: Vec<u64> = state.free.drain(..release_count).collect();
         state.turning = false;
-        let ready = !state.ready.is_empty() || !state.free.is_empty();
+        let ready = !state.ready.is_empty()
+            || !state.free.is_empty()
+            || !state.ready_streams.is_empty()
+            || state.refresh_all
+            || !state.refresh_names.is_empty();
         drop(state);
+
+        for handle in auto_keeps {
+            record(abi::work::KEEP, Some(handle), &mut out.records);
+            count += 1;
+        }
+        for handle in releases {
+            record(abi::work::RELEASE, Some(handle), &mut out.records);
+            count += 1;
+        }
+
         // A library that closes waits for its answers, and not for calls that go on.
         let reopen = !more && runtime.reopen.get();
         if more || ready || reopen {
@@ -851,18 +1283,12 @@ impl<A: App> Open<A> {
             count += 1;
         }
         out.records[1..5].copy_from_slice(&(count as u32).to_le_bytes());
-        let bytes = |bytes: &Vec<u8>| abi::Bytes {
-            data: bytes.as_ptr(),
-            length: bytes.len(),
-        };
-        let view = |body| abi::View {
-            handle: 0,
-            bytes: bytes(body),
-        };
-        out.views = out.bodies.iter().map(view).collect();
         let out = self.out.insert(out);
         abi::Batch {
-            records: bytes(&out.records),
+            records: abi::Bytes {
+                data: out.records.as_ptr(),
+                length: out.records.len(),
+            },
             views: out.views.as_ptr(),
             view_count: out.views.len(),
         }

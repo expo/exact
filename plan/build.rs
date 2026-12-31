@@ -362,10 +362,10 @@ fn validate(schema: &Schema) {
                 i > base_len
                     && !matches!(
                         t.name.as_str(),
-                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials" | "surface_colors" | "restoration_state"
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials" | "surface_colors" | "restoration_state" | "skipped_lists"
                     )
             ),
-            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys, dials, surface_colors and restoration_state extend the base decoder"
+            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys, dials, surface_colors, restoration_state and skipped_lists extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -549,6 +549,7 @@ fn main() {
         dials,
         surface_colors,
         restoration_state,
+        skipped_lists,
         ..
     } = product::selected(".");
     if flat {
@@ -625,6 +626,9 @@ fn main() {
     }
     if !surface_colors {
         schema.tables.retain(|t| t.name != "surface_colors");
+    }
+    if !skipped_lists {
+        schema.tables.retain(|t| t.name != "skipped_lists");
     }
     schema.opcodes.retain(|op| {
         op.format_extension
@@ -981,21 +985,31 @@ fn main() {
     let _ = writeln!(w, "    pub(crate) const WIDTHS: [u8; 256] = {widths:?};");
     w.push_str(
         "    /// Read the opcode and its raw operands. Numbers retain their IEEE 754 bits.
+    #[inline(always)]
     pub fn read_raw(r: &mut crate::bytes::Reader<'_>) -> Option<(Self, [u64; 3])> {
-        let op = Self::from_wire(r.u8().ok()?)?;
-        let args = match op {
+        r.consume(|bytes| {
+            Some(match *bytes.split_off_first()? {
 ",
     );
     for op in &schema.opcodes {
         let mut args = vec!["0".to_owned(); 3];
         for (i, operand) in op.operands.iter().enumerate() {
-            let bits = codec_width(&parse_codec(operand)) * 8;
-            assert!(bits != 64 || (op.name == "Number" && i == 0));
-            args[i] = format!("r.u{bits}().ok()? as u64");
+            let n = codec_width(&parse_codec(operand));
+            assert!(n != 8 || (op.name == "Number" && i == 0));
+            args[i] = format!(
+                "u{}::from_le_bytes(bytes.split_off(..{n})?.try_into().unwrap()) as u64",
+                n * 8
+            );
         }
-        let _ = writeln!(w, "            Self::{} => [{}],", op.name, args.join(", "));
+        let _ = writeln!(
+            w,
+            "                {} => (Self::{}, [{}]),",
+            op.wire_id,
+            op.name,
+            args.join(", ")
+        );
     }
-    w.push_str("        };\n        Some((op, args))\n    }\n");
+    w.push_str("                _ => return None,\n            })\n        })\n    }\n");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
 
@@ -1189,7 +1203,7 @@ fn main() {
             );
         }
     }
-    let _ = writeln!(w, " }}");
+    w.push_str(" self.each_general_function(f); }\n");
     let _ = writeln!(w, "    /// Visit interned strings referenced directly by table fields. Walk code operands separately.");
     let _ = write!(
         w,

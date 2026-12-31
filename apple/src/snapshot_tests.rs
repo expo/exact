@@ -137,6 +137,21 @@ fn a_nodes_place_follows_the_applied_scenes_order() {
             (&exchanged as *const Revision).cast()
         ));
         assert_eq!(places(h), [1, 2, 3, 0, -1]);
+        // The shift for 9 would put 8 at an occupied but incorrect position.
+        let mut mixed = scene(3, [3, 9]);
+        mixed.nodes.swap(1, 2);
+        assert!(exact_snapshot_apply(h, ptr::from_ref(&mixed).cast()));
+        assert_eq!(places(h), [1, 2, 3, 0, -1]);
+        let empty = Revision {
+            header: Header {
+                revision: 4,
+                roots: 0,
+                ..mixed.header
+            },
+            ..Revision::default()
+        };
+        assert!(exact_snapshot_apply(h, ptr::from_ref(&empty).cast()));
+        assert_eq!(places(h), [-1; 5]);
         exact_snapshot_free(h);
     }
 }
@@ -995,8 +1010,9 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let _ = exact_snapshot_order(snap, &mut ord_len);
         assert_eq!(ord_len, 301);
         let mut name_len = 0usize;
-        let _ = exact_snapshot_name(snap, 3, &mut name_len);
+        let name = exact_snapshot_name(snap, 3, &mut name_len);
         assert_eq!(name_len, 1024);
+        assert_eq!(name, exact_snapshot_text(snap, 3, &mut name_len));
         let mut ent_len = 0usize;
         let ent_ptr = exact_snapshot_entries(snap, &mut ent_len);
         let burst_entries = core::slice::from_raw_parts(ent_ptr, ent_len).to_vec();
@@ -1087,11 +1103,9 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
     }
 }
 
-#[test]
-fn structural_order_handles_a_deep_scene_on_a_small_stack() {
+fn chain(depth: u32) -> Revision {
     use exact_scene::*;
-    let depth = 32_768;
-    let revision = Revision {
+    Revision {
         header: Header {
             session: 1,
             generation: 1,
@@ -1113,7 +1127,14 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
             .collect(),
         children: (1..=depth).collect(),
         ..Revision::default()
-    };
+    }
+}
+
+#[test]
+fn structural_order_handles_a_deep_scene_on_a_small_stack() {
+    let depth = 32_768;
+    let mut revision = chain(depth);
+    revision.nodes[0].flags = exact_scene::flag::AUTHOREDINERT;
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || unsafe {
@@ -1125,6 +1146,47 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
                 .iter()
                 .copied()
                 .eq(1..=depth));
+            assert!(exact_snapshot_inert(snap, depth));
+            exact_snapshot_free(snap);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(exact_native)]
+#[test]
+fn native_coverage_checks_eight_ancestors_then_walks_on_a_small_stack() {
+    use exact_scene::{Covered, Header, Table};
+
+    let depth = 32_768;
+    let mut revision = chain(depth);
+    revision.header.tables |= Header::table_bit(Table::Covered as u32);
+    revision.covered.push(Covered::new(17, 1));
+    // The first and ninth ancestors would share a slot. Give the first
+    // the seventh's slot so a ninth write stays visible.
+    let parent = depth as usize - 2;
+    revision.nodes[parent].node = depth + 1;
+    revision.children[parent] = depth + 1;
+
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || unsafe {
+            let snap = exact_snapshot_create();
+            assert!(exact_snapshot_apply(snap, ptr::from_ref(&revision).cast()));
+            let held = &*snap.cast::<Held>();
+            assert!(held.scene.has_covered());
+            assert!(exact_snapshot_inert(snap, depth));
+            assert_eq!(held.cached_inert(depth - 8), Some(true));
+            assert_eq!(held.cached_inert(depth - 9), None);
+
+            // Reading order excludes inert nodes in one pass down the chain.
+            let live = revision
+                .children
+                .iter()
+                .copied()
+                .filter(|&id| !exact_snapshot_inert(snap, id));
+            assert!(live.eq(held.scene.reading_order()));
             exact_snapshot_free(snap);
         })
         .unwrap()
@@ -1295,4 +1357,119 @@ fn the_tables_of_a_node_follow_each_revision() {
     tables.sides.fonts.clear();
     assert_eq!(shows(&tables), [text, text, 0, 0]);
     unsafe { exact_snapshot_free(held) };
+}
+
+/// A list of `rows`, each a box of two, and wider with its number.
+fn listed(rows: std::ops::Range<u32>, moved: f32) -> exact_scene::Tables {
+    use exact_scene::*;
+    let item = |node, y, width, children| Item {
+        node: Node {
+            node,
+            generation: 1,
+            kind: Kind::Box as u32,
+            y,
+            width,
+            height: 10.,
+            flags: if node == 2 { flag::SCROLLS } else { 0 },
+            ..Node::default()
+        },
+        children,
+    };
+    let mut items = vec![item(1, moved, 100., vec![2])];
+    items.push(item(
+        2,
+        0.,
+        100.,
+        rows.clone().map(|row| row * 10).collect(),
+    ));
+    let mut scene = Tables::default();
+    for row in rows {
+        let node = row * 10;
+        items.push(item(node, row as f32 * 10., node as f32, vec![node + 1]));
+        items.push(item(node + 1, 0., 5., vec![]));
+        let paint = Paint {
+            node,
+            background_light: row,
+            ..Paint::default()
+        };
+        Paint::of_mut(&mut scene.sides).insert(node.into(), (paint, String::new()));
+    }
+    (scene.roots, scene.items) = (vec![1], items);
+    scene
+}
+
+#[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+#[test]
+fn the_engines_thread_brings_the_hosts_next_copy() {
+    use exact_scene::*;
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut next = |scene, is_whole| {
+        if is_whole {
+            producer.refused();
+        }
+        let revision = producer.next(scene).unwrap().unwrap();
+        let header = revision.header;
+        let taken = Acknowledgement::new(1, header.revision, header.generation);
+        producer.acknowledge(&taken).unwrap();
+        revision
+    };
+    unsafe {
+        let (plain, copied) = (exact_snapshot_create(), exact_snapshot_create());
+        let apply = |raw, revision: &Revision| {
+            assert!(exact_snapshot_apply(raw, ptr::from_ref(revision).cast()));
+        };
+        let whole = next(listed(1..5, 0.), false);
+        let both = |revision: &Revision| {
+            apply(plain, revision);
+            apply(copied, revision);
+        };
+        both(&whole);
+        let ahead = ahead::Ahead::of(copied).unwrap();
+        let whole_of = |raw| *Box::from_raw(exact_snapshot_whole(raw).cast::<Revision>());
+        let same = |at: u32| {
+            let tables = |raw| Tables::of(&whole_of(raw)).unwrap();
+            assert_eq!(tables(plain), tables(copied), "{at}");
+            let lists = |raw| {
+                let mut count = 0;
+                let order = exact_snapshot_order(raw, &mut count);
+                let order = std::slice::from_raw_parts(order, count).to_vec();
+                let all = exact_snapshot_all(raw, &mut count);
+                (order, std::slice::from_raw_parts(all, count).to_vec())
+            };
+            assert_eq!(lists(plain), lists(copied), "{at}");
+            let extent = |raw| {
+                let (mut width, mut height) = (0., 0.);
+                exact_snapshot_scroll_extent_inset(raw, 2, 1., &mut width, &mut height);
+                (width, height)
+            };
+            assert_eq!(extent(plain), extent(copied), "{at}");
+            #[cfg(all(exact_native, exact_popovers))]
+            assert_eq!(modal_panels(plain), modal_panels(copied), "{at}");
+        };
+        same(0);
+        for at in 1..12 {
+            // Rows come and go, one revision moves all, and one has the whole scene.
+            let first = 1 + at / 3 * 2;
+            let scene = listed(first..first + 4 + at % 3, (at / 5) as f32);
+            let revision = next(scene, at == 8);
+            // The thread does not see each one.
+            let is_seen = at != 4;
+            if is_seen {
+                ahead.prepare(&revision);
+            }
+            both(&revision);
+            // The host opens a panel, which the copy that comes next has not seen.
+            #[cfg(all(exact_native, exact_popovers))]
+            if matches!(at, 2 | 9) {
+                for raw in [plain, copied] {
+                    assert!(exact_snapshot_set_modal_panel(raw, 2, at == 2));
+                }
+            }
+            // After the one that it missed, the copy needs a whole scene.
+            assert_eq!(ahead.is_taken(), !(5..8).contains(&at), "{at}");
+            same(at);
+        }
+        exact_snapshot_free(plain);
+        exact_snapshot_free(copied);
+    }
 }

@@ -674,6 +674,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let args = crate::content_box::arguments(content);
             return self.deliver_action_args(id, kind, &args, writes);
         }
+        #[cfg(feature = "intersections")]
+        if matches!(action, exact_engine_api::FieldAction::Truncation) {
+            let kind = exact_plan::EventKind::Truncationchange;
+            let cut = self.text_is_cut(node);
+            let Some(cut) = cut.filter(|_| session.handler(id, kind).is_some()) else {
+                return Verdict::Dropped;
+            };
+            drop(reader);
+            return self.deliver_action_args(id, kind, &[Value::Bool(cut)], writes);
+        }
         if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }
@@ -1218,7 +1228,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     #[cfg(not(any(exact_core_product, exact_engine_development)))]
-    pub(super) fn visible_mount(&self, id: SlotId) -> Option<u32> {
+    pub(crate) fn visible_mount(&self, id: SlotId) -> Option<u32> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
         let open = session.open_modals().unwrap_or_default();

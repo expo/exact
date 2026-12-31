@@ -372,7 +372,7 @@ function browserInput(host,verb,id,motion,testing){
   const scrolls=value=>/^(auto|scroll)$/.test(value);
   const horizontal=!scrolls(style.overflowY)&&scrolls(style.overflowX);
   const actionable=n=>n.matches('button,input,select,textarea,a[href],summary,[role="button"]')||
-    n.onclick||Object.keys(n._events||{}).some(key=>key.startsWith('click:'));
+    n.onclick||Object.keys(n._events||{}).some(key=>/^click(:|$)/.test(key));
   const eligible=verb==='scroll'?scrolls(horizontal?style.overflowX:style.overflowY):
     verb==='type'?node.matches('input:read-write,textarea:read-write')||node.isContentEditable:
     verb==='enter'?node.matches('input:read-write[data-submit]')&&node.form:
@@ -812,13 +812,11 @@ async function nextRequest({rest}){
   }
   return found&&{...found,work:released(found.work)};
 }
-// The browser receives a response or a lost connection from the network. No network gives the
-// other failures, so the app's record of the request takes them.
 async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
   const url=await evaluate(`exactRequests.url(${ticket})`);
   if(!url)return false;
   const send=own=>evaluate(`exactRequests.send(${ticket},${JSON.stringify(own)})`);
-  if(failure&&failure.kind!=='Network'){await send(failure);return true;}
+  if(failure){await send(failure);return true;}
   let refused;
   const paused=async({sessionId,method,params})=>{
     if(sessionId!==page||method!=='Fetch.requestPaused')return;
@@ -830,7 +828,6 @@ async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
     const fulfil=(responseCode,responseHeaders,body)=>call('Fetch.fulfillRequest',{requestId,responseCode,responseHeaders,body});
     if(request.method==='OPTIONS')return fulfil(204,[...cors,admit('Allow-Methods',own['access-control-request-method']),
       admit('Allow-Headers',own['access-control-request-headers']??'')]);
-    if(failure)return call('Fetch.failRequest',{requestId,errorReason:'ConnectionFailed'});
     const given=response.headers.filter(([name])=>!/^access-control-/i.test(name)).map(([name,value])=>({name,value}));
     // A server with web sign-in confirms the login of each request.
     const login=own['exact-login'];
@@ -1381,6 +1378,19 @@ try{
       if(authored&&record.play_stream){
         await evaluate(`exactRequests.play(${JSON.stringify(record.play_stream)})`);
         emit({played:true});
+        continue;
+      }
+      if(authored&&record.stream_fetch){
+        emit({answered:await evaluate(`exactRequests.streamFetch(${JSON.stringify(record.stream_fetch)})`)});
+        continue;
+      }
+      if(authored&&record.open_socket){
+        await evaluate(`exactRequests.openSocket(${JSON.stringify(record.open_socket)})`);
+        emit({opened:true});
+        continue;
+      }
+      if(authored&&record.drain_socket_sent){
+        emit({sent:await evaluate('exactRequests.drainSocketSent()')});
         continue;
       }
       if(authored&&record.skip_request){

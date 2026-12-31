@@ -88,6 +88,10 @@ func measurePlainTextMac(
   _: T, _: NSAttributedString, _: CGRect, _: CGContext
 ) {}
 
+@inline(__always) func fontLine<T>(_: T, _: @autoclosure () -> CTFont)
+  -> (pitch: CGFloat, first: CGFloat, height: CGFloat)?
+{ nil }
+
 /// Session-free CoreText measurement helper for `ExactStyledMeasure` (`LLP 1252` D4).
 func measureStyledTextMac(
   _ runs: UnsafePointer<ExactSceneMeasureRun>?, _ count: Int,
@@ -100,12 +104,20 @@ func measureStyledTextMac(
       UnsafeBufferPointer(start: runs, count: count),
       UnsafeBufferPointer(start: bytes, count: byteCount), paragraph.pointee
     )
-    let lineHeight: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+    let authored = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+    let leading = fontLine(authored, runFont(p.strut))
+    let lineHeight = leading?.pitch ?? authored
     let clamp = macWhitespaceIsNowrap(p.whitespace) ? 1 : Int(p.clamp)
     let offer = macWhitespaceWraps(p.whitespace) ? width : Float.infinity
     var breaks: CFStringTokenizer?
     func answer(_ lines: ExactSceneMetrics, _ width: Float) {
       out.pointee = lines
+      if let leading, lines.height > 0 {
+        out.pointee.baseline = Float(leading.first)
+        out.pointee.height +=
+          MacTextBox.endsAtBaseline(p)
+          ? Float(leading.first) - lines.baseline : Float(leading.height - leading.pitch)
+      }
       if offer == 0 && offer.sign == .minus { out.pointee.width = width }
     }
     func runFont(_ s: ExactSceneResolvedStyle) -> NSFont {
@@ -130,8 +142,7 @@ func measureStyledTextMac(
           as CFDictionary
       let content = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
       let label = strutted(
-        inLanguage(content, run, arena), font as CTFont, field: p.field == 1,
-        editorWidth: p.field >= 2 ? offer : nil)
+        inLanguage(content, run, arena), font as CTFont, field: p.field == 1)
       if let metrics = verticalMetrics(p, label, runFont(p.strut), lineHeight, offer) {
         out.pointee = metrics
         return
@@ -362,11 +373,18 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
 // An app with fonts of its own links the concrete overloads. The system fonts have no line gap.
 @inline(__always) func normalBox<T>(_: T) -> (above: CGFloat, below: CGFloat)? { nil }
 @inline(__always) func strutted<T>(
-  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false, editorWidth: Float? = nil
+  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false
 ) -> T { text }
 @inline(__always) func normalLine(_: some NSFont) -> (height: CGFloat, offset: CGFloat)? { nil }
 @inline(__always) func omitsLineGap(_: some NSTextView, _: Bool) {}
 @inline(__always) func readerLines<T>(_ text: T, _: some NSTextView) -> T { text }
+
+// TextKit rounds the descent. Only the spacing between lines changes.
+func macLeading(_ height: CGFloat?, _ font: NSFont) -> (line: CGFloat, spacing: CGFloat)? {
+  guard let leading = fontLine(height, font) else { return nil }
+  let line = leading.first - font.descender.rounded()
+  return (line, leading.pitch - line)
+}
 
 private func macParagraphStyle(_ height: CGFloat?) -> NSMutableParagraphStyle {
   let style = NSMutableParagraphStyle()
@@ -652,6 +670,7 @@ struct MacLabelText: Hashable {
 struct MacLabel: Hashable {
   // Synthesized equality compares inexpensive style fields before the text and runs.
   let alignment: NSTextAlignment
+  let direction: NSWritingDirection
   let decoration: UInt32
   let spacing: Float
   let lineHeight: CGFloat?
@@ -724,6 +743,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   private var boxPaint: LabelPaint?
 
   func resetForRecycle(live: Bool = false) {
+    removeMacTextShadow(self)
     clearMacCollection()
     let reader = MacParagraph.reader(self)
     reader?.removeFromSuperview()
@@ -746,9 +766,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
-    alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, keepsEnd: Bool = false, tightening: Bool? = nil,
-    whitespace: UInt32,
+    alignment: NSTextAlignment, direction: NSWritingDirection = .natural, decoration: UInt32,
+    spacing: Float, lineHeight: CGFloat?, clamp: Int, ellipsis: Bool, keepsEnd: Bool = false,
+    tightening: Bool? = nil, whitespace: UInt32,
     paint: ExactScenePaint? = nil,
     runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets(),
     smoothing: MacSmoothing = MacSmoothing(), lineInk: TextLineInk = TextLineInk(),
@@ -757,8 +777,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
     let next = MacLabel(
-      alignment: alignment, decoration: decoration, spacing: spacing, lineHeight: lineHeight,
-      clamp: effectiveClamp,
+      alignment: alignment, direction: direction, decoration: decoration, spacing: spacing,
+      lineHeight: lineHeight, clamp: effectiveClamp,
       clips: !macWhitespaceWraps(whitespace) && !(ellipsis && effectiveClamp == 1),
       ellipsis: ellipsis, keepsEnd: keepsEnd, tightening: tightening,
       inset: CGPoint(x: insets.left, y: insets.top),
@@ -801,8 +821,12 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   private func makeAttributed(_ label: MacLabel, _ color: Any, dark: Bool? = nil)
     -> NSAttributedString
   {
-    let style = label.lineHeight.map(macParagraphStyle) ?? NSMutableParagraphStyle()
-    style.alignment = label.alignment
+    let style = macParagraphStyle(label.lineHeight)
+    if let leading = macLeading(label.lineHeight, label.font) {
+      (style.minimumLineHeight, style.maximumLineHeight) = (leading.line, leading.line)
+      style.lineSpacing = leading.spacing
+    }
+    (style.alignment, style.baseWritingDirection) = (label.alignment, label.direction)
     if label.ellipsis {
       style.allowsDefaultTighteningForTruncation =
         label.tightening ?? (label.spacing == 0 && !hasSpacedRun(label.runs))
@@ -854,17 +878,18 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     guard let layer else { return }
     let drawing = macViewAppearance(self)
     let dark = macAppearanceIsDark(drawing)
-    if let boxPaint {
+    if !macosIsUniform, let boxPaint {
       applySurfacePaint(boxPaint.row, dark: dark, clampRadius: true)
       paintedBox = true
     } else {
       clearBoxPaint()
     }
-    backgroundTransition.painted(layer)
+    backgroundTransition.painted(macShadowBackground(self) ?? layer)
     let reader = MacParagraph.reader(self)
     if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
     // The pills of a paragraph with a reader show behind its text.
     if macosHasInlinePills { trimInk?.zPosition = reader == nil ? 0 : -1 }
+    if let reader, drawMacReaderShadow(self, reader, drawing) { return }
     guard let label, !label.text.isEmpty, reader == nil || label.runs.hasPills else {
       return clearDisplay()
     }
@@ -896,7 +921,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     var origins = [CGPoint](repeating: .zero, count: limit)
     CTFrameGetLineOrigins(frame, CFRange(location: 0, length: limit), &origins)
 
-    let (fixed, gap) = (fixedLine(label.lineHeight), lineRoom(label.lineHeight))
+    let requested = fontLine(label.lineHeight, label.font)
+    let (fixed, gap) = (requested?.pitch ?? fixedLine(label.lineHeight), lineRoom(label.lineHeight))
     var content = CGSize(width: 0, height: gap * CGFloat(max(0, limit - 1)))
     for i in origins.indices {
       origins[i].y = pathHeight - origins[i].y
@@ -905,7 +931,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         let metrics = macLineMetrics(lines[i], fixed)
         if boxed {
           let top = content.height - gap * CGFloat(max(0, limit - 1) - i)
-          origins[i].y = top + metrics.baseline
+          origins[i].y = top + (requested?.first ?? metrics.baseline)
         }
         content.width = max(content.width, metrics.width)
         content.height += metrics.height
@@ -936,6 +962,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   )? {
     guard macosHasScroll || macosHasTypography, label.runs.joined == nil,
       label.lineHeight == nil, label.decoration == 0,
+      label.direction == .natural || ascii && label.direction == .leftToRight,
       label.text.utf8.count <= 256, ascii || !macNeedsTextFrame(label.text)
     else { return nil }
     let attrs: CFDictionary =
@@ -1055,6 +1082,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       attributedString: text.attributedSubstring(
         from: NSRange(location: start, length: end - start)))
     let paragraph = NSMutableParagraphStyle()
+    paragraph.baseWritingDirection = label.direction
     (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
       (label.alignment, .byTruncatingTail, label.tightens)
     // AppKit positions the baseline using every font before the first
@@ -1098,6 +1126,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       return
     }
     let paragraph = NSMutableParagraphStyle()
+    paragraph.baseWritingDirection = label.direction
     (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
       (
         label.alignment, label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail,
@@ -1138,6 +1167,8 @@ final class SceneLinkTextView: MacLinkControl {
 
   override init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame)
+    // The uniform renderer draws the text.
+    textView.isHidden = macosIsUniform
     addSubview(textView)
   }
 
@@ -1214,6 +1245,14 @@ class SceneDrawingView: SceneIdentifiedView {
   }
 }
 
+@inline(__always) private func macShadowInk<T>(_: T) -> CALayer? { nil }
+@inline(__always) func removeMacTextShadow<T>(_: T) {}
+@inline(__always) private func drawMacTextShadow<T>(_: T, _: CGImage?, _: CGFloat) {}
+@inline(__always) private func drawMacReaderShadow<T>(_: T, _: NSTextView, _: NSAppearance) -> Bool
+{
+  false
+}
+
 // The layer owns the image. Retain only the inputs needed to detect an unchanged draw.
 class SceneBitmapView: SceneDrawingView {
   var bitmapHeight: CGFloat { bounds.height }
@@ -1238,6 +1277,8 @@ class SceneBitmapView: SceneDrawingView {
   }
   override func clearDisplay() {
     bitmap = nil
+    macShadowInk(self)?.contents = nil
+    drawMacTextShadow(self, nil, 1)
     super.clearDisplay()
   }
 
@@ -1245,8 +1286,8 @@ class SceneBitmapView: SceneDrawingView {
     _ appearance: NSAppearance, space: CGColorSpace? = nil, target: CALayer? = nil,
     draw: (CGFloat, CGColorSpace) -> CGImage?
   ) {
-    guard let layer = target ?? layer, !isHiddenOrHasHiddenAncestor, bounds.width > 0.5,
-      bounds.height > 0.5
+    guard let layer = macShadowInk(self) ?? target ?? layer, !isHiddenOrHasHiddenAncestor,
+      bounds.width > 0.5, bounds.height > 0.5
     else { return clearDisplay() }
     let scale = backingScale
     let space = macTemplateSpace(self) ?? space ?? macWindowRGBSpace(window)
@@ -1258,6 +1299,7 @@ class SceneBitmapView: SceneDrawingView {
     // On flipped views this pins cropped text to the top left.
     if isFlipped { layer.contentsGravity = .bottomLeft }
     layer.contents = image
+    drawMacTextShadow(self, image, scale)
   }
 
   // Leave two device pixels for antialiasing at the trailing ink edge.

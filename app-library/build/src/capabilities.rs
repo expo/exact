@@ -23,6 +23,14 @@ pub struct AbiConst {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AbiSubEnum {
+    pub rust_mod: &'static str,
+    pub js_prefix: &'static str,
+    pub kt_prefix: &'static str,
+    pub items: &'static [AbiConst],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LanguageRow {
     pub id: &'static str,
     pub label: &'static str,
@@ -139,9 +147,9 @@ pub fn render_rust_abi_constants() -> String {
     writeln!(out, "/// {ABI_SESSION_DOC}").unwrap();
     writeln!(out, "pub const SESSION: u64 = {ABI_SESSION};\n").unwrap();
     out.push_str(
-        "/// Batch and memory limits derived from `capabilities.toml`.\npub mod limit {\n",
+        "/// WebAssembly batch and memory limits derived from `capabilities.toml`.\n/// Native hosts impose no batch or kept-table limit of Exact's own.\npub mod wasm_limit {\n",
     );
-    for lim in ABI_LIMITS {
+    for lim in ABI_WASM_LIMITS {
         writeln!(out, "    /// {}", lim.doc).unwrap();
         writeln!(out, "    pub const {}: usize = {};", lim.name, lim.value).unwrap();
     }
@@ -161,6 +169,16 @@ pub fn render_rust_abi_constants() -> String {
         }
         out.push_str("}\n");
     }
+    for group in ABI_SUB_ENUMS {
+        writeln!(out, "\npub mod {} {{", group.rust_mod).unwrap();
+        for c in group.items {
+            if !c.doc.is_empty() {
+                writeln!(out, "    /// {}", c.doc).unwrap();
+            }
+            writeln!(out, "    pub const {}: u8 = {};", c.name, c.value).unwrap();
+        }
+        out.push_str("}\n");
+    }
     out
 }
 
@@ -173,7 +191,8 @@ pub fn render_c_header_constants() -> String {
         "#define EXACT_SESSION {ABI_SESSION} /* {ABI_SESSION_DOC} */\n"
     )
     .unwrap();
-    for lim in ABI_LIMITS {
+    out.push_str("#ifdef __wasm__\n");
+    for lim in ABI_WASM_LIMITS {
         writeln!(
             out,
             "#define {} {} /* {} */",
@@ -181,7 +200,11 @@ pub fn render_c_header_constants() -> String {
         )
         .unwrap();
     }
-    for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS] {
+    out.push_str("#endif\n");
+    for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS]
+        .into_iter()
+        .chain(ABI_SUB_ENUMS.iter().map(|g| g.items))
+    {
         out.push_str("\nenum {\n");
         for (i, c) in rows.iter().enumerate() {
             let comma = if i + 1 < rows.len() { "," } else { "" };
@@ -196,18 +219,15 @@ pub fn render_c_header_constants() -> String {
     out
 }
 
-/// Renders the delimited generated constants block for `app-library/web/carrier.mjs`.
-pub fn render_js_constants() -> String {
-    let mut out = String::new();
-    writeln!(out, "const VERSION = {ABI_VERSION};").unwrap();
-    writeln!(out, "const SESSION = {ABI_SESSION};").unwrap();
-    for lim in ABI_LIMITS {
-        let prefix = if lim.js_name == "LIMIT_BYTES" {
-            "export const "
-        } else {
-            "const "
-        };
-        writeln!(out, "{prefix}{} = {};", lim.js_name, lim.value).unwrap();
+/// Renders `app-library/web/abi.mjs`.
+pub fn render_js_abi() -> String {
+    let mut out = String::from(
+        "// Generated from app-library/tables/capabilities.toml (P15). Edit the table, never this file.\n",
+    );
+    writeln!(out, "export const VERSION = {ABI_VERSION};").unwrap();
+    writeln!(out, "export const SESSION = {ABI_SESSION};").unwrap();
+    for lim in ABI_WASM_LIMITS {
+        writeln!(out, "export const {} = {};", lim.js_name, lim.value).unwrap();
     }
     out.push('\n');
     for (prefix, rows) in [
@@ -215,9 +235,12 @@ pub fn render_js_constants() -> String {
         ("EVENT", ABI_EVENTS),
         ("WORK", ABI_WORK),
         ("TAG", ABI_VALUE_TAGS),
-    ] {
+    ]
+    .into_iter()
+    .chain(ABI_SUB_ENUMS.iter().map(|g| (g.js_prefix, g.items)))
+    {
         for c in rows {
-            writeln!(out, "const {prefix}_{} = {};", c.name, c.value).unwrap();
+            writeln!(out, "export const {prefix}_{} = {};", c.name, c.value).unwrap();
         }
         out.push('\n');
     }
@@ -237,7 +260,7 @@ pub fn render_kotlin_abi() -> String {
     );
     writeln!(out, "    const val VERSION = {ABI_VERSION}").unwrap();
     writeln!(out, "    const val SESSION = {ABI_SESSION}L").unwrap();
-    for lim in ABI_LIMITS {
+    for lim in ABI_WASM_LIMITS {
         writeln!(out, "    const val {} = {}", lim.kt_name, lim.value).unwrap();
     }
     for (prefix, rows) in [
@@ -245,7 +268,10 @@ pub fn render_kotlin_abi() -> String {
         ("EVENT", ABI_EVENTS),
         ("WORK", ABI_WORK),
         ("TAG", ABI_VALUE_TAGS),
-    ] {
+    ]
+    .into_iter()
+    .chain(ABI_SUB_ENUMS.iter().map(|g| (g.kt_prefix, g.items)))
+    {
         out.push('\n');
         for c in rows {
             writeln!(out, "    const val {prefix}_{} = {}", c.name, c.value).unwrap();
@@ -284,9 +310,9 @@ pub fn render_matrix_markdown() -> String {
     }
 
     out.push_str(
-        "\n## Batch and memory limits\n\n| Limit | Value | Reason |\n| --- | --- | --- |\n",
+        "\n## WebAssembly memory limits\n\nNative hosts impose no batch size, record count, or kept-table limit of Exact's own; tables are limited only by IBSL v1's 32-bit offsets (4 GiB) and host memory.\n\n| Limit | Value | Reason |\n| --- | --- | --- |\n",
     );
-    for lim in ABI_LIMITS {
+    for lim in ABI_WASM_LIMITS {
         writeln!(out, "| `{}` | {} | {} |", lim.c_name, lim.value, lim.reason).unwrap();
     }
 

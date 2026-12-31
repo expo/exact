@@ -14,7 +14,7 @@ use exact_scene::{flag, text::StyledPlatform, ClipRect, ScrollExtent, Sides};
 
 mod keyboard;
 mod measure;
-mod owner;
+pub(crate) mod owner;
 mod window;
 
 pub(crate) use measure::*;
@@ -669,17 +669,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.resize_placed(sample_in, gap)
     }
 
+    /// A pane changes the page constraints without changing the window that
+    /// exactViewport observes. Otherwise a breakpoint can close its own pane.
+    #[cfg(not(exact_core_no_std))]
+    pub fn resize_beside_sidebar(&mut self, page: Viewport, window_width: f32) -> Verdict {
+        let mut next = self.viewport_sample();
+        next.width = page.width;
+        next.height = page.height;
+        next.font = page.font;
+        let gap = self.window.layout_env().keyboard_gap;
+        self.resize_placed_at::<true>(next, gap, None, None, false, window_width)
+    }
+
     /// Change the preferences alone. The host has not measured a keyboard by reporting them.
     pub fn resize_preferences(&mut self, preferences: u32) -> Verdict {
         let mut next = self.viewport_sample();
         next.preferences = preferences;
         let gap = self.window.layout_env().keyboard_gap;
-        self.resize_placed_at::<true>(next, gap, None, None, false)
+        let width = self.window.points.map_or(next.width, |points| points[0]);
+        self.resize_placed_at::<true>(next, gap, None, None, false, width)
     }
 
     /// Commit the host measurement and the clearance already supplied by placement together.
     pub fn resize_placed(&mut self, sample_in: ViewportSample, gap: f32) -> Verdict {
-        self.resize_placed_at::<true>(sample_in, gap, None, None, true)
+        self.resize_placed_at::<true>(sample_in, gap, None, None, true, sample_in.width)
     }
 
     /// Install the document's native targets and viewport as a single sample.
@@ -701,7 +714,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !bands.valid() {
             return Verdict::AppRefused;
         }
-        self.resize_placed_at::<true>(sample, gap, None, Some(bands), true)
+        self.resize_placed_at::<true>(sample, gap, None, Some(bands), true, sample.width)
     }
 
     fn resize_placed_at<const DRAIN: bool>(
@@ -711,6 +724,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         window: Option<exact_engine_api::WindowInsets>,
         document: Option<NativeReport<'_>>,
         reports_keyboard: bool,
+        window_width: f32,
     ) -> Verdict {
         self.log.resize_refused = None;
         if !gap.is_finite() || gap < 0. || sample_in.validate().is_err() {
@@ -725,7 +739,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(next_insets) = core_env.safe_area_units() else {
             return Verdict::AppRefused;
         };
-        let prev_env = self.window.layout_env();
+        let mut prev_env = self.window.layout_env();
+        // Unless something reads the window exactly, it is kept in layout units, and a host measures in fractions.
+        if self.window.env.is_none()
+            && (next, next_insets) == (self.window.viewport, self.window.insets)
+        {
+            (prev_env.viewport, prev_env.safe_area) = (core_env.viewport, core_env.safe_area);
+        }
         core_env.display_corner = prev_env.display_corner;
         #[cfg(exact_mac_margins)]
         {
@@ -788,7 +808,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             previous.cloned()
         };
-        let points = [sample_in.width, sample_in.height];
+        let points = [window_width, sample_in.height];
         let viewport_changed = next != self.window.viewport
             || body != self.window.body
             || self.window.points.is_some_and(|old| points != old);
@@ -845,6 +865,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let epoch = session.reader().epoch();
             let vp_sample = Sample {
+                points,
                 preferences: sample_in.preferences,
                 ..Sample::from_env(&core_env)
             };
@@ -873,7 +894,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         self.finish_resize(
-            viewport,
+            Viewport {
+                width: window_width,
+                ..viewport
+            },
             next,
             body,
             viewport_changed || published,
@@ -881,7 +905,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         );
         self.window.insets = next_insets;
         let default_fold = exact_core::layout_seam::ViewportFold::continuous();
-        if chain.is_some()
+        if window_width != viewport.width
+            || chain.is_some()
             || keyboard_reported
             || core_env.titlebar_area.is_some()
             || core_env.window_content.is_some()
@@ -1049,6 +1074,10 @@ pub(super) fn sample(v: Viewport) -> Result<Option<(Constraints, BodyFont)>, Lay
     }
 }
 
+/// The engine that reloads a plan has the same one.
+#[cfg(exact_tier2_text)]
+pub(super) type Tier2Driver = Rc<core::cell::RefCell<Tier2DriverHook>>;
+
 #[cfg(exact_tier2_text)]
 pub(super) enum Tier2DriverHook {
     Override(Box<dyn FnMut() -> Box<dyn LayoutDriver>>),
@@ -1057,6 +1086,10 @@ pub(super) enum Tier2DriverHook {
 
 #[cfg(exact_tier2_text)]
 impl Tier2DriverHook {
+    fn shared(self) -> Tier2Driver {
+        Rc::new(core::cell::RefCell::new(self))
+    }
+
     pub(super) fn apply(&mut self, inputs: &mut SessionInputs) {
         match self {
             Self::Override(make) => inputs.driver_instance = Some(make()),
@@ -1077,7 +1110,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         factory: Box<dyn FnMut() -> Box<dyn LayoutDriver>>,
         host_handle: Box<dyn Any>,
     ) {
-        self.host.tier2_driver = Some(Tier2DriverHook::Override(factory));
+        self.host.tier2_driver = Some(Tier2DriverHook::Override(factory).shared());
         self.host.tier2_handle = Some(host_handle);
     }
 
@@ -1090,7 +1123,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         attach: Box<dyn FnMut() -> ShaperAttachHook>,
         host_handle: Box<dyn Any>,
     ) {
-        self.host.tier2_driver = Some(Tier2DriverHook::Attach(attach));
+        self.host.tier2_driver = Some(Tier2DriverHook::Attach(attach).shared());
         self.host.tier2_handle = Some(host_handle);
     }
 

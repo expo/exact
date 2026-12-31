@@ -8,11 +8,11 @@ import exact.app.Export
 import exact.app.Http
 import exact.app.Kept
 import exact.app.RawBytes
-import exact.app.Table
+import exact.app.RawTable
 import exact.app.Value
 import exact.app.awaitAll
 import exact.app.byteLength
-import exact.app.coroutineScope
+import exact.app.taskScope
 import exact.app.getDoubleLE
 import exact.app.getIntLE
 import exact.app.reopen
@@ -33,6 +33,8 @@ internal val SOURCE_NAMES = listOf(
     "reading",
     "fanOut",
     "spawnWork",
+    "makeTable",
+    "echoTable",
 )
 
 internal class Crash : RuntimeException("the test asked for it")
@@ -90,7 +92,7 @@ class Notes(private val afterFailure: Boolean) : App {
         state.markClosing()
     }
 
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value {
+    override suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value {
         return when {
             source == "addNote" && args.size == 1 && tables.isEmpty() -> {
                 val title = args[0].text ?: throw ExactError.code("E_ARGUMENTS", source)
@@ -130,7 +132,7 @@ class Notes(private val afterFailure: Boolean) : App {
             }
             source == "fanOut" && args.size == 1 && tables.isEmpty() -> {
                 val n = args[0].number?.toInt() ?: throw ExactError.code("E_ARGUMENTS", source)
-                val replies = coroutineScope {
+                val replies = taskScope {
                     (0 until n).map {
                         async { Http.get(NOTES_URL).timeout(2500L).send() }
                     }.awaitAll()
@@ -143,6 +145,26 @@ class Notes(private val afterFailure: Boolean) : App {
                     Http.get("https://notes.test/bg").noTimeout().send()
                 }
                 answer(Http.get("https://notes.test/fg").send())
+            }
+            source == "makeTable" && args.size == 1 && tables.isEmpty() -> {
+                val len = args[0].number?.toInt() ?: throw ExactError.code("E_ARGUMENTS", source)
+                val bytes = ByteArray(len) { i -> (i % 251).toByte() }
+                Value.table(bytes)
+            }
+            source == "echoTable" && args.size == 1 && tables.size == 1 -> {
+                val across = args[0].number?.toInt() ?: throw ExactError.code("E_ARGUMENTS", source)
+                if (across == 0) {
+                    Value.passThrough(tables[0])
+                } else {
+                    val kept = tables[0].keep()
+                    try {
+                        Http.get(NOTES_URL).send()
+                    } catch (e: Throwable) {
+                        kept.close()
+                        throw e
+                    }
+                    Value.passThrough(kept)
+                }
             }
             else -> throw ExactError.code("E_ARGUMENTS", source)
         }

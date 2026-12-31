@@ -770,6 +770,18 @@ component App
     let frame = band.frame();
     assert_eq!([28, 29, 30].map(|x| pixel(&frame, x, 4)[0]), [255, 128, 0]);
     assert_eq!(alphas(&frame, 4, 42)[38..], [255, 255, 0, 0]);
+    // The rows inside a layer blend with the row below as well.
+    let mut stack = open(
+        r##"component App
+  view
+    box width=40 height=8 overflow="hidden"
+      column width=80 height=20 translate="-10px -5.5px"
+        box width=80 height=10 background-color="white"
+        box width=80 height=10 background-color="red"
+"##,
+    );
+    let frame = stack.frame();
+    assert_eq!([3, 4, 5].map(|y| pixel(&frame, 20, y)[0]), [255, 128, 0]);
 }
 
 #[test]
@@ -1021,6 +1033,10 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
         ("box transition=\"border-color 1s\"", "border-color"),
         ("box transition=\"all 1s\"", "transition: all"),
         ("dialog id=\"d\" scale=2", "a dialog takes no"),
+        (
+            "dialog id=\"d\" -exact-animation-start-time=500",
+            "a dialog takes no",
+        ),
         ("dialog id=\"d\" translate=\"0px 8px\"", "a dialog takes no"),
     ] {
         let source = format!("component App\n  view\n    {view}\n");
@@ -1244,5 +1260,150 @@ fn seeded_clipped_text_is_drawn_once_it_scrolls_into_view() {
     for (by, shown) in [(2., false), (58., true), (-60., false)] {
         app.scroll(20, 20, by).unwrap();
         assert_eq!(has_ink(app.frame()), shown, "after {by}");
+    }
+}
+
+#[test]
+fn seeded_larger_letters_can_reach_into_the_clip() {
+    let mut app = open(
+        r#"component App
+  state large = false
+  action toggle
+    large = !large
+  view
+    box width=60 height=40 overflow="hidden" position="relative"
+      text "MMMM" position="absolute" left=-50 width=180 height=1 font-size=(large ? 24 : 8) color="white"
+"#,
+    );
+    assert!(app.frame().pixels.iter().all(|&b| b == 0));
+    app.act("toggle", &[]).unwrap();
+    assert!(app.frame().pixels.iter().any(|&b| b != 0));
+}
+
+/// Notes at 1 s (LLP 1055.003). At 1.5 s the third one starts again and the fourth appears.
+#[test]
+fn seeded_a_note_starts_at_its_time_of_the_session() {
+    let source = r##"keyframes pass:
+  from translate="0px 0px"
+  to translate="40px 0px"
+component App
+  state shown = false
+  state paused = false
+  task start mount
+    after(1500, show)
+  task hold when shown
+    after(500, pause)
+  task resume when paused
+    after(300, play)
+  action show
+    shown = true
+  action pause
+    paused = true
+  action play
+    paused = false
+  view
+    column
+      box width=10 height=10 background-color="black" animation="pass 2s linear both" -exact-animation-start-time=1000
+      box width=10 height=10 background-color="black" animation=(paused ? "pass 2s linear both paused" : "pass 2s linear both") -exact-animation-start-time=1000
+      box width=10 height=10 background-color="black" animation="pass 2s linear both" -exact-animation-start-time=(shown ? 1500 : 1000)
+      if shown
+        box width=10 height=10 background-color="black" animation="pass 2s linear both" -exact-animation-start-time=1000
+"##;
+    let places = |step: Duration, count: u32| {
+        let mut frames = open(source);
+        for _ in 0..count {
+            frames.advance(step).unwrap();
+        }
+        let frame = frames.frame();
+        [5, 15, 25, 35].map(|y| (0..64).find(|&x| pixel(&frame, x, y) == [0, 0, 0, 255]))
+    };
+    for (steps, note, held, again, late) in [
+        (45, 0, 0, 0, None),
+        (50, 0, 0, 0, None),
+        (75, 10, 10, 0, Some(10)),
+        (100, 20, 20, 10, Some(20)),
+        // The app paused the second one at 2 s and plays it again at 2.3 s.
+        (110, 24, 20, 14, Some(24)),
+        (125, 30, 30, 20, Some(30)),
+        (160, 40, 40, 34, Some(40)),
+    ] {
+        let expected = [Some(note), Some(held), Some(again), late];
+        assert_eq!(places(STEP, steps), expected, "{steps} steps");
+        assert_eq!(places(STEP * steps, 1), expected, "one step for {steps}");
+    }
+}
+
+/// With animations off a note shows its end. One that is paused is back in its place afterwards.
+#[test]
+fn a_paused_note_keeps_its_place_when_animations_return() {
+    let source = r##"keyframes pass:
+  from translate="0px 0px"
+  to translate="40px 0px"
+component App
+  state paused = false
+  task start mount
+    after(1000, pause)
+  action pause
+    paused = true
+  view
+    column
+      box width=10 height=10 background-color="black" animation=(paused ? "pass 2s linear both paused" : "pass 2s linear both") -exact-animation-start-time=0
+      box width=10 height=10 background-color="black" animation="pass 2s linear both" -exact-animation-start-time=0
+      box width=10 height=10 background-color="black" animation="pass 2s linear both paused" -exact-animation-start-time=2000
+"##;
+    // The first one pauses before animations go off, or while they are.
+    for off_at in [1200, 500] {
+        let mut frames = open(source);
+        let places = |frames: &mut Frames| {
+            let frame = frames.frame();
+            [5, 15, 25].map(|y| (0..64).find(|&x| pixel(&frame, x, y) == [0, 0, 0, 255]))
+        };
+        let mut around = Surroundings::default();
+        frames.advance(Duration::from_millis(off_at)).unwrap();
+        around.reduced_motion = true;
+        frames.surround(&around).unwrap();
+        assert_eq!(places(&mut frames), [Some(40); 3], "{off_at}");
+        frames
+            .advance(Duration::from_millis(1500 - off_at))
+            .unwrap();
+        assert_eq!(places(&mut frames), [Some(40); 3], "{off_at}");
+        around.reduced_motion = false;
+        frames.surround(&around).unwrap();
+        assert_eq!(
+            places(&mut frames),
+            [Some(20), Some(30), Some(0)],
+            "{off_at}"
+        );
+    }
+}
+
+#[test]
+fn a_note_forgets_a_start_that_the_app_takes_away() {
+    let source = r##"keyframes pass:
+  from translate="0px 0px"
+  to translate="40px 0px"
+component App
+  state away = false
+  task start mount
+    after(500, leave)
+  task again when away
+    after(500, come)
+  action leave
+    away = true
+  action come
+    away = false
+  view
+    column
+      box width=10 height=10 background-color="black" animation="pass 2s linear both" -exact-animation-start-time=(away ? none : 0)
+      box width=10 height=10 background-color="black" animation=(away ? "none" : "pass 2s linear both") -exact-animation-start-time=0
+      box width=10 height=10 background-color="black" animation="pass 2s linear -1s both" -exact-animation-start-time=1500
+"##;
+    let mut frames = open(source);
+    for expected in [[5, 5, 0], [15, 0, 5], [25, 25, 15]] {
+        frames.advance(Duration::from_millis(250)).unwrap();
+        let frame = frames.frame();
+        let places = [5, 15, 25].map(|y| (0..64).find(|&x| pixel(&frame, x, y) == [0, 0, 0, 255]));
+        assert_eq!(places, expected.map(Some));
+        frames.advance(Duration::from_millis(250)).unwrap();
     }
 }

@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -39,6 +40,8 @@ component App:
     column:
       if release.refusedReason == "content" && release.refusedSeq == 2:
         text `Refused ${{release.refusedReason}} ${{release.refusedSeq}}` testId="refusal"
+      if release.refusedReason == "incompatible" && release.refusedSeq == 2:
+        text `Incompatible ${{release.refusedSeq}}` testId="incompatible"
       if release.staged:
         text `Selected ${{release.refusedReason}}-${{release.refusedSeq}}` testId="selected"
       if current(reply):
@@ -67,7 +70,7 @@ component App:
         }
         out
     };
-    run("keys config.json --out private", true);
+    run("keys config.json --out private --signed-head", true);
     fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
     edit("Before", 1, "");
     run("build macos --release --out installed", true);
@@ -86,26 +89,48 @@ component App:
         "{refusal:?}"
     );
 
-    edit("After", 2, "");
-    let args = "--keys private/release --commit second --sequence 2 --out origin";
-    run(
-        &format!("push macos --against installed/Reader.app {args}"),
-        true,
-    );
     let head = dir.join("origin/update.json");
-    let published = fs::read(&head).unwrap();
-    let update: Value = serde_json::from_slice(&published).unwrap();
-    let release: exact_delivery::BundleManifest =
-        serde_json::from_str(update["manifest"].as_str().unwrap()).unwrap();
-    let mut files =
-        std::collections::BTreeMap::from([("/update.json".to_owned(), published.clone())]);
-    for name in ["app.ibc", "vectors.bin", "plan.bin"] {
-        let blob = release.assets[name];
-        let file = format!("blobs/{}", exact_delivery::encode_hex(blob.sha256));
-        let bytes = fs::read(dir.join("origin").join(&file)).unwrap();
-        exact_delivery::verify_blob(&bytes[..], blob).unwrap();
-        files.insert(format!("/{file}"), bytes);
-    }
+    let publish = |sequence: u32, against: &str| {
+        run(
+            &format!(
+                "push macos --against {against} --keys private/release \
+                 --commit release-{sequence} --sequence {sequence} --out origin"
+            ),
+            true,
+        );
+        let published = fs::read(&head).unwrap();
+        let update: Value = serde_json::from_slice(&published).unwrap();
+        assert!(update["timestamp"].is_null());
+        let (_, targets) =
+            exact_trust::parse_targets(update["targets"].as_str().unwrap().as_bytes()).unwrap();
+        assert_eq!(
+            targets.expires_at - targets.issued_at,
+            exact_trust::DEFAULT_SIGNED_HEAD_MAX_AGE
+        );
+        let release: exact_delivery::BundleManifest =
+            serde_json::from_str(update["manifest"].as_str().unwrap()).unwrap();
+        let mut files = BTreeMap::from([("/update.json".to_owned(), published)]);
+        for name in ["app.ibc", "vectors.bin", "plan.bin"] {
+            let blob = release.assets[name];
+            let file = format!("blobs/{}", exact_delivery::encode_hex(blob.sha256));
+            let bytes = fs::read(dir.join("origin").join(&file)).unwrap();
+            exact_delivery::verify_blob(&bytes[..], blob).unwrap();
+            files.insert(format!("/{file}"), bytes);
+        }
+        files
+    };
+    edit("Overflow", 2, r#" margin-top="-21474836.48%""#);
+    let refused = run("push macos --against installed/Reader.app --check", false);
+    let why = format!("{:?}", refused.findings);
+    assert!(why.contains("margin-top") && why.contains("Text"), "{why}");
+
+    // Sign for a different release that has this calculation in its math table.
+    edit("Unlinked", 2, r#" padding-top="calc(33.333% + 8px)""#);
+    let refused = run("push macos --against installed/Reader.app --check", false);
+    let why = format!("{:?}", refused.findings);
+    assert!(why.contains("padding-top") && why.contains("Text"), "{why}");
+    run("build macos --release --out other", true);
+    let unlinked = publish(2, "other/Reader.app");
     assert_eq!(
         fs::read(resources.join("delivery.json")).unwrap(),
         installed
@@ -136,8 +161,9 @@ component App:
         }
     }
     listener.set_nonblocking(true).unwrap();
-    let serve = |name: &str, script: &str, corrupt: bool| {
-        let mut app = Running(launch(name, script).spawn().unwrap());
+    let serve = |files: &BTreeMap<String, Vec<u8>>, name: &str, script: &str, corrupt: bool| {
+        let log = fs::File::create(dir.join(format!("{name}.log"))).unwrap();
+        let mut app = Running(launch(name, script).stderr(log).spawn().unwrap());
         let deadline = Instant::now() + Duration::from_secs(30);
         while read(name).is_none() {
             assert!(
@@ -146,6 +172,7 @@ component App:
             );
             assert!(Instant::now() < deadline, "{name} timed out");
             if let Ok((mut stream, _)) = listener.accept() {
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
                     .unwrap();
@@ -171,7 +198,7 @@ component App:
         assert_eq!(probe["script"]["missed"], json!([]), "{probe}");
         probe["texts"].clone()
     };
-    let failed = serve("failed", "wait-for:refusal:15000", true);
+    let failed = serve(&unlinked, "failed", "wait-for:refusal:15000", true);
     assert!(
         failed
             .as_array()
@@ -180,16 +207,43 @@ component App:
         "{failed}"
     );
     let first = serve(
+        &unlinked,
         "first",
-        "wait-for:refusal:10000;wait-for:selected:15000;wait-for:answer:10000",
+        "wait-for:incompatible:15000;wait-for:answer:10000",
         false,
     );
     assert!(
-        first.as_array().unwrap().contains(&json!("Selected -0")),
+        first.as_array().unwrap().contains(&json!("Incompatible 2")),
         "{first}"
     );
-    drop(listener);
     assert!(first.as_array().unwrap().contains(&json!("Before 1")));
+    assert!(!first.to_string().contains("Selected"), "{first}");
+    edit("After", 3, r#" padding-top="env(safe-area-inset-top)""#);
+    let mut fixed = manifest.clone();
+    fixed["host"]["macos"] = json!({});
+    fs::write(dir.join("app.json"), fixed.to_string()).unwrap();
+    let mismatch = run("push macos --against installed/Reader.app --check", false);
+    let why = format!("{:?}", mismatch.findings);
+    assert!(why.contains("expression code"), "{why}");
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let valid = publish(3, "installed/Reader.app");
+    let published = fs::read(&head).unwrap();
+    let restored = serve(
+        &valid,
+        "restored",
+        "wait-for:answer:10000;wait-for:selected:15000",
+        false,
+    );
+    let log = fs::read_to_string(dir.join("first.log")).unwrap();
+    assert!(
+        log.contains("style.value-unlinked") && log.contains("padding-top") && log.contains("Text"),
+        "{log}"
+    );
+    assert!(
+        restored.as_array().unwrap().contains(&json!("Before 1")),
+        "{restored}"
+    );
+    drop(listener);
     for name in ["second", "third"] {
         assert!(launch(name, "wait-for:answer:10000")
             .arg("--exact-exit-after-probe")
@@ -201,15 +255,15 @@ component App:
             probe["texts"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("After 2")),
+                .contains(&json!("After 3")),
             "{probe}"
         );
     }
 
-    edit("Later", 3, r#" title="Tip""#);
+    edit("Later", 4, r#" title="Tip""#);
     let refused = run(
         "push --against installed/Reader.app/Contents/Resources/delivery.json \
-         --keys private/release --commit third --sequence 3 --out origin",
+         --keys private/release --commit fourth --sequence 4 --out origin",
         false,
     );
     let reason = format!("{:?}", refused.findings);
@@ -220,6 +274,6 @@ component App:
     assert_eq!(fs::read(head).unwrap(), published);
     assert_eq!(
         fs::read_to_string(dir.join("private/release/sequence")).unwrap(),
-        "2"
+        "3"
     );
 }

@@ -27,6 +27,16 @@ fn seeded_macos_dev_watch_tracks_only_reachable_package_inputs() {
         inputs.rebuild(false, |_| built = true);
         assert_eq!(built, watches, "{host:?}");
     }
+    fs::rename(app.join("app.ts"), app.join("watchos.ts")).unwrap();
+    let mut watch = InputWatch::new(&app);
+    watch.opens(Some("ios"));
+    for next in [11, 123] {
+        fs::write(&value, format!("export const answer = {next};")).unwrap();
+        let mut rebuilt = false;
+        watch.rebuild(false, |_| rebuilt = true);
+        assert!(rebuilt, "watchos.ts dependency changed to {next}");
+    }
+    fs::rename(app.join("watchos.ts"), app.join("app.ts")).unwrap();
     let mut inputs = InputWatch::new(&app);
     inputs.watch_typescript();
     fs::write(package.join("unused.ts"), "unreachable").unwrap();
@@ -103,7 +113,7 @@ fn discovered_imports_follow_edits_refusals_and_removed_edges() {
         );
     }
     let mut inputs = InputWatch::new(&app);
-    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     let publish = |watch: &mut InputWatch, server: &mut DevServer| {
         let outcome = server.rebuild();
         // As if every input changed after the build began.
@@ -238,6 +248,7 @@ fn every_file_of_a_linked_module_is_watched() {
     watch.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 0);
     fs::write(module.join("web/helper.mjs"), "").unwrap();
+    assert!(files(&root.join("app")).contains(&root.join("app/modules/meter/web/helper.mjs")));
     watch.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 1);
 }
@@ -462,6 +473,31 @@ fn a_dependency_added_after_an_idle_poll_keeps_its_contents_for_one_clock_step()
     let mut builds = 0;
     watch.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn dev_watch_wakes_for_atomic_and_in_place_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    let staged = dir.path().join(".tmp");
+    fs::write(&staged, "new").unwrap();
+    let wait = idle(dir.path());
+    let log = dir.path().join("activity.log");
+    fs::write(&log, "ignored").unwrap();
+    assert!(!wait(Duration::ZERO));
+    fs::write(&log, "before a save").unwrap();
+    fs::write(&source, "old").unwrap();
+    assert!(wait(Duration::ZERO));
+    fs::rename(staged, &source).unwrap();
+    assert!(wait(Duration::ZERO));
+    let backup = dir.path().join("app.contract~");
+    fs::rename(&source, &backup).unwrap();
+    assert!(!wait(Duration::ZERO), "the source is away during the save");
+    fs::write(&source, "newer").unwrap();
+    assert!(wait(Duration::ZERO));
+    fs::remove_file(backup).unwrap();
+    assert!(!wait(Duration::ZERO));
 }
 
 #[test]

@@ -327,7 +327,7 @@ fn by_plan(plain: &CoreEngine, _: &Path) -> bool {
 }
 
 /// Hello and notes have no app source: their sessions build the engine without calls and
-/// ask for no carrier, though each has a `data` directory.
+/// ask for no carrier, though notes has a `data` directory.
 fn no_carrier_without_app_sources(tag: &str, calls: fn(&CoreEngine, &Path) -> bool) -> Checked {
     for name in ["hello", "notes"] {
         let (carrying, asked) = counted();
@@ -351,17 +351,18 @@ fn an_app_without_app_sources_starts_no_carrier() {
 fn seeded_a_carrier_started_for_an_app_with_no_app_source() {
     let by_crate = |_: &CoreEngine, app: &Path| app.join("data").is_dir();
     let refused = no_carrier_without_app_sources("crate", by_crate).unwrap_err();
-    assert_eq!(refused, "hello asked for a carrier");
+    assert_eq!(refused, "notes asked for a carrier");
 }
 
-/// Caltrain without its data crate: the open passes, and each call fails naming its source
-/// and the fix, through the carrier `exact-session` builds.
+/// Caltrain without its data crate and its own `app.rs`: the open passes, and each call fails
+/// naming its source and the fix, through the carrier `exact-session` builds.
 fn unanswered_names_its_source(tag: &str, calls: fn(&CoreEngine, &Path) -> bool) -> Checked {
     let pid = std::process::id();
     let copy = std::env::temp_dir().join(format!("exact-caltrain-nodata-{tag}-{pid}"));
     let _ = std::fs::remove_dir_all(&copy);
     crate::copy_app(&app("caltrain"), &copy).map_err(|e| e.to_string())?;
     std::fs::remove_dir_all(copy.join("data")).map_err(|e| e.to_string())?;
+    std::fs::remove_file(copy.join("app.rs")).map_err(|e| e.to_string())?;
     let named = format!("nodata-{tag}");
     let (opened, listed) = opened(&copy, &named, crate::built_carrier(), calls);
     let _ = std::fs::remove_dir_all(&copy);

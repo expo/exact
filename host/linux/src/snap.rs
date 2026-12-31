@@ -1,10 +1,28 @@
 //! Scroll snap positions, from the areas inside one scroller (CSS Scroll Snap 1).
 
+/// How long a wheel or touchpad rests before its next turn starts another swipe. No event says
+/// that a wheel has stopped.
+pub const QUIET: std::time::Duration = std::time::Duration::from_millis(120);
+
+#[derive(Clone, Copy)]
+struct Area {
+    start: f64,
+    size: f64,
+    align: u8,
+    /// `scroll-snap-stop="always"`.
+    always: bool,
+    #[cfg(feature = "scroll-rests")]
+    node: u32,
+}
+
 #[derive(Clone, Default)]
 pub struct Stops {
     mandatory: bool,
     padding: [f64; 2],
-    areas: Vec<(f64, f64, u8)>,
+    areas: Vec<Area>,
+    /// The content continues to the left.
+    #[cfg(feature = "scroll-rests")]
+    leftward: bool,
 }
 
 impl Stops {
@@ -18,19 +36,13 @@ impl Stops {
     }
 
     /// Where one area rests in the port when the port is nearest to `value`.
-    fn rest(
-        &self,
-        &(start, size, align): &(f64, f64, u8),
-        value: f64,
-        page: f64,
-        upper: f64,
-    ) -> Option<f64> {
-        let start = start - self.padding[0];
-        let excess = size - self.room(page);
+    fn rest(&self, area: &Area, value: f64, page: f64, upper: f64) -> Option<f64> {
+        let start = area.start - self.padding[0];
+        let excess = area.size - self.room(page);
         let at = if excess > 0. {
             value.clamp(start, start + excess)
         } else {
-            match align {
+            match area.align {
                 1 => start,
                 2 => start + excess,
                 3 => start + excess / 2.,
@@ -38,6 +50,51 @@ impl Stops {
             }
         };
         Some(at.clamp(0., (upper - page).max(0.)))
+    }
+
+    /// Where a swipe from `from` to `wanted` is held: at the first `scroll-snap-stop="always"` on
+    /// its way, or else at `wanted`.
+    pub fn held(&self, from: f64, wanted: f64, page: f64, upper: f64) -> f64 {
+        let way = (wanted - from).signum();
+        // Rounding can leave the swipe a fraction of a pixel before the stop that it starts from.
+        let passed = |at: &f64| way * (at - from) > 0.5 && way * (wanted - at) > 0.;
+        let marked = self.areas.iter().filter(|area| area.always);
+        marked
+            .filter_map(|area| self.rest(area, from, page, upper))
+            .filter(passed)
+            .min_by(|a, b| (a - from).abs().total_cmp(&(b - from).abs()))
+            .unwrap_or(wanted)
+    }
+
+    /// Whether a move from `from` to `to` came to rest at an element with
+    /// `scroll-snap-stop="always"`. A move inside one that is longer than the port did not.
+    #[cfg(feature = "pointing")]
+    pub fn stopped(&self, from: f64, to: f64, page: f64, upper: f64) -> bool {
+        let mut marked = self.areas.iter().filter(|area| area.always);
+        marked.any(|area| {
+            self.rest(area, from, page, upper)
+                .is_some_and(|at| (at - from).abs() > 0.5 && (at - to).abs() <= 0.5)
+        })
+    }
+
+    /// The element that the port rests on at `value`. Of two that are as near, it is the first
+    /// along the axis.
+    #[cfg(feature = "scroll-rests")]
+    pub fn element(&self, value: f64, page: f64, upper: f64) -> Option<u32> {
+        let first = |area: &Area| match self.leftward {
+            true => -(area.start + area.size),
+            false => area.start,
+        };
+        let near = self.areas.iter().filter_map(|area| {
+            let away = (self.rest(area, value, page, upper)? - value).abs();
+            Some((away, first(area), area.node))
+        });
+        let (away, _, node) = near.min_by(|a, b| {
+            let order = a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
+            order.then(a.2.cmp(&b.2))
+        })?;
+        let room = self.room(page);
+        (room > 0. && (self.mandatory || away <= room / 3.)).then_some(node)
     }
 
     // Same range projection and tie break as the native SnapAreas reader.
@@ -68,14 +125,22 @@ impl Stops {
     pub fn moved(&self, from: f32, wanted: f32, page: f64, upper: f64) -> Option<f32> {
         let ahead = |at: f64| (at as f32 - from) * (wanted - from) > 0.;
         let stop = self.nearest(wanted.into(), page, upper, ahead);
-        stop.map(|at| at as f32)
-            .or_else(|| (!self.mandatory).then_some(wanted))
+        let rest = stop
+            .map(|at| at as f32)
+            .or_else(|| (!self.mandatory).then_some(wanted))?;
+        Some(self.held(from.into(), rest.into(), page, upper) as f32)
     }
 
     /// Where a step from `from` to `wanted` rests. A step that would fall back goes on to the
     /// next stop, or to the first place that no stop holds. There can be neither.
     #[cfg(feature = "pointing")]
     pub fn step(&self, from: f32, wanted: f32, page: f64, upper: f64) -> Option<f32> {
+        let rest = self.free_step(from, wanted, page, upper)?;
+        Some(self.held(from.into(), rest.into(), page, upper) as f32)
+    }
+
+    #[cfg(feature = "pointing")]
+    fn free_step(&self, from: f32, wanted: f32, page: f64, upper: f64) -> Option<f32> {
         let forward = wanted > from;
         let ahead = |at: f64| Some(at as f32).filter(|at| (*at > from) == forward && *at != from);
         let rest = self.destination(wanted.into(), page, upper);
@@ -105,6 +170,10 @@ pub fn stops(
     let (x, y, mandatory) = port.axes;
     if !x && !y {
         return axes;
+    }
+    #[cfg(feature = "scroll-rests")]
+    {
+        axes[0].leftward = port.rtl;
     }
     let [top, right, bottom, left] = port.padding.map(|n| n as f64 / 64.);
     axes[0].padding = [left, right];
@@ -137,7 +206,14 @@ pub fn stops(
                     };
                     if on {
                         axes[index].mandatory = mandatory;
-                        axes[index].areas.push((start.into(), len.into(), align));
+                        axes[index].areas.push(Area {
+                            start: start.into(),
+                            size: len.into(),
+                            align,
+                            always: snap.always,
+                            #[cfg(feature = "scroll-rests")]
+                            node: child,
+                        });
                     }
                 }
             }

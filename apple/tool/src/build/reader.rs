@@ -3,15 +3,32 @@
 use super::{swift_hooks::SwiftHooks, CapturedInputs, SwiftFiles};
 use crate::swift_sources;
 use exact_core_plan::BindingKey;
-use exact_pkg_webview::artifact_jail::{WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES};
+use exact_pkg_webview::artifact_jail::{ARTIFACT_SANDBOX_CSP, WEBKIT_DOCUMENT_RULES};
 use exact_plan::{EventKind, Plan};
 use exact_schema::{NodeType, PropId};
 use std::{fmt::Write, fs, path::Path, path::PathBuf};
+
+/// Both Apple hosts send Find through the document command stream, even without a reader.
+pub fn document_commands(plan: &Plan) -> bool {
+    if exact_core_link::reader::selected(plan) {
+        exact_core_plan::document_commands_required(plan)
+    } else {
+        exact_core_plan::native_tables::editor_find(plan) && exact_core_plan::opens_find(plan)
+    }
+}
 
 /// One-based declaration numbers, shared by all instances of a frame.
 pub fn listeners(plan: &Plan, event: EventKind) -> Vec<usize> {
     exact_core_plan::native_tables::listeners(plan, event)
         .filter(|(_, node)| node.node_type == NodeType::WebView as u8)
+        .map(|(id, _)| id.0 as usize + 1)
+        .collect()
+}
+
+/// Readers that also report steps the document starts by itself.
+pub fn automatic_links(plan: &Plan) -> Vec<usize> {
+    exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
+        .filter(|(_, node)| exact_core_link::reader::reports_all(plan, node))
         .map(|(id, _)| id.0 as usize + 1)
         .collect()
 }
@@ -66,6 +83,7 @@ pub struct Reader {
     pub loads: Vec<usize>,
     pub navigations: Vec<usize>,
     pub taps: Vec<usize>,
+    pub automatic: Vec<usize>,
     pub losses: Vec<usize>,
     pub messages: Vec<usize>,
     pub closes: Vec<usize>,
@@ -92,6 +110,7 @@ impl Reader {
             loads: on(EventKind::Load),
             navigations: on(EventKind::Navigate),
             taps: tapped_links(plan),
+            automatic: automatic_links(plan),
             losses: on(EventKind::Navigateerror),
             messages: on(EventKind::Message),
             closes: on(EventKind::Close),
@@ -109,6 +128,7 @@ impl Reader {
             loads,
             navigations,
             taps,
+            automatic,
             losses,
             messages,
             closes,
@@ -206,6 +226,7 @@ impl Reader {
         ? ReaderTapGate(localPolicy: policy, height: height)
         : ReaderLinkGate(localPolicy: policy, height: height)
 "#];
+            !automatic.is_empty() => [&format!("      gate.reportsAll = [UInt32]({automatic:?}).contains(doc)\n")];
             linked => [r#"      gate.report = { send(SceneNativeEvent.navigate, nil, $1, $0) }
       return gate
 "#];
@@ -214,7 +235,7 @@ impl Reader {
             *prepared => ["    prepared: host.readerPreparation.next.take,\n"];
         }
         let passive =
-            WEBKIT_DOCUMENT_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");
+            ARTIFACT_SANDBOX_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");
         let scripts = match (messaging, !taps.is_empty()) {
             (true, true) => "receive != nil || tapped",
             (true, false) => "receive != nil",
@@ -224,7 +245,7 @@ impl Reader {
         let csp = if scripts.is_empty() {
             format!("{passive:?}")
         } else {
-            format!("{scripts} ? {WEBKIT_DOCUMENT_CSP:?} : {passive:?}")
+            format!("{scripts} ? {ARTIFACT_SANDBOX_CSP:?} : {passive:?}")
         };
         writeln!(swift, "    csp: {csp}, rules: {WEBKIT_DOCUMENT_RULES:?})").unwrap();
     }

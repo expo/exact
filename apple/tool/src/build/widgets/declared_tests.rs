@@ -13,7 +13,7 @@ fn each_entry_becomes_a_widget_of_the_bundle() {
         ..Default::default()
     };
     let widgets = manifest.widgets().unwrap();
-    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &[], "");
+    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &[], "", false);
     assert!(!swift.contains("AppIntents"));
     for part in [
         r#"StaticConfiguration(kind: "card-1", provider: WidgetProvider(kind: "card-1"))"#,
@@ -53,7 +53,7 @@ fn a_configured_widget_offers_its_choices_alongside_static_widgets() {
     };
     let mut widgets = manifest.widgets().unwrap();
     for _ in 0..2 {
-        let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &[], "");
+        let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &[], "", false);
         for part in [
             r#"AppIntentConfiguration(kind: "plan-card", intent: Choices_plan_2dcard.self"#,
             r#"AppIntentConfiguration(kind: "plan_card", intent: Choices_plan_5fcard.self"#,
@@ -245,7 +245,7 @@ fn a_kind_of_rows_is_listed_within_the_chosen_one_in_each_widget() {
     let manifest = weather();
     let widgets = manifest.widgets().unwrap();
     let kinds = manifest.entity_kinds(&widgets).unwrap();
-    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &kinds, "");
+    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &kinds, "", false);
     for part in [
         "\
 struct Rows_city: EntityStringQuery {
@@ -416,15 +416,15 @@ component FastActivity
     view slot="compactTrailing"
       link `${left} h` href="/fast" font-size=10 line-height=12px
     view slot="minimal"
-      text "m"
+      progress value=left max=4 width=58 height=58 border-radius="50%" aria-label="Fast" accent-color="#9ccc65"
     view slot="expanded"
       view slot="leading"
         button name="stop" value=(note ?? "none") font-size=10 line-height=12px
           text "Stop"
       view slot="trailing"
-        text "t"
-      view slot="center"
-        text "c"
+        progress start=1700000000000 end=(1700000000000 + left * 120000) width=57.3 height=57.3 border-radius="50%" accent-color=(left == 1 ? "#9ccc65" : "#66d17a") aria-label="Fast"
+      view slot="center" accent-color="light-dark(#112233, #445566)"
+        progress start=1700000000000 end=1700000120000 format="countdown" width=90 height=4
       view slot="bottom" data-privacy="public" background-color="#405060"
         text "b" font-size=10 line-height=12px
 component App
@@ -583,12 +583,13 @@ fn the_extension_knows_the_shape_and_the_public_placements_of_an_activity() {
     assert!(table.contains(&shape), "{table}");
     let shown = "shown: [true, false, false, false, false, false, false, true]";
     assert!(table.contains(shown), "{table}");
-    assert!(bundle(&[], &[], &table).contains("some Widget {\n    ActivityWidget()\n  }"));
+    assert!(bundle(&[], &[], &table, false).contains("some Widget {\n    ActivityWidget()\n  }"));
 }
 
 #[cfg(target_os = "macos")]
 const PROBE: &str = r##"
 import UIKit
+import SwiftUI
 @main struct Probe {
   static func main() {
     let plan = try! Data(contentsOf: URL(fileURLWithPath: "\(plans)/fast.plan"))
@@ -602,6 +603,62 @@ import UIKit
       }
     }
     precondition(drawing.items(CGSize(width: 190, height: 200))![0].frame.width == 190)
+    let ring = try! widgetFrame(
+      plan: plan, props: #"{"note":"Eat","left":1}"#, size: CGSize(width: 58, height: 58),
+      body: 17, date: Date(), place: 3).last!
+    precondition(ring.name == "Fast" && ring.frame.size == CGSize(width: 58, height: 58))
+    let image = ImageRenderer(content: WidgetItemView(item: ring, date: Date())).cgImage!
+    let canvas = CGContext(data: nil, width: 58, height: 58, bitsPerComponent: 8, bytesPerRow: 58,
+      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)!
+    canvas.draw(image, in: ring.frame)
+    let pixels = canvas.data!.assumingMemoryBound(to: UInt8.self)
+    let top = (0..<58 * 14).filter { pixels[$0] > 0 }.count
+    let bottom = (44 * 58..<58 * 58).filter { pixels[$0] > 0 }.count
+    precondition(top > 0 && bottom > 0 && pixels[29 * 58 + 29] == 0, "Expected a hollow ring")
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let times = start...start.addingTimeInterval(120)
+    func progress(_ place: Int, left: Int = 1) -> WidgetItem {
+      let state = #"{"note":"Eat","left":\#(left)}"#
+      return try! widgetFrame(plan: plan, props: state, size: CGSize(width: 140, height: 200),
+        body: 17, date: start.addingTimeInterval(45), place: place).last!
+    }
+    let circle = progress(5)
+    let bar = progress(6)
+    let elapsed = circle.progress!
+    let remaining = bar.progress!
+    precondition(elapsed.interval == times && !elapsed.countdown && elapsed.fraction == 0.375)
+    precondition(remaining.interval == times && remaining.countdown && remaining.fraction == 0.625)
+    precondition(elapsed.accent == WidgetColour(light: 0x9ccc65ff, dark: 0x9ccc65ff))
+    precondition(remaining.accent == WidgetColour(light: 0x112233ff, dark: 0x445566ff))
+    precondition(progress(5, left: 0).progress!.interval == nil && ring.progress!.interval == nil)
+    // ImageRenderer substitutes placeholders for these UIKit controls. Mount them to
+    // check the tint and distinguish the expired countdown from the entry's fraction.
+    func check(_ item: WidgetItem, circular: Bool, tint: UInt32) {
+      let view = WidgetItemView(item: item, date: start).environment(\.colorScheme, .light)
+      let host = UIHostingController(rootView: view)
+      host.safeAreaRegions = []
+      let window = UIWindow(frame: item.frame)
+      window.rootViewController = host
+      window.isHidden = false
+      defer { window.isHidden = true }
+      host.view.layoutIfNeeded()
+      func control(_ view: UIView) -> UIView? {
+        if view is UIProgressView || view is UIActivityIndicatorView { return view }
+        return view.subviews.lazy.compactMap(control).first
+      }
+      let shown = control(host.view)!
+      if circular {
+        precondition(shown is UIActivityIndicatorView)
+      } else {
+        precondition((shown as! UIProgressView).progress < 0.001)
+      }
+      var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+      precondition(shown.tintColor.getRed(&r, green: &g, blue: &b, alpha: nil))
+      let rgb = [r, g, b].reduce(UInt32(0)) { $0 << 8 | UInt32(($1 * 255).rounded()) }
+      precondition(rgb == tint, "Expected tint \(tint), saw \(rgb)")
+    }
+    check(circle, circular: true, tint: 0x9ccc65)
+    check(bar, circular: false, tint: 0x112233)
     draw("card", nil, nil)
     var intent = Choices_card()
     intent.choice_note = .v_c2_b0C
@@ -636,7 +693,7 @@ import UIKit
           line += " \(picture.symbol ? "symbol" : "picture") \(picture.source) \(light)"
           line += " fit \(picture.style?.fit ?? 0) '\(item.name)'"
         }
-        if let progress = item.progress { line += " done \(progress)" }
+        if let progress = item.progress { line += " done \(progress.fraction)" }
         print(line + (item.heading ? " heading" : "") + (item.hidden ? " hidden" : ""))
       }
     } catch {
@@ -658,8 +715,17 @@ fn the_extension_lays_out_what_the_check_admits() {
     )
     .unwrap();
     let triple = "arm64-apple-ios17.0-simulator";
-    let (mut args, _) =
-        module(&work, &entries, &[], "iphonesimulator", sdk.trim(), triple).unwrap();
+    let (mut args, _) = module(
+        &work,
+        &entries,
+        &[],
+        "iphonesimulator",
+        sdk.trim(),
+        triple,
+        false,
+        RefreshLink::None,
+    )
+    .unwrap();
     // The probe starts instead of the extension.
     let declared = work.join("Declared.swift");
     let swift = fs::read_to_string(&declared).unwrap();
@@ -671,12 +737,18 @@ fn the_extension_lays_out_what_the_check_admits() {
     fs::write(&main, format!("{PROBE}let plans = {work:?}\n")).unwrap();
     let probe = work.join("Probe");
     args.push(main.display().to_string());
-    args.push(session(true, true).unwrap().display().to_string());
+    args.push(
+        session(true, true, false, false)
+            .unwrap()
+            .display()
+            .to_string(),
+    );
     args.extend(strings(&["-emit-executable", "-o"]));
     args.push(probe.display().to_string());
     crate::run_swift(&args, &work).unwrap();
     let simulator = crate::simulator::Simulator::named_for_automation("widgets").unwrap();
     let output = simulator.run_probe(&probe).unwrap();
+    assert!(output.status.success(), "{output:?}");
     let drawn = String::from_utf8_lossy(&output.stdout);
     let card = |note: &str| {
         format!(
@@ -788,6 +860,212 @@ component App:
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "links and runs an iOS widget extension probe with compiled app.rs and HTTP on an iOS simulator"]
+fn phone_widget_extension_runs_compiled_app_code_with_http() -> Result<()> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut req = Vec::new();
+            let mut buf = [0u8; 512];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+            }
+            let body = "PhoneWidgetLive";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let app = tempfile::tempdir()?;
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        json!({
+            "app": {"id": "org.example.phonetrains", "name": "PhoneTrains"},
+            "grants": [format!("net.fetch http://127.0.0.1:{port}")],
+            "host": {"ios": {"minimumOS": "17.0"}},
+            "widgets": [{
+                "kind": "next-trains",
+                "title": "Next Trains",
+                "families": ["systemSmall", "systemMedium"],
+                "component": "NextTrains",
+                "props": "NextTrainsProps",
+                "refresh": "nextTrains",
+                "preview": {"station": "Preview", "departures": []}
+            }]
+        })
+        .to_string(),
+    )?;
+    fs::write(
+        dir.join("app.contract"),
+        r#"type WidgetDeparture = { id: string, headsign: string, at: number }
+type NextTrainsProps = { station: string, departures: WidgetDeparture[] }
+component App:
+  view:
+    text "Phone"
+component NextTrains:
+  props:
+    station: string
+    departures: WidgetDeparture[]
+  view:
+    column:
+      text station
+      for d in departures key=d.id:
+        text d.headsign
+"#,
+    )?;
+    fs::write(
+        dir.join("app.rs"),
+        format!(
+            r#"use exact_app::{{http, Error}};
+use exact_types::{{NextTrainsProps, SnapshotTimelineEntry, WidgetDeparture}};
+
+exact_app::export!(App: nextTrains);
+
+#[derive(Default)]
+struct App;
+
+impl App {{
+    async fn next_trains(&self, now: f64) -> Result<Vec<SnapshotTimelineEntry>, Error> {{
+        let reply = http::get("http://127.0.0.1:{port}/status").send().await?;
+        let note = String::from_utf8_lossy(&reply.body).into_owned();
+        Ok(vec![SnapshotTimelineEntry {{
+            date: now,
+            props: NextTrainsProps {{
+                station: format!("Palo Alto ({{note}})"),
+                departures: vec![WidgetDeparture {{
+                    id: "t1".into(),
+                    headsign: "San Jose".into(),
+                    at: now + 600_000.0,
+                }}],
+            }},
+        }}])
+    }}
+}}
+"#
+        ),
+    )?;
+
+    let manifest = contract::Manifest::read(dir)?;
+    let entries = entries(dir, &manifest)?;
+    let refreshes = library_refreshes(dir, &entries, app_code::Host::Ios)?;
+    assert_eq!(refreshes, ["next-trains"]);
+
+    let work = dir.join("out");
+    write_plans(&work, &entries)?;
+    write_refreshes(&work, &entries, &refreshes)?;
+    let sdk = crate::run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let triple = "arm64-apple-ios17.0-simulator";
+    let (mut args, _) = module(
+        &work,
+        &entries,
+        &[],
+        "iphonesimulator",
+        sdk.trim(),
+        triple,
+        false,
+        RefreshLink::Library { http: true },
+    )?;
+    let declared = work.join("Declared.swift");
+    fs::write(
+        &declared,
+        fs::read_to_string(&declared)?.replace("@main ", ""),
+    )?;
+    let code = app_code::Build {
+        app: dir,
+        manifest: &manifest.json,
+        work: work.join("app-code"),
+        target: catalogue::target(true),
+        minimum: "17.0",
+        plan: None,
+    };
+    let (objects, flags) = code.objects_with_flags(true).map_err(Failure::check)?;
+    let probe_src = work.join("Probe.swift");
+    fs::write(
+        &probe_src,
+        format!(
+            r#"import Foundation
+@main struct Probe {{
+  static func main() throws {{
+    let refresh = try Data(contentsOf: URL(fileURLWithPath: {:?}))
+    let plan = try Data(contentsOf: URL(fileURLWithPath: {:?}))
+    var output: String?
+    let ok = refresh.withUnsafeBytes {{ buf in
+      let base = buf.bindMemory(to: UInt8.self).baseAddress
+      let write: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = {{
+        ctx, ptr, len in
+        guard let ctx else {{ return }}
+        let text = if let ptr, len > 0 {{
+          String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        }} else {{ "" }}
+        ctx.assumingMemoryBound(to: String?.self).pointee = text
+      }}
+      return withUnsafeMutablePointer(to: &output) {{ out in
+        exact_widget_library_refresh_http(
+          base, buf.count, exact_app_libraries(), 1_787_915_400_000,
+          openLibraryHTTP, startLibraryHTTP, readNextLibraryHTTP, pushBodyLibraryHTTP,
+          cancelLibraryHTTP, closeLibraryHTTP, out, write)
+      }}
+    }}
+    precondition(ok)
+    let line = output!.split(separator: "\n").first!
+    let props = String(line.split(separator: " ", maxSplits: 1)[1])
+    let items = try widgetFrame(
+      plan: plan, props: props, size: CGSize(width: 158, height: 158), body: 17, date: Date())
+    let texts = items.compactMap {{ $0.paragraph?.text }}
+    print("PHONE_WIDGET_OK:" + texts.joined(separator: "|"))
+  }}
+}}
+"#,
+            work.join("next-trains.refresh").display().to_string(),
+            work.join("next-trains.plan").display().to_string()
+        ),
+    )?;
+    let probe = work.join("Probe");
+    args.push(probe_src.display().to_string());
+    args.push(session(true, false, true, true)?.display().to_string());
+    args.extend(objects.iter().map(|path| path.display().to_string()));
+    args.extend(flags);
+    args.extend(strings(&[
+        "-emit-executable",
+        "-Xlinker",
+        "-dead_strip",
+        "-o",
+    ]));
+    args.push(probe.display().to_string());
+    crate::run_swift(&args, &work)?;
+
+    let syms = crate::run("xcrun", &["nm".into(), probe.display().to_string()])?;
+    assert!(syms.contains("exact_widget_library_refresh_http"));
+    assert!(!syms.contains("exact_ibex_carrier"));
+
+    let simulator = crate::simulator::Simulator::named_for_automation("phone-widget-app-code")?;
+    let output = simulator.run_probe(&probe)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("PHONE_WIDGET_OK:Palo Alto (PhoneWidgetLive)|San Jose"),
+        "{output:?}"
+    );
+    server.join().unwrap();
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "links both simulator products"]
 fn local_widget_writers() -> Result<()> {
     let tmp = tempfile::tempdir().unwrap();
@@ -830,4 +1108,276 @@ component Reading:
         );
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links and executes iOS widget refresh probes for C, C++, Zig, Laser S, and Blood on an iOS simulator"]
+fn ios_widget_links_and_runs_c_cpp_zig_laser_and_blood() -> Result<()> {
+    let app_contract = r#"type DemoWidgetProps = { heading: string, subtitle: string }
+type DemoWidgetEntry = { date: number, props: DemoWidgetProps }
+
+component App:
+  resource feed = demoWidget(1000) as shape DemoWidgetEntry[]
+  view:
+    text "App"
+
+component DemoWidget:
+  props:
+    heading: string
+    subtitle: string
+  view:
+    column:
+      text heading
+      text subtitle
+"#;
+    let manifest_text = json!({
+        "app": {"id": "org.example.ioswidgetlangs", "name": "WidgetLangs"},
+        "host": {"ios": {"minimumOS": "17.0"}},
+        "widgets": [{
+            "kind": "demo-widget",
+            "title": "Demo Widget",
+            "families": ["systemSmall"],
+            "component": "DemoWidget",
+            "props": "DemoWidgetProps",
+            "refresh": "demoWidget",
+            "preview": {"heading": "Preview", "subtitle": "wait"}
+        }]
+    })
+    .to_string();
+    let langs: [(&str, &str, &str); 5] = [
+        (
+            "c",
+            "app.c",
+            r#"#include "exact_types.h"
+typedef struct { int u; } App;
+static void demoWidget(App *a, exact_call *call, double now) {
+    (void)a;
+    DemoWidgetEntry e = { now, { exact_str_lit("ios-widget-c"), exact_str_lit("ok") } };
+    DemoWidgetEntryList l = { &e, 1u };
+    exact_answer_demoWidget(call, l);
+}
+EXACT_EXPORT(App, demoWidget);
+"#,
+        ),
+        (
+            "cpp",
+            "app.cpp",
+            r#"#include "exact_types.hpp"
+struct App {
+    exact::Task<std::vector<DemoWidgetEntry>> demoWidget(double now) {
+        co_return std::vector<DemoWidgetEntry>{
+            DemoWidgetEntry{ now, DemoWidgetProps{ "ios-widget-cpp", "ok" } }
+        };
+    }
+};
+EXACT_EXPORT(App, demoWidget);
+"#,
+        ),
+        (
+            "zig",
+            "app.zig",
+            r#"const exact = @import("exact_app");
+const types = @import("exact_types");
+pub const exact_sources = .{"demoWidget"};
+pub const App = struct {
+    pub fn demoWidget(_: *App, call: *exact.Call, now: f64) void {
+        const entries = [_]types.DemoWidgetEntry{.{
+            .date = now,
+            .props = .{ .heading = "ios-widget-zig", .subtitle = "ok" },
+        }};
+        const slice: []const types.DemoWidgetEntry = &entries;
+        call.answer(slice);
+    }
+};
+"#,
+        ),
+        (
+            "laser",
+            "app.lsr",
+            "use exact_app\nuse exact_types\nconst EXACT_SOURCES = \"demoWidget\"\nrecord App:\n\t_u: u32\nfn demoWidget(edit app: App, call: u64, now: f64):\n\tvar entries: DemoWidgetEntry[+]\n\tentries.add(DemoWidgetEntry(date: now, props: DemoWidgetProps(heading: str(\"ios-widget-laser\"), subtitle: str(\"ok\"))))\n\tanswer_demoWidget(call, entries)\n",
+        ),
+        (
+            "blood",
+            "app.blood",
+            r#"namespace app
+pub const EXACT_SOURCES: str = "demoWidget"
+pub struct App { pub u: u32 }
+pub fn app_init() -> App { App { u: 0 } }
+pub fn demoWidget(mut app: App, call: exact.Call, now: f64) needs { exact.Host } {
+    exact_types.answer_demoWidget(call, [exact_types.DemoWidgetEntry {
+        date: now,
+        props: exact_types.DemoWidgetProps { heading: "ios-widget-blood", subtitle: "ok" },
+    }])
+}
+"#,
+        ),
+    ];
+
+    let sdk = crate::run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let triple = "arm64-apple-ios17.0-simulator";
+    let widget_archive = session(true, false, true, false)?;
+    let simulator = crate::simulator::Simulator::named_for_automation("ios-widget-5langs")?;
+
+    for (lang, file, source) in langs {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        fs::write(dir.join("app.json"), &manifest_text)?;
+        fs::write(dir.join("app.contract"), app_contract)?;
+        fs::write(dir.join(file), source)?;
+
+        let manifest = contract::Manifest::read(dir)?;
+        let entries = entries(dir, &manifest)?;
+        let refreshes = library_refreshes(dir, &entries, app_code::Host::Ios)?;
+        assert_eq!(refreshes, ["demo-widget"], "{lang}");
+
+        let work = dir.join("out");
+        write_plans(&work, &entries)?;
+        write_refreshes(&work, &entries, &refreshes)?;
+        let (mut args, _) = module(
+            &work,
+            &entries,
+            &[],
+            "iphonesimulator",
+            sdk.trim(),
+            triple,
+            false,
+            RefreshLink::Library { http: false },
+        )?;
+        let declared = work.join("Declared.swift");
+        fs::write(
+            &declared,
+            fs::read_to_string(&declared)?.replace("@main ", ""),
+        )?;
+        let code = app_code::Build {
+            app: dir,
+            manifest: &manifest.json,
+            work: work.join("app-code"),
+            target: catalogue::target(true),
+            minimum: "17.0",
+            plan: None,
+        };
+        let (objects, flags) = code.objects_with_flags(true).map_err(Failure::check)?;
+        let probe_src = work.join("Probe.swift");
+        fs::write(
+            &probe_src,
+            format!(
+                r#"import Foundation
+@main struct Probe {{
+  static func main() throws {{
+    let refresh = try Data(contentsOf: URL(fileURLWithPath: {:?}))
+    let plan = try Data(contentsOf: URL(fileURLWithPath: {:?}))
+    var output: String?
+    let ok = refresh.withUnsafeBytes {{ buf in
+      let base = buf.bindMemory(to: UInt8.self).baseAddress
+      let write: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = {{
+        ctx, ptr, len in
+        guard let ctx else {{ return }}
+        let text = if let ptr, len > 0 {{
+          String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        }} else {{ "" }}
+        ctx.assumingMemoryBound(to: String?.self).pointee = text
+      }}
+      return withUnsafeMutablePointer(to: &output) {{ out in
+        exact_widget_library_refresh(base, buf.count, exact_app_libraries(), 1_787_915_400_000, out, write)
+      }}
+    }}
+    precondition(ok)
+    let line = output!.split(separator: "\n").first!
+    let props = String(line.split(separator: " ", maxSplits: 1)[1])
+    let items = try widgetFrame(
+      plan: plan, props: props, size: CGSize(width: 158, height: 158), body: 17, date: Date())
+    let texts = items.compactMap {{ $0.paragraph?.text }}
+    print("IOS_WIDGET_OK:" + texts.joined(separator: "|"))
+  }}
+}}
+"#,
+                work.join("demo-widget.refresh").display().to_string(),
+                work.join("demo-widget.plan").display().to_string()
+            ),
+        )?;
+        let probe = work.join("Probe");
+        args.push(probe_src.display().to_string());
+        args.push(widget_archive.display().to_string());
+        args.extend(objects.iter().map(|p| p.display().to_string()));
+        args.extend(flags);
+        args.extend(strings(&[
+            "-emit-executable",
+            "-Xlinker",
+            "-dead_strip",
+            "-o",
+        ]));
+        args.push(probe.display().to_string());
+        crate::run_swift(&args, &work)?;
+
+        let syms = crate::run("xcrun", &["nm".into(), probe.display().to_string()])?;
+        assert!(syms.contains("exact_widget_library_refresh"), "{lang}");
+        assert!(!syms.contains("exact_ibex_carrier"), "{lang} pulled Ibex");
+
+        let output = simulator.run_probe(&probe)?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(&format!("IOS_WIDGET_OK:ios-widget-{lang}|ok")),
+            "{lang}: {output:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn module_wake_returns_the_widget_resource() {
+    use crate::build::swift_hooks::SwiftHooks;
+    let plan = contract::compile(
+        r#"type Props = { title: string }
+type Entry = { date: number, props: Props }
+component App:
+  resource widget = nights() as shape Entry[]
+  view:
+    text "{widget.length}"
+"#,
+    )
+    .unwrap();
+    let code = r#"export async function nights() { return [{date: 2, props: {title: "Sleep"}}]; }"#;
+    let ibc = exact_js_ibex_compile::compile_module("app.ts", code).unwrap();
+    let mut manifest = contract::Manifest::default();
+    manifest.json = json!({"widgets": [{"kind": "sleep-debt", "component": "Card", "props": "Props",
+        "refresh": "widget", "families": ["systemSmall"], "preview": {"title": ""}}],
+        "background_tasks": [{"kind": "module", "id": "sleep", "handler": "nights"}]});
+    let app = tempfile::tempdir().unwrap();
+    let check = |m: &contract::Manifest, writer: bool| {
+        let (mut registry, mut header, mut sources) = Default::default();
+        SwiftHooks::default()
+            .prepare_background(
+                app.path(),
+                "com.example.sleep",
+                m,
+                &plan,
+                Some(&ibc.bytes),
+                true,
+                writer.then_some(&mut registry),
+                &mut header,
+                &mut sources,
+            )
+            .map(|_| (registry, header, sources))
+    };
+    let (registry, header, sources) = check(&manifest, true).unwrap();
+    assert!(registry.contains(r#""nights": ["sleep-debt"]"#));
+    assert!(header.contains("exact_widget_wake_values"));
+    assert!(sources
+        .iter()
+        .any(|s| s.ends_with("background/WidgetWake.swift")));
+    let (registry, header, sources) = check(&manifest, false).unwrap();
+    assert!(!registry.contains("widgetWakeKinds"));
+    assert!(!header.contains("exact_widget_wake_values"));
+    assert!(!sources
+        .iter()
+        .any(|s| s.ends_with("background/WidgetWake.swift")));
+    manifest.json["background_tasks"][0]["kind"] = json!("refresh");
+    assert!(check(&manifest, true).is_err());
+    manifest.json["background_tasks"][0]["kind"] = json!("module");
+    manifest.json["widgets"][0]["refresh"] = json!("other");
+    assert!(check(&manifest, true).is_err());
 }

@@ -1,5 +1,42 @@
 //! Open menus and hints, and how a menu or a dialog closes.
 use super::*;
+use exact_core_engine::terminal_menus::Binding;
+
+/// A menu that a button of the page opened, for a window that shows it in a menu of the system.
+#[cfg(feature = "status-item")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opened {
+    /// Each opening has another number.
+    pub serial: u64,
+    pub binding: Binding,
+    /// `None` is a line between two rows.
+    pub rows: Vec<Option<status::Row>>,
+    pub children: Vec<Opened>,
+}
+
+#[cfg(feature = "status-item")]
+impl Opened {
+    pub fn child(&self, opener: u32) -> Option<&Self> {
+        self.children
+            .iter()
+            .find(|c| c.binding.opener.node == opener)
+    }
+
+    fn command(&self, node: u32, generation: u32) -> Option<&Self> {
+        if self
+            .rows
+            .iter()
+            .flatten()
+            .any(|r| r.takes(node, generation))
+            && self.child(node).is_none()
+        {
+            return Some(self);
+        }
+        self.children
+            .iter()
+            .find_map(|c| c.command(node, generation))
+    }
+}
 
 impl<
         C: Calls,
@@ -10,19 +47,347 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
-    pub(super) fn menu_binding(
-        &self,
-        node: u32,
-    ) -> Option<exact_core_engine::terminal_menus::Binding> {
+    pub(super) fn menu_binding(&self, node: u32) -> Option<Binding> {
         self.companion
             .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
                 self.navigation.covered(&self.snapshot, n)
             })
     }
 
+    pub(super) fn activate_menu(&mut self, binding: Binding) {
+        if self.companion.panel(binding.root.node).is_some() {
+            let closes = |b: &Binding| {
+                b.root == binding.root && (binding.hide || b.opener == binding.opener)
+            };
+            if let Some(depth) = self.menus.stack.iter().position(closes) {
+                self.dismiss_menu(depth);
+                return;
+            }
+        }
+        let around = self.focused_panel();
+        let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
+        if self.menus.activate_with(binding, manual) {
+            self.panels_changed(around);
+        }
+    }
+
+    /// The innermost open panel that has the focus.
+    fn focused_panel(&self) -> Option<Binding> {
+        let id = self.focus?;
+        let mut panels = self.menus.stack.iter().rev();
+        let holds = |b: &&Binding| {
+            self.companion.panel(b.root.node).is_some() && self.inside(id, b.root.node)
+        };
+        panels.find(holds).cloned()
+    }
+
+    /// An opening can close the panel that had the focus.
+    fn panels_changed(&mut self, around: Option<Binding>) {
+        if let Some(panel) = around {
+            self.return_panel_focus(self.focus, &panel);
+        }
+        self.project_panes();
+        self.stale = true;
+    }
+
+    /// Run `showPopover`, `hidePopover` or `togglePopover`.
+    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    pub(super) fn run_popover_command(&mut self, name: &str, arguments: &[Value]) {
+        // The same action can have opened the dialog that holds the popover. The dialog takes
+        // the focus first, so that the popover returns it there.
+        self.show_dialogs();
+        self.follow_dialogs();
+        // A page or a dialog under the open one stays mounted and can have the same ids. A closed
+        // popover is hidden, so only a source has to be seen.
+        let named = |at: usize| {
+            let id = arguments.get(at)?.as_str()?;
+            let nodes = self.companion.nodes.iter();
+            let named = nodes.filter(|(_, m)| m.id.as_deref() == Some(id));
+            let front = named.map(|(&node, _)| node).filter(|&node| {
+                !self.navigation.covered(&self.snapshot, node)
+                    && self.companion.mounted(&self.snapshot, node).is_some()
+            });
+            Some(front.min_by_key(|&node| (at == 1 && self.inert(node), node)))
+        };
+        let Some(root) = named(0).flatten() else {
+            return;
+        };
+        let open = self.menus.stack.iter().position(|b| b.root.node == root);
+        if name == "hidePopover" || name == "togglePopover" && open.is_some() {
+            if let Some(depth) = open {
+                self.dismiss_menu(depth);
+            }
+            return;
+        }
+        let source = named(1);
+        // A source that is gone opens nothing.
+        if source == Some(None) {
+            return;
+        }
+        let covered = |n| self.navigation.covered(&self.snapshot, n);
+        let stack = &self.menus.stack;
+        let scene = &self.snapshot;
+        let binding =
+            (self.companion).command_binding(scene, root, source.flatten(), stack, covered);
+        let Some(binding) = binding else {
+            return;
+        };
+        let around = self.focused_panel();
+        let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
+        let before = self.focus.and_then(|node| self.mount(node));
+        if self.menus.show(binding, before, manual) {
+            self.panels_changed(around);
+        }
+    }
+
+    /// Keep what was pressed with each popover that its action opened since `serial`.
+    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    pub(super) fn note_presser(&mut self, presser: Option<(u32, u32)>, serial: u64) {
+        let commands = self.menus.stack.iter_mut().flat_map(|b| &mut b.command);
+        for command in commands.filter(|c| c.serial > serial) {
+            command.by = presser;
+        }
+    }
+
+    /// Whether a popover opened or closed since the app was last told.
+    #[cfg(feature = "status-item")]
+    fn popovers_changed(&self) -> bool {
+        #[cfg(feature = "dialogs")]
+        {
+            let told = self.dialogs.as_ref().map_or(&[][..], |d| &d.popovers);
+            let now = self.menus.stack.iter();
+            let now = now.map(|b| (b.root.node, b.root.generation));
+            !now.eq(told.iter().copied())
+        }
+        #[cfg(not(feature = "dialogs"))]
+        false
+    }
+
+    /// Send `toggle` to each popover that opened or closed since the last call. Returns whether
+    /// there was one.
+    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    pub(super) fn tell_popovers(&mut self) -> Result<bool, String> {
+        if !self.popovers_changed() {
+            return Ok(false);
+        }
+        let now = self.menus.stack.iter();
+        let now: Vec<_> = now.map(|b| (b.root.node, b.root.generation)).collect();
+        let dialogs = self.dialogs.get_or_insert_default();
+        let told = std::mem::replace(&mut dialogs.popovers, now.clone());
+        let closed = told.iter().rev().filter(|p| !now.contains(p));
+        let opened = now.iter().filter(|p| !told.contains(p));
+        for (&popover, open) in closed.map(|p| (p, false)).chain(opened.map(|p| (p, true))) {
+            self.engine.terminal_popover_event(popover, open)?;
+        }
+        Ok(true)
+    }
+
+    fn last_automatic(&self) -> Option<usize> {
+        self.menus
+            .stack
+            .iter()
+            .rposition(|b| self.companion.panel(b.root.node).is_none_or(|p| !p.manual))
+    }
+
+    /// A press outside keeps its own target. A button that toggles the panel does so on release.
+    #[cfg(feature = "status-item")]
+    pub(super) fn dismiss_outside_panel(&mut self, x: f32, y: f32, before: Option<u32>) {
+        let Some(depth) = self.last_automatic() else {
+            return;
+        };
+        let open = self.menus.stack[depth].clone();
+        let toggles = |node| self.toggles(&open, node);
+        if self.companion.panel(open.root.node).is_none() || self.pressed.is_some_and(toggles) {
+            return;
+        }
+        let inside = self.presented().is_some_and(|p| {
+            p.controls.iter().any(|c| {
+                c.covers(x.floor() as i32, y.floor() as i32) && self.menus.in_branch(depth, c.node)
+            })
+        });
+        if !inside {
+            self.dismiss_menu(depth);
+            if self.focus.is_none() {
+                self.return_panel_focus(before, &open);
+            }
+        }
+    }
+
+    /// Retire a panel when its anchor leaves view, even while the panel is display:none.
+    /// Returns whether the app has yet to hear that a popover opened or closed, for which the
+    /// window settles.
+    #[cfg(feature = "status-item")]
+    pub fn settle_panel(&mut self) -> bool {
+        let mut depth = 0;
+        while let Some(open) = self.menus.stack.get(depth) {
+            let root = open.root.node;
+            if self.companion.panel(root).is_some()
+                && !self.companion.centred(open)
+                && self
+                    .presented()
+                    .is_some_and(|p| p.menu_anchor(&self.companion, open).is_none())
+            {
+                self.dismiss_menu(depth);
+            } else {
+                depth += 1;
+            }
+        }
+        self.popovers_changed()
+    }
+
+    /// Whether a press on `node` leaves this popover to what the press does, which can then close
+    /// it. That is the button that opened it, or whose action did. The source that an action names
+    /// counts only if its own `popovertarget` is this popover.
+    #[cfg(feature = "status-item")]
+    fn toggles(&self, open: &Binding, node: u32) -> bool {
+        let Some(command) = open.command else {
+            return node == open.opener.node;
+        };
+        let pressed = |(by, _)| by == node && self.mount(by) == command.by;
+        command.by.is_some_and(pressed)
+            || node == open.opener.node
+                && self.menu_binding(node).is_some_and(|b| b.root == open.root)
+    }
+
+    /// The button that opened the menu, for a window that drops the press on it that closed the
+    /// menu.
+    #[cfg(feature = "status-item")]
+    pub fn menu_button(&self) -> Option<u32> {
+        let open = self.menus.stack.last()?;
+        let by = open.command.and_then(|c| c.by).map(|(node, _)| node);
+        let mut buttons = by.into_iter().chain([open.opener.node]);
+        buttons.find(|&node| self.toggles(open, node))
+    }
+
+    /// The box beside which the open system menu asks to stand. An action can name one.
+    #[cfg(feature = "status-item")]
+    pub fn menu_anchor(&self) -> Option<u32> {
+        let open = self.menus.stack.last()?;
+        if !self.companion.system_menu(open.root.node) {
+            return None;
+        }
+        let source = open.command.map(|_| open.opener.node);
+        self.companion.anchor(open.root.node).or(source)
+    }
+
+    /// Whether the open menu stands in the middle of the window.
+    #[cfg(feature = "status-item")]
+    pub fn centres_menu(&self) -> bool {
+        let open = self.menus.stack.last();
+        open.is_some_and(|open| self.companion.centred(open))
+    }
+
+    /// Whether the menu of this button is open. `None` for an element that opens no menu.
+    #[cfg(feature = "status-item")]
+    pub fn unfolds(&self, node: u32) -> Option<bool> {
+        let popover = self.companion.node(node)?.popover.as_ref()?;
+        let opens = popover.target.is_some() && !popover.hide && self.engine.windows_forms();
+        opens.then(|| self.menus.stack.iter().any(|b| b.opener.node == node))
+    }
+
+    /// Close the menu of this button, if it is open.
+    #[cfg(feature = "status-item")]
+    pub fn fold(&mut self, node: u32) {
+        let mut open = self.menus.stack.iter();
+        if let Some(depth) = open.position(|b| b.opener.node == node) {
+            self.dismiss_menu(depth);
+        }
+    }
+
+    /// The menu for the system to show now.
+    #[cfg(feature = "status-item")]
+    pub fn opened_menu(&self) -> Option<Opened> {
+        let binding = self
+            .menus
+            .stack
+            .last()
+            .filter(|b| self.companion.system_menu(b.root.node))?;
+        self.read_menu(
+            binding.clone(),
+            &mut Vec::new(),
+            &mut self.snapshot.node_count(),
+        )
+    }
+
+    /// A row can name the same menu as another row, or even an ancestor. Bound the
+    /// native tree by the size of the mounted page and stop at a repeated ancestor.
+    #[cfg(feature = "status-item")]
+    fn read_menu(
+        &self,
+        binding: Binding,
+        path: &mut Vec<u32>,
+        remaining: &mut usize,
+    ) -> Option<Opened> {
+        let root = binding.root.node;
+        if path.contains(&root) || path.len() >= 32 {
+            return None;
+        }
+        let page = status::Page {
+            snapshot: &self.snapshot,
+            companion: &self.companion,
+        };
+        let mut rows = Vec::new();
+        if self.displayed(root) {
+            page.rows(root, &mut rows);
+        }
+        *remaining = remaining.checked_sub(rows.len())?;
+        path.push(root);
+        let mut children = Vec::new();
+        for row in rows.iter_mut().flatten().filter(|r| r.enabled) {
+            let target = self
+                .companion
+                .node(row.node)
+                .and_then(|m| m.popover.as_ref());
+            if !target.is_some_and(|p| p.target.is_some() && !p.hide) {
+                continue;
+            }
+            let child = self
+                .menu_binding(row.node)
+                .filter(|b| self.companion.system_menu(b.root.node))
+                .and_then(|b| self.read_menu(b, path, remaining));
+            match child {
+                Some(menu) if menu.rows.iter().any(Option::is_some) => children.push(menu),
+                _ => row.enabled = false,
+            }
+        }
+        path.pop();
+        Some(Opened {
+            serial: self.menus.serial,
+            binding,
+            rows,
+            children,
+        })
+    }
+
+    /// The system closed the menu with this number. Press the row that the person picked, by its
+    /// node and generation, unless it changed after the system showed it.
+    #[cfg(feature = "status-item")]
+    pub fn close_menu(&mut self, serial: u64, picked: Option<(u32, u32)>) -> Result<(), String> {
+        let Some(menu) = self.opened_menu().filter(|menu| menu.serial == serial) else {
+            return Ok(());
+        };
+        if let Some((node, owner)) = picked.and_then(|(node, generation)| {
+            menu.command(node, generation).map(|owner| (node, owner))
+        }) {
+            // Only the system opens a submenu. Its live rows, like those of a status
+            // item, are never pressable on the page.
+            if owner.binding.root != menu.binding.root {
+                self.press_command(node, Event::Press { node })?;
+            } else {
+                self.press(node)?;
+            }
+        }
+        // The action or the row can have closed it.
+        if self.menus.serial == serial {
+            self.dismiss_menu(self.menus.stack.len() - 1);
+        }
+        // A minimized window shows no frame, after which the menu would hear that it closed.
+        self.settle()
+    }
+
     /// The hint of `opener`, while both can be shown.
     #[cfg(any(feature = "desktop", feature = "hints"))]
-    pub fn hint(&self, opener: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
+    pub fn hint(&self, opener: u32) -> Option<Binding> {
         self.companion.hint_binding(&self.snapshot, opener, |n| {
             self.navigation.covered(&self.snapshot, n)
         })
@@ -40,17 +405,38 @@ impl<
     }
 
     pub(super) fn menu_back(&mut self, repeat: bool) -> bool {
-        let depth = self.menus.stack.len();
-        if depth > 0 && !repeat {
-            self.dismiss_menu(depth - 1);
+        let Some(depth) = self.last_automatic() else {
+            return false;
+        };
+        if !repeat {
+            self.dismiss_menu(depth);
         }
-        depth > 0
+        true
     }
 
     pub(crate) fn dismiss_menu(&mut self, depth: usize) {
-        self.menus.dismiss(depth);
+        let Some(open) = self.menus.stack.get(depth) else {
+            return;
+        };
+        let panel = self.companion.panel(open.root.node).is_some();
+        let open = open.clone();
+        self.menus.dismiss_branch(depth);
+        if panel {
+            self.return_panel_focus(self.focus, &open);
+        }
         self.project_panes();
         self.stale = true;
+    }
+
+    fn return_panel_focus(&mut self, from: Option<u32>, closed: &Binding) {
+        let hidden = |id| self.menus.hidden(&self.snapshot, &self.companion, id);
+        if from.is_some_and(hidden) {
+            let live = |&(id, generation): &(u32, u32)| {
+                let item = self.snapshot.item(id);
+                item.is_some_and(|i| i.node.generation == generation) && !hidden(id)
+            };
+            self.set_focus(closed.returns().filter(live).map(|(id, _)| id));
+        }
     }
 
     pub(super) fn close_dialog(&mut self, id: &str, request: bool) -> Result<(), String> {

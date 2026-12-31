@@ -174,6 +174,7 @@ fn video_controls_require_a_dedicated_development_host() {
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
     let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
+    let plain = "component App:\n  view:\n    dialog aria-label=\"Review\":\n      ::backdrop:\n        background-color=\"#0006\"\n      text \"Review\"";
     let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\" aria-label=\"Review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
@@ -196,6 +197,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&no_action, &config, false, true),
         (words, &config, true, true),
         (backdrop, &hello, false, false),
+        (plain, &hello, false, false),
         (modal, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
@@ -218,7 +220,10 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
         for (flag, enabled) in [
-            ("exact_apple_backdrop", source == backdrop),
+            (
+                "exact_apple_backdrop",
+                source == backdrop || source == plain,
+            ),
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel || source == named),
         ] {
@@ -227,9 +232,23 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
         for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
-            assert_eq!(read("Links.swift").contains(code), source == backdrop);
+            assert_eq!(
+                read("Links.swift").contains(code),
+                source == backdrop || source == plain
+            );
+        }
+        for symbol in [
+            "backdropClasses",
+            "exact_snapshot_backdrop_colour",
+            "class MacBackdropTint",
+        ] {
+            assert_eq!(read("Links.swift").contains(symbol), source == backdrop);
         }
         let links = read("Links.swift");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_backdrop_colour")),
+            source == backdrop
+        );
         assert_eq!(
             args.iter().any(|a| a.contains("exact_popovers")),
             source == modal
@@ -265,11 +284,20 @@ fn only_a_fixed_label_without_worlds_or_updates_uses_the_text_session() {
     let config = super::MacosAppConfig::defaults_for("Hello");
     let hello = super::select_for_plan(&plan, &config, true);
     assert!(!hello.archive_plan.any_expression);
-    for (worlds, updates) in [(false, false), (false, true), (true, false)] {
+    for (worlds, updates) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut selected = hello.clone();
         super::finish_session(&mut selected, worlds, updates);
         let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(
+            selected
+                .core_links(&plan)
+                .unwrap()
+                .contains(exact_plan::code_links::KINDS),
+            updates,
+            "worlds={worlds}, updates={updates}"
+        );
         assert_eq!(flags.contains(&"exact_apple_world"), worlds);
+        assert_eq!(flags.contains(&"exact_check_update"), updates);
         assert_eq!(
             flags.contains(&"exact_text_root"),
             !worlds && !updates,
@@ -286,10 +314,21 @@ fn seeded_the_updates_setting_links_every_expression() {
         config.any_expression = any;
         let (selected, _) = super::preview_recipe_args(&plan, &config, true).unwrap();
         let mut archive = selected.archive_plan.clone();
+        assert!(!archive.product_rustflags().contains(&"exact_check_update"));
+        archive.mac_updates = true;
         let links = archive
             .emit_links(&plan, true, None, &mut Default::default())
             .unwrap();
         assert_eq!(links.contains("lower: exact_core_eval::lower"), any);
+        assert_eq!(links.contains("update_lengths::parse"), any);
+        assert!(links.contains(exact_plan::code_links::KINDS), "any={any}");
+        assert_eq!(selected.viewport, any);
+        let (header, swift) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert!(header.contains("exact_apple_check_update("));
+        assert!(swift.contains("exact_apple_check_update("));
+        let flags = archive.product_rustflags();
+        assert!(!flags.contains(&"exact_delivery_check"));
+        assert!(flags.contains(&"exact_check_update"));
         // An update that a build with the setting signs asks for it by name.
         assert_eq!(selected.capabilities().contains("core.any_expression"), any);
     }
@@ -1089,11 +1128,14 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
 #[test]
 fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
     let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
-    let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
+    // A virtual list gives a page an engine on its own thread.
+    let picture = format!(
+        "{text}      image \"https://example.com/a.png\" width=9 height=9\n      list virtualized=true height=99:\n        for i in range(8) key=i:\n          text \"Row\"\n"
+    );
     for (source, uniform) in [(text, false), (text, true), (&picture, true)] {
         let plan = contract::compile(source).unwrap();
         let mut config = super::MacosAppConfig::defaults_for("Drawn");
-        config.uniform = uniform;
+        (config.uniform, config.worker_engine) = (uniform, true);
         let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
         let (header, links) = crate::links::emit_with_updates(&selected, true, false, true);
         assert_eq!(header.contains("#include \"Uniform.h\""), uniform);
@@ -1109,6 +1151,11 @@ fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
         ] {
             assert_eq!(args.contains(flag), uniform, "{flag}: {args}");
         }
+        // Such an engine draws on that thread.
+        assert_eq!(
+            links.contains("exact_worker_set_ahead(session"),
+            source == picture
+        );
         // The host asks each text whether it has links or is in a dialog.
         let work = tempfile::tempdir().unwrap();
         super::write_host_headers(work.path(), &selected, (header, links), false).unwrap();
@@ -1231,5 +1278,122 @@ fn only_a_canvas_capture_links_the_png_writer() {
                 save
             );
         }
+    }
+}
+
+#[test]
+fn mac_updates_use_the_shipped_style_cases_and_length_reader() {
+    use sha2::{Digest, Sha256};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let bootstrap = tmp.path().join("delivery.json");
+    let plan = |value: &str| {
+        let condition = if value == "24" {
+            "count == 1"
+        } else {
+            "count > 0 && count < 3"
+        };
+        contract::compile(&format!(
+            "component App:\n  state count = 1\n  view:\n    column padding-top={value}:\n      text ({condition} ? \"Today\" : \"Away\")\n"
+        )).unwrap()
+    };
+    let embedded = plan("24");
+    let (bytes, _) = crate::bundle_plan::encode(&embedded, None);
+    fs::write(tmp.path().join("plan.bin"), &bytes).unwrap();
+    let mut installed = std::collections::BTreeSet::from([format!(
+        "host.macos.v1.plan:{:x}",
+        Sha256::digest(&bytes)
+    )]);
+    let check = |caps: &std::collections::BTreeSet<String>, plan: &exact_plan::Plan| {
+        super::check_update_styles(caps, &bootstrap, plan)
+    };
+    check(&installed, &embedded).unwrap();
+    let inset = plan(r#""env(safe-area-inset-top)""#);
+    assert!(check(&installed, &inset)
+        .unwrap_err()
+        .contains("padding-top"));
+    installed.insert("host.macos.v1.core.any_expression".into());
+    check(&installed, &inset).unwrap();
+    let calc = plan(r#""calc(33.333% + 8px)""#);
+    let reason = check(&installed, &calc).unwrap_err();
+    assert!(
+        reason.contains("padding-top") && reason.contains("View"),
+        "{reason}"
+    );
+    fs::write(tmp.path().join("plan.bin"), calc.encode()).unwrap();
+    assert!(check(&installed, &calc)
+        .unwrap_err()
+        .contains("same shipped Mac app"));
+}
+
+#[test]
+fn visible_visits_link_only_for_a_routed_reader() {
+    let config = super::MacosAppConfig::defaults_for("Home");
+    let source = include_str!("../tests/package/routed/app.contract");
+    for (name, linked) in [("exact.navigation", true), ("meter", false)] {
+        let source = source.replace(
+            "component App:",
+            &format!(
+                r#"type Pane = {{ width: number }}
+type Visible = {{ entries: Pane[] }}
+component App:
+  resource shown = exactSurface("{name}") as shape Visible"#
+            ),
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_visible_visits"),
+            linked
+        );
+        // The first scene and each dialog leave a turn that a direct session has to take.
+        assert!(!selected.worker_engine);
+        let (_, swift) = crate::links::emit_links(&selected);
+        let check_ack = |swift: &str, expected: bool| {
+            let ack = swift.split("func acknowledgeAppRevision").nth(1).unwrap();
+            let ack = ack.split("\n}").next().unwrap();
+            assert_eq!(ack.contains("host?.take()"), expected);
+            assert!(!expected || ack.contains("if ok { DispatchQueue.main.async"));
+        };
+        check_ack(&swift, linked);
+        let list = source.replace(
+            "    text \"Home\"",
+            "    list virtualized=true height=100:\n      for i in range(8) key=i:\n        text `Row ${i}`",
+        );
+        let mut worker = super::MacosAppConfig::defaults_for("Home");
+        worker.worker_engine = true;
+        let selected = super::select_for_plan(&contract::compile(&list).unwrap(), &worker, true);
+        assert!(selected.worker_engine);
+        check_ack(&crate::links::emit_links(&selected).1, false);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.panes","name":"Panes"}}"#,
+        )
+        .unwrap();
+        let named = |origin| {
+            let refusals = crate::admit_plan(&plan, dir.path(), origin).err();
+            let refusals = refusals.unwrap_or_default();
+            refusals
+                .iter()
+                .any(|r| r.message.contains("exact.navigation"))
+        };
+        assert_eq!((named(false), named(true)), (false, linked));
+        let button = r#"button "Ask" commandfor="ask" command="show-modal""#;
+        let dialog = format!(
+            "      outlet\n      {button}\n      dialog id=\"ask\" aria-label=\"Ask\":\n        text \"Sure?\"\n"
+        );
+        let asks = source.replacen("      outlet\n", &dialog, 1);
+        assert_ne!(asks, source);
+        let selected = super::select_for_plan(&contract::compile(&asks).unwrap(), &config, true);
+        let (_, swift) = crate::links::emit_links(&selected);
+        check_ack(&swift, linked);
+        let report = swift.split("func publishAppDialogStack").nth(1).unwrap();
+        let report = report.split("\n}").next().unwrap();
+        assert_eq!(report.contains("set_presented_dialogs"), linked);
+        assert_eq!(report.contains("host?.take()"), linked);
     }
 }

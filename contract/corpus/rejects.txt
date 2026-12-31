@@ -234,6 +234,17 @@ component A:
     button press=set:
       text "a"
 ---
+== syntax-outlet-content
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main:
+      outlet padding=20
+component Home:
+  view:
+    text "Home"
+---
 == syntax-outlet-key
 # Every visit stays mounted, and each would take the key of the open one.
 routes nav:
@@ -3367,6 +3378,15 @@ component Info:
   view:
     text "Info"
 ---
+== syntax-skip-invalid
+type Post = { id: string skip invalid }
+source posts() -> Post[]:
+  url "https://a.test/posts"
+component App:
+  resource posts = posts() as shape Post[]
+  view:
+    text posts.length.toString()
+---
 == syntax-slashdash-placement
 component A:
   derive x = 1 + /- 2
@@ -3772,6 +3792,17 @@ component App:
 == type-pending-argument
 component App:
   derive outer = pending(saved) ? 1 : 0
+---
+== type-placeholder-fn
+type Radio = {
+  on: bool,
+  title: string,
+}
+fn silent() -> Radio = Radio(on=false, title="Off")
+component App:
+  resource radio = radioOf() as shape Radio else silent()
+  view:
+    text radio.title
 ---
 == type-placeholder-shape
 type Todo = {
@@ -4544,7 +4575,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     scroll-edge = primary
@@ -4560,7 +4591,7 @@ component App:
   state shown = true
   view:
     column:
-      outlet(nav)
+      outlet
       row(role="tablist", display=(shown ? "flex" : "none")):
         text("Tabs")
 component P:
@@ -4574,7 +4605,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   state hide = false
   chrome:
@@ -4588,7 +4619,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     tab-bar = false
