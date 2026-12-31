@@ -798,8 +798,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 && crate::lists::uses_selection(p));
         let mut image = Image::<DATA>::new(&state, &changes);
         image.questions = Some(&questions);
-        let positions =
-            (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
+        let positions = used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
             rows::Program::new::<SELECT>(&state, links, program.as_ref(), positions, &publish_row)
         });

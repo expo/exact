@@ -462,7 +462,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn actor_epoch(&self, cap: &Capability) -> Option<u64> {
         self.session
             .as_ref()?
-            .keeps(cap.record)
+            .follows_reset(cap.record)
             .then(|| self.navigation_epoch())
     }
 

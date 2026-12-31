@@ -16,11 +16,18 @@ struct Panel {
     due: Option<f64>,
 }
 
+#[derive(Clone, Copy)]
+enum Timing {
+    Transition([f64; 2]),
+    #[cfg(exact_visibility_keyframes)]
+    Fade(f64),
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Panels {
     // Fixed sites have no repeated-row declaration. Only retain the timed ones.
     fixed: Rc<BTreeMap<SlotId, u32>>,
-    timings: Rc<BTreeMap<(u32, Option<u32>), [f64; 2]>>,
+    timings: Rc<BTreeMap<(u32, Option<u32>), Timing>>,
     pub(super) reduced: bool,
     active: Ordered<SlotId, Panel>,
     // Nonnegative clock samples have the same order as their bits.
@@ -36,6 +43,12 @@ impl Panels {
         let mut timings = BTreeMap::new();
         for (index, node) in p.nodes.iter().enumerate() {
             let declaration = index as u32;
+            #[cfg(exact_visibility_keyframes)]
+            if let Some(wait) =
+                crate::node_bindings(p, &node).find_map(|b| crate::visibility::fade(p, &b))
+            {
+                timings.insert((declaration, None), Timing::Fade(wait));
+            }
             if let Some(b) = timed_list(p, &node) {
                 let fixed = crate::literal_value(p, &b).is_some();
                 crate::binding_closed_values(p, &b, |v| {
@@ -48,7 +61,7 @@ impl Panels {
                         } else {
                             Some(paint?.choice_index(p, declaration, b.id, &v)?)
                         };
-                        timings.insert((declaration, choice), pair);
+                        timings.insert((declaration, choice), Timing::Transition(pair));
                     }
                     Some(())
                 })
@@ -82,6 +95,7 @@ impl Panels {
         let mut values = BTreeMap::new();
         let mut choices = BTreeMap::new();
         let mut removed = Vec::new();
+        let mut mounted = alloc::collections::BTreeSet::<SlotId>::new();
         turn.transition_writes(
             VISIBILITY_COLUMN,
             StyleId::Transition as u16,
@@ -95,10 +109,15 @@ impl Panels {
             |id, choice| {
                 choices.insert(id, choice);
             },
+            |id| {
+                if cfg!(exact_visibility_keyframes) {
+                    mounted.insert(id);
+                }
+            },
             |id| removed.push(id),
         );
-        let mut changed: alloc::collections::BTreeSet<_> =
-            values.keys().chain(choices.keys()).copied().collect();
+        let mut changed = mounted;
+        changed.extend(values.keys().chain(choices.keys()).copied());
         for id in removed {
             changed.remove(&id);
             if let Some(panel) = self.active.get(&id) {
@@ -139,32 +158,44 @@ impl Panels {
             if let Some(choice) = choices.get(&id) {
                 panel.choice = *choice;
             }
-            let timing = self
-                .timings
-                .get(&(d, panel.choice))
-                .filter(|_| !self.reduced && !(still && values.contains_key(&id)));
-            if let Some(&target) = values.get(&id) {
-                let before = panel.target.replace(target);
-                if before != Some(target) {
-                    // Reversing a pending change returns to the value still on screen.
-                    if panel.due.take().is_none() && before.is_some() {
-                        if let Some(&[delay, duration]) = timing {
-                            let wait = if target { delay } else { delay + duration };
-                            if wait > 0. {
-                                panel.due = Some((now + wait).min(crate::MAX_CLOCK));
+            let timing = self.timings.get(&(d, panel.choice));
+            let running = timing.is_some() && !self.reduced && !(still && values.contains_key(&id));
+            let wrote = match timing {
+                #[cfg(exact_visibility_keyframes)]
+                Some(Timing::Fade(wait)) => {
+                    // Backwards fill overrides even a hidden ancestor during the delay.
+                    let mounted = panel.target.replace(false).is_none();
+                    if mounted {
+                        panel.due = Some((now + wait).min(crate::MAX_CLOCK));
+                    }
+                    mounted
+                }
+                _ => {
+                    let target = values.get(&id).copied();
+                    if let Some(target) = target {
+                        let before = panel.target.replace(target);
+                        // A reversal returns to the value still on screen.
+                        if before != Some(target) && panel.due.take().is_none() && before.is_some()
+                        {
+                            if let Some(&Timing::Transition([delay, duration])) = timing {
+                                let wait = if target { delay } else { delay + duration };
+                                if wait > 0. {
+                                    panel.due = Some((now + wait).min(crate::MAX_CLOCK));
+                                }
                             }
                         }
                     }
+                    target.is_some()
                 }
-            }
+            };
             if let Some(at) = panel.due {
-                let waiting = at > now && timing.is_some();
+                let waiting = at > now && running;
                 if waiting {
                     self.pending.insert((at.to_bits(), id), ());
                 } else {
                     panel.due = None;
                 }
-                if !waiting || values.contains_key(&id) {
+                if !waiting || wrote {
                     let show = panel.target.unwrap() != waiting;
                     let text = if show { "visible" } else { "hidden" };
                     turn.set_column(

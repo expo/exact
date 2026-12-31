@@ -205,6 +205,24 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+The app loads its modules, with their WebAssembly, workers and
+[picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web), from the
+folder of `index.js`. That can be another folder than the page's, such as one for
+each version, or another origin:
+
+```html
+<main id="shop"></main>
+<script type="module">
+  import { mount } from "https://cdn.example/shop/v2/index.js";
+  mount(document.getElementById("shop"));
+</script>
+```
+
+Another origin has to send `Access-Control-Allow-Origin` with these files. A
+module that starts a worker with `new Worker` needs one that the page's own origin
+serves, because browsers refuse a worker script from another origin. Pictures in
+`assets/` still load from the root of the page's origin.
+
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
 handle the link yourself.
