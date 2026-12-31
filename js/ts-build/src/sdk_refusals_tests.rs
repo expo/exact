@@ -424,11 +424,10 @@ export interface __ActorReads {{ account: true; connection: true; messages: true
     write("app.ts", &kept);
     convex_product(app.path(), &dts, &sources, "CONVEX_ACCOUNT");
 
-    let page = entry("Sign in to Convex")
-        .replace(
-            "convexAuth(api.auth))",
-            "convexAuth(api.auth), keptInStorage(\"messages\"))",
-        );
+    let page = entry("Sign in to Convex").replace(
+        "convexAuth(api.auth))",
+        "convexAuth(api.auth), keptInStorage(\"messages\"))",
+    );
     let import = "import { keptInStorage } from \"@exact/convex/storage\"\n";
     write("app.ts", &(import.to_owned() + &page));
     let refusal = convex_build(app.path(), &dts, &sources).unwrap_err();
