@@ -109,6 +109,7 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         session.addInput(input)
         if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
         guard session.canAddOutput(output) else {
+          session.removeInput(input)
           session.commitConfiguration()
           return reply.resume(returning: false)
         }
@@ -120,19 +121,20 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
           connection.isVideoMirrored = false
         }
         session.commitConfiguration()
-        // Use an advertised duration exactly, including fractional frame rates.
+        // Cap at 60 fps within a supported range, preserving slower fractional rates.
         let limit = CMTime(value: 1, timescale: 60)
-        let durations = device.activeFormat.videoSupportedFrameRateRanges.compactMap {
-          $0.maxFrameDuration >= limit ? max(limit, $0.minFrameDuration) : nil
-        }
+        let range = device.activeFormat.videoSupportedFrameRateRanges
+          .filter { $0.maxFrameDuration >= limit }
+          .min { $0.minFrameDuration < $1.minFrameDuration }
         observe(AVCaptureDevice.wasDisconnectedNotification, on: device)
         observe(AVCaptureSession.runtimeErrorNotification, on: session)
         observe(AVCaptureSession.wasInterruptedNotification, on: session)
         observe(AVCaptureSession.didStopRunningNotification, on: session)
-        if let duration = durations.min(), (try? device.lockForConfiguration()) != nil {
+        if let range, (try? device.lockForConfiguration()) != nil {
           // Keep the lock through startup because macOS can reconfigure the format then.
           defer { device.unlockForConfiguration() }
-          device.activeVideoMinFrameDuration = duration
+          device.activeVideoMaxFrameDuration = range.maxFrameDuration
+          device.activeVideoMinFrameDuration = max(limit, range.minFrameDuration)
           session.startRunning()
         } else {
           session.startRunning()
@@ -264,9 +266,9 @@ private struct FaceFrame {
       sample[46] = sample[45]
     }
     let rotation =
-      (simd_quatf(angle: -roll, axis: [0, 0, 1])
+      (simd_quatf(angle: roll, axis: [0, 0, 1])
       * simd_quatf(angle: yaw, axis: [0, 1, 0])
-      * simd_quatf(angle: -pitch, axis: [1, 0, 0])).normalized.vector
+      * simd_quatf(angle: pitch, axis: [1, 0, 0])).normalized.vector
     sample[55] = 1
     if (0..<4).allSatisfy({ rotation[$0].isFinite }) {
       for i in 0..<4 { sample[52 + i] = rotation[i] }

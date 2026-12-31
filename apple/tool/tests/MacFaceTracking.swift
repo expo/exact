@@ -8,8 +8,10 @@ private final class AVCaptureDevice: NSObject {
   let minFrameDuration = CMTime(value: 1, timescale: 120)
   let maxFrameDuration = CMTime(value: 1, timescale: 15)
   var videoSupportedFrameRateRanges: [AVCaptureDevice] { [self] }
-  var activeVideoMinFrameDuration = CMTime.invalid
-  var activeVideoMaxFrameDuration = CMTime.invalid
+  var activeVideoMinFrameDuration = CMTime.invalid {
+    didSet { precondition(activeVideoMinFrameDuration <= activeVideoMaxFrameDuration) }
+  }
+  var activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 120)
   var locked = false
   func lockForConfiguration() throws { locked = true }
   func unlockForConfiguration() { locked = false }
@@ -38,18 +40,27 @@ private final class AVCaptureSession: NSObject {
   func canSetSessionPreset(_ preset: AVFoundation.AVCaptureSession.Preset) -> Bool { true }
   func canAddInput(_ input: AVCaptureDeviceInput) -> Bool { true }
   func addInput(_ input: AVCaptureDeviceInput) { device = input.device }
-  func canAddOutput(_ output: AVCaptureVideoDataOutput) -> Bool { true }
+  func removeInput(_ input: AVCaptureDeviceInput) { device = nil }
+  var acceptsOutput = true
+  func canAddOutput(_ output: AVCaptureVideoDataOutput) -> Bool { acceptsOutput }
   func addOutput(_ output: AVCaptureVideoDataOutput) {}
   func startRunning() {
     precondition(
       device.locked && device.activeVideoMinFrameDuration == CMTime(value: 1, timescale: 60))
-    precondition(!device.activeVideoMaxFrameDuration.isValid)
+    precondition(device.activeVideoMaxFrameDuration == device.maxFrameDuration)
     isRunning = opens
   }
   func stopRunning() { isRunning = false }
 }
 
 extension FaceReader {
+  @MainActor fileprivate func refuseOutput() async -> Bool {
+    session.acceptsOutput = false
+    let result = await start()
+    precondition(session.device == nil, "Input retained after output refusal")
+    return result
+  }
+
   @MainActor fileprivate func open(_ succeeds: Bool) async -> Bool {
     session.opens = succeeds
     let result = await start()
@@ -149,22 +160,39 @@ extension FaceTrackingModule {
         box(365, 217, 31.9, 8.9), box(436, 225, 26.9, 8.3), box(420, 129, 26.6, 6.6), 0.423, 0.222,
         0.018),
     ]
+    // The larger face looks forward. The smaller face turns about 44 degrees.
+    let faces = CIImage(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))!
+    let context = CIContext()
+    func detect(_ source: CIImage, tiltedBy angle: CGFloat) throws -> SIMD64<Float> {
+      let tilted = source.transformed(by: CGAffineTransform(rotationAngle: angle))
+      let image = context.createCGImage(tilted, from: tilted.extent)!
+      return try FaceFrame.detect(
+        VNImageRequestHandler(cgImage: image),
+        size: CGSize(width: image.width, height: image.height))!
+    }
+    var hasPitch = false
+    for angle in [0.0, -0.35, 0.35] {
+      let sample = try detect(faces, tiltedBy: angle)
+      precondition(abs(sample[53]) < 0.15, "Expected the larger face")
+      if angle != 0 {
+        precondition(sample[54] * Float(angle) > 0.03, "Tilt reversed")
+      }
+      // Remove the yaw and roll contribution to the quaternion's x component.
+      if abs(sample[55] * sample[52] + sample[53] * sample[54]) > 0.01 { hasPitch = true }
+    }
+    precondition(hasPitch, "Missing head pitch")
+
     // Pass five images in the same order to replay through Vision on a Mac.
-    let images = try CommandLine.arguments.dropFirst().map { path in
+    let images = try CommandLine.arguments.dropFirst(2).map { path in
       let url = URL(fileURLWithPath: path)
       let image = CIImage(contentsOf: url)!
       return try FaceFrame.detect(VNImageRequestHandler(url: url), size: image.extent.size)!
     }
-    if let path = CommandLine.arguments.dropFirst().first {
+    if let path = CommandLine.arguments.dropFirst(2).first {
       let neutral = CIImage(contentsOf: URL(fileURLWithPath: path))!
-      let context = CIContext()
       for angle in [-0.35, 0.35] {
-        let tilted = neutral.transformed(by: CGAffineTransform(rotationAngle: angle))
-        let image = context.createCGImage(tilted, from: tilted.extent)!
-        let sample = try FaceFrame.detect(
-          VNImageRequestHandler(cgImage: image),
-          size: CGSize(width: image.width, height: image.height))!
-        precondition(sample[54] * Float(angle) < -0.03)
+        let sample = try detect(neutral, tiltedBy: angle)
+        precondition(sample[54] * Float(angle) > 0.03)
         precondition(sample[24] < 0.2 && sample[20] < 0.2 && sample[21] < 0.2)
       }
     }
@@ -175,7 +203,7 @@ extension FaceTrackingModule {
     precondition(blink[8] > rest[8] + 0.6 && blink[9] > rest[9] + 0.3)
     precondition(open[24] > rest[24] + 0.3)
     precondition((-0.3 ... -0.15).contains(right[53]) && (0.15...0.3).contains(left[53]))
-    precondition(rest[52] > 0 && open[52] < 0 && right[54] > 0)
+    precondition(rest[52] < 0 && open[52] > 0 && right[54] < 0)
     for sample in [rest, blink, open, right, left] {
       precondition((0..<52).allSatisfy { (0...1).contains(sample[$0]) })
       precondition(sample[51] == 0 && sample[59] == 1 && sample[63] == 1)
@@ -192,6 +220,9 @@ extension FaceTrackingModule {
     let started = try await module.startFaceTracking(context: .init(), args: .init())
     precondition(!started)
     module.context.allowed = true
+    module.openCamera = { await $0.refuseOutput() }
+    let refused = try await module.start()
+    precondition(!refused)
     var attempted: FaceReader?
     module.openCamera = { reader in
       attempted = reader

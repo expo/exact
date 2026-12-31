@@ -1363,11 +1363,14 @@ fn face_tracking_replays_mac_landmarks() {
             "private var closed",
             "fileprivate var openCamera: (FaceReader) async -> Bool = { _ in preconditionFailure() }\n  private var closed",
         );
-    run_provider(&fixture, &provider);
+    let faces = root().join("modules/packages/vision/tests/faces.jpg");
+    let (_dir, mut program) = build_provider(&fixture, &provider);
+    let result = program.arg(&faces).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
     let check = "try Task.checkCancellation()";
     assert_eq!(provider.matches(check).count(), 2);
     let (_dir, mut program) = build_provider(&fixture, &provider.replace(check, ""));
-    assert!(!program.output().unwrap().status.success());
+    assert!(!program.arg(faces).output().unwrap().status.success());
 }
 
 #[cfg(target_os = "macos")]

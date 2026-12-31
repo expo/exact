@@ -247,8 +247,8 @@ call fails or the user declines.
   renderer.update(values, at: time)
   ```
 
-  Keep this callback short. It runs on the main queue at up to 60 frames per
-  second. Reset the avatar when the face leaves view or capture ends. Ignore
+  Keep this callback short. It runs on the main queue.
+  Reset the avatar when the face leaves view or capture ends. Ignore
   the timestamp on reset. For a binary input queue, copy the bytes of the
   unwrapped `values` with `withUnsafeBytes(of:)`
   before returning. Use `time` for the frame timestamp in seconds.
@@ -257,6 +257,8 @@ call fails or the user declines.
   head rotation in ARKit world space on iOS and relative to the camera on macOS.
   Slots 56–59 and 60–63 give the left and right eye rotations relative to the
   head. Each quaternion is x, y, z, w.
+  In an unmirrored image, positive rotations about x, y and z lower the chin,
+  turn the face toward image right and tilt the head counterclockwise, respectively.
   No sample passes through Contract.
 - On macOS, Vision tracks the largest face in the default camera feed.
   Use a camera that delivers an upright picture.
@@ -265,7 +267,8 @@ call fails or the user declines.
   For example, use `values[24]` for jaw opening and `values[8]` for left blink.
   Other weights stay at zero and both eye rotations stay at identity.
   These estimates use landmark proportions and can vary by face and angle.
-  The provider requests up to 60 fps in the active format and drops late frames.
+  The provider requests up to 60 frames a second where the camera allows it
+  and drops late frames.
   If you already installed the module, copy the `macos` directory from a fresh
   install to preserve your renderer edits.
 - On Android, approve `android.permission.CAMERA` in `android.permissions`.
