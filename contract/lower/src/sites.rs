@@ -220,6 +220,8 @@ pub struct Sites {
     pub page_task: Option<Span>,
     /// First use of the choice to hide a split's pane, and its spelling.
     pub pane_choice: Option<(String, Span)>,
+    /// First width or bound on an inspector column.
+    pub inspector_width: Option<Span>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
     /// First explicit placement on a sheet route.

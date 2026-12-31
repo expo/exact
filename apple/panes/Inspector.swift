@@ -1,5 +1,11 @@
 import UIKit
 
+private func inspectorWidth(_: some UIView, _: UInt32) -> (
+  width: CGFloat, min: CGFloat, max: CGFloat
+)? {
+  nil
+}
+
 // UIKit can make room for an inspector by hiding an adjacent sidebar.
 // A physical gap confines the split to the detail's own region.
 @available(iOS 26.0, *)
@@ -8,6 +14,7 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
   weak var host: SessionView?
   var entry: ExactSceneEntry?
   private var generation: UInt32 = 0
+  private var widths: [UInt32: CGFloat] = [:]
   lazy var panel = UINavigationController()
   private var sheetBackground: (content: UIView, color: UIColor?, opaque: Bool)?
 
@@ -133,6 +140,11 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
 
   func clear() {
     guard let current = entry else { return }
+    if let host, let spec = inspectorWidth(host, current.route),
+      let width = panel.viewIfLoaded?.bounds.width, width >= spec.min, width <= spec.max
+    {
+      widths[current.route] = width
+    }
     entry = nil
     if host?.entryByNode[current.node]?.visit == current.visit {
       keepEditor(current.visit, panel)
@@ -192,6 +204,15 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
     content.backgroundColor = .clear
     content.isOpaque = false
     panel.setViewControllers([controller], animated: false)
+    if let spec = inspectorWidth(host, next.route) {
+      minimumInspectorColumnWidth = spec.min
+      maximumInspectorColumnWidth = spec.max
+      preferredInspectorColumnWidth = widths[next.route] ?? spec.width
+    } else if preferredInspectorColumnWidth != UISplitViewController.automaticDimension {
+      minimumInspectorColumnWidth = UISplitViewController.automaticDimension
+      maximumInspectorColumnWidth = UISplitViewController.automaticDimension
+      preferredInspectorColumnWidth = UISplitViewController.automaticDimension
+    }
     setViewController(panel, for: .inspector)
     show(.inspector)
     view.layoutIfNeeded()

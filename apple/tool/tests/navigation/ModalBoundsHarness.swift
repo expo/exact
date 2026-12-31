@@ -121,6 +121,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let attached = syncInspector(host, snap.entries)
         check(attached == info.visit && !split.isCollapsed, "missing initial inspector")
         let panel = host.controllers[info.visit]
+        check(
+          split.minimumInspectorColumnWidth == 260 && split.maximumInspectorColumnWidth == 420
+            && panel?.navigationController?.view.bounds.width == 320, "inspector column width")
+        split.preferredInspectorColumnWidth = 360
+        split.view.layoutIfNeeded()
+        check(panel?.navigationController?.view.bounds.width == 360, "inspector resize")
         var pending = info
         pending.modal_group = sheet.modal_group
         check(
@@ -190,6 +196,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           expanded && nav.viewControllers == stack && host.controllers[info.visit] === panel
             && panel?.view.window === window && host.posts == 0,
           "lost detail or inspector on expansion")
+        check(
+          panel?.navigationController?.view.bounds.width == 360,
+          "inspector resize lost on expansion")
         checkOrder()
         checkMaterial()
         await host.checkInspectorTransfer(info, check) { await waitUntil($0) }
@@ -1383,4 +1392,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     _ = window
     writeReport(failures: failures)
   }
+}
+
+func inspectorWidth(_: SessionView, _ route: UInt32) -> (
+  width: CGFloat, min: CGFloat, max: CGFloat
+)? {
+  route == 2 ? (320, 260, 420) : nil
 }

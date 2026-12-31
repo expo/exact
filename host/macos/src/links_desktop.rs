@@ -288,6 +288,7 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
     }
     swift_sources!(swift; !worker => ["private func macOwnersReleased(_ session: UnsafeMutableRawPointer) -> Bool { true }\n"]);
     swift_sources!(swift; selected.route_inspectors && !selected.scroll => ["@MainActor func saveMacInspectorReader(_ host: SessionView, _ id: ExactContentOwnerId) {}\n"]);
+    swift.push_str(&selected.inspector_widths);
     swift_sources!(swift; selected.route_inspectors => [include_str!("../swift/Inspector.swift")]
         else include_str!("../swift/NoInspector.swift"));
 }

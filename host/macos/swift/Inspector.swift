@@ -1,8 +1,16 @@
 import AppKit
 
+private func inspectorWidth(_: some NSView, _: UInt32) -> (
+  width: CGFloat, min: CGFloat, max: CGFloat
+)? {
+  nil
+}
+
 @MainActor
 private final class MacInspector {
   private var size: CGSize?
+  private var widths: [UInt32: CGFloat] = [:]
+  private var sizedRoute: UInt32?
   private var split: NSSplitViewController?
   private var panes: [AppRoutePane] = []
   private var observations: [NSKeyValueObservation] = []
@@ -76,7 +84,8 @@ private final class MacInspector {
     let row = macInspectorColumn(session)
     let frame = CGRect(
       x: CGFloat(row.x_px), y: 0, width: CGFloat(row.width_px), height: host.bounds.height)
-    let fits = row.visible && row.column == detail.column && layout(host, body, panel, frame)
+    let fits =
+      row.visible && row.column == detail.column && layout(host, body, panel, frame, info.route)
     if !fits { retire() }
     size = host.bounds.size
     if fits != (info.column == 3) {
@@ -101,7 +110,8 @@ private final class MacInspector {
   }
 
   private func layout(
-    _ host: SessionView, _ body: ExactContentOwnerId, _ panel: ExactContentOwnerId, _ frame: CGRect
+    _ host: SessionView, _ body: ExactContentOwnerId, _ panel: ExactContentOwnerId, _ frame: CGRect,
+    _ route: UInt32
   ) -> Bool {
     guard frame.width > 0 && frame.height > 0 else { return false }
     if split == nil {
@@ -110,6 +120,8 @@ private final class MacInspector {
       controller.splitView.isVertical = true
       controller.splitView.dividerStyle = .thin
       controller.view.frame = frame
+      let spec = inspectorWidth(host, route)
+      if let spec, frame.width <= spec.min + controller.splitView.dividerThickness { return false }
       for id in [body, panel] {
         let pane = AppRoutePane(frame: controller.view.bounds)
         pane.splitOwner = id
@@ -121,6 +133,13 @@ private final class MacInspector {
           ? NSSplitViewItem(viewController: child)
           : NSSplitViewItem(inspectorWithViewController: child)
         item.canCollapse = false
+        if !panes.isEmpty, let spec {
+          item.maximumThickness = max(spec.max, item.minimumThickness)
+          item.minimumThickness = spec.min
+          item.maximumThickness = spec.max
+          // Hold the column through a window resize, below the divider drag priority.
+          item.holdingPriority = .init(260)
+        }
         controller.addSplitViewItem(item)
         panes.append(pane)
         observations.append(pane.observe(\.safeAreaInsets) { view, _ in view.needsLayout = true })
@@ -131,8 +150,22 @@ private final class MacInspector {
       }
       host.addSubview(controller.view)
       split = controller
+      if let spec {
+        sizedRoute = route
+        controller.view.layoutSubtreeIfNeeded()
+        let divider = controller.splitView
+        let width = min(spec.max, max(spec.min, widths[route] ?? spec.width))
+        // AppKit can overlay the divider instead of reserving its thickness.
+        let available = panes[0].bounds.width + panes[1].bounds.width
+        divider.setPosition(available - width, ofDividerAt: 0)
+      }
     }
     guard let split else { return false }
+    if sizedRoute != nil,
+      frame.width <= split.splitViewItems[1].minimumThickness + split.splitView.dividerThickness
+    {
+      return false
+    }
     if split.view.frame != frame { split.view.frame = frame }
     split.view.layoutSubtreeIfNeeded()
     return split.splitViewItems.allSatisfy {
@@ -161,6 +194,10 @@ private final class MacInspector {
   }
 
   func retire() {
+    if let route = sizedRoute, let pane = panes.last, pane.bounds.width > 0 {
+      widths[route] = pane.bounds.width
+    }
+    sizedRoute = nil
     size = nil
     observations.removeAll()
     if let host, let pane = panes.last, let panel = pane.splitOwner,

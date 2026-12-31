@@ -499,8 +499,9 @@ impl Selected {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.geometry_observers = true;
         }
-        if let Some((_, message)) =
-            choice.or_else(|| exact_apple_stamp::classify::unlinked_sidebar(plan))
+        if let Some((_, message)) = choice
+            .or_else(|| exact_apple_stamp::classify::unlinked_inspector_width(plan))
+            .or_else(|| exact_apple_stamp::classify::unlinked_sidebar(plan))
         {
             reject_if!(!standalone => message.into());
         }

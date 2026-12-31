@@ -49,6 +49,37 @@ extension ExactMacAppDelegate {
     let panel = view("panel")!
     let pane = panel.superview!
     let native = NSSplitViewItem(inspectorWithViewController: NSViewController())
+    if checksWidths {
+      let split = (pane as! AppRoutePane).split!
+      let sidebar = view("home")!.bounds.width
+      precondition(abs(pane.bounds.width - 320) < 1)
+      for (requested, expected): (CGFloat, CGFloat) in [(500, 420), (200, 260), (285, 285)] {
+        let available = split.arrangedSubviews.reduce(CGFloat.zero) { $0 + $1.bounds.width }
+        split.setPosition(available - requested, ofDividerAt: 0)
+        window.layoutIfNeeded()
+        until("inspector width \(pane.bounds.width), expected \(expected)") {
+          abs(pane.bounds.width - expected) < 1 && view("home")?.bounds.width == sidebar
+        }
+      }
+      resize(900)
+      until("resize displaced inspector") {
+        pane.convert(pane.bounds, to: host).maxX == host.bounds.maxX && pane.bounds.width == 285
+      }
+      press("close-panel")
+      until("detail lost on close") { view("panel") == nil && view("detail")?.window === window }
+      press("inspect")
+      until("inspector did not restore 285 points") {
+        attached() && view("panel")?.superview?.bounds.width == 285
+          && view("home")?.bounds.width == sidebar
+      }
+      resize(390, 430)
+      until("compact inspector did not use the large sheet") {
+        guard let sheet = host.routeSheets.front?.contentView else { return false }
+        return abs(sheet.bounds.width - host.bounds.width) < 1
+          && view("panel")?.window === sheet.window
+      }
+      return
+    }
     precondition(abs(pane.bounds.width - native.minimumThickness) < 1)
     pane.additionalSafeAreaInsets = NSEdgeInsets(top: 13, left: 7, bottom: 17, right: 11)
     func checkArea(_ owner: NSView) {
