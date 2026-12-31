@@ -1158,3 +1158,25 @@ impl App {
     ]);
     assert_eq!(built.exit_code, 0, "{}", all_messages(&built));
 }
+
+/// An app without a mutation or a request also runs its code on the phone.
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_checks_an_app_c_whose_answers_never_change() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.trips","name":"Trips"}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  resource n = trips() as shape number\n  view:\n    text `${n} trips`\n",
+    );
+    write(
+        "app.c",
+        "#include \"exact_types.h\"\ntypedef struct { int unused; } App;\nstatic void trips(App *app, exact_call *call) { (void)app; exact_answer_trips(call, 2.0); }\nEXACT_EXPORT(App, trips);\n",
+    );
+    let out = crate::run(&["check".into(), "ios".into()], app.path());
+    assert_eq!(out.result["ok"], true, "{:?}", out.findings);
+}

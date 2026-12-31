@@ -204,7 +204,8 @@ Both `core_product` test commands compile the Contract CLI, whose target checks
 need `AndroidHybrid`. Keep `exact_android_placement` local to those commands.
 
 ```sh
-RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement' \
+RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement
+  --cfg exact_key_routes --cfg exact_app_library' \
   cargo test --locked -p exact-apple-session --features ibex-carrier --test core_product
 ```
 
