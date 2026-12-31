@@ -214,7 +214,7 @@ component App:
 - iOS shows [UIKit's own spinner](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/showsactivityindicator) in the place of the symbol, and macOS a small `NSProgressIndicator`. The title stays, and the button is still one element with the system's disabled look.
 - VoiceOver reads the title and then the `aria-label`. Without an `aria-label`, the system says that the button is in progress. In a browser, the words become part of the button's name.
 - A native button holds one `progress` or one `image`. The `progress` takes only an `aria-label` and a `testId`, and a button without a title needs an `aria-label` of its own.
-- In a navigation bar or a toolbar, the spinner stands alone, as a symbol does there, and the title names the button.
+- In a navigation bar or a toolbar, the spinner stands alone and the title names the button.
 - Android, Linux and Windows refuse it. Put the `progress` beside the button there.
 
 A native button without a width is as wide as its title. In a narrower one, the title takes more lines or ends with an ellipsis:
@@ -463,11 +463,17 @@ On iOS and macOS, add `-exact-find=true` to search a long note with the system F
 ```contract
 component App:
   state note = "first match\nsecond match"
+  action findNote:
+    openFind("body")
   view:
-    textarea bind=note -exact-find=true aria-label="Note" height=120
+    column:
+      button "Find" press=findNote
+      textarea id="body" bind=note -exact-find=true aria-label="Note" height=120
 ```
 
-Focus the note, press ⌘F and type `match`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+For the button, build a standalone app from source. In a collection or an iOS Canvas or world app, omit the button and its action and use ⌘F in the focused editor.
+
+Tap Find or focus the note and press ⌘F. Type `match`. With several editors on screen, `openFind("body")` searches only the editor with `id="body"`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
 
 `-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
@@ -1342,9 +1348,15 @@ These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `
 
 ## Accent colour on controls
 
-An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Without an accent from the app, Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider.
 
-Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. Without an accent from the app, text, fills, borders and symbols take the desktop's accent on Linux, and change when a person picks another one in the desktop's settings. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG. `AccentColorText` is then black or white, whichever has more contrast with it.
+On Linux and Windows, painted checkboxes, radio buttons, switches, sliders, progress bars and links use the nearest `accent-color`, then the design’s `AccentColor`, then the desktop accent. An inner `accent-color="auto"` skips the surrounding accent and returns to the design or desktop. A Windows contrast theme supplies its own highlight and link colours. When it ends, the controls and links return to the current accent.
+
+The text cursor takes the accent on iOS only. Elsewhere, set `caret-color`, described below.
+
+When a host keeps its own accent on a control, `exact check` warns `forma-unreachable`. It checks the hosts listed under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+
+Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. On Linux and Windows, a box whose design sets `AccentColor` keeps the design’s colour inside a local `accent-color`. Without an accent from the app, text, fills, borders and symbols follow changes to the desktop accent. Unless the design sets `AccentColorText`, the painter chooses black or white for contrast with the accent. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG.
 
 The design's `AccentColor` can [follow a dial](forma.md#let-a-person-change-a-dial), so that a person picks the colour of the controls. In a native app, `accent-color="auto"` inside an element with another accent returns to the design's accent at the current hue. On the web, `auto` asks the browser to choose the accent. On iOS, when the design's accent follows a dial, the window takes the root element's accent. Setting `accent-color` on that element also tints alerts, menus and tab bars.
 

@@ -172,7 +172,6 @@ impl App {
             || !self.streams.is_empty()
             || self.local.is_some()
             || crate::writes(plan)
-            || self.uniform
             || crate::needs_modules(plan)
             || !plan.surfaces.is_empty()
         {

@@ -60,6 +60,8 @@ pub(crate) struct Paragraph {
     configured: usize,
     source: usize,
     committed: usize,
+    /// What the last line has below the end that its paragraph is trimmed to.
+    below: U,
     /// Where the line in hand begins, and the gaps kept from what stands before it.
     line_start: LineStart,
     bands_before: Option<U>,
@@ -231,6 +233,7 @@ impl Paragraph {
             configured: 0,
             source: 0,
             committed: 0,
+            below: Z,
             line_start: LineStart::default(),
             bands_before: None,
             start,
@@ -1123,6 +1126,14 @@ impl Paragraph {
                         {
                             budget.layout_work.line_boxes += 1;
                         }
+                        if let Some(rows) = &p.styles[0].properties {
+                            let [over, under] = rows.trim;
+                            if let Some(over) = over.filter(|_| self.committed == 1) {
+                                self.start.y = self.start.y - (line.baseline - over);
+                            }
+                            let below = |under| line.height - line.baseline - under;
+                            self.below = under.map_or(Z, below);
+                        }
                         let direction = p.line_direction(&line);
                         // An overfull line stays aligned to the start edge of
                         // its paragraph's resolved base, whatever `text-align`
@@ -1294,6 +1305,8 @@ impl Paragraph {
         } else {
             if f.intrinsic() {
                 f.intrinsics.min_content = f.intrinsics.min_content.max(self.intrinsic_width);
+            } else if self.below != Z {
+                f.cursor = LayoutSum::ZERO.add_unit(f.cursor() - self.below);
             }
             f.font_services = self.shaper.services.take();
             InlineStep::Done

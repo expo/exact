@@ -524,8 +524,8 @@ impl CoreLayoutDriver {
         let host = if modal { viewport } else { parent.or(viewport) };
         let key = self.job.txn_insert_shared(host, box_style.clone());
         if self.uses_measured_leaf(kind, style) {
-            let leaf = self.make_leaf(id, kind, style, text, markdown);
-            self.job.txn_set_leaf(key, Some(leaf));
+            let leaf = self.leaf_of(id, kind, style, text, markdown);
+            self.job.txn_set_leaf(key, leaf);
         } else if kind == LayoutKind::Canvas {
             self.set_canvas_leaf(key);
         } else {
@@ -1055,8 +1055,8 @@ impl LayoutDriver for CoreLayoutDriver {
         self.set_solver_style(key, box_style);
         self.clear_inline_on_kind(id, key, kind, &style);
         if self.uses_measured_leaf(kind, &style) {
-            let leaf = self.make_leaf(id, kind, &style, &text, markdown);
-            self.job.txn_set_leaf(key, Some(leaf));
+            let leaf = self.leaf_of(id, kind, &style, &text, markdown);
+            self.job.txn_set_leaf(key, leaf);
         } else if kind == LayoutKind::Canvas {
             self.set_canvas_leaf(key);
         } else {

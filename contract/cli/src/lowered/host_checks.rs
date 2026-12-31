@@ -698,7 +698,7 @@ pub(super) fn sidebar_tabs(
             }) {
                 return Err(contract_lower::LowerError {
                     id: "lower-attr-value",
-                    message: r#"Write the literal toolbarPlacement="sidebar-adaptable customizable" on the root tablist or remove customization."#.into(),
+                    message: r#"Write toolbarPlacement="customizable" on a native header or toolbarPlacement="sidebar-adaptable customizable" on the root tablist. Use a literal or remove customization."#.into(),
                     span: attr.span,
                 });
             }

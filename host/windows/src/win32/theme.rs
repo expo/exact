@@ -33,11 +33,23 @@ pub fn app_dark_mode(settings: &UISettings) -> Option<bool> {
 }
 
 fn update(settings: &UISettings, targets: &Targets) -> bool {
-    app_dark_mode(settings).is_some_and(|dark| targets.dark.swap(dark, Ordering::AcqRel) != dark)
+    let changed = app_dark_mode(settings)
+        .is_some_and(|dark| targets.dark.swap(dark, Ordering::AcqRel) != dark);
+    #[cfg(feature = "appearance")]
+    let changed = changed | targets.look.read_colours(Some(settings));
+    changed
 }
 
-pub(super) unsafe fn watch(targets: Targets, tx: Weak<Sender<Message>>) -> Option<Watch> {
-    let settings = settings().ok()?;
+pub(super) unsafe fn watch(
+    settings: Option<&UISettings>,
+    targets: Targets,
+    tx: Weak<Sender<Message>>,
+) -> Option<Watch> {
+    let Some(settings) = settings else {
+        #[cfg(feature = "appearance")]
+        targets.look.read_colours(None);
+        return None;
+    };
     let window = targets.clone();
     let changed = TypedEventHandler::<UISettings, _>::new(move |source, _| {
         if let (Some(settings), Some(tx)) = (source.as_ref(), tx.upgrade()) {
@@ -49,8 +61,9 @@ pub(super) unsafe fn watch(targets: Targets, tx: Weak<Sender<Message>>) -> Optio
         Ok(())
     });
     let cookie = settings.ColorValuesChanged(&changed).ok();
-    update(&settings, &targets);
-    Some(Watch(settings, cookie?))
+    // Subscribe first so a change during the initial read reaches the window.
+    update(settings, &targets);
+    Some(Watch(settings.clone(), cookie?))
 }
 
 /// Windows draws a dark title bar only while this is set.

@@ -391,3 +391,52 @@ fn a_rule_for_less_motion_brings_the_program_that_hears_it() {
         Runner::Standard
     );
 }
+
+#[test]
+fn visibility_requires_a_painted_subtree() {
+    for (inside, repair) in [
+        ("input aria-label=\"Name\"", "outside"),
+        ("button \"Stay\" visibility=\"visible\"", "unset"),
+        ("button \"Wait\" transition=\"visibility 1s\"", "unset"),
+        ("box position=\"fixed\" width=20 height=20", "beside"),
+        ("text \"Tip\" id=\"tip\" popover=\"hint\"", "popovers"),
+        (
+            "dialog id=\"ask\" aria-label=\"Ask\":\n        text \"Sure?\"",
+            "dialogs",
+        ),
+        (
+            "iframe src=\"https://example.com\" title=\"Page\" width=20 height=20",
+            "native views",
+        ),
+    ] {
+        let page = plan(&format!("component App:\n  state open = true\n  view:\n    column visibility=(open ? \"visible\" : \"hidden\"):\n      {inside}\n"));
+        let why = refused(&page);
+        assert!(why.contains("visibility") && why.contains(repair), "{why}");
+    }
+}
+
+#[test]
+fn visibility_belongs_to_a_whole_paragraph_in_the_standard_renderer() {
+    let page = |body: &str| {
+        plan(&format!(
+            "component App:\n  state open = true\n  view:\n    {body}\n"
+        ))
+    };
+    let hidden = "visibility=(open ? \"visible\" : \"hidden\")";
+    let whole = page(&format!("text \"Saved\" {hidden}"));
+    assert_eq!(admit(&whole, &App::default()).unwrap(), Runner::Standard);
+
+    let run = page(&format!("text \"Saved\":\n      text \"now\" {hidden}"));
+    let why = refused(&run);
+    assert!(why.contains("put it under an if"), "{why}");
+
+    let uniform = App {
+        uniform: true,
+        ..App::default()
+    };
+    let why = admit(&whole, &uniform).unwrap_err();
+    assert!(
+        why[0].message.contains("uniform renderer does not hide"),
+        "{why:?}"
+    );
+}

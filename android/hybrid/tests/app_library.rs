@@ -883,3 +883,80 @@ export { save };"#;
         );
     }
 }
+
+#[cfg(exact_rust_sources)]
+#[test]
+fn app_library_combines_with_linked_rust_queries_in_one_session() {
+    use exact_android::BootInputs;
+    let plan = contract::compile(
+        r#"component App:
+  resource a = fromRust() as shape string
+  resource b = fromModule() as shape string
+  view:
+    column:
+      text a
+      text b
+"#,
+    )
+    .unwrap()
+    .encode();
+    let (tx, wakes) = mpsc::channel::<()>();
+    let tx = std::sync::Mutex::new(tx);
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = tx.lock().unwrap().send(());
+    });
+    let provider: exact_android::SourceRegistration = (&["fromModule"], |wake| {
+        Box::new(exact_android::query_worker(wake, |_| {
+            move |name: &str, _args: &[u8], _waits: &dyn Fn() -> bool| {
+                assert_eq!(name, "fromModule");
+                exact_engine_api::Reply::Called(Ok(
+                    exact_plan::Value::from("module-side").to_bytes()
+                ))
+            }
+        }))
+    });
+    let mut session = Session::boot_with_inputs(
+        &plan,
+        1,
+        Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        BootInputs::default().with_linked_sources(provider, wake.clone()),
+    )
+    .unwrap();
+    let entries: &'static [abi::Entry] = &[probe_entry as abi::Entry];
+    let app = AppLibraries::linked(entries, "");
+    // SAFETY: `entries` and `Platform::NONE` live for `'static`.
+    unsafe {
+        session
+            .install_app_libraries(&app, &abi::Platform::NONE, wake, 0)
+            .unwrap();
+    }
+    let mut mirror = Mirror::default();
+    let deadline = std::time::Instant::now() + LIMIT;
+    loop {
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        let texts = mirror
+            .roots
+            .first()
+            .map(|&root| mirror.texts_under(root))
+            .unwrap_or_default();
+        if texts.iter().any(|t| t == "rust-side") && texts.iter().any(|t| t == "module-side") {
+            return;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for both replies: {texts:?}"
+        );
+        wakes.recv_timeout(remaining).unwrap();
+        let _ = session.wake_app_libraries(2);
+        let _ = session.owner_wake(2);
+    }
+}

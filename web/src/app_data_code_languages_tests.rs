@@ -537,3 +537,210 @@ console.log(String(total));
     let got = crate::tests::run_js(&call_js);
     assert_eq!(String::from_utf8_lossy(&got).trim(), "79");
 }
+
+#[test]
+fn multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render() {
+    use exact_library_build::{test_compiler, Language};
+
+    let cases: &[(Language, &str, &str)] = &[
+        (
+            Language::Cpp,
+            r#"#include "exact_types.hpp"
+struct App {
+    exact::Task<std::string> hero() { co_return std::string("cpp-hero"); }
+};
+EXACT_EXPORT(App, hero);
+"#,
+            "cpp-hero",
+        ),
+        (
+            Language::Zig,
+            r#"const exact = @import("exact_app");
+pub const exact_sources = .{"hero"};
+pub const App = struct {
+    pub fn hero(_: *App, call: *exact.Call) void { call.answer("zig-hero"); }
+};
+"#,
+            "zig-hero",
+        ),
+        (
+            Language::Laser,
+            r#"use exact_app
+use exact_types
+const EXACT_SOURCES = "hero"
+record App:
+	_unused: u32
+fn hero(edit app: App, call: u64):
+	answer_hero(call, "laser-hero")
+"#,
+            "laser-hero",
+        ),
+        (
+            Language::Blood,
+            r#"namespace app
+pub const EXACT_SOURCES: str = "hero"
+pub struct App { pub unused: u32 }
+pub fn app_init() -> App { App { unused: 0 } }
+pub fn hero(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact_types.answer_hero(call, "blood-hero")
+}
+"#,
+            "blood-hero",
+        ),
+    ];
+
+    let shader_pkg = exact_module_schema::local::shader::PACKAGE_ID;
+    let build_contract = format!(
+        r#"use shader, ShaderState from "{shader_pkg}"
+
+routes nav:
+  home "/" render=build
+  live "/live" render=client
+
+type LiveReply = {{ body: string }}
+
+component App:
+  resource title = hero() as shape string
+  resource fromMod = modAnswer() as shape LiveReply
+  action goLive:
+    nav = push(nav, "/live")
+  view:
+    column:
+      if top(nav).name == "home":
+        text title testId="hero"
+        button "Live" press=goLive
+      else:
+        text fromMod.body testId="live"
+        canvas surface=shader(src="assets/fog.wgsl", level=1, tint=[1, 1, 1]) height=80
+"#
+    );
+    let build_manifest = json!({
+        "app": { "id": "dev.exact.web.langcombo", "name": "LangCombo" },
+        "modules": ["app-sources"],
+        "packages": [shader_pkg]
+    })
+    .to_string();
+    let actor_contract = format!(
+        r#"use shader, ShaderState from "{shader_pkg}"
+component App:
+  resource title = hero() as shape string
+  resource score = actorScore() as shape number
+  view:
+    column:
+      text title testId="hero"
+      text `${{score}}` testId="score"
+      canvas surface=shader(src="assets/fog.wgsl", level=1, tint=[1, 1, 1]) height=80
+"#
+    );
+    let actor_manifest = json!({
+        "app": { "id": "dev.exact.web.langactor", "name": "LangActor" },
+        "dataActor": { "scope": "session-reset", "sources": ["actorScore"] },
+        "packages": [shader_pkg]
+    })
+    .to_string();
+    let fog_wgsl = "struct Uniforms { time: f32, level: f32, tint: vec3f }\n@group(0) @binding(0) var<uniform> u: Uniforms;\n@fragment fn main() -> @location(0) vec4f { return vec4f(u.tint * u.level, u.time); }\n";
+    let delivery = signed_web_delivery_json();
+
+    for &(lang, code, expected_hero) in cases {
+        if !test_compiler(lang) {
+            continue;
+        }
+        // 1. delivery.json + modules: ["app-sources"] + canvas + mixed render=build / render=client.
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        fs::create_dir_all(app.join("modules/web")).unwrap();
+        fs::create_dir_all(app.join("assets")).unwrap();
+        fs::write(app.join("assets/fog.wgsl"), fog_wgsl).unwrap();
+        fs::write(app.join("app.json"), &build_manifest).unwrap();
+        fs::write(app.join("app.contract"), &build_contract).unwrap();
+        fs::write(app.join("delivery.json"), &delivery).unwrap();
+        fs::write(app.join(lang.file_name()), code).unwrap();
+        fs::write(
+            app.join("modules/web/index.mjs"),
+            "export function implementation() { return { modAnswer() { return { body: 'mod-ok' }; } }; }\n",
+        )
+        .unwrap();
+        let out = temp.path().join("out-build");
+        let built = crate::build(&Build {
+            app: app.clone(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(
+            built.verdict,
+            Verdict::Pass,
+            "{} build: {built:?}",
+            lang.file_name()
+        );
+        assert!(out.join("delivery.json").is_file(), "{}", lang.file_name());
+        let html = fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(
+            html.contains(expected_hero),
+            "{}: render=build HTML must contain {expected_hero}: {html}",
+            lang.file_name()
+        );
+
+        // 2. dataActor in app.ts beside compiled app code + canvas.
+        let actor_app = temp.path().join("actor");
+        fs::create_dir_all(actor_app.join("assets")).unwrap();
+        fs::write(actor_app.join("assets/fog.wgsl"), fog_wgsl).unwrap();
+        fs::write(actor_app.join("app.json"), &actor_manifest).unwrap();
+        fs::write(actor_app.join("app.contract"), &actor_contract).unwrap();
+        fs::write(actor_app.join(lang.file_name()), code).unwrap();
+        fs::write(
+            actor_app.join("app.ts"),
+            "let n = 0;\nexport function actorScore(): number { n += 1; return n; }\n",
+        )
+        .unwrap();
+        let out_actor = temp.path().join("out-actor");
+        let actor_built = crate::build(&Build {
+            app: actor_app,
+            out: out_actor.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(
+            actor_built.verdict,
+            Verdict::Pass,
+            "{} actor: {actor_built:?}",
+            lang.file_name()
+        );
+        let actor_html = fs::read_to_string(out_actor.join("index.html")).unwrap();
+        assert!(actor_html.contains("$clientEnd"), "{}", lang.file_name());
+        assert!(actor_html.contains("exact:close"), "{}", lang.file_name());
+    }
+
+    // Mixed-language `dataActor` overlap names the exporting file (`app.cpp`), not `app.rs`.
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("mixed-overlap");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        json!({
+            "app": { "id": "dev.exact.web.mix", "name": "Mix" },
+            "dataActor": { "scope": "session-reset", "sources": ["fromCpp"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource a = fromRs() as shape string\n  resource b = fromCpp() as shape string\n  resource c = fromTs() as shape string\n  view:\n    column:\n      text a\n      text b\n      text c\n",
+    )
+    .unwrap();
+    fs::write(app.join("app.rs"), "exact_app::export!(RsApp: fromRs);\n").unwrap();
+    fs::write(app.join("app.cpp"), "EXACT_EXPORT(CppApp, fromCpp);\n").unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "export function fromTs(): string { return 'ok'; }\n",
+    )
+    .unwrap();
+    let diags = check_diagnostics(&app);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("app.cpp") && d.message.contains("fromCpp")),
+        "expected app.cpp in dataActor overlap diagnostic: {diags:?}"
+    );
+}

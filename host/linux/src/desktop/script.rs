@@ -60,6 +60,49 @@ pub fn run<const MOTION: bool, const TRANSFER: bool, S: Requests + Default>() ->
     windows::run::<MOTION, _>(app, plan, entry, dev, open)
 }
 
+/// The window of an app whose `dataActor` keeps a client.
+#[cfg(feature = "script-actor")]
+pub fn run_actor() -> Result<(), String> {
+    use crate::data_actor::{Kept, Network, Script};
+    let provider = api::Provider::ScriptActor;
+    let Some((bundle, dev, entry)) = entry::package_for::<true>(provider)? else {
+        return Ok(());
+    };
+    let (mut app, plan) = bundle.decode(api::script::decode_actor)?;
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--verify")
+    {
+        return entry::check_surfaces(&app);
+    }
+    if dev && !app.dev {
+        return Err("Use a development build for --dev".into());
+    }
+    entry.admit(&plan)?;
+    let Some(entry) = entry.first(&plan, dev)? else {
+        return Ok(());
+    };
+    let Some(api::Payload::Script(module)) = app.payload.take() else {
+        return Err("Missing app.ts module".into());
+    };
+    let sources = std::mem::take(&mut app.data_actor);
+    let development = app.dev;
+    let space = if development { "dev" } else { "apps" };
+    let (root, id) = (data_root()?.join("secrets").join(space), app.id.clone());
+    let secrets = std::sync::Arc::new(Kept::new(move || {
+        exact_secrets::LinuxStore::open_service(&root, &id)
+    }));
+    let folder = data_dir(&app);
+    let open = move |plan: &Plan| {
+        let files = std::sync::Arc::<crate::app_files::AppFiles>::default();
+        files.keep(folder.clone());
+        let (module, sources) = (module.clone(), sources.clone());
+        let network = Network::new(development);
+        Script::open(plan, module, sources, files, Some(secrets.clone()), network)
+    };
+    windows::run::<true, _>(app, plan, entry, dev, open)
+}
+
 /// Starts the worker of each window. The windows share the app's folder, and each has its own
 /// picked files.
 #[cfg(feature = "script")]
@@ -120,6 +163,8 @@ enum Destination {
     Script(Box<dyn Script>),
     #[cfg(feature = "providers")]
     Linked(Box<crate::providers::Services>),
+    #[cfg(feature = "app-code")]
+    AppCode(Box<dyn crate::Calls + Send>),
 }
 
 #[cfg(feature = "origin")]
@@ -130,6 +175,21 @@ impl Destination {
             Self::Script(worker) => worker.cancel(key),
             #[cfg(feature = "providers")]
             Self::Linked(services) => crate::Calls::cancel(&mut **services, key),
+            #[cfg(feature = "app-code")]
+            Self::AppCode(calls) => calls.cancel(key),
+        }
+    }
+
+    fn poll(&mut self) {
+        match self {
+            #[cfg(feature = "script")]
+            Self::Script(_) => {}
+            #[cfg(all(feature = "providers", feature = "app-code"))]
+            Self::Linked(services) => crate::Calls::poll(&mut **services),
+            #[cfg(all(feature = "providers", not(feature = "app-code")))]
+            Self::Linked(_) => {}
+            #[cfg(feature = "app-code")]
+            Self::AppCode(calls) => calls.poll(),
         }
     }
 }
@@ -182,6 +242,13 @@ impl<C: Clone> CollectionCalls<C> {
     #[cfg(feature = "providers")]
     pub(super) fn linked(services: crate::providers::Services, input: Sender<Action>) -> Self {
         Self::new(Destination::Linked(Box::new(services)), move || {
+            let _ = input.send(Action::Wake);
+        })
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(super) fn app_code(calls: Box<dyn crate::Calls + Send>, input: Sender<Action>) -> Self {
+        Self::new(Destination::AppCode(calls), move || {
             let _ = input.send(Action::Wake);
         })
     }
@@ -259,9 +326,25 @@ impl<C: Clone> CollectionCalls<C> {
                 Destination::Linked(services) => {
                     use crate::Calls;
                     use exact_plan::Value;
+                    #[cfg(feature = "app-code")]
+                    let Some(answer) = services.call_bytes(&call.source, &call.args, answer) else {
+                        continue;
+                    };
                     match Value::from_bytes(&call.args) {
                         Ok(Value::List(args)) => services.call(&call.source, &args, answer),
                         Ok(arg) => services.call(&call.source, &[arg], answer),
+                        Err(e) => answer.give(Err(format!("Invalid collection call: {e:?}"))),
+                    }
+                }
+                #[cfg(feature = "app-code")]
+                Destination::AppCode(calls) => {
+                    use exact_plan::Value;
+                    let Some(answer) = calls.call_bytes(&call.source, &call.args, answer) else {
+                        continue;
+                    };
+                    match Value::from_bytes(&call.args) {
+                        Ok(Value::List(args)) => calls.call(&call.source, &args, answer),
+                        Ok(arg) => calls.call(&call.source, &[arg], answer),
                         Err(e) => answer.give(Err(format!("Invalid collection call: {e:?}"))),
                     }
                 }
@@ -272,6 +355,8 @@ impl<C: Clone> CollectionCalls<C> {
             Destination::Linked(services) => crate::Calls::flush_reminders(&mut **services),
             #[cfg(feature = "script")]
             Destination::Script(_) => {}
+            #[cfg(feature = "app-code")]
+            Destination::AppCode(_) => {}
         }
     }
 
@@ -308,10 +393,15 @@ impl<C: Clone> CollectionCalls<C> {
             Destination::Linked(services) => crate::Calls::write_text(&**services, text),
             #[cfg(feature = "script")]
             Destination::Script(_) => {}
+            #[cfg(feature = "app-code")]
+            Destination::AppCode(_) => {}
         }
     }
 
-    #[cfg(all(feature = "script", any(test, feature = "account")))]
+    #[cfg(all(
+        any(feature = "script", feature = "app-code"),
+        any(test, feature = "account")
+    ))]
     pub(super) fn drain(&mut self, mut deliver: impl FnMut(C, exact_engine_api::Reply)) {
         self.receive(|capability, arrived| {
             #[cfg_attr(not(feature = "providers"), allow(irrefutable_let_patterns))]
@@ -326,6 +416,7 @@ impl<C: Clone> CollectionCalls<C> {
     /// whose value it cannot take.
     pub(super) fn receive(&mut self, mut deliver: impl FnMut(&C, Arrived) -> Verdict) {
         use crate::answer::Mail;
+        self.worker.poll();
         for message in self.replies.take(true) {
             match message {
                 Mail::Called(id, result) => {
