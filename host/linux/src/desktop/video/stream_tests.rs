@@ -27,6 +27,11 @@ const SMALL_MEAN: &str =
 const LARGE_MEAN: &str =
     "#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=200000,BANDWIDTH=6000000,RESOLUTION=1920x1080\n1080.m3u8\n";
 const WHOLE: [f64; 2] = [0., f64::INFINITY];
+const FILL: u32 = 1;
+const CONTAIN: u32 = 2;
+const COVER: u32 = 3;
+const NONE: u32 = 4;
+const SCALE_DOWN: u32 = 5;
 
 fn segment(height: u32) -> Vec<u8> {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apple/tool/tests/video");
@@ -198,7 +203,7 @@ struct Stream {
 impl Stream {
     fn open(uri: String, room: Option<(u32, u32)>, facts: VideoFacts) -> Self {
         let guide =
-            room.map(|size| Guide::new(Room { size, cover: false }, true, Rates::default()));
+            room.map(|size| Guide::new(Room { size, fit: CONTAIN }, true, Rates::default()));
         Self::guided(uri, guide.unwrap_or_default(), facts)
     }
 
@@ -422,7 +427,7 @@ fn seeded_a_stream_starts_at_what_the_last_one_measured() {
     let server = Server::open(3);
     let room = Room {
         size: (1920, 1080),
-        cover: false,
+        fit: CONTAIN,
     };
     // Nothing is measured before the first one. The last follows a fast transfer.
     for (list, height) in [("crawl", 1080), ("brisk", 360), ("brisk", 1080)] {
@@ -438,11 +443,38 @@ fn seeded_a_stream_starts_at_what_the_last_one_measured() {
 }
 
 #[test]
+fn seeded_a_stream_needs_more_of_the_measured_rate_at_double_speed() {
+    let room = Room {
+        size: (1920, 1080),
+        fit: CONTAIN,
+    };
+    std::thread::scope(|all| {
+        // 1080p needs 200 kbit/s, which is 500 of the measured rate at double speed.
+        for (rate, measured, height) in
+            [(1., 300_000, 1080), (2., 300_000, 360), (2., 600_000, 1080)]
+        {
+            all.spawn(move || {
+                let (server, rates) = (Server::open(2), Rates::default());
+                rates.record(Instant::now(), measured);
+                let master = format!("{}/brisk/master.m3u8", server.address);
+                let facts = VideoFacts {
+                    rate,
+                    ..part(WHOLE[0], WHOLE[1])
+                };
+                let mut stream = Stream::guided(master, Guide::new(room, true, rates), facts);
+                stream.until("picture", |s| !s.sizes.is_empty());
+                assert_eq!(server.heights()[0], height, "{rate} {measured}");
+            });
+        }
+    });
+}
+
+#[test]
 fn seeded_a_stream_goes_no_higher_than_its_box_shows() {
     let open = |size, rate| {
         let server = Server::open(12);
         let master = format!("{}/brisk/master.m3u8", server.address);
-        let guide = Guide::new(Room { size, cover: false }, false, Rates::default());
+        let guide = Guide::new(Room { size, fit: CONTAIN }, false, Rates::default());
         let facts = VideoFacts {
             rate,
             ..part(WHOLE[0], WHOLE[1])
@@ -463,14 +495,13 @@ fn seeded_a_stream_goes_no_higher_than_its_box_shows() {
             asks(&server, "third segment", &|heights| heights.len() > 2);
             assert!(!server.heights().contains(&1080));
             // The window fills the screen. A box without a size changes nothing.
-            let cover = false;
             guide.fit(Room {
                 size: (1920, 1080),
-                cover,
+                fit: CONTAIN,
             });
             guide.fit(Room {
                 size: (0, 0),
-                cover,
+                fit: CONTAIN,
             });
             asks(&server, "1080p", &|heights| heights.contains(&1080));
         });
@@ -517,33 +548,37 @@ fn seeded_a_choice_of_renditions_follows_the_box_and_the_rate() {
         line("BANDWIDTH=5000000,AVERAGE-BANDWIDTH=2000000", "1280x720"),
     ];
     let all = renditions(&master.concat());
-    let start = |size, cover, budget| best(&all, Room { size, cover }, budget);
-    let limit = |size, cover| most(&all, Room { size, cover });
+    let start = |size, fit, budget| best(&all, Room { size, fit }, budget);
+    let limit = |size, fit| most(&all, Room { size, fit });
     let (p360, p720, p1080) = (Some(900_000), Some(2_000_000), Some(4_000_000));
 
-    assert_eq!(start((1920, 1080), false, None), p1080);
-    assert_eq!(start((1920, 1080), false, Some(3_999_999.)), p720);
-    assert_eq!(start((1920, 1080), false, Some(4_000_000.)), p1080);
-    assert_eq!(start((1920, 1080), false, Some(100.)), p360);
-    assert_eq!(start((1279, 720), false, Some(9e9)), p360);
+    assert_eq!(start((1920, 1080), CONTAIN, None), p1080);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(3_999_999.)), p720);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(4_000_000.)), p1080);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(100.)), p360);
+    assert_eq!(start((1279, 720), CONTAIN, Some(9e9)), p360);
     // A picture that covers its box needs one side that fits.
-    assert_eq!(start((1080, 1080), false, None), p360);
-    assert_eq!(start((1080, 1080), true, None), p1080);
-    assert_eq!(start((1079, 1079), true, None), p720);
-    assert_eq!(start((9, 9), true, None), p360);
+    assert_eq!(start((1080, 1080), CONTAIN, None), p360);
+    assert_eq!(start((1080, 1080), COVER, None), p1080);
+    assert_eq!(start((1079, 1079), COVER, None), p720);
+    assert_eq!(start((9, 9), COVER, None), p360);
 
     // The limit is the first rendition that the box does not enlarge.
-    assert_eq!(limit((640, 360), false), p360);
-    assert_eq!(limit((640, 900), false), p360);
-    assert_eq!(limit((640, 900), true), p1080);
-    assert_eq!(limit((641, 361), false), p720);
-    assert_eq!(limit((3840, 2160), false), p1080);
-    assert_eq!(limit((0, 9), false), None);
-    assert_eq!(start((0, 9), false, None), None);
+    assert_eq!(limit((640, 360), CONTAIN), p360);
+    assert_eq!(limit((640, 900), CONTAIN), p360);
+    assert_eq!(limit((640, 900), SCALE_DOWN), p360);
+    assert_eq!(limit((640, 900), COVER), p1080);
+    assert_eq!(limit((640, 900), FILL), p1080);
+    // A picture at its own size grows with each rendition.
+    assert_eq!(limit((9, 9), NONE), p1080);
+    assert_eq!(limit((641, 361), CONTAIN), p720);
+    assert_eq!(limit((3840, 2160), CONTAIN), p1080);
+    assert_eq!(limit((0, 9), CONTAIN), None);
+    assert_eq!(start((0, 9), CONTAIN, None), None);
     let media = renditions("#EXTM3U\n#EXTINF:2,\n1.ts\n");
     let room = Room {
         size: (9, 9),
-        cover: false,
+        fit: CONTAIN,
     };
     assert_eq!((best(&media, room, None), most(&media, room)), (None, None));
 }

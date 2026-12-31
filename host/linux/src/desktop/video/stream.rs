@@ -10,8 +10,8 @@ use std::{
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(in crate::desktop) struct Room {
     pub size: (u32, u32),
-    /// The picture fills the box, and its edges can lie outside.
-    pub cover: bool,
+    /// The `object-fit` of the picture, as `image_box` takes it.
+    pub fit: u32,
 }
 
 /// The longest master playlist that the host reads. A longer one keeps the ordinary start and has
@@ -208,9 +208,9 @@ pub(super) fn best(all: &[Rendition], room: Room, budget: Option<f64>) -> Option
     let size = |r: &&Rendition| (r.pixels(), r.rate);
     let fitting = all
         .iter()
-        .filter(|Rendition { size: (w, h), .. }| match room.cover {
-            true => *w <= width || *h <= height,
-            false => *w <= width && *h <= height,
+        .filter(|Rendition { size: (w, h), .. }| match room.fit {
+            3 => *w <= width || *h <= height,
+            _ => *w <= width && *h <= height,
         });
     let affordable = |r: &&Rendition| budget.is_none_or(|budget| f64::from(r.rate) <= budget);
     let best = fitting.clone().filter(affordable).max_by_key(size);
@@ -219,7 +219,8 @@ pub(super) fn best(all: &[Rendition], room: Room, budget: Option<f64>) -> Option
 }
 
 /// The highest rate that shows more in the room. The smallest rendition that the room does not
-/// enlarge is as sharp there as a larger one. Without one, every rendition is allowed.
+/// enlarge is as sharp there as a larger one. Without one, every rendition is allowed, and with
+/// `none` too, because each shows at its own size.
 pub(super) fn most(all: &[Rendition], room: Room) -> Option<u32> {
     let (width, height) = room.size;
     if width == 0 || height == 0 {
@@ -227,9 +228,10 @@ pub(super) fn most(all: &[Rendition], room: Room) -> Option<u32> {
     }
     let enough = all
         .iter()
-        .filter(|Rendition { size: (w, h), .. }| match room.cover {
-            true => *w >= width && *h >= height,
-            false => *w >= width || *h >= height,
+        .filter(|Rendition { size: (w, h), .. }| match room.fit {
+            2 | 5 => *w >= width || *h >= height,
+            4 => false,
+            _ => *w >= width && *h >= height,
         });
     let enough = enough.map(Rendition::pixels).min().unwrap_or(u64::MAX);
     let useful = all.iter().filter(|r| r.pixels() <= enough);

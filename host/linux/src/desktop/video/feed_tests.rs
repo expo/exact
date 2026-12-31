@@ -6,7 +6,10 @@ use crate::desktop::{
     start, LaunchUrl,
 };
 use gtk4::{
-    gdk::prelude::TextureExtManual, prelude::*, subclass::prelude::*, ScrolledWindow, Widget,
+    gdk::{self, prelude::TextureExtManual},
+    prelude::*,
+    subclass::prelude::*,
+    ScrolledWindow, Widget,
 };
 
 const FEED: &str = r##"type Clip = { id: string, url: string, poster: string }
@@ -57,6 +60,7 @@ component App:
         video "LONG/brisk/2/master.m3u8" muted=true -exact-video-start="best" width=1920 height=1080 flex-shrink=0
       if stream > 2:
         video "LONG/brisk/3/master.m3u8" muted=true width=(stream == 4 ? 1920 : 320) height=(stream == 4 ? 1080 : 180) flex-shrink=0
+        video "LONG/brisk/4/master.m3u8" muted=true width=400 height=225 flex-shrink=0
 "##;
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -164,11 +168,28 @@ async fn use_streams(hand: &Hand, server: &Server) {
     hand.click("1", "Stream").await;
     asks("/2/", &|large| !large.is_empty() && !large[0]).await;
     asks("/2/", &|large| large.contains(&true)).await;
-    // The third stays low for its box until that grows.
+    // The third and the fourth stay low for their boxes. On a display of double density only the
+    // fourth has more pixels than 360p.
     hand.click("1", "Stream").await;
-    asks("/3/", &|large| large.len() > 2 && !large.contains(&true)).await;
+    for stream in ["/3/", "/4/"] {
+        asks(stream, &|large| large.len() > 2 && !large.contains(&true)).await;
+    }
+    scale(2);
+    asks("/4/", &|large| large.contains(&true)).await;
+    asks("/3/", &|large| !large.contains(&true)).await;
+    scale(1);
+    // The third goes up when its box grows.
     hand.click("1", "Stream").await;
     asks("/3/", &|large| large.contains(&true)).await;
+}
+
+/// Sets how many pixels of the display one of the window has along a side.
+fn scale(pixels: i32) {
+    unsafe extern "C" {
+        fn gdk_x11_display_set_surface_scale(display: *mut gdk::ffi::GdkDisplay, scale: i32);
+    }
+    let display = gdk::Display::default().unwrap();
+    unsafe { gdk_x11_display_set_surface_scale(display.as_ptr(), pixels) }
 }
 
 async fn use_feed(hand: &Hand, server: &Server, other: &Server) {

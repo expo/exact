@@ -232,7 +232,7 @@ impl View {
         };
         Room {
             size: (pixels(w, left + right), pixels(h, top + bottom)),
-            cover: data.fit.get() == 3,
+            fit: data.fit.get(),
         }
     }
 

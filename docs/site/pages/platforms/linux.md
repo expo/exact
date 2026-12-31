@@ -190,7 +190,7 @@ component App:
     video "https://example.com/clip/master.m3u8" -exact-video-start="best" autoplay=true muted=true loop=true width=640 height=360 object-fit="contain"
 ```
 
-After the start, the player measures the connection and can switch to another rendition. With or without the attribute, it goes no higher than the smallest rendition that fills the box in screen pixels, because a larger one looks no sharper there. The limit follows the box, so it rises when the video grows with a window that fills the screen.
+After the start, the player measures the connection and can switch to another rendition. With or without the attribute, it goes no higher than the smallest rendition that fills the box in screen pixels, because a larger one looks no sharper there. With `object-fit="none"` there is no limit, because each rendition shows at its own size. The limit follows the box, so it rises when the video grows with a window that fills the screen.
 
 The next video with `-exact-video-start="best"` in the same window starts at the largest rendition that both fits its box and needs at most 80% of the best rate of the last four segments, if they came in the last 30 seconds. After a transfer at 2 Mbit/s, a playlist with 360p at 0.9 Mbit/s and 1080p at 6 Mbit/s starts at 360p, also in a large box. The player uses `AVERAGE-BANDWIDTH` if the playlist has it, and `BANDWIDTH` otherwise. It measures a segment when another one follows, so a stream of a single segment tells the next video nothing.
 
