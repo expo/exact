@@ -131,8 +131,9 @@ test "Adds a trip and refuses an empty name":
   expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
 ```
 
-- `exact_app` provides the cooperative `Task` surface (`task-ok`, `task-fail`, `task-do`, `task-join`, `task-join-all`, `task-race`, `task-spawn`, `task-on-drop`), per-session state (`state-get`, `state-set`), HTTP, streaming, file uploads/downloads, background transfers, WebSockets, timers, clock, life, secrets, files, and background task operations.
-- `exact_types` holds the records, string enums, tagged enums, nominal zero-copy IBSL v1 tables (`<Record>Rows`, `<Record>Table`, `<Record>Builder`), and strict RFC 8259 / 6901 JSON codecs generated from `app.contract`.
+- `exact_app` provides the cooperative `Task` surface (`task-ok`, `task-fail`, `task-do`, `task-join`, `task-join-all`, `task-race`, `task-spawn`, `task-on-drop`), per-session state (`state-get`, `state-set`), streams (`stream-open-latest`, `stream-open-every`, `stream-send`, `stream-send-bytes`, `stream-end`, `stream-keep-open`), resource refresh (`refresh`, `refresh-many`, `refresh-all`), platform handles (`platform-main`, `platform-main-info`), HTTP, streaming, file uploads/downloads, background transfers, WebSockets, timers, clock, life, secrets, files, file watches, and background task operations.
+- `exact_types` holds the records, string enums, tagged enums, nominal zero-copy IBSL v1 tables (`<Record>Rows`, `<Record>Table`, `<Record>Builder`, `<Record>-stream-send`), and strict RFC 8259 / 6901 JSON codecs generated from `app.contract`.
+- `exact_packages` holds typed wrappers (`pkg-<slug>-<operation>`, `pkg-<slug>-<stream>`, `pkg-<slug>-<stream>-next`) generated only for the `@exact/*` device packages the app uses.
 - `(def exact-sources () -> str "trips, summarize, addTrip")` starts in column 1 and names each source as Contract spells it. Handler functions use kebab-case (`add-trip`) or the exact Contract name (`addTrip`).
 - `exact check` compiles `app.aln` against the generated `exact_types` and `exact_entry` modules.
 
@@ -161,9 +162,9 @@ test "Adds a trip and refuses an empty name":
 
 Alien `--lib` modules forbid mutable globals. Define an optional `(def app-init () -> T ...)` for your initial session value, and read or replace it inside any `Task` with `(state-get)` and `(state-set next)`. Exact keeps one isolated state per open session and reclaims it on sign-out or close.
 
-## Waiting, HTTP, services, and sockets
+## Waiting, racing, HTTP, services, and sockets
 
-All waiting is single-threaded cooperative continuation passing inside `Task` (zero extra OS threads). `task-do` sequences steps, `task-join-all` launches concurrent fan-outs in one turn while preserving order, `task-race` settles with the first branch, and `task-spawn` launches session-owned background work:
+All waiting is single-threaded cooperative continuation passing inside `Task` (zero extra OS threads, constant C stack across long `task-do` chains and large `task-join-all` fan-outs). Every call, `task-join-all` branch, `task-race` branch, and `task-on-drop` runs inside a scope: when a race settles, a `task-join-all` branch fails, or a call is dropped, Exact cancels the losing scope's pending requests, sockets, timers, watches, and package subscriptions and runs its `task-on-drop` cleanups in inner-to-outer order.
 
 ```lisp
 (def load-profile () -> Task
@@ -174,10 +175,116 @@ All waiting is single-threaded cooperative continuation passing inside `Task` (z
       ((Err err) (task-fail (AppError-code err) (AppError-message err))))))
 ```
 
+### Race a request against a timeout (`task-race`)
+
+When the timer wins, `task-race` cancels the losing HTTP request and runs its `task-on-drop` cleanup automatically:
+
+```contract app.contract
+component App:
+  state active = false
+  resource raced = fetchWithTimeout() when active as shape string else empty()
+  resource dropped = dropCount() as shape number else empty()
+  action go:
+    active = true
+  view:
+    column:
+      text raced testId="raced"
+      text `${dropped}` testId="dropped"
+      button "Go" press=go testId="go"
+```
+
+```lisp app.aln
+(import exact_app)
+
+(def exact-sources () -> str "fetchWithTimeout, dropCount")
+
+(def app-init () -> i64 0)
+
+(def- inc-drops () -> Task
+  (task-do
+    (n <- (state-get))
+    (state-set (+ n 1))
+    (refresh "dropCount")
+    (task-ok nil)))
+
+(def fetch-with-timeout () -> Task
+  (task-race
+    (task-on-drop
+      (inc-drops)
+      (task-do
+        (rep <- (http-send-ok (http-get "https://api.example.test/slow")))
+        (task-ok (cat "reply:" (HttpReply-body rep)))))
+    (task-do
+      (sleep 20)
+      (task-ok "timed-out"))))
+
+(def drop-count () -> Task
+  (task-do
+    (n <- (state-get))
+    (task-ok (f64 n))))
+```
+
+## Streams, refresh, device packages, and platform handles
+
+### Stream values to a screen
+
+Open a latest-value stream with `(stream-open-latest)` or an every-value backpressured stream with `(stream-open-every cap)`, send typed values with `(stream-send v)`, zero-copy IBSL tables with `(<Record>-stream-send tbl)`, or raw bytes with `(stream-send-bytes s)`, and finish with `(stream-end)` (or leave a live feed open with `(stream-keep-open)`). Wake owned resources after state changes with `(refresh "name")`, `(refresh-many (list ...))`, or `(refresh-all)`:
+
+```contract app.contract
+type Price = { amount: number, currency: string }
+
+component App:
+  state active = false
+  resource quote = prices() when active as shape Price
+  resource tick = ticks() when active as shape number
+  action start:
+    active = true
+  view:
+    column:
+      text `${quote.amount}:${quote.currency}` testId="quote"
+      text `${tick}` testId="tick"
+      button "Start" press=start testId="start"
+```
+
+```lisp app.aln
+(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "prices, ticks")
+
+(def prices () -> Task
+  (task-do
+    (stream-open-latest)
+    (stream-send (make-Price 10.0 "USD"))
+    (sleep 10)
+    (stream-send (make-Price 25.0 "USD"))
+    (stream-keep-open)
+    (task-ok nil)))
+
+(def- send-ticks ((cur i64) (end i64)) -> Task
+  (if (> cur end)
+    (task-ok nil)
+    (task-do
+      (stream-send (f64 cur))
+      (send-ticks (+ cur 1) end))))
+
+(def ticks () -> Task
+  (task-do
+    (stream-open-every 8)
+    (send-ticks 1 4)
+    (stream-end)
+    (task-ok nil)))
+```
+
+### Device packages and platform main-thread handles
+
+- Import `exact_packages` and call generated `pkg-<slug>-<operation>` functions (for example `(pkg-device-get-info)` and `(pkg-device-get-network)`) or subscribe to package event streams (`(pkg-device-network-changes)` + `(pkg-device-network-changes-next sub)` + `(pkg-unsubscribe sub)`). Exact emits bindings only for the packages your app uses.
+- On native hosts, declare main-thread handlers with `(def exact-main () -> str "probeHandles")` (`(def probe-handles ((p PlatformHandles) (arg str)) -> str ...)`) and call them from any `Task` with `(platform-main "probeHandles" arg)` or inspect the host kind with `(platform-main-info)`. Web builds refuse `platform-main` at build time and runtime because browsers have no native UI handles.
+
 - List every origin under `grants` in `app.json` (`net.fetch`, `net.websocket`, `secret.keep`, `background.sync`).
-- Streaming HTTP (`http-open`, `http-open-stream`, `http-next-chunk`, `http-send-chunk`, `http-save-file`), background transfers (`transfer-download`, `transfer-status`, `transfer-cancel`, `transfer-wait`), WebSockets (`ws-connect`, `ws-send-text`, `ws-recv`, `ws-close`), timers (`sleep`, `clock-now`), app life (`life-state`, `life-begin-task`, `life-end-task`), secrets and hardware P-256 keys (`secret-read`, `secret-write`, `secret-call`), private files (`file-private-read`, `file-private-write`, `file-private-list`, `file-private-remove`), and background tasks (`bg-availability`, `bg-register`, `bg-unregister`) are all `Task` values.
+- Streaming HTTP (`http-open`, `http-open-stream`, `http-on-progress`, `http-next-chunk`, `http-send-chunk`, `http-save-file`), background transfers (`transfer-download`, `transfer-status`, `transfer-cancel`, `transfer-wait`, `transfer-subscribe`), WebSockets (`ws-connect`, `ws-send-text`, `ws-recv`, `ws-close` with adaptive credit window `1..32`), timers (`sleep`, `clock-now`), app life (`life-state`, `life-subscribe`, `life-begin-task`, `life-end-task`), secrets and hardware P-256 keys (`secret-read`, `secret-write`, `secret-call`), private files and OS watches (`file-dirs`, `file-private-read`, `file-private-write`, `file-private-list`, `file-private-remove`, `file-watch-next`, `file-watch-stop`), and background tasks (`bg-availability`, `bg-register`, `bg-unregister`, running headlessly without a window or JS engine) are all `Task` values.
 - On native hosts, `app.aln` can also call POSIX `socket`/`bind`/`connect`/`send`/`recv` directly through `(extern-c ...)`.
-- `<Record>-from-json`, `<Record>-to-json`, `<Record>-list-from-json`, and `<Record>-list-to-json` enforce strict RFC 8259 JSON with Contract defaults, duplicate-key refusal, finite numbers, and RFC 6901 pointer paths under `E_JSON`.
+- `<Record>-from-json`, `<Record>-to-json`, `<Record>-list-from-json`, and `<Record>-list-to-json` enforce strict RFC 8259 JSON with Contract defaults, duplicate-key refusal, finite numbers, depth cap (`127`), and RFC 6901 pointer paths under `E_JSON`.
 
 ## Runtime traps
 

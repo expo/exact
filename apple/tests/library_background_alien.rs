@@ -28,20 +28,27 @@ fn repo_root() -> PathBuf {
 }
 
 struct LoadedAlienLib {
-    handle: *mut libc::c_void,
     entry: abi::Entry,
 }
 
 impl LoadedAlienLib {
     fn open(path: &Path) -> Self {
         let c_path = CString::new(path.to_str().expect("utf8 dylib path")).unwrap();
-        let handle = unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        // Keep the loaded library mapped for the process lifetime, matching
+        // `exact_library_session`: cancelled/timed-out `run_background_task` detaches its
+        // carrier thread without joining, so unmapping via `dlclose` would race thread teardown.
+        let handle = unsafe {
+            libc::dlopen(
+                c_path.as_ptr(),
+                libc::RTLD_NOW | libc::RTLD_LOCAL | libc::RTLD_NODELETE,
+            )
+        };
         assert!(!handle.is_null(), "dlopen failed for {}", path.display());
         let sym = CString::new("exact_library_alien").unwrap();
         let ptr = unsafe { libc::dlsym(handle, sym.as_ptr()) };
         assert!(!ptr.is_null(), "missing exact_library_alien symbol");
         let entry: abi::Entry = unsafe { std::mem::transmute(ptr) };
-        Self { handle, entry }
+        Self { entry }
     }
 
     fn library(&self) -> Library {
@@ -52,14 +59,6 @@ impl LoadedAlienLib {
         let raw = unsafe { (self.entry)(&plat) };
         assert!(!raw.is_null(), "exact_library_alien returned null");
         unsafe { Library::new(raw) }.expect("valid Alien exact_library")
-    }
-}
-
-impl Drop for LoadedAlienLib {
-    fn drop(&mut self) {
-        if !self.handle.is_null() {
-            unsafe { libc::dlclose(self.handle) };
-        }
     }
 }
 
@@ -126,10 +125,10 @@ fn build_alien_bg_dylib(dir: &Path) -> (PathBuf, exact_plan::Plan) {
 
 (def sync-hang () -> Task
   (task-on-drop
+    (file-private-write "dropped.txt" "cleaned")
     (task-do
       (sleep 30000)
-      (task-ok "never"))
-    (file-private-write "dropped.txt" "cleaned")))
+      (task-ok "never"))))
 "#,
     )
     .unwrap();

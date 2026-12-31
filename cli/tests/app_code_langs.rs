@@ -720,6 +720,151 @@ fn alien_guide_example_and_mixed_rust_alien_ts_pass_hostless_and_web() {
     let web = exact(&["test", "web"], guide.path());
     assert_all_tests_passed(&web, "Alien guide web");
 
+    // 1b. Checked `task-race` example from `docs/site/pages/alien.md` (loser cancelled + on-drop runs).
+    let race_dir = tempfile::tempdir().unwrap();
+    fs::write(
+        race_dir.path().join("app.json"),
+        r#"{"app":{"id":"com.example.race.alien","name":"Race"},"grants":["net.fetch https://api.example.test"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        race_dir.path().join("app.contract"),
+        r#"component App:
+  state active = false
+  resource raced = fetchWithTimeout() when active as shape string else empty()
+  resource dropped = dropCount() as shape number else empty()
+  action go:
+    active = true
+  view:
+    column:
+      text raced testId="raced"
+      text `${dropped}` testId="dropped"
+      button "Go" press=go testId="go"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        race_dir.path().join("app.aln"),
+        r#"(import exact_app)
+
+(def exact-sources () -> str "fetchWithTimeout, dropCount")
+
+(def app-init () -> i64 0)
+
+(def- inc-drops () -> Task
+  (task-do
+    (n <- (state-get))
+    (state-set (+ n 1))
+    (refresh "dropCount")
+    (task-ok nil)))
+
+(def fetch-with-timeout () -> Task
+  (task-race
+    (task-on-drop
+      (inc-drops)
+      (task-do
+        (rep <- (http-send-ok (http-get "https://api.example.test/slow")))
+        (task-ok (cat "reply:" (HttpReply-body rep)))))
+    (task-do
+      (sleep 20)
+      (task-ok "timed-out"))))
+
+(def drop-count () -> Task
+  (task-do
+    (n <- (state-get))
+    (task-ok (f64 n))))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        race_dir.path().join("app.test.contract"),
+        r#"test "task-race settles with timeout and runs loser task-on-drop":
+  answer fetch "https://api.example.test/slow" with 200 "late"
+  defer fetch "https://api.example.test/slow"
+  tap "go"
+  clock +30
+  expect text "raced" == "timed-out"
+  expect text "dropped" == "1"
+"#,
+    )
+    .unwrap();
+    let race_hostless = exact(&["test"], race_dir.path());
+    assert_all_tests_passed(&race_hostless, "Alien guide task-race hostless");
+    let race_web = exact(&["test", "web"], race_dir.path());
+    assert_all_tests_passed(&race_web, "Alien guide task-race web");
+
+    // 1c. Checked streams example from `docs/site/pages/alien.md` (latest + every streams).
+    let stream_dir = tempfile::tempdir().unwrap();
+    fs::write(
+        stream_dir.path().join("app.json"),
+        r#"{"app":{"id":"com.example.stream.alien","name":"Stream"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        stream_dir.path().join("app.contract"),
+        r#"type Price = { amount: number, currency: string }
+
+component App:
+  state active = false
+  resource quote = prices() when active as shape Price
+  resource tick = ticks() when active as shape number
+  action start:
+    active = true
+  view:
+    column:
+      text `${quote.amount}:${quote.currency}` testId="quote"
+      text `${tick}` testId="tick"
+      button "Start" press=start testId="start"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        stream_dir.path().join("app.aln"),
+        r#"(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "prices, ticks")
+
+(def prices () -> Task
+  (task-do
+    (stream-open-latest)
+    (stream-send (make-Price 10.0 "USD"))
+    (sleep 10)
+    (stream-send (make-Price 25.0 "USD"))
+    (stream-keep-open)
+    (task-ok nil)))
+
+(def- send-ticks ((cur i64) (end i64)) -> Task
+  (if (> cur end)
+    (task-ok nil)
+    (task-do
+      (stream-send (f64 cur))
+      (send-ticks (+ cur 1) end))))
+
+(def ticks () -> Task
+  (task-do
+    (stream-open-every 8)
+    (send-ticks 1 4)
+    (stream-end)
+    (task-ok nil)))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        stream_dir.path().join("app.test.contract"),
+        r#"test "Alien guide latest and every streams deliver values to the screen":
+  tap "start"
+  clock +30
+  expect text "quote" == "25:USD"
+  expect text "tick" == "4"
+"#,
+    )
+    .unwrap();
+    let stream_hostless = exact(&["test"], stream_dir.path());
+    assert_all_tests_passed(&stream_hostless, "Alien guide streams hostless");
+    let stream_web = exact(&["test", "web"], stream_dir.path());
+    assert_all_tests_passed(&stream_web, "Alien guide streams web");
+
     // 2. Mixed Rust + Alien + TS in one app sharing an IBSL table across direct functions.
     let dir = tempfile::tempdir().unwrap();
     fs::write(

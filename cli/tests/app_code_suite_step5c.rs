@@ -110,7 +110,32 @@ static void watchNetwork(EventsApp *app, exact_call *call) {
 EXACT_EXPORT(EventsApp, watchNetwork);
 "#;
 
-    for (file, body) in [("app.rs", app_rs), ("app.c", app_c)] {
+    let app_aln = r#"(import exact_app)
+(import exact_packages)
+
+(def exact-sources () -> str "watchNetwork")
+
+(def watch-network () -> Task
+  (task-do
+    (sub <- (pkg-device-network-changes))
+    (res <- (pkg-device-network-changes-next sub))
+    (pkg-unsubscribe sub)
+    (match res
+      ((Err e) (task-fail (AppError-code e) (AppError-message e)))
+      ((Ok opt)
+       (match opt
+         ((None) (task-fail "E_EOF" "stream ended"))
+         ((Some ev)
+          (task-ok (cat "event:" (Device-NetworkState-connection ev) ":"
+                        (number-to-string (f64->int (Device-NetworkState-revision ev)))))))))))
+"#;
+
+    let mut cases: Vec<(&str, &str)> = vec![("app.rs", app_rs), ("app.c", app_c)];
+    if exact_library_build::test_compiler(exact_library_build::Language::Alien) {
+        cases.push(("app.aln", app_aln));
+    }
+
+    for (file, body) in cases {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("app.json"), app_json).unwrap();
         fs::write(dir.path().join("app.contract"), contract).unwrap();
@@ -193,5 +218,33 @@ fn step5c_suite_rows_refuse_seeded_mistakes() {
             0,
             "seeded refresh mutation must fail"
         );
+    }
+
+    if exact_library_build::test_compiler(exact_library_build::Language::Alien) {
+        // 5. Alien packages, platform, streams, and refresh refuse seeded mistakes (W1).
+        for (cap, from, to) in [
+            (
+                "packages",
+                "(cat \"refused:\" (AppError-code e))",
+                "\"refused:E_WRONG\"",
+            ),
+            ("platform", "\":42\"", "\":99\""),
+            ("streams", "30.0", "25.0"),
+            ("refresh", "(refresh \"readCounter\")", ""),
+        ] {
+            let dir = copy_suite_case(cap, "app.aln");
+            let path = dir.path().join("app.aln");
+            let orig = fs::read_to_string(&path).unwrap();
+            assert!(
+                orig.contains(from),
+                "seed `{from}` missing in {cap}/app.aln"
+            );
+            fs::write(&path, orig.replacen(from, to, 1)).unwrap();
+            assert_ne!(
+                exact(&["test"], dir.path()).exit_code,
+                0,
+                "seeded {cap}/app.aln mutation must fail"
+            );
+        }
     }
 }

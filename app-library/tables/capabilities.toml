@@ -3832,7 +3832,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.kt yet; rem
 [capability.cells.alien]
 hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
 macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
-ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "apple/tests/library_background_alien.rs::alien_windowless_background_run_supports_args_timers_files_and_cancel"] }
 watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
 android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
 web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
@@ -4274,13 +4274,13 @@ linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove 
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.alien]
-hostless = { status = "gap", date = "2026-12-31", reason = "Alien device package bindings are added in the second pass of LLP 1279 Step 6c." }
-macos = { status = "gap", date = "2026-12-31", reason = "Alien device package bindings are added in the second pass of LLP 1279 Step 6c." }
-ios = { status = "gap", date = "2026-12-31", reason = "Alien device package bindings are added in the second pass of LLP 1279 Step 6c." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Alien device package bindings are added in the second pass of LLP 1279 Step 6c." }
-web = { status = "gap", date = "2026-12-31", reason = "Alien device package bindings are added in the second pass of LLP 1279 Step 6c." }
-linux = { status = "gap", date = "2026-12-31", reason = "Alien device package bindings are added in the second pass of LLP 1279 Step 6c." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
 windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
@@ -4389,13 +4389,13 @@ linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove 
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.alien]
-hostless = { status = "gap", date = "2026-12-31", reason = "Alien platform handles are added in the second pass of LLP 1279 Step 6c." }
-macos = { status = "gap", date = "2026-12-31", reason = "Alien platform handles are added in the second pass of LLP 1279 Step 6c." }
-ios = { status = "gap", date = "2026-12-31", reason = "Alien platform handles are added in the second pass of LLP 1279 Step 6c." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Alien platform handles are added in the second pass of LLP 1279 Step 6c." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
-linux = { status = "gap", date = "2026-12-31", reason = "Alien platform handles are added in the second pass of LLP 1279 Step 6c." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
 windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
@@ -4500,13 +4500,13 @@ linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove 
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.alien]
-hostless = { status = "gap", date = "2026-12-31", reason = "Alien streams SDK is added in the second pass of LLP 1279 Step 6c." }
-macos = { status = "gap", date = "2026-12-31", reason = "Alien streams SDK is added in the second pass of LLP 1279 Step 6c." }
-ios = { status = "gap", date = "2026-12-31", reason = "Alien streams SDK is added in the second pass of LLP 1279 Step 6c." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Alien streams SDK is added in the second pass of LLP 1279 Step 6c." }
-web = { status = "gap", date = "2026-12-31", reason = "Alien streams SDK is added in the second pass of LLP 1279 Step 6c." }
-linux = { status = "gap", date = "2026-12-31", reason = "Alien streams SDK is added in the second pass of LLP 1279 Step 6c." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
 windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
@@ -4611,11 +4611,11 @@ linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove 
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.alien]
-hostless = { status = "gap", date = "2026-12-31", reason = "Alien refresh SDK is added in the second pass of LLP 1279 Step 6c." }
-macos = { status = "gap", date = "2026-12-31", reason = "Alien refresh SDK is added in the second pass of LLP 1279 Step 6c." }
-ios = { status = "gap", date = "2026-12-31", reason = "Alien refresh SDK is added in the second pass of LLP 1279 Step 6c." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Alien refresh SDK is added in the second pass of LLP 1279 Step 6c." }
-web = { status = "gap", date = "2026-12-31", reason = "Alien refresh SDK is added in the second pass of LLP 1279 Step 6c." }
-linux = { status = "gap", date = "2026-12-31", reason = "Alien refresh SDK is added in the second pass of LLP 1279 Step 6c." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c", "app-library/build/src/typed_alien_step5c_tests.rs::step5c_runtime_packages_platform_streams_and_refresh_end_to_end"] }
 windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }

@@ -1127,7 +1127,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
-| Alien (`app.aln`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -1170,13 +1170,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.kt` on exact test (2026-12-31): Kotlin device package bindings are owned by the Kotlin language lane.
 - `app.kt` on Android (2026-12-31): Kotlin device package bindings are owned by the Kotlin language lane.
 - `app.kt` on Web (2026-12-31): Kotlin device package bindings are owned by the Kotlin language lane.
-- `app.aln` on exact test (2026-12-31): Alien device package bindings are added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on macOS (2026-12-31): Alien device package bindings are added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on iOS (2026-12-31): Alien device package bindings are added in the second pass of LLP 1279 Step 6c.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
-- `app.aln` on Android (2026-12-31): Alien device package bindings are added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on Web (2026-12-31): Alien device package bindings are added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on Linux (2026-12-31): Alien device package bindings are added in the second pass of LLP 1279 Step 6c.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Platform handles on the main thread
@@ -1192,7 +1186,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
-| Alien (`app.aln`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -1225,12 +1219,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
 - `app.blood` on Windows (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
 - `app.swift` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
-- `app.aln` on exact test (2026-12-31): Alien platform handles are added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on macOS (2026-12-31): Alien platform handles are added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on iOS (2026-12-31): Alien platform handles are added in the second pass of LLP 1279 Step 6c.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
-- `app.aln` on Android (2026-12-31): Alien platform handles are added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on Linux (2026-12-31): Alien platform handles are added in the second pass of LLP 1279 Step 6c.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Streams to a screen
@@ -1246,7 +1235,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
-| Alien (`app.aln`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -1296,13 +1285,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.kt` on exact test (2026-12-31): Kotlin streams SDK is owned by the Kotlin language lane.
 - `app.kt` on Android (2026-12-31): Kotlin streams SDK is owned by the Kotlin language lane.
 - `app.kt` on Web (2026-12-31): Kotlin streams SDK is owned by the Kotlin language lane.
-- `app.aln` on exact test (2026-12-31): Alien streams SDK is added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on macOS (2026-12-31): Alien streams SDK is added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on iOS (2026-12-31): Alien streams SDK is added in the second pass of LLP 1279 Step 6c.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
-- `app.aln` on Android (2026-12-31): Alien streams SDK is added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on Web (2026-12-31): Alien streams SDK is added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on Linux (2026-12-31): Alien streams SDK is added in the second pass of LLP 1279 Step 6c.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ### Wake and refresh owned resources
@@ -1318,7 +1301,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
-| Alien (`app.aln`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -1368,13 +1351,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.kt` on exact test (2026-12-31): Kotlin refresh SDK is owned by the Kotlin language lane.
 - `app.kt` on Android (2026-12-31): Kotlin refresh SDK is owned by the Kotlin language lane.
 - `app.kt` on Web (2026-12-31): Kotlin refresh SDK is owned by the Kotlin language lane.
-- `app.aln` on exact test (2026-12-31): Alien refresh SDK is added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on macOS (2026-12-31): Alien refresh SDK is added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on iOS (2026-12-31): Alien refresh SDK is added in the second pass of LLP 1279 Step 6c.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
-- `app.aln` on Android (2026-12-31): Alien refresh SDK is added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on Web (2026-12-31): Alien refresh SDK is added in the second pass of LLP 1279 Step 6c.
-- `app.aln` on Linux (2026-12-31): Alien refresh SDK is added in the second pass of LLP 1279 Step 6c.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
 ## Minimum OS requirements
