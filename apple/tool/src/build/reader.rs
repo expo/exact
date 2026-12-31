@@ -382,7 +382,10 @@ impl Reader {
                 live: "",
                 decide: r#"          guard let input = shown.nativeTarget(id),
             host.postNativeInput(input, .navigate, request: request, value: value, reportError: false)
-          else { return false }
+          else {
+            gate.answer(request, false)
+            return true
+          }
           host.runPosted(shown: true) { [weak host, weak gate] _ in
             var decision = ExactSceneNativeDecision()
             let allow = host?.session == current && exact_session_native_decision(current, &decision)

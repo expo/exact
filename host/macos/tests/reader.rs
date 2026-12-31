@@ -1031,10 +1031,24 @@ fn a_reader_asks_before_leaving_a_web_page() {
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "runs a web page in an offscreen window with a loopback server"]
-fn a_reader_decides_web_navigation() {
-    assert!(run_reader(
-        "tests/reader/WebPage.swift",
-        &["../../apple/reader/ReaderPageGate.swift"],
-        ("", "")
-    ));
+fn seeded_a_reader_decides_web_navigation() {
+    let program = "tests/reader/WebPage.swift";
+    let others = ["../../apple/reader/ReaderPageGate.swift"];
+    assert!(run_reader(program, &others, ("", "")));
+    for fault in [
+        // The page cannot write into its own frames.
+        (r#"["about", "blob", "data"]"#, "[String?]()"),
+        // An approved window opens nothing, or asks a second time.
+        ("webView.load(action.request)", ""),
+        ("approved = url", ""),
+        // A full queue refuses the navigation.
+        ("self?.post(request, value)", "self?.answer(request, false)"),
+        // The dead page stays in the frame.
+        ("ended?()", "_ = ended"),
+        (".trimmingCharacters(in: .whitespacesAndNewlines)", ""),
+        // A page that cannot open leaves an empty frame.
+        ("else { return refuse(resized) }", "else { return }"),
+    ] {
+        assert!(!run_reader(program, &others, fault), "{fault:?}");
+    }
 }

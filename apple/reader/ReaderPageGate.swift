@@ -7,6 +7,7 @@ import WebKit
   private let loaded: @MainActor () -> Bool
   var ask: (@MainActor (UInt64, String) -> Bool)?
   private var initial = true
+  private var approved: URL?
   private var provisional = false
   private var committed = "about:blank"
   // The high bit distinguishes page decisions from dialog replies. A replacement
@@ -23,11 +24,13 @@ import WebKit
     super.init(policy: ExactWebViewPolicy(allowedOrigins: []))
   }
 
+  override var showsPage: Bool { true }
+
   override func pageView(_ source: String) -> WKWebView? {
-    guard live(), let url = URL(string: source),
+    guard let url = URL(string: source.trimmingCharacters(in: .whitespacesAndNewlines)),
       ExactWebViewPolicy.origin(url, httpsOnly: false) != nil
     else { return nil }
-    let view = WKWebView(frame: .zero, configuration: webConfiguration(scripts: scripts))
+    let view = ExactPageView(frame: .zero, configuration: webConfiguration(scripts: scripts))
     view.allowsLinkPreview = false
     view.navigationDelegate = self
     view.load(URLRequest(url: url))
@@ -40,8 +43,21 @@ import WebKit
     reply.resume(returning: allow)
   }
 
+  /// Ask until the engine takes the request. A full Mac worker queue refuses it for a moment.
+  private func post(_ request: UInt64, _ value: String) {
+    guard token == request, pending != nil else { return }
+    guard !detached, live(), let ask else { return answer(request, false) }
+    guard !ask(request, value) else { return }
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 1_000_000)
+      self?.post(request, value)
+    }
+  }
+
   override func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    let ended = terminated
     detach()
+    ended?()
   }
 
   override func detach() {
@@ -53,15 +69,21 @@ import WebKit
   override func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async
     -> WKNavigationActionPolicy
   {
-    guard !detached, live(), !action.shouldPerformDownload, let url = action.request.url,
-      ExactWebViewPolicy.origin(url, httpsOnly: false) != nil
+    guard !detached, live(), !action.shouldPerformDownload, let url = action.request.url
     else { return .cancel }
-    if action.targetFrame?.isMainFrame == false { return .allow }
-    if initial {
+    let web = ExactWebViewPolicy.origin(url, httpsOnly: false) != nil
+    if action.targetFrame?.isMainFrame == false {
+      // A page writes these documents into its own frames.
+      let written = ["about", "blob", "data"].contains(url.scheme?.lowercased())
+      return web || written ? .allow : .cancel
+    }
+    guard web else { return .cancel }
+    let next = approved
+    approved = nil
+    if initial || next == url && action.navigationType == .other {
       initial = false
       return .allow
     }
-    guard let ask else { return .cancel }
     let kind: String
     // WebKit changes its provisional URL before asking about the redirected request.
     if provisional && webView.url == url {
@@ -79,9 +101,14 @@ import WebKit
     let value = "\(kind)\n\(committed)\n\(url.absoluteString)"
     let allow = await withCheckedContinuation { reply in
       pending = reply
-      if !ask(request, value) { answer(request, false) }
+      post(request, value)
     }
-    return allow && token == request && !detached && live() ? .allow : .cancel
+    guard allow, token == request, !detached, live() else { return .cancel }
+    guard action.targetFrame == nil else { return .allow }
+    // The frame has no second window. Open the page in its place, with the same request.
+    approved = url
+    webView.load(action.request)
+    return .cancel
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async
@@ -106,6 +133,7 @@ import WebKit
   }
 
   override func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    super.webView(webView, didCommit: navigation)
     provisional = false
     committed = webView.url?.absoluteString ?? "about:blank"
   }

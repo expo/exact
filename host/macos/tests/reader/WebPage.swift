@@ -16,18 +16,30 @@ import WebKit
     }
   }
 
+  static func refusal(_ reader: ExactWebViewReader) -> String? {
+    #if os(iOS)
+      (reader.subviews.first as? UILabel)?.text
+    #else
+      (reader.subviews.first as? NSTextField)?.stringValue
+    #endif
+  }
+
   static func main() throws {
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
     let server = try NWListener(using: parameters)
     var hits: [String] = []
-    server.newConnectionHandler = { connection in
-      connection.start(queue: .main)
+    @Sendable func serve(_ connection: NWConnection, _ received: String) {
       connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, _ in
-        guard let data,
-          let path = String(decoding: data, as: UTF8.self).split(separator: " ").dropFirst().first
-        else { return }
-        if path == "/ok" { precondition(data.starts(with: "POST /ok ".utf8)) }
+        guard let data else { return }
+        let sent = received + String(decoding: data, as: UTF8.self)
+        let post = sent.hasPrefix("POST ")
+        // The body of a form can follow its headers.
+        guard sent.hasSuffix(post ? "name=value" : "\r\n\r\n") else {
+          return serve(connection, sent)
+        }
+        let path = sent.split(separator: " ")[1]
+        precondition(post == ["/ok", "/window"].contains(path), sent)
         MainActor.assumeIsolated { hits.append(String(path)) }
         let status = path == "/go" ? "302 Found\r\nLocation: /end" : "200 OK"
         let attachment = path == "/attachment" ? "Content-Disposition: attachment\r\n" : ""
@@ -35,15 +47,24 @@ import WebKit
           path == "/"
           ? """
           <meta name="viewport" content="width=device-width">
-          <iframe src="/child"></iframe><a id="link" href="/link">Link</a>
+          <script>frames = 0; onmessage = () => frames += 1</script>
+          <iframe src="/child"></iframe>
+          <iframe srcdoc="<script>parent.postMessage(0, '*')</script>"></iframe>
+          <iframe src="data:text/html,<script>parent.postMessage(0, '*')</script>"></iframe>
+          <a id="blank" href="/blank" target="_blank">Window</a><a id="link" href="/link">Link</a>
           <a id="save" href="/file" download>Save</a>
-          <form method="post" action="/post"></form><div style="height:4000px"></div>
+          <form method="post" action="/post"><input name="name" value="value"></form>
+          <div style="height:4000px"></div>
           """ : "<p>Next</p>"
         let reply =
           "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\n\(attachment)Connection: close\r\n\r\n\(html)"
         connection.send(
           content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
       }
+    }
+    server.newConnectionHandler = { connection in
+      connection.start(queue: .main)
+      serve(connection, "")
     }
     server.start(queue: .main)
     defer { server.cancel() }
@@ -68,6 +89,8 @@ import WebKit
     }
     var requests: [String] = []
     var busy = true
+    // A full worker queue refuses a request for a moment.
+    var full = 0
     var loads = 0
     let gate = ReaderPageGate(
       scripts: true, live: { true },
@@ -80,16 +103,19 @@ import WebKit
         return true
       })
     gate.ask = { token, value in
+      full += 1
+      if full % 3 != 0 { return false }
       requests.append(value.replacingOccurrences(of: base, with: ""))
       // A stale answer must not release the suspended action.
       gate.answer(token - 1, true)
       DispatchQueue.main.async {
-        gate.answer(token, ["/go", "/attachment", "/ok"].contains(where: value.hasSuffix))
+        gate.answer(
+          token, ["/go", "/attachment", "/ok", "/window"].contains(where: value.hasSuffix))
       }
       return true
     }
     reader.present(
-      session: 1, node: 2, generation: 3, document: 4, source: base + "/", width: 320,
+      session: 1, node: 2, generation: 3, document: 4, source: " \(base)/ ", width: 320,
       policy: { true }, resized: { _, _ in false }, makeGate: { _, _ in gate },
       csp: "", rules: "")
     wait { loads == 1 }
@@ -101,6 +127,7 @@ import WebKit
       return answer!
     }
     precondition(requests.isEmpty && hits.contains("/child"))
+    wait { js("frames") == 2 }
     #if os(iOS)
       var scrolled = false
       web.callAsyncJavaScript(
@@ -130,16 +157,56 @@ import WebKit
     refused("location='/go'", count: 4)
     refused("location='/no'", count: 5)
     refused("location='/attachment'", count: 6)
+    refused("document.getElementById('blank').click()", count: 7)
     _ = js("document.forms[0].action='/ok'; document.forms[0].submit(); 1")
     wait { loads == 2 }
     precondition(web.url?.path == "/ok")
+    // An approved window takes the place of the page, and WebKit does not ask again.
+    _ = js(
+      """
+      document.body.innerHTML = `<form method="post" action="/window" target="_blank">
+        <input name="name" value="value"></form>`
+      document.forms[0].submit(); 1
+      """)
+    wait { loads == 3 }
+    precondition(web.url?.path == "/window")
     precondition(
       requests == [
         "push\n/\n/link", "form\n/\n/post", "automatic\n/\n/go", "redirect\n/\n/end",
-        "automatic\n/\n/no", "automatic\n/\n/attachment", "form\n/\n/ok",
+        "automatic\n/\n/no", "automatic\n/\n/attachment", "push\n/\n/blank", "form\n/\n/ok",
+        "form\n/ok\n/window",
       ], "\(requests)")
-    precondition(Set(hits).isDisjoint(with: ["/link", "/file", "/post", "/end", "/no"]), "\(hits)")
+    precondition(
+      Set(hits).isDisjoint(with: ["/link", "/file", "/post", "/end", "/no", "/blank"]), "\(hits)")
     precondition(hits.filter { $0 == "/ok" }.count == 1 && hits.contains("/attachment"), "\(hits)")
+    precondition(hits.filter { $0 == "/window" }.count == 1, "\(hits)")
+    #if os(iOS)
+      let bar = UIEdgeInsets(top: 0, left: 0, bottom: 60, right: 0)
+      reader.covered = bar
+      wait { web.scrollView.contentInset == bar }
+    #else
+      if #available(macOS 26.0, *) {
+        reader.additionalSafeAreaInsets.bottom = 60
+        wait { web.obscuredContentInsets.bottom == 60 }
+      }
+    #endif
+
+    // The system ends the process of the page.
+    web.navigationDelegate!.webViewWebContentProcessDidTerminate!(web)
+    #if os(iOS)
+      precondition(reader.content !== web && reader.content != nil, "a dead page stays")
+    #else
+      precondition(reader.content == nil && refusal(reader) == "Unable to display this page.")
+      reader.reload()
+      precondition(reader.content != nil && reader.subviews.count == 1)
+    #endif
+
+    reader.present(
+      session: 1, node: 2, generation: 3, document: 4, source: "https://", width: 320,
+      policy: { true }, resized: { _, _ in true },
+      makeGate: { _, _ in ReaderPageGate(scripts: true, live: { true }, loaded: { true }) },
+      csp: "", rules: "")
+    precondition(refusal(reader) == "Unable to display this page.")
     print("passed", requests, hits)
   }
 }

@@ -2346,6 +2346,8 @@ The first `src` loads directly. A redirect asks again, even on that first load. 
 - `e.navigationType` is `"push"` for a link, `"form"` for a submission, `"redirect"` for a server redirect and `"automatic"` for other requests such as a change of `location`.
 - Use `sandbox=""` to turn off page scripts. Each page has temporary storage and no message channel. Omit `partition`, `message=` and `fetch=`.
 - The action covers top-level HTTP and HTTPS navigations. A frame inside the page loads its own web pages without asking. A link marked `download` gives no event. If the server identifies a download only in its response, the action has already run, but the attachment does not replace the page.
+- A link or form with `target="_blank"` asks too. If you approve it, the page opens in the frame. `window.open` does nothing.
+- If the system ends the page’s process, iOS loads the first `src` again. macOS shows a short notice in the frame until the app calls `reload(id)`.
 
 On Android, you can decide which addresses an HTTPS page opens in the frame. Use `sandbox=""`, `sandbox="allow-scripts"` or a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"`. Omit `messageOrigins` and `newwindow=`. Links that ask for a new window go through the same tab. Put `preventDefault()` before any branch. Android stops each top-level HTTP or HTTPS navigation that WebView reports. To approve a destination, start a fresh GET with `navigate`.
 
