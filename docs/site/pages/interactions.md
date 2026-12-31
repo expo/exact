@@ -1557,7 +1557,7 @@ Press **Wider** partway along the strip. The first visible card stays in place a
 
 `scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the left edge. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
-On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
+On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. Put `scroll-snap-align` on the item itself. A page that is `100%` wide takes no margin, and with horizontal padding or a border it also needs `box-sizing="border-box"`, which counts them in its width. Use `gap` for the space between pages.
 
 ```contract
 component Pages:
@@ -1568,7 +1568,38 @@ component Pages:
           text `Page ${i + 1}`
 ```
 
-The page still holds every item of any other list that snaps, and of one whose items have another percentage as their width, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
+A vertical list on the web snaps in the same way. In this feed, each post is as tall as the list:
+
+```contract
+component Feed:
+  view:
+    list id="feed" virtualized=true height=640 scroll-snap-type="y mandatory":
+      for i in range(1000) key=i:
+        view height="100%" scroll-snap-align="start" scroll-snap-stop="always":
+          text `Post ${i + 1}`
+```
+
+The items of a list that snaps can differ in size. Set `estimated-item-width`, or `estimated-item-height` for a vertical list, to about their average:
+
+```contract
+component Posters:
+  view:
+    list id="posters" virtualized=true height=120 display="flex" gap=12 estimated-item-width=150 scroll-snap-type="x mandatory":
+      for i in range(1000) key=i:
+        view width=(90 + i * 37 % 5 * 30) height="100%" flex-shrink=0 scroll-snap-align="start":
+          text `Card ${i + 1}`
+```
+
+A fling always ends on an item. The browser chooses which one before the page has measured the items on the way, so an estimate far from the average can make a fling end several items away from where it would with the real sizes. When all items have the same size, repeat that number as the estimate and the list measures nothing.
+
+The page still holds every item of a list that snaps in these cases:
+
+- The item's `scroll-snap-align`, `scroll-snap-stop` or `scroll-margin` depends on state, or its margin or `scroll-margin` is not in pixels.
+- An element inside the item has its own `scroll-snap-align`.
+- The items are `section`s.
+- The item is `100%` as long as the list and has a margin, a minimum or a maximum along the list, or padding or a border without `box-sizing="border-box"`.
+
+It also holds every item of a list whose items have another percentage as their size, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
 
 On iOS, build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app) without a Canvas drawer, `surfaces`, `worlds` or an origin. The resident and dynamic hosts used by `exact dev ios` refuse a virtualized strip.
 
@@ -1795,8 +1826,8 @@ component Groceries:
 - iOS, macOS and Android draw swipe to delete, and their screen readers offer Delete as an action of the row. The web, Linux and Windows refuse it.
 - A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
-- The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
-- To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
+- The web keeps every row mounted if the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
+- To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list. Only `height="100%"` works, in a list with `scroll-snap-type`.
 
 ### Know which rows show
 

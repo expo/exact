@@ -1182,7 +1182,7 @@ for (const [name, attrs] of [['block', ''], ['column', ' display="flex" flex-dir
     });
 
 for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
-  published(`a strip that snaps gives a row it has not shown the estimated width, ${direction}`,
+  published(`a strip that keeps every item gives a row it has not shown the estimated width, ${direction}`,
     `row-list-${direction}`, `component App:
   state count = 200
   state guess = 120
@@ -1193,7 +1193,7 @@ for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
     column width=390:
       list height=100 virtualized=true display="flex" flex-direction="row" align-items="flex-start" gap=8 scroll-snap-type="x proximity" estimated-item-width=guess testId="list":
         for i in range(count) key=i:
-          column testId="row" scroll-snap-align="center":
+          column testId="row" order=0 scroll-snap-align="center":
             button \`Card \${i}\` width=(i == 1 ? 300 : 80) press=more
 `, '/',
     async page => {

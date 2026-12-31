@@ -90,7 +90,8 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
         ("", "row height=36 margin-block=4", measured),
         ("", "row height=36 margin-block=-20", none),
         ("", "row height=36 margin-block=(i > 5 ? -4 : 4)", none),
-        (r#"scroll-snap-type="y mandatory""#, "row height=36", none),
+        // Without a snap position it is a plain list.
+        (r#"scroll-snap-type="y mandatory""#, "row height=36", fixed),
     ] {
         let source = format!(
             r#"component App
@@ -178,7 +179,7 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
     ] {
         assert_eq!(window(list, item), pitch, "{list} {item}");
     }
-    // A strip that snaps needs the place of an item that is not built.
+    // The script measures an item of a strip that snaps unless its width is known.
     let start = r#"scroll-snap-align="start""#;
     for (list, item, pitch) in [
         (
@@ -195,13 +196,13 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
         (
             "estimated-item-width=60",
             format!("width=size {start}"),
-            None,
+            Some(60.),
         ),
-        ("estimated-item-width=60", start.into(), None),
-        ("", format!("width=96 min-width=size {start}"), None),
-        ("", format!("width=96 margin-right=8 {start}"), None),
+        ("estimated-item-width=60", start.into(), Some(60.)),
+        ("", format!("width=96 min-width=size {start}"), Some(96.)),
+        ("", format!("width=96 margin-right=8 {start}"), Some(96.)),
         // Padding and borders add to the width of a content box.
-        ("", format!("width=96 padding=8 {start}"), None),
+        ("", format!("width=96 padding=8 {start}"), Some(96.)),
         (
             "",
             format!(r#"width="100%" border-left-width=1 {start}"#),
@@ -211,7 +212,7 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
         (
             "",
             format!(r#"width=96 border-style="solid" {start}"#),
-            None,
+            Some(96.),
         ),
         (
             "",
@@ -246,6 +247,86 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
 }
 
 #[test]
+fn a_vertical_list_that_snaps_is_windowed_where_its_marks_can_stand_for_its_items() {
+    let window = |list: &str, item: &str| {
+        let source = format!(
+            r#"component App
+  state size = 96
+  action grow
+    size = 120
+  view
+    column height=600
+      button "Grow" press=grow
+      list virtualized=true scroll-snap-type="y mandatory" {list}
+        for i in range(200) key=i
+          view {item}
+            text i.toString() margin-top=4
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let window = windows(&plan).values().next().copied();
+        window.map(|w| {
+            assert!(!w.across && w.measured && !w.document && w.snap.is_some());
+            let styles = snap_styles(&plan, w.snap.unwrap(), false).unwrap();
+            (w.exact, w.share, w.pitch, styles)
+        })
+    };
+    let start = r#"scroll-snap-align="start""#;
+    let style = "scroll-snap-align:start;";
+    let (exact, page, loose) = ((true, false), (true, true), (false, false));
+    for (list, item, admitted) in [
+        ("height=400", r#"height="100%""#, Some((page, 400., ""))),
+        (
+            "flex-grow=1 min-height=0",
+            r#"height="100%""#,
+            Some((page, 960., "")),
+        ),
+        ("height=400", "height=400", Some((exact, 400., ""))),
+        (
+            "height=400 estimated-item-height=size",
+            "height=size",
+            Some((exact, 32., "")),
+        ),
+        (
+            "height=400 estimated-item-height=60",
+            "height=size",
+            Some((loose, 60., "")),
+        ),
+        (
+            "height=400 estimated-item-height=60",
+            "",
+            Some((loose, 60., "")),
+        ),
+        (
+            "height=400 estimated-item-height=60",
+            "height=48 scroll-margin-top=4 margin-top=8 margin-bottom=12",
+            Some((
+                loose,
+                60.,
+                "scroll-margin-top:calc(4px - 8px);scroll-margin-bottom:calc(0px - 12px);",
+            )),
+        ),
+        // A percentage of an indefinite height is no height.
+        ("max-height=400", r#"height="100%""#, None),
+        ("height=400", r#"height="50%""#, None),
+        ("height=400", r#"height="100%" margin-bottom=8"#, None),
+        // The margin of the text collapses through a block and moves it in its slot.
+        ("height=400", r#"height=96 display="block""#, None),
+        ("height=400", r#"height=96 margin-bottom="space.md""#, None),
+    ] {
+        let expected = admitted.map(|((exact, share), pitch, margins)| {
+            (exact, share, pitch, format!("{style}{margins}"))
+        });
+        assert_eq!(
+            window(list, &format!("{start} {item}")),
+            expected,
+            "{list} {item}"
+        );
+    }
+}
+
+#[test]
 fn the_script_of_a_strip_replaces_every_vertical_word() {
     let across = Selection {
         element: true,
@@ -263,6 +344,8 @@ fn the_script_of_a_strip_replaces_every_vertical_word() {
         lazy: true,
         sections: true,
         section_gaps: true,
+        snaps: true,
+        loose: true,
         ..Selection::default()
     };
     let upright = Selection {

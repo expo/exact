@@ -35,10 +35,12 @@ pub(crate) struct Window {
     /// The rows follow each other from left to right.
     pub across: bool,
     pub measured: bool,
-    /// Each item is as wide as the list.
+    /// Each item is as long as the list's own box, along the axis that scrolls.
     pub share: bool,
-    /// The styles of an item that a snapping strip stops at, on the item in the plan.
+    /// The styles of an item that a snapping list stops at, on the item in the plan.
     snap: Option<NodesId>,
+    /// The length of every item is known before the item is built.
+    exact: bool,
     padded: bool,
     pub pins: bool,
     keep: Option<exact_plan::Code>,
@@ -68,6 +70,11 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    /// Whether the list snaps to items whose length only the page can measure.
+    fn loose(self) -> bool {
+        self.snap.is_some() && !self.exact
+    }
+
     /// Whether a row can change its height while it is out of view.
     pub fn row_content(self) -> bool {
         self.measured && (self.patch_items || self.section_gap.is_some())
@@ -84,8 +91,8 @@ impl Window {
 
     pub fn row_fields(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
         let mut fields = if let Some(code) = self.estimate {
-            // The computed width of a snapping strip is no estimate.
-            let unknown = if self.snap.is_some() { 0 } else { 32 };
+            // The computed length of an exact item is no estimate.
+            let unknown = if self.exact { 0 } else { 32 };
             format!(
                 ",windowPitch:Math.max(1,{}||{unknown})",
                 crate::expr::lower(plan, code, scope)?
@@ -114,8 +121,9 @@ impl Window {
             ));
         }
         if let Some(item) = self.snap {
-            let styles = snap_styles(plan, item).unwrap_or_default();
+            let styles = snap_styles(plan, item, self.across).unwrap_or_default();
             fields.push_str(&format!(",windowSnap:{}", crate::resource::quote(&styles)));
+            fields.push_if(self.loose(), ",windowLoose:true");
         }
         if self.hold != 0 {
             fields.push_str(&format!(",windowHold:{}", self.hold));
@@ -274,7 +282,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && (across || allows(node, Display, &["block"]))
         && plan.nodes_at(Some(id), node.arm).next().is_none()
         && in_flow(node)
-        && (across || !has_style(node, RowGap) && !has_style(node, ScrollSnapType)))
+        && (across || !has_style(node, RowGap)))
     .then_some(())?;
     let mut regions = plan.regions_at(Some(id), node.arm);
     let (_, region) = regions.next()?;
@@ -317,17 +325,33 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let spills = kind != Some(Image)
         && has_style(&row, MaxHeight)
         && !one_of(&row, OverflowY, &["hidden", "clip", "auto", "scroll"]);
-    let share = across
-        && first_style(plan, &row, Width).and_then(|b| literal_string(plan, b.expr))
+    // The platform button bezel can impose its own minimum height.
+    let plain = passive || one_of(&row, Appearance, &["none"]);
+    let content = ["none", "auto", "min-content", "max-content", "fit-content"];
+    let flex_port = style(node, FlexGrow).and_then(positive).is_some()
+        && matches!(style(node, MinHeight), Some(Value::Number(0.0)));
+    // The page measures a height it cannot know here.
+    let sized = !allows(node, Height, &content);
+    let bounded = sized || !allows(node, MaxHeight, &content);
+    let document = !bounded && !flex_port;
+    // The page scrolls a document list, which never scrolls to a snap position of its own.
+    let snaps =
+        !document && has_style(node, ScrollSnapType) && !one_of(node, ScrollSnapType, &["none"]);
+    let share = (across || snaps && (sized || flex_port))
+        && first_style(plan, &row, if across { Width } else { Height })
+            .and_then(|b| literal_string(plan, b.expr))
             == Some("100%");
     let mut snap = None;
-    if has_style(node, ScrollSnapType) && !one_of(node, ScrollSnapType, &["none"]) {
+    if snaps {
         let item = NodesId(root as u32);
-        snap = (!snap_styles(plan, item)?.is_empty()).then_some(item);
+        snap = (!snap_styles(plan, item, across)?.is_empty()).then_some(item);
+        // The margin of a section depends on its neighbours.
+        (!sectioned).then_some(())?;
     }
-    if share || snap.is_some() {
-        exact_across(plan, node, &row, share).then_some(())?;
-    }
+    let exact = (share || snap.is_some())
+        && (across || plain)
+        && exact_items(plan, node, &row, share, across);
+    (exact || !share).then_some(())?;
     let fits = if across {
         fits_across(plan, node, &row, share)
             && ![MarginLeft, MarginRight, MarginInlineStart, MarginInlineEnd]
@@ -337,7 +361,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         !spills
             && pixels(MinHeight)
             && pixels(MaxHeight)
-            && (variable || pixels(Height))
+            && (variable || share || pixels(Height))
             && ![MarginTop, MarginBottom].into_iter().any(overlaps)
     };
     (plan.regions_at(None, Some(arm)).next().is_none()
@@ -346,8 +370,6 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && fits
         && allows(&row, Display, &["block", "flex", "grid"]))
     .then_some(())?;
-    // The platform button bezel can impose its own minimum height.
-    let plain = passive || one_of(&row, Appearance, &["none"]);
     let edges = [PaddingTop, PaddingBottom, BorderWidthTop, BorderWidthBottom];
     let (size, overflow, padding, estimated) = if across {
         (Width, OverflowX, PaddingLeft, PropId::EstimatedItemWidth)
@@ -355,16 +377,16 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         (Height, OverflowY, PaddingTop, PropId::EstimatedItemHeight)
     };
     let declared = style(&row, size).and_then(fixed_pixels);
-    let fixed = declared
-        .filter(|_| !across && plain && !any_style(&row, &edges) && !any_style(&row, &other));
+    let fixed = declared.filter(|_| {
+        !across
+            && !share
+            && snap.is_none()
+            && plain
+            && !any_style(&row, &edges)
+            && !any_style(&row, &other)
+    });
     allows(node, overflow, &["auto", "scroll"]).then_some(())?;
     let port = style(node, size).and_then(fixed_pixels);
-    let content = ["none", "auto", "min-content", "max-content", "fit-content"];
-    // The page measures a height it cannot know here.
-    let bounded = !allows(node, Height, &content) || !allows(node, MaxHeight, &content);
-    let flex_port = style(node, FlexGrow).and_then(positive).is_some()
-        && matches!(style(node, MinHeight), Some(Value::Number(0.0)));
-    let document = !bounded && !flex_port;
     // Document ports already account for padding via the rail bounding rect.
     let padded =
         !document && (has_style(node, padding) || across && has_style(node, PaddingInlineStart));
@@ -391,9 +413,9 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
     }
     let keep = first_prop(plan, node, PropId::KeepMounted).map(|b| b.expr);
-    // The page reads the width of its list. A document holds the first two pages of a pager.
+    // The page reads the size of its list. A document holds the first two pages of a pager.
     let whole = share.then(|| port.unwrap_or(960.));
-    let (pitch, estimate) = match whole.or(fixed).or(declared.filter(|_| across)) {
+    let (pitch, estimate) = match whole.or(fixed).or(declared.filter(|_| across || exact)) {
         Some(n) => (n, None),
         None => {
             let estimate = first_prop(plan, node, estimated).map(|b| b.expr);
@@ -539,6 +561,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         measured: fixed.is_none(),
         share,
         snap,
+        exact,
         glides: fixed.is_none()
             && (crate::commands::selected(plan).smooth_seek
                 || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
@@ -566,61 +589,82 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     })
 }
 
-/// Whether every item of a strip has a width that is known before the item is built.
-fn exact_across(plan: &Plan, list: &NodesRow, item: &NodesRow, share: bool) -> bool {
+/// Whether every item of a list has the same length, known before the item is built.
+fn exact_items(plan: &Plan, list: &NodesRow, item: &NodesRow, share: bool, across: bool) -> bool {
     use StyleId::*;
+    let (size, estimated) = if across {
+        (Width, PropId::EstimatedItemWidth)
+    } else {
+        (Height, PropId::EstimatedItemHeight)
+    };
     let code = |b: BindingsRow| plan.code(b.expr);
-    let written = first_style(plan, item, Width).is_some_and(|width| {
-        let estimate = first_prop(plan, list, PropId::EstimatedItemWidth).map(code);
+    let written = first_style(plan, item, size).is_some_and(|size| {
+        let estimate = first_prop(plan, list, estimated).map(code);
         let of_item = [Opcode::LoadItem, Opcode::LoadIndex]
             .into_iter()
-            .any(|op| !crate::active::access(plan, width.expr, op).is_empty());
-        scalar_literal(plan, width.expr)
+            .any(|op| !crate::active::access(plan, size.expr, op).is_empty());
+        scalar_literal(plan, size.expr)
             .and_then(fixed_pixels)
             .is_some()
-            || !of_item && estimate == Some(code(width))
+            || !of_item && estimate == Some(code(size))
     });
-    let changes = [
-        MinWidth,
-        MaxWidth,
-        MarginLeft,
-        MarginRight,
-        MarginInlineStart,
-        MarginInlineEnd,
-    ];
-    let edges = [
-        PaddingLeft,
-        PaddingRight,
-        PaddingInlineStart,
-        PaddingInlineEnd,
-        BorderWidthLeft,
-        BorderWidthRight,
-        // A style without a width draws a border of medium width.
-        BorderStyleLeft,
-        BorderStyleRight,
-        SafeArea,
-    ];
+    let (changes, edges): (&[StyleId], &[StyleId]) = if across {
+        (
+            &[
+                MinWidth,
+                MaxWidth,
+                MarginLeft,
+                MarginRight,
+                MarginInlineStart,
+                MarginInlineEnd,
+            ],
+            &[
+                PaddingLeft,
+                PaddingRight,
+                PaddingInlineStart,
+                PaddingInlineEnd,
+                BorderWidthLeft,
+                BorderWidthRight,
+                // A style without a width draws a border of medium width.
+                BorderStyleLeft,
+                BorderStyleRight,
+                SafeArea,
+            ],
+        )
+    } else {
+        (
+            &[MinHeight, MaxHeight, MarginTop, MarginBottom],
+            &[
+                PaddingTop,
+                PaddingBottom,
+                BorderWidthTop,
+                BorderWidthBottom,
+                BorderStyleTop,
+                BorderStyleBottom,
+                SafeArea,
+            ],
+        )
+    };
     let without = |ids: &[StyleId]| ids.iter().all(|&id| first_style(plan, item, id).is_none());
     // Padding and borders are part of the width only in a border box.
     let boxed = first_style(plan, item, BoxSizing)
         .is_some_and(|b| literal_string(plan, b.expr) == Some("border-box"));
-    (share || written)
-        && without(&changes)
-        && (boxed || without(&edges))
-        // The snap positions scroll with the list only where it is their containing block.
-        && first_style(plan, list, PositionType)
-            .is_none_or(|b| literal_string(plan, b.expr) == Some("relative"))
+    (share || written) && without(changes) && (boxed || without(edges))
 }
 
 /// The declarations that make an element without content a snap position of this item, or nothing if
 /// it has no position. None if they depend on state, if a margin is not in pixels, or if an element
-/// inside the item has a position of its own.
-fn snap_styles(plan: &Plan, item: NodesId) -> Option<String> {
+/// inside the item has a position of its own or a margin that can move the item in its slot.
+fn snap_styles(plan: &Plan, item: NodesId, across: bool) -> Option<String> {
     use StyleId::*;
     let node = plan.node(item);
+    let block = !across
+        && first_style(plan, &node, Display)
+            .is_some_and(|b| literal_string(plan, b.expr) == Some("block"));
     let mut inside = false;
     reached(plan, vec![(Some(item), node.arm)], |_, node| {
-        inside |= first_style(plan, node, ScrollSnapAlign).is_some();
+        let has = |id| first_style(plan, node, id).is_some();
+        inside |= has(ScrollSnapAlign) || block && (has(MarginTop) || has(MarginBottom));
         true
     });
     if inside {
@@ -634,19 +678,42 @@ fn snap_styles(plan: &Plan, item: NodesId) -> Option<String> {
     for (id, name) in [
         (ScrollSnapAlign, "scroll-snap-align"),
         (ScrollSnapStop, "scroll-snap-stop"),
-        (ScrollMarginLeft, "scroll-margin-left"),
-        (ScrollMarginRight, "scroll-margin-right"),
     ] {
-        let Some(binding) = first_style(plan, &node, id) else {
-            continue;
+        if let Some(binding) = first_style(plan, &node, id) {
+            let value = scalar_literal(plan, binding.expr)?;
+            css.push_str(&format!("{name}:{};", value.as_str()?));
+        }
+    }
+    let sides: [(StyleId, &str, &[StyleId]); 2] = if across {
+        [
+            (ScrollMarginLeft, "left", &[MarginLeft, MarginInlineStart]),
+            (ScrollMarginRight, "right", &[MarginRight, MarginInlineEnd]),
+        ]
+    } else {
+        [
+            (ScrollMarginTop, "top", &[MarginTop]),
+            (ScrollMarginBottom, "bottom", &[MarginBottom]),
+        ]
+    };
+    for (id, side, margins) in sides {
+        let length = |id| match first_style(plan, &node, id) {
+            None => Some(None),
+            Some(binding) => match scalar_literal(plan, binding.expr)? {
+                Value::Number(n) => Some(Some(format!("{n}px"))),
+                _ => crate::list_hint::literal_length(plan, binding.expr, id).map(Some),
+            },
         };
-        match scalar_literal(plan, binding.expr)? {
-            Value::Number(n) => css.push_str(&format!("{name}:{n}px;")),
-            _ if matches!(id, ScrollMarginLeft | ScrollMarginRight) => {
-                let length = crate::list_hint::literal_length(plan, binding.expr, id)?;
-                css.push_str(&format!("{name}:{length};"));
+        let mut scroll = length(id)?;
+        // A mark is as long as the slot, which includes the margins of the item. An item snaps
+        // without them.
+        for &margin in margins {
+            if let Some(margin) = length(margin)? {
+                let outer = scroll.as_deref().unwrap_or("0px");
+                scroll = Some(format!("calc({outer} - {margin})"));
             }
-            value => css.push_str(&format!("{name}:{};", value.as_str()?)),
+        }
+        if let Some(length) = scroll {
+            css.push_str(&format!("scroll-margin-{side}:{length};"));
         }
     }
     Some(css)
@@ -788,6 +855,7 @@ const ACROSS: &[(&str, &str)] = &[
     ("port.clientHeight", "port[state.page]"),
     ("scrollTo({top:", "scrollTo({[state.edge]:"),
     ("rail.style.height", "rail.style[state.size]"),
+    ("rail.style.top", "rail.style[state.edge]"),
     ("state={rail,", "state={...row.windowAcross?{across:true,at:'scrollLeft',page:'clientWidth',extent:'scrollWidth',size:'width',edge:'left',far:'right'}:{at:'scrollTop',page:'clientHeight',extent:'scrollHeight',size:'height',edge:'top',far:'bottom'},gap:0,rail,"),
     ("overflow-anchor:none;flex:none'", "overflow-anchor:none;flex:none'+(row.windowAcross?';align-self:stretch;align-items:inherit':'')"),
     ("windowSlotStyle(", "windowSlotStyle(state,"),
@@ -971,7 +1039,7 @@ pub(crate) fn across(plan: &Plan) -> bool {
 }
 
 pub(crate) fn padded(plan: &Plan) -> bool {
-    windows(plan).values().any(|w| w.padded)
+    windows(plan).values().any(|w| w.padded || w.loose())
 }
 
 pub(crate) fn holds_end(plan: &Plan) -> bool {
@@ -1126,11 +1194,16 @@ window_flags! {
     measured_element => window.measured && !window.document,
     padded => window.padded,
     pub across => window.across,
-    shares => window.share,
+    shares => window.share && window.across,
+    shares_down => window.share && !window.across,
     pub snaps => window.snap.is_some(),
+    loose => window.loose(),
     pins => window.pins,
     keep => window.keep.is_some(),
-    resize_pitch => window.estimate.is_some() || window.across,
+    resize_pitch => window.estimate.is_some()
+        || window.across
+        || window.share
+        || window.snap.is_some(),
     unpinned => !window.pins,
     pub measured_reach => (window.start || window.end) && window.measured,
     pub measured_end => window.end && window.measured,
