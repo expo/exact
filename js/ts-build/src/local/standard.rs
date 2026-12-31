@@ -3,6 +3,7 @@
 
 use exact_module_schema::{local, ModuleSchema};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 macro_rules! declarations {
@@ -48,6 +49,17 @@ fn declaration(id: &str) -> Option<&'static str> {
     DECLARATIONS
         .iter()
         .find_map(|(name, text)| (*name == id).then_some(*text))
+}
+
+/// The first package whose declaration here does not have the SHA-256 in `hashes`.
+pub fn other_declaration(hashes: &BTreeMap<String, String>) -> Option<&str> {
+    use sha2::{Digest, Sha256};
+    let same = |id: &str, hash: &str| {
+        declaration(id).is_some_and(|text| format!("{:x}", Sha256::digest(text)) == hash)
+    };
+    hashes
+        .iter()
+        .find_map(|(id, hash)| (!same(id, hash)).then_some(id.as_str()))
 }
 
 /// The source of a package that is TypeScript itself. It has no operation that a host performs.

@@ -82,6 +82,7 @@ pub(super) struct Sharing<'a> {
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct SharingMeter {
+    pub(super) path_arms: usize,
     pub(super) reads: usize,
     pub(super) probes: usize,
     pub(super) visits: usize,

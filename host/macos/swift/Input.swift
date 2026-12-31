@@ -468,7 +468,7 @@ extension SessionView {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
       guard let view = views[id] else { return false }
       let (owner, box) = (view as? SceneLinkTextView)?.inlineBox ?? (view, view.bounds)
-      let local = owner.convert(mouse.locationInWindow, from: nil)
+      guard let local = listWindowPoint(owner, mouse.locationInWindow) else { return false }
       mouseValue =
         "\(p.x),\(p.y),\(macPointerModifiers(mouse, device: macPressPointer)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }

@@ -1230,6 +1230,18 @@ impl<
             || self.menus.hidden(&self.snapshot, &self.companion, node)
     }
 
+    /// As `inert`, for the picker of a control. The dialog of a file input opens also while its
+    /// `visibility` hides the input.
+    #[cfg(any(feature = "commands", feature = "toggles"))]
+    fn picker_inert(&self, node: u32) -> bool {
+        if self.kind(node) != Some(Kind::File) {
+            return self.inert(node);
+        }
+        self.navigation.buried(&self.snapshot, node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
+            || self.menus.hidden(&self.snapshot, &self.companion, node)
+    }
+
     pub fn title(&self) -> Option<&str> {
         self.companion
             .nodes
