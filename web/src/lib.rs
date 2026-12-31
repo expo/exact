@@ -74,6 +74,7 @@ mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
+pub(crate) mod image_decoder;
 pub(crate) mod image_fade;
 mod img_dims;
 mod keyframes;
@@ -669,7 +670,15 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
-    if plan.has_pictures() || modules::pastes_pictures(&plan) || modules::shows_picked(&plan) {
+    let decodes = image_decoder::selected(&plan);
+    if decodes {
+        collected.head_sources.read_pictures();
+    }
+    if decodes
+        || plan.has_pictures()
+        || modules::pastes_pictures(&plan)
+        || modules::shows_picked(&plan)
+    {
         collected.head_sources.pictures();
     }
     if commands::selected(&plan).model_send {
