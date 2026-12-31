@@ -1322,8 +1322,8 @@ use rows::Sources;
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{
-    fixed_position, href, mount_order, out_of_flow_binding, uses_fixed, uses_safe_alignment,
-    valid_href_scheme,
+    divides_words, fixed_position, href, mount_order, out_of_flow_binding, uses_fixed,
+    uses_safe_alignment, valid_href_scheme,
 };
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

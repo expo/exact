@@ -142,6 +142,14 @@ final class UniformTests: XCTestCase {
     XCTFail("between two rows is \(seen)")
   }
 
+  /// A text that can be pressed is a control of UIKit, and its words are drawn once.
+  func presses() throws {
+    let words = app.descendants(matching: .any)["█████"].firstMatch
+    XCTAssertTrue(words.waitForExistence(timeout: 10), app.debugDescription)
+    let first = CGPoint(x: words.frame.minX + 8, y: words.frame.midY)
+    XCTAssertEqual(try colour(at: first, of: XCUIScreen.main.screenshot().image), "ccccff")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
@@ -156,6 +164,7 @@ final class UniformTests: XCTestCase {
     try expect("Green", "00ff00", "after a scroll")
     try expect("Yellow", "ffff00", "after a scroll")
     try holds()
+    try presses()
     try follows()
     app.buttons["ask-button"].tap()
     try expect("Cyan", "00ffff", "in the dialog")

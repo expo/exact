@@ -124,7 +124,6 @@ component Drawer:
 - With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. On the web, Linux and Windows, `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
 - On iOS and macOS, set `visibility` on the same element as its transition. Choose between `"visible"` and `"hidden"`. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out`. Keep the same timing for the slide in both lists. Settings takes a press until the delay ends. Removing the drawer cancels the delay. Reduce Motion and `motion(transition="none")` make the change immediate.
 - On iOS and macOS, `motion("drawer", then=advance)` cannot wait for a visibility change. Omit the wait or animate a separate layer and name that layer by its literal `id` in the wait.
-- iOS and macOS refuse `visibility` in keyframes.
 - On Windows, the whole panel hides together. Put a child that should stay visible or hide later beside the panel. Keep text fields, native views, dialogs, popovers, menus and boxes with `position="fixed"` outside it. Hide a whole paragraph or put a text run under an `if`. Use the standard renderer.
 - On the web and Linux an element with `visibility="visible"` stays on the screen when the box around it hides. An element with its own `transition` of `visibility`, also through `all`, starts it when the box around it hides, so it leaves later.
 - On Linux both need plain boxes between the element and the hidden box. A button, a list, a scroller or a hint hides all of its content at once, and `exact check linux` refuses `visibility="visible"` in one that can be hidden: write `"unset"` there, or put the element beside the hidden one. It also refuses `visibility` on three elements. Close a `dialog`, or hide a box inside it. Set the `fill` and the `stroke` of a shape inside an `svg` to `"none"`. Put text inside a paragraph under an `if`, or give it `color="transparent"` to keep its room; a screen reader still reads transparent text. A sticky box, a row that a drag reorders, an `svg` and a box with a `gesture` take `visibility`, but no transition of it.
@@ -148,6 +147,21 @@ component Drawer:
         column -exact-exit-animation="leave 600ms ease both":
           button "Settings" press=toggle
 ```
+
+On iOS and macOS, a tooltip can fade out once when it appears. The label keeps its place. It leaves the screen and the accessibility tree after 600 ms. With Reduce Motion it starts hidden.
+
+```contract
+keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component Repro:
+  view:
+    column:
+      text "x" animation="fadeAway 600ms both"
+```
+
+Use one literal animation with `from` visible, `to` hidden and `both` fill. You can omit the opacity stops. Use a positive duration and an optional delay of zero or more. Keep `visibility` off the element itself. For a panel that can open again, use the transition above.
 
 On Android, use a [task](contract.md#timers) to hide the drawer 600 ms after the close starts. The button inside still accepts presses while the drawer moves. Reopening it cancels the task, so the old deadline cannot hide it.
 
@@ -656,13 +670,13 @@ component Banner:
 
 | Style | Web | iOS | macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- |
-| `-exact-exit-animation` | Yes | Yes | Yes | Yes | Yes | With the default renderer |
+| `-exact-exit-animation` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `-exact-layout-transition` | Yes | Yes | Yes | Yes | Refused | Refused |
 
 - On iOS and macOS, put `-exact-layout-transition="600ms ease"` on the outer `row` of a [`list virtualized=true`](interactions.md#long-and-grouped-lists). Rows of one loop that stay mounted slide when they trade places, also into or out of the visible part. To move a word between sections, put headings and words in that loop, `for item in entries key=item.id:`. Give each heading its own key and keep the word’s ID when its section changes. Scrolling, corrections to estimated heights and rows that the list keeps in place on screen do not trigger a slide. On the web and Android, rows move immediately. `exact check` reports this difference as `lower-row-motion`.
 - On the web, a box also plays a size that its content gives it, such as a `textarea` with `field-sizing="content"` that gains a line. Put the style on each box that should move, including the ones below or beside the box that grows. A box moves at once when the window changes size, when an image inside it loads, with reduced motion on, and when it is a row of a virtualized list. For a `dialog` or a popover, put the style on a box inside it. On the element itself, `exact check web` warns with `web.motion-ignored`.
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
-- On Windows, the [departing element](./platforms/windows.md#move-an-awning) paints over its siblings until its animation ends. The picture disappears if a container around it leaves, switches to `display="none"` or `visibility="hidden"`, or closes, or if you turn off Animation effects. If the element returns during the exit, the new copy takes input immediately. Keep native controls outside the departing box. Inside a popover, animate a child that leaves while the popover stays open. The [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) plays transitions and keyframes on live elements only.
+- On Windows, the [departing element](./platforms/windows.md#move-an-awning) paints over its siblings until its animation ends. The picture disappears if a container around it leaves, switches to `display="none"` or `visibility="hidden"`, or closes, or if you turn off Animation effects. If the element returns during the exit, the new copy takes input immediately. Keep native controls outside the departing box. Inside a popover, animate a child that leaves while the popover stays open.
 - On Linux, the departing box stays in its container, over its siblings, until the animation ends. It plays the keyframe properties that `animation` plays there, and `exact check linux` refuses the others by name. The box leaves at once with GTK animations off, when its page changes, when a box around it leaves, and when it is scrolled out of view.
 - On Android, the departing element stays as it looked, in its container and over its siblings and the text fields before it, until the animation ends. It plays `opacity`, `translate`, `scale` and `rotate`. It keeps its background, and `exact check android` warns at a `background-color` in its keyframes and refuses a [`transform` list](#play-a-sequence-with-keyframes) that Exact cannot split into individual properties (`host.android.exit-animation.transform`). A video or a native view inside it disappears at once, and the exit of a `dialog` or a popover itself does not play. The element leaves at once with Remove animations on, when its page changes, when a box around it leaves, and when it is scrolled out of view.
 - Android plays a layout transition on a `view`, `box`, `row` or `column`, and on a `text`, `image` or `button` with no children. It refuses it elsewhere, such as on a `scroll`, a box with `overflow="auto"` or `"scroll"`, an `input` or a `dialog`, with `value.style.layout_transition`. For an element that scrolls or an `input`, put it on a `view` around the element.

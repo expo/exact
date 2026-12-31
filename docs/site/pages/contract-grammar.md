@@ -1529,7 +1529,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All six. Linux swaps pictures without a fade. On iOS and macOS, `placeholder` and `fadeDuration` need the default renderer. On Linux, `placeholder` does. Windows refuses both. |
+| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All six. Linux swaps pictures without a fade. On Linux, `placeholder` needs the default renderer. Windows refuses both. |
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android, [Linux](platforms/linux.md#play-a-video) and [Windows](platforms/windows.md#play-part-of-a-video). On iOS and macOS, `poster` needs a standalone app. Linux and Windows refuse every `controls` value except the literal `false`. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
@@ -2306,7 +2306,7 @@ A script that clicks a link by itself gets no report. It can use a person’s pr
 
 Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
 
-On Android, you can decide which addresses an HTTPS page opens in the frame. Give it `sandbox=""` or `sandbox="allow-scripts"` and omit `partition` and `messageOrigins`. Put `preventDefault()` before any branch. Android stops each top-level HTTP or HTTPS navigation that WebView reports. To approve a destination, start a fresh GET with `navigate`.
+On Android, you can decide which addresses an HTTPS page opens in the frame. Use `sandbox=""`, `sandbox="allow-scripts"` or a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"`. Omit `messageOrigins` and `newwindow=`. Links that ask for a new window go through the same tab. Put `preventDefault()` before any branch. Android stops each top-level HTTP or HTTPS navigation that WebView reports. To approve a destination, start a fresh GET with `navigate`.
 
 ```contract
 component App
@@ -2318,7 +2318,7 @@ component App
       navigate("tab", e.destination)
   view
     column
-      iframe id="tab" src="https://example.com/" sandbox="" navigate=went height=200
+      iframe id="tab" src="https://example.com/" partition="persist:work" navigate=went height=200
       text last
 ```
 

@@ -195,6 +195,15 @@ impl Targets {
     }
 }
 
+/// The part of the frame where a posed box shows.
+#[cfg(feature = "drawn-elsewhere")]
+pub(super) fn seen(pose: Pose, node: &exact_scene::Node, from: &Inherited) -> Rect {
+    let (x, y) = (from.origin.0 + node.x, from.origin.1 + node.y);
+    let turned = pose.placed(x.into(), y.into());
+    let whole = turned.around(Rect::snap(x, y, node.width, node.height));
+    whole.intersect(from.clip.rect)
+}
+
 /// Draw what follows into a layer, until [`close`].
 pub(super) fn open(
     pose: Pose,

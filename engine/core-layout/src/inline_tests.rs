@@ -552,6 +552,12 @@ fn the_host_measures_a_text_with_room_between_its_lines() {
     assert!(!seen.is_empty() && seen.iter().all(gap));
 }
 
+/// The host lays the texts with `hyphens: auto` out.
+const NATIVE: LabelBreaks = LabelBreaks {
+    value: 2,
+    divide: None,
+};
+
 #[test]
 fn mixed_native_hyphens_follow_inheritance_and_style_changes() {
     use exact_core::style_ir::{StyleOperand, StylePropId, StyleSite, StyleValue};
@@ -569,7 +575,7 @@ fn mixed_native_hyphens_follow_inheritance_and_style_changes() {
         }
         .session();
         let driver =
-            attach_shaper_with_label_breaks(driver_all_tier2(), shaper, native.then_some(2))
+            attach_shaper_with_label_breaks(driver_all_tier2(), shaper, native.then_some(NATIVE))
                 .unwrap();
         session.set_layout_driver(Some(with_typography(driver).unwrap()));
         let hyphens = |code| Some(StyleOperand::Value(StyleValue::Keyword(code)));
@@ -1313,7 +1319,7 @@ fn mounted_scroll_keeps_gutters_across_kind_changes() {
 fn grouped_section_fonts_keep_the_host_paragraph_with_an_inline_shaper() {
     use exact_core::style_ir::TITLE_FAMILY;
     let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
-    let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(2)).unwrap();
+    let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(NATIVE)).unwrap();
     let driver = (driver as Box<dyn core::any::Any>)
         .downcast::<CoreLayoutDriver>()
         .unwrap();

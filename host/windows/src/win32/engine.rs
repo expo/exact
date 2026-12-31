@@ -301,9 +301,7 @@ pub(super) fn engine<C: crate::Sources>(
                 }
             }
             #[cfg(feature = "system-theme")]
-            display
-                .host
-                .set_dark(targets.dark.load(std::sync::atomic::Ordering::Acquire));
+            display.host.set_dark(targets.dark.get());
             #[cfg(feature = "post-attention")]
             if matches!(input.input, Input::Size(..) | Input::Resize(..)) {
                 minimized_at = input.minimized_at;
