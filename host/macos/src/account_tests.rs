@@ -49,6 +49,8 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
             };
             assert!(matches(&selected), "{name}, release={release}");
             if selected.origin {
+                selected.router = true;
+                assert_eq!(selected.local_collection_back(), local);
                 selected.haptic_commands = true;
                 let owner = if expected { "account" } else { "origin" };
                 let drain = format!("let takeHapticCommands = exact_{owner}_view_take_haptics\n");

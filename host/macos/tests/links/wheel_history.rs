@@ -164,3 +164,46 @@ component App:
     assert!(swift.contains("e.back_withheld != 0"));
     assert!(!swift.contains("trackSwipeEvent("));
 }
+
+#[test]
+fn collection_back_composes_with_workspace_validation() {
+    let mut selected = exact_macos::build::SelectedPlan::default();
+    selected.router = true;
+    selected.origin = true;
+    for workspace in [true, false] {
+        selected.workspace = workspace;
+        let (_, mut swift) = emit_links(&selected);
+        if workspace {
+            swift.push_str(include_str!("../../swift/Documents.swift"));
+        }
+        assert_eq!(
+            swift
+                .matches("extension SessionView: NSMenuItemValidation")
+                .count(),
+            1
+        );
+        assert_eq!(
+            swift
+                .matches("func validateMenuItem(_ item: NSMenuItem)")
+                .count(),
+            1
+        );
+        assert!(swift.contains("collectionBack("));
+    }
+}
+
+#[test]
+fn collection_back_shortcut_obeys_menu_removal_without_projected_menus() {
+    let mut selected = exact_macos::build::SelectedPlan::default();
+    selected.router = true;
+    selected.origin = true;
+    let (_, swift) = emit_links(&selected);
+    let hook = swift
+        .split_once("func appMenuAllowsBack(")
+        .unwrap()
+        .1
+        .split_once('}')
+        .unwrap()
+        .0;
+    assert!(hook.contains("macCollectionBackEnabled"), "{hook}");
+}

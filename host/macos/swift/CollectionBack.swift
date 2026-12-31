@@ -1,18 +1,25 @@
+private let macCollectionBackEnabled =
+  !(Bundle.main.object(forInfoDictionaryKey: "ExactMenuRemove") as? String ?? "")
+  .split(whereSeparator: \.isWhitespace).contains("back")
+
+@MainActor func appMenuAllowsBack(_ host: SessionView) -> Bool {
+  macCollectionBackEnabled && macModalDialog(host) == nil
+}
+
 @MainActor func addMacCollectionBack(to menu: NSMenu) {
-  let removed = Bundle.main.object(forInfoDictionaryKey: "ExactMenuRemove") as? String
-  guard removed?.split(whereSeparator: \.isWhitespace).contains("back") != true else { return }
+  guard macCollectionBackEnabled else { return }
   menu.addItem(
     withTitle: macMenuTitle("Back"), action: #selector(SessionView.collectionBack(_:)),
     keyEquivalent: "[")
 }
 
-extension SessionView: NSMenuItemValidation {
-  func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    guard item.action == #selector(collectionBack(_:)) else { return true }
-    return !retired && routeRoots.backAllowed && routeRoots.showBack && !routeSheets.transitioning
+extension SessionView {
+  fileprivate var canGoBack: Bool {
+    !retired && routeRoots.backAllowed && routeRoots.showBack && !routeSheets.transitioning
+      && appMenuAllowsBack(self)
   }
 
   @objc func collectionBack(_ sender: NSMenuItem) {
-    if validateMenuItem(sender) { _ = performNavigationBack() }
+    if canGoBack { _ = performNavigationBack() }
   }
 }

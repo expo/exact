@@ -1,6 +1,7 @@
 import AppKit
 
-let macosUsesOrigin = true
+let macLocalCollectionBack = true
+@MainActor func macModalDialog(_ host: SessionView) -> UInt32? { host.modal }
 let macCoreOffMain = false
 
 final class WheelWindow {
@@ -107,6 +108,7 @@ final class Snapshot {
   var routeRoots: SessionView { self }
   var backRoute: UInt32?
   var backAllowed = true
+  var modal: UInt32?
   var backs = 0
   func performNavigationBack() -> Bool {
     backs += 1
@@ -209,6 +211,17 @@ final class Snapshot {
   event.scrollingDeltaX = 12
   precondition(!gesture.route(library, event, window))
   library.backRoute = 1
+  event.phase = .stationary
+  let stationary = MacHistoryInput().beginBack(event, library)
+  event.phase = .began
+  library.modal = 2
+  let modal = MacWheelInput().route(library, event, window)
+  library.modal = nil
+  precondition(!stationary && !modal)
+  precondition(gesture.route(library, event, window))
+  library.modal = 2
+  event.track(1, [])
+  library.modal = nil
   precondition(gesture.route(library, event, window))
   event.track(0.6, .cancelled)
   precondition(gesture.route(library, event, window))

@@ -52,6 +52,13 @@ extension ExactMacAppDelegate {
       with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
       windowNumber: window!.windowNumber, context: nil, characters: "[",
       charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33)!
+    press("review")
+    wait("dialog") { macModalDialog(host) != nil }
+    precondition(!host.validateMenuItem(menu) && !appMenuAllowsBack(host))
+    host.collectionBack(menu)
+    precondition(host.routeRoots.showBack)
+    press("done")
+    wait("dismissal") { macModalDialog(host) == nil }
     precondition(host.performKeyEquivalent(with: shortcut))
     checkLibrary()
   }

@@ -506,6 +506,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     if macMenuSubmenus || projectedItems.contains(where: { $0.chord != nil }) {
       let edit = mainMenu.items.first { $0.identifier?.rawValue == "Edit" }
       standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
+      if let back = NSApp.windowsMenu?.items.first(where: { $0.keyEquivalent == "[" }) {
+        standard.append(back)
+      }
     }
     func register(_ chord: MacKeyChord, _ item: NSMenuItem) {
       if keyItems[chord] == nil {

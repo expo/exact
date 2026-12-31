@@ -12,6 +12,12 @@ use crate::links_router::emit_router_and_href_links;
 use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
+impl SelectedPlan {
+    pub(crate) fn local_collection_back(&self) -> bool {
+        self.origin && self.router && self.account.is_none()
+    }
+}
+
 pub(crate) fn emit_wheel_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift;
         selected.scroll || selected.wheel || selected.history_swipe || selected.surfaces => [include_str!("../swift/WheelDelta.swift")];
@@ -46,6 +52,12 @@ extension SceneTextView {
         }
         swift.push_str("extension SceneTextView { var wheelNode: UInt32? { nil } }\n");
     }
+    writeln!(
+        swift,
+        "let macLocalCollectionBack = {}",
+        selected.local_collection_back()
+    )
+    .unwrap();
     swift.push_str(include_str!("../swift/Wheel.swift"));
     swift_sources!(swift; selected.scroll => [r#"@MainActor func macWheelScroll(_ view: NSView, _ dx: CGFloat, _ dy: CGFloat, _ choosing: Bool) -> (UInt32?, Bool) {
   guard let scroll = view as? SceneScrollView else { return (nil, view is NSScrollView) }

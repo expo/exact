@@ -10,12 +10,13 @@ import AppKit
 
   func beginBack(_ event: NSEvent, _ host: SessionView) -> Bool {
     func top(_ view: SessionView) -> UInt64? {
-      guard !view.retired, view.routeRoots.backAllowed, let page = view.routeRoots.backRoute
+      guard !view.retired, macModalDialog(view) == nil, view.routeRoots.backAllowed,
+        let page = view.routeRoots.backRoute
       else { return nil }
       return view.snapshot?.entries.first { $0.node == page }?.visit
     }
     guard event.hasPreciseScrollingDeltas, NSEvent.isSwipeTrackingFromScrollEventsEnabled,
-      let visit = top(host)
+      event.phase == .began || event.phase == .changed, let visit = top(host)
     else { return false }
     cancel()
     var stopped = false

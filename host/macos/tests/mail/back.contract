@@ -7,6 +7,10 @@ routes nav:
 component Notebook:
   state selection = "" restore
   state count = 0
+  action review:
+    showModal("review")
+  action dismiss:
+    close("review")
   action add:
     write added = notes.add(Note(title=`Book ${count}`))
     count = count + 1
@@ -27,3 +31,6 @@ component Notebook:
                   button note.title press=show(note.id) testId=`open-${note.title}`
           else:
             text selection testId="detail"
+            button "Review" press=review testId="review"
+            dialog id="review" aria-label="Review" width=300 height=200:
+              button "Done" press=dismiss testId="done"

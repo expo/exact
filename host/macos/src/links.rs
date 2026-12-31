@@ -580,10 +580,25 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     swift_sources!(swift; selected.router => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
         else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
 
-    if selected.origin {
-        if selected.router && selected.account.is_none() {
-            swift.push_str(include_str!("../swift/CollectionBack.swift"));
+    let collection_back = selected.local_collection_back();
+    if collection_back {
+        swift.push_str(include_str!("../swift/CollectionBack.swift"));
+    } else {
+        hooks! { swift, selected.has_menu_host() && selected.native_hints;
+            "appMenuAllowsBack(_ host: SessionView) -> Bool" =>
+                "(host.menuHostStorage as? MacMenuHost)?.allowsBack ?? true", "true";
         }
+    }
+    if selected.workspace || collection_back {
+        swift.push_str("extension SessionView: NSMenuItemValidation {\n  func validateMenuItem(_ item: NSMenuItem) -> Bool {\n");
+        swift_sources!(swift;
+            collection_back => ["    if item.action == #selector(collectionBack(_:)) { return canGoBack }\n"];
+            selected.workspace => ["    return validateWorkspaceItem(item)\n"] else "    return true\n"
+        );
+        swift.push_str("  }\n}\n");
+    }
+
+    if selected.origin {
         if selected.router {
             let prefix = selected.view_prefix();
             writeln!(header, "bool {prefix}back(void *);").unwrap();
