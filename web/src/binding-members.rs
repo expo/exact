@@ -172,10 +172,7 @@ fn simple_guard(plan: &Plan, code: Code) -> bool {
         LoadDerive => {
             crate::visit_writes::finite_writes::needs_derive_check(plan, op.args[0] as u32)
         }
-        Call => !matches!(
-            Stdlib::from_wire(op.args[0] as u8),
-            Option::Some(Stdlib::Length | Stdlib::IsEmpty)
-        ),
+        Call => crate::expr::can_refuse(plan, op),
         Bool | Number | Str | LoadItem | LoadIndex | Field | BindLocal | LoadLocal | DropLocal
         | Jump | JumpIfFalse | Pop | Eq | Ne | Lt | Le | Gt | Ge | Not | Return => false,
         _ => true,
@@ -229,6 +226,20 @@ pub(super) fn tree(
         .regions_at(parent, arm)
         .filter(|(_, r)| crate::regions::included(plan, r.parent, r.arm))
     {
+        // The document already chose this arm. Keep its lexical scope and
+        // append its members in place without reading a condition at runtime.
+        if let Some(&n) = plan.baked_arms().get(&RegionsId(id as u32)) {
+            if let Some(arm) = region
+                .arms
+                .iter()
+                .nth(n)
+                .filter(|&arm| crate::regions::included(plan, None, Some(arm)))
+            {
+                let inner = scope.clone().in_arm(plan, arm);
+                rows.extend(tree(plan, None, Some(arm), &inner, membership)?);
+            }
+            continue;
+        }
         let v = scope.next(joined);
         let x = indexed.then(|| format!("x{}", v.trim_start_matches('v')));
         let mut arms = Vec::new();
@@ -278,10 +289,7 @@ pub(super) fn tree(
         if empty && (guard.is_some() || simple_guard(plan, region.subject)) {
             continue;
         }
-        let subject = match plan.baked_arms().get(&RegionsId(id as u32)) {
-            Some(&branch) => (branch == 0).to_string(),
-            None => lower(plan, region.subject, scope)?,
-        };
+        let subject = lower(plan, region.subject, scope)?;
         membership.codes.push(region.subject);
         let value = match region.kind {
             // Keep the subject for refusals and local ownership.

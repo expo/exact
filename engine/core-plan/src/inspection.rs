@@ -494,6 +494,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     } else if !c.computed
                         && !dynamic_field_type
                         && !b.is_prop(PropId::KeepMounted)
+                        && !b.is_prop(PropId::EstimatedItemWidth)
                         && !b.is_prop(PropId::FontShorthand)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
@@ -597,6 +598,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_prop = |id: PropId| rules.contains_key(rule_key(BindingKind::Prop, id as u16));
     let has_style = |id: StyleId| rules.contains_key(rule_key(BindingKind::Style, id as u16));
     let has_list_props = has_prop(PropId::Virtualized)
+        || has_prop(PropId::EstimatedItemWidth)
         || has_prop(PropId::InitialItemCount)
         || has_prop(PropId::ReachMargin)
         || has_prop(PropId::KeepMounted);

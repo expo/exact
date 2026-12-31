@@ -74,7 +74,9 @@ pub(super) fn hooks(
         row_hooks
             .attrs
             .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
-        row_hooks.record.push_str("scrollOffsets(node,row.attrs);");
+        row_hooks
+            .record
+            .push_str("if(row.offsets)scrollOffsets(node,row.attrs);");
     }
     row_hooks.window_rows = census.list_windows.enabled();
     row_hooks.window_items = census.list_windows.patch_items;

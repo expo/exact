@@ -435,14 +435,15 @@ pub(super) fn search_field(rows: &str, field: u64, key: &str) -> Entry {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum FilterQuery {
+pub(super) enum ListQuery {
     First,
     Empty,
     Present,
+    Index,
     Pick(i64),
 }
 
-impl FilterQuery {
+impl ListQuery {
     pub(super) fn result(self, value: Entry) -> Entry {
         match self {
             Self::First | Self::Pick(_) => Entry {
@@ -452,6 +453,10 @@ impl FilterQuery {
             },
             Self::Empty => entry(format!("(!{})", value.js), true),
             Self::Present => entry(value.js, true),
+            Self::Index => Entry {
+                style_type: Some(StyleType::Number),
+                ..entry(value.js, true)
+            },
         }
     }
 }
@@ -463,12 +468,12 @@ pub(super) fn list_callback(
     filter: bool,
     page: bool,
     counted: bool,
-    query: Option<FilterQuery>,
+    query: Option<ListQuery>,
 ) -> String {
     // A materialized range must keep its original evaluation point.
     if page {
         format!("$each({list},{filter},")
-    } else if let Some(FilterQuery::Pick(field)) = query {
+    } else if let Some(ListQuery::Pick(field)) = query {
         Helper::CountedLookup.require(plan);
         format!("$pick($step,{list},{field},")
     } else if counted && filter && query.is_some() {
@@ -481,9 +486,10 @@ pub(super) fn list_callback(
     } else if plan.facts.development {
         Helper::ListSteps.require(plan);
         format!("$each({list},{filter},")
-    } else if filter {
+    } else if filter || query.is_some() {
         match query {
-            Some(FilterQuery::First) => format!("{list}.find("),
+            Some(ListQuery::Index) => format!("{list}.findIndex("),
+            Some(ListQuery::First) => format!("{list}.find("),
             Some(_) => format!("{list}.some("),
             None => format!("{list}.filter("),
         }
@@ -509,15 +515,20 @@ pub(super) fn filter_query(
     boundary: usize,
     counted: bool,
     item: usize,
-) -> Option<(usize, FilterQuery)> {
+) -> Option<(usize, ListQuery)> {
     if counted {
         if let Some((pc, field)) = filtered_lookup(ops, end, item).filter(|&(pc, _)| pc < boundary)
         {
-            return Option::Some((pc, FilterQuery::Pick(field)));
+            return Option::Some((pc, ListQuery::Pick(field)));
         }
     }
     let at = ops.partition_point(|op| op.pc < end);
-    if !safe_predicate(plan, &ops[..at], counted) {
+    let kind = if counted {
+        Predicate::Counted
+    } else {
+        Predicate::Filter
+    };
+    if !safe_predicate(plan, &ops[..at], kind) {
         return None;
     }
     let mut ops = ops[at..].iter().take_while(|op| op.pc < boundary);
@@ -528,11 +539,11 @@ pub(super) fn filter_query(
         return Option::None;
     }
     let query = match Stdlib::from_wire(call.args[0] as u8)? {
-        Stdlib::At if at_zero => FilterQuery::First,
+        Stdlib::At if at_zero => ListQuery::First,
         _ if at_zero => return Option::None,
-        Stdlib::First => FilterQuery::First,
+        Stdlib::First => ListQuery::First,
         _ if counted => return Option::None,
-        Stdlib::IsEmpty => FilterQuery::Empty,
+        Stdlib::IsEmpty => ListQuery::Empty,
         Stdlib::Length => {
             let zero = ops.next()?;
             if zero.op != Opcode::Number || zero.number != 0.0 {
@@ -540,8 +551,8 @@ pub(super) fn filter_query(
             }
             let test = ops.next()?;
             let answer = match test.op {
-                Opcode::Eq => FilterQuery::Empty,
-                Opcode::Ne | Opcode::Gt => FilterQuery::Present,
+                Opcode::Eq => ListQuery::Empty,
+                Opcode::Ne | Opcode::Gt => ListQuery::Present,
                 _ => return Option::None,
             };
             return Option::Some((test.pc, answer));
@@ -551,17 +562,62 @@ pub(super) fn filter_query(
     Option::Some((call.pc, query))
 }
 
-fn safe_predicate(plan: &Plan, ops: &[Instruction], counted: bool) -> bool {
+// The typed needle makes every arm of the map a Boolean. Keep both
+// operations inside their branch and callback, even when the map ends at a join.
+pub(super) fn boolean_search(
+    plan: &Plan,
+    ops: &[Instruction],
+    end: usize,
+    boundary: usize,
+) -> Option<(usize, ListQuery)> {
+    let (body, tail) = ops.split_at(ops.partition_point(|i| i.pc < end));
+    let [needle, call, ..] = tail else {
+        return None;
+    };
+    if needle.pc != end
+        || needle.op != Opcode::Bool
+        || needle.args[0] != 1
+        || call.op != Opcode::Call
+        || call.pc >= boundary
+    {
+        return None;
+    }
+    let query = match Stdlib::from_wire(call.args[0] as u8)? {
+        Stdlib::Includes => ListQuery::Present,
+        Stdlib::IndexOf => ListQuery::Index,
+        _ => return None,
+    };
+    safe_predicate(plan, body, Predicate::Search).then_some((call.pc, query))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Predicate {
+    Filter,
+    Counted,
+    Search,
+}
+
+fn safe_predicate(plan: &Plan, ops: &[Instruction], kind: Predicate) -> bool {
+    let mut unconditional = true;
     for op in ops {
         use Opcode::*;
         match op.op {
             LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
-            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal
-            | JumpIfFalse | Jump => (),
+            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal => (),
+            JumpIfFalse | Jump => unconditional = false,
             Record if plan.type_(TypesId(op.args[0] as u32)).fields.len == 1 => (),
-            Call if counted && op.args[0] == Stdlib::Length as u64 => (),
-            LoadDerive if !counted && !crate::derive::read_may_refuse(plan, op.args[0] as u32) => {
-                ()
+            Call if kind != Predicate::Filter && op.args[0] == Stdlib::Length as u64 => (),
+            LoadDerive if kind != Predicate::Counted => {
+                // A root read before the first branch has the same answer or
+                // refusal on the first row. A skipped arm may first run later.
+                let id = op.args[0] as u32;
+                if !(kind == Predicate::Search
+                    && unconditional
+                    && plan.derives[id as usize].owner.is_none())
+                    && crate::derive::read_may_refuse(plan, id)
+                {
+                    return false;
+                }
             }
             _ => return false,
         }
@@ -589,7 +645,7 @@ pub(super) fn filtered_count(
         || limit.op != Opcode::Number
         || !(limit.number > 0.0 && limit.number.is_finite())
         || test.op != Opcode::Gt
-        || !safe_predicate(plan, &ops[predicate], false)
+        || !safe_predicate(plan, &ops[predicate], Predicate::Filter)
     {
         return None;
     }

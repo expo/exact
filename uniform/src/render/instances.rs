@@ -88,29 +88,37 @@ pub(super) struct Instances<'a> {
 }
 
 impl<'a> Instances<'a> {
-    fn new(page: &'a Page) -> Self {
+    fn new(page: &'a Page, mut data: Vec<u8>) -> Self {
+        let count = page.items.len() + page.fades.len();
+        // With room for new masks, which the frame has behind them.
+        let holds = count * STRIDE as usize * 5 / 4;
+        data.clear();
+        if data.capacity() < holds {
+            data = Vec::with_capacity(holds);
+        }
         Self {
             page,
             rooms: vec![Room::default()],
             slot: vec![None; page.groups.len()],
             seen: vec![false; page.groups.len()],
-            data: Vec::with_capacity((page.items.len() + page.fades.len()) * STRIDE as usize),
+            data,
             chunks: vec![],
             covers: vec![],
-            marks: Vec::with_capacity(page.items.len() + page.fades.len()),
+            marks: Vec::with_capacity(count),
             fades: vec![],
             open: vec![],
             over: 0,
         }
     }
 
-    /// None when `atlas` is full. `masks` gets those that are new there.
+    /// None when `atlas` is full. `masks` gets those that are new there. `data` is the memory to make them in.
     pub(super) fn of(
         page: &'a Page,
         atlas: &mut Atlas,
         masks: &mut Vec<(Place, Mask)>,
+        data: Vec<u8>,
     ) -> Option<Self> {
-        let mut made = Self::new(page);
+        let mut made = Self::new(page, data);
         let mut fades = page.fades.iter().enumerate().peekable();
         let mut apart = page.apart.iter().peekable();
         let mut nth = 0;

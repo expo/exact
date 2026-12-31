@@ -44,6 +44,11 @@ pub(super) fn solid(
     true
 }
 
+/// Whether the box around what a node shows is drawn here too, where other boxes are drawn elsewhere.
+pub(super) fn has_own_box(kind: Kind) -> bool {
+    kind.drawn_by_role() || matches!(kind, Kind::Canvas | Kind::WebView | Kind::Video)
+}
+
 /// Takes away what is under a box that is drawn elsewhere, below the frame.
 #[cfg(feature = "drawn-elsewhere")]
 pub(super) fn hide<const HARDWARE: bool>(

@@ -1465,3 +1465,23 @@ test('Tab returns to the first popover control only while the author opts in', a
     expect(await tab()).toBe('outside');
   }
 });
+
+test('a panel ID made from an alias of the row key gives the tab list one stop', async () => {
+  const source = `component App:
+  view:
+    column:
+      row role="tablist" aria-label="Views":
+        button "One" role="tab" aria-selected=true aria-controls="panel-a"
+        button "Two" role="tab" aria-selected=false aria-controls="panel-b"
+      for item in ["a", "b"] key=item:
+        let local = item
+        column role="tabpanel" id=("panel-" + local):
+          text item
+`;
+  for (const mode of modes) {
+    const out = accepted(await publish(mode, source, undefined, undefined, undefined, undefined,
+      {web_mounted_references:true}));
+    await open(out, {ready:'document.querySelectorAll("[role=tab][aria-controls]").length===2'});
+    expect(await evaluate('[...document.querySelectorAll("[role=tab]")].map(t=>t.tabIndex)'), mode).toEqual([0,-1]);
+  }
+});
