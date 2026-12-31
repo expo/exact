@@ -454,38 +454,84 @@ fn seeded_a_linux_app_plays_a_video_beside_its_data_and_modules() {
     }
 }
 
+const CLIP: &str = "video \"assets/clip.mp4\" id=\"clip\" width=320 height=180";
+
+/// Puts a video on the line before `place` of an app in the repository.
+fn beside(app: &str, place: &str) -> String {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let source = std::fs::read_to_string(format!("{root}/{app}/app.contract")).unwrap();
+    let line = source.lines().find(|line| line.contains(place)).unwrap();
+    let indent = &line[..line.len() - line.trim_start().len()];
+    source.replacen(line, &format!("{indent}{CLIP}\n{line}"), 1)
+}
+
+fn check_app(app: &str, source: &str) -> Envelope {
+    let folder = format!("{}/../{app}", env!("CARGO_MANIFEST_DIR"));
+    let read = |file: &str| std::fs::read(format!("{folder}/{file}")).unwrap_or_default();
+    let (manifest, placement) = (read("app.json"), read("activities.contract"));
+    let files: super::Files = &[
+        ("app.contract", source.as_bytes()),
+        ("app.json", &manifest),
+        ("assets/clip.mp4", b"clip"),
+        ("activities.contract", &placement),
+    ];
+    let files = &files[..files.len() - usize::from(placement.is_empty())];
+    run("exact check linux", files).0
+}
+
+#[test]
+fn seeded_a_linux_app_plays_a_video_beside_its_activities_or_regions() {
+    let trip = "host/linux/trials/gtk/departure";
+    let tracked = beside(trip, "text \"Mountain View\"").replacen(
+        "      delay = 0\n",
+        "      delay = 0\n      fastSeek(\"clip\", 0)\n",
+        1,
+    );
+    assert!(tracked.contains("fastSeek"));
+    for (app, source) in [
+        (trip, tracked),
+        ("apps/sdui-demo", beside("apps/sdui-demo", "header:")),
+    ] {
+        let out = check_app(app, &source);
+        assert_eq!(out.exit_code, 0, "{app}: {:?}", out.findings);
+    }
+}
+
 #[test]
 fn a_linux_window_that_plays_no_video_names_what_is_left() {
-    let folder = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../host/linux/trials/gtk/departure/"
+    let game = "apps/chronobounce";
+    let game = check_app(game, &beside(game, "row position=\"absolute\" bottom=12"));
+    let (source, manifest, placement) = super::authored::drawing_sample();
+    let drawing = source.replacen(
+        "canvas surface=chart",
+        &format!("{CLIP}\n      canvas surface=chart"),
+        1,
     );
-    let read = |file| std::fs::read_to_string(format!("{folder}{file}")).unwrap();
-    let placement = read("activities.contract");
-    let column = "    column gap=12 padding=24:\n";
-    let clip = "      video \"assets/clip.mp4\" width=320 height=180\n";
-    let live = read("app.contract").replacen(column, &format!("{column}{clip}"), 1);
-    let ordinary = format!("component App:\n  view:\n{column}{clip}");
+    assert_ne!(drawing, source);
+    let own = "An app plays none with a drawing of its own Rust or a game.";
+    let ordinary = format!("component App:\n  view:\n    column:\n      {CLIP}\n");
     let uniform = r#"{"app":{"id":"org.example.player","name":"Player"},"renderer":"uniform"}"#;
-    for (source, manifest, reason) in [
+    let run = |source: &str, manifest: &str| {
+        let mut files = super::authored::live_files(source.as_bytes(), manifest.as_bytes());
+        let logic = files
+            .iter_mut()
+            .find(|(path, _)| *path == "logic/src/lib.rs");
+        logic.unwrap().1 = b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries); exact_logic_abi::export_draw!(sample_data::Queries);";
+        files.extend([
+            ("activities.contract", placement),
+            ("projector/src/lib.rs", b"".as_slice()),
+            ("assets/clip.mp4", b"clip"),
+        ]);
+        run("exact check linux", &files).0
+    };
+    for (out, reason) in [
+        (game, own),
+        (run(&drawing, &manifest), own),
         (
-            live,
-            read("app.json"),
-            "An app plays none with live activities, signed updates, server regions or a game.",
-        ),
-        (
-            ordinary,
-            uniform.into(),
+            run(&ordinary, uniform),
             "The uniform renderer draws no Linux app with a video,",
         ),
     ] {
-        let files: super::Files = &[
-            ("app.contract", source.as_bytes()),
-            ("activities.contract", placement.as_bytes()),
-            ("app.json", manifest.as_bytes()),
-            ("assets/clip.mp4", b"clip"),
-        ];
-        let (out, _) = run("exact check linux", files);
         let mut messages = out.findings.iter().map(|f| &f.message);
         assert!(messages.any(|m| m.contains(reason)), "{:?}", out.findings);
     }

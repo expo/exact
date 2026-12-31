@@ -580,7 +580,9 @@ What a reader sees:
 | Web | On every side, but only in its nearest scroller. For a row of the table above that is the `list`, which does not scroll sideways. |
 | iOS and macOS | With `top=0`, on a `header` directly in a `section` of a `list` |
 | Linux and Windows | With `top=0`, no other inset and no vertical margin |
-| Android | Never |
+| Android | With `top=0`, no other inset and no vertical margin, on any box except `scroll` or `list` |
+
+On Android a header stays at the top until the bottom of its parent pushes it away. Give the parent enough height for the header to travel. A transform on a parent moves the pinned header with it. A parent with `overflow="hidden"` can still clip the header.
 
 ### Follow a drag
 

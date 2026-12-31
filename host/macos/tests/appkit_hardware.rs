@@ -890,6 +890,10 @@ private let macSendSplitWidth = ";
     if selected.uniform {
         compile.args([host.join("Uniform.swift"), host.join("DrawnTexts.swift")]);
         compile.args([ws.join("apple/uniform/Pages.swift"), work.join("uniform.o")]);
+        if selected.paragraph_links {
+            compile.arg(host.join("DrawnParagraph.swift"));
+            compile.arg(ws.join("apple/selection/MeasuredLines.swift"));
+        }
         compile.arg("-I").arg(ws.join("uniform/apple/include"));
         for framework in ["Metal", "MetalPerformanceShaders", "Accelerate"] {
             compile.args(["-framework", framework]);

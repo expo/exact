@@ -621,3 +621,158 @@ if(!d2('p',[['New',2]])||d2('p',[['New',1]])||deriveCache.size!==1)throw Error('
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn joined_resource_reads_track_the_reply_without_a_second_cache() {
+    let compiled = contract::compile(
+        r#"type Shelf = { books: string[] }
+source library() -> Shelf:
+  url "https://example.org/books"
+component App:
+  resource answer = library() as shape Shelf else empty()
+  derive shelf = answer
+  derive busy = pending(answer)
+  derive offline = failed(answer)
+  view:
+    text (busy ? "Loading" : (offline ? "Offline" : shelf.books.at(0) ?? ""))
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        define(&plan, id).unwrap();
+    }
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const answer={{value:[[]],pending:true,failed:false}},resources=[answer];
+function check(title,pending,failed){{
+  if(d0('')[0][0]!==title||d1('')!==pending||d2('')!==failed)throw Error("stale reply");
+}}
+check(undefined,true,false);
+answer.pending=false;
+answer.value=[["Poems"]];
+check("Poems",false,false);
+answer.value=[["Poems"]];
+answer.failed=true;
+check("Poems",false,true);
+if(deriveCache.size)throw Error("extra resource cache");
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}
+
+#[test]
+fn a_small_state_test_needs_no_row_cache() {
+    let compiled = contract::compile(
+        r#"type Filter = { category: string, tags: string[] }
+component App:
+  state selected = Filter(category="All", tags=[])
+  state other = Filter(category="Sale", tags=[])
+  derive sale = selected.category == "Sale"
+  derive clear = selected == Filter(category="All", tags=[])
+  derive same = selected == other
+  view:
+    text (clear ? "All" : (sale || same ? "Sale" : "Other"))
+"#,
+    )
+    .unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.derive_cache.set(true);
+        for id in 0..3 {
+            define(&plan, id).unwrap();
+        }
+        let script = format!(
+            r#"{}{}
+const $work={{derives:{{}}}}, s1=["Sale",[]];
+let s0;
+function check(filter, sale, clear, same) {{
+    s0=filter;
+    if(d0('')!==sale||d1('')!==clear||d2('')!==same) process.exit(1);
+}}
+check(["All",[]],false,true,false);
+check(["All",["new"]],false,false,false);
+check(["Sale",[]],true,false,true);
+if(deriveCache.size!=={}) process.exit(2);
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+            if development { 3 } else { 1 },
+        );
+        assert!(execute(&script), "{script}");
+    }
+}
+
+#[test]
+fn typing_past_empty_keeps_only_the_reads_that_see_the_text() {
+    let compiled = contract::compile(
+        r#"type Answer = { label: string }
+component App:
+  state draft = ""
+  resource reply = suggest(draft) as shape Answer
+  derive total = draft == "" ? 0 : range(12).filter(i => i > 2).length
+  derive hasLabel = reply.label != ""
+  derive caption = draft == "" ? "Title" : draft
+  action edit(word: string):
+    draft = word
+  view:
+    column:
+      input aria-label="Title" input=edit value=draft
+      text `${total} ${hasLabel} ${caption}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |id: usize| inputs(&plan, plan.derives[id].body, &Scope::default()).unwrap();
+    assert_eq!(read(0), [r#"s0==="""#]);
+    assert_eq!(read(1), [r#"resources[0].value?.[0]==="""#]);
+    assert_eq!(read(2), ["s0"]);
+}
+
+#[test]
+fn a_pending_group_changes_only_when_its_answer_changes() {
+    let compiled = contract::compile(
+        r#"component App:
+  mutation added as shape string
+  mutation saved as shape string
+  mutation removed as shape string
+  derive editing = pending(added) || pending(saved)
+  derive busy = editing || pending(removed)
+  derive label = busy ? "Wait" : "Ready"
+  derive details = (busy && pending(added)) ? "New" : "List"
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    for (development, hooks) in [(false, false), (true, false), (false, true)] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.test_hooks = hooks;
+        plan.facts.derive_cache.set(true);
+        for id in [2, 3] {
+            define(&plan, id).unwrap();
+        }
+        crate::tests::run_js(&format!(
+            r#"{}{}
+const $work={{derives:{{}}}}, mutations = [{{}},{{}},{{}}];
+let changes = 0;
+function check(flags) {{
+  mutations.forEach((m,i)=>m.pending=!!(flags & (1<<i)));
+  const before = deriveCache.get('d|2|');
+  if(d2('') !== (flags ? 'Wait' : 'Ready') || d3('') !== (flags&1?'New':'List')) throw Error(flags);
+  if(before !== deriveCache.get('d|2|')) changes++;
+}}
+[0,1,3,2,6,4,0].forEach(check);
+if(changes!=={}) throw Error('label recomputed '+changes+' times');"#,
+            prelude(&plan),
+            runtime(false, false, false),
+            if development || hooks { 7 } else { 3 },
+        ));
+    }
+}
