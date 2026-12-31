@@ -712,6 +712,23 @@ impl super::CoreLayoutDriver {
             )
     }
 
+    /// What measures a box, if it has anything to measure. A text without words is an empty box:
+    /// it has no line, and margins collapse through it (CSS 2.2 §8.3.1).
+    pub(crate) fn leaf_of(
+        &self,
+        id: SlotId,
+        kind: LayoutKind,
+        style: &ComputedStyle,
+        text: &DriverText,
+        markdown: bool,
+    ) -> Option<Rc<dyn MeasureLeaf>> {
+        let runs = self.text_runs.get(&id).map_or(&[][..], |runs| runs);
+        let empty = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            && text.is_empty()
+            && runs.iter().all(|run| run.text.is_empty());
+        (!empty).then(|| self.make_leaf(id, kind, style, text, markdown))
+    }
+
     pub(crate) fn make_leaf(
         &self,
         id: SlotId,
@@ -910,8 +927,8 @@ impl super::CoreLayoutDriver {
     pub(crate) fn refresh_leaf(&mut self, id: SlotId, key: NodeKey) {
         self.save_meta(id);
         let meta = self.nodes.find(&super::slot_key(id)).unwrap();
-        let leaf = self.make_leaf(id, meta.kind, &meta.style, &meta.text, meta.markdown);
-        self.job.txn_set_leaf(key, Some(leaf));
+        let leaf = self.leaf_of(id, meta.kind, &meta.style, &meta.text, meta.markdown);
+        self.job.txn_set_leaf(key, leaf);
         let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
         meta.leaf_stale = false;
         self.releafed.push(id);
@@ -1082,7 +1099,7 @@ impl super::CoreLayoutDriver {
             let key = meta.key.ok_or(CoreFault::StaleSlot)?;
             Some((
                 key,
-                self.make_leaf(id, meta.kind, &meta.style, &changed, meta.markdown),
+                self.leaf_of(id, meta.kind, &meta.style, &changed, meta.markdown),
             ))
         } else {
             None
@@ -1103,7 +1120,7 @@ impl super::CoreLayoutDriver {
         }
         meta.text = changed;
         if let Some((key, leaf)) = leaf {
-            self.job.txn_set_leaf(key, Some(leaf));
+            self.job.txn_set_leaf(key, leaf);
             meta.leaf_stale = false;
             self.releafed.push(id);
         } else if fixed_text {
