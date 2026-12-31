@@ -36,6 +36,11 @@ fn a_field_shows_the_whole_glyphs_of_taller_scripts() {
     run(contract, &script);
     for (find, replace, expected) in [
         (
+            "layout.delegate = controlView as? SceneTextField",
+            "layout.delegate = nil",
+            "in an edit",
+        ),
+        (
             "let rect = line.insetBy(dx: 0, dy: -room)",
             "let rect = line",
             "in an edit",
