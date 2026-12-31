@@ -6,7 +6,6 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Panel {
     pub manual: bool,
-    pub anchored: bool,
     pub default_surface: bool,
 }
 
@@ -15,6 +14,8 @@ pub struct Popover {
     /// A panel drawn with the page's controls, in a window with system menus.
     pub panel: Option<Panel>,
     pub system_menu: bool,
+    /// It has a `position-anchor`, even while no box has that name.
+    pub anchored: bool,
     pub site: u32,
     pub target: Option<String>,
     pub hide: bool,
@@ -131,6 +132,12 @@ impl TerminalCompanion {
     /// The box that the `position-anchor` of this menu names.
     pub fn anchor(&self, menu: u32) -> Option<u32> {
         self.nodes.get(&menu)?.popover.as_ref()?.anchor
+    }
+
+    /// Whether this popover has a `position-anchor`.
+    pub fn anchored(&self, node: u32) -> bool {
+        let popover = self.node(node).and_then(|m| m.popover.as_ref());
+        popover.is_some_and(|p| p.anchored)
     }
 
     pub fn system_menu(&self, node: u32) -> bool {
@@ -351,10 +358,7 @@ impl TerminalCompanion {
 
     /// Whether this popover stands beside nothing, so that it goes to the middle of the window.
     pub fn centred(&self, menu: &Binding) -> bool {
-        let root = menu.root.node;
-        menu.opener == menu.root
-            && self.anchor(root).is_none()
-            && self.panel(root).is_none_or(|panel| !panel.anchored)
+        menu.opener == menu.root && !self.anchored(menu.root.node)
     }
 
     /// The menu that `contextPopover` names on `node`, asked for at `anchor`.

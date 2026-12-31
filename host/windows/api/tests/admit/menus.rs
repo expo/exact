@@ -296,6 +296,11 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
             "Remove `sourceRect`",
         ),
         (
+            "source=\"anchor\"",
+            "source=\"anchor\", selectionStart=1, selectionEnd=3",
+            "`selectionStart`",
+        ),
+        (
             "text \"Report\"",
             "button \"Icon\" -exact-menu=\"status\" popovertarget=\"info\"\n      text \"Report\"",
             "of its own",

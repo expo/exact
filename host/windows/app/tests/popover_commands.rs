@@ -394,3 +394,136 @@ fn an_action_opens_a_menu_of_the_system() {
         ((0, Edge::Near), (50, Edge::Near))
     );
 }
+
+#[test]
+fn a_command_names_an_element_by_its_id_alone() {
+    let source = PAGE
+        .replace("testId=\"show\"", "testId=\"info\"")
+        .replace(
+            "id=\"info\" popover=\"manual\"",
+            "id=\"info\" popover=\"auto\"",
+        )
+        .replace(
+            "width=120 height=50 testId=\"info\"",
+            "width=120 height=50 testId=\"panel\"",
+        )
+        .replace("testId=\"page\"", "testId=\"near\"");
+    let mut d = open(&source);
+    click(&mut d, "move");
+    assert_eq!(corner(&d, "panel"), Some((0, 50)));
+    click(&mut d, "hide");
+    assert_eq!(rect(&d, "panel"), None);
+}
+
+/// A page under the open one and a page under a dialog stay mounted with popovers of the same id.
+#[test]
+fn a_command_opens_the_popover_of_the_screen_in_front() {
+    let dialog = r##"component App:
+  action sheet:
+    showModal("sheet")
+  action show:
+    showPopover("info", source="here")
+  view:
+    column:
+      button "Open" id="here" press=sheet testId="open"
+      column id="info" popover="auto" testId="behind":
+        text "Behind"
+      dialog id="sheet" aria-label="Sheet" width=300 height=200:
+        button "Info" id="here" press=show testId="show"
+        column id="info" popover="auto" testId="front":
+          text "Front"
+"##;
+    let route = r##"routes nav:
+  home "/" Home:
+    edit "/edit" Edit
+component App:
+  view:
+    column width="100%" height="100%":
+      outlet
+component Home:
+  action edit:
+    nav = push(nav, "/edit")
+  view:
+    column width="100%" height="100%":
+      button "Edit" id="here" press=edit testId="open"
+      column id="info" popover="auto" testId="behind":
+        text "Behind"
+component Edit:
+  action show:
+    showPopover("info", source="here")
+  view:
+    column width="100%" height="100%":
+      button "Info" id="here" press=show testId="show"
+      column id="info" popover="auto" testId="front":
+        text "Front"
+"##;
+    // The order in which the display finds its elements differs from run to run.
+    for source in [dialog, route].repeat(6) {
+        let mut d = open(source);
+        click(&mut d, "open");
+        click(&mut d, "show");
+        assert!(rect(&d, "front").is_some(), "{source}");
+        assert!(rect(&d, "behind").is_none());
+    }
+}
+
+#[test]
+fn escape_closes_a_panel_and_tells_the_app_in_one_frame() {
+    let mut d = open(&PAGE.replace("popover=\"manual\"", "popover=\"auto\""));
+    click(&mut d, "show");
+    let key = d
+        .targets()
+        .capture(Input::Stroke("Escape", Held::default(), false));
+    let mut frames = 0;
+    let shown = d.deliver(key, |frame, _| {
+        frames += 1;
+        Ok(frame)
+    });
+    assert!(shown.unwrap());
+    assert_eq!(said(&d), "closed>open open>closed ");
+    assert_eq!(frames, 1);
+}
+
+#[test]
+fn a_menu_whose_own_box_is_gone_does_not_open() {
+    let source = r#"component App:
+  state present = true
+  action show:
+    showPopover("menu")
+  action drop:
+    present = false
+  view:
+    column align-items="start":
+      button "Show" press=show testId="show"
+      button "Drop" press=drop testId="drop"
+      if present:
+        text "Report" anchor-name="--label" height=20 width=60
+      column id="menu" popover="auto" role="menu" position-anchor="--label":
+        button "Save" press=drop
+"#;
+    let mut d = open(source);
+    click(&mut d, "show");
+    assert!(d.popover().is_some());
+    click(&mut d, "drop");
+    assert_eq!(d.settle_popover(false).unwrap(), None);
+    click(&mut d, "show");
+    assert_eq!(d.settle_popover(false).unwrap(), None);
+}
+
+/// The panel closes after a frame that kept no place of the text.
+#[test]
+fn a_menu_opens_beside_a_text_after_the_page_scrolled() {
+    let source = PAGE
+        .replace(
+            "e.newState + \" \"\n",
+            "e.newState + \" \"\n    if e.newState == \"closed\":\n      showPopover(\"menu\", source=\"label\")\n",
+        )
+        .replace(
+            "      text said",
+            "      column id=\"menu\" popover=\"auto\" role=\"menu\":\n        button \"Save\" press=hide\n      text \"Label\" id=\"label\"\n      text said",
+        );
+    let mut d = open(&source);
+    click(&mut d, "move");
+    send(&mut d, Input::Wheel(10, 10, 200.));
+    assert!(d.settle_popover(false).unwrap().is_some());
+}

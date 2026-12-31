@@ -335,7 +335,7 @@ const SOURCE: &str =
     "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
 
 pub(super) const PART_OF_SOURCE: &str =
-    "Windows opens a popover beside the whole element that `source` names. Remove `sourceRect`, or put the `id` on a smaller element.";
+    "Windows opens a popover beside the whole element that `source` names. Remove `sourceRect`, `selectionStart` and `selectionEnd`, or put the `id` on a smaller element.";
 
 pub(super) const TOGGLE: &str =
     "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a `dialog`, a hint and the menu of a status icon.";

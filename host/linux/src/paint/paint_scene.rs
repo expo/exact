@@ -118,7 +118,7 @@ impl Painted {
         let panel = companion.panel(menu.root.node);
         let named = companion.anchor(menu.root.node);
         let named = named.and_then(|id| self.anchors.iter().find(|b| b.0 == id && !b.2.is_empty()));
-        if named.is_some() || panel.is_some_and(|p| p.anchored) {
+        if named.is_some() || panel.is_some() && companion.anchored(menu.root.node) {
             return named.map(|b| b.1);
         }
         // The source of an action need not be a control.

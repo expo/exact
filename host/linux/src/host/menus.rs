@@ -97,10 +97,17 @@ impl<
         // the focus first, so that the popover returns it there.
         self.show_dialogs();
         self.follow_dialogs();
+        // A page or a dialog under the open one stays mounted and can have the same ids. A closed
+        // popover is hidden, so only a source has to be seen.
         let named = |at: usize| {
             let id = arguments.get(at)?.as_str()?;
-            let scene = &self.companion;
-            Some(reveal::named(scene, id, |node| self.inert(node)))
+            let nodes = self.companion.nodes.iter();
+            let named = nodes.filter(|(_, m)| m.id.as_deref() == Some(id));
+            let front = named.map(|(&node, _)| node).filter(|&node| {
+                !self.navigation.covered(&self.snapshot, node)
+                    && self.companion.mounted(&self.snapshot, node).is_some()
+            });
+            Some(front.min_by_key(|&node| (at == 1 && self.inert(node), node)))
         };
         let Some(root) = named(0).flatten() else {
             return;

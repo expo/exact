@@ -487,6 +487,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let mut closings = 0..8;
     loop {
         host.leave_closed();
+        // An action of the last frame can open a menu beside a box that nobody presses.
+        #[cfg(all(feature = "semantics", feature = "tray"))]
+        if let Some(v) = &view {
+            v.follow_readers(host);
+        }
         #[cfg(feature = "forms")]
         if C::FORMS {
             if let Some(v) = view.as_deref_mut() {
