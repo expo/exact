@@ -62,7 +62,7 @@ private final class MacShadowInk: MacInkLayer {
 @MainActor func drawMacTextShadow(_ text: SceneBitmapView, _ image: CGImage?, _ scale: CGFloat) {
   guard let ink = shadowInk(text) else { return }
   ink.caster.contents = image
-  guard let image else { return }
+  guard image != nil else { return }
   ink.caster.contentsScale = scale
   ink.place()
 }
