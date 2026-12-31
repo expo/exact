@@ -224,10 +224,11 @@ impl Manifest {
         })
     }
 
-    /// Restrict retained realms to the web and standalone Apple development hosts (LLP 1192 D1).
+    /// Restrict retained realms to the web, Linux and standalone Apple development hosts
+    /// (LLP 1192 D1).
     pub fn admit_data_actor(&self, standalone: bool, development: bool) -> Result<(), String> {
         if !self.data_actor().is_empty() && !(standalone && development) {
-            return Err("app.json/dataActor requires the web or a standalone development build. Run `exact build web`, or use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds for iOS and macOS refuse it. Remove dataActor for other products.".into());
+            return Err("app.json/dataActor requires the web, Linux or a standalone development build. Run `exact build web` or `exact build linux`, or use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds for iOS and macOS refuse it. Remove dataActor for other products.".into());
         }
         Ok(())
     }
@@ -989,7 +990,7 @@ fn validate_placement_policy(value: &serde_json::Value) -> Result<(), String> {
                 for (platform, policy) in platforms {
                     if !matches!(
                         platform.as_str(),
-                        "web" | "ios" | "macos" | "linux" | "android" | "windows"
+                        "web" | "ios" | "watchos" | "macos" | "linux" | "android" | "windows"
                     ) {
                         return Err(format!("unknown placement platform: {platform}"));
                     }

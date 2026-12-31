@@ -73,7 +73,7 @@ app-code-http = ["app-code", "display/app-code-http"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
 app-code-direct-http = ["app-code-direct", "app-code-http"]
-authored-tests = ["semantics", "display/surface-rest", "dep:serde_json"]
+authored-tests = ["semantics", "display/surface-rest", "display/test-receipts", "dep:serde_json"]
 surfaces = ["windows-sys/Win32_UI_Input_Ime", "pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
@@ -125,6 +125,7 @@ socket-streams = ["event-streams", "display/socket-streams"]
 # the switches of the scene that it reads.
 uniform = [
     "artwork",
+    "dialog-blur",
     "forms",
     "display/drawn-elsewhere",
     "dep:exact-core-engine",
@@ -177,7 +178,7 @@ own-pictures = ["artwork", "dep:exact-fs"]
 # Boxes with a `scale` (LLP 1271.005 D5).
 scales = ["display/poses", "exact-core-engine/placed-boxes"]
 # Transitions, and the actions that wait for their end.
-motion = ["scales", "appearance", "dep:exact-schema", "display/motion-ends", "windows-sys/Win32_Graphics_Dwm"]
+motion = ["dep:exact-linux-api", "scales", "appearance", "dep:exact-schema", "display/motion-ends", "windows-sys/Win32_Graphics_Dwm"]
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.

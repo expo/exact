@@ -148,6 +148,31 @@ fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
 }
 
 #[test]
+fn a_label_from_a_reply_is_compared_only_by_the_visits_that_show_it() {
+    let source = include_str!("../tests/fixtures/reply-visits.contract")
+        .replace("  rows: number[],", "  rows: number[],\n  tag: string,")
+        .replace(
+            "  state asked",
+            "  derive code = list.tag.toLowerCase()\n  state asked",
+        )
+        .replace(
+            "                button press=open",
+            "                text (code == \"sale\" ? \"Sale\" : \"Regular\")\n                button press=open",
+        );
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+    let code: String = site
+        .files
+        .values()
+        .map(|file| String::from_utf8_lossy(file))
+        .collect();
+    // The detail visit shares the pane. It must not read the reply's label.
+    assert!(code.contains("?undefined:d0('')"), "no visit guard");
+    assert!(!code.contains(r#",\"sale\"===d0('')"#), "unguarded label");
+}
+
+#[test]
 fn a_view_compares_one_reply_field_until_another_read_needs_the_record() {
     let compiled = contract::compile(
         r#"type Product = { title: string, price: number }

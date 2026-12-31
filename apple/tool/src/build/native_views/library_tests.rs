@@ -497,6 +497,7 @@ rustflags = [\"-Cpanic=abort\"]
             "13.0",
             &library.calls(module),
             true,
+            false,
             &object,
         )
         .unwrap();
@@ -1334,6 +1335,7 @@ static OPEN: extern \"C\" fn() = open;
         "13.0",
         &library.calls("LocalNotes"),
         true,
+        false,
         &app.join("notes.o"),
     )
     .unwrap();

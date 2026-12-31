@@ -194,6 +194,7 @@ component App:
   state visible = true
   state limit = 1
   state note: string? = none
+  state query = ""
   derive current = labels
   derive selected = current.names.length > 0 && visible
   derive threshold = range(limit).length > 0
@@ -203,6 +204,8 @@ component App:
         text "Label"
       if visible:
         text "Title"
+      if query.trim().startsWith("a") && query.endsWith("z"):
+        text "Match"
       match note:
         some(_value):
           text "Note"
@@ -262,30 +265,48 @@ fn covered_rows_extend_the_encoded_owner_path() {
 #[test]
 fn covered_keys_use_row_arguments_and_keep_the_parent_index() {
     let compiled = contract::compile(
-        r#"component App:
+        r#"type Facts = { arrangementAvailable: bool, width: number }
+component App:
+  resource viewport = exactViewport() as shape Facts
   state open = true
   view:
     column:
       for title, i in ["a", "b"] key=title:
-        if open:
-          for name, j in ["x", "y"] key=`${i}:${name}:${j}`:
-            text name
+        if viewport.arrangementAvailable:
+          for label in ["unused"] key=label:
+            text label
+        else:
+          if true:
+            if open:
+              for name, j in ["x", "y"] key=`${i}:${name}:${j}`:
+                text name
+        if false:
+          text "Unused"
 "#,
     )
     .unwrap();
-    let plan = Plan::new(&compiled);
+    let settled = crate::known_values::settle(compiled, &Default::default()).unwrap();
+    let plan = Plan::new(&settled.plan);
     plan.facts.joined.set(true).unwrap();
     let mut membership = members::Membership::default();
     let rows = members::tree(&plan, None, None, &Scope::default(), &mut membership).unwrap();
     let code = rows.join(",");
     assert!(!code.contains("((items)=>"), "{code}");
+    // Width changes must not invalidate the list through a fixed viewport choice.
+    assert_eq!(membership.codes.len(), 5, "{code}");
+    assert!(!code.contains("false") && !code.contains("true"), "{code}");
     crate::tests::run_js(&format!(
-        "const items=[],k='[]',s0=true,keys=[];
+        "let s0=true;
+         const items=[],k='[]',keys=[];
          function each(rows,key,emit){{return rows.flatMap(row=>{{
             const id=key(row);keys.push(id);return emit(row,id)
          }})}}
-         [{code}];
-         if(keys.join()!=='a,0:x:0,0:y:1,b,1:x:0,1:y:1')throw Error(keys);"
+         const read=()=>[{code}],rows=read();
+         if(rows.length!==6||!rows[2].includes('0:y:1')||!rows[3].includes('b'))throw Error(rows);
+         if(keys.join()!=='a,0:x:0,0:y:1,b,1:x:0,1:y:1')throw Error(keys);
+         s0=false;
+         keys.length=0;
+         if(read().length!==2||keys.join()!=='a,b')throw Error(keys);"
     ));
 }
 

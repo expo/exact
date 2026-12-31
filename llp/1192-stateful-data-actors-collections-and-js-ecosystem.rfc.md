@@ -11,6 +11,7 @@
 | Id | Statement | Check | Status |
 |---|---|---|---|
 | `1192/apple-session-actor` | The declared Apple sources share one realm between navigation resets. Other exports stay isolated. A reset or a containment failure revokes pending work (D1). | `cargo test -p exact-apple-session --features data-actor --lib seeded_data_actor` | holds |
+| `1192/linux-session-actor` | On Linux the declared sources share one realm in each window between navigation resets. A reset or the end of the window cancels their requests, closes their sockets and drops late replies (D1). | `cargo test -p exact-linux --features query-needs,web-writes,data-actor --lib -- data_actor::` | holds |
 | `1192/stateful-actor-wire-v2` | `data/actor-api/` and generated table `engine/wire/tables/actor_v2.toml` govern stateful data actors with stream sequencing, credit bounds, `DecodeBudget`, ordering keys, durable `op_id`/`Unknown` recovery, cancellation at `Engine::deliver`, and binary transferable framing (D1). | — | unmeasured |
 | `1192/collection-vertical-slice` | Retired (`store/collection-slice/` is retired per LLP 1207 D4): effective-row overlay and durable outbox moved above the collection into `sync/` (LLP 1203 D1; in-engine versions superseded), rekey on confirmation is not needed while keys are drawn on the client (LLP 1203.000), secondary orders and counted prefixes are not owed by `store/collection` (LLP 1203 D1), and the resident bound and `Overflowed` state are deferred with no beta app consumer (D2). | — | unmeasured |
 | `1192/web-storage-bakeoff-gate` | Retired (superseded by LLP 1207 D4): Exact's own byte store ships on every platform behind `store/api` (browser Format 1 on web, native Format 2 on devices), with `store/sqlite` kept only as the native measurement yardstick and power-cut rig arm (D2). | — | unmeasured |
@@ -107,14 +108,29 @@ actor instance so that losing one caller does not strand others waiting on
 the same promise. The actor also owns its outstanding HTTP requests. A reset cancels
 their tasks and retires their promises even if a network reply is in transit.
 
+On Linux each window owns its actor, in development and release builds. The realm
+has a worker thread of its own beside the worker of the other exports. The window
+takes the actor's calls out of the turn, keeps the reset epoch of each and drops a
+reply from an earlier one. A reset or the end of the window cancels the requests
+from the window's thread, so a worker in the middle of a turn cannot delay it. The
+worker then closes its sockets with code 1000. Each new socket passes the address
+check of `exact:http` with the `net.websocket` grants, and dials only an address that
+passed. It needs `wss://`, except for a numeric loopback address under
+`exact dev linux`. `exact:secrets` keeps its values in
+the desktop keyring, in the namespace that the Rust data sources use. The actor has
+a presenter of its own, `exact-linux-script-actor`, so the other presenters link
+none of this. A collection, compiled app code, a Rust query worker, a document
+store, operations and views of packages, reminders, live activities, drags, signed updates and a
+drawing presenter have windows of other kinds, and the build refuses each by name.
+
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves
 that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-On the web, in standalone iOS and macOS development apps and in `exact test`,
-a resource can read successive answers from an actor's async iterator
+On the web, on Linux, in standalone iOS and macOS development apps and in
+`exact test`, a resource can read successive answers from an actor's async iterator
 (LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
 LLP 1209.001 D1 specifies the supported operations and
 the effect of a failure.
