@@ -56,6 +56,8 @@ Set `host.android.glesFallback` to `true` for a direct APK with an embedded game
 
 The APK includes both shader bundles and makes Vulkan 1.1 optional. The game tries Vulkan first. If it cannot open a device, it checks the OpenGL ES driver limits. Once a device opens, the game keeps that renderer through rotation and recovery. Run `adb logcat -s ExactGame` to see the renderer and any reason for falling back. The game’s `bake_shaders` example must support both `vulkan` and `gles`. Compute shaders, writable storage buffers and more than 16 texture units per stage require a Vulkan-only build. Each read-only storage buffer uses a texture unit. Omit `glesFallback` for Vulkan alone, including for Play builds.
 
+Set `host.android.fastSound` to `true` to [try a shorter output path for declared sounds](../../modules/AUTHORING.md#schedule-short-sounds). The two silent tracks use power and may bypass the listener's equalizer. The default is `false`.
+
 Set `host.android.targetSdkVersion` to `37` to opt into [Android 17 behavior](https://developer.android.com/about/versions/17/behavior-changes-17) without raising the minimum. The default is `36`. Keep `36` if the app uses `@exact/local-network`. The package cannot yet request local network access.
 
 A direct Android APK defaults to `["arm64-v8a"]`. For a 32-bit Arm device, install the Rust target with `rustup target add armv7-linux-androideabi` and set `host.android.abis` to `["armeabi-v7a"]`. Check the device with `adb shell getprop ro.product.cpu.abilist`. List both ABIs to share one APK. An embedded game then has an app library and a game library for each ABI and one copy of the shaders and assets. A development build uses the connected device’s preferred ABI when available. To override the list for one build, run `exact build android --abis armeabi-v7a,arm64-v8a`.
@@ -168,7 +170,7 @@ Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures an
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
-`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too.
+`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too. On Windows, `exact check` refuses [`-exact-exit-animation`](../../docs/site/pages/platforms/windows.md#move-an-awning) with this renderer.
 
 In an app with this setting, `exact check ios` and `exact check macos` refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads). Both attributes work there with the default renderer, and on Android with either.
 
@@ -179,6 +181,7 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
+- **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
 - **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
 - **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
 - **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
@@ -1177,7 +1180,7 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 ### Named TypeScript sources
 
-[`dataActor`](#data-build-and-run) is available on the web, and in development builds for iOS and macOS. Their release builds refuse it. For those builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
+[`dataActor`](#data-build-and-run) is available on the web, on [Linux](../../docs/site/pages/typescript.md#keep-a-client-on-linux), and in development builds for iOS and macOS. Release builds for iOS and macOS refuse it. For those builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
 With a collection, use `dataActor` in a single-window [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account) in development. Test with `exact test --target ios` or `exact test --target macos`. The actor can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. The account actor cannot use `exact:fetch`, `exactBodyFrom`, `exactBodyTo` or `local/storage`.
 
@@ -1196,7 +1199,7 @@ A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Co
 
 A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with up to eight requests out at once. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)` from `exact:http`.
 
-To [read a reply as it arrives](../../docs/site/pages/typescript.md#read-a-reply-as-it-arrives), import `fetch` from `exact:fetch` and call it in a source that `dataActor` names. It needs the same `net.fetch` grants and shares the limit of eight requests. `exact test` cannot answer it, so try that source in a standalone iOS or macOS development app.
+To [read a reply as it arrives](../../docs/site/pages/typescript.md#read-a-reply-as-it-arrives), import `fetch` from `exact:fetch` and call it in a source that `dataActor` names. It needs the same `net.fetch` grants and shares the limit of eight requests. `exact test` cannot answer it, so try that source in a Linux app or a standalone iOS or macOS development app.
 
 To [send an app file](../../docs/site/pages/typescript.md#send-an-app-file) with `exactBodyFrom`, add an `fs.read` grant for its path beside the `net.fetch` grant. To [save a reply to an app file](../../docs/site/pages/typescript.md#save-a-reply-to-an-app-file) with `exactBodyTo`, use a path that starts with `app:/data/` and add an `fs.write` grant that covers it beside the `net.fetch` grant. `exact open` and `exact test` refuse `exactBodyTo`, so read the reply's `body` there.
 
@@ -1329,7 +1332,7 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 |---|---|---|
 | `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME` or as the whole base of a Contract `api` group with `url "{env:NAME}"`. A value comes from the process environment, then from the [variant](#install-a-development-build-beside-the-app) being built, then from `.env.local` and `.env` beside `app.json`. API bases require a build value and cannot use `launch: true`. Native TypeScript builds and the trusted web source build check undeclared and unused names across both kinds of reads. Values ship with the app. Keep secrets out of them. |
 | `strings` | `{ base }` | The string tables in `strings/<locale>.json` beside `app.contract`, read by `t("key")`. `base` (default `en`) is the locale every `t` is checked against and the others fall back to. |
-| `dataActor` | `{ "scope": "session-reset", "sources": ["addNote", "notes"] }` | The web, and standalone iOS and macOS development builds. Name 1 to 32 distinct `app.ts` sources. They share one set of module state per window, or per page on the web, until a navigation reset, session close or code replacement. Reset on every account change, except in an [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account), which clears the state itself when the login changes. Changing app state alone keeps the client. Unguarded resets are local to the window. Guarded sign-out resets reach sibling windows. Use a separate background handler. |
+| `dataActor` | `{ "scope": "session-reset", "sources": ["addNote", "notes"] }` | The web, Linux, and standalone iOS and macOS development builds. Name 1 to 32 distinct `app.ts` sources. They share one set of module state per window, or per page on the web, until a navigation reset, session close or code replacement. Reset on every account change, except in an [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account), which clears the state itself when the login changes. Changing app state alone keeps the client. Unguarded resets are local to the window. Guarded sign-out resets reach sibling windows. Use a separate background handler. |
 | `typescript` | `{ placement, sources, platforms }` | Where `app.ts` runs: `placement` is `main` (default) or `worker`, globally or per platform. `sources` names directories outside the app that its TypeScript imports, as `{ "core": "../../src/core" }`. |
 | `rust` | `true`, `false`, a mode or an object | `module.package` names the app's Rust crate for [Rust data sources](../../docs/site/pages/rust-data.md), Linux drawings and macOS `store.rs`. Rebuild and relaunch after editing app Rust code, and [save fixed answers again](../../docs/site/pages/rust-data.md#save-the-answers). The schema still accepts replacement modes, but Exact 3 does not replace a running app's Rust crate. |
 | `server` | `{ database }` | Server configuration for tests and verification. `database: false` declares a server that keeps no database. |

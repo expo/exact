@@ -1392,6 +1392,31 @@ component Days:
 
 `mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. With `mandatory` on iOS, macOS and Android, a quick flick or trackpad swipe moves on to the next element even when it is short, and a strong one can pass several. A finger that stops before it lifts leaves the scroller at the nearest element. On the web, iOS, Android and macOS, a scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`.
 
+For a long pager, track the target during a drag and change the visible content on `scrollend`. Keep the page width and the divisor in `position` equal. Here each page keeps its snap target. The selected day and its two neighbors show content, and nearby pages show a placeholder.
+
+```contract
+component Days:
+  state target = 0
+  state shown = 0
+  action position(x: number, y: number):
+    target = round(x / 240)
+  action commit:
+    shown = target
+  view:
+    column:
+      text `Page ${shown}`
+      scroll display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" width=240 height=120 scroll=position scrollend=commit:
+        for i in range(91) key=i:
+          column width=240 flex-shrink=0 scroll-snap-align="start":
+            if i >= shown - 1 && i <= shown + 1:
+              text `Day ${i}`
+            else:
+              if i >= shown - 6 && i <= shown + 6:
+                text "Loading"
+              else:
+                box height=20
+```
+
 On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
 
 On iOS, VoiceOver can announce the month a calendar scrolls to in place of the page number. Put `role="status" aria-live="off"` on the snap target in a `scroll` or `list`. Give it an `aria-label` such as `"March 2027"`, or let a `text` target supply its own words. UIKit asks for the status at the new position, even when a flick skips several months. With `aria-live="off"`, updating the month sends no separate live announcement. Leave off the status to keep the system announcement.
@@ -1628,6 +1653,17 @@ component App:
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
 `scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the edge where the strip starts. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+
+On iOS, macOS, Android, Linux and Windows, use `estimated-item-width="fit(3)"` to fit three equal cards across the list. Give each card `width="100%"` to fill its share. Each key reserves a slot even if its content is narrower or has `display="none"`. Remove the key from the collection to close the space. The list subtracts its padding and the two gaps before dividing the remaining width. With a 10-point gap, a content width of 320 gives each card 100 points. At 380 each card gets 120 points. The list updates the widths of offscreen cards too, keeping the first visible key in view.
+
+```contract
+component Shelf:
+  view:
+    list virtualized=true display="flex" direction="ltr" width="100%" height=96 scrollbar-width="none" gap=10 estimated-item-width="fit(3)":
+      for i in range(500) key=i:
+        view width="100%" height="100%" background-color="-exact-fill"
+```
+
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. Put `scroll-snap-align` on the item itself. A page that is `100%` wide takes no margin, and with horizontal padding or a border it also needs `box-sizing="border-box"`, which counts them in its width. Use `gap` for the space between pages.
 

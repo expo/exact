@@ -1260,7 +1260,10 @@ fn classify_plan(
         ("brightness_unlinked", unlinked_brightness(plan)),
         ("scene_capture_unlinked", unlinked_scene_capture(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
-        ("reader_unlinked", unlinked_reader(plan)),
+        (
+            "reader_unlinked",
+            unlinked_reader(plan).or_else(|| unlinked_editor_find(plan)),
+        ),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);

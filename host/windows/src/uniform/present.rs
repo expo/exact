@@ -57,7 +57,9 @@ impl Presenter {
         let show = move || {
             let mut losses = 0;
             loop {
-                let failed = match View::open(window, || ()) {
+                // The system shows its own material behind the sidebar.
+                let clear = cfg!(feature = "custom-sidebar");
+                let failed = match View::open(window, clear, || ()) {
                     Ok(mut view) => {
                         let shown = show(&mut view, &incoming, &mut losses);
                         let Err(why) = shown else { return };

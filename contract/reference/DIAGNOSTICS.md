@@ -8159,6 +8159,7 @@ component App:
 ### `lower-list-height`
 
 ```text
+Use a positive number for `estimated-item-width` or write `estimated-item-width="fit(3)"` with a whole count from 1 to 65535
 `initial-item-count` is one literal whole number of rows, 1 to 64
 `item-height` was the deleted windowed list's; write `virtualized=true estimated-item-height=N`, which measures every row
 row height hints belong on `list`
@@ -10458,6 +10459,7 @@ Use … with scheduleLocal in the same app.
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
+linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this target's entry, or name the sources that use the secret in `dataActor` in app.json.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
@@ -10587,7 +10589,7 @@ component A:
 ### `contract-ts-driver`
 
 ```text
-A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.
+A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.
 The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
@@ -11118,6 +11120,7 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
+/dataActor: Only an iOS or macOS app whose collection belongs to an account can use dataActor beside a collection. Remove dataActor or the collection.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.

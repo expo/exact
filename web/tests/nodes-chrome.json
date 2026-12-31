@@ -796,6 +796,14 @@
   {
    "property": "writingTools",
    "reason": "Only iOS and macOS support Writing Tools. Remove `-exact-writing-tools` on this host."
+  },
+  {
+   "property": "accessibilityDragPoints",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "accessibilityDropPoints",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],
  "View": {
