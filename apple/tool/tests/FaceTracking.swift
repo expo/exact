@@ -52,7 +52,17 @@ extension FaceTrackingModule {
           }
         }
         if retire { throw ModuleCallError.cancelled(requestId: 1) }
+        precondition(self.waiters.count == 2)
         (cancelFirst ? first : second)!.cancel()
+        if cancelFirst {
+          // Keep the prompt open until the cancelled caller leaves.
+          let deadline = ContinuousClock.now + .seconds(5)
+          while self.waiters.count == 2 {
+            precondition(ContinuousClock.now < deadline)
+            await Task.yield()
+          }
+          precondition(self.waiters.count == 1)
+        }
       }
       first = Task { try await startFaceTracking(context: .init(), args: .init()) }
       let firstResult = await first.result
