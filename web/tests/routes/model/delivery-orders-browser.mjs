@@ -108,11 +108,13 @@ function setup({controlled, holdFrames, redirect}) {
     button.click();
   };
   const log = (...args) => events.push(args);
+  let link;
   addEventListener('pageshow', event => log('pageshow', event.persisted, current(), event.isTrusted));
   navigation.addEventListener('navigate', event => log('navigate', event.navigationType,
     address(event.destination.url), event.userInitiated, event.isTrusted, event.canIntercept));
   navigation.addEventListener('currententrychange', event => {
     log('entry-change', event.navigationType, current(), event.isTrusted);
+    if (link && event.navigationType === 'push' && current() === link.address) link.resolve();
     if (event.navigationType !== 'traverse') return;
     lastEntry = event;
     if (notice) {
@@ -213,16 +215,11 @@ function setup({controlled, holdFrames, redirect}) {
         if (kind === 'action') click(arg);
         else if (kind === 'link') {
           // A click can enqueue the link behind the next timer. Deliver it before the next action.
-          const landed = new Promise(resolve => {
-            function changed(event) {
-              if (event.navigationType !== 'push' || current() !== arg) return;
-              navigation.removeEventListener('currententrychange', changed);
-              resolve();
-            }
-            navigation.addEventListener('currententrychange', changed);
-          });
+          const {promise, resolve} = Promise.withResolvers();
+          link = {address:arg, resolve};
           click('fragment-link');
-          await landed;
+          await promise;
+          link = null;
         }
         else if (kind === 'advance') {
           if (redirect) {
@@ -323,8 +320,12 @@ async function run(browser, engine, tree, root, profile, walk, controlled) {
     await ready();
     assert.equal(await page.locator('[data-testid=top]').textContent({timeout:2000}), '/');
     const steps = [];
-    const play = async () => trace.push(await within(
-      page.evaluate(events => deliveryProbe.group(events), steps.splice(0)), 'delivery'));
+    const play = async () => {
+      const group = steps.splice(0);
+      const link = group.find(([kind]) => kind === 'link');
+      trace.push(await within(page.evaluate(events => deliveryProbe.group(events), group),
+        link ? 'link to ' + link[1] : 'delivery'));
+    };
     for (const step of walk.events) {
       if (step[0] === 'reload') {
         await play();
