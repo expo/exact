@@ -236,7 +236,7 @@ pub use streams::*;
 include!("../../src/origin_view.rs");
 
 #[cfg(feature = "account-modules")]
-mod modules {
+pub(crate) mod modules {
     use super::*;
     use crate::modules::{Modules, Operation};
     use exact_apple_session::app_modules::{Cancel, Receive};
@@ -249,7 +249,16 @@ mod modules {
     }
 
     entry!(exact_account_view_registration(v, len: &mut usize) -> *const u8 {
-        v.output = v.modules().and_then(|m| m.registration()).unwrap_or_default().into_bytes();
+        // A null pointer asks the host to retry at the door's deadline. An
+        // empty slice refuses the call and all actions queued for it.
+        v.output = match v.modules().map(|m| m.registration()) {
+            Some(Ok(login)) => login.into_bytes(),
+            Some(Err(exact_auth_door::Unheld::Busy)) => {
+                *len = 0;
+                return ptr::null();
+            }
+            _ => Vec::new(),
+        };
         *len = v.output.len();
         v.output.as_ptr()
     });

@@ -812,20 +812,32 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// A push registration survives a restart and a token refresh, but even
     /// signing in as the same subject again changes the persisted revision.
     #[cfg(feature = "account-modules")]
-    pub fn call_registration(&self) -> Option<String> {
+    pub fn call_registration(&mut self) -> Result<String, Unheld> {
+        if matches!(
+            self.snapshot().state,
+            AccountState::Locked | AccountState::Unavailable
+        ) {
+            return Err(Unheld::Unreadable);
+        }
         if self.phase() != Phase::Inside
             || self.leaving()
-            || self.contended
             || self.snapshot().state != AccountState::SignedIn
             || self.verified != self.opened
         {
-            return None;
+            return Err(Unheld::Moved);
         }
-        self.committed
-            .holding(self.opened, false, &mut || {})
-            .ok()?;
-        Some(exact_auth_oauth::account_key(
-            self.partition()?,
+        if self.contended {
+            return Err(Unheld::Busy);
+        }
+        if let Err(why) = self.committed.holding(self.opened, false, &mut || {}) {
+            if why == Unheld::Busy {
+                self.contended = true;
+                (self.wake)();
+            }
+            return Err(why);
+        }
+        Ok(exact_auth_oauth::account_key(
+            self.partition().ok_or(Unheld::Moved)?,
             &self.opened.to_string(),
         ))
     }

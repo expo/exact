@@ -28,7 +28,9 @@ extension AppDelegate {
   return scene
 }
 
-@MainActor func openCallSession(_ host: AppModuleHost?, failed: @escaping @MainActor () -> Void)
+// A synchronous refusal returns false. A later refusal goes through show(_:),
+// which unbinds the reader and fails every report waiting for this login.
+@MainActor func openCallSession(_ host: AppModuleHost?, failed _: @escaping @MainActor () -> Void)
   -> Bool
 {
   guard let app = UIApplication.shared.delegate as? AppDelegate, let host,
@@ -52,13 +54,29 @@ extension AppDelegate {
   guard let app = UIApplication.shared.delegate as? AppDelegate, app.callStartup === startup,
     let launch = AppModuleHost.attached(to: app)?.module(ExactCallsProvider())
   else { return }
-  let current: @MainActor () -> String = { [weak view] in
+  let current: @MainActor () -> String? = { [weak view] in
     guard let raw = view?.session else { return "" }
-    return stringBytes { exact_account_view_registration(raw, $0) }
+    var size = 0
+    guard let bytes = exact_account_view_registration(raw, &size) else { return nil }
+    return String(decoding: UnsafeBufferPointer(start: bytes, count: size), as: UTF8.self)
   }
-  let registration = current()
+  guard let registration = current() else {
+    // The door withholds module starts while the lease is busy. Retry before
+    // draining them on the next pump, only for the same mounted view.
+    guard let host = startup.host else { return }
+    let update = host.onUpdate
+    host.onUpdate = { [weak host, weak startup, weak view] in
+      host?.onUpdate = update
+      if let startup, let view, startup.mounted === view, host?.refusal == nil {
+        mountCallReader(startup, view)
+      }
+      update()
+    }
+    return
+  }
   let reader = view.flatMap { AppModuleHost.owned(by: $0).module(ExactCallsProvider()) }
-  bindCallRegistration(launch, reader: reader, registration: registration, current: current)
+  bindCallRegistration(
+    launch, reader: reader, registration: registration, current: { current() ?? "" })
 }
 
 @MainActor func disconnectCalls(_ startup: AccountOriginStartup) {

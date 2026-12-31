@@ -327,19 +327,76 @@ fn account_call_events_use_the_login() -> crate::Result<()> {
     doc["auth"] = account["auth"].clone();
     doc["app"] = account["app"].clone();
     fs::write(manifest, doc.to_string())?;
-    fs::copy(
-        root().join("modules/packages/calls/tests/ios/account.contract"),
-        &entry,
-    )?;
-    let contract::PortCompiled::Collection(app) =
-        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
-    else {
-        panic!("expected account history")
+    let history = fs::read_to_string(&entry)?.replace(
+        "  order (id)",
+        "  order (id)\n  partition account keep-sealed",
+    );
+    let signed =
+        fs::read_to_string(root().join("modules/packages/calls/tests/ios/account.contract"))?;
+    fs::write(&entry, &signed)?;
+    let compile = || {
+        let contract::PortCompiled::Collection(app) =
+            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        else {
+            panic!()
+        };
+        app
     };
+    let app = compile();
     let plan = app.plan.plan();
     contract::check_plan_target(plan, "ios", Some(&app.map), &entry).unwrap();
     crate::admit::check_ios_product(plan, dir.path(), true, true, true, false).unwrap();
-    assert!(ios(plan, dir.path()).unwrap().launches());
+    let packages = ios(plan, dir.path()).unwrap();
+    assert!(packages.launches());
+    let launch = packages.call_launch;
+    assert!(
+        launch.contains("requireCallRegistration(module)")
+            && launch.contains("accountCallHost(host)"),
+        "{launch}"
+    );
+
+    let windows = signed
+        .replace("Entry", "CallEntry")
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\":\n    detail \"/detail\"\ncomponent App:",
+        )
+        .replace(
+            "  action signOut:",
+            "  action signOut:\n    openWindow(\"/detail\")",
+        );
+    fs::write(&entry, windows)?;
+    let app = compile();
+    let why = "Account callEvents requires one iOS window";
+    let errors =
+        crate::admit::check_ios_product(app.plan.plan(), dir.path(), true, true, true, false)
+            .unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains(why)
+            && e.guidance
+                .as_deref()
+                .is_some_and(|g| g.contains("openWindow"))),
+        "{errors:?}"
+    );
+    let error = crate::build::origin::admit_ios_collection(&entry, app)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains(why) && error.contains("openWindow"),
+        "{error}"
+    );
+
+    fs::write(&entry, history)?;
+    let errors = contract::compile_path_ported_for_target(&entry, "ios")
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "type-account-partition" && e.message.contains("exactAccount()")),
+        "{errors:?}"
+    );
     Ok(())
 }
 

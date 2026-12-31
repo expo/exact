@@ -24,6 +24,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "scenes/calls.rs"]
+mod calls;
 #[path = "../../tool/src/build/origin_records.rs"]
 mod origin_records;
 #[path = "../../tool/tests/support/own_simulator.rs"]

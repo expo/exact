@@ -2,7 +2,7 @@
 //! every sample so that a stream cannot follow a login change.
 use crate::{AccountOrigin, Shows};
 use exact_apple_session::app_modules::{decode_value, provider_reply, wire, Notice};
-use exact_auth_door::{AccountDoor, AccountEngine, DoorCapability, Phase};
+use exact_auth_door::{AccountDoor, AccountEngine, DoorCapability, Phase, Unheld};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
@@ -89,7 +89,7 @@ pub(crate) enum Operation<'a> {
 }
 
 pub(crate) trait Modules {
-    fn registration(&self) -> Option<String>;
+    fn registration(&mut self) -> Result<String, Unheld>;
     fn take(&mut self) -> Vec<Notice>;
     fn issuer(&mut self, id: u64) -> Option<&str>;
     fn perform(&mut self, id: u64, op: Operation) -> bool;
@@ -98,8 +98,8 @@ pub(crate) trait Modules {
 impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
     for AccountOrigin<B, D, W>
 {
-    fn registration(&self) -> Option<String> {
-        self.door.as_ref()?.call_registration()
+    fn registration(&mut self) -> Result<String, Unheld> {
+        self.door.as_mut().ok_or(Unheld::Moved)?.call_registration()
     }
 
     fn take(&mut self) -> Vec<Notice> {
@@ -141,8 +141,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
         };
         let verdict = match op {
             Operation::Live => {
-                // A running reader sends each sample through deliver_step, which
-                // queues it under contention and checks the login before delivery.
+                // A running stream checks only local admission here. Sample checks
+                // the committed login under lease and queues the event if busy.
                 if request.stream && request.start.is_none() {
                     return door.module_admitted(&request.cap);
                 }
