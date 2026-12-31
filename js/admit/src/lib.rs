@@ -25,6 +25,9 @@ use std::{borrow::Cow, cell::OnceCell, ops::Range};
 /// The standard package that is TypeScript itself. No host has a provider or a declaration for it.
 pub const CONVEX: &str = "@exact/convex";
 
+/// The part of [`CONVEX`] that sends files. It is a module of its own because it needs `exact:http`.
+pub const CONVEX_UPLOAD: &str = "@exact/convex/upload";
+
 /// Why a function outside the session actor cannot use [`CONVEX`].
 pub const CONVEX_NEEDS_ACTOR: &str = "`@exact/convex` keeps a connection open, which needs a session actor. In app.json, name its functions in `dataActor`, as in \"dataActor\": {\"scope\": \"session-reset\", \"sources\": [\"messages\"]}.";
 

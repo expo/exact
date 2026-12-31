@@ -33,7 +33,7 @@ mod hotkey;
 pub(crate) mod ime;
 mod keys;
 #[cfg(feature = "authored-tests")]
-mod observations;
+pub(super) mod observations;
 #[cfg(feature = "full-screen")]
 mod screen;
 #[cfg(feature = "text-drag")]
@@ -634,6 +634,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     if !hidden && IsWindowVisible(hwnd) == 0 {
         ShowWindow(hwnd, SW_SHOWNORMAL);
     }
+    // The private desktop never becomes the input desktop. Its thread still owns focus.
+    #[cfg(feature = "authored-tests")]
+    if !hidden {
+        SetFocus(hwnd);
+    }
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
@@ -678,6 +683,19 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
                 && modifiers() == Held::default()
                 && resident::escape(&port.targets.look, hwnd, msg.lParam & (1 << 30) != 0) => {}
             _ => {
+                #[cfg(all(feature = "authored-tests", feature = "forms"))]
+                if msg.hwnd == hwnd
+                    && matches!(msg.message, WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP)
+                {
+                    if let Some(sent) = port.children.forms.as_ref().and_then(|editor| {
+                        editor.test_pointer(&port, msg.message, msg.wParam, msg.lParam)
+                    }) {
+                        if let Err(e) = sent {
+                            break Err(e.to_string());
+                        }
+                        continue;
+                    }
+                }
                 #[cfg(feature = "fields")]
                 match port.field_key(&msg) {
                     Ok(true) => continue,
@@ -1049,11 +1067,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             post(Input::Expose);
         }
         #[cfg(feature = "authored-tests")]
+        observations::KEYBOARD => {
+            let mut event = targets.capture(Input::Tick);
+            event.request = Some(observations::keyboard(&*sender, wparam as u32, lparam));
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
+        #[cfg(feature = "authored-tests")]
         observations::HOLD => {
             // Paint what a removed field uncovered. The engine reads the request after that.
             RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
             let mut event = targets.capture(Input::Tick);
-            event.hold = Some(wparam);
+            event.request = Some(observations::Request::Hold(wparam));
             if let Err(TrySendError::Full(_)) = tx.try_send(event) {
                 PostQuitMessage(2);
             }

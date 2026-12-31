@@ -1064,6 +1064,10 @@ pub(crate) fn script(
                 scoped_ids && crate::projection::props::idref::shared_suffix(plan),
             ),
         )?;
+        if census.list_windows.recycle {
+            windows.patch("node._press(e)", row_hooks.press)?;
+            stages::press_door(&mut windows, &row_hooks, retire)?;
+        }
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
         js.push_str(&windows);
     }

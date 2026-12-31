@@ -1,7 +1,7 @@
-//! One Tab stop and arrow keys in each toolbar and grid of a GTK window (LLP 1172.011 E6).
+//! One Tab stop and arrow keys in each keyboard group of a GTK window (LLP 1172.011 E6).
 use super::recovery::{mounted, read, Group};
 use super::*;
-use exact_core_engine::recovery::{key_order, recovery_order, GroupKeys};
+use exact_core_engine::recovery::{recovery_order, GroupKeys};
 use glib::Propagation::{Proceed, Stop};
 use gtk4::prelude::GtkWindowExt;
 use gtk4::DirectionType;
@@ -30,7 +30,7 @@ impl Facts {
         let owners: Vec<_> = owners
             .filter_map(|c| Some((c.target, c.keys?, c.rtl)))
             .collect();
-        let selected = |c: &&Control| c.state & exact_scene::state::SELECTED != 0;
+        let selected = |c: &&Control| recovery::selected(c);
         let selected = match owners.is_empty() {
             true => HashSet::new(),
             false => controls.iter().filter(selected).map(|c| c.target).collect(),
@@ -73,7 +73,7 @@ impl Shown {
     fn stop(&self, focus: Option<&Widget>) -> usize {
         let focused = focus.and_then(|f| self.stops.iter().position(|w| w == f));
         let last = || self.last.and_then(|at| self.position(at));
-        focused.or(self.group.selected).or_else(last).unwrap_or(0)
+        focused.or(self.group.entry()).or_else(last).unwrap_or(0)
     }
 }
 
@@ -192,7 +192,13 @@ impl Groups {
     }
 
     /// Moves the focus within its group. False leaves the key to the focused control.
-    pub(super) fn press(&self, window: &Window, key: gdk::Key, mods: gdk::ModifierType) -> bool {
+    pub(super) fn press(
+        &self,
+        window: &Window,
+        key: gdk::Key,
+        mods: gdk::ModifierType,
+        allow_radio: bool,
+    ) -> bool {
         let Some(name) = keydown::editing_name(key) else {
             return false;
         };
@@ -205,13 +211,26 @@ impl Groups {
             return false;
         };
         // A move of the focus reads the groups again.
-        let next: Option<Vec<_>> = self.shown.borrow().iter().find_map(|group| {
+        let next: Option<(Vec<_>, bool)> = self.shown.borrow().iter().find_map(|group| {
+            if group.group.radio() && !allow_radio {
+                return None;
+            }
             let at = group.stops.iter().position(|w| *w == focus)?;
-            let order = key_order(&group.group.cells, at, group.keys, step, control, group.rtl)?;
-            Some(order.into_iter().map(|i| group.stops[i].clone()).collect())
+            let order = group
+                .group
+                .order(at, group.keys, step, control, group.rtl)?;
+            Some((
+                order.into_iter().map(|i| group.stops[i].clone()).collect(),
+                group.group.radio(),
+            ))
         });
-        let Some(next) = next else { return false };
-        next.iter().any(|w| w.grab_focus());
+        let Some((next, radio)) = next else {
+            return false;
+        };
+        let moved = next.iter().find(|w| w.grab_focus());
+        if let Some(widget) = moved.filter(|_| radio) {
+            widget.downcast_ref::<Button>().unwrap().emit_clicked();
+        }
         window.set_focus_visible(true);
         true
     }
@@ -302,7 +321,7 @@ impl Wired {
         keys.connect_key_pressed(move |keys, key, _, mods| {
             let window = keys.widget().and_downcast::<Window>();
             let window = window.filter(|_| !arrows.heard.get());
-            match window.is_some_and(|w| arrows.press(&w, key, mods)) {
+            match window.is_some_and(|w| arrows.press(&w, key, mods, true)) {
                 true => Stop,
                 false => Proceed,
             }
@@ -355,6 +374,27 @@ pub(super) const TURNS: &str = r#"component App:
         button "Two"
 "#;
 
+#[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
+pub(super) const RADIOS: &str = r#"component App:
+  state choice = "B"
+  state log = "Picked"
+  action pick(value: string):
+    choice = value
+    log = `${log} ${value}`
+  view:
+    column:
+      button "Before"
+      row role="radiogroup" aria-label="Size":
+        box role="group" aria-selected=true:
+          button "A" role="radio" aria-checked=(choice == "A") press=pick("A")
+        button "B" role="radio" aria-checked=(choice == "B") press=pick("B")
+        button "More"
+      row role="group":
+        button "C" role="radio" aria-checked=false
+        button "D" role="radio" aria-checked=false press=pick("D")
+      text log
+"#;
+
 /// Each key in turn, and what has the focus after it.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
 pub(super) const KEYS: &[(&str, &str)] = &[
@@ -405,6 +445,9 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ("Home", "Left page"),
     ("shift+Tab", "Day 4"),
     ("Tab", "Left page"),
+    ("Tab", "Medium"),
+    ("Left", "Thick"),
+    ("Down", "Thin"),
     ("Tab", "Start"),
     ("Right", "Finish"),
     ("Right", "Start"),
@@ -431,6 +474,44 @@ pub(super) const KEYS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use layers::tests::{in_window, labelled, Hand};
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn radio_arrows_respect_prevention_and_press_once_on_gtk() {
+        let source = RADIOS.replace(
+            "  view:\n    column:",
+            r#"  action hear(key: string):
+    if key == "ArrowLeft":
+      preventDefault()
+      log = "Stopped"
+  view:
+    column keydown=hear:"#,
+        );
+        let name = "groups::tests::radio_arrows_respect_prevention_and_press_once_on_gtk";
+        in_window(name, contract::compile(&source).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            hand.focused("B").await;
+            hand.key("Left").await;
+            hand.shows("Stopped").await;
+            hand.focused("B").await;
+            hand.key("Right").await;
+            hand.shows("Stopped A").await;
+            hand.focused("A").await;
+            hand.key("Tab").await;
+            hand.focused("More").await;
+            hand.key("shift+Tab").await;
+            hand.focused("A").await;
+            hand.click("1", "C").await;
+            hand.focused("C").await;
+            hand.key("Right").await;
+            hand.shows("Stopped A D").await;
+            hand.focused("D").await;
+            hand.0.close();
+        });
+    }
 
     #[test]
     #[ignore = "requires an isolated X11 display with xdotool"]

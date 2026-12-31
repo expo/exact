@@ -8,7 +8,7 @@ before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
 
 Beside them, `@exact/convex` is a TypeScript package for
-[live Convex queries and sign-in](../docs/site/pages/typescript.md#use-convex).
+[live Convex queries, sign-in, paged lists and file uploads](../docs/site/pages/typescript.md#use-convex).
 Import it in `app.ts` and leave it out of `packages`.
 
 ## Where packages run
@@ -29,10 +29,9 @@ a host that cannot link these providers.
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps, can read the clipboard's text with
-  [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
-  macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
-  apps, can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  [`readText`](#exactclipboard), copy HTML with `writeHtml`,
+  copy addresses with `writeUrl` and report changes with `clipboardKinds`.
+  These apps and Windows apps can copy a picture with `writeImage` and [paste one](#paste-a-picture)
   with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
@@ -201,7 +200,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Linux | `scheduleLocal`, `cancelLocal`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Windows | `scheduleLocal` and `cancelLocal` |
@@ -951,8 +950,8 @@ Every host except Windows supports `readText`. On Windows, let a person
 paste into a text field. To receive what a person pastes into a field, use its
 [`paste` event](BUILTINS.md#read-the-html-of-a-paste), which needs no grant.
 
-Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
-web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
+Every host except Windows supports `writeHtml` and `writeUrl`. iOS, macOS,
+Android and Linux support `clipboardKinds`.
 All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -1301,12 +1300,13 @@ as `日`.
 
 `writeUrl` writes an absolute address, such as `https://example.org/a` or
 `mailto:ada@example.org`. A plain-text field gets the address. With a
-`title`, formatted text on Linux and the web gets a link that shows the
-title, for `http`, `https` and `mailto` addresses. On iOS, macOS and Linux,
+`title`, formatted text on Android, Linux and the web gets a link that shows the
+title, for `http`, `https` and `mailto` addresses. Android also uses the title
+as the clip label and offers the address as `text/uri-list`. On iOS, macOS and Linux,
 apps that take addresses, such as browsers, also get it as one. On iOS and
 macOS the title goes with that address, as its `public.url-name`. The call
 fails for an address without a scheme, or with a space in it. The code is
-`invalidArgument` on iOS and macOS, and `INVALID_URL` on Linux and the web.
+`invalidArgument` on iOS and macOS, and `INVALID_URL` on Android, Linux and the web.
 
 On Linux and the web, the writes of a Contract action run in order, and the
 last successful one stays on the clipboard. For example, `writeHtml` then
@@ -1385,12 +1385,12 @@ copy on this Mac. Android 13 and later
 Earlier versions have no system preview. Other apps can still paste
 a sensitive copy and a keyboard may keep it.
 
-Android limits the text and HTML together to 1,000,000 bytes per copy. On
+Android limits the text, HTML and link title together to 1,000,000 bytes per copy. On
 Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
 ASCII text. If the copy is too large, the previous clip stays in place.
 A failed `writeHtml` reports `TooLarge` through `failure(copied)?.code`.
-In `app.ts`, read the `code` of the error that it throws.
-The `writeText` statement has no reply.
+In `app.ts`, catch the error from `await writeHtml(...)` or `await writeUrl(...)`
+and read its `code`. The Contract statements `writeText` and `writeUrl` have no reply.
 
 #### Show Paste only when it can paste
 
@@ -1427,13 +1427,19 @@ component App:
 The answer is true for text that starts with, or contains, an address, also
 without `https://`, and for a copied link that has no text. A `mailto:`
 address counts too. The clipboard can change before the person chooses to
-paste, so check the text that `readText` returns. On Android, Windows and the
-web, always offer to paste.
+paste, so check the text that `readText` returns. On Windows and the web,
+always offer to paste.
 
-On iOS, macOS and Linux, `clipboardKinds` tells an app what the clipboard
+On iOS, macOS, Android and Linux, `clipboardKinds` tells an app what the clipboard
 holds without reading its contents or asking for permission. Its four flags
-are `text`, `url`, `html` and `image`. A copied file sets `url`. On iOS and
-macOS its name does not count as text, even beside a picture.
+are `text`, `url`, `html` and `image`. A copied file sets `url` on Linux, iOS
+and macOS. On iOS and macOS its name does not count as text, even beside a picture.
+
+Android checks the clip description when the window gains focus and whenever
+the clipboard changes while it has focus. The flags correspond to `text/plain`,
+`text/uri-list`, `text/html` and `image/*`, even for a sensitive copy. An
+address copied as plain text sets only `text`. The app receives neither the
+label nor the contents, and Android shows no paste notice.
 
 The values update when the app becomes active. While it is active, they
 follow the clipboard on Linux, and on iOS they follow what the app itself
@@ -1441,15 +1447,24 @@ copies. macOS does not report a change, so there they also update when a menu
 opens. When a copy with `expiresIn` runs out while the app stays in front,
 the flags keep their values until the app next becomes active or copies.
 
+The buttons below need `clipboard.write` and `clipboard.read` in `grants`.
+
 ```contract
-use clipboardKinds, ClipboardKinds from "@exact/clipboard"
+use clipboardKinds, ClipboardKinds, writeUrl, readText, ClipboardText from "@exact/clipboard"
 
 component App:
   resource kinds = clipboardKinds() as shape ClipboardKinds
+  mutation pasted as shape ClipboardText
+  action link:
+    writeUrl(url="https://example.org/tea", title="Tea")
+  action paste:
+    send pasted = readText()
   view:
     column:
-      if kinds.text:
-        text "There is text to paste"
+      button "Copy link" press=link
+      if kinds.text || kinds.url:
+        button "Paste" press=paste
+      text (match pasted { case some(c) => c.text ?? "No text", case none => "" })
 ```
 
 The web refuses it, because a page can learn what the clipboard holds only
@@ -2638,7 +2653,7 @@ playing `audio`.
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
 | `startVideoRecording` | `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
-| `setVideoRecordingMuted` | on iOS, macOS and the web: `muted: bool` | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 | `takeStillPhoto` | on Android: none | `string` | `media.camera` |
@@ -2656,7 +2671,7 @@ records for up to 30 seconds.
 The recording clock starts when the first picture and sound are both
 available. On iOS 16, video follows the app window’s orientation at the
 start of the take and defaults to portrait when the orientation is unknown.
-On iOS, macOS and the web, use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. After capture ends, a mute request fails and the file
 remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
@@ -2940,8 +2955,29 @@ no recording to stop, `failure(clip)?.code` reports only `error`.
 Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
 
-`exact check android` refuses `setVideoRecordingMuted`. That call is available
-on iOS, macOS and the web.
+To mute a take on Android, import `setVideoRecordingMuted` from
+`@exact/media` and add these actions to the component above.
+
+```contract
+  action mute:
+    setVideoRecordingMuted(muted=true)
+  action unmute:
+    setVideoRecordingMuted(muted=false)
+```
+
+Bind them with `button "Mute" press=mute` and `button "Unmute" press=unmute`.
+To start quietly on Android, call `setVideoRecordingMuted(muted=true)`
+immediately after `startVideoRecording()` in the same action. Android remembers
+the setting while the camera opens. A mute request after capture ends fails
+with `NotRecording`. You can still collect the file with `stopVideoRecording()`.
+
+The MP4 keeps one AAC track. To keep earlier sound from bleeding into a mute,
+the recorder can silence about a tenth of a second before the tap.
+After a mute, packets without a reliable capture time stay silent until
+Android supplies timestamps again. Android keeps capturing while the recorder
+writes silence, so the microphone privacy indicator stays on where available.
+Muting a take leaves other apps, system microphone settings and audio focus
+alone. Apps without a mute call keep using Android’s `MediaRecorder`.
 
 **Analyze frames during a recording on Android**
 
@@ -3163,10 +3199,11 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
-calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, `exactPage`, network requests, remote
-images and other native modules or views. They can use the
-[clipboard](#exactclipboard).
+calls such as `startActivity`. Linux reminder windows also exclude `openWindow`,
+network requests, remote images, other native modules or views and, with a
+collection, `exactPage`. They can use the [clipboard](#exactclipboard),
+[`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer events
+and controls such as `select` and checkboxes.
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
@@ -3518,7 +3555,7 @@ and on an ordinary tap.
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
 | [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android, Linux, Windows and web | The person activates a local reminder without a destination |
-| [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
+| [`pushmessage`](#register-for-push) | Standalone iOS with one window | A silent push or a push button reply arrives, even before a window opens |
 
 #### Hear a reminder tap
 
@@ -3807,6 +3844,9 @@ add the grant and mode to `app.json` and rebuild the app.
 A Swift module using `CKSyncEngine` needs only these entries alongside its
 CloudKit settings. To run a Contract action in a standalone iOS app with a
 single window, bind `pushmessage` on the outermost node of the root component.
+A local collection can wake for [incoming calls](packages/calls/README.md)
+through the Swift transport. It cannot run `pushmessage` because the
+collection host cannot track the action’s HTTP requests before a window opens.
 
 ```contract
 use pushmessage, PushMessage from "@exact/notifications"
@@ -3829,19 +3869,18 @@ Omit the alert, badge and sound.
 ```
 
 `e.data` is the JSON text of `data`, here `{"visitor":"arrived"}`. A missing
-value gives the text `null`. The action runs without user activation. If iOS
-starts the app in the background, the first window takes over the same session
-and shows the updated state.
+value gives the text `null`. For a silent push, `e.action` is empty. The action
+runs without user activation. If iOS starts the app in the background,
+the first window takes over the same session and shows the updated state.
 
 Use a declared HTTP source to send a request before the window opens. The
 [example app](packages/notifications/tests/wake/app.contract) queues a POST
 to a local server for each delivery. Exact waits up to 25 seconds for the
-sends issued by the push action, including time spent in the queue, before
-answering iOS. A mutation sent by that action can update state in `then`
-or `on failed`. Those handlers run after the push action returns, so Exact
-refuses further sends from them. Start each request in the push action or
-wait for a window. Keep sends to `app.ts` in a window action because the
-worker starts with the window.
+push action's sends, including time in the queue and any sends that start
+in `then` or `on failed`. All share the original deadline. At the deadline
+Exact reports failure to iOS and keeps changes already made. A late reply
+can still update the session. Keep sends to `app.ts` in a window action
+because the worker starts with the window.
 Delivery is best effort, so refresh when the app opens too.
 
 #### Exchange a native token for an Expo push token
@@ -3901,8 +3940,7 @@ token changes.
 
 On iOS and Android a push can carry buttons, such as Accept and Refuse, that
 answer without opening the app. A press sends one POST from native code, also
-with the app closed. No app code runs. Declare the address, the login and the
-buttons in `app.json`:
+with the app closed. Declare the address, login and buttons in `app.json`.
 
 ```json
 "notification_actions": {
@@ -3976,6 +4014,33 @@ notification.
 `unconfirmed` also shows when no login is stored, and then nothing is sent. After a lost
 reply the service may have stored the answer, so do not write that it was not
 sent. The host does not try again. A tap on either notification opens `navigate`.
+
+In a standalone iOS app with one window, you can also update the app
+before the window opens. Use the [background push settings](#register-for-push)
+and add the following binding to the root of the
+[two-button example](packages/notifications/tests/push-answer/app.contract).
+
+```contract
+use pushmessage, PushMessage, PushSubscription, subscribePush from "@exact/notifications"
+
+component App:
+  state lastAnswer = ""
+  action receive(e: PushMessage):
+    lastAnswer = e.action + e.data
+  view:
+    main pushmessage=receive width="100%" height="100%":
+      text lastAnswer
+      outlet
+```
+
+For Accept, `e.action` is `accept`. Send the reply as UTF-8 JSON. The field
+`e.data` holds the reply, including any extra fields such as the request ID, or the text
+`null` for 204. A refusal with a message also reaches the action. Use the
+reply to decide what changed. When the notice says `unconfirmed`, no
+action runs. The 25 seconds start at the press and include the native POST.
+If iOS ends the background task sooner, Exact stops waiting and keeps
+changes already made. Rebuild apps that used the data-only `PushMessage`
+before publishing an update that requires `action`.
 
 Your service has four things to do:
 

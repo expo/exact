@@ -1,0 +1,35 @@
+use super::*;
+use sha2::{Digest, Sha256};
+
+/// The engine compares the plan's own schema digest when it admits the plan.
+pub(crate) fn digest(runner: Runner, decorations: bool) -> String {
+    runner_digest(runner, STANDARD, decorations)
+}
+
+fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> String {
+    let fields = if decorations { "field decorations" } else { "" };
+    let lists =
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}{fields}");
+    #[cfg(feature = "video")]
+    let lists = if _runner == Runner::Video {
+        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
+    } else {
+        lists
+    };
+    Sha256::digest(lists)[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[test]
+fn runners_that_refuse_set_mode_have_a_different_protocol() {
+    let mut earlier = STANDARD.to_vec();
+    earlier.retain(|&rule| rule != "setMode");
+    for runner in [Runner::Plain, Runner::Standard] {
+        assert_ne!(
+            digest(runner, false),
+            runner_digest(runner, &earlier, false)
+        );
+    }
+}
