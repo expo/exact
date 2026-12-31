@@ -149,6 +149,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
+        P::GlassUnion => NotYet("Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
         P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),

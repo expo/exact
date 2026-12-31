@@ -331,6 +331,13 @@ internal class UrlConnectionLibraryHttpPool(
             bodyKind == LIB_HTTP_BODY_FILE ||
             bodyBytes.isNotEmpty()
         val sendsOutput = hasBody || (writes && parsed.method in setOf("POST", "PUT", "PATCH"))
+        if (writes && bodyKind == LIB_HTTP_BODY_STREAM && bodyLength == 0L) {
+            runOneShotEmptyWrite(
+                entry, parsed.copy(headers = parsed.headers + ("Content-Length" to "0")),
+                destKind, destPathStr, timeoutKind, timeoutMs, reportProgress,
+            )
+            return
+        }
         if (writes && !sendsOutput) {
             runOneShotEmptyWrite(
                 entry, parsed, destKind, destPathStr, timeoutKind, timeoutMs, reportProgress,
@@ -456,6 +463,13 @@ internal class UrlConnectionLibraryHttpPool(
                                 return
                             }
                             val toSend = if (bodyLength >= 0L) bodyLength else avail
+                            if (writes && toSend == 0L) {
+                                runOneShotEmptyWrite(
+                                    entry, parsed.copy(headers = parsed.headers + ("Content-Length" to "0")),
+                                    destKind, destPathStr, timeoutKind, timeoutMs, reportProgress,
+                                )
+                                return
+                            }
                             conn.setFixedLengthStreamingMode(toSend)
                             raf.seek(bodyOffset)
                             val buf = ByteArray(256 * 1024)

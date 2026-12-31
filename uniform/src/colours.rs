@@ -1,9 +1,9 @@
 //! The colours of a page that the scheme of its window does not decide alone: those of the platform, and
 //! those of a node that has a scheme of its own.
-use exact_painted::{Drawing, Figure};
+use exact_painted::{Drawing, Figure, Roles};
 #[cfg(exact_scene_admission)]
 use exact_scene::ColourScope;
-use exact_scene::Snapshot;
+use exact_scene::{Paint, Snapshot};
 use std::cell::Cell;
 
 /// What of a node a colour is for. The high contrast of a system replaces all of them but the last.
@@ -116,28 +116,24 @@ impl Colours<'_> {
     /// The drawing with the app's own colours alone, if it has others.
     pub(crate) fn shown(&self, drawing: &Drawing) -> Result<Option<Drawing>, &'static str> {
         let roles = drawing.roles;
-        let inks = drawing
-            .decor
-            .as_deref()
-            .map_or(&[][..], |decor| &decor.inks);
-        if !self.all && roles == Default::default() && inks.iter().all(|ink| ink.role == 0) {
+        let decor = drawing.decor.as_deref();
+        let inks = decor.map_or(&[][..], |decor| &decor.inks);
+        let runs = decor.map_or(&[][..], |decor| &decor.runs);
+        let mut all_roles = runs.iter().map(|run| run.roles).chain([roles]);
+        if !self.all
+            && all_roles.all(|roles| roles == Default::default())
+            && inks.iter().all(|ink| ink.role == 0)
+        {
             return Ok(None);
         }
         let mut drawing = drawing.clone();
         let node = drawing.node;
         let pair = |of, role: u8, own| self.pair(node, of, role.into(), own);
         if let Some(paint) = &mut drawing.paint {
-            let ground = [&mut paint.background_light, &mut paint.background_dark];
-            put(ground, |own| pair(Use::Ground, roles.background, own))?;
-            let edges = [
-                [&mut paint.top_light, &mut paint.top_dark],
-                [&mut paint.right_light, &mut paint.right_dark],
-                [&mut paint.bottom_light, &mut paint.bottom_dark],
-                [&mut paint.left_light, &mut paint.left_dark],
-            ];
-            for (edge, role) in edges.into_iter().zip(roles.borders) {
-                put(edge, |own| pair(Use::Edge, role, own))?;
-            }
+            self.paint(node, paint, &roles)?;
+        }
+        for run in drawing.decor.iter_mut().flat_map(|decor| &mut decor.runs) {
+            self.paint(run.node, &mut run.paint, &run.roles)?;
         }
         for ink in drawing.decor.iter_mut().flat_map(|decor| &mut decor.inks) {
             ink.colour = self.pair(ink.node, Use::Ink, ink.role.into(), ink.colour)?;
@@ -170,6 +166,23 @@ impl Colours<'_> {
             *tint = pair(Use::Tint, roles.tint, *tint)?;
         }
         Ok(Some(drawing))
+    }
+
+    /// The colours of a background and a border.
+    fn paint(&self, node: u32, paint: &mut Paint, roles: &Roles) -> Result<(), &'static str> {
+        let pair = |of, role: u8, own| self.pair(node, of, role.into(), own);
+        let ground = [&mut paint.background_light, &mut paint.background_dark];
+        put(ground, |own| pair(Use::Ground, roles.background, own))?;
+        let edges = [
+            [&mut paint.top_light, &mut paint.top_dark],
+            [&mut paint.right_light, &mut paint.right_dark],
+            [&mut paint.bottom_light, &mut paint.bottom_dark],
+            [&mut paint.left_light, &mut paint.left_dark],
+        ];
+        for (edge, role) in edges.into_iter().zip(roles.borders) {
+            put(edge, |own| pair(Use::Edge, role, own))?;
+        }
+        Ok(())
     }
 }
 

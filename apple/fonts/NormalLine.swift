@@ -40,7 +40,8 @@ func strutted(_ text: NSAttributedString, _ strut: UIFont, _ white: UInt32) -> N
   _ editor: UITextView, _ font: UIFont, _ attributes: [NSAttributedString.Key: Any]
 ) -> Bool {
   let height = (attributes[.paragraphStyle] as? NSParagraphStyle)?.maximumLineHeight ?? 0
-  editor.textLayoutManager?.usesFontLeading = height == 0 || font.leading <= 0
+  // A value write reapplies these attributes. Keep the editor's leading policy for system fonts.
+  if font.leading > 0 { editor.textLayoutManager?.usesFontLeading = height == 0 }
   guard height > 0, height == normalLineHeight(font), let offset = attributes[.baselineOffset]
   else { return false }
   let range = NSRange(location: 0, length: editor.textStorage.length)

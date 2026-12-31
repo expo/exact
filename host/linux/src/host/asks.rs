@@ -59,6 +59,20 @@ impl Forms {
         (web && tag == self.0.to_string()).then(|| format!("form\n{action}"))
     }
 
+    /// Never expose the private form address, even when a script requested the submission.
+    pub fn navigation(self, address: String, pressed: bool, all: bool) -> Option<String> {
+        if !(address.starts_with("https://") || address.starts_with("http://")) {
+            return None;
+        }
+        if let Some(form) = self.sent(&address) {
+            return pressed.then_some(form);
+        }
+        if pressed {
+            return Some(address);
+        }
+        all.then(|| format!("automatic\n{address}"))
+    }
+
     /// Capture before a handler can stop propagation. A cancelled submit builds no
     /// form data. Ignore FormData that a handler constructs during the submit itself.
     pub fn script(self, before: &str) -> String {
@@ -103,9 +117,21 @@ addEventListener("formdata", data => {{
 fn only_a_form_of_this_view_reports_its_action() {
     let forms = Forms(42);
     let to = "https://example.com/send?list=1#draft";
+    let submission = format!("https://form.invalid/42#{to}");
+    assert_eq!(forms.navigation(submission.clone(), false, true), None);
     assert_eq!(
-        forms.sent(&format!("https://form.invalid/42#{to}")),
+        forms.navigation(submission, true, true),
         Some(format!("form\n{to}"))
+    );
+    assert_eq!(forms.navigation(to.into(), false, false), None);
+    assert_eq!(
+        forms.navigation(to.into(), false, true),
+        Some(format!("automatic\n{to}"))
+    );
+    assert_eq!(forms.navigation(to.into(), true, true).as_deref(), Some(to));
+    assert_eq!(
+        forms.navigation("about:blank#end".into(), false, true),
+        None
     );
     for address in [
         format!("https://form.invalid/#{to}"),

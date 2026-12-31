@@ -94,6 +94,7 @@ macro_rules! selection_flags {
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
             pub reader_taps: Vec<usize>,
+            pub reader_automatic: Vec<usize>,
             pub reader_losses: Vec<usize>,
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
@@ -170,6 +171,7 @@ macro_rules! selection_flags {
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
                     reader_taps: exact_apple_tool::build::reader::tapped_links($plan),
+                    reader_automatic: exact_apple_tool::build::reader::automatic_links($plan),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
@@ -431,6 +433,7 @@ selection_flags! {
         slider_text: true derived(base.own_spinbutton || base.range_text),
         window_rotors: true [hint] from exact_core_plan::window_rotors(plan),
         list_rotors: true [hint] from exact_core_plan::list_rotors(plan),
+        glass_unions: true [hint] from exact_core_plan::glass_unions(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
         suggestions: true derived(base.slider_marks || base.field_suggestions),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
@@ -590,7 +593,7 @@ selection_flags! {
         block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
-        growing_textarea: true [hint] from selection::growing_textarea(plan),
+        growing_textarea: true [hint] from selection::editor_lines(plan),
         option_groups: true => "macosHasOptionGroups"
             from exact_core_plan::option_groups(plan).next().is_some(),
         option_lines: true => "macosHasOptionLines"

@@ -9,6 +9,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "app-code-direct")]
+mod app_code;
+#[cfg(feature = "services")]
+mod packages;
+
 const WAIT: Duration = Duration::from_secs(10);
 const RETIRED: &str = "[js:retired]";
 
@@ -54,6 +59,8 @@ component App:
 
 const NAMES: [&str; 5] = ["live", "reply", "more", "hold", "plain"];
 
+const PUMP: &str = "__exactLocalPump";
+
 /// What a script leaves out.
 const REST: &str = r#"
 if (!it.live) it.live = () => "";
@@ -64,21 +71,31 @@ if (!it.plain) it.plain = () => "";
 const { live, reply, more, hold, plain } = it;
 "#;
 
-struct Page {
-    host: Host<Script>,
+struct Page<C: Calls = Script> {
+    host: Host<C>,
     woken: mpsc::Receiver<()>,
 }
 
+/// What `dataActor` names.
+fn sources() -> Vec<String> {
+    ["live", "reply", "more", "hold"].map(String::from).to_vec()
+}
+
 /// The bundle that a build makes of `script`, which puts its functions in `it`.
-fn module(script: &str, grants: &[String], secrets: &[&str]) -> Vec<u8> {
+pub(crate) fn module(script: &str, grants: &[String], secrets: &[&str]) -> Vec<u8> {
     let (imports, script) = script.split_once("---").unwrap_or(("", script));
     let (globals, _) = include_str!("../../../../js/ts-build/src/exact-actor.mjs")
         .rsplit_once("export {")
         .unwrap();
     let start = format!("{imports}\n{globals}\nconst it = {{}};\n{script}\n{REST}");
-    let source = format!("{start}export {{ {} }};", NAMES.join(", "));
+    // What asks a package has the function that hears the reply.
+    let pump = script.contains(PUMP).then_some(PUMP);
+    let names: Vec<_> = NAMES.into_iter().chain(pump).collect();
+    let source = format!("{start}export {{ {} }};", names.join(", "));
     let range = start.len()..source.len();
-    let names = NAMES.map(|name| (name.into(), name.into()));
+    let names: Vec<_> = (names.iter())
+        .map(|name| (name.to_string(), name.to_string()))
+        .collect();
     let mut input = BundleInput::admit(&source, range.clone(), &names).unwrap();
     if imports.contains("exact:http") {
         input = input.with_http();
@@ -106,11 +123,16 @@ impl Page {
 
     fn on(network: Network, module: Vec<u8>, secrets: Option<Arc<dyn SecretStore>>) -> Self {
         let plan = contract::compile(APP).unwrap();
+        let files = Default::default();
+        let calls = Script::open(&plan, module, sources(), files, secrets, network).unwrap();
+        Self::with(plan, calls)
+    }
+}
+
+impl<C: Calls> Page<C> {
+    fn with(plan: Plan, calls: C) -> Self {
         let platform = crate::font::platform(&plan).unwrap();
         let links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
-        let sources = ["live", "reply", "more", "hold"].map(String::from).to_vec();
-        let files = Default::default();
-        let calls = Script::open(&plan, module, sources, files, secrets, network).unwrap();
         let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
         let mut host = Host::start_measured(plan, start, calls, (), (256, 144), links, platform)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -351,7 +373,7 @@ fn a_reply_shows_as_it_arrives_until_nobody_reads_it() {
     ends(&mut closed);
 }
 
-const TALK: &str = r#"let socket, heard = "";
+pub(crate) const TALK: &str = r#"let socket, heard = "";
 const hear = text => { heard += text + "|"; };
 it.reply = () => {
   socket = new Socket("ws://ADDRESS/feed", ["v2", "v1"]);
@@ -478,7 +500,7 @@ fn each_connection_checks_its_address_again_and_none_follows_a_redirect() {
     assert!(other.accept().is_err(), "the redirect was followed");
 }
 
-const TOOK_V1: &str = "Sec-WebSocket-Protocol: v1\r\n";
+pub(crate) const TOOK_V1: &str = "Sec-WebSocket-Protocol: v1\r\n";
 
 #[test]
 fn a_socket_talks_until_its_closing_handshake() {
