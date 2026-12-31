@@ -10,7 +10,7 @@ use exact_location::url::web_path_key;
 use exact_plan::{
     bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, ComponentDefsId,
     ComponentUsesId, HandlersId, HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan,
-    RegionKind, RegionsId, StrId, TimersRow, TypeKind, TypesId, Value,
+    RegionKind, RegionsId, StrId, TypeKind, TypesId, Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,8 +22,10 @@ use std::{
 };
 
 mod routing;
+mod timers;
 mod tree;
 pub(crate) use routing::{RouteArms, RouterCache};
+pub(crate) use timers::Timers;
 pub(crate) use tree::Place;
 
 /// Hash a declared type independently of its plan table indices.
@@ -198,42 +200,6 @@ pub(crate) struct Plan<'p> {
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
     pub(crate) facts: Facts,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Timers<'p> {
-    rows: &'p [TimersRow],
-    selected: Option<&'p [usize]>,
-}
-
-impl<'p> Timers<'p> {
-    fn original(&self, index: usize) -> usize {
-        self.selected.map_or(index, |ids| ids[index])
-    }
-
-    pub(crate) fn indices(&self) -> std::ops::Range<usize> {
-        0..self.selected.map_or(self.rows.len(), <[usize]>::len)
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &'p TimersRow> + '_ {
-        self.indices().map(|i| &self.rows[self.original(i)])
-    }
-
-    pub(crate) fn is_whole(&self) -> bool {
-        self.selected.is_none()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.indices().is_empty()
-    }
-}
-
-impl std::ops::Index<usize> for Timers<'_> {
-    type Output = TimersRow;
-
-    fn index(&self, index: usize) -> &TimersRow {
-        &self.rows[self.original(index)]
-    }
 }
 
 type Children = (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
