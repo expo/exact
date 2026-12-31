@@ -175,7 +175,9 @@ fn keyed_siblings_write_prefix_search_matches_linear_semantics() {
     let items: Vec<u32> = (0..paths.len() as u32).collect();
 
     let mut sib = Box::new(Siblings::<u32>::default());
-    sib.occurrences(&paths, &items, |a, b| a == b);
+    let (_, count, _, _) = allocations::measure(|| sib.occurrences(&paths, &items, u32::eq));
+    // One allocation per path and one for the parts vector.
+    assert!(count <= paths.len() + 1, "{count} allocations");
     let mut reads = BTreeSet::new();
     for (i, path) in paths.iter().enumerate() {
         assert!(sib
