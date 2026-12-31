@@ -29,16 +29,66 @@ namespace exact {
 
 struct Unit {};
 
+struct Header {
+    std::string name;
+    std::string value;
+};
+
+enum class NetErrorKind : int {
+    Other = EXACT_NET_ERR_OTHER,
+    Timeout = EXACT_NET_ERR_TIMEOUT,
+    NoConnection = EXACT_NET_ERR_NO_CONNECTION,
+    NameNotFound = EXACT_NET_ERR_NAME_NOT_FOUND,
+    Tls = EXACT_NET_ERR_TLS,
+    RefusedByGrant = EXACT_NET_ERR_REFUSED_BY_GRANT,
+    Cancelled = EXACT_NET_ERR_CANCELLED,
+    HttpStatus = EXACT_NET_ERR_HTTP_STATUS,
+    InvalidInput = EXACT_NET_ERR_INVALID_INPUT,
+    Protocol = EXACT_NET_ERR_PROTOCOL,
+    Unsent = EXACT_NET_ERR_UNSENT,
+};
+
+inline const char *net_error_kind_name(NetErrorKind k) noexcept {
+    return exact_net_error_kind_name(static_cast<int>(k));
+}
+
 struct Error {
     std::string code_;
     std::string message_;
+    NetErrorKind kind_ = NetErrorKind::Other;
+    std::optional<uint16_t> status_{};
+    std::vector<Header> headers_{};
 
     static Error code(std::string_view c, std::string_view m) {
-        return Error{ std::string(c), std::string(m) };
+        return Error{ std::string(c), std::string(m), NetErrorKind::Other, std::nullopt, {} };
+    }
+    static Error network(
+        std::string_view c, NetErrorKind k, std::string_view m,
+        std::optional<uint16_t> st = std::nullopt, std::vector<Header> hdrs = {}
+    ) {
+        return Error{ std::string(c), std::string(m), k, st, std::move(hdrs) };
     }
     static Error signed_out() { return code("E_SIGNED_OUT", "signed out"); }
     const std::string &code_str() const noexcept { return code_; }
     const std::string &message() const noexcept { return message_; }
+    NetErrorKind kind() const noexcept { return kind_; }
+    const char *kind_name() const noexcept { return net_error_kind_name(kind_); }
+    std::optional<uint16_t> status() const noexcept { return status_; }
+    const std::vector<Header> &headers() const noexcept { return headers_; }
+    std::optional<std::string_view> header(std::string_view name) const noexcept {
+        for (const auto &h : headers_) {
+            if (h.name.size() != name.size()) continue;
+            bool eq = true;
+            for (size_t i = 0; i < name.size(); i++) {
+                char a = h.name[i], b = name[i];
+                if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+                if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+                if (a != b) { eq = false; break; }
+            }
+            if (eq) return std::string_view(h.value);
+        }
+        return std::nullopt;
+    }
 };
 
 template <class T> class Result {
@@ -89,10 +139,18 @@ struct SpawnNode {
     void (*destroy_self)(SpawnNode *) = nullptr;
 };
 
+struct PendingTimeoutNode {
+    PendingTimeoutNode *prev = nullptr;
+    PendingTimeoutNode *next = nullptr;
+    bool linked = false;
+    void (*fire)(PendingTimeoutNode *) = nullptr;
+};
+
 struct CppRtState {
     exact_runtime *rt = nullptr;
     bool fatal = false;
     SpawnNode *spawns = nullptr;
+    PendingTimeoutNode *pending_timeouts = nullptr;
     void *user_app = nullptr;
     void (*destroy_app)(void *) = nullptr;
 
@@ -109,7 +167,32 @@ struct CppRtState {
         n->prev = nullptr;
         n->next = nullptr;
     }
+    void link_timeout(PendingTimeoutNode *n) noexcept {
+        if (n->linked) return;
+        n->linked = true;
+        n->prev = nullptr;
+        n->next = pending_timeouts;
+        if (pending_timeouts) pending_timeouts->prev = n;
+        pending_timeouts = n;
+    }
+    void unlink_timeout(PendingTimeoutNode *n) noexcept {
+        if (!n->linked) return;
+        if (n->prev) n->prev->next = n->next;
+        else if (pending_timeouts == n) pending_timeouts = n->next;
+        if (n->next) n->next->prev = n->prev;
+        n->prev = nullptr;
+        n->next = nullptr;
+        n->linked = false;
+    }
+    void drain_pending_timeouts() {
+        while (pending_timeouts) {
+            PendingTimeoutNode *n = pending_timeouts;
+            unlink_timeout(n);
+            if (n->fire) n->fire(n);
+        }
+    }
     void destroy_all_spawns() noexcept {
+        while (pending_timeouts) unlink_timeout(pending_timeouts);
         while (spawns) {
             SpawnNode *n = spawns;
             unlink_spawn(n);
@@ -781,10 +864,8 @@ inline Task<void> Promise<void>::get_return_object() noexcept {
 /* --- HTTP client (`co_await exact::http::get(url).send()`) --- */
 namespace http {
 
-struct Header {
-    std::string name;
-    std::string value;
-};
+using Header = exact::Header;
+using ErrorKind = exact::NetErrorKind;
 
 struct Reply {
     uint16_t status = 0;
@@ -1215,7 +1296,14 @@ inline void cpp_app_close(void *raw_state) noexcept {
     }
 }
 
+inline void cpp_post_events(void *raw_state, exact_runtime *) {
+    if (auto *st = static_cast<CppRtState *>(raw_state)) {
+        st->drain_pending_timeouts();
+    }
+}
+
 inline void *guarded_open(const exact_host *host, exact_hooks_ hooks) noexcept {
+    if (!hooks.post_events) hooks.post_events = &cpp_post_events;
 #ifdef __cpp_exceptions
     try { return exact_rt_open_(host, hooks); } catch (...) { return nullptr; }
 #else
@@ -1286,7 +1374,9 @@ template <class Fn> inline int32_t exact_cpp_try_direct_(Fn &&fn) noexcept {
 #define EXACT_EMIT_LIBRARY_CPP_(OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     EXACT_EMIT_LIBRARY_NAMED_(exact_library_cpp, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS)
 
+#include "exact_wait.hpp"
 #include "exact_services.hpp"
+#include "exact_streams.hpp"
 #include "exact_net.hpp"
 
 #endif /* EXACT_APP_HPP */
