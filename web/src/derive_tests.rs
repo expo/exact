@@ -882,6 +882,9 @@ component App:
         let checked = check ? "Yes" : "No"
         let caption = p.code != "" ? p.code : p.label
         let matchCode = p.code == (p.hidden ? p.label : "") ? "yes" : "no"
+        let packed = p.count * 3
+        let remainder = packed - 2
+        text remainder.toString()
         text caption
         text matchCode
         text order
@@ -898,7 +901,7 @@ component App:
         plan.facts.development = development;
         plan.facts.joined.set(true).unwrap();
         plan.facts.derive_cache.set(true);
-        for i in 0..15 {
+        for i in 0..17 {
             define(&plan, i).unwrap();
         }
         let script = format!(
@@ -925,6 +928,12 @@ if(d13('p',item(2,false))!=="P"||d13('p',item(2,false,""))!=="Apple") throw Erro
 if(deriveCache.size!==earlier+{extra}) throw Error("cached fallback");
 if(d14('p',item(2,false,""))!=="yes"||d14('p',item(2,true,""))!=="no") process.exit(12);
 if(deriveCache.size!==earlier+{extra}+1) process.exit(13);
+const total=count=>d16('p',item(count,false));
+if(total(2)!==4||total(0)!==-2) process.exit(14);
+let failure;
+try {{ total(Number.MAX_VALUE); }} catch (e) {{ failure=e; }}
+if(!failure?.message.includes("NonFiniteValue")||total(1)!==1) process.exit(15);
+if(deriveCache.size!==earlier+3*{extra}+1) process.exit(16);
 "#,
             prelude(&plan),
             runtime(false, false, false),

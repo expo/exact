@@ -792,12 +792,15 @@ fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
         let cheap = match i.op {
             LoadSlot | LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal
             | LoadLocal | DropLocal | Jump | JumpIfFalse | Return => true,
+            Neg | Add | Sub | Mul => !effects(plan, body).instance,
             Eq | Ne => numeric || empty_rhs && !effects(plan, body).instance,
             Lt | Gt | Le | Ge => numeric,
             LoadDerive => {
                 let child = &plan.derives[i.args[0] as usize];
                 child.owner.is_some()
-                    && plan.type_(child.ty).kind == TypeKind::Bool
+                    && (plan.type_(child.ty).kind == TypeKind::Bool
+                        || plan.type_(child.ty).kind == TypeKind::Number
+                            && !effects(plan, child.body).instance)
                     && row_scalar(plan, child.body, remaining)
             }
             _ => false,
