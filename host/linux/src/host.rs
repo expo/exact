@@ -968,6 +968,8 @@ impl<
         let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
         #[cfg(feature = "dialogs")]
         let spot = taken.as_ref().and_then(|_| self.keep_spots());
+        #[cfg(feature = "dialogs")]
+        let visit = self.navigation.visit;
         if let Some((revision, companion)) = taken {
             self.restore_panes();
             let held = self
@@ -1046,6 +1048,10 @@ impl<
         #[cfg(feature = "dialogs")]
         if let Some(spot) = spot {
             self.fix_focus(spot);
+        }
+        #[cfg(feature = "dialogs")]
+        if self.navigation.visit != visit {
+            self.leave_places();
         }
         #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {

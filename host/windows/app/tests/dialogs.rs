@@ -745,6 +745,61 @@ fn seeded_a_toolbar_button_that_its_dialog_removes_gives_its_neighbour_the_focus
     );
 }
 
+#[test]
+fn seeded_another_page_starts_tab_at_its_top() {
+    let mut display = open(
+        r##"routes nav:
+  home "/" Home:
+    item "/item/:id" Item
+component App:
+  view:
+    column align-items="start":
+      button "Menu"
+      button "Search"
+      outlet
+component Home:
+  action enter:
+    nav = push(nav, "/item/1")
+  view:
+    button "Open" press=enter
+component Item(id: string):
+  state off = false
+  action turn:
+    off = true
+  action next:
+    nav = replace(nav, "/item/2")
+  view:
+    column align-items="start":
+      text id
+      button "Off" press=turn disabled=off
+      button "Next" press=next
+      button "Below"
+"##,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Menu"),
+            ("Tab", "Search"),
+            ("Tab", "Open"),
+            // The page below keeps the focus, and its button has no name there.
+            ("Enter", ""),
+            ("Tab", "Off"),
+            // The same page goes on from the place.
+            ("Enter", "nothing"),
+            ("Tab", "Next"),
+            ("Enter", "nothing"),
+            ("Tab", "Menu"),
+            ("Tab", "Search"),
+            ("Tab", "Off"),
+            ("Enter", "nothing"),
+            ("Tab", "Next"),
+            ("BrowserBack", "nothing"),
+            ("Tab", "Menu"),
+        ],
+    );
+}
+
 const DRAWER: &str = r##"component App:
   view:
     column background-color="#fff" height="100%":

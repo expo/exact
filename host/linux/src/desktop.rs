@@ -259,7 +259,9 @@ impl WindowState {
         }
         let modal_changed = frame.dialog.is_some() != self.card.is_open();
         if modal_changed && frame.dialog.is_some() {
-            self.groups.groups.cover(&self.window, &self.widgets);
+            let mut shown = self.widgets.values();
+            let row = shown.find_map(|n| n.scroll.as_ref()?.focused_row());
+            self.groups.groups.cover(&self.window, &self.widgets, row);
             // Entries and scrollable editors give focus to an inner widget.
             self.return_to = gtk4::prelude::GtkWindowExt::focus(&self.window)
                 .filter(|widget| widget.is_ancestor(&self.body))

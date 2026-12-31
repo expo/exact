@@ -173,6 +173,20 @@ impl<
         }
     }
 
+    /// Tab starts at the top of another page. A dialog that stays open can still return the focus
+    /// to an element that is there.
+    pub(super) fn leave_places(&mut self) {
+        let mut dialogs = self.dialogs.take();
+        if let Some(dialogs) = &mut dialogs {
+            dialogs.start = None;
+            for opening in &mut dialogs.open {
+                let stands = |spot: &Spot| self.mount(spot.at) == Some(spot.focus);
+                opening.before = opening.before.filter(stands);
+            }
+        }
+        self.dialogs = dialogs;
+    }
+
     /// A dialog that `old` opened returns the focus to `next`.
     #[cfg(feature = "focus-groups")]
     pub(super) fn return_to(&mut self, old: Mount, next: Mount) {

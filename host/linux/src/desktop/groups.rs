@@ -244,7 +244,6 @@ impl Groups {
         }
         let lead = self.lead(window, direction);
         let mut passed = self.passed(window);
-        passed.extend(lead.as_ref().filter(|l| l.passed).map(|l| l.widget.clone()));
         passed.retain(|w| w.can_focus() && Some(w) != focus.as_ref());
         if passed.is_empty() && lead.is_none() {
             return false;
@@ -775,11 +774,7 @@ mod tests {
         });
     }
 
-    /// What holds the rows, or `column`.
-    const LIST: &str = "list virtualized=true height=400 estimated-item-height=36";
-
-    fn delete_rows(name: &str, around: &str) {
-        const SOURCE: &str = r#"component App:
+    const SOURCE: &str = r#"component App:
   state rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   state pending: number? = none
   derive target = match pending { case some(row) => row, case none => 0 }
@@ -799,15 +794,24 @@ mod tests {
         button "Remove" value="remove" commandfor="confirm" command="close"
         button "Cancel" commandfor="confirm" command="close"
 "#;
-        let source = SOURCE.replace(LIST, around);
-        in_window(name, contract::compile(&source).unwrap(), async {
+
+    /// What holds the rows, or `column`.
+    const LIST: &str = "list virtualized=true height=400 estimated-item-height=36";
+
+    const ROWS: Steps = &[
+        ("Delete 2", "shift+Tab", "Delete 1"),
+        ("Delete 5", "Tab", "Delete 6"),
+        ("Delete 7", "shift+Tab", "Delete 6"),
+        ("Delete 10", "Tab", "Delete 1"),
+    ];
+
+    /// The row to delete, then a key, and what has the focus after it.
+    type Steps = &'static [(&'static str, &'static str, &'static str)];
+
+    fn delete(name: &str, source: &str, steps: Steps) {
+        in_window(name, contract::compile(source).unwrap(), async move {
             let hand = Hand::opened("Delete 1").await;
-            for (row, key, next) in [
-                ("Delete 2", "shift+Tab", "Delete 1"),
-                ("Delete 5", "Tab", "Delete 6"),
-                ("Delete 7", "shift+Tab", "Delete 6"),
-                ("Delete 10", "Tab", "Delete 1"),
-            ] {
+            for &(row, key, next) in steps {
                 hand.click("1", row).await;
                 hand.focused("Remove").await;
                 hand.key("space").await;
@@ -825,14 +829,77 @@ mod tests {
     #[ignore = "requires an isolated X11 display with xdotool"]
     fn seeded_tab_goes_on_from_a_row_that_its_dialog_deleted_on_gtk() {
         let name = "groups::tests::seeded_tab_goes_on_from_a_row_that_its_dialog_deleted_on_gtk";
-        delete_rows(name, "column");
+        delete(name, &SOURCE.replace(LIST, "column"), ROWS);
     }
 
     #[test]
     #[ignore = "requires an isolated X11 display with xdotool"]
     fn tab_goes_on_from_a_list_row_that_its_dialog_deleted_on_gtk() {
         let name = "groups::tests::tab_goes_on_from_a_list_row_that_its_dialog_deleted_on_gtk";
-        delete_rows(name, LIST);
+        delete(name, SOURCE, ROWS);
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_tab_goes_around_to_the_place_of_a_deleted_row_on_gtk() {
+        let name = "groups::tests::seeded_tab_goes_around_to_the_place_of_a_deleted_row_on_gtk";
+        let source = SOURCE.replace("4, 5, 6, 7, 8, 9, 10]", "4]");
+        let steps = &[
+            ("Delete 1", "shift+Tab", "Delete 4"),
+            ("Delete 3", "Tab", "Delete 4"),
+            ("Delete 4", "Tab", "Delete 2"),
+        ];
+        delete(name, &source, steps);
+    }
+
+    /// The list paints these rows itself, and has no label for them.
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_tab_goes_on_from_a_deleted_row_of_a_painted_list_on_gtk() {
+        let source = r##"component App:
+  state rows = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+  state pending: number? = none
+  derive target = match pending { case some(row) => row, case none => 0 }
+  action ask(row: number):
+    pending = some(row)
+  action remove:
+    rows = rows.filter(row => row != target)
+    close("confirm")
+  view:
+    column width="100%" height="100%":
+      list virtualized=true height=324 estimated-item-height=36:
+        for row in rows key=row:
+          row height=36 width="100%" padding=0:
+            button `Row ${row}` press=ask(row) width="100%" height=36 background-color="#ffffff" border-width=0
+      dialog id="confirm" bind=pending aria-label="Delete the row?":
+        text `Delete ${target}?`
+        button "Remove" press=remove
+"##;
+        /// The innermost scroller is the list.
+        fn list(at: &Widget) -> Option<Widget> {
+            let mut children = std::iter::successors(at.first_child(), |w| w.next_sibling());
+            let inner = children.find_map(|w| list(&w));
+            inner.or_else(|| Some(at.clone()).filter(|w| w.is::<gtk4::ScrolledWindow>()))
+        }
+        let name = "groups::tests::seeded_tab_goes_on_from_a_deleted_row_of_a_painted_list_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let rows = |w: &Widget| list(w).is_some_and(|list| list.height() == 324);
+            let hand = Hand::shown(rows).await.unwrap();
+            // The first press is on a painted row, the next on the button that Tab reaches.
+            hand.click_in("1", &list(hand.0.upcast_ref()).unwrap(), 0.5)
+                .await;
+            for row in 5..8 {
+                hand.shows(&format!("Delete {row}?")).await;
+                hand.focused("Remove").await;
+                hand.key("space").await;
+                hand.eventually(|w| labelled(w.upcast_ref(), "Remove").is_none())
+                    .await;
+                hand.key("Tab").await;
+                hand.key("space").await;
+            }
+            hand.shows("Delete 8?").await;
+            hand.0.close();
+        });
     }
 
     #[test]

@@ -91,11 +91,17 @@ pub(super) struct Places {
 }
 
 impl Groups {
-    /// A dialog opens and takes the focus.
-    pub(super) fn cover(&self, window: &Window, widgets: &Widgets) {
+    /// A dialog opens and takes the focus. A list that paints its rows
+    /// itself names the `row` that had it.
+    pub(super) fn cover(&self, window: &Window, widgets: &Widgets, row: Option<Target>) {
         let mut places = self.places.borrow_mut();
         let start = places.as_mut().and_then(|places| places.start.take());
-        let place = Place::read(window, widgets).or(start.map(|(place, _)| place));
+        let row = row.map(|t| Place {
+            at: node(t),
+            side: Side::Own,
+        });
+        let place = row.or_else(|| Place::read(window, widgets));
+        let place = place.or(start.map(|(place, _)| place));
         if let Some(place) = place {
             let group = self.group_left_at(place.at);
             places.get_or_insert_default().opener = Some((place, group));
@@ -152,9 +158,9 @@ impl Groups {
 }
 
 pub(super) struct Lead {
-    pub widget: Widget,
-    /// The search must pass over the widget: it lies on the other side of the place.
-    pub passed: bool,
+    widget: Widget,
+    /// The search first passes over the widget: it lies on the other side of the place.
+    passed: bool,
 }
 
 impl Lead {
@@ -164,7 +170,16 @@ impl Lead {
         around()
             .zip(around().skip(1))
             .for_each(|(child, parent)| parent.set_focus_child(Some(&child)));
-        if !window.child_focus(direction) {
+        let off = self.passed && self.widget.can_focus();
+        if off {
+            self.widget.set_can_focus(false);
+        }
+        let found = window.child_focus(direction);
+        if off {
+            self.widget.set_can_focus(true);
+        }
+        if !found {
+            // Around the ends of the window, the search can reach the widget too.
             around().for_each(|w| w.set_focus_child(None::<&Widget>));
             window.child_focus(direction);
         }
