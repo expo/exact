@@ -293,9 +293,7 @@ final class WorkerCoreTextMeasurer {
         var content = inLanguage(attributed(text, ctFont, run.style.spacing), run, bytes)
         let fixedLH =
           fixedLH
-          ?? workerNormalLine(
-            self, &content, ctFont, field: paragraph.field == 1,
-            editorWidth: paragraph.field >= 2 ? offer : nil)
+          ?? workerNormalLine(self, &content, ctFont, field: paragraph.field == 1)
         let label = workerParagraph(self, content, paragraph.whitespace)
         width = fittingWidth(offer, label, paragraph.wrap, &breaks)
         let labelWidth = offer == 0 ? width : labelOffer
@@ -589,8 +587,7 @@ func measureWorkerCoreText(
   _: T, _: CFAttributedString, _: CGFloat?, _: () -> CTLine?
 ) -> CGFloat? { nil }
 @inline(__always) private func workerNormalLine<T: AnyObject>(
-  _: T, _: inout CFAttributedString, _: @autoclosure () -> CTFont, field: Bool,
-  editorWidth: Float? = nil
+  _: T, _: inout CFAttributedString, _: @autoclosure () -> CTFont, field: Bool
 ) -> CGFloat? { nil }
 @inline(__always) private func workerHasStrut<T: AnyObject>(_: T, _: CFAttributedString) -> Bool {
   false

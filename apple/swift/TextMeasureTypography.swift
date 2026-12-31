@@ -164,8 +164,7 @@ final class TextMeasurementResources {
         (height, baseline) = (line, 0)
         paragraph = buildParagraph()
       } else {
-        paragraph = strutted(
-          paragraph, resolveFont(p.strut), p.whitespace, editorWidth: p.field >= 2 ? width : nil)
+        paragraph = strutted(paragraph, resolveFont(p.strut), p.whitespace)
       }
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
