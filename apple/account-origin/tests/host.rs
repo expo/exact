@@ -30,6 +30,8 @@ mod origin_records;
 mod own_simulator;
 mod protocol;
 mod scenes;
+#[path = "../../tool/src/build/wall_clock.rs"]
+mod wall_clock;
 
 const HARNESS: &str = r#"
 import Foundation
@@ -689,8 +691,11 @@ final class SessionView: UIView {
     restored = restoring
   }
   func exportWindowRestorationActivity() -> NSUserActivity? { nil }
-  func take() {}
-  func dispose() {}
+  var updates = 0
+  func take() { updates += 1 }
+  func refuse(_ why: String) { fatalError(why) }
+  func sessionError() -> String { "clock refused" }
+  func dispose() { session = nil }
 }
 func sceneLocation(_: ScreenController, _ url: String, _ count: Int) -> String? {
   count > 1 || url.hasPrefix("callback:") ? nil : url
@@ -701,6 +706,7 @@ class ScreenController: UIViewController {
   var sessions: [SessionView] = []
   func openSessions(in area: CGRect) {}
 }
+func enableListPlacement(_: UnsafeMutableRawPointer) {}
 func attachRangeReader(_ view: SessionView, _ session: UnsafeMutableRawPointer) {}
 func measureText(
   _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
@@ -812,6 +818,7 @@ fn a_returning_scene_waits_for_its_account_and_consumes_the_activity_once() {
     let links = dir.path().join("Links.swift");
     let mut swift = APP.to_owned();
     origin_records::bind("exact_account_view_", &mut String::new(), &mut swift);
+    wall_clock::ios_account(&mut String::new(), &mut swift, true);
     std::fs::write(&links, swift).unwrap();
     let source = include_str!("../swift/AccountOriginStartup.swift");
     let early = source.replace("waitingForLogin(session) ? nil : ", "");

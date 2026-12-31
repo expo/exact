@@ -1340,8 +1340,9 @@
     },
     {
       "name": "functions", "format_extension": true, "function_extension": true,
-      "_comment": "A Contract fn of arithmetic on its number parameters, compiled once. CallFn runs its body with the top arity values as its first locals.",
+      "_comment": "A Contract fn compiled once. CallFn runs its body with the top arity values as its first locals. `form` 0 holds number operators on number parameters, which the call runs itself. Form 1 leaves a number and form 2 a bool. Their bodies read only their parameters, run on evaluator steps and call only the rows before them.",
       "fields": [
+        {"name": "form", "codec": "u8"},
         {"name": "arity", "codec": "u16"},
         {"name": "body", "codec": "code"}
       ]

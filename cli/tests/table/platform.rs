@@ -1090,7 +1090,7 @@ collection notes: Note key id origin:
 }
 
 #[test]
-fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
+fn every_host_takes_a_reminder_that_opens_a_page() {
     let source = br#"use scheduleLocal as post from "@exact/notifications"
 component Notes:
   action remind:
@@ -1109,18 +1109,7 @@ component Notes:
             &format!("exact check {host}"),
             &[("app.contract", source), ("app.json", manifest.as_bytes())],
         );
-        if host != "windows" {
-            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-            continue;
-        }
-        assert_ne!(out.exit_code, 0, "{host}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|e| e.message.contains("@exact/notifications")),
-            "{host} {:?}",
-            out.findings
-        );
+        assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
     }
 }
 
