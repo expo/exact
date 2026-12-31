@@ -3,7 +3,7 @@
 //! and gives no value, and an action is never an argument (D1, D10).
 
 use super::{
-    checks, component, err, failure, geometry, ids, infer, lists, literals, records, routes,
+    checks, component, err, failure, geometry, held, ids, infer, lists, literals, records, routes,
     shadows, strings, ComponentTypes, Ref, Scope, Shapes, Stdlib, Ty, TypeError, Types,
 };
 use contract_syntax::inline::calls::{shown, MARK};
@@ -177,8 +177,20 @@ pub(super) fn infer_call(
     if let (BUILTIN_SOME, [value]) = (name, args) {
         return match infer(value, scope, shapes) {
             Ok(option @ Ty::Option(_)) => Ok(option),
-            Ok(held) => Ok(Ty::Option(Box::new(held))),
-            Err(error) => infer(&lift_choice(value, &error).ok_or(error)?, scope, shapes),
+            Ok(t) => {
+                held::value(&t, value, "an optional value")?;
+                Ok(Ty::Option(Box::new(t)))
+            }
+            Err(error) => {
+                let Some(choice) = lift_choice(value, &error) else {
+                    return Err(error);
+                };
+                // The author wrote the arms without the added conversions.
+                infer(&choice, scope, shapes).map_err(|lifted| match lifted.id {
+                    "type-branches" => error,
+                    _ => lifted,
+                })
+            }
         };
     }
     if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {

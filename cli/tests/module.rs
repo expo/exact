@@ -16,6 +16,8 @@ mod installed;
 mod opened;
 #[path = "module/platform.rs"]
 mod platform;
+#[path = "module/speech.rs"]
+mod speech;
 
 /// The TypeScript build itself admits the import and its grant.
 #[cfg(unix)]
