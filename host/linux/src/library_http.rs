@@ -18,6 +18,14 @@ mod repair_tests;
 pub mod soup;
 #[cfg(target_os = "linux")]
 mod soup_ffi;
+#[cfg(all(test, target_os = "linux"))]
+mod soup_h2_bench;
+#[cfg(target_os = "linux")]
+mod soup_io;
+#[cfg(target_os = "linux")]
+mod soup_read;
+#[cfg(all(test, target_os = "linux"))]
+mod soup_review_tests;
 #[cfg(target_os = "linux")]
 mod soup_upload;
 pub mod staging;
