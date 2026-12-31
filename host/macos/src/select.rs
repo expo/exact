@@ -228,22 +228,14 @@ macro_rules! selection_flags {
                     text_root: _, uikit: _, quick: _, mac_updates: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
-                    app_services,
+                    app_services: _,
                     queries, mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
-                add("core.app_timers", app_services.timers);
-                add("core.app_life", app_services.life);
-                add("core.app_library_secrets", app_services.secrets);
-                add("core.app_files", app_services.files);
-                add("core.app_background", app_services.background);
-                add("core.app_packages", app_services.packages);
-                add("core.app_platform", app_services.platform);
-                add("core.app_streams", app_services.streams);
-                add("core.app_refresh", app_services.refresh);
+                crate::calls::add_app_service_capabilities(&self.archive_plan, &mut add);
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));

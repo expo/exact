@@ -789,9 +789,14 @@ component Login
             static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
             LIBRARY.get_or_init(|| {
                 let digest = scale_spec().digest();
-                exact_app::library::<Probe>(
-                    exact_app::exports_with_functions(&[], &[("scale", digest.as_str())]),
-                    &[exact_app::Function(scale_fn as *const std::ffi::c_void)],
+                exact_app::__private::library::<Probe>(
+                    exact_app::__private::exports_with_functions(
+                        &[],
+                        &[("scale", digest.as_str())],
+                    ),
+                    &[exact_app::__private::Function(
+                        scale_fn as *const std::ffi::c_void,
+                    )],
                 )
             })
         }

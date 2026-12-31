@@ -70,6 +70,22 @@ fn app_refusal(dir: &Path, error: exact_js_ts_build::BuildError) -> MacosAdmissi
     }
 }
 
+pub(crate) fn add_app_service_capabilities(
+    plan: &exact_apple_tool::build::CoreArchivePlan,
+    add: &mut impl FnMut(&'static str, bool),
+) {
+    let app_services = &plan.app_services;
+    add("core.app_timers", app_services.timers);
+    add("core.app_life", app_services.life);
+    add("core.app_library_secrets", app_services.secrets);
+    add("core.app_files", app_services.files);
+    add("core.app_background", app_services.background);
+    add("core.app_packages", app_services.packages);
+    add("core.app_platform", app_services.platform);
+    add("core.app_streams", app_services.streams);
+    add("core.app_refresh", app_services.refresh);
+}
+
 pub(crate) fn live_queries(plan: &Plan, dir: &Path, config: &MacosAppConfig) -> bool {
     config.rust_package.is_some()
         && !config.store

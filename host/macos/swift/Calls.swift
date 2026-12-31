@@ -35,7 +35,7 @@ final class MacCalls: AppWorker {
     return true
   }
 
-  func pump(_ host: SessionView) {
+  @MainActor func pump(_ host: SessionView) {
     guard draft != .paused else { return }
     // Keep the original revision until marked text commits or is cancelled. A live
     // refresh during composition could otherwise stamp stale text with a new revision.

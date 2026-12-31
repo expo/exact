@@ -18,7 +18,7 @@ internal inline fun PageSlot.read(): ByteArray? = null
 
 internal inline fun PageSlot.write(handle: Long) {}
 
-internal typealias AppCodeStreamSlot = Any
+internal class AppCodeStreamSlot private constructor()
 
 internal inline fun appCodeStreamPacer(
     activity: ExactActivity,

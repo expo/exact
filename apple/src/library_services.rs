@@ -15,7 +15,7 @@ use exact_library_session::{
 };
 use exact_plan::Value;
 use std::collections::BTreeMap;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::c_void;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
