@@ -66,6 +66,8 @@ struct Job {
     reply: Weak<Inbox>,
     #[cfg(feature = "account-actor")]
     sequence: u64,
+    #[cfg(feature = "account-actor")]
+    reader: Option<Arc<()>>,
     call: Option<Call<DoorCapability>>,
     #[cfg(feature = "account-files")]
     files: Option<crate::files::Partition>,
@@ -290,6 +292,8 @@ impl App {
             reply: Arc::downgrade(&worker.inbox),
             #[cfg(feature = "account-actor")]
             sequence: 0,
+            #[cfg(feature = "account-actor")]
+            reader: None,
             call: Some(call),
             #[cfg(feature = "account-files")]
             files,

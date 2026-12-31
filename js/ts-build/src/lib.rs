@@ -949,13 +949,6 @@ fn run_bundler(
                     .is_file()
                     .then(|| format!("--inject:./{ACTOR_GLOBALS}")),
             )
-            // A native account never calls the browser store's exchange hook.
-            .args(
-                snapshot
-                    .work
-                    .convex
-                    .then_some("--define:__exactConvexNative=true"),
-            )
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
             .arg(format!("--outfile={BUNDLE_FILENAME}"))

@@ -327,7 +327,7 @@ fn convex_actor_bytecode() {
 /// Compile the Convex apps of the TypeScript guide with a typed API in place of the generated one.
 /// The types are those of `@convex-dev/auth` 2.1.
 #[test]
-#[ignore = "needs convex from SDK_MATRIX and writes the admitted modules to CONVEX_LIVE, CONVEX_ACCOUNT and CONVEX_HTTP"]
+#[ignore = "needs convex from SDK_MATRIX and writes the admitted modules to CONVEX_LIVE, CONVEX_PAGES, CONVEX_FILES, CONVEX_ACCOUNT and CONVEX_HTTP"]
 fn convex_guide_bytecode() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let guide = &fs::read_to_string(root.join("docs/site/pages/typescript.md")).unwrap();
@@ -337,18 +337,20 @@ fn convex_guide_bytecode() {
         let (_, code) = text.split_once(&format!("```ts {name}\n")).unwrap();
         code.split_once("```\n").unwrap().0.to_owned()
     };
-    let origin = "wss://happy-animal-123.convex.cloud";
+    let origin = "happy-animal-123.convex.cloud";
     let entry = |heading: &str| {
         let source = block(heading, "app.ts");
         assert!(source.contains(origin));
-        source.replace(origin, "wss://a.example.test")
+        source.replace(origin, "a.example.test")
     };
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
     fs::create_dir_all(app.path().join("convex/_generated")).unwrap();
     write(
         "convex/_generated/api.ts",
-        r#"import { anyApi, type FunctionReference as F } from "convex/server"
+        r#"import { anyApi, type FunctionReference as F, type PaginationOptions, type PaginationResult } from "convex/server"
+import type { GenericId } from "convex/values"
+type Message = { _id: GenericId<"messages">; _creationTime: number; channel: string; body: string }
 type Tokens = { accessToken: string; refreshToken: string; refreshTokenExpiresAt: number; userId: string }
 type SignIn =
   | { status: "complete"; tokens: Tokens }
@@ -362,7 +364,12 @@ export const api = anyApi as unknown as {
   }
   messages: {
     list: F<"query", "public", { channel: string }, string[]>
+    page: F<"query", "public", { channel: string; paginationOpts: PaginationOptions }, PaginationResult<Message>>
     send: F<"mutation", "public", { channel: string }, null>
+  }
+  files: {
+    generateUploadUrl: F<"mutation", "public", {}, string>
+    save: F<"mutation", "public", { storageId: GenericId<"_storage"> }, null>
   }
 }
 "#,
@@ -385,6 +392,18 @@ export interface __ActorReads {{ connection: true; messages: true }}"
         "CONVEX_LIVE",
     );
 
+    write("app.ts", &entry("Load a Convex list page by page"));
+    let dts = "type Messages = { results: Array<{ id: string; body: string }>; status: string }
+export interface TypeScriptSources { messages(channel: string): Messages; older(channel: string): boolean }
+export interface __ActorReads { messages: true }";
+    convex_product(app.path(), dts, &["messages", "older"], "CONVEX_PAGES");
+
+    write("app.ts", &entry("Send a file to Convex"));
+    let dts = "export interface TypeScriptSources {
+  attach(path: string, type: string): Promise<string>; sent(): number
+}";
+    convex_product(app.path(), dts, &["attach", "sent"], "CONVEX_FILES");
+
     let dts = format!(
         "{connection}
 export interface TypeScriptSources {{
@@ -406,12 +425,12 @@ export interface __ActorReads {{ account: true; connection: true; messages: true
     convex_product(app.path(), &dts, &sources, "CONVEX_ACCOUNT");
 
     let page = entry("Sign in to Convex")
-        .replace("convexAuth }", "convexAuth, keptInStorage }")
         .replace(
             "convexAuth(api.auth))",
             "convexAuth(api.auth), keptInStorage(\"messages\"))",
         );
-    write("app.ts", &page);
+    let import = "import { keptInStorage } from \"@exact/convex/storage\"\n";
+    write("app.ts", &(import.to_owned() + &page));
     let refusal = convex_build(app.path(), &dts, &sources).unwrap_err();
     assert_eq!(refusal.message, exact_js_admit::CONVEX_KEPT_IN_PAGE);
 

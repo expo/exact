@@ -776,7 +776,10 @@ fn imported(
         let mut local = Vec::new();
         for (spec, bindings, at) in imports {
             let site = (file.clone(), line_span(&text, at));
-            if spec == "exact:http" || spec == "exact:fetch" {
+            if matches!(
+                &*spec,
+                "exact:http" | "exact:fetch" | exact_js_admit::CONVEX_UPLOAD
+            ) {
                 *grants = None;
             } else if spec.starts_with('.') {
                 let Some(target) = ts_file(&lexical(&dir.join(&spec))) else {
@@ -792,6 +795,7 @@ fn imported(
             } else if !spec.starts_with("exact:")
                 && !spec.starts_with("node:")
                 && spec != exact_js_admit::CONVEX
+                && spec != exact_js_admit::CONVEX_STORAGE
             {
                 let key = (dir.to_path_buf(), spec);
                 if bindings.star {

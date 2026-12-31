@@ -55,7 +55,10 @@ pub(crate) fn written(id: &str) -> Option<&'static str> {
         exact_js_admit::CONVEX => {
             Some(include_str!("../../../../modules/packages/convex/index.ts"))
         }
-        "@exact/convex/storage" => Some(include_str!(
+        exact_js_admit::CONVEX_UPLOAD => Some(include_str!(
+            "../../../../modules/packages/convex/upload.ts"
+        )),
+        exact_js_admit::CONVEX_STORAGE => Some(include_str!(
             "../../../../modules/packages/convex/storage.ts"
         )),
         _ => None,

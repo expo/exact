@@ -2730,7 +2730,9 @@ must be listed. An import used only for its type brings in no provider.
   Android. Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
-  Commands targeting a hidden or retired instance can fail.
+  Commands targeting a hidden or retired instance can fail. On Android, a
+  command fails while its view is scrolled off the screen or covered, and
+  `adb logcat -s Exact:W` shows `View command target is gone`.
 - On iOS, macOS, Android, Linux and the web, a command can answer its caller.
   Declare the type before `once`, as in `command undo() -> UndoResult once`,
   and [send it to a mutation](#get-the-answer-of-a-view-command). On tvOS, send
@@ -5871,6 +5873,9 @@ Explicit width and height work across hosts. When its preferred size
 changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
 macOS, with a `CGSize` in points. The host ignores stale mount updates.
+A widget can report a size from its constructor on, in Swift after
+`super.init(events: events)`, until `destroy()`. Of the sizes that it reports
+while the host creates it, the host uses the last, once the widget is in place.
 
 A widget that reports no size and gets none is 0 high on the native hosts, so
 nothing shows. To fill the space that is left with `flex=1`, give the `column`

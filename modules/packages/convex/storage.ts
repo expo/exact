@@ -1,199 +1,141 @@
+/** A sign-in that the page keeps. The guide is docs/site/pages/typescript.md. */
 import type { Kept } from "@exact/convex"
 
 /** The page passes the lifetime of its actor to the module. */
 declare const __exactLogin: { signal: AbortSignal }
 
-/** Keeps a refresh token in localStorage. Use a distinct name for each app on the origin. */
+/**
+ * Keeps a refresh token in localStorage. Use a distinct name for each app on the origin.
+ *
+ * The entry is an identifier, new for each sign-in, and the token. A tab changes it only while it
+ * holds the lock of that name, or to sign out after three seconds without the lock or an answer.
+ */
 export function keptInStorage(name: string): Kept {
   const item = "exact.convex " + name
   const { signal } = __exactLogin
-  // The identifier changes on sign-in, never on rotation. An empty one means this tab alone.
+  let page: Parameters<NonNullable<Kept["share"]>>[1]
+  // The identifier that this page follows. "" is nobody, or a sign-in that the browser cannot keep.
   let own: string | undefined
-  let last: string | undefined
+  let spent: string | undefined
+  let entering: Promise<unknown> | undefined
 
-  // A lock can pass to another tab before that tab sees the write in localStorage.
-  // Publish the rotation number with the lock manager until the next write or retirement.
-  let release: (() => void) | undefined
-  signal.addEventListener("abort", () => release?.())
+  const stored = (): [id: string, token: string] =>
+    JSON.parse(localStorage.getItem(item) ?? '["",""]')
 
-  function stored(): [string, string | undefined, number] {
-    const value = localStorage.getItem(item) ?? ""
-    const space = value.indexOf(" ")
-    if (space < 0) return ["", undefined, 0]
-    const [id, turn] = value.slice(0, space).split(".")
-    return [id, value.slice(space + 1), Number(turn) || 0]
-  }
-
-  function remove() {
-    release?.()
-    if (own && stored()[0] === own) localStorage.removeItem(item)
-  }
-
-  async function caughtUp<T>(run: () => Promise<T>) {
-    const { held = [] } = await navigator.locks.query()
-    while (!signal.aborted) {
-      let entry
-      try { entry = stored() } catch { return run() }
-      const [id, , turn] = entry
-      const prefix = item + " " + id + "."
-      const newer = held.some(({ name }) => name?.startsWith(prefix) && Number(name.slice(prefix.length)) > turn)
-      if (!id || !newer) return run()
-      await new Promise<void>(resolve => addEventListener("storage", () => resolve(), { once: true, signal }))
+  function save(id: string, token: string) {
+    own = id
+    try { localStorage.setItem(item, JSON.stringify([id, token])) } catch {
+      own = ""
+      // The next tab must not find a token that this one has spent.
+      try { localStorage.removeItem(item) } catch {}
     }
   }
 
-  async function locked<T>(run: () => Promise<T>): Promise<T | undefined> {
-    if (signal.aborted) return
-    if (!navigator.locks) return run()
-    // An actor's pending requests may never settle after retirement. Release its lock too.
+  function drop(id: string) {
+    if (stored()[0] === id) localStorage.removeItem(item)
+    if (own === id) own = ""
+  }
+
+  /**
+   * Gives up the lock when the sign-in or the actor ends, or fails after `ms`. `live` is false from
+   * then on.
+   */
+  async function locked<T>(run: (live: () => boolean) => Promise<T>, ms?: number) {
+    let live = true
     let quit!: () => void
-    const retired = new Promise<undefined>(resolve => { quit = () => resolve(undefined) })
+    const over = new Promise<undefined>(resolve => {
+      quit = () => { live = false; resolve(undefined) }
+    })
     signal.addEventListener("abort", quit)
-    try {
-      return await navigator.locks.request(item, { signal }, () => Promise.race([caughtUp(run), retired]))
-    } catch (error) {
-      if (!signal.aborted) throw error
-    } finally {
+    const turn = async () => live ? Promise.race([run(() => live), over]) : undefined
+    const work = page.until((navigator.locks ? navigator.locks.request(item, turn) : turn())
+      // The client of an ended actor would take an answer for the end of the session.
+      .then(answer => signal.aborted ? new Promise<never>(() => {}) : answer))
+    try { return await (ms ? page.within(ms, work) : work) } finally {
+      quit()
       signal.removeEventListener("abort", quit)
     }
   }
 
+  /** Follows a sign-in or a sign-out of another tab, or of the client before a reset. */
+  function look() {
+    let id: string
+    try { [id] = stored() } catch { return }
+    if (entering || id === (own ?? "")) return
+    own = ""
+    page.end("")
+    // The first call can still return what `end` cancelled.
+    void page.resume().then(signedIn => signedIn || page.resume()).catch(() => {})
+  }
+
   return {
     async read() {
+      if (entering) return null
       const [id, token] = stored()
       own = id
-      last = token
-      return token ?? null
+      return token || null
     },
+    // The calls below write under the lock.
+    async write() {},
     async remove() {
-      own ??= stored()[0]
-      remove()
-      own = ""
-      last = undefined
+      const id = own ?? stored()[0]
+      if (!id) return
+      // The package cancels what waits right after this call.
+      await null
+      await locked(async () => drop(id), 3000).catch(() => drop(id))
     },
-    async write(token) {
-      // The exchange has already saved a rotation before releasing its lock.
-      if (signal.aborted || last === token) return
-      const local = !own && last !== undefined
-      last = token
-      if (local) return
-      const current = own && stored()
-      if (current && current[0] !== own) return
-      const turn = current ? current[2] + 1 : 0
-      const id = own || crypto.getRandomValues(new Uint32Array(4)).join("-")
-      const mark = id + "." + turn
-      try {
-        localStorage.setItem(item, mark + " " + token)
-        own = id
-      } catch (error) {
-        // Never offer a spent token to the next tab.
-        remove()
-        own = ""
-        throw error
-      }
-      if (!turn || !navigator.locks) return
-      release?.()
-      const held = new Promise<void>(resolve => { release = resolve })
-      await new Promise<void>((ready, reject) => {
-        void navigator.locks.request(item + " " + mark, { signal }, () => {
-          ready()
-          return held
-        }).catch(reject)
-      })
-    },
-    exchange({ api, refresh, revoke, end, within }) {
-      let entering: Promise<boolean> | undefined
-      let leaving: object | undefined
-      let follows = false
-      const look = () => {
-        if (entering || leaving || signal.aborted) return
-        let id: string
-        try { [id] = stored() } catch { return }
-        own ??= ""
-        if (id === own) return
-        release?.()
-        end("", false)
-        void api.resume().catch(() => {})
-      }
-      const follow = () => {
-        if (follows) return
-        follows = true
-        addEventListener("storage", look, { signal })
-        addEventListener("pageshow", look, { signal })
-        look()
-      }
-      const store = this
+    share(auth, shared) {
+      page = shared
+      addEventListener("storage", look, { signal })
+      addEventListener("pageshow", look, { signal })
+      // A reset asks a new client for `account` again, but not for a `resume` that has answered.
+      queueMicrotask(look)
       return {
-        refresh(token) {
-          const id = own
-          return locked(async () => {
-            if (leaving || own !== id) return
-            if (id) {
-              const [current, newest] = stored()
-              if (current !== id || !newest) return
-              token = newest
+        signIn(mutate, ...login) {
+          own = ""
+          const run = locked(async live => {
+            try { localStorage.removeItem(item) } catch {}
+            const answer = await auth.signIn(mutate, ...login)
+            if (live() && "refreshToken" in answer) {
+              save(crypto.getRandomValues(new Uint32Array(4)).join(), answer.refreshToken)
             }
-            const next = await refresh(token)
-            if (next && own === id) await store.write(next.refreshToken).catch(() => {})
-            // A sign-out queued behind us needs the new token, but must not reopen the account.
-            if (!leaving) return next
-          })
+            return answer
+          }, 15_000).finally(() => { if (entering === run) entering = undefined })
+          entering = run
+          return run as ReturnType<typeof auth.signIn>
         },
-        api: {
-          ...api,
-          account() {
-            follow()
-            return api.account()
-          },
-          resume() {
-            const run = api.resume()
-            follow()
-            return run
-          },
-          signIn(...login: Parameters<typeof api.signIn>) {
-            leaving = undefined
-            // A successful sign-in replaces the whole entry, even if removal failed.
-            own = ""
-            const run = entering = api.signIn(...login)
-            follow()
-            return run.finally(() => {
-              if (entering !== run) return
-              entering = undefined
-              look()
+        async refresh(mutate, token) {
+          const id = own
+          return (await locked(async live => {
+            if (!id) return auth.refresh(mutate, token)
+            // Another tab's write can arrive after its lock. Convex Auth 2.1 accepts the token that
+            // was exchanged last until a newer one is used, and REFRESH_GRACE_MS (5 seconds) keeps
+            // such repeats out of its limit.
+            if (stored()[1] === spent) await new Promise<unknown>(resolve => {
+              addEventListener("storage", resolve, { once: true, signal })
+              setTimeout(resolve, 1000)
             })
-          },
-          async signOut() {
-            const request = leaving = {}
-            let removal: Promise<void> | undefined
-            const finish = () => {
-              if (leaving !== request || removal) return removal
-              end("", false)
-              return removal = store.remove()
-            }
-            const work = locked(async () => {
-              if (leaving !== request) return
-              let token = last
-              try {
-                const [id, newest] = stored()
-                own ??= id
-                if (id && id === own) token = newest
-              } catch {
-                // Try the last known token. Removal reports inaccessible storage.
-              }
-              if (token) await revoke(token).catch(() => {})
-              await finish()
-            })
-            try {
-              // If the server never answers, still sign out locally. A failed removal rejects.
-              await within(3000, work).catch(finish)
-              return leaving !== request && await api.resume().catch(() => false)
-            } finally {
-              if (leaving === request) {
-                leaving = undefined
-                look()
-              }
-            }
-          },
+            if (!live()) return
+            if (stored()[0] !== id) return look()
+            spent = stored()[1]
+            const next = await auth.refresh(mutate, spent)
+            if (!live()) return
+            if (stored()[0] !== id) return look()
+            if (next) save(id, next.refreshToken)
+            return next
+          }))!
+        },
+        async signOut(mutate, token) {
+          const id = own
+          await locked(async live => {
+            const [now, newest] = id ? stored() : []
+            await auth.signOut(mutate, now && now === id ? newest! : token).catch(() => {})
+            if (id && live()) drop(id)
+          }, 3000).catch(() => { if (id) drop(id) })
+          if (!entering) return
+          // The package then looks for a new sign-in, and connects it in the turn of its answer.
+          await entering.catch(() => {})
+          await new Promise(resolve => setTimeout(resolve))
         },
       }
     },

@@ -727,6 +727,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         })
     }
 
+    /// Whether a mounted row is laid out at another height than the index has for it.
+    pub(super) fn shows_unmeasured_row(&self, list: &List, index: &SizeIndex) -> bool {
+        let edge = list.options.size_edge();
+        list.mounted.iter().any(|m| match (m.child, m.slot) {
+            (Child::Row(i), Some(id)) => {
+                let frame = self.core.reader_frame(id);
+                frame.map(|frame| f64::from(frame[edge])) != index.height(i)
+            }
+            _ => false,
+        })
+    }
+
     /// Return the offset and target to prepare before publication. Preparation
     /// measures the visible rows without firing scroll or reach handlers.
     pub fn window_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {
