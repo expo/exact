@@ -915,3 +915,44 @@ fn a_reserved_secret_name_is_refused_at_its_source_line() {
     assert!(location.file.ends_with("keys.ts"), "{location:?}");
     assert_eq!((location.line, location.col), (5, 28), "{location:?}");
 }
+
+#[test]
+fn corpus_bun_checks_and_bundles_without_installed_tools() {
+    let Ok(version) = Command::new("bun").arg("--version").output() else {
+        eprintln!("SKIP: no Bun on PATH");
+        return;
+    };
+    let version = String::from_utf8(version.stdout).unwrap();
+    let dir = corpus_dir("two-file");
+    let (dts, sources) = compile_contract_seam(&dir.join("app.contract"));
+    let empty = tempfile::tempdir().unwrap();
+    let request = serde_json::json!({
+        "app_dir": dir, "contract_dts": dts, "sources": sources,
+        "dev": false, "skip_typecheck": false, "source_map": true
+    });
+    let mut driver = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
+        .env(TOOLS_DIR_ENV, empty.path())
+        .env("EXACT_TS_CHECKER", "bun")
+        .env("EXACT_TS_BUNDLER", "bun")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(driver.stdin.take().unwrap(), &request).unwrap();
+    let response = driver.wait_with_output().unwrap();
+    assert!(response.status.success());
+    let result: Result<[String; 4], serde_json::Value> =
+        serde_json::from_slice(&response.stdout).unwrap();
+    let [_, manifest, ibc, map] = result.unwrap();
+    assert!(!ibc.is_empty());
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let tools = &manifest["tools"];
+    assert_eq!(tools["bundler"]["name"], "bun");
+    assert_eq!(tools["bundler"]["version"], version.trim());
+    assert_eq!(tools["bundler"]["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(tools["bundler"], tools["checker"]);
+    assert_eq!(manifest["source_map_sha256"], hex(&Sha256::digest(&map)));
+    let map: exact_js_ts_build::SourceMap = serde_json::from_str(&map).unwrap();
+    assert!(map.sources.iter().any(|s| s == "helper.ts"));
+    assert!(!map.mappings.is_empty());
+}

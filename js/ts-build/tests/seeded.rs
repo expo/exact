@@ -346,11 +346,8 @@ fn seeded_checker_variable_names_a_program_on_path() {
     let driver = Path::new(env!("CARGO_BIN_EXE_exact-ts-build"));
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let suffix = env::consts::EXE_SUFFIX;
-    for tool in ["bin/esbuild", "lib/tsc"] {
-        let tool = dir.path().join(format!("{tool}{suffix}"));
-        fs::create_dir_all(tool.parent().unwrap()).unwrap();
-        fs::write(tool, b"").unwrap();
-    }
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    fs::write(dir.path().join(format!("bin/esbuild{suffix}")), b"").unwrap();
     // The driver stands in for a Bun without `check`: it fails and prints only to stderr.
     // Windows tools often report the suffix in capitals.
     let name = format!("Bun{}", suffix.to_uppercase());
@@ -370,6 +367,7 @@ fn seeded_checker_variable_names_a_program_on_path() {
         let out = Command::new(driver)
             .env(TOOLS_DIR_ENV, dir.path())
             .env(CHECKER_ENV, checker)
+            .env_remove("EXACT_TS_BUNDLER")
             .env("PATH", &programs)
             .stdin(fs::File::open(&request).unwrap())
             .output()
