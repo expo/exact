@@ -100,6 +100,11 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
             engine.resize_preferences(next);
         }
         attach(engine);
+        // Its window opens from the status item.
+        #[cfg(feature = "tray")]
+        if channels.entry.at_login() && api::status_item(engine.plan()) {
+            let _ = engine.keep_window(false, false, true, 0);
+        }
     });
     #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;

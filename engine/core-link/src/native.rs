@@ -405,6 +405,7 @@ pub fn enable_plan_updates(links: &mut String) {
         LEAF_REFRESH,
         NATIVE_SLOTS,
         TEXT_FIT,
+        HYPHENS,
         NUMERALS,
         VIEW_TIMELINES,
         KEYFRAME_WIRE,
@@ -419,6 +420,7 @@ pub fn enable_plan_updates(links: &mut String) {
         REQUEST_BODIES,
         LIVE_TIME,
         VISIBILITY_MOTION,
+        VISIBILITY_KEYFRAMES,
         TRANSITIONS,
         LOCALE_CHOICE,
         FULL_DATES,
@@ -826,7 +828,7 @@ pub(super) fn admit_product(
     }
     if !collection
         && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-        && super::canvas_visibility(plan)
+        && super::apple_visibility(plan)
     {
         links.columns = Some(super::apple_columns(host == AdmissionHost::AppKit));
     }

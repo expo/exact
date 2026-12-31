@@ -1116,6 +1116,7 @@ dependencies = [
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-metal",
+ "exact-motion",
  "exact-painted",
  "exact-scene",
  "exact-schema",

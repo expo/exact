@@ -4188,10 +4188,12 @@ Here is a small format to try. The file has the text `DOT`, then the red, green
 and blue of one colour. Put this in `modules/dots/web/image-decoder.mjs`:
 
 ```js
-export async function decode(file) {
+export async function decode(file, box) {
   if (String.fromCharCode(...file.subarray(0, 3)) !== "DOT") return null;
   if (file.length < 6) throw new Error("the dot ends early");
-  const width = 40, height = 30, data = new Uint8Array(width * height * 4);
+  const scale = Math.min(1, Math.max(box.width / 4000, box.height / 3000));
+  const width = Math.round(4000 * scale), height = Math.round(3000 * scale);
+  const data = new Uint8Array(width * height * 4);
   for (let i = 0; i < data.length; i += 4) data.set([...file.subarray(3, 6), 255], i);
   return { width, height, data, natural: { width: 4000, height: 3000 } };
 }
@@ -4210,21 +4212,37 @@ component App:
       text label
 ```
 
-- **What `decode` gets.** The bytes of the file, as a `Uint8Array`. It runs in a
-  worker of its own, one picture at a time. If the address changes during a
-  decode, the page stops the worker and starts a new one when needed.
+- **What `decode` gets.** The bytes of the file, as a `Uint8Array`, and the
+  `width` and `height` of the image's box in device pixels. A side that takes its
+  size from the picture, such as a height that the page does not set, is 2048.
+  `decode` runs in a worker of its own, one picture at a time. If the address
+  changes during a decode that no other image waits for, the page stops the worker
+  and starts a new one when needed.
 - **What it returns.** An `ImageBitmap`, or an object with `width`, `height` and
   `data`: the whole upright picture, four bytes per pixel in RGBA order, straight
   alpha and sRGB colour, top row first. An `ImageData` is such an object. If you
-  reduce the picture, keep the exact aspect ratio and give the original size
-  as `natural` for layout and `load`. For example, 4000 by 3000 can become
-  400 by 300. Omit `natural` to use the decoded size.
+  reduce the picture, keep its aspect ratio, with each side rounded to a whole
+  pixel, and give the original size as `natural` for layout and `load`. For
+  example, 4000 by 3000 can become 400 by 300. Omit `natural` to use the decoded
+  size.
   Return `null` for a format that the decoder does not know.
   Throw an error for a damaged file. The `error` action then runs with `"error"`,
   and the browser console has your message.
 - **When it runs.** After the browser has refused the picture. It never gets a
   JPEG, PNG, GIF, WebP or SVG. The page loads the decoder for the first picture
   that needs it, so other pages do not request it.
+- **Images that share.** Images of the same address share one download and one
+  decoded picture, for the largest box among them. When a box outgrows the pixels
+  and `natural` has more, `decode` runs again with the larger box. The smaller
+  picture stays until the new one is ready, or if that one fails. The app gets one
+  `load`. A decoder can ignore the box and always return the whole picture, but
+  each pixel takes four bytes of memory, so a photo of 12 megapixels takes 48 MB.
+- **Embedded apps.** An app built with [`--embed`](../web/REFERENCE.md) loads the
+  decoder from beside its `index.js`, also on a page in another folder or on
+  another origin. That origin has to send `Access-Control-Allow-Origin` with the
+  app's files. If the page has a `Content-Security-Policy`, allow `blob:` in its
+  `worker-src` for an app from another origin, and in its `img-src` and
+  `connect-src` for any.
 - **More than one decoder.** The page asks the modules in the alphabetical order
   of their names until one returns something other than `null`.
 - **Pictures from another site.** The page's script requests the file again, so

@@ -185,6 +185,7 @@ fn readers(plan: &str) -> Selection {
             send_keys,
             shared_derives: true,
             run_room: true,
+            font_leading: true,
             text_language: true,
             text_size_limit: true,
             decoration_ink: true,

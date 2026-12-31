@@ -44,6 +44,7 @@ thread_local! {
 /// Lets go of the letters that this thread keeps for its next page.
 pub fn forget_letters() {
     DRAWN.take();
+    crate::runs::forget();
 }
 
 /// What is drawn once as a mask that its colour is shown through, or as four rows of colours.
@@ -65,7 +66,11 @@ impl MaskKey {
             Item::Gradient(index) => Some(Self::Ramp(page.gradients[*index as usize].ramp.clone())),
             Item::Shadow(index) => Some(Self::Blurred(page.shadows[*index as usize].mask)),
             // The last two have any number.
-            Item::Quad(_) | Item::Image(_) | Item::Border(_) | Item::Shade(_) => None,
+            Item::Quad(_)
+            | Item::Image(_)
+            | Item::Border(_)
+            | Item::Shade(_)
+            | Item::Letters(_) => None,
         }
     }
 

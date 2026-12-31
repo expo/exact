@@ -257,23 +257,16 @@ extension SessionView {
       #else
         let session = snapshot.header.session
       #endif
-      #if UNIFORM
-        if let given = view.uniformPicture {
-          UniformPages.of(self)?.give(given.source, given.image)
-        }
-      #endif
+      view.lendPicture(to: self)
       self.queueImageSize(session, revision, id, n.generation, source, size)
       if let size, size.width > 0, size.height > 0 {
         refreshChromeImage(self, id, n.generation)
         notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view, size)
       }
     }
-    #if UNIFORM
-      // The view keeps its last picture until the new source has loaded.
-      if let last = view.uniformPicture {
-        UniformPages.of(self)?.give(last.source, last.image, standsIn: true)
-      }
-    #endif
+    // Its placeholder, which can be there before its view is on a page, or its last picture, which it
+    // keeps until the new source has loaded.
+    view.lendPicture(to: self, standsIn: true)
   }
   #if RESIDENT
     func releaseHeldImageReport() -> String? {

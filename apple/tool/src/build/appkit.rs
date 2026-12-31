@@ -111,7 +111,6 @@ func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target:
     swift.push_str(
         r#"let postAppScrolled = exact_session_scrolled
 @inline(__always) func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }
-@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }
 @inline(__always) func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }
 "#,
     );
