@@ -1848,7 +1848,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 Each physical side in the table has a logical spelling. Replace `top` with `block-start`, `bottom` with `block-end`, `left` with `inline-start` and `right` with `inline-end` throughout a value, including after `span-`. Keep `span-all` as written. In a right-to-left document, `inline-start` is right and `inline-end` is left. Physical sides stay fixed.
 
-The web follows the document direction. Linux and Windows menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android places panels and menus in a literal area, in the root view’s direction, and centers those without a `position-area` or a `position-anchor` on the screen.
+The web follows the document direction. Linux and Windows menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android places panels and menus in a literal area, in the root view’s direction, and centers a panel without a `position-area` or a `position-anchor` on the screen. On the web and Android, a `role="menu"` without a place of its own opens below its button.
 
 | Side | Values |
 | --- | --- |

@@ -155,6 +155,7 @@ mod match_guards;
 mod media;
 mod media_session;
 mod members;
+mod menu_look;
 mod menu_rows;
 mod midi;
 mod migrate;
