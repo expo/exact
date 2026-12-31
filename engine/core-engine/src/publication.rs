@@ -83,26 +83,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let paint = core.paint(site.declaration, row, [width, height]);
                 crate::native::transform(sides, node, row, paint.as_ref(), presentation);
             }
-            // An empty box keeps its frame. Inertness covers children too, so only
-            // a leaf or a control that owns its caption can take it unconditionally.
-            let inert = host.children.is_empty()
-                || site.node_type != NodeType::View as u8
-                || row.properties.flag(PropId::Inert as u16) == Some(true);
-            let flags = if inert {
-                exact_scene::flag::AUTHOREDINERT
-            } else {
-                0
-            };
-            let empty = Node::new(
-                node,
-                generation,
-                Kind::Box as u32,
-                flags,
-                x,
-                y,
-                width,
-                height,
-            );
+            let empty = visibility::empty_box(&host, &site, generation, [x, y, width, height]);
             return finish(empty, host.children);
         }
         if cfg!(exact_text_root) {
