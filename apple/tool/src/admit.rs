@@ -436,7 +436,7 @@ pub(crate) enum Unlinked {
     AccountCollection,
 }
 
-fn links_incoming_calls(plan: &Plan) -> bool {
+pub(crate) fn links_incoming_calls(plan: &Plan) -> bool {
     local::calls(plan)
         .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
 }
@@ -479,10 +479,10 @@ fn unlinked_providers(
     let calls = local::calls(plan).filter(|row| {
         let id = modules::provider_interface(plan.str(row.package));
         match session {
-            Unlinked::AccountCollection => false,
+            Unlinked::AccountCollection if transport.is_none() => false,
             Unlinked::Drawers => true,
             Unlinked::Collection if unresolved => false,
-            Unlinked::Collection => transport
+            Unlinked::Collection | Unlinked::AccountCollection => transport
                 .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
         }
     });
@@ -558,6 +558,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub video_cuts: bool,
     pub video_start: bool,
     pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
@@ -584,6 +585,7 @@ impl Playback {
         self.audio
             || self.video_policy
             || self.part
+            || self.video_cuts
             || self.video_start
             || self.poster
             || self.picture
@@ -649,6 +651,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_cuts(plan))
         .or(exact_apple_stamp::classify::unlinked_video_start(plan))
         .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
@@ -684,10 +687,11 @@ pub(crate) fn playback(
             && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
         audio_level,
         video_seek: video_seek.is_some(),
-        video_reports: events.is_some(),
+        video_reports: events.is_some() || exact_core_plan::native_tables::video_cuts(plan),
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        video_cuts: exact_core_plan::native_tables::video_cuts(plan),
         video_start: exact_core_plan::native_tables::video_start(plan),
         poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),

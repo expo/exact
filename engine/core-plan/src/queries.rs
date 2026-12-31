@@ -62,14 +62,17 @@ pub fn uses_show_picker(plan: &Plan) -> bool {
     calls_command(plan, "showPicker")
 }
 
-/// Whether each `showPicker` can name a file input, for a host that opens no other picker with it.
-/// `inactive` tells which elements the host never shows.
+/// Whether each `showPicker` can name a control that `opens` accepts. `inactive` tells which
+/// elements the host never shows.
 ///
 /// A computed id can resolve only at presentation. It admits a literal that names no other
-/// element, because the file input could have that id.
+/// element, because such a control could have that id.
 #[cfg(not(exact_core_product))]
-pub fn file_picker_targets(plan: &Plan, inactive: impl Fn(&Plan, NodesId) -> bool) -> bool {
-    let files: BTreeSet<_> = crate::file_inputs(plan).map(|id| id.0).collect();
+pub fn picker_targets(
+    plan: &Plan,
+    opens: impl Fn(&Plan, &exact_plan::NodesRow) -> bool,
+    inactive: impl Fn(&Plan, NodesId) -> bool,
+) -> bool {
     let (mut ids, mut others, mut computed) = (BTreeSet::new(), BTreeSet::new(), false);
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = NodesId(i as u32);
@@ -80,7 +83,7 @@ pub fn file_picker_targets(plan: &Plan, inactive: impl Fn(&Plan, NodesId) -> boo
         if inactive(plan, id) {
             continue;
         }
-        match (files.contains(&id.0), binding.direct_text(plan)) {
+        match (opens(plan, &node), binding.direct_text(plan)) {
             (true, Some(name)) => _ = ids.insert(name),
             (true, None) => computed = true,
             (false, Some(name)) => _ = others.insert(name),

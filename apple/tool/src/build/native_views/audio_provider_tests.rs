@@ -245,14 +245,47 @@ fn ios_calls_push_before_a_view_and_after_shutdown() {
         .collect::<Vec<_>>()
         .join("\n");
     run_provider(&fixture, &provider);
-    let fault = provider.replace(
-        "guard open?(failed) != false",
-        "guard open?(failed) != false || live",
-    );
-    let (_dir, mut seeded) = build_provider(&fixture, &fault);
-    let output = seeded.output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("without a session"));
+    for (from, to, caught) in [
+        (
+            "guard open?(failed) != false",
+            "guard open?(failed) != false || live",
+            "without a session",
+        ),
+        (
+            "if account == nil { describe(",
+            "if live { describe(",
+            "Caller shown before checking the login",
+        ),
+        (
+            "account?.reporting.contains(key) != true,",
+            "",
+            "A retry reused the UUID",
+        ),
+        (
+            "let login = account.current()",
+            "let login = account.current().flatMap({ _ in account.registration })",
+            "A delayed CallKit reply outlived the committed login",
+        ),
+        (
+            "account.busy = true",
+            "verify(\"\")",
+            "A busy lease decided a call",
+        ),
+        (
+            "pending.isEmpty || account?.busy == true",
+            "pending.isEmpty",
+            "A busy reader delivered another login's events",
+        ),
+    ] {
+        assert_eq!(provider.matches(from).count(), 1, "{from}");
+        let (_dir, mut seeded) = build_provider(&fixture, &provider.replace(from, to));
+        let output = seeded.output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{from}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains(caught),
+            "{output:?}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -317,7 +350,7 @@ fn collection_call_events_do_not_enable_clipboard_reads() -> crate::Result<()> {
 }
 
 #[test]
-fn account_call_events_explain_the_windowless_limit() -> crate::Result<()> {
+fn account_call_events_use_the_login() -> crate::Result<()> {
     let dir = history_app()?;
     let entry = dir.path().join("app.contract");
     let manifest = dir.path().join("app.json");
@@ -327,20 +360,74 @@ fn account_call_events_explain_the_windowless_limit() -> crate::Result<()> {
     doc["auth"] = account["auth"].clone();
     doc["app"] = account["app"].clone();
     fs::write(manifest, doc.to_string())?;
-    let source = fs::read_to_string(&entry)?.replace(
+    let history = fs::read_to_string(&entry)?.replace(
         "  order (id)",
         "  order (id)\n  partition account keep-sealed",
     );
-    fs::write(&entry, source)?;
+    let signed =
+        fs::read_to_string(root().join("modules/packages/calls/tests/ios/account.contract"))?;
+    fs::write(&entry, &signed)?;
+    let compile = || {
+        let contract::PortCompiled::Collection(app) =
+            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        else {
+            panic!()
+        };
+        app
+    };
+    let app = compile();
+    let plan = app.plan.plan();
+    contract::check_plan_target(plan, "ios", Some(&app.map), &entry).unwrap();
+    crate::admit::check_ios_product(plan, dir.path(), true, true, true, false).unwrap();
+    let packages = ios(plan, dir.path()).unwrap();
+    assert!(packages.launches());
+    let launch = packages.call_launch;
+    assert!(
+        launch.contains("requireCallRegistration(module)")
+            && launch.contains("accountCallHost(host)"),
+        "{launch}"
+    );
+
+    let windows = signed
+        .replace("Entry", "CallEntry")
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\":\n    detail \"/detail\"\ncomponent App:",
+        )
+        .replace(
+            "  action signOut:",
+            "  action signOut:\n    openWindow(\"/detail\")",
+        );
+    fs::write(&entry, windows)?;
+    let app = compile();
+    let why = "Account callEvents requires one iOS window";
+    let errors =
+        crate::admit::check_ios_product(app.plan.plan(), dir.path(), true, true, true, false)
+            .unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains(why)
+            && e.guidance
+                .as_deref()
+                .is_some_and(|g| g.contains("openWindow"))),
+        "{errors:?}"
+    );
+    let error = crate::build::origin::admit_ios_collection(&entry, app)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains(why) && error.contains("openWindow"),
+        "{error}"
+    );
+
+    fs::write(&entry, history)?;
     let errors = contract::compile_path_ported_for_target(&entry, "ios")
         .err()
         .unwrap();
     assert!(
         errors
             .iter()
-            .any(|error| error.message.contains("callEvents")
-                && error.message.contains("account")
-                && error.message.contains("local collection")),
+            .any(|e| e.id == "type-account-partition" && e.message.contains("exactAccount()")),
         "{errors:?}"
     );
     Ok(())

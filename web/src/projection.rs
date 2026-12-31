@@ -232,9 +232,9 @@ fn place_box(live: bool) -> String {
 }
 
 pub(crate) fn placement_script() -> String {
+    let place = crate::sanitize::escape_inline_script(&place_box(true));
     format!(
-        "<script>{{const s=document.currentScript,n=s.previousElementSibling;s.remove();{}}}</script>",
-        place_box(true)
+        "<script>{{const s=document.currentScript,n=s.previousElementSibling;s.remove();{place}}}</script>"
     )
 }
 

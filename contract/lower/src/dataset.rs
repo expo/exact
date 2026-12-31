@@ -493,7 +493,7 @@ pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
         "exact-slider-thumb-transition",
         "transition",
     ),
-    (HINT_SIZE, "exact-placeholder-size", "font-size"),
+    (HINT_SIZE, HINT_SIZE_KEY, "font-size"),
     ("::slider-thumb width", "exact-slider-thumb-size", "width"),
     (
         "::slider-thumb background-color",
@@ -536,6 +536,8 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Dataset key for the size of a text field's hint.
+pub const HINT_SIZE_KEY: &str = "exact-placeholder-size";
 pub(crate) const HINT_SIZE: &str = "::placeholder font-size";
 
 /// Use the field font's parser and relative units without changing its metrics.
@@ -662,22 +664,47 @@ pub(crate) fn paint_part(name: &str) -> bool {
 }
 
 impl Lowerer<'_> {
-    pub(crate) fn check_hint_size(&mut self, attr: &Attr) -> bool {
+    // Resolve fixed lengths before the dataset loses the distinction between
+    // numbers and text. The browser can then use the same rules for every arm.
+    fn resolve_hint_size(&self, value: &mut Expr, from_class: bool) -> Option<()> {
+        match value {
+            // An absent class leaves the hint at the editor's size.
+            Expr::None(_) if from_class => {}
+            Expr::Ternary(_, yes, no, _) => {
+                self.resolve_hint_size(yes, from_class)?;
+                self.resolve_hint_size(no, from_class)?;
+            }
+            Expr::Str(text, _) => {
+                if let Some((kind, values)) = crate::theme::measure_values(&self.cx, text) {
+                    let (exact_forma::Kind::Length, [length]) = (kind, values.as_slice()) else {
+                        return None;
+                    };
+                    text.clone_from(length);
+                }
+                hint_css(StyleValue::Text(text.as_str().into()))?;
+            }
+            Expr::Number(n, _) => {
+                hint_css(StyleValue::Number(*n))?;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
         let (id, message) = if !self.cx.web_target || self.profile == crate::Profile::Terminal {
             ("lower-attr-tag", "`::placeholder font-size` requires the web. Remove it to use the field's font size.")
         } else {
-            // Check the original type before the dataset turns numbers into strings.
-            let valid = match &attr.value {
-                Expr::Str(text, _) => hint_css(StyleValue::Text(text.as_str().into())).is_some(),
-                Expr::Number(n, _) => hint_css(StyleValue::Number(*n)).is_some(),
-                _ => false,
-            };
-            if valid {
-                return true;
+            let mut resolved = attr.clone();
+            if self
+                .resolve_hint_size(&mut resolved.value, from_class)
+                .is_some()
+            {
+                return Some(resolved);
             }
             (
                 "lower-attr-value",
-                r#"Use a literal `::placeholder font-size` such as 16, "0.9rem" or "-exact-body"."#,
+                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#,
             )
         };
         let error = LowerError {
@@ -689,7 +716,7 @@ impl Lowerer<'_> {
         if !self.errors.contains(&error) {
             self.errors.push(error);
         }
-        false
+        None
     }
 
     fn check_custom(&self, attr: &Attr, scope: &Scope) -> Result<(), LowerError> {
@@ -720,6 +747,7 @@ impl Lowerer<'_> {
         &mut self,
         tag: &str,
         attrs: &[Attr],
+        class_len: usize,
         scope: &Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -790,7 +818,12 @@ impl Lowerer<'_> {
         if let (Some(sites), "dialog") = (&mut self.sites, tag) {
             sites.backdrops.extend(crate::sites::Backdrop::of(attrs));
         }
-        for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+        let mut hint_size = None;
+        for (index, a) in attrs
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| paint_part(&a.name))
+        {
             if a.name == MAXLENGTH_BOUNDARY {
                 let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
                 let field = tag == "textarea"
@@ -939,8 +972,8 @@ impl Lowerer<'_> {
                         message: "`::placeholder font-size` styles a text field's hint. Use a text `input` or a `textarea`.".into(),
                         span: a.span,
                     });
-                } else if self.check_hint_size(a) {
-                    words.push(a);
+                } else {
+                    hint_size = self.check_hint_size(a, index < class_len);
                 }
                 continue;
             }
@@ -987,6 +1020,7 @@ impl Lowerer<'_> {
                 words.push(g);
             }
         }
+        words.extend(hint_size.as_ref());
         if words.is_empty() {
             return;
         }

@@ -618,7 +618,7 @@ $to.Dispose(); $copy.Dispose()
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines) | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
-| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input | `showPicker` with the `id` of another control |
+| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select` | `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
@@ -699,7 +699,7 @@ component Import:
       text problem
 ```
 
-To open the dialog from your own button or menu, give the input an `id` and [call `showPicker`](../controls.md#which-control-each-host-draws). The dialog opens only while the window is in front. The menu of a [notification area icon](#put-an-icon-in-the-notification-area) takes the front from the window, so a choice there opens no dialog.
+To open the dialog from your own button or menu, give the input an `id` and [call `showPicker`](../controls.md#which-control-each-host-draws). A `keydown` action can call it too. The dialog opens only while the window is in front. A choice in the menu of a [notification area icon](#put-an-icon-in-the-notification-area) brings the window back first, also when it was hidden or minimized.
 
 Choosing files counts as a press, so `input` and `change` can call `copyText` or `openURL`. If the copy fails, `error` can use the same press. Cancelling or failing to open the dialog gives no press. You can move to a text field during the copy. Switching to another window ends the press, even if you switch back.
 

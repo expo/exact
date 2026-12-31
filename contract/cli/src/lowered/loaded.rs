@@ -62,7 +62,7 @@ pub(super) fn compile_loaded_once(
     if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
-        } else if target == "ios" && file.collections().iter().all(|c| c.partition.is_none()) {
+        } else if target == "ios" {
             for module in &mut file.modules {
                 if module.package == exact_module_schema::local::calls::PACKAGE_ID {
                     exact_module_schema::local::bind_provider(module);
@@ -98,7 +98,7 @@ pub(super) fn compile_loaded_once(
         sources.manifest_bytes = bytes;
     }
     if sources.watch_entry {
-        sources.manifest = sources.manifest.as_ref().map(Manifest::without_renderer);
+        sources.manifest = sources.manifest.as_ref().map(Manifest::outside_window);
     }
     let manifest = sources
         .manifest

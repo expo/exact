@@ -1853,8 +1853,9 @@ Indent `color` beneath it to set the hint colour and alpha. On the field, the co
 can follow state. The field's own block takes precedence over its shared style.
 Without a colour, the platform chooses one.
 
-On the web, add a literal size such as `font-size=16` or `font-size="0.9rem"`
-to size the hint independently. Omit it on other hosts to use the field's size.
+On the web, size the hint independently with `font-size=16`, a length token
+with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
+Omit the size on other hosts to use the field's font.
 
 ```contract
 style Field

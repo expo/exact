@@ -469,6 +469,7 @@ impl Lowerer<'_> {
             self.note_transform(&a.value, a.span, *span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
+        self.check_video_cuts(tag, positional, expanded)?;
         let vertical =
             self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
@@ -1185,7 +1186,15 @@ impl Lowerer<'_> {
                 }
             }
         }
-        self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);
+        self.data_row(
+            tag,
+            expanded,
+            class_len,
+            scope,
+            locals,
+            &mut bindings,
+            &mut origins,
+        );
         // Two bindings for one row — a style's and the node's own, a
         // tag's fixed row and an attribute — the last one wins.
         let competing = crate::class::dedup_bindings(

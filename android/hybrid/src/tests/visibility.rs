@@ -75,37 +75,51 @@ fn dynamic_visibility_refuses_independent_children() {
 
 #[test]
 #[cfg(all(exact_native, exact_transforms))]
-fn immediate_visibility_keeps_the_slide_and_cancels_a_pending_hide() {
+fn visibility_keeps_the_slide_and_cancels_a_pending_hide() {
     use exact_scene::Transform;
-    let source = r#"
-component Drawer:
-  state open = true
-  state hidden = false
+    let task = r#"  state hidden = false
   task closing when !open:
     after(600, hide)
   action hide:
     hidden = true
   action toggle:
     open = !open
-    hidden = false
-  view:
-    column gap=12:
-      button "Menu" press=toggle
-      column(width="15rem", visibility=(hidden ? "hidden" : "visible"), translate=(open ? "0 0" : "100px 0"), transition="translate 600ms, visibility 0s"):
-        button "Settings" press=toggle
-"#;
+    hidden = false"#;
+    let toggle = r#"  action toggle:
+    open = !open"#;
     let viewport = Viewport {
         width: 390.,
         height: 844.,
         font: 16.,
     };
-    for (reverse, visibility) in [
-        (false, "visibility 0s"),
-        (true, "visibility 600ms, visibility 0s"),
-    ] {
-        let plan = contract::compile(&source.replace("visibility 0s", visibility))
-            .unwrap()
-            .encode();
+    let cases = [
+        (task, r#""translate 600ms, visibility 0s""#, None),
+        (
+            task,
+            r#""translate 600ms, visibility 600ms, visibility 0s""#,
+            Some(400),
+        ),
+        #[cfg(exact_android_canvas)]
+        (toggle, r#""all 600ms""#, None),
+        #[cfg(exact_android_canvas)]
+        (toggle, r#""translate 600ms, visibility 600ms""#, None),
+    ];
+    let closing = r#"(open ? "translate 600ms" : "translate 600ms, visibility 0s 600ms")"#;
+    let drawer = [None, Some(400), Some(699)].map(|at| (toggle, closing, at));
+    for (actions, list, reverse) in cases
+        .into_iter()
+        .chain(drawer.into_iter().filter(|_| cfg!(exact_android_canvas)))
+    {
+        let show = if actions == task { "!hidden" } else { "open" };
+        let plan = contract::compile(&format!(r#"component Drawer:
+  state open = true
+{actions}
+  view:
+    column gap=12:
+      button "Menu" press=toggle
+      column(width="15rem", visibility=({show} ? "visible" : "hidden"), translate=(open ? "0 0" : "100px 0"), transition={list}):
+        button "Settings" press=toggle
+"#)).unwrap().encode();
         let mut session =
             Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
         session.set_test_clock_ms(100.);
@@ -125,23 +139,23 @@ component Drawer:
         let due = session.next_deadline().unwrap();
         assert_eq!(due.at_ms, 700.);
         let scene = session.snapshot();
-        let (t, _) = scene.row::<Transform>(panel).unwrap();
-        assert_eq!(t.translate_timing.duration, 0.6);
-        if reverse {
-            session.set_test_clock_ms(400.);
+        let (transform, _) = scene.row::<Transform>(panel).unwrap();
+        assert_eq!(transform.translate_timing.duration, 0.6);
+        if let Some(at) = reverse {
+            session.set_test_clock_ms(at as f64);
             let scene = session.snapshot();
             assert!(session.press(
                 scene.header.revision,
                 settings,
                 scene.item(settings).unwrap().node.generation,
-                400
+                at
             ));
             session.take_and_acknowledge_delta().unwrap();
             assert!(session.next_deadline().is_none());
         }
         for now in [699, 700] {
             session.set_test_clock_ms(now as f64);
-            let hidden = now == 700 && !reverse;
+            let hidden = now == 700 && reverse.is_none();
             let outcome = session.wake_deadline(due.token, now);
             assert_eq!(
                 outcome,
@@ -152,13 +166,83 @@ component Drawer:
                 }
             );
             if hidden {
-                session.take_and_acknowledge_delta().unwrap();
+                assert!(!session.take_and_acknowledge_delta().unwrap().is_empty());
             }
             let scene = session.snapshot();
             let (geom, _, _) =
                 session.node_sent_geom(panel, &scene.item(panel).unwrap().node, None);
             assert_eq!(geom.wire_flags & FLAG_COVERED != 0, hidden);
             assert_eq!(scene.inert(settings), hidden);
+            if now == 700 {
+                assert_eq!(
+                    session.press(
+                        scene.header.revision,
+                        settings,
+                        scene.item(settings).unwrap().node.generation,
+                        now
+                    ),
+                    !hidden
+                );
+            }
         }
+    }
+}
+
+#[test]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+fn reduced_motion_finishes_a_drawer_hide() {
+    let plan = contract::compile(r#"component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Menu" press=toggle
+      column visibility=(open ? "visible" : "hidden") translate=(open ? "0 0" : "100px 0") transition="translate 600ms, visibility 0s 600ms":
+        button "Settings" press=toggle
+"#).unwrap().encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    for pending in [false, true] {
+        let mut session = Session::boot_with_inputs(
+            &plan,
+            1,
+            viewport,
+            Default::default(),
+            FixedMeasure,
+            crate::BootInputs {
+                reduced_motion: !pending,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        session.set_test_clock_ms(100.);
+        session.take_and_acknowledge_delta().unwrap();
+        let scene = session.snapshot();
+        let root = scene.item(session.roots()[0]).unwrap();
+        let menu = root.children[0];
+        let panel = root.children[1];
+        let settings = scene.item(panel).unwrap().children[0];
+        assert!(session.press(
+            scene.header.revision,
+            menu,
+            scene.item(menu).unwrap().node.generation,
+            100
+        ));
+        if pending {
+            session.take_and_acknowledge_delta().unwrap();
+            assert_eq!(session.next_deadline().unwrap().at_ms, 700.);
+            session.set_test_clock_ms(400.);
+            assert!(session.set_reduced_motion(true, 400));
+        }
+        session.take_and_acknowledge_delta().unwrap();
+        assert!(session.next_deadline().is_none(), "pending={pending}");
+        let scene = session.snapshot();
+        let (geom, _, _) = session.node_sent_geom(panel, &scene.item(panel).unwrap().node, None);
+        assert_ne!(geom.wire_flags & FLAG_COVERED, 0);
+        assert!(scene.inert(settings));
     }
 }

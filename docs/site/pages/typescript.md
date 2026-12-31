@@ -167,7 +167,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Use [`exact:fetch`](#read-a-reply-as-it-arrives) to read an HTTP response in parts.
+For an app with a collection, an [iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Use [`exact:fetch`](#read-a-reply-as-it-arrives) to read an HTTP response in parts.
 
 The web, Linux, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -1047,6 +1047,8 @@ resource reply = answer(question) when account.state == "signed-in" && question 
 
 Show `text reply`. In an app without a login, omit the account condition.
 
+In a [Mac or iPad app with several windows](windows.md#share-an-account-between-windows), keep `question` in the page’s own state. Each window has its own actor and reader. Closing a window or resetting its navigation stops its reply. The other windows keep reading. All windows share one token refresh, and signing out ends every reply.
+
 Start the request in the source or in `next()`, before the first `await`, so the account host can cancel it even before headers arrive. Leaving the page or replacing the question calls `return()`, which cancels the reader even during a read. Signing out or switching accounts clears the actor.
 
 The host adds the bearer only at the issuer origin and stops a response that echoes it. The account door handles a 401 challenge before releasing the reply. If the final status is 401, the body is empty.
@@ -1066,7 +1068,7 @@ In a standalone development app, return an [async iterator](#keep-a-client-on-th
 
 On macOS, two windows can [share a Swift store](platforms/macos.md#share-a-swift-store-across-mac-windows). Open one SQLiteData database per login and keep each window’s subscription on its own module.
 
-A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. On macOS, an account app can run TypeScript with a single-window development actor. It starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
+A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. On macOS, an account app can run TypeScript with a development actor. Each window starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
 
 Try it with a counter. Put these five files in a new app directory.
 
@@ -1484,6 +1486,17 @@ Without the tools, the web still builds the Words example and reports `web.ts-ch
 On iOS, Android, macOS, Linux and in [trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources), add `"env": ["API_BASE"]` to `app.json` and read `import.meta.env.API_BASE` in TypeScript. Use the name directly. You cannot copy the `env` object or look up a key with brackets. An app-owned module gets a setting [as an argument](../../@main/modules/AUTHORING.md#give-a-module-a-server-address).
 
 The build uses the first value it finds in the process environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`. The value ships in the bundle, so keep secrets out of it. Each declared name must be read in TypeScript or used as a [Contract API base](contract.md).
+
+A setting can also belong to a file that only the iPhone app carries. Every host counts the reads in `app.ts`, in [`share.ts`](../../@main/contract/reference/APP-JSON.md#handling-text-inside-the-ios-share-sheet) and in [`watchos.ts`](../../@main/contract/reference/APP-JSON.md#an-apple-watch-app). For example, with `"env": ["API_BASE", "SHARE_LABEL"]`, read `API_BASE` in `app.ts` and `SHARE_LABEL` in `share.ts`:
+
+```ts
+export function submitShared({ score }: { score: string }) {
+  const label = import.meta.env.SHARE_LABEL ?? "Saved";
+  return { outcome: "done", message: `${label}: ${score}` } as const;
+}
+```
+
+The web build accepts both names, although it does not carry `share.ts`. A name that none of these files and no API base reads is refused with `Remove unused SHARE_LABEL from app.json env`.
 
 ## Choose where logic goes
 

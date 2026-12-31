@@ -481,3 +481,7 @@ path = "tests/core_product_ibex.rs"
 [[test]]
 name = "vectors"
 path = "tests/vectors.rs"
+
+[[test]]
+name = "writes_once"
+path = "tests/writes_once.rs"

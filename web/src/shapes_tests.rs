@@ -703,12 +703,21 @@ fn inline_lists_share_the_builder_and_keep_their_own_keys() {
 }
 
 #[test]
-fn interned_functions_keep_their_component_prefix_and_arguments() {
-    let mut functions = ViewFunctions::with_prefix("card".into());
-    let name = functions.declare("v", "return v");
-    assert_eq!(functions.declare("v", "return v"), name);
-    assert_ne!(functions.declare("v,k", "return v"), name);
-    assert_eq!(functions.take().matches("function jcard").count(), 2);
+fn view_parts_share_functions_and_keep_their_arguments() {
+    let mut census = Census::default();
+    let mut local = ViewFunctions::default();
+    local.begin_part();
+    let name = local.declare("v", "return v");
+    let next = local.declare("v,k", &format!("return {name}(v)"));
+    let arm = exact_plan::ArmsId(0);
+    census.preemitted_arms.insert(arm, local.finish_part(next));
+    let shared = census.view_functions.declare("v", "return v");
+    assert_eq!(census.view_functions.declare("v", "return v"), shared);
+    assert_eq!(census.take_view_part(arm).as_deref(), Some("j1"));
+    assert_eq!(
+        census.view_functions.take(),
+        "function j0(v){return v}function j1(v,k){return j0(v)}"
+    );
 }
 
 #[test]
