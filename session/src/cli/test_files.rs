@@ -654,6 +654,26 @@ mod tests {
         assert!(result.result["tests"][0]["unknown"].is_string());
     }
 
+    /// The host that a command names chooses the steps, as `--target` does.
+    #[test]
+    fn a_named_host_runs_the_steps_of_its_own_blocks() {
+        let suite = "on ios\n  size 390x844\ntest \"greets\"\n  on windows\n    tap \"title\"\n  \
+            on web\n    back\n  expect text \"title\" == \"Hello\"\n";
+        let dir = folder(&[("app.contract", APP), ("app.test.contract", suite)]);
+        for (host, lines) in [
+            (None, [7, 8]),
+            (Some("web"), [7, 8]),
+            (Some("ios"), [2, 8]),
+            (Some("windows"), [5, 8]),
+        ] {
+            let mut command = request(dir.path(), &[]);
+            command.host = host;
+            let file = TestFile::read(&command, "app.test.contract".into(), None).unwrap();
+            let ran = file.tests[0].steps.iter().map(|step| step.span().line);
+            assert_eq!(ran.collect::<Vec<_>>(), lines, "{host:?}");
+        }
+    }
+
     #[test]
     fn live_failures_show_the_inputs_once_without_a_checkpoint() {
         let dir = folder(&[("app.contract", APP), ("app.test.contract", GOOD)]);

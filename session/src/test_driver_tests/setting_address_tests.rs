@@ -105,6 +105,17 @@ fn a_setting_the_app_would_refuse_is_refused_in_a_test_address() {
         }
     }
     let dir = app(r#""TEST_ADDRESS_BASE""#);
+    let entry = dir.0.join("app.contract");
+    // A step for another platform may name a setting that this app does not have.
+    for block in [
+        "on macos\n  fail fetch \"{env:TEST_ADDRESS_UNSET}\"\ntest \"shared\"\n  tap \"sign-in\"\n",
+        "test \"own\"\n  on macos\n    fail fetch \"{env:TEST_ADDRESS_UNSET}\"\n  tap \"sign-in\"\n",
+    ] {
+        let web = contract::app_tests(block, &entry, "web").unwrap();
+        assert_eq!(web[0].skipped.len(), 1, "{block}");
+        let error = contract::app_tests(block, &entry, "macos").unwrap_err();
+        assert!(error.message.contains("TEST_ADDRESS_UNSET"), "{error}");
+    }
     for url in ["https://api.example/{env:TEST_ADDRESS_BASE}", "{env:OPEN"] {
         let source = format!("test \"misplaced\":\n  fail fetch \"{url}\"\n");
         let error = parse(&dir.0, &source, CompileMode::Authored).unwrap_err();

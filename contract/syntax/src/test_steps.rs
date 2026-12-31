@@ -146,14 +146,6 @@ impl Step {
         }
     }
 
-    /// As [`Step::flat`], to change the steps.
-    pub fn flat_mut(&mut self) -> &mut [Step] {
-        match self {
-            Self::On { steps, .. } => steps,
-            step => std::slice::from_mut(step),
-        }
-    }
-
     /// The steps that run on `platform`: none for a block of other platforms.
     pub fn flat_on(&self, platform: &str) -> &[Step] {
         match self {
