@@ -585,8 +585,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -629,12 +629,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
 - `app.blood` on Linux (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.swift` on exact test (2026-12-30): Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on macOS (2026-12-30): Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on iOS (2026-12-30): Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on watchOS (2026-12-30): Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
-- `app.kt` on Android (2026-12-30): Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
-- `app.kt` on Web (2026-12-30): Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
 
 ### HTTP request bodies in parts and file transfers
 
@@ -647,8 +642,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -691,12 +686,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
 - `app.blood` on Linux (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.swift` on exact test (2026-12-30): Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on macOS (2026-12-30): Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on iOS (2026-12-30): Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on watchOS (2026-12-30): Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.kt` on Android (2026-12-30): Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.kt` on Web (2026-12-30): Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
 
 ### Background HTTP transfers
 
@@ -709,8 +699,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -748,11 +738,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on watchOS (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
 - `app.blood` on Linux (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.swift` on exact test (2026-12-30): Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on macOS (2026-12-30): Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on iOS (2026-12-30): Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on watchOS (2026-12-30): Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
-- `app.kt` on Android (2026-12-30): Kotlin helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
 
 ### WebSockets
 
@@ -765,8 +751,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -809,12 +795,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
 - `app.blood` on Linux (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.swift` on exact test (2026-12-30): Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on macOS (2026-12-30): Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on iOS (2026-12-30): Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on watchOS (2026-12-30): Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
-- `app.kt` on Android (2026-12-30): Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
-- `app.kt` on Web (2026-12-30): Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
 
 ### TCP and UDP sockets
 
@@ -827,8 +808,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -866,11 +847,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on watchOS (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
 - `app.blood` on Linux (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
 - `app.blood` on Windows (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.swift` on exact test (2026-12-30): Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on macOS (2026-12-30): Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on iOS (2026-12-30): Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
-- `app.swift` on watchOS (2026-12-30): Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
-- `app.kt` on Android (2026-12-30): Kotlin helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs.
+- `app.swift` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
 
 ### Collections beside app code
 
@@ -1029,8 +1006,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -1066,13 +1043,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-31): Blood device package bindings are owned by the Blood language lane.
 - `app.blood` on Linux (2026-12-31): Blood device package bindings are owned by the Blood language lane.
 - `app.blood` on Windows (2026-12-31): Blood device package bindings are owned by the Blood language lane.
-- `app.swift` on exact test (2026-12-31): Swift device package bindings are owned by the Swift language lane.
-- `app.swift` on macOS (2026-12-31): Swift device package bindings are owned by the Swift language lane.
-- `app.swift` on iOS (2026-12-31): Swift device package bindings are owned by the Swift language lane.
-- `app.swift` on watchOS (2026-12-31): Swift device package bindings are owned by the Swift language lane.
-- `app.kt` on exact test (2026-12-31): Kotlin device package bindings are owned by the Kotlin language lane.
-- `app.kt` on Android (2026-12-31): Kotlin device package bindings are owned by the Kotlin language lane.
-- `app.kt` on Web (2026-12-31): Kotlin device package bindings are owned by the Kotlin language lane.
+- `app.swift` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
 
 ### Platform handles on the main thread
 
@@ -1131,8 +1102,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -1175,13 +1146,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-31): Blood streams SDK is owned by the Blood language lane.
 - `app.blood` on Linux (2026-12-31): Blood streams SDK is owned by the Blood language lane.
 - `app.blood` on Windows (2026-12-31): Blood streams SDK is owned by the Blood language lane.
-- `app.swift` on exact test (2026-12-31): Swift streams SDK is owned by the Swift language lane.
-- `app.swift` on macOS (2026-12-31): Swift streams SDK is owned by the Swift language lane.
-- `app.swift` on iOS (2026-12-31): Swift streams SDK is owned by the Swift language lane.
-- `app.swift` on watchOS (2026-12-31): Swift streams SDK is owned by the Swift language lane.
-- `app.kt` on exact test (2026-12-31): Kotlin streams SDK is owned by the Kotlin language lane.
-- `app.kt` on Android (2026-12-31): Kotlin streams SDK is owned by the Kotlin language lane.
-- `app.kt` on Web (2026-12-31): Kotlin streams SDK is owned by the Kotlin language lane.
+- `app.swift` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
 
 ### Wake and refresh owned resources
 
@@ -1194,8 +1159,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -1238,13 +1203,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
 - `app.blood` on Linux (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
 - `app.blood` on Windows (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
-- `app.swift` on exact test (2026-12-31): Swift refresh SDK is owned by the Swift language lane.
-- `app.swift` on macOS (2026-12-31): Swift refresh SDK is owned by the Swift language lane.
-- `app.swift` on iOS (2026-12-31): Swift refresh SDK is owned by the Swift language lane.
-- `app.swift` on watchOS (2026-12-31): Swift refresh SDK is owned by the Swift language lane.
-- `app.kt` on exact test (2026-12-31): Kotlin refresh SDK is owned by the Kotlin language lane.
-- `app.kt` on Android (2026-12-31): Kotlin refresh SDK is owned by the Kotlin language lane.
-- `app.kt` on Web (2026-12-31): Kotlin refresh SDK is owned by the Kotlin language lane.
+- `app.swift` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
 
 ## Minimum OS requirements
 

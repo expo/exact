@@ -231,6 +231,67 @@ val exactApp = exactExport(::App, "notes", "addNote")
 - `reply.json(Note)` and `reply.json(Note.tableCodec)` decode strict RFC 8259 JSON without reflection or `kotlinx.serialization`, applying Contract defaults, skipping unknown fields, and throwing `E_JSON` with RFC 6901 paths on mismatch.
 - Requests outside `grants` fail with `E_NETWORK`. Plain HTTP, local-network, timeout, and browser CORS rules follow [`app.rs`](rust.md#send-a-request).
 
+### Stream replies, uploads, files, and background transfers
+
+Call `.open()` instead of `.send()` to inspect status and headers as soon as they arrive and pull chunks on demand with slow-reader backpressure. Use `Http.bodyChannel()` with `.bodyStream(...)` to stream request bodies, `.onProgress { ... }` for foreground byte counts, `.bodyFile(...)` / `.bodyFileRange(...)` and `.saveToFile(...)` to transfer files without copying bytes through Kotlin, and `Http.backgroundDownload(...)` / `Http.backgroundUpload(...)` with `Http.transferEvents()` for `JobScheduler` background transfers on Android that resume across suspension and relaunch (refused on the web):
+
+```kotlin
+// Pull response chunks lazily with backpressure
+Http.get(feedUrl).open().use { stream ->
+    while (true) {
+        val chunk = stream.chunk() ?: break
+        process(chunk)
+    }
+}
+
+// Stream a request body with foreground progress
+val (sender, body) = Http.bodyChannel()
+spawn {
+    sender.use {
+        it.send("part-1-")
+        it.send("part-2")
+    }
+}
+val reply = Http.post(uploadUrl)
+    .bodyStream(body)
+    .onProgress { p -> lastBytes = p.bytesDone }
+    .send()
+
+// Direct file upload, byte-range upload, and staged download
+Http.put(fileUrl).bodyFile("draft.bin").send()
+Http.put(rangeUrl).bodyFileRange("draft.bin", 0L, 4096L).send()
+val saved = Http.get(archiveUrl).saveToFile("archive.bin")
+
+// Background transfer persisting across suspension and relaunch (Android)
+Http.transferEvents().use { events ->
+    Http.backgroundDownload(archiveUrl, "offline.bin")
+        .id("offline-pack")
+        .start()
+    while (true) {
+        val ev = events.next() ?: break
+        if (ev is Http.TransferEvent.Completed && ev.id == "offline-pack") break
+    }
+}
+```
+
+When `kotlinx.coroutines` is linked on Android, `stream.asFlow()` and `events.asFlow()` adapt streaming replies and transfer events directly to `Flow`.
+
+### WebSockets and raw sockets
+
+Declare `"net.websocket wss://chat.example.com"` in `grants` to open library-owned WebSockets backed by Exact's non-blocking `Selector` + `SSLEngine` transport on Android and `WebSocketStream` / `WebSocket` on the web. Sockets outlive the call that opened them until closed or the library closes, support custom handshake headers (native), subprotocols, text/binary/ping/pong frames, receive backpressure, and `split()` into independent send and receive handles:
+
+```kotlin
+val sock = Socket.connect("wss://chat.example.com/live")
+    .protocol("chat.v1")
+    .open()
+val (tx, rx) = sock.split()
+tx.sendText("hello")
+val msg = rx.recv()
+val closed = tx.close(4001, "done")
+```
+
+When `kotlinx.coroutines` is linked on Android, `sock.asFlow()` and `rx.asFlow()` expose incoming messages as a cold `Flow<Socket.Message>`. For raw TCP and UDP sockets on Android, use `java.net.ServerSocket`, `java.net.Socket`, and `java.net.DatagramSocket` directly inside `blocking { ... }` under the host OS sandbox (refused on the web).
+
 ### Do several things at once
 
 On **Android and hostless `exact test`**, `app.kt` works directly with **`kotlinx.coroutines`** without name conflicts against `import exact.app.*`. Importing `kotlinx.coroutines.*` automatically links the bundled `kotlinx-coroutines-core-jvm` (or pin a specific version under `code.kotlin.dependencies` in `app.json`). Exact runs every `suspend` source on `ExactDispatcher`, so `coroutineScope`, `async`, `awaitAll`, and `withContext(Dispatchers.IO)` work natively and resume back on Exact's turn thread when off-thread work finishes:
@@ -277,7 +338,7 @@ If a call had already sent a write before a library failure, Exact reports `E_UN
 
 On Android, `app.kt` is an ordinary Android Kotlin file:
 
-- **Android SDK:** `import android.*` (for example `android.os.Build`, `android.util.Base64`, `android.net.Uri`, `android.graphics.Color`, `android.location.Location`) resolves automatically against the installed Android platform `android.jar` in `exact check android`, `exact dev android`, and `exact build android`. Call `androidContext<android.content.Context>()` (or `androidContextOrNull()`) to obtain the app's `Application` `Context`; current `Activity` handles await step 5c.
+- **Android SDK:** `import android.*` (for example `android.os.Build`, `android.util.Base64`, `android.net.Uri`, `android.graphics.Color`, `android.location.Location`) resolves automatically against the installed Android platform `android.jar` in `exact check android`, `exact dev android`, and `exact build android`. Call `androidContext<android.content.Context>()` (or `androidContextOrNull()`) for the app's `Application` `Context`, and use `Platform.mainThread { handles -> ... }` to reach the active `Activity` on the main thread.
 - **Sibling `.kt` files:** Place helper `.kt` files beside `app.kt`; Exact discovers and compiles them automatically, or list explicit relative paths under `code.kotlin.sources` in `app.json`.
 - **Maven and Android AAR packages without Gradle:** Declare Maven coordinates and optional repositories under `code.kotlin` in `app.json`:
 
@@ -408,6 +469,124 @@ Background.request("sync", Background.RequestSpec(earliestMs = 60_000L))
 
 On Android, Exact schedules tasks through `JobScheduler` (`LibraryBackgroundService`, honoring Android's 15-minute recurring minimum) and wakes `app.kt` headlessly without opening an activity or JavaScript engine.
 
+## Call device packages
+
+Declare packages under `packages` in `app.json` (and any grants they require), then import from `exact.packages`. Exact generates typed Kotlin bindings on both Android and WebAssembly only for the packages your app actually uses, so unused packages add zero bytecode or Wasm size:
+
+```kotlin
+import exact.app.*
+import exact.packages.Device
+
+val info = Device.getInfo()
+Device.networkChanges().use { events ->
+    val first = events.next()
+}
+```
+
+When `kotlinx.coroutines` is linked on Android, `Device.networkChanges().asFlow()` exposes package events as a `Flow` that unsubscribes automatically on cancellation.
+
+## Reach native UI on the main thread
+
+On Android, run a synchronous closure on the UI thread (`Looper.getMainLooper()`) with `Platform.mainThread`. Its `PlatformHandles` parameter (`handles.activity`, `handles.application`, `handles.classLoader`) is borrowed strictly for the closure and must not be stored past return (refused on the web):
+
+```kotlin
+val density = Platform.mainThread { handles ->
+    handles.activity?.resources?.displayMetrics?.density ?: 1.0f
+}
+```
+
+## Stream values to a screen and wake resources
+
+To push live updates to a Contract resource without polling, take a trailing `Stream<T>` (latest-value, coalesced to the display frame rate) or `EveryStream<T>` (every-value, lossless with bounded backpressure) parameter. Both handles are thread-safe (`push` / `trySend` / `send` / `sendBlocking`), transfer `Table<R>` without copying, and transfer `Bytes` by borrowed handle into a `string` resource. Because JVM and Wasm garbage collection is non-deterministic, Exact closes a stream cleanly when its source method returns unless you call `out.keepOpen()` and hold the handle on your app instance.
+
+Call `refresh("sourceName")`, `refreshMany(...)`, `refreshAll()`, or keep a thread-safe `Refresher` from `refresher()` to wake one or all Contract resources owned by this library from any thread:
+
+```json app.json
+{
+  "name": "LiveFeed",
+  "app": { "id": "com.example.livefeed", "name": "LiveFeed" }
+}
+```
+
+```contract app.contract
+type Price = {
+  amount: number,
+  currency: string,
+}
+
+component App:
+  resource price = livePrice() as shape Price
+  resource ticks = countTicks() as shape number
+  resource raw = rawChunk() as shape string else empty()
+  resource status = readStatus() as shape string else empty()
+  mutation bumped as shape string
+  action bump:
+    send bumped = bumpStatus()
+  view:
+    column padding=16:
+      text `${price.amount}:${price.currency}` testId="price"
+      text `${ticks}` testId="ticks"
+      text raw testId="raw"
+      text status testId="status"
+      button "Bump" press=bump testId="bump"
+```
+
+```kotlin app.kt
+import exact.app.*
+import exact.types.*
+
+class LiveFeedApp {
+    private var priceFeed: Stream<Price>? = null
+    private var count = 1
+
+    suspend fun livePrice(out: Stream<Price>) {
+        out.send(Price(amount = 10.0, currency = "USD"))
+        out.send(Price(amount = 25.0, currency = "USD"))
+        priceFeed = out.keepOpen()
+    }
+
+    suspend fun countTicks(out: EveryStream<Double>) {
+        for (n in 1..3) {
+            out.send(n.toDouble())
+        }
+        out.close()
+    }
+
+    suspend fun rawChunk(out: Stream<Bytes>) {
+        out.send(Bytes("ok"))
+        out.close()
+    }
+
+    fun readStatus(): String = "v$count"
+
+    suspend fun bumpStatus(): String {
+        count += 1
+        refresh("readStatus")
+        return "v$count"
+    }
+}
+
+val exactApp = exactExport(
+    ::LiveFeedApp,
+    "livePrice",
+    "countTicks",
+    "rawChunk",
+    "readStatus",
+    "bumpStatus",
+)
+```
+
+```contract app.test.contract
+test "Streams values and refreshes owned resources":
+  clock +50
+  expect text "price" == "25:USD"
+  expect text "ticks" == "3"
+  expect text "raw" == "b2s="
+  expect text "status" == "v1"
+  tap "bump"
+  expect text "status" == "v2"
+```
+
 ## Call Kotlin from TypeScript
 
 `app.ts` can call a synchronous top-level Kotlin function directly over zero-copy tables on Android, the web, and hostless `exact test`. List the function in `direct = listOf(...)`:
@@ -472,7 +651,7 @@ export function report(least: number): string {
 }
 ```
 
-To export both sources and direct functions from one file, write `val exactApp = exactExport(::App, "trips", "addTrip", direct = listOf("total"))`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, flat record, or `Table<T>`; returning `String` or `Unit` is refused at build time with a message saying so.
+To export both sources and direct functions from one file, write `val exactApp = exactExport(::App, "trips", "addTrip", direct = listOf("total"))`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, `String`, `Unit`, flat record, or `Table<T>`.
 
 A `Rows<T>` parameter passed to a direct function (and any row read from it) is valid only for the duration of that call; accessing it after the call returns throws `IllegalStateException`. Copy what needs to outlive the call with `orders.toList()` or `order.toOwned()`, or take `Table<T>` instead.
 
@@ -485,4 +664,4 @@ A `Rows<T>` parameter passed to a direct function (and any row read from it) is 
 | `exact test` (hostless) | Yes | Runs via `dlopen(libjvm)` with an isolated class loader per opening |
 | macOS, iOS, watchOS, Linux, Windows | Gap (2026-12-31) | Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped on macOS (1.30 MB static archive on `ios_simulator_arm64`) with 3.9–4.2 ms warm `dlopen` and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a separate ~1.0 GB `konanc` + LLVM distribution beyond `kotlinc`, and lacks JVM/Android APIs. Use [`app.swift`](swift.md), [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) on those hosts |
 
-Current limits for `app.kt` follow [the compiled-code limits](rust.md#platform-and-packaging-limits). Sockets and transfers remain open.
+Current limits for `app.kt` follow [the compiled-code limits](rust.md#platform-and-packaging-limits).

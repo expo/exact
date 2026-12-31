@@ -232,6 +232,68 @@ let exactApp = exactExport(App.self, "notes", "addNote")
 - `reply.json()` and `request.json(value)` encode and decode generated `ExactTypes` and `Table<T>` without `Codable` or Foundation. Unknown fields are skipped, Contract defaults apply, and mismatches throw `E_JSON` with an RFC 6901 pointer path (such as `/items/1/title`).
 - Requests outside `grants` fail with `E_NETWORK`. Plain HTTP rules, local-network grants, and idle timeouts follow the same rules as [`app.rs`](rust.md#send-a-request).
 
+### Stream replies, uploads, files, and background transfers
+
+Call `.open()` instead of `.send()` to inspect status and headers as soon as they arrive and pull chunks on demand with slow-reader backpressure. Use `HTTP.bodyChannel()` with `.bodyStream(_:)` to stream request bodies (full-duplex on HTTP/2 and supporting HTTP/1.1 servers), `.onProgress(_:)` for foreground byte counts, `.bodyFile(_:)` / `.bodyFileRange(_:start:length:)` and `.saveToFile(_:)` to move file payloads on the host without copying bytes through Swift, and `HTTP.backgroundDownload(_:to:)` / `HTTP.backgroundUpload(_:from:)` with `HTTP.transferEvents()` for `URLSession` background transfers that survive app suspension and relaunch:
+
+```swift
+// Pull response chunks lazily with backpressure
+let stream = try await HTTP.get(feedURL).open()
+for try await chunk in stream {
+  process(chunk)
+}
+
+// Stream a request body with foreground progress
+let (sender, body) = HTTP.bodyChannel()
+try ExactApp.spawn {
+  try? await sender.send("part-1-")
+  try? await sender.send("part-2")
+  sender.close()
+}
+let reply = try await HTTP.post(uploadURL)
+  .bodyStream(body)
+  .onProgress { p in lastBytes = p.bytesDone }
+  .send()
+
+// Direct file upload, byte-range upload, and staged download
+_ = try await HTTP.put(fileURL).bodyFile("draft.bin").send()
+_ = try await HTTP.put(rangeURL).bodyFileRange("draft.bin", start: 0, length: 4096).send()
+let saved = try await HTTP.get(archiveURL).saveToFile("archive.bin")
+
+// Background transfer persisting across suspension and relaunch
+let events = try HTTP.transferEvents()
+_ = try await HTTP.backgroundDownload(archiveURL, to: "offline.bin")
+  .id("offline-pack")
+  .start()
+for await ev in events {
+  if case .completed(id: "offline-pack", let status, _, _, _) = ev {
+    break
+  }
+}
+```
+
+### WebSockets and raw sockets
+
+Declare `"net.websocket wss://chat.example.com"` in `grants` to open library-owned WebSockets backed by `Network.framework` (`NWConnection` + RFC 6455 framing). Sockets outlive the call that opened them until closed or the library closes, support custom handshake headers, subprotocols, text/binary/ping/pong frames, pull-based receive backpressure, and `split()` into independent send and receive handles:
+
+```swift
+let sock = try await Socket.connect("wss://chat.example.com/live")
+  .header("X-Client", "exact")
+  .protocol("chat.v1")
+  .open()
+let (tx, rx) = sock.split()
+try await tx.sendText("hello")
+for try await msg in rx {
+  if case .text(let text) = msg {
+    handle(text)
+    break
+  }
+}
+let closed = try await tx.close(code: 4001, reason: "done")
+```
+
+For raw TCP and UDP sockets, use `Network.framework` or POSIX (`Darwin`) sockets directly inside `ExactApp.blocking { ... }` under the host OS sandbox.
+
 ### Do several things at once
 
 While one method awaits a reply, other calls proceed without waiting. Use Swift structured concurrency (`async let` or `withThrowingTaskGroup`) to run any number of requests in flight at once, and `ExactApp.spawn` for session-owned background work that outlives the calling source and ends when the library closes:
@@ -313,7 +375,7 @@ To use Swift packages, add either a standard `Package.swift` beside `app.swift` 
 - SwiftPM packages with resources (`Bundle.module` `.bundle`s), multi-slice dynamic or static `.xcframework` binary targets, C/C++ targets, and Swift macro compiler plugins are built, embedded, signed, and linked automatically. `-lc++` is linked only when a package contains C++ sources.
 - System frameworks listed in `code.swift.frameworks` (plus optional `libraries` and `flags`, with optional `ios`, `macos`, and `watchos` overrides) link into the app and into hostless `exact test`.
 - `code.swift.infoPlist` and `code.swift.entitlements` (top-level or under `ios`, `macos`, and `watchos`) merge into the app's `Info.plist` and code-signing entitlements on device and Simulator builds without duplicate keys: array keys (`UIBackgroundModes`, `LSApplicationQueriesSchemes`, `BGTaskSchedulerPermittedIdentifiers`, `UIAppFonts`, `com.apple.security.application-groups`, `keychain-access-groups`, `com.apple.developer.associated-domains`) union with Exact's entries, and scalar or dictionary keys override Exact's default. Any string value can read a build-time environment variable with `{"env": "VAR"}` so API keys stay out of `app.json`; an unset variable fails the build.
-- You can `import UIKit`, `import SwiftUI`, `import CoreML`, `import HealthKit`, `import CryptoKit`, `import Accelerate`, or any other Apple SDK framework directly in `app.swift`. Presenting native `SwiftUI` or `UIKit` views from `app.swift` waits for platform window and view-controller handles (step 5c).
+- You can `import UIKit`, `import SwiftUI`, `import CoreML`, `import HealthKit`, `import CryptoKit`, `import Accelerate`, or any other Apple SDK framework directly in `app.swift`, and access active window and view-controller handles on the main thread through `Platform.mainThread`.
 
 ## Timers, clock, and randomness
 
@@ -420,6 +482,134 @@ try await Background.request("sync", spec: Background.RequestSpec(earliestMs: 60
 
 On iOS, Exact registers `BGTaskScheduler` slots at launch and wakes `app.swift` headlessly without opening a screen or JavaScript engine.
 
+## Call device packages
+
+Declare packages under `packages` in `app.json` (and any grants they require), then `import ExactPackages`. Exact generates typed Swift bindings only for the packages your app actually uses, so unused packages add zero code or size:
+
+```swift
+import ExactApp
+import ExactPackages
+
+let info = try await ExactPackages.Device.getInfo()
+for try await net in try ExactPackages.Device.networkChanges() {
+  if net.connection == .wifi { break }
+}
+```
+
+Package event streams conform to `AsyncSequence` and unsubscribe automatically when the loop exits or the call is cancelled.
+
+## Reach native UI on the main thread
+
+Run a `@MainActor` closure on the host's main thread with `Platform.mainThread`. Its `PlatformHandles` parameter is non-copyable (`~Copyable`) and borrowed strictly for the closure so a dismissed screen cannot dangle:
+
+```swift
+let scale: Double = try await Platform.mainThread { handles in
+  #if os(iOS)
+    return Double(handles.window?.screen.scale ?? 1.0)
+  #elseif os(macOS)
+    return Double(handles.macosWindow?.backingScaleFactor ?? 1.0)
+  #else
+    return 1.0
+  #endif
+}
+```
+
+On iOS, `handles.windowScene`, `handles.window`, and `handles.viewController` provide the active `UIWindowScene`, `UIWindow`, and root `UIViewController`; on macOS, `handles.macosWindow` provides the active `NSWindow`.
+
+## Stream values to a screen and wake resources
+
+To push live updates to a Contract resource without polling, take a trailing `Stream<T>` (latest-value, coalesced to the display frame rate) or `EveryStream<T>` (every-value, lossless with bounded backpressure) parameter. Both handles are `Sendable` and can emit from any thread (`push` / `trySend` / `send` / `sendBlocking`), transfer `Table<R>` without copying, and transfer `Bytes` by borrowed handle into a `string` resource. Keep a `Stream` handle on `self` to leave the feed open after the method returns; dropping the last reference closes the stream cleanly.
+
+Call `refresh("sourceName")`, `refreshMany([...])`, `refreshAll()`, or keep a `Sendable` `Refresher` from `try refresher()` to wake one or all Contract resources owned by this library from any thread:
+
+```json app.json
+{
+  "name": "LiveFeed",
+  "app": { "id": "com.example.livefeed", "name": "LiveFeed" }
+}
+```
+
+```contract app.contract
+type Price = {
+  amount: number,
+  currency: string,
+}
+
+component App:
+  resource price = livePrice() as shape Price
+  resource ticks = countTicks() as shape number
+  resource raw = rawChunk() as shape string else empty()
+  resource status = readStatus() as shape string else empty()
+  mutation bumped as shape string
+  action bump:
+    send bumped = bumpStatus()
+  view:
+    column padding=16:
+      text `${price.amount}:${price.currency}` testId="price"
+      text `${ticks}` testId="ticks"
+      text raw testId="raw"
+      text status testId="status"
+      button "Bump" press=bump testId="bump"
+```
+
+```swift app.swift
+import ExactApp
+import ExactTypes
+
+final class LiveFeedApp {
+  private var priceFeed: Stream<Price>?
+  private var count = 1
+
+  func livePrice(_ out: Stream<Price>) async throws {
+    try await out.send(Price(amount: 10.0, currency: "USD"))
+    try await out.send(Price(amount: 25.0, currency: "USD"))
+    priceFeed = out
+  }
+
+  func countTicks(_ out: EveryStream<Double>) async throws {
+    for n in 1...3 {
+      try await out.send(Double(n))
+    }
+    out.close()
+  }
+
+  func rawChunk(_ out: Stream<Bytes>) async throws {
+    try await out.send(Bytes("ok"))
+    out.close()
+  }
+
+  func readStatus() -> String {
+    "v\(count)"
+  }
+
+  func bumpStatus() throws -> String {
+    count += 1
+    try refresh("readStatus")
+    return "v\(count)"
+  }
+}
+
+let exactApp = exactExport(
+  LiveFeedApp.self,
+  "livePrice",
+  "countTicks",
+  "rawChunk",
+  "readStatus",
+  "bumpStatus"
+)
+```
+
+```contract app.test.contract
+test "Streams values and refreshes owned resources":
+  clock +50
+  expect text "price" == "25:USD"
+  expect text "ticks" == "3"
+  expect text "raw" == "b2s="
+  expect text "status" == "v1"
+  tap "bump"
+  expect text "status" == "v2"
+```
+
 ## Use threads and the system
 
 `app.swift` is ordinary native Swift code. It can call Apple frameworks, open sockets, or run CPU work on background threads (`DispatchQueue.global()` or `Thread`), calling `try ExactApp.waker().wake()` to notify Exact when off-thread work completes. `grants` cover requests sent through Exact (`HTTP.get`, etc.) and do not confine native code directly.
@@ -488,7 +678,7 @@ export function report(least: number): string {
 }
 ```
 
-To export both sources and direct functions from one file, write `let exactApp = exactExport(App.self, "trips", "addTrip", direct: "total")`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, flat record, or `Table<T>`; returning `String` or `Void` is refused at build time with a message saying so. Throw `DirectError(code)` to report a non-zero error code to TypeScript.
+To export both sources and direct functions from one file, write `let exactApp = exactExport(App.self, "trips", "addTrip", direct: "total")`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, `String`, `Void` (or omitted return), flat record, or `Table<T>`. Throw `DirectError(code)` to report a non-zero error code to TypeScript.
 
 A `Rows<T>` parameter passed to a direct function (and any `RowRef` read from it) is valid only for the duration of that call; accessing it after the call returns traps. Copy what needs to outlive the call with `orders.toArray()` or `order.toOwned()`, or take `Table<T>` instead.
 
@@ -510,4 +700,4 @@ A `Rows<T>` parameter passed to a direct function (and any `RowRef` read from it
 | Web (`exact test web`) | Gap (2026-12-31) | Official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain, standard `wasm32-unknown-wasip1` links 11 MB `libswiftCore.a` + 1.1 MB `libswift_Concurrency.a` + 3.9 MB `libc`/`libc++`, and Embedded Swift forbids untyped `throws` and existential protocols used by `ExactApp`. Use [`app.kt`](kotlin.md), [`app.rs`](rust.md), or [`app.c`](c.md) on the web |
 | Linux, Windows | Gap (2026-12-31) | Neither OS ships the Swift runtime, so standalone releases must bundle ~8.3 MB stripped core (~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux or Windows build hosts. Use [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) |
 
-Current limits for `app.swift` follow [the compiled-code limits](rust.md#platform-and-packaging-limits). Sockets and transfers remain open.
+Current limits for `app.swift` follow [the compiled-code limits](rust.md#platform-and-packaging-limits).
