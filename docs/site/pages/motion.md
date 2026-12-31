@@ -149,22 +149,21 @@ component Drawer:
           button "Settings" press=toggle
 ```
 
-On iOS and macOS, a tooltip can fade out once when it appears. The label keeps its place. It leaves the screen and the accessibility tree after 600 ms. With Reduce Motion it starts hidden.
+To fade a tooltip in on iOS and macOS, start it hidden. With `both` fill it stays hidden during the delay. This label appears at half opacity after 500 ms and reaches full opacity at 750 ms. It stays visible through the fade-out and hides at 1250 ms. It keeps its place in the layout but leaves the accessibility tree. With Reduce Motion it starts hidden.
 
 ```contract
-keyframes fadeAway:
-  from opacity=1 visibility="visible"
+keyframes pulse:
+  from opacity=0 visibility="hidden"
+  50% opacity=1 visibility="visible"
   to opacity=0 visibility="hidden"
 
-component Repro:
+component App:
   view:
     column:
-      text "x" animation="fadeAway 600ms both"
+      text "Tooltip" animation="pulse 1s steps(2) 250ms both"
 ```
 
-To combine opacity and visibility on iOS and macOS, use just two stops and play one forward fade from visible to hidden with `both` fill. For a panel that can open again, use the transition above.
-
-With visibility alone you can delay a reveal, hide a label partway through and play the sequence backwards. This label stays hidden for the 250 ms delay and the first quarter of the animation. It appears just after 500 ms. The second play runs backwards.
+With or without opacity you can delay a reveal, hide a label partway through and play the sequence backwards. This label stays hidden for the 250 ms delay and the first quarter of the animation. It appears just after 500 ms. The second play runs backwards.
 
 ```contract
 keyframes blink:
@@ -179,9 +178,9 @@ component App:
       text "x" animation="blink 1s linear 250ms 2 alternate both"
 ```
 
-Set visibility at both ends and at every stop between them. A hidden stop hides the label at that instant. To keep it hidden for an interval, use two consecutive hidden stops.
+Set visibility at both ends and at every stop between them. With continuous easing a hidden stop hides the label at that instant. To keep it hidden for an interval, use two consecutive hidden stops.
 
-Use one literal animation with a positive duration, a nonnegative delay and a positive whole number of plays. Choose any direction or fill mode. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out` on the animation. Leave easing off individual stops. Outside the filled interval, the latest `visibility` on the box applies, including a value bound to state. Reduce Motion skips to the end.
+Use one literal animation with a positive duration, a nonnegative delay and a positive whole number of plays. Choose any direction or fill mode. Use `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out` or `steps(n, end)` on the animation. Each interval has its own steps. A reveal waits for the first jump toward visible. Leave easing off individual stops. Outside the filled interval, the latest `visibility` on the box applies, including a value bound to state. Reduce Motion skips to the end.
 
 On Android, put the delay in the list for closing. Settings takes presses until the slide ends. Pressing it during the slide opens the drawer again and cancels the hide. If you turn off animations during the slide, the drawer finishes closing immediately. Keep the same slide timing in both lists. Use a keyword easing such as `ease` or `linear`.
 
@@ -423,7 +422,7 @@ component App:
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host. On iOS, Android and the web, give each row [a start time](#start-with-a-sound) instead.
 - Android plays `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
-- iOS and macOS also play a `visibility` track, [on its own or beside `opacity`](#hide-a-panel-after-it-has-closed) in one fade from visible to hidden with `both` fill. Those keyframes cannot set any other property.
+- iOS and macOS also play a `visibility` track, [on its own or beside `opacity`](#hide-a-panel-after-it-has-closed). Those keyframes cannot set any other property.
 - macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
 - Linux plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
 - Windows plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks. It refuses `keyframes` with any other property and an `animation` on a text field.

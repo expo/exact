@@ -675,57 +675,89 @@ component App:
 "#
         ))
         .unwrap();
-        for mac in [false, true] {
-            let mut engine =
-                exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
-                    .unwrap();
-            engine.open("/").unwrap();
-            let mut scene = Snapshot::default();
-            super::present(&mut engine, &mut scene);
-            let label = super::find(&mut engine, "label").unwrap();
-            let mut now = 0;
-            assert_eq!(times.len(), samples.len());
-            for (t, expected) in times.into_iter().zip(samples.bytes()) {
-                if t > now {
-                    assert_eq!(
-                        engine.post(Event::Clock {
-                            by_ms: Some((t - now) as f64)
-                        }),
-                        Verdict::Queued
-                    );
-                    assert_eq!(engine.run(), Verdict::Accepted);
-                    if let Some(revision) = engine.take_revision().unwrap() {
-                        assert!(
-                            !(play == "2 alternate backwards" && t == 1250),
-                            "unchanged boundary"
-                        );
-                        scene.apply(&revision).unwrap();
-                        assert_eq!(
-                            engine.acknowledge(super::receipt(revision.header)),
-                            Verdict::Accepted
-                        );
-                    }
-                    now = t;
-                }
-                assert_eq!(
-                    scene.row::<Text>(label).is_some(),
-                    expected == b'v',
-                    "{play} at {t} mac={mac}"
-                );
-            }
-            assert!(engine.deadline().is_none());
+        check_visibility_samples(&plan, &times, play, samples);
+    }
+}
 
-            let mut reduced =
-                exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
-                    .unwrap();
-            reduced.resize_preferences(1);
-            reduced.open("/").unwrap();
-            let mut scene = Snapshot::default();
-            super::present(&mut reduced, &mut scene);
-            let label = super::find(&mut reduced, "label").unwrap();
-            assert_eq!(scene.row::<Text>(label).is_some(), samples.ends_with('v'));
-            assert!(reduced.deadline().is_none());
+#[test]
+fn apple_stepped_fades_match_chrome_on_both_sides_of_each_jump() {
+    let times = [
+        0, 250, 251, 499, 500, 501, 749, 750, 751, 999, 1000, 1001, 1249, 1250, 1251, 1499, 1500,
+        1501, 1749, 1750, 1751, 1999, 2000, 2001, 2249, 2250,
+    ];
+    for (play, samples) in [
+        ("normal", "hhhhvvvvvvvvvhhhvvvvvvvvvh"),
+        ("reverse", "hhvvvvvvvvvhhhvvvvvvvvvhhh"),
+        ("alternate", "hhhhvvvvvvvvvhvvvvvvvvvhhh"),
+        ("alternate-reverse", "hhvvvvvvvvvhhhhhvvvvvvvvvh"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes pulse:
+  from opacity=0 visibility="hidden"
+  50% opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+component App:
+  view:
+    column:
+      text "x" testId="label" animation="pulse 1s steps(2) 250ms 2 {play} both"
+"#
+        ))
+        .unwrap();
+        check_visibility_samples(&plan, &times, play, samples);
+    }
+}
+
+fn check_visibility_samples(plan: &exact_plan::Plan, times: &[u32], play: &str, samples: &str) {
+    for mac in [false, true] {
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(plan, 1, host(VIEWPORT), apple_scene(mac))
+                .unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let label = super::find(&mut engine, "label").unwrap();
+        let mut now = 0;
+        assert_eq!(times.len(), samples.len());
+        for (t, expected) in times.iter().copied().zip(samples.bytes()) {
+            if t > now {
+                assert_eq!(
+                    engine.post(Event::Clock {
+                        by_ms: Some((t - now) as f64)
+                    }),
+                    Verdict::Queued
+                );
+                assert_eq!(engine.run(), Verdict::Accepted);
+                if let Some(revision) = engine.take_revision().unwrap() {
+                    assert!(
+                        !(play == "2 alternate backwards" && t == 1250),
+                        "unchanged boundary"
+                    );
+                    scene.apply(&revision).unwrap();
+                    assert_eq!(
+                        engine.acknowledge(super::receipt(revision.header)),
+                        Verdict::Accepted
+                    );
+                }
+                now = t;
+            }
+            assert_eq!(
+                scene.row::<Text>(label).is_some(),
+                expected == b'v',
+                "{play} at {t} mac={mac}"
+            );
         }
+        assert!(engine.deadline().is_none());
+
+        let mut reduced =
+            exact_core_engine::CoreEngine::selected(plan, 1, host(VIEWPORT), apple_scene(mac))
+                .unwrap();
+        reduced.resize_preferences(1);
+        reduced.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut reduced, &mut scene);
+        let label = super::find(&mut reduced, "label").unwrap();
+        assert_eq!(scene.row::<Text>(label).is_some(), samples.ends_with('v'));
+        assert!(reduced.deadline().is_none());
     }
 }
 
@@ -789,9 +821,9 @@ component App:
 fn apple_visibility_restarts_at_the_scheduled_iteration_boundary() {
     let plan = contract::compile(
         r#"keyframes show:
-  from visibility="hidden"
-  50% visibility="hidden"
-  to visibility="visible"
+  from opacity=0 visibility="hidden"
+  50% opacity=0 visibility="hidden"
+  to opacity=1 visibility="visible"
 component App:
   state mounted = false
   action toggle:
@@ -813,7 +845,7 @@ component App:
         super::present(&mut engine, &mut scene);
         let node = super::find(&mut engine, "toggle").unwrap();
         let tick = |ms| Event::Clock { by_ms: Some(ms) };
-        for event in [tick(24.1), Event::Press { node }, tick(600.), tick(400.)] {
+        let mut send = |event| {
             assert_eq!(engine.post(event), Verdict::Queued);
             assert_eq!(engine.run(), Verdict::Accepted);
             if let Some(revision) = engine.take_revision().unwrap() {
@@ -823,9 +855,20 @@ component App:
                     Verdict::Accepted
                 );
             }
-        }
-        let label = super::find(&mut engine, "label").unwrap();
-        assert!(scene.row::<Text>(label).is_none());
-        assert_eq!(engine.deadline().unwrap().at_ms, 1524.1_f64.next_up());
+            engine
+                .deadline()
+                .map(|d| d.at_ms)
+                .zip(super::find(&mut engine, "label"))
+                .map(|(due, label)| (due, scene.row::<Text>(label).is_some()))
+        };
+        let toggle = || Event::Press { node };
+        assert_eq!(send(tick(24.1)), None);
+        assert_eq!(send(toggle()), Some((524.1_f64.next_up(), false)));
+        assert_eq!(send(tick(600.)), Some((1024.1, true)));
+        assert_eq!(send(tick(400.)), Some((1524.1_f64.next_up(), false)));
+        assert_eq!(send(tick(600.)), Some((2024.1, true)));
+        assert_eq!(send(toggle()), None);
+        assert_eq!(send(toggle()), Some((2124.1_f64.next_up(), false)));
+        assert_eq!(send(tick(600.)), Some((2624.1, true)));
     }
 }

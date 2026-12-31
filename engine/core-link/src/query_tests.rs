@@ -648,7 +648,7 @@ component Repro:
         assert!(!links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
         crate::enable_plan_updates(&mut links);
         assert!(links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
-        for bad in ["both paused", "both infinite", "both steps(2)"] {
+        for bad in ["both paused", "both infinite", "both steps(2, start)"] {
             let refused = contract::compile(&source.replace("both", bad)).unwrap();
             assert!(emit(&refused, false, false, true, false).is_err());
         }

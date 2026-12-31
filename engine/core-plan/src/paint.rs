@@ -1028,6 +1028,10 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Empty => {}
         }
     }
+    #[cfg(exact_visibility_keyframes)]
+    if !out.animations[0].is_empty() && out.animation_start.is_none() {
+        out.animation_start = props.style_choice(crate::vocab::StyleId::AnimationStartTime as u16);
+    }
     Some(out)
 }
 

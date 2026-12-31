@@ -39,6 +39,10 @@ extension ExactMacAppDelegate {
     until { view("settings")?.isAccessibilityElement() == true }
     until { view("tip")?.isAccessibilityElement() != true }
     until { view("reveal")?.isAccessibilityElement() == true }
+    let layer = view("reveal")!.layer!
+    let fade = layer.animation(forKey: "exact.keyframe.0.opacity")!
+    let elapsed = layer.convertTime(CACurrentMediaTime(), from: nil) - fade.beginTime
+    precondition(elapsed >= 3.99, "reveal restarted at \(elapsed)")
     until { view("restored")?.isAccessibilityElement() == true }
     let restored = view("settings")!
     precondition(restored.convert(restored.bounds, to: host) == frame)
