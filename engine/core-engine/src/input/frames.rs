@@ -6,13 +6,17 @@ use exact_scene::NativeEvent;
 
 /// A `FrameNavigation`. `state` says whether the page can go back, can go forward and is loading.
 pub(crate) fn navigation(state: [bool; 3], texts: [&str; 5]) -> Value {
+    navigation_record(state, texts, "")
+}
+
+fn navigation_record(state: [bool; 3], texts: [&str; 5], kind: &str) -> Value {
     let [url, destination, title, error, message] = texts.map(Value::str);
     let [back, forward, loading] = state.map(Value::Bool);
     Value::record(vec![
         url,
         destination,
         Value::Number(0.),
-        Value::str(""),
+        Value::str(kind),
         title,
         Value::list(vec![]),
         back,
@@ -108,7 +112,12 @@ fn report(value: &str) -> Option<(EventKind, &str, Value)> {
         return Some((EventKind::Newwindow, source, Value::record(record)));
     }
     let event = *exact_core_plan::FRAME_EVENTS.get(row)?;
+    let kind = match event {
+        EventKind::Navigate if state & 8 != 0 => "form",
+        EventKind::Navigate => "push",
+        _ => "",
+    };
     let state = [1, 2, 4].map(|bit| state & bit != 0);
-    let record = navigation(state, [url, destination, title, error, message]);
+    let record = navigation_record(state, [url, destination, title, error, message], kind);
     Some((event, source, record))
 }

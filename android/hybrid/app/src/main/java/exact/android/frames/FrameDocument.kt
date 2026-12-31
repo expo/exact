@@ -33,18 +33,20 @@ internal data class FrameDocument(
     var gone = false
         private set
 
-    fun inlineHtml(): ByteArray {
+    fun inlineHtml(nonce: String? = null): ByteArray {
         // A data URL preserves plus signs and percent signs outside an escape.
         val raw = source.substringAfter(',').replace("+", "%2B").replace(Regex("%(?![0-9a-fA-F]{2})"), "%25")
         val body = URLDecoder.decode(raw, "UTF-8")
         val bytes = if (source.substringBefore(',').endsWith(";base64", true)) {
             Base64.getDecoder().decode(body)
         } else body.toByteArray()
-        if (!scripts) return bytes
+        if (!scripts && nonce == null) return bytes
         // Keep the doctype first so the browser retains the page's layout mode.
         val html = bytes.decodeToString()
         val end = Regex("""(?i)^\uFEFF?\s*<!doctype\s[^>]*>""").find(html)?.value?.length ?: 0
-        return StringBuilder(html).insert(end, "<script>$LINK_POLICY</script>").toString().toByteArray()
+        val guard = if (scripts) "<script>$LINK_POLICY</script>" else ""
+        val listener = nonce?.let { formObserver(it) }.orEmpty()
+        return StringBuilder(html).insert(end, listener + guard).toString().toByteArray()
     }
 
     fun listens(event: Int) = if (event == WINDOW) opens else flags and (2 shl event) != 0
@@ -144,3 +146,35 @@ internal const val LINK_POLICY = """
       }
     }, true)
 """
+
+// Cancel before WebView can report a GET query as a link. Observe the event
+// as it bubbles so a form handler can cancel it first. The content policy
+// also covers submit(), which dispatches no event.
+private fun formObserver(nonce: String) = """
+<script nonce="$nonce">
+(() => {
+  document.currentScript.remove()
+  const report = console.info.bind(console)
+  const now = performance.now.bind(performance)
+  const read = Function.call.bind(Element.prototype.getAttribute)
+  let until = 0
+  addEventListener("click", e => {
+    if (e.isTrusted && e.detail > 0) until = now() + 500
+  }, true)
+  addEventListener("submit", e => {
+    if (!e.isTrusted || e.defaultPrevented) return
+    const attr = name => (e.submitter && read(e.submitter, "form" + name)) ?? read(e.target, name)
+    if (attr("method")?.toLowerCase() === "dialog") return
+    e.preventDefault()
+    if (now() >= until) return
+    until = 0
+    const target = attr("target") ?? document.querySelector("base[target]")?.target
+    if (target && target.toLowerCase() !== "_self") return
+    const action = attr("action")
+    if (!action) return
+    let address
+    try { address = new URL(action, document.baseURI) } catch { return }
+    if (address.protocol === "https:" || address.protocol === "http:") report("$nonce:" + address.href)
+  })
+})()
+</script>"""

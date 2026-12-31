@@ -170,7 +170,9 @@ internal object FrameDocumentTest {
         check(!gate.shouldOverrideUrlLoading(reader, request("$address#note")))
         check(taken().isEmpty())
         val response = gate.shouldInterceptRequest(reader, request(address))!!
-        check(response.responseHeaders["Content-Security-Policy"]!!.startsWith("sandbox allow-popups; form-action 'none'"))
+        val policy = response.responseHeaders.getValue("Content-Security-Policy")
+        check(reader.settings.javaScriptEnabled && "script-src 'nonce-" in policy)
+        check("form-action 'none'" in policy && "allow-forms" in policy && "unsafe-inline" !in policy)
         command(1, url = next)
         check(reader.url == address)
         check(taken().single().second.split('\n')[5] == "NotSupportedError")

@@ -189,7 +189,7 @@ internal class ExactFrameHost(
                 // Route new-window links through the reader's main-frame veto.
                 setSupportMultipleWindows(!page.veto && (page.partition.isEmpty() || page.opens))
                 domStorageEnabled = page.partition.isNotEmpty()
-                javaScriptEnabled = page.scripts
+                javaScriptEnabled = page.scripts || client.forms
             }
             web.webViewClient = client
             web.webChromeClient = object : WebChromeClient() {
@@ -212,6 +212,7 @@ internal class ExactFrameHost(
                 }
 
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    client.console(web, message.message())
                     if (message.message() == BLOCKED) Log.w(TAG, BLOCKED)
                     return true
                 }
@@ -247,6 +248,7 @@ internal class ExactFrameHost(
                         return refuse("navigate takes an http or https address")
                     }
                     page.ask()
+                    client.leaving(web, url)
                     web.loadUrl(url)
                 }
                 3 -> {
@@ -292,7 +294,8 @@ internal class ExactFrameHost(
             if (event == FrameDocument.CHANGED) shown = state
             val (history, url, title) = state.split('\n')
             val bits = history.toInt() or (if (page.loading) 4 else 0)
-            val lines = listOf(event, bits, url, destination, title, error, message, page.source)
+            val form = event == FrameDocument.NAVIGATE && message == "form"
+            val lines = listOf(event, if (form) bits or 8 else bits, url, destination, title, error, if (form) "" else message, page.source)
             report(rev, idAtMount, target.generation, 3, lines.joinToString("\n"))
         }
 
@@ -438,14 +441,38 @@ private class FrameClient(
 ) : WebViewClient() {
     val url = if (page.inline) "https://${UUID.randomUUID()}.exact.invalid/" else page.address
 
+    val forms = page.inline && page.partition.isEmpty() && page.listens(FrameDocument.NAVIGATE)
+    private val nonce = if (forms) UUID.randomUUID().toString() else null
+
+    fun console(view: WebView, message: String) {
+        if (nonce == null || !message.startsWith("$nonce:") || view.url?.substringBefore('#') != url) return
+        val address = message.substringAfter(':')
+        if (address.startsWith(url) || '\n' in address) return
+        val parsed = Uri.parse(address)
+        if (FrameDocument.link(parsed.scheme) && !parsed.host.isNullOrEmpty()) {
+            send(FrameDocument.NAVIGATE, "", "form", address)
+        }
+    }
+
+    fun leaving(view: WebView, destination: String) {
+        if (forms && !page.scripts) view.settings.javaScriptEnabled = destination.substringBefore('#') == url
+    }
+
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (!page.inline || !request.isForMainFrame || request.url.toString() != url) return null
         return try {
             // WebView skips shouldOverrideUrlLoading for POST. Stop forms before submission.
-            val headers = if (page.veto) {
-                mapOf("Content-Security-Policy" to "sandbox allow-popups; form-action 'none'; frame-src 'none'; object-src 'none'")
-            } else emptyMap()
-            WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, page.inlineHtml().inputStream())
+            val headers = if (nonce == null) emptyMap() else {
+                val policy = buildString {
+                    append("form-action 'none'")
+                    if (!page.scripts) {
+                        append("; script-src 'nonce-$nonce'; frame-src 'none'; object-src 'none'")
+                        if (page.veto) append("; sandbox allow-popups allow-forms allow-scripts")
+                    }
+                }
+                mapOf("Content-Security-Policy" to policy)
+            }
+            WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, page.inlineHtml(nonce).inputStream())
         } catch (_: IllegalArgumentException) {
             WebResourceResponse("text/html", "UTF-8", 400, "Bad data", emptyMap(), null)
         }
@@ -460,6 +487,7 @@ private class FrameClient(
                 send(FrameDocument.NAVIGATE, "", "", destination)
             }
             if (page.veto) return true
+            leaving(view, destination)
             page.ask()
             return false
         }
