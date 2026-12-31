@@ -146,6 +146,8 @@ pub(crate) use commands::*;
 mod arrays;
 mod later;
 mod library;
+#[cfg(feature = "login-item")]
+pub(crate) mod login;
 #[cfg(feature = "nearby")]
 mod nearby;
 #[cfg(feature = "notifications")]

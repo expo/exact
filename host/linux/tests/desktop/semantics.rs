@@ -1192,7 +1192,10 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     root.set_child(Some(&fixed));
     WindowState {
         #[cfg(feature = "uniform")]
-        stages: uniform::Stages::new(uniform::Stage::new("test", &gtk4::ScrolledWindow::new())),
+        stages: uniform::Stages::new(
+            uniform::Stage::new("test", &gtk4::ScrolledWindow::new()),
+            None,
+        ),
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected: canvas::Display::new(unbounded().0, false),
         #[cfg(feature = "transfers")]

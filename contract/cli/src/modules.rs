@@ -867,7 +867,10 @@ pub(crate) fn programs(
     let granted: Vec<_> = local::programs(manifest).collect();
     // The check of the package reports a missing grant and hosts that run no program.
     if granted.is_empty()
-        || !(hosts.is_empty() || hosts.contains(&"linux") || hosts.contains(&"macos"))
+        || !(hosts.is_empty()
+            || hosts
+                .iter()
+                .any(|host| matches!(*host, "linux" | "macos" | "windows")))
     {
         return Ok(());
     }

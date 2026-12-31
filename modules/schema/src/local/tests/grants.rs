@@ -1124,3 +1124,34 @@ fn sharing_a_group_keeps_the_app_receipt_and_the_other_grants_private() {
         assert_eq!(row.grants, only_group);
     }
 }
+
+#[test]
+fn process_speech_needs_playback_and_speech_only_on_mac() {
+    let app = App::new();
+    for (path, source) in install::files("process-speech").unwrap() {
+        app.file(&format!("modules/process-speech/{path}"), &source);
+    }
+    let capture = "device.system-audio-recording";
+    let speech = "speech.recognize";
+    let mut doc = serde_json::json!({
+        "packages":["local/process-speech"],
+        "apple":{"permissions":{"NSAudioCaptureUsageDescription":"Hear the call.",
+        "NSSpeechRecognitionUsageDescription":"Caption the call."}}
+    });
+    let release = || release_for(&app.0, Target::Macos, "meeting", &["local/process-speech"]);
+    for (allowed, missing) in [(capture, speech), (speech, capture)] {
+        doc["grants"] = serde_json::json!([allowed]);
+        app.file("app.json", &doc.to_string());
+        assert!(release().unwrap_err().contains(missing));
+    }
+    doc["grants"] = serde_json::json!([speech, capture]);
+    app.file("app.json", &doc.to_string());
+    release().unwrap();
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Macos) {
+        let error = load(&app.0, "local/process-speech", target).unwrap_err();
+        assert!(
+            error.contains(capture) && error.contains("macOS"),
+            "{error}"
+        );
+    }
+}

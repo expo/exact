@@ -168,7 +168,7 @@ fn check(plan: &Plan, window: Result<(), &str>) -> Result<(), Refusals> {
 }
 
 /// Whether `source` is the address of an HLS playlist.
-fn stream(source: &str) -> bool {
+pub fn stream(source: &str) -> bool {
     let path = source.split('?').next().unwrap_or_default();
     read_url(source) && path.to_ascii_lowercase().ends_with(".m3u8")
 }
@@ -221,4 +221,49 @@ fn window(app: &App) -> bool {
         Some(_) => false,
     };
     own && app.world.is_none()
+}
+
+/// The box of a video in pixels of the screen.
+#[derive(Clone, Copy)]
+pub struct Room {
+    pub size: (u32, u32),
+    /// The picture fills the box, and its edges can lie outside.
+    pub cover: bool,
+}
+
+/// The longest master playlist that a host reads. A longer one keeps the ordinary start.
+pub const LIMIT: usize = 128 << 10;
+
+/// The `BANDWIDTH` of the largest rendition that fits, or of the smallest if none does. Windows
+/// knows a rendition by it.
+pub fn best(master: &str, room: Room) -> Option<u32> {
+    let (width, height) = room.size;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let renditions = master.lines().filter_map(|line| {
+        let list = line.trim_end().strip_prefix("#EXT-X-STREAM-INF:")?;
+        let (w, h) = attribute(list, "RESOLUTION")?.split_once('x')?;
+        let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
+        let fits = match room.cover {
+            true => w <= width || h <= height,
+            false => w <= width && h <= height,
+        };
+        let rate = attribute(list, "BANDWIDTH")?.parse::<u32>().ok()?;
+        Some((fits, u64::from(w) * u64::from(h), rate))
+    });
+    let renditions: Vec<_> = renditions.collect();
+    let fitting = renditions.iter().filter(|r| r.0).max();
+    let best = fitting.or_else(|| renditions.iter().min())?;
+    Some(best.2)
+}
+
+/// A value of an attribute list. A quoted value can hold commas.
+pub fn attribute<'a>(list: &'a str, name: &str) -> Option<&'a str> {
+    let mut quoted = false;
+    let mut fields = list.split(move |c| {
+        quoted ^= c == '"';
+        c == ',' && !quoted
+    });
+    fields.find_map(|field| field.trim_start().strip_prefix(name)?.strip_prefix('='))
 }

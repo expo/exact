@@ -19,11 +19,12 @@ use area::Seen;
 use device::{Pages, Screen, Step, Window};
 use exact_painted::{Part, Read, read_part};
 use exact_scene::{
-    BoxShadow, ClipRect, Placed, Producer, ScrollExtent, Snapshot,
+    BoxShadow, ClipRect, ColourRole, ForegroundBlur, Placed, Producer, ScrollExtent, Snapshot,
     shadow::{ShadowLayer, encode_base64_wire},
 };
 use exact_uniform::{
-    Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Texts, Vectors, lower,
+    Again, Colours, Corners, Glyph, Item, Manner, Page, Picture, Pictures, Pull, Scheme, Texts,
+    Vectors, lower, lower_rest,
 };
 use exact_uniform_text::BundledShaper;
 use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
@@ -113,10 +114,18 @@ const OWN: &[Own] = &[
         size: [200, 192],
         moved: &[],
     },
+    Own {
+        name: "washes",
+        page: "washes",
+        size: [200, 304],
+        moved: &[],
+    },
     fade("fade", &[]),
     fade("fade-end", &[[0; 2], [0, -41]]),
     shade("shade", &[]),
     shade("shade-end", &[[0, -37]]),
+    blur("blur", &[]),
+    blur("blur-end", &[[0, -31]]),
 ];
 const fn fade(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
     Own {
@@ -141,6 +150,15 @@ const fn shadow(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
         name,
         page: "shadow",
         size: [200, 304],
+        moved,
+    }
+}
+
+const fn blur(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "blur",
+        size: [200, 260],
         moved,
     }
 }
@@ -253,7 +271,13 @@ fn with_scene<R>(plan: exact_plan::Plan, read: impl FnOnce(&Snapshot) -> R) -> R
         };
         casts.push((node, encode_base64_wire(&[layer]).unwrap()));
     }
-    if casts.is_empty() {
+    let blurs = BLURS.iter().filter_map(|(name, deviation)| {
+        let node = nodes.find_by_test_id(name)?;
+        let row = (ForegroundBlur::new(node, *deviation), String::new());
+        Some((u64::from(node), row))
+    });
+    tables.sides.foreground_blurs.extend(blurs);
+    if casts.is_empty() && tables.sides.foreground_blurs.is_empty() {
         return read(session.snapshot());
     }
     for (node, wire) in casts {
@@ -269,9 +293,20 @@ fn with_scene<R>(plan: exact_plan::Plan, read: impl FnOnce(&Snapshot) -> R) -> R
     read(&scene)
 }
 
+/// The deviation of the blur of each element, by its `testId`, which is put into the scene as [`CASTS`] are.
+const BLURS: [(&str, f32); 7] = [
+    ("cover", 2.),
+    ("large", 9.),
+    ("faint", 3.),
+    ("words", 1.5),
+    ("spot", 8.),
+    ("framed", 9.),
+    ("list", 4.),
+];
+
 /// The shadows of a page's texts, and those of the content of other elements, by the `testId` of each. An
 /// engine for AppKit has no such styles, so they are put into its scene. After the offset is the deviation.
-const CASTS: [(&str, bool, [f32; 3], u32); 13] = [
+const CASTS: [(&str, bool, [f32; 3], u32); 14] = [
     ("sharp", true, [2., 2., 0.], 0xffb0_00ff),
     ("glow", true, [0., 0., 4.], 0x0a62_d6ff),
     ("soft", true, [0., 1., 1.5], 0x0000_00ff),
@@ -285,6 +320,7 @@ const CASTS: [(&str, bool, [f32; 3], u32); 13] = [
     ("scrolled", true, [0., 2., 2.], 0xd62a_0aff),
     ("photo", false, [0., 6., 10.], 0x0000_0080),
     ("end", true, [1., 1., 0.], 0x22a0_6bff),
+    ("around", false, [0., 5., 3.], 0x0000_00aa),
 ];
 
 fn vectors(plan: &exact_plan::Plan) -> Result<Vectors, String> {
@@ -351,14 +387,10 @@ fn exact2(name: &str, scale: u32) -> Image {
 }
 
 fn page((list, vectors): &Listed, scale: u32) -> Page {
-    let mut known = Pictures::default();
-    for (name, picture) in NAMES.iter().zip(pictures()) {
-        known.insert(name, picture.size);
-    }
     lower(
         &list.display,
         &list.clippers,
-        &known,
+        &named(),
         vectors,
         Scheme::Light,
         scale as f32,
@@ -368,6 +400,14 @@ fn page((list, vectors): &Listed, scale: u32) -> Page {
 
 /// The pictures' names, in the order of `pictures`.
 const NAMES: [&str; 2] = ["photo", "clear"];
+
+fn named() -> Pictures {
+    let mut known = Pictures::default();
+    for (name, picture) in NAMES.iter().zip(pictures()) {
+        known.insert(name, picture.size);
+    }
+    known
+}
 
 /// A gradient under rings, and one that fades out to the right.
 fn pictures() -> [Picture; 2] {
@@ -584,6 +624,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     shadows: page.shadows.clone(),
                     borders: page.borders.clone(),
                     shades: page.shades.clone(),
+                    washes: page.washes.clone(),
                     groups: page.groups.clone(),
                     ..Page::default()
                 },
@@ -743,6 +784,67 @@ fn chat(height: u32) -> exact_plan::Plan {
         rows.collect::<String>()
     );
     contract::compile(&page).unwrap()
+}
+
+/// A page with a colour of the platform's in each place, as a host that knows their numbers gives them.
+#[test]
+fn each_colour_of_the_platforms_is_the_hosts() {
+    let page = r##"component App:
+  view:
+    column background-color="Canvas":
+      box width=9 height=9 border="1px solid" background-color="-exact-system-blue"
+      text "a" color="-exact-secondary-label"
+      text:
+        text "b "
+        text "c" color="-exact-system-red"
+        text "d"
+        text "E" color="light-dark(#111111, #222222)" text-transform="uppercase"
+      image "photo" width=9 height=9 alt="" -exact-tint-color="-exact-system-green"
+"##;
+    let plan = contract::compile(page).unwrap();
+    let shown = |role: ColourRole| (role as u32) << 8 | 0xff;
+    let of = |_, _, role, own| match ColourRole::of(role)? {
+        ColourRole::None => Some(own),
+        role => Some([shown(role); 2]),
+    };
+    let (page, refused) = with_scene(plan, |scene| {
+        let read = exact_painted::read(scene).unwrap();
+        let manner = Manner {
+            scheme: Scheme::Dark,
+            scale: 1.,
+            by: [0.; 2],
+            looks: &[],
+            lines: &[],
+            colours: Colours {
+                of: &of,
+                all: false,
+            },
+        };
+        let vectors = Vectors::default();
+        lower_rest(&read.display, &read.clippers, &named(), &vectors, manner)
+    });
+    assert_eq!(refused, [""; 0]);
+    let colours = page.items.iter().map(|item| match item {
+        Item::Quad(index) => page.quads[*index as usize].colour,
+        Item::Glyph(glyph) => glyph.colour,
+        Item::Image(index) => page.images[*index as usize].tint.unwrap(),
+        other => panic!("no colour: {other:?}"),
+    });
+    let mut colours: Vec<_> = colours.map(u32::from_be_bytes).collect();
+    colours.dedup();
+    let text = shown(ColourRole::CanvasText);
+    let expected = [
+        shown(ColourRole::Canvas),
+        shown(ColourRole::SystemBlue),
+        text,
+        shown(ColourRole::SecondaryLabel),
+        0xffffffff,
+        shown(ColourRole::SystemRed),
+        0xffffffff,
+        0x222222ff,
+        shown(ColourRole::SystemGreen),
+    ];
+    assert_eq!(colours, expected);
 }
 
 /// So the page that the keyboard moves has the pixels of one that is laid out at each height.
