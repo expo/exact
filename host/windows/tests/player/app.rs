@@ -570,6 +570,7 @@ fn seeded_video_frames_belong_to_the_active_clip() {
         std::fs::write(path, [0; 8]).unwrap();
     }
     let queue = Playlist::open(&paths).unwrap();
+    let files = queue.media().unwrap();
     let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
     let show = |frame, _| Ok(frame);
     let track = |app: &Display<Playlist>| {
@@ -625,15 +626,22 @@ fn seeded_video_frames_belong_to_the_active_clip() {
     assert_eq!(*seeks.borrow(), [(clip.node, 0.), (clip.node, 10.)]);
     landed(&mut app, 9.);
     assert_eq!(app.host.text("time").as_deref(), Some("0:09 / 1:03"));
+    #[cfg(feature = "video-feed")]
+    let source = display::paint::video_key(&clip);
+    #[cfg(not(feature = "video-feed"))]
     let source = clip.source.clone();
-    app.host.pictures_with(Box::new(move |key| {
-        assert_eq!(key, source);
-        Some(Picture {
-            width: 2,
-            height: 1,
-            pixels: vec![0xb825caff; 2],
-        })
-    }));
+    app.host.pictures_with(Box::new(|_| None));
+    app.host.video_pictures_with(
+        move |key| files.movie(key),
+        Box::new(move |key| {
+            assert_eq!(key, source);
+            Some(Picture {
+                width: 2,
+                height: 1,
+                pixels: vec![0xb825caff; 2],
+            })
+        }),
+    );
     let painted = |app: &Display<Playlist>| {
         app.host
             .presented()

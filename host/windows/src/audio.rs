@@ -39,12 +39,20 @@ impl Admission {
         !*changing && captured == version.load(std::sync::atomic::Ordering::Acquire) && send()
     }
 
-    /// Called after each successful display turn, including an unchanged frame.
-    /// Refuse new commands while draining earlier input for a due update and
-    /// through the local tick which presents that update.
-    pub fn next(&self, state: &mut State, idle: impl FnOnce() -> bool) -> Option<AudioEvent> {
+    /// Keep commands out until every player has checked the same display turn.
+    pub fn turn(&self) -> Turn<'_> {
         let mut changing = self.changing.lock().unwrap();
-        *changing = state.due();
+        *changing = false;
+        Turn(changing)
+    }
+}
+
+pub struct Turn<'a>(std::sync::MutexGuard<'a, bool>);
+
+impl Turn<'_> {
+    /// A due update keeps commands out through the tick that presents it.
+    pub fn next(&mut self, state: &mut State, idle: impl FnOnce() -> bool) -> Option<AudioEvent> {
+        *self.0 |= state.due();
         state.take_event(idle())
     }
 }

@@ -29,7 +29,18 @@ fn grants(plan: &Plan, app: &App) -> GrantSet {
             }
         }
     }
-    for url in plan.fetches.iter().map(|f| plan.str(f.url)) {
+    for request in &plan.fetches {
+        let method = plan.str(request.method);
+        let reads = method == "GET"
+            || method == "POST"
+                && plan
+                    .sources
+                    .get(request.source.0 as usize)
+                    .is_some_and(|s| plan.resources.iter().any(|r| r.source == s.name));
+        if !reads {
+            continue;
+        }
+        let url = plan.str(request.url);
         if exact_linux_api::read_url(url) {
             if let Ok(origin) = origin_of(url) {
                 grants = grants.with(Grant::Fetch(origin));
@@ -39,7 +50,31 @@ fn grants(plan: &Plan, app: &App) -> GrantSet {
     grants
 }
 
+fn names(plan: &Plan, node: &NodesRow) -> Result<Option<BTreeSet<String>>, &'static str> {
+    let source = node
+        .bindings
+        .iter()
+        .map(|id| plan.binding(id))
+        .find(|b| b.is_prop(PropId::Src))
+        .ok_or(SOURCE)?;
+    Ok(exact_linux_api::image_sources(plan, node, &source))
+}
+
 impl Videos {
+    /// Packaging needs the file even when another alternative is an idle address.
+    pub(crate) fn file(plan: &Plan) -> Option<String> {
+        plan.nodes
+            .iter()
+            .filter(|n| n.node_type == NodeType::Video as u8)
+            .find_map(|node| {
+                names(plan, &node)
+                    .ok()
+                    .flatten()?
+                    .into_iter()
+                    .find(|name| name.starts_with("assets/"))
+            })
+    }
+
     pub fn permits(&self, url: &str) -> bool {
         exact_linux_api::read_url(url)
             && !url.chars().any(char::is_control)
@@ -88,11 +123,8 @@ impl Videos {
                     return Err(refusal("Use a picture file or HTTPS address for `poster` on Windows. A symbol cannot be a video poster."));
                 }
             }
-            let source = bindings()
-                .find(|b| b.is_prop(PropId::Src))
-                .ok_or_else(|| refusal(SOURCE))?;
             let best = bindings().any(|b| b.is_prop(PropId::VideoStart));
-            let names = exact_linux_api::image_sources(plan, &node, &source);
+            let names = names(plan, &node).map_err(refusal)?;
             if best
                 && names
                     .as_ref()
@@ -112,7 +144,7 @@ impl Videos {
                 continue;
             };
             for name in names {
-                if all.permits(&name) {
+                if name.is_empty() || all.permits(&name) {
                     continue;
                 }
                 if !name.starts_with("assets/")

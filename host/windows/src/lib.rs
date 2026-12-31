@@ -458,13 +458,17 @@ pub enum MediaFiles {
 #[cfg(feature = "player")]
 impl MediaFiles {
     /// Whether the player supplies the pictures of `key`.
+    #[cfg(feature = "video-feed")]
+    pub fn movie(&self, key: &str) -> bool {
+        key.starts_with("\0video/")
+    }
+
+    #[cfg(not(feature = "video-feed"))]
     pub fn movie(&self, key: &str) -> bool {
         let mime = match self {
             Self::Snapshots(files) => files.get(key).map(|file| file.mime),
             #[cfg(windows)]
             Self::Selected(files) => files.get(key).map(|file| file.mime),
-            #[cfg(feature = "video-feed")]
-            Self::Online(..) => return key.starts_with("\0video/"),
         };
         mime == Some("video/mp4")
     }

@@ -1,7 +1,7 @@
 //! Gives each media element its player and hands the player's news to the page. The
 //! decoder is behind [`Playback`], so a double can stand in for it on any host.
 use super::{
-    audio::{Admission, FrameRequest, State, Target},
+    audio::{Admission, FrameRequest, State, Target, Turn},
     Display, MediaFiles, Sources,
 };
 use display::{AudioEvent, AudioTrack};
@@ -50,7 +50,7 @@ impl Playback {
         rate: Option<f64>,
         video: Option<Video>,
         minimized: bool,
-        admission: Option<&Admission>,
+        admission: Option<&mut Turn<'_>>,
         idle: impl FnOnce() -> bool,
     ) -> (Option<AudioEvent>, bool) {
         let mut state = self.state.lock().unwrap();
@@ -178,6 +178,7 @@ impl Players {
             }
             keep
         });
+        let mut turn = admission.map(Admission::turn);
         for &node in wanted {
             let player = active.entry(node).or_insert_with(&start);
             let track = if self.feed {
@@ -224,13 +225,14 @@ impl Players {
                 rate,
                 video,
                 minimized,
-                admission.filter(|_| timed),
+                turn.as_mut().filter(|_| timed),
                 || timed && idle(),
             );
             if let Some(track) = track.filter(|_| clear || event.is_some()) {
                 changes.push((track.clone(), event, clear));
             }
         }
+        drop(turn);
         drop(active);
         let mut redraw = false;
         for (track, event, clear) in changes {

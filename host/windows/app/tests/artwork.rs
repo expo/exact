@@ -932,3 +932,34 @@ fn a_poster_gets_more_pixels_when_its_video_grows() {
     click(&mut page.display, "grow");
     sharpens(&mut page, "poster");
 }
+
+#[cfg(feature = "video")]
+#[test]
+fn a_loaded_poster_does_not_suppress_an_image_error() {
+    let plan = contract::compile(
+        r#"component App:
+  state failures = 0
+  action failed(reason: string):
+    failures = failures + 1
+  view:
+    column align-items="start":
+      video "https://example.com/clip.mp4" poster="assets/sample.png" width=40 height=20
+      image "http://127.0.0.1:1/missing.png" width=20 height=20 error=failed
+      text `failures ${failures}` testId="told"
+"#,
+    )
+    .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
+    let app = exact_windows_api::App {
+        grants: vec!["net.fetch https://example.com".into()],
+        ..Default::default()
+    };
+    let mut page = Page::open(|wake| launch(&root, app, plan, None, wake));
+    assert_eq!(pixel(&page.display, 20, 10), RED);
+    page.says("failures 1");
+    show(&mut page.display);
+    assert_eq!(
+        page.display.host.text("told").as_deref(),
+        Some("failures 1")
+    );
+}

@@ -230,6 +230,7 @@ fn seeded_pause_and_clock_cannot_both_claim_the_displayed_version() {
     for _ in 0..2 {
         let mut pending = None;
         assert!(gate
+            .turn()
             .next(&mut state, || {
                 pending = rx.try_recv().ok();
                 pending.is_none()
@@ -239,26 +240,26 @@ fn seeded_pause_and_clock_cannot_both_claim_the_displayed_version() {
         app.deliver(pending.unwrap(), show).unwrap();
     }
     assert_eq!(app.host.text("status").as_deref(), Some("Paused"));
-    let event = gate.next(&mut state, || true).unwrap();
+    let event = gate.turn().next(&mut state, || true).unwrap();
     app.host.audio_event(&track, event).unwrap();
     app.dispatch(Input::Tick, show).unwrap();
     assert_eq!(app.host.text("time").as_deref(), Some("0:01 / –:––"));
     version.store(28, Ordering::Release);
-    assert!(gate.next(&mut state, || true).is_none());
+    assert!(gate.turn().next(&mut state, || true).is_none());
     assert!(queue(28, watch.invoke(id).unwrap()));
     app.deliver(rx.try_recv().unwrap(), show).unwrap();
 
     // A clock turn wins. Neither focus nor Invoke may claim the old picture.
     assert!(state.sample(state.load, Sample::Position(20_000_000)));
     let late = watch.invoke(id).unwrap();
-    let event = gate.next(&mut state, || true).unwrap();
+    let event = gate.turn().next(&mut state, || true).unwrap();
     assert!(!queue(28, watch.focus(id).unwrap()));
     app.host.audio_event(&track, event).unwrap();
     assert!(!queue(28, watch.invoke(id).unwrap()));
     assert!(rx.try_recv().is_err());
     app.dispatch(Input::Tick, show).unwrap();
     version.store(29, Ordering::Release);
-    assert!(gate.next(&mut state, || true).is_none());
+    assert!(gate.turn().next(&mut state, || true).is_none());
     assert!(!queue(28, late));
     assert!(queue(29, watch.invoke(id).unwrap()));
     app.deliver(rx.try_recv().unwrap(), show).unwrap();
@@ -267,9 +268,9 @@ fn seeded_pause_and_clock_cannot_both_claim_the_displayed_version() {
 
     // The app can ignore a sample. Reopen even without a version bump.
     assert!(state.sample(state.load, Sample::Position(30_000_000)));
-    assert!(gate.next(&mut state, || true).is_some());
+    assert!(gate.turn().next(&mut state, || true).is_some());
     assert!(!queue(29, watch.invoke(id).unwrap()));
-    assert!(gate.next(&mut state, || true).is_none());
+    assert!(gate.turn().next(&mut state, || true).is_none());
     assert!(queue(29, watch.invoke(id).unwrap()));
     app.deliver(rx.try_recv().unwrap(), show).unwrap();
     assert_eq!(app.host.text("status").as_deref(), Some("Now playing"));
@@ -945,21 +946,21 @@ fn end_waits_for_input_before_draining_earlier_transitions() {
     state.playing(load, 0);
     state.complete(load, AudioEvent::Ended);
     let gate = audio::Admission::default();
-    assert!(gate.next(&mut state, || false).is_none());
+    assert!(gate.turn().next(&mut state, || false).is_none());
     assert!(matches!(
-        gate.next(&mut state, || true),
+        gate.turn().next(&mut state, || true),
         Some(AudioEvent::Play)
     ));
     assert!(matches!(
-        gate.next(&mut state, || true),
+        gate.turn().next(&mut state, || true),
         Some(AudioEvent::Playing(_))
     ));
     assert!(matches!(
-        gate.next(&mut state, || true),
+        gate.turn().next(&mut state, || true),
         Some(AudioEvent::Pause)
     ));
     assert!(matches!(
-        gate.next(&mut state, || true),
+        gate.turn().next(&mut state, || true),
         Some(AudioEvent::Ended)
     ));
 }

@@ -63,7 +63,7 @@ fn split<K: Ord>(index: Vec<(K, usize)>, body: &mut &[u8]) -> Option<BTreeMap<K,
 impl Art {
     #[cfg(feature = "video")]
     pub(crate) fn check_video(&self, plan: &Plan) -> Result<(), String> {
-        let valid = if !exact_linux_api::videos::files(plan).is_empty() {
+        let valid = if crate::Videos::file(plan).is_some() {
             (1..=VIDEO_LIMIT).contains(&self.video.len())
         } else {
             self.video.is_empty()
@@ -228,8 +228,8 @@ impl Art {
             Err(message) => refusals.push(message.into()),
         }
         #[cfg(feature = "video")]
-        if let Some(path) = exact_linux_api::videos::files(plan).first() {
-            match video(root, path) {
+        if let Some(path) = crate::Videos::file(plan) {
+            match video(root, &path) {
                 Ok(bytes) => art.video = bytes,
                 Err(message) => refusals.push(format!("`{path}`: {message}").into()),
             }

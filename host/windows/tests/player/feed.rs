@@ -30,6 +30,7 @@ impl Calls for Feed {
 impl Sources for Feed {
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
+    const COMMAND_BUTTONS: bool = true;
     const VIDEO: bool = true;
     const MEDIA_TIME: bool = true;
     fn media(&self) -> Option<MediaFiles> {
@@ -82,6 +83,7 @@ fn each_video_has_a_player_and_a_new_source_cancels_only_its_own_open() {
 "#;
     let plan = contract::compile(source).unwrap();
     let mut app = Display::with_calls(plan, Feed, (320, 240), 96, || {}).unwrap();
+    let commands = app.targets().watch_buttons();
     app.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
     let players = Players::connect(&mut app, &Feed.media().unwrap());
     let doubles = RefCell::new(Vec::<Double>::new());
@@ -96,8 +98,23 @@ fn each_video_has_a_player_and_a_new_source_cancels_only_its_own_open() {
         });
         Playback { state, signal }
     };
+    let gate = audio::Admission::default();
+    let version = std::sync::atomic::AtomicU64::new(1);
+    let accepts = || {
+        let id = commands
+            .current()
+            .iter()
+            .find(|b| b.name == "Swap")
+            .unwrap()
+            .id;
+        let command = commands.invoke(id).unwrap();
+        let (tx, _rx) = mpsc::sync_channel(1);
+        gate.submit(1, &version, || tx.try_send(command).is_ok())
+    };
     let turn = |app: &mut Display<Feed>| {
-        let changed = players.update(app, false, None, start, || true).unwrap();
+        let changed = players
+            .update(app, false, Some(&gate), start, || true)
+            .unwrap();
         app.dispatch(Input::Tick, |frame, _| Ok(frame)).unwrap();
         changed
     };
@@ -135,6 +152,20 @@ fn each_video_has_a_player_and_a_new_source_cancels_only_its_own_open() {
     assert!(opens[0].is_none() && opens[1].is_some());
     assert_eq!(asked.each_ref().map(Arc::strong_count), [1, 2]);
 
+    {
+        let all = doubles.borrow();
+        let load = all[0].load();
+        let mut state = all[0].state.lock().unwrap();
+        assert!(state.sample(load, audio::Sample::Duration(audio::SECOND)));
+    }
+    assert!(accepts());
+    assert!(turn(&mut app));
+    assert!(
+        !accepts(),
+        "the second player is idle but the first changed"
+    );
+    turn(&mut app);
+    assert!(accepts());
     {
         let all = doubles.borrow();
         assert!(!all[0].complete(first, AudioEvent::Ended));

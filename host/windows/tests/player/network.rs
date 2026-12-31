@@ -22,6 +22,25 @@ fn segment(file: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// The test server accepts one byte range. Ignore malformed or multipart requests.
+fn range(value: &str, total: usize) -> Option<std::ops::Range<usize>> {
+    let (first, last) = value.split_once('-')?;
+    if first.is_empty() {
+        return Some(total.saturating_sub(last.parse().ok()?)..total);
+    }
+    let start = first.parse::<usize>().ok()?;
+    let end = if last.is_empty() {
+        total
+    } else {
+        let last = last.parse::<usize>().ok()?;
+        if last < start {
+            return None;
+        }
+        total.min(last.saturating_add(1))
+    };
+    Some(start..end)
+}
+
 /// Answer one request. `/stall.m3u8` gets no answer, and `asked` hears when the player hangs up.
 fn answer(mut socket: TcpStream, asked: &mpsc::Sender<String>) -> std::io::Result<()> {
     socket.set_read_timeout(Some(LIMIT))?;
@@ -31,14 +50,14 @@ fn answer(mut socket: TcpStream, asked: &mpsc::Sender<String>) -> std::io::Resul
     };
     let line = line?;
     let path = line.split_whitespace().nth(1).unwrap().to_owned();
-    let mut start = None;
+    let mut bytes = None;
     for header in lines {
         let header = header?.to_ascii_lowercase();
         if header.is_empty() {
             break;
         }
         if let Some(range) = header.strip_prefix("range: bytes=") {
-            start = range.split('-').next().and_then(|n| n.parse().ok());
+            bytes = Some(range.to_owned());
         }
     }
     let _ = asked.send(path.clone());
@@ -73,18 +92,29 @@ fn answer(mut socket: TcpStream, asked: &mpsc::Sender<String>) -> std::io::Resul
         _ => ("video/mp4", include_bytes!("lines.mp4").to_vec()),
     };
     let total = body.len();
-    let (status, from) = match start {
-        Some(from) if from < total => ("206 Partial Content", from),
-        _ => ("200 OK", 0),
+    let requested = bytes.as_deref().and_then(|s| range(s, total));
+    let part = match requested {
+        Some(part) if part.is_empty() => {
+            return write!(socket, "HTTP/1.1 416 Range Not Satisfiable\r\nConnection: close\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\n\r\n");
+        }
+        Some(part) => {
+            write!(
+                socket,
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{total}\r\n",
+                part.start,
+                part.end - 1
+            )?;
+            part
+        }
+        None => {
+            socket.write_all(b"HTTP/1.1 200 OK\r\n")?;
+            0..total
+        }
     };
-    let last = total - 1;
-    write!(socket, "HTTP/1.1 {status}\r\nConnection: close\r\nAccept-Ranges: bytes\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n", total - from)?;
-    if start.is_some() {
-        write!(socket, "Content-Range: bytes {from}-{last}/{total}\r\n")?;
-    }
+    write!(socket, "Connection: close\r\nAccept-Ranges: bytes\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n", part.len())?;
     socket.write_all(b"\r\n")?;
     if !line.starts_with("HEAD ") {
-        socket.write_all(&body[from..])?;
+        socket.write_all(&body[part])?;
     }
     Ok(())
 }

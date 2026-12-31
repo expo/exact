@@ -186,3 +186,77 @@ fn best_uses_screen_pixels_and_the_fit_of_the_picture() {
         assert_eq!(start((0, 0), false), None);
     }
 }
+
+#[test]
+fn an_empty_source_leaves_the_other_choices_intact() {
+    let app = App {
+        grants: vec!["net.fetch https://example.com".into()],
+        ..App::default()
+    };
+    for leaf in [
+        r#"video (a == 1 ? "https://example.com/a.mp4" : "")"#,
+        r#"video """#,
+    ] {
+        let plan = page(leaf);
+        let runner = admit(&plan, &app).unwrap();
+        let package = encode(&app, &plan, &Art::default()).unwrap();
+        assert!(decode(&package, runner).unwrap().2.video.is_empty());
+    }
+    let app = App::default();
+    let local = page(r#"video (a == 1 ? "" : "assets/a.mp4")"#);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    std::fs::write(root.path().join("assets/a.mp4"), MOVIE).unwrap();
+    let art = Art::collect(root.path(), &local).unwrap();
+    assert_eq!(art.video.len(), MOVIE.len());
+    let runner = admit(&local, &app).unwrap();
+    let package = encode(&app, &local, &art).unwrap();
+    assert_eq!(decode(&package, runner).unwrap().2.video, MOVIE);
+    let denied = page(r#"video (a == 1 ? "" : "https://elsewhere.example.com/a.mp4")"#);
+    assert!(admit(&denied, &app).is_err());
+}
+
+#[test]
+fn only_reads_grant_their_server_to_videos() {
+    let feed = contract::compile(
+        r#"source feed() -> string:
+  url "https://example.com/feed"
+  method "POST"
+  body json
+  readonly
+
+component App:
+  resource clip = feed()
+  view:
+    video clip
+"#,
+    )
+    .unwrap();
+    assert_eq!(admit(&feed, &App::default()).unwrap().name(), "video");
+
+    for method in ["PATCH", "POST"] {
+        let plan = contract::compile(&format!(
+            r#"source save(name: string) -> string:
+  url "https://example.com/save"
+  method "{method}"
+  body json
+
+component App:
+  mutation saved as shape string
+  action sendName:
+    send saved = save("clip")
+  view:
+    column:
+      button "Save" press=sendName
+      video "https://example.com/a.mp4"
+"#
+        ))
+        .unwrap();
+        let app = App {
+            grants: vec!["net.fetch https://example.com".into()],
+            ..App::default()
+        };
+        assert_eq!(admit(&plan, &app).unwrap().name(), "video");
+        assert!(admit(&plan, &App::default()).is_err(), "{method}");
+    }
+}
