@@ -596,8 +596,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             || app.images.remote()
             || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
-            || p.sources.len() != 1
-            || p.str(p.sources[0].name) != "exactSurface"
+            || p.sources.is_empty()
+            || p.sources
+                .iter()
+                .any(|s| !["exactSurface", exact_plan::PERMISSION_SEND].contains(&p.str(s.name)))
             || !p.fetches.is_empty()
         {
             return Err("a Linux game needs a self-contained Contract HUD".into());

@@ -35,7 +35,7 @@ component Card:
 | `background-color` | Yes | Yes | Yes | Not yet | Yes | Yes |
 | `translate` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `transform` | Yes | Yes | Yes | On a canvas box | Yes | Yes |
-| `visibility` | Yes | Refused | Refused | Immediate only | Yes | Refused |
+| `visibility` | Yes | Yes | Yes | Immediate only | Yes | Refused |
 | `height` | Yes | Yes | Yes | Not yet | On a [sheet](#resize-a-sheet) | Refused |
 | A bound `rotate` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `color` | Yes | Refused | Refused | Not yet | On a `text` | Refused |
@@ -106,7 +106,7 @@ On iOS and macOS, set `visibility` on a page box, an image, a whole paragraph or
 
 Keep fields, switches, checkboxes, progress bars, scrollers, dialogs, popovers, native bars and menu commands outside the box. To hide a tab or its icon on iOS, set `appearance="none"` on the `row role="tablist"` so the page draws the tabs itself.
 
-On the web and Linux, a `transition` of `visibility` changes in one step. A delay as long as the movement keeps the panel visible until it has moved away.
+On the web, iOS, macOS and Linux, a `transition` of `visibility` changes in one step. A delay as long as the movement keeps the panel visible until it has moved away.
 
 ```contract
 component Drawer:
@@ -116,13 +116,15 @@ component Drawer:
   view:
     column gap=12:
       button "Menu" press=toggle
-      column(width=240, visibility=(open ? "visible" : "hidden"), translate=(open ? "0 0" : "min(100px, 50%) 0"), transition=(open ? "translate 600ms" : "translate 600ms, visibility 0s 600ms")):
+      column(width="15rem", visibility=(open ? "visible" : "hidden"), translate=(open ? "0 0" : "min(100px, 50%) 0"), transition=(open ? "translate 600ms" : "translate 600ms, visibility 0s 600ms")):
         button "Settings" press=toggle
 ```
 
 - The list for `open` names no `visibility`, so an opening panel shows at once. Opening it again during the delay keeps it on screen.
-- With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
-- iOS, macOS and Windows refuse `visibility` in transitions and keyframes. Windows also refuses a changing `visibility`. On Windows, put the panel under an `if` to remove it immediately.
+- With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. On the web and Linux, `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
+- On iOS and macOS, set `visibility` on the same element as its transition. Choose between `"visible"` and `"hidden"`. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out`. Keep the same timing for the slide in both lists. Settings takes a press until the delay ends. Removing the drawer cancels the delay. Reduce Motion and `motion(transition="none")` make the change immediate.
+- On iOS and macOS, `motion("drawer", then=advance)` cannot wait for a visibility change. Omit the wait or animate a separate layer and name that layer by its literal `id` in the wait.
+- iOS and macOS refuse `visibility` in keyframes. Windows refuses a changing `visibility`. On Windows, put the panel under an `if` to remove it immediately.
 - On the web and Linux an element with `visibility="visible"` stays on the screen when the box around it hides. An element with its own `transition` of `visibility`, also through `all`, starts it when the box around it hides, so it leaves later.
 - On Linux both need plain boxes between the element and the hidden box. A button, a list, a scroller or a hint hides all of its content at once, and `exact check linux` refuses `visibility="visible"` in one that can be hidden: write `"unset"` there, or put the element beside the hidden one. It also refuses `visibility` on three elements. Close a `dialog`, or hide a box inside it. Set the `fill` and the `stroke` of a shape inside an `svg` to `"none"`. Put text inside a paragraph under an `if`, or give it `color="transparent"` to keep its room; a screen reader still reads transparent text. A sticky box, a row that a drag reorders, an `svg` and a box with a `gesture` take `visibility`, but no transition of it.
 - On Linux an open popover hides with the box around it, and by its own `visibility`. A menu stays open while it is hidden: Escape or a press outside closes it. Escape also reaches what is behind a hidden hint. The arrow keys of a menu go past an item that is hidden. A dialog that `showModal` opens shows, also from inside a hidden box.

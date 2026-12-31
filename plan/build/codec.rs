@@ -1094,7 +1094,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
             let _ = writeln!(w, "            if self.{0}.len() > 1 {{ return Err(PlanError::BadCount(self.{0}.len() as u32)); }}", t.name);
         }
         let rows = if t.name == "bindings" {
-            "validation_rows()"
+            "unique_iter().enumerate()"
         } else {
             "iter().enumerate()"
         };
@@ -1131,10 +1131,11 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     w.push_str(
         r#"    #[inline(never)]
     fn check_row_code<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks, table: u8, row: usize, field: &'static str) -> Result<(), PlanError> {
+        let wire = || if table == table_id::BINDINGS { self.bindings.first_use(row) } else { row };
         if c.offset as u64 + c.len as u64 > code.len() as u64 {
-            return Err(Self::bad_reference(table, row, field));
+            return Err(Self::bad_reference(table, wire(), field));
         }
-        self.check_code_admitted_in::<ADMITTED>(code, c, scratch).map_err(|e| e.at(table_id::name(table), row as u32, field))
+        self.check_code_admitted_in::<ADMITTED>(code, c, scratch).map_err(|e| e.at(table_id::name(table), wire() as u32, field))
     }
     #[cold]
     #[inline(never)]

@@ -10,7 +10,10 @@ component App:
       button "Toggle" testId="toggle" press=toggle
       column width="12rem" position="relative":
         button "Behind" testId="behind" appearance="none" position="absolute" width="12rem" height=112 press=behind
-        column width="12rem" position="relative" z-index=1 opacity=0.9 background-color="light-dark(#ff0000, #dd1111)" visibility=(open ? "visible" : "hidden"):
+        column(width="12rem", position="relative", z-index=1, opacity=0.9,
+          background-color="light-dark(#ff0000, #dd1111)", visibility=(open ? "visible" : "hidden"),
+          translate=(open ? "0 0" : "4px 0"),
+          transition=(open ? "translate 600ms" : "translate 600ms, visibility 0s 600ms")):
           button testId="settings" appearance="none" width="12rem" height=56 press=toggle:
             text "Settings"
           button "Stays" testId="stays" visibility="visible" width="12rem" height=56 press=toggle
