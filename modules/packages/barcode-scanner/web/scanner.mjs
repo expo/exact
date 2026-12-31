@@ -20,7 +20,12 @@ async function builtin(formats) {
 
 // Every other browser loads the decoder, which reads in a worker.
 function decoder(formats) {
-  const worker = new Worker(new URL('@decoder', import.meta.url), { type: 'module' });
+  let { href, origin } = new URL('@decoder', import.meta.url);
+  const foreign = origin !== location.origin;
+  // A browser starts no worker from another origin, but a worker of the page can import one.
+  if (foreign) href = URL.createObjectURL(new Blob([`import ${JSON.stringify(href)}`], { type: 'text/javascript' }));
+  const worker = new Worker(href, { type: 'module' });
+  if (foreign) URL.revokeObjectURL(href);
   let answer, failed;
   const fail = () => {
     failed = Error('The code reader did not load.');
