@@ -828,7 +828,8 @@ impl Program {
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
             #[cfg(feature = "share")]
-            ("share", 4 | 5) if C::OUTSIDE => false,
+            // Admission refuses a `preview=`, the sixth argument, that this window could reach.
+            ("share", 4..=6) if C::OUTSIDE => false,
             #[cfg(feature = "outside")]
             ("openURL" | "setScheme", 1) | ("blur", 0) if C::OUTSIDE => false,
             #[cfg(feature = "player")]

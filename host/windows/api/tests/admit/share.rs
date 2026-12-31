@@ -27,6 +27,24 @@ fn only_a_program_with_the_panel_takes_a_share() {
     let preview = refused(&plan(r##"share(text="Walk", preview="#card")"##));
     assert!(preview.contains("share"), "{preview}");
     #[cfg(feature = "share")]
+    for (host, runs) in [("ios", false), ("windows", true)] {
+        let plan = contract::compile(&format!(
+            r##"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  action go:
+    if page.platform == "{host}":
+      share(text="Walk", preview="#card")
+    else:
+      share(text="Walk")
+  view:
+    button "Go" id="card" press=go
+"##
+        ))
+        .unwrap();
+        assert_eq!(refused(&plan).contains("`preview=`"), runs, "{host}");
+    }
+    #[cfg(feature = "share")]
     {
         let mut app = App::default();
         app.grants.push("fs.read app:/data".into());

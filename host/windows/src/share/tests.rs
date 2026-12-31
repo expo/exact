@@ -6,7 +6,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 const READ: &str = "fs.read app:/data";
 
-const PAGE: &str = r#"type Page = { canShare: bool, canShareFiles: bool }
+const PAGE: &str = r##"type Page = { canShare: bool, canShareFiles: bool, platform: string }
 component App:
   state files = ["app:/data/walk.txt", "app:/data/old/walk.txt"]
   state word = "words"
@@ -16,6 +16,11 @@ component App:
     share(title="Trip", text="Walk", url="https://example.com/walk", files=files, html="<b>Walk</b>")
   action words:
     share(text="Walk")
+  action elsewhere:
+    if page.platform == "ios":
+      share(text="Walk", preview="#card")
+    else:
+      share(text="Walk")
   action link:
     share(url="mailto:me@example.com", title="Write")
   action both:
@@ -39,7 +44,8 @@ component App:
       text `${page.canShare} ${page.canShareFiles}` testId="can"
       text (pending(outcome) ? "open" : (failed(outcome) ? "failed" : (outcome ?? "none"))) testId="outcome"
       button "All" press=all testId="all"
-      button "Words" press=words testId="words"
+      button "Words" id="card" press=words testId="words"
+      button "Elsewhere" press=elsewhere testId="elsewhere"
       button "Link" press=link testId="link"
       button "Both" press=both testId="both"
       button "Rich" press=rich testId="rich"
@@ -49,7 +55,7 @@ component App:
       button "Relative" press=relative testId="relative"
       button "Local" press=local testId="local"
       button "Picture" press=picture testId="picture"
-"#;
+"##;
 
 struct Page(PathBuf, &'static str);
 
@@ -197,6 +203,13 @@ fn the_panel_reads_each_form_of_share() {
             },
         ),
         (
+            "elsewhere",
+            Seen {
+                text: some("Walk"),
+                ..Seen::default()
+            },
+        ),
+        (
             "link",
             Seen {
                 title: some("Write"),
@@ -261,6 +274,13 @@ fn the_page_hears_how_the_share_ended() {
         window.desk.end(token, Ok("completed"));
         assert_eq!(window.outcome(), outcome);
     }
+    // The receiver of an earlier share is named late, before this panel has read anything.
+    window.shown("send");
+    window.desk.chosen();
+    window.desk.asked();
+    assert!(window.desk.focused(true));
+    window.desk.unreported();
+    assert_eq!(window.outcome(), "cancelled");
     window.shown("send");
     window.desk.unopened();
     assert_eq!(window.outcome(), "failed");

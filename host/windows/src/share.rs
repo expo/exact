@@ -115,9 +115,11 @@ impl<F> Desk<F> {
         Some(read(open.token, &open.share, open.files.as_deref()?))
     }
 
+    /// Windows does not say for which share. Before the panel has read this one, the report is late
+    /// and belongs to an earlier share.
     pub(crate) fn chosen(&self) {
         if let Some(open) = self.state().1.as_mut() {
-            if open.phase != Phase::Waiting {
+            if open.phase == Phase::Over {
                 open.phase = Phase::Chosen;
             }
         }

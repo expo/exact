@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod family;
 mod menus;
 pub(crate) mod protocol;
+#[cfg(feature = "share")]
+mod share;
 mod styles;
 use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
@@ -296,10 +298,6 @@ const POINTER: &[EventKind] = &[
 
 /// The `scrollIntoView` that names a row by its key.
 const KEYED: (&str, u64) = ("scrollIntoView", 7);
-
-/// The arguments of a `share` with `preview=`.
-#[cfg(feature = "share")]
-const PREVIEWED: u64 = 6;
 
 /// `share` is not here, because the ready-made programs lack it and their protocol says so.
 const COMMANDS: &[(&str, u64)] = &[
@@ -1097,6 +1095,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let fields = plan.nodes.iter().any(|n| {
         n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
     });
+    #[cfg(feature = "share")]
+    if share::previews(plan, app.preview_reads().next().is_some()) {
+        report.refuse(share::PREVIEW.into(), None);
+    }
     exact_core_plan::any_command(plan, |name, arity| {
         if name == "format"
             && !plan
@@ -1136,12 +1138,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         #[cfg(feature = "share")]
         if name == "share" {
             outside = true;
-            if arity == PREVIEWED {
-                report.refuse(
-                    "The share panel of Windows shows no other picture. Remove `preview=` from `share`.".into(),
-                    None,
-                );
-            }
             return false;
         }
         #[cfg(not(feature = "preview"))]
