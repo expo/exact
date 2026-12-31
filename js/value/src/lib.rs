@@ -14,7 +14,10 @@ use std::sync::{Arc, OnceLock};
 pub mod declared;
 mod decode;
 pub mod json;
+pub mod mended;
 mod parse;
+#[cfg(exact_skipped_lists)]
+pub mod skipped;
 pub mod slab;
 pub use decode::{
     from_json_text, reply_from_json_slice, reply_from_json_text, reply_reusing, Reply, Rows,
@@ -121,6 +124,12 @@ fn shape_eq(a: &Shape, b: &Shape, seen: &mut HashSet<(usize, usize)>) -> bool {
         }
         #[cfg(exact_field_defaults)]
         (Shape::Default(x, dx), Shape::Default(y, dy)) => dx == dy && shape_eq(x, y, seen),
+        #[cfg(exact_skipped_lists)]
+        (Shape::Skip(x, _), Shape::Skip(y, _)) => shape_eq(x, y, seen),
+        #[cfg(exact_skipped_lists)]
+        (Shape::OneOf(x), Shape::OneOf(y)) => x == y,
+        #[cfg(exact_skipped_lists)]
+        (Shape::AtMost(x, m), Shape::AtMost(y, n)) => m == n && shape_eq(x, y, seen),
         _ => false,
     }
 }
@@ -189,6 +198,17 @@ pub enum Shape {
     /// A record field with a declared literal default.
     #[cfg(exact_field_defaults)]
     Default(Arc<Shape>, Arc<DefaultValue>),
+    /// An item that its list leaves out when it does not match (LLP 1016.005).
+    #[cfg(exact_skipped_lists)]
+    Skip(Arc<Shape>, Arc<skipped::Skipped>),
+    /// A string of a declared enum. Only a plan with a marked list has it, because elsewhere
+    /// the check of the whole answer finds a string outside the enum.
+    #[cfg(exact_skipped_lists)]
+    OneOf(Arc<[Box<str>]>),
+    /// A list with a declared maximum. Only a plan with a marked list has it, because a list that
+    /// left items out no longer shows how many it received.
+    #[cfg(exact_skipped_lists)]
+    AtMost(Arc<Shape>, u32),
 }
 
 impl PartialEq for Shape {
@@ -208,6 +228,12 @@ impl PartialEq for Shape {
             (Shape::Record(x), Shape::Record(y)) => x == y,
             #[cfg(exact_field_defaults)]
             (Shape::Default(x, dx), Shape::Default(y, dy)) => dx == dy && x == y,
+            #[cfg(exact_skipped_lists)]
+            (Shape::Skip(x, _), Shape::Skip(y, _)) => x == y,
+            #[cfg(exact_skipped_lists)]
+            (Shape::OneOf(x), Shape::OneOf(y)) => x == y,
+            #[cfg(exact_skipped_lists)]
+            (Shape::AtMost(x, m), Shape::AtMost(y, n)) => m == n && x == y,
             _ => false,
         }
     }
@@ -224,6 +250,8 @@ pub struct PlanShapes<'a> {
     max_depth: HashMap<TypesId, usize>,
     visiting: Vec<TypesId>,
     constructions: usize,
+    #[cfg(exact_skipped_lists)]
+    answers: bool,
 }
 
 impl<'a> PlanShapes<'a> {
@@ -235,6 +263,18 @@ impl<'a> PlanShapes<'a> {
             max_depth: HashMap::new(),
             visiting: Vec::new(),
             constructions: 0,
+            #[cfg(exact_skipped_lists)]
+            answers: false,
+        }
+    }
+
+    /// As [`Self::new`], for the answers of sources: a marked list leaves out the items that
+    /// do not match (LLP 1016.005 D4).
+    pub fn answers(plan: &'a Plan) -> Self {
+        Self {
+            #[cfg(exact_skipped_lists)]
+            answers: plan.has_skipped_lists(),
+            ..Self::new(plan)
         }
     }
 
@@ -242,6 +282,16 @@ impl<'a> PlanShapes<'a> {
     pub fn shape(&mut self, ty: TypesId) -> Result<Shape, String> {
         let (shape, _) = self.build(ty, 0)?;
         Ok((*shape).clone())
+    }
+
+    /// The shape of a source's answer, which can be a marked list itself.
+    pub fn answer(&mut self, row: &exact_plan::SourcesRow) -> Result<Shape, String> {
+        let shape = self.shape(row.ty)?;
+        #[cfg(exact_skipped_lists)]
+        if self.answers && self.plan.skips_answer(row) {
+            return Ok(shape.skipping(self.plan.str(row.name).into()));
+        }
+        Ok(shape)
     }
 
     /// How many distinct plan type rows were constructed by this builder.
@@ -271,6 +321,11 @@ impl<'a> PlanShapes<'a> {
         let built = match row.kind {
             TypeKind::Number => Ok((Shape::Number, 0)),
             TypeKind::Bool => Ok((Shape::Bool, 0)),
+            #[cfg(exact_skipped_lists)]
+            TypeKind::String if self.answers && !row.fields.is_empty() => {
+                let member = |id| self.plan.str(self.plan.field(id).name).into();
+                Ok((Shape::OneOf(row.fields.iter().map(member).collect()), 0))
+            }
             TypeKind::String => Ok((Shape::String, 0)),
             TypeKind::Unit => Ok((Shape::Unit, 0)),
             TypeKind::Option | TypeKind::List => {
@@ -282,6 +337,13 @@ impl<'a> PlanShapes<'a> {
                     let shape = match row.kind {
                         TypeKind::Option => Shape::Option(inner),
                         _ => Shape::List(inner),
+                    };
+                    #[cfg(exact_skipped_lists)]
+                    let shape = match self.plan.list_maximum(ty) {
+                        Some(maximum) if self.answers => {
+                            Shape::AtMost(Arc::new(shape), maximum.get())
+                        }
+                        _ => shape,
                     };
                     Ok((shape, child_depth + 1))
                 })
@@ -303,8 +365,15 @@ impl<'a> PlanShapes<'a> {
                         let name = self.plan.strings.get(f.name.0 as usize).ok_or_else(|| {
                             "a record's field name runs past the string table".to_string()
                         })?;
-                        #[cfg(exact_field_defaults)]
+                        #[cfg(any(exact_field_defaults, exact_skipped_lists))]
                         let id = exact_plan::FieldsId((start + fields.len()) as u32);
+                        #[cfg(exact_skipped_lists)]
+                        let field_shape = if self.answers && self.plan.skips_field(id) {
+                            let record = self.plan.str(row.name);
+                            Arc::new(field_shape.skipping(format!("{record}.{name}")))
+                        } else {
+                            field_shape
+                        };
                         #[cfg(exact_field_defaults)]
                         let shape = if let Some(default) = self.plan.default_for(id) {
                             let value = self
@@ -362,12 +431,23 @@ impl Shape {
         Shape::Record(RecordFields::new(fields))
     }
 
-    /// Unwrap a field's default wrapper to its underlying shape.
+    /// The shape of a source's answer, which can be a marked list itself.
+    pub fn answer(plan: &Plan, source: &exact_plan::SourcesRow) -> Result<Shape, String> {
+        PlanShapes::answers(plan).answer(source)
+    }
+
+    /// Unwrap a field's default, a list's maximum and the mark of its item to the underlying shape.
     #[inline]
     pub fn without_default(&self) -> &Shape {
         #[cfg(exact_field_defaults)]
         if let Shape::Default(inner, _) = self {
             return inner.without_default();
+        }
+        #[cfg(exact_skipped_lists)]
+        match self {
+            Shape::Skip(inner, _) | Shape::AtMost(inner, _) => return inner.without_default(),
+            Shape::OneOf(_) => return &Shape::String,
+            _ => {}
         }
         self
     }
@@ -560,6 +640,14 @@ impl Tree for serde_json::Value {
 }
 
 fn decode_tree<T: Tree>(j: &T, shape: &Shape, project: bool) -> Result<Value, String> {
+    #[cfg(exact_skipped_lists)]
+    if let Kind::String(text) = j.kind() {
+        shape.admits_text(text)?;
+    }
+    #[cfg(exact_skipped_lists)]
+    if let Kind::Array(items) = j.kind() {
+        shape.admits_items(items.len())?;
+    }
     let shape = shape.without_default();
     Ok(match (shape, j.kind()) {
         (Shape::Number, Kind::Number(n)) => {
@@ -633,5 +721,9 @@ fn describe(shape: &Shape) -> String {
         Shape::Record(_) => "an object".into(),
         #[cfg(exact_field_defaults)]
         Shape::Default(inner, _) => describe(inner),
+        #[cfg(exact_skipped_lists)]
+        Shape::Skip(inner, _) | Shape::AtMost(inner, _) => describe(inner),
+        #[cfg(exact_skipped_lists)]
+        Shape::OneOf(_) => describe(&Shape::String),
     }
 }

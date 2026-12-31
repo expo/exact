@@ -259,8 +259,12 @@ component App
       text last
 "#;
     let cfg = MacosAppConfig::defaults_for("reader");
-    for enabled in [true, false] {
-        let binding = if enabled { "navigate=went" } else { "" };
+    for binding in [
+        "",
+        "navigate=went",
+        r#"navigate=went -exact-navigation="all""#,
+    ] {
+        let enabled = !binding.is_empty();
         let plan = contract::compile(&source.replace("navigate=went", binding)).unwrap();
         admit_plan(&plan, dir.path(), false).unwrap();
         for release in [true, false] {
@@ -270,6 +274,10 @@ component App
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("SceneNativeEvent.navigate"), enabled);
             assert_eq!(swift.contains("ReaderLinkGate"), enabled);
+            assert_eq!(
+                swift.contains("gate.reportsAll ="),
+                binding.contains("-exact-navigation")
+            );
             assert!(!swift.contains("ReaderTapGate"));
             assert!(!swift.contains("SceneNativeEvent.message"));
             assert!(!selected.open_url);
@@ -603,6 +611,7 @@ fn seeded_a_reader_reports_only_a_clicked_link() {
     ];
     assert!(run_reader(program, &others, ("", "")));
     for fault in [
+        ("else if reportsAll &&", "else if false &&"),
         ("let pressed = takePress()", "let pressed = true"),
         ("lastPress < 0.5", "lastPress < 60"),
         ("defer { lastPress = -.infinity }", ""),

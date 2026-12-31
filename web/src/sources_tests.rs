@@ -254,7 +254,7 @@ component App:
     .unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
-    let app = super::decode_app(&plan, ty, "items", Some("1")).unwrap();
+    let app = super::decode_app(&plan, ty, "items", Some("1"), super::Marks::Strict).unwrap();
     let json = super::decode(&plan, ty, "v", None).unwrap();
     crate::tests::run_js(&format!(
         r#"{}{}
@@ -275,7 +275,7 @@ component App:
           if (fields.size !== 2) throw Error('field tables: ' + fields.size);
         }}"#,
         super::helpers(&plan),
-        super::APP_FIELDS,
+        super::app_fields(&plan),
     ));
 }
 
@@ -290,7 +290,14 @@ component App:
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
-    let decoder = super::decode_app(&plan, plan.resources[0].ty, "group", Some("app")).unwrap();
+    let decoder = super::decode_app(
+        &plan,
+        plan.resources[0].ty,
+        "group",
+        Some("app"),
+        super::Marks::Strict,
+    )
+    .unwrap();
     assert_eq!(
         decoder.matches(r#"["label","enabled","rank"]"#).count(),
         1,
@@ -308,7 +315,7 @@ component App:
         if(error!=='field `first`: field `label` is missing'||n!==2)throw Error(error);
         "#,
         super::helpers(&plan),
-        super::APP_FIELDS,
+        super::app_fields(&plan),
     ));
 }
 
@@ -326,7 +333,13 @@ fn a_deep_tree_of_sibling_lists_reads_each_type_once() {
         let compiled = contract::compile(&source).unwrap();
         let plan = crate::plan::Plan::new(&compiled);
         let ty = plan.resources[0].ty;
-        done.send(super::decode_app(&plan, ty, "tree", Some("app")))
+        done.send(super::decode_app(
+            &plan,
+            ty,
+            "tree",
+            Some("app"),
+            super::Marks::Strict,
+        ))
     });
     let limit = std::time::Duration::from_secs(30);
     let decoder = decoded.recv_timeout(limit).expect("a finished reader");
@@ -372,7 +385,7 @@ component App:
     let compiled = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
-    let decoder = super::decode_app(&plan, ty, "item", Some("app")).unwrap();
+    let decoder = super::decode_app(&plan, ty, "item", Some("app"), super::Marks::Strict).unwrap();
     // Required scalars share the validator even beside an optional field and a default.
     assert!(!decoder.contains("v=>$scalar("), "{decoder}");
     let json = super::decode(&plan, ty, "v", None).unwrap();
@@ -405,7 +418,7 @@ component App:
         refuses({{id:1n}},'field `id`: expected a string, got a bigint');
         refuses(()=>1,'expected an object, got a function');"#,
         super::helpers(&plan),
-        super::engine_words(&plan, super::APP_FIELDS.into()),
+        super::app_fields(&plan),
     );
     crate::tests::run_js(&script);
 }

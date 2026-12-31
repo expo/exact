@@ -42,7 +42,7 @@ component Now:
   Rename in a `derive`.
 - **A server that never answers** keeps `now` pending on the web until you add `timeout 20000`
   (milliseconds). The request then fails with `timeout`.
-- **A failure** can be `offline`, `timeout` or `refused`. Only successful replies use `pointer`.
+- **A failure** can be `offline`, `unknown` (a mutation may have reached the server), `timeout`, `refused`, `shape`, `error` or the server's own code. Only successful replies use `pointer`.
 
 ## Read a refusal code
 
@@ -61,7 +61,8 @@ slash, the line names a top-level member.
 
 A nonempty top-level string `reason` always wins, even when the declared field
 holds a message. Exact ignores empty strings and other JSON types. If neither
-supplies a code, `code` is `"error"` and `reason` is `""`.
+supplies a code, `reason` is `""`; `code` is `"unknown"` for a mutation answered
+502 or 504, otherwise `"error"`.
 
 ## GraphQL through your backend
 

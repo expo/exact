@@ -11,7 +11,10 @@
 mod fields;
 mod mismatch;
 pub(crate) mod rows;
+#[cfg(exact_skipped_lists)]
+mod skipped;
 mod strings;
+use strings::write_reply_string;
 
 use exact_js_api::RuntimeFault;
 use exact_js_value::Shape;
@@ -632,6 +635,8 @@ fn min_elem_bytes(shape: Option<&Shape>) -> usize {
         Some(Shape::Unit | Shape::Option(_)) | None => 1,
         #[cfg(exact_field_defaults)]
         Some(Shape::Default(..)) => unreachable!("without_default unwraps Shape::Default"),
+        #[cfg(exact_skipped_lists)]
+        Some(Shape::Skip(..) | Shape::OneOf(_) | Shape::AtMost(..)) => unreachable!("unwrapped"),
     }
 }
 
@@ -790,24 +795,6 @@ fn is_js_object_like(vm: &Vm, val: JsValue) -> bool {
     )
 }
 
-fn write_reply_string(
-    vm: &mut Vm,
-    val: JsValue,
-    out: &mut ReplyWriter,
-) -> Result<(), ReplyDecodeErr> {
-    let ptr = val.as_ptr().unwrap();
-    let (_, _, units, _) = unsafe { ibex_vm::string::string_parts(&vm.heap, ptr) };
-    out.charge(vm, u64::from(units))?;
-    out.check_additional(5usize.saturating_add(units as usize))?;
-    // Borrow only after charging the VM. Growing the reply cannot move the VM heap.
-    let (raw, wide, _, _) = unsafe { ibex_vm::string::string_parts(&vm.heap, ptr) };
-    if wide {
-        out.write_utf16(raw)
-    } else {
-        out.write_latin1(raw)
-    }
-}
-
 fn write_js_value(
     vm: &mut Vm,
     val: JsValue,
@@ -852,7 +839,12 @@ fn write_js_value(
         }
         Some(Shape::String) => {
             if val.is_string() {
-                write_reply_string(vm, val, out)
+                #[cfg(exact_skipped_lists)]
+                let start = out.out.len();
+                write_reply_string(vm, val, out)?;
+                #[cfg(exact_skipped_lists)]
+                skipped::check_text(shape, out, start)?;
+                Ok(())
             } else {
                 Err(expected(vm, "a string", val))
             }
@@ -878,8 +870,12 @@ fn write_js_value(
                 return Err(expected(vm, "an array", val));
             }
             let len = array_len(vm, val.as_ptr().unwrap());
+            #[cfg(exact_skipped_lists)]
+            skipped::check_length(shape, len)?;
             out.check_collection_budget(len, min_elem_bytes(Some(inner)))?;
             let r_arr = vm.push_root(val);
+            #[cfg(exact_skipped_lists)]
+            let (header, mut kept) = (out.out.len(), skipped::received(inner, len));
             if let Err(e) = out
                 .push(6)
                 .and_then(|()| out.extend(&(len as u32).to_le_bytes()))
@@ -901,6 +897,8 @@ fn write_js_value(
                         return Err(e);
                     }
                 };
+                #[cfg(exact_skipped_lists)]
+                let before = skipped::Place::of(vm, out);
                 if let Err(e) = rows::write_element(
                     vm,
                     elem,
@@ -910,9 +908,18 @@ fn write_js_value(
                     #[cfg(debug_assertions)]
                     diagnostic,
                 ) {
+                    #[cfg(exact_skipped_lists)]
+                    if skipped::leave_out(vm, out, inner, (i, &e), before) {
+                        kept -= 1;
+                        continue;
+                    }
                     vm.pop_roots(r_arr);
                     return Err(e.in_item(i));
                 }
+            }
+            #[cfg(exact_skipped_lists)]
+            if inner.skipped().is_some() {
+                out.out[header + 1..][..4].copy_from_slice(&kept.to_le_bytes());
             }
             vm.pop_roots(r_arr);
             Ok(())
@@ -1066,6 +1073,8 @@ fn write_js_value(
         }
         #[cfg(exact_field_defaults)]
         Some(Shape::Default(..)) => unreachable!("without_default unwraps Shape::Default"),
+        #[cfg(exact_skipped_lists)]
+        Some(Shape::Skip(..) | Shape::OneOf(_) | Shape::AtMost(..)) => unreachable!("unwrapped"),
     }
 }
 

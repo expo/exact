@@ -141,7 +141,8 @@ extension SessionView {
     if button.configuration != nil, button.faceSignature == signature { return }
     button.faceSignature = signature
     applyButtonRole(button, face)
-    var config = buttonConfiguration(style: style, size: size)
+    var config =
+      sharedGlassFace(self, id, style, size) ?? buttonConfiguration(style: style, size: size)
     // The metrics of a control size are captured with UIKit's own font.
     if size == 0 { applyMeasuredTitleFont(&config, traits) }
     applyButtonFaceOverrides(&config, on: button, face: face, isRtl: isRtl)
@@ -242,6 +243,9 @@ extension SessionView {
 @MainActor @inline(__always) private func buttonInkKeeper<T: UIView>(
   _: T, _: UInt32, _: ExactSceneNode?, _: Bool
 ) -> ButtonInkKeep? { nil }
+@MainActor @inline(__always) private func sharedGlassFace<T: UIView>(
+  _: T, _: UInt32, _: UInt32, _: UInt32
+) -> UIButton.Configuration? { nil }
 @MainActor @inline(__always) private func buttonReplacement<T: UIView>(
   _: T, _: Snapshot, _: SceneButton
 ) -> (() -> Void)? { nil }

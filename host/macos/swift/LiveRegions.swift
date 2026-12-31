@@ -9,7 +9,7 @@ import AppKit
   mutating func applied(_ host: SessionView, _ revision: Revision? = nil) {
     guard let scene = host.snapshot else { return }
     let changes = announcements(
-      host, scene, revision, listening: NSWorkspace.shared.isVoiceOverEnabled)
+      host, scene, revision, listening: host.assistance.voiceOver)
     for (text, priority) in changes {
       NSAccessibility.post(
         element: host.window ?? host, notification: .announcementRequested,

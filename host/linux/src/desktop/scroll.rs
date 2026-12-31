@@ -22,6 +22,10 @@ mod point_tests;
 #[path = "scroll/strip_tests.rs"]
 mod strip_tests;
 pub(super) mod surface;
+pub(super) mod wheel;
+#[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/wheel_tests.rs"]
+mod wheel_tests;
 use crate::host::reveal::{Align, Edge, RowAim};
 use exact_engine_api::ScrollPosition;
 use gtk4::{Adjustment, Overlay, ScrolledWindow, Viewport};
@@ -199,6 +203,8 @@ struct Rows {
     history: RefCell<Option<History>>,
     /// The axis that the engine hears of, which is the one that a list window scrolls along.
     across: Cell<bool>,
+    /// `overscroll-behavior-y` keeps vertical gestures here.
+    contains: Cell<bool>,
     /// How far the control layer is moved along that axis.
     shift: Cell<i32>,
     /// The list has gone to the end that it opens at.
@@ -284,13 +290,28 @@ impl Rows {
 /// Where the swipe of each axis began, until it has come to rest.
 pub(super) type Swipes = Rc<[Cell<Option<f64>>; 2]>;
 
+/// The stops of each axis, and its last `scrollBy` until it settles.
+#[derive(Default)]
+pub(super) struct Snap {
+    stops: RefCell<[Stops; 2]>,
+    asked: [Cell<Option<Asked>>; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Asked {
+    from: f64,
+    wanted: f64,
+    /// Where it put the port.
+    at: f64,
+}
+
 pub(super) struct Scroll {
     rows: Rc<Rows>,
     pub window: ScrolledWindow,
     pub content: Fixed,
     document: Overlay,
-    snap: Rc<RefCell<[Stops; 2]>>,
-    pub swipes: Swipes,
+    pub snap: Rc<Snap>,
+    swipes: Swipes,
     quiet: Rc<Cell<Option<(f64, f64)>>>,
     /// Tells the worker where this is, at first and after each quarter of its view, if the window
     /// has pictures.
@@ -379,7 +400,7 @@ impl Scroll {
                 }
             }
         });
-        let snap = Rc::new(RefCell::new([Stops::default(), Stops::default()]));
+        let snap = Rc::<Snap>::default();
         let swipes = Swipes::default();
         // `stop_kinetic` turns this off and on before the app moves the port.
         let begun = swipes.clone();
@@ -392,7 +413,7 @@ impl Scroll {
                 let (snap, swipes) = (snap.clone(), swipes.clone());
                 wheel.connect_decelerate(move |_, _, _| {
                     for (i, axis) in axes.iter().enumerate() {
-                        if !snap.borrow()[i].is_empty() {
+                        if !snap.stops.borrow()[i].is_empty() {
                             swipes[i].set(swipes[i].get().or(Some(axis.value())));
                             axis.emit_by_name::<()>("value-changed", &[]);
                         }
@@ -414,7 +435,7 @@ impl Scroll {
             let (swipes, last) = (swipes.clone(), Cell::new(axis.value()));
             axis.connect_value_changed(move |axis: &Adjustment| {
                 let from = last.replace(axis.value());
-                if !snap.borrow()[i].is_empty() && !(i == 1 && live.local.get()) {
+                if !snap.stops.borrow()[i].is_empty() && !(i == 1 && live.local.get()) {
                     let turned = (wheels.iter().filter_map(|c| c.upgrade()))
                         .any(|c| c.current_event().is_some());
                     // A turn back starts another swipe.
@@ -424,7 +445,7 @@ impl Scroll {
                     }
                     if let Some(begin) = swipes[i].get() {
                         let (page, upper) = (axis.page_size(), axis.upper());
-                        let stop = snap.borrow()[i].held(begin, axis.value(), page, upper);
+                        let stop = snap.stops.borrow()[i].held(begin, axis.value(), page, upper);
                         if stop != axis.value() {
                             if !turned {
                                 end_momentum(port.clone(), swipes.clone());
@@ -456,13 +477,13 @@ impl Scroll {
                         history.observe(axis);
                     }
                 }
-                if (i == 1 && live.local.get()) || !snap.borrow()[i].is_empty() {
+                if (i == 1 && live.local.get()) || !snap.stops.borrow()[i].is_empty() {
                     // Discrete wheel events have no gesture-end signal. Settle after
                     // motion, including the platform's own deceleration, goes quiet. A late frame
                     // of that motion goes first.
                     let weak = axis.downgrade();
                     let held = timer.clone();
-                    let stops = snap.clone();
+                    let snap = snap.clone();
                     let rows = live.clone();
                     let tx = tx.clone();
                     let swipes = swipes.clone();
@@ -479,12 +500,21 @@ impl Scroll {
                                     rows.sync(&axis, target, &tx);
                                     return glib::ControlFlow::Break;
                                 }
-                                let value = stops.borrow()[i].destination(
-                                    axis.value(),
-                                    axis.page_size(),
-                                    axis.upper(),
-                                );
-                                if (value - axis.value()).abs() >= 0.5 {
+                                let (at, page) = (axis.value(), axis.page_size());
+                                // The items where `scrollBy` went can be new, with their stops.
+                                let asked = snap.asked[i].take().filter(|asked| asked.at == at);
+                                let value = {
+                                    let stops = &snap.stops.borrow()[i];
+                                    let rest = asked.and_then(|Asked { from, wanted, .. }| {
+                                        let (from, wanted) = (from as f32, wanted as f32);
+                                        stops.moved(from, wanted, page, axis.upper())
+                                    });
+                                    rest.map_or_else(
+                                        || stops.destination(at, page, axis.upper()),
+                                        f64::from,
+                                    )
+                                };
+                                if (value - at).abs() >= 0.5 {
                                     axis.set_value(value);
                                 }
                             }
@@ -584,7 +614,8 @@ impl Scroll {
         }
         self.rows.across.set(port.across);
         // The corrected offset below already counts from the new stops.
-        self.snap.replace(port.snap.clone());
+        self.snap.stops.replace(port.snap.clone());
+        self.rows.contains.set(port.end.contains);
         let (axis, extent) = if port.across {
             (self.window.hadjustment(), port.extent.0)
         } else {
@@ -1113,28 +1144,46 @@ fn stop_kinetic(port: &Viewport) {
             glide.remove();
         }
     }
-    if let Some(window) = port
-        .parent()
-        .and_downcast::<ScrolledWindow>()
-        .filter(|w| w.is_kinetic_scrolling())
-    {
-        // Cancel overshoot. Its next tick would restore the old end of the document.
+    if let Some(window) = port.parent().and_downcast::<ScrolledWindow>() {
+        end_fling(&window);
+    }
+}
+
+/// End the momentum and the overshoot of a port. The next tick of an overshoot would restore the
+/// old end of the document.
+fn end_fling(window: &ScrolledWindow) {
+    if window.is_kinetic_scrolling() {
         window.set_kinetic_scrolling(false);
         window.set_kinetic_scrolling(true);
     }
 }
 
-/// Move a port by signed distances. The adjustments stop at both ends, and the first
-/// `scroll-snap-stop="always"` on the way holds it.
-pub(super) fn scroll_by(port: &ScrolledWindow, swipes: &Swipes, delta: [f32; 2]) {
+/// Move a port by signed distances. In a port that snaps, each axis goes on to a stop that way if
+/// there is one.
+pub(super) fn scroll_by(port: &ScrolledWindow, snap: &Snap, delta: [f32; 2]) {
     if let Some(view) = port.child().and_downcast::<Viewport>() {
         stop_kinetic(&view);
     }
     let axes = [port.hadjustment(), port.vadjustment()];
-    for ((axis, by), swipe) in axes.iter().zip(delta).zip(swipes.iter()) {
-        swipe.set(Some(axis.value()));
-        axis.set_value(axis.value() + f64::from(by));
-        swipe.set(None);
+    for (i, (axis, by)) in axes.iter().zip(delta).enumerate() {
+        let (from, page, upper) = (axis.value(), axis.page_size(), axis.upper());
+        let wanted = (from + f64::from(by)).clamp(0., (upper - page).max(0.));
+        if wanted == from {
+            continue;
+        }
+        let at = {
+            let stops = &snap.stops.borrow()[i];
+            if stops.reach(from, wanted, page, upper) {
+                let rest = stops.moved(from as f32, wanted as f32, page, upper);
+                rest.map(f64::from)
+            } else {
+                Some(stops.held(from, wanted, page, upper))
+            }
+        };
+        if let Some(at) = at {
+            snap.asked[i].set(Some(Asked { from, wanted, at }));
+            axis.set_value(at);
+        }
     }
 }
 

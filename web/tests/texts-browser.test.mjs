@@ -999,6 +999,94 @@ test('setLocale saves the last choice of an action, ignores late tables after re
   });
 }, 60000);
 
+test('a page loads a language once, with its formats, and a switch keeps what the reader was doing', async () => {
+  const languages = {
+    en: { hi: 'Hello' }, de: { hi: 'Hallo SENTINEL-de' }, ar: { hi: 'SENTINEL-ar' }, ja: { hi: 'SENTINEL-ja' },
+  };
+  const app = localized('switch', {}, `routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+
+component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action choose(tag: string):
+    setLocale(tag)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        link "Detail" href=path("detail")
+      else:
+        text t("hi") testId="hi"
+        text formatDate("2026-12-24", 0, "month") testId="month"
+        text formatNumber(1234.5, "decimal") testId="number"
+        input value=draft input=edit aria-label="Draft"
+        for tag in ["de", "ar", "en"] key=tag:
+          button tag press=choose(tag) retainFocus=true
+        column height=3000:
+          text "Long"
+        text "End"
+`, languages);
+  const server = publish(app, 'switch-site');
+  const errors = [];
+  const english = ['Hello', 'December', '1,234.5'], german = ['Hallo SENTINEL-de', 'Dezember', '1.234,5'];
+  const arabic = ['SENTINEL-ar', 'ديسمبر', '1,234.5'];
+  try {
+    for (const [locale, first, table] of [['en-US', english], ['de-DE', german, 'de']]) {
+      const context = await browser.newContext({ locale });
+      const page = await context.newPage(), asked = [], bodies = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('response', response => {
+        const path = new URL(response.url()).pathname;
+        if (path.startsWith('/exact-texts/')) asked.push(path);
+        bodies.push(response.text().then(body => [path, body]));
+      });
+      const shown = async (label, tag) => {
+        await page.getByText(label[0], { exact: true }).waitFor();
+        expect(await texts(page)).toEqual(label);
+        expect(await page.locator('html').getAttribute('lang')).toBe(tag);
+      };
+      try {
+        // A link from outside opens a page below the first one in the reader's language.
+        await page.goto(new URL('detail', server.url).href);
+        await shown(first, table ?? 'en');
+        await page.waitForLoadState('networkidle');
+        for (const [path, body] of await Promise.all(bodies)) {
+          const own = table ? `SENTINEL-${table}` : undefined;
+          const found = body.match(/SENTINEL-\w+|ديسمبر|12月|Dezember/g) ?? [];
+          expect(found.filter(mark => mark !== own && !(own && mark === 'Dezember')), path).toEqual([]);
+        }
+        expect(asked).toEqual(table ? [`/exact-texts/${table}.json`] : []);
+
+        const draft = page.getByLabel('Draft');
+        await draft.fill('half a word');
+        await draft.evaluate(field => { field.setSelectionRange(2, 6); scrollTo(0, 40); });
+        const place = () => draft.evaluate(field => [
+          document.activeElement === field, field.value, field.selectionStart, field.selectionEnd,
+          Math.round(scrollY), location.pathname, history.length,
+        ]);
+        const before = await place();
+        expect(before.slice(0, 5)).toEqual([true, 'half a word', 2, 6, 40]);
+        for (const [label, tag] of [[german, 'de'], [arabic, 'ar'], [english, 'en'], [german, 'de'], [arabic, 'ar']]) {
+          await page.getByRole('button', { name: tag, exact: true }).click();
+          await shown(label, tag);
+          expect(await place(), tag).toEqual(before);
+        }
+        // Japanese was never shown, and no language is asked for twice.
+        expect(asked).toEqual(['/exact-texts/de.json', '/exact-texts/ar.json']);
+      } finally {
+        await context.close();
+      }
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    server.stop(true);
+  }
+}, 60000);
+
 test('each tab keeps its language, and a new tab starts in the last one chosen', async () => {
   await picker('picker-tabs', `component App:
   action german:
@@ -1303,6 +1391,9 @@ component App:
     }
   });
 }, 60000);
+
+import {languageFileTests} from './text-files.mjs';
+languageFileTests(build, publish, localized, texts, () => ({browser, work}));
 
 import {directionTests} from './text-direction.mjs';
 directionTests(fixture, build, publish, localized, greetings, spoken, shows, picker, texts, () => ({browser, work}));

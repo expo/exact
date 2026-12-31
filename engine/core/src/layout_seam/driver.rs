@@ -8,10 +8,11 @@ use core::ops::Range;
 
 /// The part of a run on one line, in CSS pixels from the top left corner of its paragraph's
 /// border box. Its height is that of the run's own font, whatever the line's is, and white space
-/// that hangs past the end of a line is not in it.
+/// that hangs past the end of a line is not in it. The run's padding at its start and end is in
+/// it, and what stands beside the elements in the run. The run's own border is around it.
 ///
-/// Not yet: padding, borders and pictures take no room on the line, and the words that an ellipsis
-/// replaces still count in the width. A right-to-left line that ends in one and is centred or
+/// Not yet: padding above and below has no effect. A run that an ellipsis cuts goes on to the edge of
+/// the paragraph's content. A right-to-left line that ends in one and is centred or
 /// aligned to the left can stand up to a letter beside its words. A text with `text-fit`, and a
 /// line with its ellipsis in the middle, have no parts.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -367,7 +368,7 @@ impl super::LayoutRow {
             {
                 flags |= (width as u8) << 4;
             }
-            #[cfg(exact_host_appkit)]
+            #[cfg(any(exact_host_appkit, target_os = "linux"))]
             if let Some(StyleValue::Keyword(value)) =
                 style.extension(StylePropId::OVERSCROLL_BEHAVIOR_Y)
             {

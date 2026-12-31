@@ -24,6 +24,7 @@ pub enum ErrorKind {
     InvalidInput,
     Protocol,
     Other,
+    Unsent,
 }
 
 impl ErrorKind {
@@ -38,6 +39,7 @@ impl ErrorKind {
             abi::net_error_kind::HTTP_STATUS => Self::HttpStatus,
             abi::net_error_kind::INVALID_INPUT => Self::InvalidInput,
             abi::net_error_kind::PROTOCOL => Self::Protocol,
+            abi::net_error_kind::UNSENT => Self::Unsent,
             _ => Self::Other,
         }
     }
@@ -1036,6 +1038,12 @@ fn decode_transfer_info(val: Value) -> Result<TransferInfo, Error> {
 #[cfg(test)]
 mod tests {
     use super::{post, Reply, RequestBody};
+
+    #[test]
+    fn unsent_uses_the_additive_network_error_tag() {
+        assert_eq!(super::abi::net_error_kind::UNSENT, 10);
+        assert_eq!(super::ErrorKind::from_wire(10), super::ErrorKind::Unsent);
+    }
 
     #[test]
     fn header_lookup_ignores_case_and_keeps_first() {

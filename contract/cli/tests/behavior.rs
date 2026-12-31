@@ -794,6 +794,41 @@ fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
 }
 
 #[test]
+fn platform_backdrops_keep_their_fallback_on_every_native_host() {
+    let path = std::path::Path::new("app.contract");
+    let platform = "-exact-platform-color(ios systemTealColor, macos controlAccentColor, web rgb(1, 2, 3), light-dark(#123456, #abcdef80))";
+    for color in [platform, "veil"] {
+        let source = format!(
+            r#"theme:
+  veil="{platform}"
+component App:
+  view:
+    dialog aria-label="Editor" background-color="white":
+      ::backdrop:
+        background-color="{color}"
+      text "Draft"
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        for target in ["ios", "macos", "android", "linux", "windows", "web"] {
+            for sites in [Some(&map), None] {
+                contract::check_plan_target(&saved, target, sites, path).unwrap();
+            }
+        }
+        let data = format!(r#"{{"exact-backdrop-color":"{color}"}}"#);
+        let backdrop = exact_core_plan::backdrops::backdrop(&saved, &data).unwrap();
+        assert_eq!(backdrop.color, Some([0x123456ff, 0xabcdef80]));
+        for (host, expected) in [("ios", "systemTealColor"), ("macos", "controlAccentColor")] {
+            let (paint, name) =
+                exact_core_plan::backdrops::named_backdrop(&saved, &data, host).unwrap();
+            assert_eq!(paint, backdrop);
+            assert_eq!(name.as_deref(), Some(expected));
+        }
+    }
+}
+
+#[test]
 fn ios_notes_system_dimming_only_for_unpainted_backgrounds() {
     for (background, sheet) in [
         (r#""surface""#, false),

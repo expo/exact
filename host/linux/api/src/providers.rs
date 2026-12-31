@@ -309,7 +309,7 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
                 if data.collection.is_none() && (app.images.remote() || !plan.fetches.is_empty()) {
                     return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
                 }
-                app_code::verify_script(plan, module, &code.sources)?;
+                app_code::verify_script(plan, module, &code.sources, script::keeps_client(app))?;
                 return Ok(());
             }
         }
@@ -335,8 +335,14 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         }
         #[cfg(feature = "script")]
         if let Some(module) = &data.module {
+            let keeps = script::keeps_client(app);
+            if keeps {
+                script::IbexAppCarrier::verify_sending_and_keeping(plan, module, &[])?;
+            }
             if data.collection.is_some() {
-                script::verify(plan, module, &[])?;
+                if !keeps {
+                    script::verify(plan, module, &[])?;
+                }
             } else if app.images.remote() || !plan.fetches.is_empty() {
                 return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
             } else {

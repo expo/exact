@@ -517,6 +517,8 @@ pub(crate) fn refused(message: &str) -> Reply {
 pub(crate) fn failure(error: ureq::Error) -> Reply {
     let kind = match error {
         ureq::Error::Timeout(_) => FailureKind::Timeout,
+        ureq::Error::Io(ref e) if e.kind() == std::io::ErrorKind::TimedOut => FailureKind::Timeout,
+        ref e if crate::http_agent::unsent(e) => FailureKind::Unsent,
         ureq::Error::BodyExceedsLimit(_) | ureq::Error::LargeResponseHeader(..) => {
             return refused("HTTP response exceeded its limit")
         }
@@ -530,3 +532,6 @@ pub(crate) fn failure(error: ureq::Error) -> Reply {
 
 #[cfg(all(test, feature = "web-reads"))]
 mod tests;
+
+#[cfg(all(test, feature = "web-writes"))]
+mod failures;

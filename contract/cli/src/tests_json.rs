@@ -663,6 +663,7 @@ fn step_json(step: &Step, s: &mut String) {
             rect,
             name,
             within,
+            except,
             ..
         } => {
             let op = if within.is_some() {
@@ -676,6 +677,9 @@ fn step_json(step: &Step, s: &mut String) {
             q(name, s);
             if let Some(n) = within {
                 s.push_str(&format!(r#","within":{n}"#));
+            }
+            if *except > 0 {
+                s.push_str(&format!(r#","except":{}"#, f64::from(*except) / 100.0));
             }
         }
         Step::ExpectRefusal { target, .. } => {

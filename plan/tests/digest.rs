@@ -173,7 +173,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     }
     for bits in (0..524288).chain([
         524288, 1048576, 1572864, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864,
-        134217728, 268435456, 536870912,
+        134217728, 268435456, 536870912, 1073741824,
     ]) {
         let code = Archive {
             paged: bits & 1 != 0,
@@ -202,6 +202,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             swipe_groups: bits & 67108864 != 0,
             action_calls: bits & 134217728 != 0,
             bottom_bar: bits & 268435456 != 0,
+            skipped_lists: bits & 1073741824 != 0,
             dials: bits & 1048576 != 0,
             text_size_limit: bits & 2097152 != 0,
             decoration_ink: bits & 4194304 != 0,
@@ -616,4 +617,60 @@ fn inspector_widths_require_ordered_inspectors_and_positive_bounds() {
             ..
         })
     ));
+}
+
+/// LLP 1016.005 D5.
+#[test]
+fn skipped_lists_require_ordered_rows_that_each_name_one_list() {
+    use exact_plan::{builder::PlanBuilder, table_id, Plan, PlanError, SkippedListsRow, TypeKind};
+    let mut builder = PlanBuilder::new(12, 34);
+    let string = builder.primitive(TypeKind::String);
+    let list = builder.list(string);
+    let optional = builder.option(list);
+    let page = builder.record("Page", &[("a", list), ("b", optional), ("title", string)]);
+    let fields: Vec<_> = builder.plan().type_(page).fields.iter().collect();
+    let names = builder.source("names", &[], list);
+    let title = builder.source("title", &[], string);
+    builder.skip_invalid(None, Some(names));
+    builder.skip_invalid(Some(fields[1]), None);
+    builder.skip_invalid(Some(fields[0]), None);
+    let plan = builder.finish().unwrap();
+    let bytes = plan.encode();
+    assert_eq!(Plan::decode(&bytes).unwrap(), plan);
+    const WITHOUT: u128 = table_id::ALL_MASK & !(1 << table_id::SKIPPED_LISTS);
+    assert!(matches!(
+        Plan::decode_admitted::<WITHOUT>(&bytes),
+        Err(PlanError::UnadmittedTable {
+            id: table_id::SKIPPED_LISTS,
+            ..
+        })
+    ));
+    let row = |field, source| SkippedListsRow { field, source };
+    let a = || row(Some(fields[0]), None);
+    let b = || row(Some(fields[1]), None);
+    let answer = || row(None, Some(names));
+    for rows in [
+        vec![b(), a()],
+        vec![answer(), a()],
+        vec![a(), a()],
+        vec![answer(), answer()],
+        vec![row(Some(fields[2]), None)],
+        vec![row(None, Some(title))],
+        vec![row(None, None)],
+        vec![row(Some(fields[0]), Some(names))],
+    ] {
+        let mut invalid = plan.clone();
+        invalid.skipped_lists = rows;
+        assert!(
+            matches!(
+                Plan::decode(&invalid.encode()),
+                Err(PlanError::BadReference {
+                    table: "skipped_lists",
+                    ..
+                })
+            ),
+            "{:?}",
+            invalid.skipped_lists
+        );
+    }
 }

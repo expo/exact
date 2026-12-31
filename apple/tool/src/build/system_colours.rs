@@ -93,6 +93,38 @@ pub(super) fn backgrounds(roles: &BTreeSet<u8>) -> String {
     out + "  default: return nil\n  }\n}\n"
 }
 
+/// Both Apple hosts read the name from the same optional scene table. Only class
+/// properties in Forma's SDK list can reach the Objective-C runtime.
+pub fn emit_backdrop_colours(mac: bool, swift: &mut String) {
+    use std::fmt::Write;
+    let native = if mac { "NSColor" } else { "UIColor" };
+    let classes = exact_forma::apple_class_colours(mac).collect::<Vec<_>>();
+    let asset = if mac {
+        "NSColor(named: NSColor.Name(asset))"
+    } else {
+        "UIColor(named: asset)"
+    };
+    writeln!(
+        swift,
+        r#"
+private let backdropClasses = {classes:?}
+private func backdropName(_ snapshot: Snapshot, _ id: UInt32) -> String {{
+  stringBytes {{ exact_snapshot_backdrop_colour(snapshot.raw, id, $0) }}
+}}
+@MainActor private func backdropColour(_ name: String) -> {native}? {{
+  if name.hasPrefix("named:") {{
+    let asset = String(name.dropFirst(6))
+    return {asset}
+  }}
+  guard !name.isEmpty, backdropClasses.contains(name) else {{ return nil }}
+  let selector = NSSelectorFromString(name)
+  guard {native}.responds(to: selector) else {{ return nil }}
+  return {native}.perform(selector)?.takeUnretainedValue() as? {native}
+}}"#
+    )
+    .unwrap();
+}
+
 #[cfg(test)]
 #[path = "system_colours_tests.rs"]
 mod tests;

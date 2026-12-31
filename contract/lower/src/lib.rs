@@ -139,6 +139,7 @@ mod shape_types;
 mod sharing;
 mod shorthands;
 mod sites;
+mod skipped_lists;
 mod sounds;
 mod spelling;
 mod state_looks;
@@ -1251,6 +1252,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
+                self.mark_skipped_fields(name, id);
                 self.ty_ids.insert(name.clone(), id);
                 id
             }
