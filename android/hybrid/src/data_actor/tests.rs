@@ -61,7 +61,7 @@ fn intercept(disconnect: bool) {
         sockets: Arc::new(|_| Err("no sockets here".into())),
         silence: Duration::from_secs(60),
     };
-    session.install_data_actor(network, Arc::new(|| {}));
+    session.install_data_actor(network, Arc::new(|| {}), 0);
     let actor = session.data_actor.as_mut().unwrap();
     let worker = actor.worker.as_mut().unwrap();
     let mut batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();

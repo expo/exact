@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http' cargo test -p exact-android --features data-actor --lib --test all data_actor::"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_library' cargo test -p exact-android --features data-actor --lib --test all data_actor::"
 builds = "Links the Android session with the worker that keeps the module of `dataActor`."
 exclusive = ["build-directory"]
 gate = false

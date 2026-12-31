@@ -6,7 +6,7 @@ import java.net.InetAddress
 
 internal const val DATA_ACTOR = false
 
-internal inline fun installDataActor(handle: Long, context: Context, waker: AuthFenceWaker) {}
+internal inline fun installDataActor(handle: Long, context: Context, waker: AuthFenceWaker, nowMs: Long) {}
 
 internal inline fun wakeDataActor(handle: Long, nowMs: Long): Boolean = false
 

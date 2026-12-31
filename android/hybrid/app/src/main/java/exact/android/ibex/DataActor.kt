@@ -14,6 +14,7 @@ internal object DataActorNative {
         http: AppHttpClient,
         sockets: LibrarySocketsFactory,
         waker: AuthFenceWaker,
+        nowMs: Long,
     )
 
     /** Whether the session took something that the worker posted. */
@@ -23,10 +24,10 @@ internal object DataActorNative {
     @JvmStatic external fun addresses(poolCtx: Long, url: String): ByteArray
 }
 
-internal fun installDataActor(handle: Long, context: Context, waker: AuthFenceWaker) {
+internal fun installDataActor(handle: Long, context: Context, waker: AuthFenceWaker, nowMs: Long) {
     var http = if (APP_UPLOAD) appUploadClient(context) else AppHttpClient { context.flushSettings() }
     if (APP_DOWNLOAD) http = appDownloadClient(context, http)
-    DataActorNative.install(handle, http, ActorSockets(), waker)
+    DataActorNative.install(handle, http, ActorSockets(), waker, nowMs)
 }
 
 internal fun wakeDataActor(handle: Long, nowMs: Long): Boolean = DataActorNative.wake(handle, nowMs)
@@ -64,4 +65,10 @@ internal fun decodeAddresses(found: ByteArray): Array<InetAddress> {
         addresses.add(InetAddress.getByAddress(ByteArray(bytes.get().toInt()).also(bytes::get)))
     }
     return addresses.toTypedArray()
+}
+
+/** For `LibrarySockets.kt`. `LibraryHttp.kt`, which has another, is only in apps of compiled code. */
+internal fun copyByteBuffer(buf: ByteBuffer): ByteArray {
+    val from = buf.duplicate()
+    return ByteArray(from.remaining()).also(from::get)
 }

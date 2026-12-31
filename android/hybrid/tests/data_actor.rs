@@ -112,7 +112,7 @@ fn boot(
     let wake = Arc::new(move || {
         let _ = tx.send(());
     });
-    session.install_data_actor(network, wake);
+    session.install_data_actor(network, wake, 0);
     (session, mirror, rx)
 }
 

@@ -216,14 +216,14 @@ mod tests {
             host_dev: true,
             ..Default::default()
         };
-        assert!(check(&shared, &plan, &empty, &dev, &no_exports, &tools).is_err());
+        assert!(check(&shared, false, &plan, &empty, &dev, &no_exports, &tools).is_err());
         let edits = HybridVerifyOptions {
             app_dir: options.app_dir.clone(),
             expect_app_code_dev: true,
             ..Default::default()
         };
-        assert!(check(&edits, &plan, &empty, &dev, &no_exports, &tools).is_ok());
-        assert!(check(&edits, &plan, &empty, &no_dex, &no_exports, &tools).is_err());
+        assert!(check(&edits, false, &plan, &empty, &dev, &no_exports, &tools).is_ok());
+        assert!(check(&edits, false, &plan, &empty, &no_dex, &no_exports, &tools).is_err());
 
         // With app.rs: missing libexact_app_code.so fails when plan uses it, passes when plan
         // uses none of its sources; valid lib + DEX + JNI passes.
@@ -262,6 +262,7 @@ mod tests {
         let leaked_kt_dev = HashSet::from([NATIVE_CLASS.to_owned(), KOTLIN_DEV_CLASS.to_owned()]);
         assert!(check(
             &options,
+            false,
             &plan,
             &with_lib,
             &leaked_kt_dev,
@@ -278,6 +279,7 @@ mod tests {
         };
         assert!(check(
             &options,
+            false,
             &plan,
             &with_lib,
             &with_dex,

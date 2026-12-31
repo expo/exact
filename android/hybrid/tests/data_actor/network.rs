@@ -477,3 +477,12 @@ fn a_message_over_the_limit_ends_the_connection() {
         "open v1|error A WebSocket message takes at most 1 MiB|close 1006 |",
     );
 }
+
+#[test]
+fn a_call_fails_when_the_worker_dies_under_it() {
+    let script = r#"it.reply = () => { new Socket("wss://feed.test/feed"); return new Promise(() => {}); };"#;
+    // Without an answer left, the lookup panics on the worker.
+    let mut page = Page::on(script, TALKS, &[], WAIT);
+    page.press("ask");
+    page.until(1, "dataActor worker closed");
+}

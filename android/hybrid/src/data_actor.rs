@@ -352,7 +352,7 @@ impl Actor {
 impl Session {
     /// Give the module of `dataActor` its network. `wake` runs on its worker, and the host then
     /// calls [`Session::wake_data_actor`] on the owner thread.
-    pub fn install_data_actor(&mut self, network: ActorNetwork, wake: OwnerWake) {
+    pub fn install_data_actor(&mut self, network: ActorNetwork, wake: OwnerWake, now_ms: u64) {
         if let Some(actor) = &mut self.data_actor {
             actor.host = Some(Host {
                 network,
@@ -363,6 +363,12 @@ impl Session {
                 actor.start(app);
             }
         }
+        // A development host holds every call until it knows the compiled code of the app, and
+        // the build admits none beside `dataActor`.
+        #[cfg(exact_app_library)]
+        self.install_no_app_libraries(now_ms);
+        #[cfg(not(exact_app_library))]
+        let _ = now_ms;
     }
 
     /// Take what the worker posted. When this is true, the host takes the next revision.

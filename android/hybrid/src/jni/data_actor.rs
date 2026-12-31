@@ -24,7 +24,7 @@ fn resolve(host: &str) -> Result<Vec<IpAddr>, String> {
 }
 
 session_jni!(Java_exact_android_DataActorNative_install(
-    env, session: &mut Session, http: JObject, sockets: JObject, waker: JObject,
+    env, session: &mut Session, http: JObject, sockets: JObject, waker: JObject, now_ms: JLong,
 ) -> (), fallback(()) {
     let (Some(http), Some(sockets)) = (http_client(env, http), routed_sockets(env, sockets)) else {
         return;
@@ -38,7 +38,7 @@ session_jni!(Java_exact_android_DataActorNative_install(
         sockets: Arc::new(sockets),
         silence: Duration::from_secs(60),
     };
-    session.install_data_actor(network, wake);
+    session.install_data_actor(network, wake, now_ms.max(0) as u64);
 });
 
 session_jni!(Java_exact_android_DataActorNative_wake(

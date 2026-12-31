@@ -475,7 +475,7 @@ adb reverse tcp:8787 tcp:8787
 ```
 
 - Rotating the device, going to another app and coming back keep the client and its open sockets. The system can end the process in the background. The next launch then starts a new client.
-- Android can cut the network of an app in the background, for example in [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby). The host sends a ping on a socket after 60 seconds of silence. Without a sign of life in the next 60 seconds, the socket fires `error` and `close` with code 1006. Connect again in `onclose`, as the example does.
+- Android can cut the network of an app in the background, for example in [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby). The host sends a ping on a socket after 60 seconds of silence. Without a sign of life in the next 60 seconds, the socket fires `error` and `close` with code 1006. Connect again in `onclose`, as the example does. The server may not hear that the old connection ended, so let it drop connections that stay silent.
 - A `WebSocket` uses no proxy.
 - A source that `dataActor` names cannot call an operation of an app-owned `local/<slug>` module. The call fails and names the operation. Call it from Contract or from a function that `dataActor` does not name.
 - `exact check android` refuses `dataActor` with `--release` and beside `auth`, `delivery.json`, a collection, compiled code such as `app.rs`, or `rust.module`. The message names the one to remove.

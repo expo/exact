@@ -13,6 +13,7 @@ use exact_service_sockets::{
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Weak};
 use std::thread::Builder;
@@ -61,56 +62,63 @@ pub(super) fn spawn(
     let (resolve, make) = (host.network.resolve.clone(), host.network.sockets.clone());
     let (jobs, scope) = (worker.jobs.clone(), worker.scope.clone());
     let (posted, silence) = (host.posted.clone(), host.network.silence);
-    let run = move || {
+    let (last_posted, last_wake) = (posted.clone(), wake.clone());
+    let work = move || -> Result<(), String> {
         let next = Arc::new(AtomicU64::new(1));
-        let open = || -> Result<_, String> {
-            let digest = Sha256::digest(&code).into();
-            let grants = SocketGrants::parse(&socket_grants(&code).map_err(|e| e.to_string())?)?;
-            let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default())?;
-            // Each request gets an owner of its own when it leaves.
-            let sender = Sender::new(
-                Weak::<exact_service_http::HttpCalls<()>>::new(),
-                &http,
-                &next,
-            );
-            let app = app.with_http_transport(Arc::new(sender))?;
-            #[cfg(exact_app_secrets)]
-            let app = crate::kept_secrets::keep(app)?;
-            let (config, mode) = (EngineConfig::default(), ExecutionMode::StatefulActor);
-            let mut vm = IbexActorRuntime::new(config, 0, mode, []).map_err(|e| e.to_string())?;
-            vm.enable_http();
-            Ok((app.with_local_arrays(), vm, digest, Arc::new(grants)))
-        };
-        match open() {
-            Ok((app, vm, digest, grants)) => Work {
-                app,
-                vm,
-                digest,
-                http,
-                next,
-                dial: Box::new(move || {
-                    let (grants, resolve) = (grants.clone(), resolve.clone());
-                    make(Arc::new(move |url| grants.addresses(url, &*resolve)))
-                }),
-                client: None,
-                silence,
-                wake,
-                posted,
-                jobs,
-                scope,
-                answers,
-                calls: BTreeMap::new(),
-                sockets: BTreeMap::new(),
-            }
-            .run(&asked),
-            Err(error) => {
-                log(error);
-                // The session finds the channel closed.
-                drop(answers);
-                posted.store(true, Ordering::Release);
-                wake();
-            }
+        let digest = Sha256::digest(&code).into();
+        let grants = SocketGrants::parse(&socket_grants(&code).map_err(|e| e.to_string())?)?;
+        let grants = Arc::new(grants);
+        let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default())?;
+        // Each request gets an owner of its own when it leaves.
+        let sender = Sender::new(
+            Weak::<exact_service_http::HttpCalls<()>>::new(),
+            &http,
+            &next,
+        );
+        let app = app.with_http_transport(Arc::new(sender))?;
+        #[cfg(exact_app_secrets)]
+        let app = crate::kept_secrets::keep(app)?;
+        let (config, mode) = (EngineConfig::default(), ExecutionMode::StatefulActor);
+        let mut vm = IbexActorRuntime::new(config, 0, mode, []).map_err(|e| e.to_string())?;
+        vm.enable_http();
+        Work {
+            app: app.with_local_arrays(),
+            vm,
+            digest,
+            http,
+            next,
+            dial: Box::new(move || {
+                let (grants, resolve) = (grants.clone(), resolve.clone());
+                make(Arc::new(move |url| grants.addresses(url, &*resolve)))
+            }),
+            client: None,
+            silence,
+            wake,
+            posted,
+            jobs,
+            scope,
+            answers,
+            calls: BTreeMap::new(),
+            sockets: BTreeMap::new(),
         }
+        .run(&asked);
+        Ok(())
+    };
+    let run = move || {
+        let why = match catch_unwind(AssertUnwindSafe(work)) {
+            Ok(Ok(())) => return,
+            Ok(Err(why)) => why,
+            Err(panic) => match panic.downcast::<String>() {
+                Ok(why) => *why,
+                Err(panic) => (panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("the worker panicked")
+                    .into(),
+            },
+        };
+        log(why);
+        // The session finds the channel closed, and fails the calls that wait.
+        last_posted.store(true, Ordering::Release);
+        last_wake();
     };
     let thread = Builder::new().name("exact-data-actor".into()).spawn(run);
     thread.map(drop)

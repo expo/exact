@@ -72,7 +72,7 @@ mod tests {
         dir
     }
 
-    const LISTED: &str = r#"{"app":{"id":"com.example.notes","name":"Notes"},"dataActor":{"sources":["notes","save"]}}"#;
+    const LISTED: &str = r#"{"app":{"id":"com.example.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes","save"]}}"#;
 
     #[test]
     fn only_a_development_apk_keeps_the_sources() {
