@@ -91,6 +91,8 @@ pub struct Change {
 pub enum To {
     /// The colour of these items.
     Colour(Range<usize>, [u8; 4]),
+    /// The colour of some sides of this one of [`Page::borders`], as in [`Other::Border`].
+    Sides(usize, u8, [u8; 4]),
     /// The opacity of this one of [`Page::fades`].
     Opacity(usize, u8),
 }
@@ -160,9 +162,15 @@ impl Page {
                                     *tint = to;
                                 }
                             }
-                            Item::Shadow(_) | Item::Gradient(_) => {}
+                            Item::Shadow(_) | Item::Gradient(_) | Item::Border(_) => {}
                         }
                     }
+                }
+                To::Sides(border, sides, to) => {
+                    let colours = self.borders[border].colours.iter_mut().enumerate();
+                    colours
+                        .filter(|(side, _)| sides >> side & 1 != 0)
+                        .for_each(|(_, colour)| *colour = to);
                 }
                 To::Opacity(fade, to) => self.fades[fade].opacity = to,
             }

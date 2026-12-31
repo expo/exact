@@ -301,10 +301,6 @@ fn seeded_undrawn_parts_are_refused_by_name() {
     refused(&|d| d.text = Some("Hello".into()), "text");
     refused(&|d| d.patterns = 1, "dashed");
     refused(&|d| d.clip = Clip::Unspecified, "clip");
-    refused(
-        &|d| d.paint.as_mut().unwrap().left_light = 0xff0000ff,
-        "differ in colour",
-    );
     let control = exact_painted::RoleDrawing {
         role: Role::Checkbox,
         flags: 0,

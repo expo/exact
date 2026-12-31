@@ -43,7 +43,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 18] = [
+const OWN: [Own; 19] = [
     Own {
         name: "text",
         page: "text",
@@ -85,6 +85,12 @@ const OWN: [Own; 18] = [
     gradient("gradient-end", &[[0, -46]]),
     shadow("shadow", &[]),
     shadow("shadow-end", &[[0, -52]]),
+    Own {
+        name: "sides",
+        page: "sides",
+        size: [200, 150],
+        moved: &[],
+    },
     fade("fade", &[]),
     fade("fade-end", &[[0; 2], [0, -41]]),
 ];
@@ -459,6 +465,11 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     page.shadows[*index as usize].colour = [255; 4];
                     frames.push(vec![item]);
                 }
+                // Two of its sides, for with four alike it is one box.
+                Item::Border(index) => {
+                    page.borders[*index as usize].colours = [[255; 4], [0; 4], [255; 4], [0; 4]];
+                    frames.push(vec![item]);
+                }
                 Item::Outlined(outlined) => {
                     outlined.colour = [255; 4];
                     frames.push(vec![item]);
@@ -480,6 +491,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     images: page.images.clone(),
                     gradients: page.gradients.clone(),
                     shadows: page.shadows.clone(),
+                    borders: page.borders.clone(),
                     groups: page.groups.clone(),
                     ..Page::default()
                 },
