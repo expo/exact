@@ -482,7 +482,7 @@ impl Cache {
     }
 
     fn permits(&self, url: &str) -> bool {
-        #[cfg(feature = "providers")]
+        #[cfg(any(feature = "providers", feature = "query-files"))]
         if api::own_file(url) {
             let files = self.opening.inputs.folder.as_ref();
             return files.is_some_and(|files| files.root.is_some());
@@ -634,12 +634,14 @@ impl Cache {
                 let file = http.pictures()?.get(url)?;
                 Some((heif::EDGE, Box::new(move || Some(file)) as heif::Read))
             });
-            #[cfg(feature = "providers")]
+            #[cfg(any(feature = "providers", feature = "query-files"))]
             let held = held.or_else(|| {
-                let folder = self.opening.inputs.folder.as_ref()?.root.clone()?;
+                let files = self.opening.inputs.folder.as_ref()?;
+                let folder = files.root.clone()?;
+                let reads = files.reads.clone();
                 let source = api::own_file(url).then(|| url.to_owned())?;
                 let read = move || {
-                    let file = saved(&folder, &source);
+                    let file = saved(&folder, &source, reads.as_deref());
                     file.inspect_err(|e| eprintln!("Linux cannot show {source}: {e}"))
                         .map(Arc::new)
                         .ok()
@@ -858,11 +860,11 @@ impl Cache {
     }
 }
 
-/// Read a picture that a module of the app saved in `folder`.
-#[cfg(feature = "providers")]
-fn saved(folder: &std::path::Path, source: &str) -> Result<Vec<u8>, String> {
+#[cfg(any(feature = "providers", feature = "query-files"))]
+fn saved(folder: &std::path::Path, source: &str, reads: Option<&str>) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
+    let file = exact_fs::open_granted_file(folder, reads.unwrap_or("fs.read app:/data"), source)
+        .map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     // The decoder refuses a file above its limit.
     file.take(api::STILL_BYTES as u64 + 1)

@@ -331,7 +331,7 @@ impl<
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
         #[cfg(feature = "native-fields")]
         if self.native_aim.is_none()
-            && matches!(name, "setSelectionRange" | "setRangeText")
+            && matches!(name, "setSelectionRange" | "setRangeText" | "format")
             && self.engine.windows_forms()
         {
             if let Some((id, command)) = EditorCommand::read(name, arguments) {
@@ -563,8 +563,18 @@ impl<
                     let Some(node) = editor_node(&self.companion, &id) else {
                         continue;
                     };
-                    // `setRangeText` brings the focus. The other commands need it there.
-                    if matches!(command, EditorCommand::Replace(_)) {
+                    if matches!(command, EditorCommand::Format(_))
+                        && !self
+                            .companion
+                            .node(node)
+                            .is_some_and(|meta| meta.markup_markdown)
+                    {
+                        continue;
+                    }
+                    if matches!(
+                        command,
+                        EditorCommand::Replace(_) | EditorCommand::Format(_)
+                    ) {
                         if !self.editable(node) || !self.accepts_text(node) {
                             continue;
                         }

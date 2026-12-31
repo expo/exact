@@ -967,9 +967,11 @@ fn draw(
             }
         }
     }
-    // A paragraph of several runs has lines and no text of its own.
+    // A paragraph of several runs has lines and no text of its own. A text without lines and without
+    // a place is not on the page, such as the title that a navigation bar shows.
     let Some(lines) = lines else {
-        return match text.as_ref().is_some_and(|text| !text.is_empty()) {
+        let has_place = rectangle.2 > 0. && rectangle.3 > 0.;
+        return match has_place && text.as_ref().is_some_and(|text| !text.is_empty()) {
             true => Err("text that the engine did not lay out".into()),
             false => Ok(()),
         };

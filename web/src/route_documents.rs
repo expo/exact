@@ -669,10 +669,11 @@ pub(crate) fn project(
                 .as_ref()
                 .is_none_or(|(js, _)| js != &page.activation)
             {
-                last_reader = output::session_asset(&page.activation).map(|(path, tag, script)| {
-                    out.files.entry(path).or_insert_with(|| script.to_vec());
-                    (Arc::clone(&page.activation), Arc::new(tag))
-                });
+                last_reader =
+                    output::session_asset(&page.activation, None).map(|(path, tag, script)| {
+                        out.files.entry(path).or_insert_with(|| script.to_vec());
+                        (Arc::clone(&page.activation), Arc::new(tag))
+                    });
             }
             if let Some((_, tag)) = &last_reader {
                 page.activation = Arc::clone(tag);
