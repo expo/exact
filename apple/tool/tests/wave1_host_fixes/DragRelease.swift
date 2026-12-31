@@ -26,6 +26,8 @@ private final class IndirectPan: UIPanGestureRecognizer {
   override func removeTarget(_ target: Any?, action: Selector?) {
     if listener === target as? NSObject, self.action == action { listener = nil }
   }
+  var touches = 0
+  override var numberOfTouches: Int { touches }
   var phase: UIGestureRecognizer.State = .began
   override var state: UIGestureRecognizer.State {
     get { phase }
@@ -303,9 +305,12 @@ extension SessionView {
     precondition(host.followTarget(scroll) { CGPoint(x: 0, y: 360) })
     scroll.pressesBegan([key], with: nil)
     scroll.setContentOffset(CGPoint(x: 0, y: -10), animated: false)
-    scroll.setContentOffset(.zero, animated: false)
     gesture.phase = .ended
     scroll.pressesEnded([key], with: nil)
+    scroll.advanceEndReveal(by: 1.0 / 60)
+    precondition(scroll.contentOffset.y == -10, "reveal displaced keyboard bounce")
+    scroll.setContentOffset(CGPoint(x: 0, y: -5), animated: false)
+    scroll.setContentOffset(.zero, animated: false)
     scroll.advanceEndReveal(by: 1.0 / 60)
     precondition(scroll.revealing && scroll.contentOffset.y > 0 && scroll.starts == 1)
 
@@ -321,6 +326,19 @@ extension SessionView {
     precondition(scroll.revealing && scroll.starts == 1, "edge bounce ended the reveal")
     scroll.contentOffset.y = 20
     precondition(!scroll.revealing && scroll.starts == 2)
+    host.scrollViewDidEndDragging(scroll, willDecelerate: false)
+
+    scroll.simulatedDrag = false
+    scroll.contentOffset.y = 0
+    precondition(host.followTarget(scroll) { CGPoint(x: 0, y: 360) })
+    gesture.touches = 1
+    scroll.simulatedDrag = true
+    host.scrollViewWillBeginDragging(scroll)
+    scroll.contentOffset.y = -15
+    scroll.contentOffset.y = 0
+    precondition(scroll.starts == 3 && scroll.revealing, "touch bounce ended the reveal")
+    scroll.contentOffset.y = 10
+    precondition(!scroll.revealing && scroll.starts == 3)
   }
 
   @MainActor static func keyboardCompletion() {

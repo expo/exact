@@ -703,7 +703,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       MacScrollDrag.discard(self)
       pull?.cancel()
       swipe.close(self)
-      if isLiveScrolling { isLiveScrolling = false }
+      if isLiveScrolling { isLiveScrolling = false } else { lineWheel?.stop() }
     }
     fitRoundedClip()
     applyNavigationInsets(previous: previous)

@@ -38,6 +38,7 @@ extension ScrollPositionWrites {
       var row: ExactSceneScrollPosition = host.snapshot?.row(scroll.nodeId, .scrollposition)
     else { return }
     row.axes = row.requestedAxes & axes
+    let interrupted = scroll.lineWheel != nil
     scroll.acceptScrollRequest(row.axes)
     let clip = scroll.contentView
     let range = clip.scrollRange
@@ -48,7 +49,13 @@ extension ScrollPositionWrites {
         scroll.window.map { macRasterScale(scroll, $0.backingScaleFactor) } ?? host.textScale
       next.y = scroll.requestedTop(next.y, in: range, scale: scale)
     }
-    guard next != clip.bounds.origin else { return }
+    guard next != clip.bounds.origin else {
+      if interrupted, scroll.movedGeneration != nil {
+        host.enqueueMacScroll(scroll, allowQuiet: false, interactive: false)
+        host.scrollReports.needsFlushAfterDrain = true
+      }
+      return
+    }
     movePosition(scroll, next, smooth)
     scroll.swipe.offsetWritten(scroll)
     host.scrollReports.needsFlushAfterDrain = true

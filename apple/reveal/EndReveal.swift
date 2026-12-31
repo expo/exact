@@ -70,21 +70,23 @@ class EndRevealScroll: EndRevealScrollBase {
   var waitingForInput: Bool {
     if let gesture = keyboardGesture {
       if gesture.state == .began || gesture.state == .changed { return true }
+      // UIKit can keep returning to the edge after key-up without decelerating.
+      if bounded(contentOffset) != contentOffset { return true }
       keyboardGesture = nil
     }
     let pan = panGestureRecognizer
     return pan.state == .began || pan.state == .changed
   }
 
-  func bounces(at point: CGPoint) -> Bool {
-    guard revealing, waitingForInput || isDecelerating else { return false }
+  private func bounded(_ offset: CGPoint) -> CGPoint {
     let inset = adjustedContentInset
-    func bounded(_ offset: CGPoint) -> CGPoint {
-      CGPoint(
-        x: max(-inset.left, min(offset.x, contentSize.width + inset.right - bounds.width)),
-        y: max(-inset.top, min(offset.y, end)))
-    }
-    return bounded(point) == bounded(contentOffset)
+    return CGPoint(
+      x: max(-inset.left, min(offset.x, contentSize.width + inset.right - bounds.width)),
+      y: max(-inset.top, min(offset.y, end)))
+  }
+
+  func bounces(at point: CGPoint) -> Bool {
+    revealing && (waitingForInput || isDecelerating) && bounded(point) == bounded(contentOffset)
   }
 
   func advanceEndReveal(by interval: TimeInterval) {

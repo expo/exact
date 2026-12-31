@@ -1,5 +1,8 @@
-@MainActor func movePosition(_ scroll: SceneScrollView, _ point: CGPoint, _ smooth: Bool) {
-  guard smooth, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+@MainActor func movePosition(
+  _ scroll: SceneScrollView, _ point: CGPoint, _ smooth: Bool,
+  reduceMotion: @autoclosure () -> Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+) {
+  guard smooth, !scroll.isHiddenOrHasHiddenAncestor, !reduceMotion() else {
     return scroll.moveClip(to: point)
   }
   let range = scroll.contentView.scrollRange
