@@ -920,23 +920,39 @@ fn sibling_rows_share_their_parents_prices() {
         for row in [0, 1] key=row:
           let price = prices.at(row) ?? 0
           text price.toString()
+          match [1].at(row):
+            some(extra):
+              let total = (prices.at(row) ?? 0) + extra
+              text total.toString()
+            none:
+              if row > 0:
+                let offer = prices.at(row) ?? 0
+                text offer.toString()
 "#,
     )
     .unwrap();
     let plan = Plan::new(&compiled);
     plan.facts.joined.set(true).unwrap();
     plan.facts.derive_cache.set(true);
-    let mut scope = Scope::at_arm(&plan, plan.derives[1].owner);
-    scope.qualified_keys = true;
-    let prices = call(&plan, 0, &scope).unwrap();
+    let [plain, bound, empty] = [1, 2, 3].map(|id| {
+        let mut scope = Scope::at_arm(&plan, plan.derives[id].owner);
+        scope.qualified_keys = true;
+        call(&plan, 0, &scope).unwrap()
+    });
     crate::tests::run_js(&format!(
         r#"{}{}
 function read(k, row, group, zone=0) {{
     const items = [row, 0, group, zone];
     items.parentKey = String(zone);
-    return {prices};
+    return row === 0 ? {plain} : {empty};
+}}
+function matchPrice(k) {{
+    const items = [1, undefined, 0, 0, 2, 0];
+    items.parentKey = '0';
+    return {bound};
 }}
 const first = read('a', 0, 2);
+if (matchPrice('a') === first) throw Error('shared through a bound value');
 if (first[0] !== 4 || read('b', 1, 2) !== first) throw Error('computed twice');
 if (read('c', 1, 3, 1)[0] !== 7 || read('a', 0, 2) !== first) throw Error('lost group');
 if (read('b', 1, 4)[1] !== 12 || read('a', 0, 2)[0] !== 4) throw Error('stale group');
