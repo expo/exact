@@ -302,3 +302,48 @@ fn local_style_and_size_limit_choose_the_leading() {
         );
     }
 }
+
+#[test]
+fn implied_styles_and_system_families_keep_font_leading() {
+    let check = |plan: Plan, bits| {
+        let label = Label("Note", Rc::default());
+        let mut inputs = host(Viewport {
+            width: 360.,
+            height: 600.,
+            font: 17.,
+        });
+        inputs.platform = Box::new(label.clone());
+        let mut engine = uikit(&plan, inputs);
+        engine.open("/").unwrap();
+        sync_snapshot(&mut engine, &mut Snapshot::default());
+        let (_, height, family) = label.1.take().unwrap();
+        assert_eq!(height.map(f32::to_bits), Some(bits), "family {family}");
+    };
+    let app_source = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    for tag in ["h4", "h5", "h6"] {
+        let view = format!(r#"{tag} "Note" line-height="-exact-tight""#);
+        check(compile(&app_source(&view)), 0xa054_0000);
+    }
+    let section = r#"list listStyle="inset-grouped" height=300:
+      section:
+        header line-height="-exact-tight":
+          text "Note"
+        row:
+          text "Row""#;
+    check(compile(&app_source(section)), 0xa054_0000);
+    for family in ["ui-sans-serif", "sans-serif"] {
+        let view = format!(
+            r#"text "Note" font="-exact-body" font-family="{family}" line-height="-exact-loose""#
+        );
+        check(compile(&app_source(&view)), 0xa064_8000);
+    }
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"A","app":{"name":"A","id":"com.example.a"},"renderer":"uniform"}"#,
+    )
+    .unwrap();
+    let source = app_source(r#"h1 "Note" line-height="-exact-tight""#);
+    let plan = contract::compile_path_source(&app.path().join("app.contract"), &source).unwrap();
+    check(plan, 0xa024_0000);
+}

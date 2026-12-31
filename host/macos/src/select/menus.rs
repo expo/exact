@@ -187,3 +187,11 @@ pub(super) fn paragraph_menus(plan: &Plan) -> bool {
                 }))
     })
 }
+
+pub(super) fn command_arrow(keys: &str) -> bool {
+    let keys = keys.to_ascii_lowercase();
+    let modifiers = ["meta+", "cmd+", "command+"];
+    let arrow =
+        keys.contains("arrow") || keys.contains(['\u{f700}', '\u{f701}', '\u{f702}', '\u{f703}']);
+    arrow && modifiers.iter().any(|m| keys.contains(m))
+}

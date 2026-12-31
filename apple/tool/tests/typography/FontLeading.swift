@@ -45,11 +45,19 @@ private struct BaselineProbe: Layout {
     let label = TextBoxLabel()
     let reader = SelectableParagraph(frame: .zero, textContainer: nil)
     let worker = WorkerCoreTextMeasurer()
+    let editor = GrowingTextArea(frame: .zero)
+    editor.textInputHost = host
+    editor.backgroundColor = .clear
+    editor.textContainer.lineFragmentPadding = 0
+    editor.textContainerInset = .zero
+    editor.text = words
     host.snapshot!.words = words
     host.snapshot!.style.line_height_set = 1
-    for (category, size): (UInt32, DynamicTypeSize) in [(4, .large), (8, .accessibility1)] {
+    for (category, size): (UInt32, DynamicTypeSize) in [
+      (4, .large), (8, .accessibility1), (12, .accessibility5),
+    ] {
       for (index, style, reference): (UInt32, UIFont.TextStyle, Font) in [
-        (8, .footnote, .footnote), (5, .body, .body),
+        (8, .footnote, .footnote), (5, .body, .body), (1, .title1, .title),
       ] {
         let traits = UITraitCollection(preferredContentSizeCategory: textSizeCategory(category)!)
         let font = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
@@ -89,6 +97,33 @@ private struct BaselineProbe: Layout {
             reader.frame = frame
             applySelectableParagraph(host, 1, reader)
             let plain = baselines(label, scale: 3)
+            if clamp == 0 {
+              editor.frame = frame
+              editor.textInputApplyStyle(
+                font: host.font, adjustsFont: false, color: .black, alignment: nil)
+              let edges = baselines(editor, scale: 3)
+              MultilineLineHeightMain.check(
+                edges.count == expected.count
+                  && zip(edges, expected).allSatisfy { abs($0 - $1) <= pixel },
+                "leading \(name), expected \(expected), editor drew \(edges)")
+              p.direction = 4
+              host.snapshot!.style.decoration = 4
+              label.frame.size.height = width
+              host.applyTypography(label, 1, text: words)
+              let columns = ColumnLayout(label)!.layout
+              let pitch = expected[1] - expected[0]
+              for off in [false, true] {
+                let m = MultilineLineHeightMain.gapMeasure(
+                  [run], p, height: height, worker: off, width: Float(width), on: worker)
+                MultilineLineHeightMain.check(
+                  abs(columns.pitch - pitch) <= pixel && m.height == Float(columns.extent)
+                    && m.baseline == Float(columns.pitch / 2),
+                  "leading \(name), vertical worker \(off) measured \(m), drew \(columns.pitch)")
+              }
+              host.snapshot!.style.decoration = 0
+              label.frame = frame
+              p.direction = 0
+            }
             gapRuns = [
               GapRun(text: "HHHH ", family: 0, size: run.size),
               GapRun(text: "HHHH HHHH", family: 0, size: run.size),

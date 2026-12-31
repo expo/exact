@@ -488,7 +488,11 @@ impl FontStart {
             return;
         }
         const _: () = assert!(BODY_COUNT <= 16 && ROWS.len() <= 64);
-        let style = if family == 0 { self.source >> 1 } else { 0 };
+        let style = if matches!(family, 0..=2 | TITLE_FAMILY) {
+            self.source >> 1
+        } else {
+            0
+        };
         let category = BODIES.iter().position(|&n| n == body.points()).unwrap_or(0);
         self.leading = u32::from(style) << 5 | (category as u32) << 1 | (self.leading & 1);
     }
@@ -694,6 +698,10 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
         style.system_line = SystemLine((ratio * size.min(cap)).to_bits());
     }
     style.inherits &= !2;
+    #[cfg(exact_font_leading)]
+    {
+        style.text.start.source |= (id as u8 + 1) << 1;
+    }
     #[cfg(any(exact_grouped_labels, not(exact_core_product)))]
     if index == IOS_COLUMN && !style.written(StylePropId::FONT_SIZE) {
         // A grouped heading already has its weight. An authored headline still
@@ -720,10 +728,6 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
         }
     }
     let start = &mut style.text.start;
-    #[cfg(exact_font_leading)]
-    {
-        start.source |= (id as u8 + 1) << 1;
-    }
     let gap = matches!(
         start.leading_kind,
         LeadingKind::FallbackGap | LeadingKind::Gap

@@ -336,6 +336,8 @@ fn parity_source(check: &str) -> (String, Vec<String>) {
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/TextMark.swift"),
         &exact_apple_tool::build::font_leading_swift(false),
+        include_str!("../../../apple/vertical/VerticalText.swift"),
+        include_str!("../swift/VerticalMetrics.swift"),
         include_str!("../../../apple/fonts/LineRoom.swift"),
         include_str!("../../../apple/fonts/NormalBox.swift"),
         include_str!("../swift/NormalLine.swift"),

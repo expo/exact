@@ -236,7 +236,7 @@ class MacGrowingBase: NSTextView {
   let text = "HHHH HHHH HHHH"
   let bytes = Array(text.utf8)
   for (index, style, reference): (UInt32, NSFont.TextStyle, Font) in [
-    (8, .footnote, .footnote), (5, .body, .body),
+    (8, .footnote, .footnote), (5, .body, .body), (1, .title1, .title),
   ] {
     let size = NSFont.preferredFont(forTextStyle: style).pointSize
     let font = NSFont.systemFont(ofSize: size)
@@ -302,14 +302,29 @@ class MacGrowingBase: NSTextView {
         paragraph.trim = 0
       }
       let editor = MacGrowingArea(usingTextLayoutManager: true)
+      editor.frame = view.bounds
+      editor.isVerticallyResizable = false
+      editor.drawsBackground = false
+      editor.textContainer!.lineFragmentPadding = 0
+      editor.font = font
+      editor.string = text
       editor.authoredStyle = (font, .black)
       editor.applyGrowingEditor(paragraph.strut)
+      editor.textLayoutManager!.ensureLayout(for: editor.textLayoutManager!.documentRange)
       let style = editor.defaultParagraphStyle!
       let (_, lines) = systemLines(text, chosen, width, 0)
       precondition(
-        style.minimumLineHeight > 0
+        inkEdges(editor) == lines
           && style.minimumLineHeight + style.lineSpacing == lines[1] - lines[0],
-        "editor leading \(style)")
+        "editor leading \(inkEdges(editor)), expected \(lines)")
+      paragraph.direction = 4
+      var vertical = ExactSceneMetrics()
+      measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, Float(width), &vertical)
+      let columns = macColumns(view.readerText(view.label!), font, CGFloat(height), width)
+      precondition(
+        columns.pitch == lines[1] - lines[0] && vertical.height == Float(columns.extent)
+          && vertical.baseline == Float(columns.pitch / 2),
+        "vertical leading measured \(vertical), drew \(columns.pitch)")
       precondition(fixedLine(Optional(CGFloat(height))) == nil, "leading became a fixed line")
     }
   }

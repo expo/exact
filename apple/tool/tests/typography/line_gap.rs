@@ -103,6 +103,8 @@ fn font_leading_matches_system_text() {
     exit(0)"#,
     );
     sources[7] += include_str!("FontLeading.swift");
+    sources[HOOK] += include_str!("../../../vertical/VerticalText.swift");
+    sources[HOOK] += include_str!("../../../vertical/UIKitColumns.swift");
     sources[HOOK] += &exact_apple_tool::build::font_leading_swift(true);
     let tmp = tempfile::tempdir().unwrap();
     let mut files = reader_files(&tmp, sources);

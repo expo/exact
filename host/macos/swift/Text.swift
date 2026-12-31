@@ -88,7 +88,7 @@ func measurePlainTextMac(
   _: T, _: NSAttributedString, _: CGRect, _: CGContext
 ) {}
 
-@inline(__always) private func fontLine<T>(_: T, _: @autoclosure () -> CTFont)
+@inline(__always) func fontLine<T>(_: T, _: @autoclosure () -> CTFont)
   -> (pitch: CGFloat, first: CGFloat, height: CGFloat)?
 { nil }
 

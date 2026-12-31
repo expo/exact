@@ -39,6 +39,11 @@ class GrowingTextArea: SceneTextArea {
         hints?.content_sizing == 1 && hints?.markdown == 0 && normal == true
           && normalLineHeight(font) != nil)
       if line != next {
+        // TextKit places the caret and glyphs together when the first line moves by an inset.
+        let leading = fontLine(next?.height, font)
+        if leading != nil || fontLine(line?.height, font) != nil {
+          contentInset.top = leading.map { max(0, $0.height - $0.pitch) } ?? 0
+        }
         line = next
         applyEditorLineMetrics(self, font, next?.height, next?.spacing ?? 0)
         let value = placeholderLabel.text ?? ""
@@ -58,9 +63,9 @@ class GrowingTextArea: SceneTextArea {
     override func textInputSetPlaceholder(_ value: String, colour: UIColor?) {
       super.textInputSetPlaceholder(value, colour: colour)
       guard let line else { return }
-      placeholderLabel.attributedText = NSAttributedString(
-        string: value,
-        attributes: editorLineAttributes(line.font, line.height, line.alignment, line.spacing))
+      var attributes = editorLineAttributes(line.font, line.height, line.alignment, line.spacing)
+      if fontLine(line.height, line.font) != nil { attributes.removeValue(forKey: .baselineOffset) }
+      placeholderLabel.attributedText = NSAttributedString(string: value, attributes: attributes)
     }
   #endif
 

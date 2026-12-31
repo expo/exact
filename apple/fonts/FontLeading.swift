@@ -74,6 +74,9 @@ func measureLeading(
         metrics.baseline = Float(line.first)
         return metrics
       }
+    #else
+      // A vertical line occupies a whole column, with its baseline at the center.
+      if p.direction & 4 != 0 { return metrics }
     #endif
     metrics.baseline = Float(line.first)
     metrics.height += Float(line.height - line.pitch)
