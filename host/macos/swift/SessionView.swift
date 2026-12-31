@@ -46,6 +46,7 @@ final class SessionView: SessionViewBase {
   var idleTrim: Timer?
   var updateFonts = MacUpdateFonts()
   var batchRecycleAllowed: Bool?
+  let assistance = MacAssistance()
   var testIdSlots: [UInt32: UInt32] = [:]
   var testIds: [UInt32: String] = [:]
   var identifierCursor: OpaquePointer?
@@ -60,6 +61,7 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var comboboxes = MacComboboxes()
   var accessDetails = MacAccessDetails()
   var spokenText = MacSpokenText()
   var press = MacPress()
@@ -228,6 +230,7 @@ final class SessionView: SessionViewBase {
     idleTrim?.invalidate()
     idleTrim = nil
     retiredViews = MacRetiredViews()
+    closeMacGlassUnions(self)
     glassBackdrops = MacGlassBackdrops()
     fieldMaterials = MacFieldMaterials()
     closeMacUniform(self)
@@ -577,6 +580,7 @@ final class SessionView: SessionViewBase {
       MacImageResults.begin(self)
       // Commit the selected row and its immediate scroll in the same frame.
       do {
+        joinRunLoopTransaction()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -597,6 +601,7 @@ final class SessionView: SessionViewBase {
         if accepted {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
+          comboboxes.applied(self, revision)
           accessDetails.applied(self, revision)
           spokenText.applied(self, revision)
           defaultFocus.offer(self)
@@ -1466,6 +1471,12 @@ final class SessionView: SessionViewBase {
   }
 }
 
+@inline(__always) private func closeMacGlassUnions<T>(_: T) {}
+@inline(__always) func settleMacGlassUnions<T>(
+  _: T, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32]
+) {}
+@inline(__always) func macSharesGlass<T>(_: T, _: UInt32) -> Bool { false }
+
 @inline(__always) private func canvasCommand(_: some NSView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
 
@@ -1474,3 +1485,10 @@ final class SessionView: SessionViewBase {
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
 
 @MainActor private func macPointerLook<T>(_: T, _: NSEvent) {}
+
+/// Opens the run loop's own transaction, which ends with this turn of it. A transaction that begins
+/// now is inside it, so a frame commits once. By itself it would commit at its end, and what is
+/// changed after it would be a second commit of the same frame.
+@MainActor func joinRunLoopTransaction() {
+  CATransaction.setValue(true, forKey: "exactJoins")
+}

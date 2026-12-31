@@ -85,6 +85,7 @@ macro_rules! leaves {
 }
 leaves!(
     crate::StreamEvent,
+    crate::SocketAnswer,
     crate::SocketCheck,
     FetchCheck,
     crate::SecretValue,
@@ -333,7 +334,7 @@ record_variants! {
         StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
-        AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
+        AnswerSocket { prefix, answer, span }, ExpectSocket { prefix, check, span },
         Capture { id, path, clip, width, height, error, message, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
@@ -344,7 +345,7 @@ record_variants! {
         Pick { target, paths, failed, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
-        ScreenshotRegion { target, rect, name, within, span },
+        ScreenshotRegion { target, rect, name, within, except, span },
         RememberLayout { target, name, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectDrag { target, kind, present, value, name, span },

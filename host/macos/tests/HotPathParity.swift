@@ -211,6 +211,7 @@ final class SessionView: NSView {
   var snapshot: Snapshot?
   var textMounts = MacTextMounts()
   let accessActions = AccessProjection()
+  let comboboxes = AccessProjection()
   let accessDetails = AccessProjection()
   let spokenText = AccessProjection()
   var views: [UInt32: NSView] = [:]
@@ -247,6 +248,7 @@ final class SessionView: NSView {
   var idleTrim: Timer?
   var updateFonts = MacUpdateFonts()
   var batchRecycleAllowed: Bool?
+  let assistance = MacAssistance()
   var editorIdle = MacEditorIdle()
   var press = MacPress()
   var scrollGeometry = MacScrollGeometry()

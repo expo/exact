@@ -347,11 +347,17 @@ const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTables {
 
 #[cfg(any(
     feature = "range-text",
-    all(feature = "text-export", not(feature = "outside")),
+    feature = "text-export",
     feature = "before-unload"
 ))]
 const fn display_tables<C: Sources>() -> NativeTables {
-    let tables = window_tables::<C>(NativeTables::DYNAMIC);
+    #[cfg(any(feature = "artwork", feature = "surfaces"))]
+    let window = *exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+        .native
+        .unwrap();
+    #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
+    let window = NativeTables::DYNAMIC;
+    let tables = window_tables::<C>(window);
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -672,12 +678,10 @@ impl Program {
                     "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
                 );
             }
-            #[cfg(not(feature = "outside"))]
-            let links = Links {
+            Links {
                 native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
-            };
-            links
+            }
         } else {
             links
         };
@@ -1051,6 +1055,9 @@ pub struct Message {
     popover: Option<win32::popover::Closed>,
     #[cfg(all(windows, feature = "authored-tests"))]
     request: Option<win32::observations::Request>,
+    /// How fast the pointer was at a release.
+    #[cfg(feature = "pointers")]
+    speed: [f32; 2],
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
@@ -1442,6 +1449,10 @@ impl<C: Sources> Display<C> {
 
     fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.view.accept_for::<C>(&message);
+        #[cfg(feature = "pointers")]
+        if matches!(input, Some(Input::MouseUp(..) | Input::Lift(..))) {
+            self.host.pointer_speed(message.speed);
+        }
         #[cfg(feature = "motion")]
         if let Some(motion) = &mut self.view.motion {
             motion.seen = message.frame;

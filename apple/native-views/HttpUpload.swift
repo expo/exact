@@ -30,6 +30,7 @@ private final class HttpUpload: HttpHop, StreamDelegate, @unchecked Sendable {
     return prepare(head, config, queue: reports) { session, request in
       var request = request
       request.setValue(String(part.count), forHTTPHeaderField: "Content-Length")
+      if part.isEmpty { return session.dataTask(with: request) }
       return session.uploadTask(withStreamedRequest: request)
     }
   }

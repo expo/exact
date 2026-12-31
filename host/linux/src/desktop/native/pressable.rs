@@ -12,6 +12,7 @@ pub(super) struct PressableData {
     pub(super) click: std::cell::OnceCell<Box<dyn Fn(&Button)>>,
     fill: Cell<u32>,
     pub(super) caption: RefCell<Option<(String, pango::AttrList, Option<text::Run>)>>,
+    mark: active::Mark,
 }
 
 #[glib::object_subclass]
@@ -19,6 +20,7 @@ impl ObjectSubclass for PressableData {
     const NAME: &'static str = "ExactDesktopPressable";
     type Type = Pressable;
     type ParentType = Button;
+    type Interfaces = (gtk4::Accessible,);
 
     // The app draws the face. Keep native hover rules off this class.
     fn class_init(class: &mut Self::Class) {
@@ -26,6 +28,7 @@ impl ObjectSubclass for PressableData {
     }
 }
 
+active::marked!(PressableData);
 impl ObjectImpl for PressableData {}
 // SAFETY: A pressable has no class structure of its own, so its subclass inherits only that of
 // `Button`.
@@ -145,4 +148,42 @@ impl Pressable {
         }
         fill.is_some()
     }
+}
+
+glib::wrapper! {
+    /// A button whose face the theme draws.
+    struct Themed(ObjectSubclass<ThemedData>)
+        @extends Button, Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget, gtk4::Actionable;
+}
+
+#[derive(Default)]
+struct ThemedData {
+    mark: active::Mark,
+}
+
+#[glib::object_subclass]
+impl ObjectSubclass for ThemedData {
+    const NAME: &'static str = "ExactDesktopThemed";
+    type Type = Themed;
+    type ParentType = Button;
+    type Interfaces = (gtk4::Accessible,);
+}
+
+active::marked!(ThemedData);
+impl ObjectImpl for ThemedData {}
+impl WidgetImpl for ThemedData {}
+impl ButtonImpl for ThemedData {}
+
+pub(super) fn framed(frame: bool) -> Button {
+    let button = glib::Object::builder::<Themed>().property("has-frame", frame);
+    button.build().upcast()
+}
+
+/// Where a box or a button notes that it is the active element.
+pub(in crate::desktop) fn marker(w: &Widget) -> Option<&active::Mark> {
+    let group = w.downcast_ref::<Group>().map(|w| &w.imp().mark);
+    let own = || w.downcast_ref::<Pressable>().map(|w| &w.imp().mark);
+    let themed = || w.downcast_ref::<Themed>().map(|w| &w.imp().mark);
+    group.or_else(own).or_else(themed)
 }

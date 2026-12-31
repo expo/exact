@@ -149,6 +149,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
+        P::GlassUnion => NotYet("Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
         P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
@@ -273,10 +274,11 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
         P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::VideoCuts | P::Paused | P::PreservesPitch
-        | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
+        | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy
+        | P::CanStartPictureInPictureAutomaticallyFromInline => {
             Elsewhere("the media controller synchronizes live playback properties")
         }
-        P::AllowsPictureInPicturePlayback | P::CanStartPictureInPictureAutomaticallyFromInline
+        P::AllowsPictureInPicturePlayback
         | P::EntersFullScreenWhenPlaybackBegins | P::ExitsFullScreenWhenPlaybackEnds
         | P::ShowsTimecodes | P::AllowsVideoFrameAnalysis | P::RequiresLinearPlayback
         | P::PreferredPeakBitRate | P::PreferredForwardBufferDuration
@@ -1049,11 +1051,23 @@ pub(crate) fn expression_scoped(
         }
     }
     if id == PropId::AccessibilityRole {
+        // An anchor acquires its link role only while it has a destination.
+        if tag == "a" && value == "\"link\"" && has_prop(plan, site, PropId::Href) {
+            return Ok(String::new());
+        }
         if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
             return Ok(role);
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
+    if id == PropId::Href
+        && crate::routes::may_refuse_href(plan, code, value)
+        && serde_json::from_str::<String>(value).is_err()
+    {
+        let routed = ns == super::nodes::HTML && crate::routes::enabled(plan);
+        plan.facts.live_rows.borrow_mut().clears_href = true;
+        out = crate::routes::guard_href(plan, site, code, routed, out);
+    }
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(",'data-exact-own-ink':''");
     }

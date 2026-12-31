@@ -33,6 +33,8 @@ pub(super) struct Stage {
     pub custom_sidebar: bool,
     /// Link the share panel of Windows.
     pub share: bool,
+    /// Link the store of `host.windows.pictureCache`.
+    pub keeps_pictures: bool,
     pub provider_images: bool,
     /// A packaged picture that requires a decoder in a compiled Windows library.
     pub decoder_for: Option<String>,

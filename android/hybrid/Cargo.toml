@@ -29,11 +29,12 @@ back-to-first-tab = []
 material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
-uniform = ["tier2-text", "dep:exact-uniform-text"]
+uniform = ["tier2-text", "exact-core-engine/uniform", "dep:exact-uniform-text"]
 ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
 data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 
 [dependencies]
+exact-service-http = { path = "../../services/http" }
 sha2 = { version = "0.10", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 exact-uniform-text = { path = "../../uniform/text", optional = true }
@@ -104,9 +105,6 @@ exact-library-session = { path = "../../app-library/session", features = ["refre
 [target.'cfg(exact_app_direct)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 
-[target.'cfg(exact_app_http)'.dependencies]
-exact-service-http = { path = "../../services/http" }
-
 [target.'cfg(any(not(exact_core_product), exact_core_dynamic))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 
@@ -173,11 +171,11 @@ exact-core-link = { path = "../../engine/core-link" }
 exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
-exact-service-http = { path = "../../services/http" }
 exact-service-timers = { path = "../../services/timers" }
 exact-service-secrets = { path = "../../services/secrets", features = ["memory-keys"] }
 exact-service-files = { path = "../../services/files" }
-exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh"] }
+exact-library-build = { path = "../../app-library/build" }
+exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh", "host-load"] }
 serde_json = "1"
 tempfile = "3"
 
@@ -250,6 +248,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_motion_tracks)',
   'cfg(exact_audio_level)',
   'cfg(exact_video_alpha)',
+  'cfg(exact_video_cuts)',
   'cfg(exact_video_part)',
   'cfg(exact_video_start)',
   'cfg(exact_video_poster)',
@@ -454,6 +453,18 @@ path = "tests/native_views.rs"
 [[test]]
 name = "orientation_requests"
 path = "tests/orientation_requests.rs"
+
+[[test]]
+name = "kotlin_packages_emulator"
+path = "tests/kotlin_packages_emulator.rs"
+
+[[test]]
+name = "kotlin_table_bench_emulator"
+path = "tests/kotlin_table_bench_emulator.rs"
+
+[[test]]
+name = "kotlin_phone_check_emulator"
+path = "tests/kotlin_phone_check_emulator.rs"
 
 [[test]]
 name = "phone_check_emulator"

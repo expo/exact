@@ -168,12 +168,27 @@ fn a_group_ships_only_the_keys_it_takes() {
 }
 
 #[test]
-fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
+fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
     let toolbar = |body: &str| format!("row role=\"toolbar\":\n        {body}");
     let grid =
         |body: &str| format!("column role=\"grid\":\n        row role=\"row\":\n          {body}");
     let two = "button \"One\"\n        button \"Two\"";
     for (view, widgets, grids) in [
+        (r#"column role="listbox":
+        text "Bold" role="option""#.into(), true, false),
+        (r#"column role="tree":
+        text "Folder" role="treeitem""#.into(), true, false),
+        (r#"column role="tree":
+        text "Folder" role="treeitem" keydown=hear"#.into(), false, false),
+        (r#"input aria-label="Type" aria-controls="popup"
+      column role="listbox" id="popup":
+        text "Bold" role="option""#.into(), false, false),
+        (r#"list virtualized=true role="tree" height=96 estimated-item-height=24:
+        for i in range(200) key=i:
+          text `${i}` role="treeitem""#.into(), false, false),
+        (r#"list virtualized=false role="tree":
+        for i in range(200) key=i:
+          text `${i}` role="treeitem""#.into(), true, false),
         (toolbar(two), true, false),
         (toolbar("button \"One\"\n        text \"Two\" role=\"button\" press=hear(\"press\")"), true, false),
         (toolbar("for n in [1, 2] key=n:\n          button `${n}`"), true, false),
@@ -204,9 +219,74 @@ fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
         assert_eq!(page.contains("data-exact-arrows"), widgets, "{view}");
         assert!(!page.contains("cancelBubble"), "{view}");
         assert_eq!(page.contains("gridcell"), grids, "{view}");
+        assert_eq!(page.contains("typedOn"), script.listbox || script.tree, "{view}");
         // A line comment would hide the rest of the script, whose lines are joined.
         assert!(!page.contains("/*") && !page.contains("//"), "{view}");
     }
+}
+
+#[test]
+fn a_page_looks_for_the_field_of_a_popup_only_where_the_names_are_computed() {
+    for (id, controls, looks) in [
+        ("", "aria-controls=`options-${count}`", false),
+        ("id=\"popup\"", "", false),
+        ("id=\"popup\"", "aria-controls=\"other\"", false),
+        ("id=\"popup\"", "aria-controls=`options-${count}`", true),
+        (
+            "id=`options-${count}`",
+            "aria-controls=`options-${count}`",
+            true,
+        ),
+        ("id=`options-${count}`", "", false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      input aria-label="Type" {controls}
+      column role="listbox" {id}:
+        text "Bold" role="option"
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        let page = install(script, false);
+        assert_eq!(page.contains("[aria-controls~="), looks, "{id} {controls}");
+    }
+}
+
+#[test]
+fn a_field_of_another_route_does_not_take_the_keys_of_a_listbox() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/"
+  second "/second"
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        input aria-label="Type" aria-controls="items"
+        column id="items" role="listbox":
+          text "Popup" role="option"
+      if top(nav).name == "second":
+        column id="items" role="listbox":
+          text "Bold" role="option"
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    // Each route shows the first arm of its own condition.
+    for (route, shown, keys) in [("home", [0, 1], false), ("second", [1, 0], true)] {
+        let arms = shown.into_iter().enumerate();
+        let selection = select_arms(&plan, arms.map(|(id, arm)| (id as u32, arm)).collect());
+        assert_eq!(!selection.supplied.is_empty(), keys, "{route}");
+    }
+    // A page that changes its route in place asks which field is there.
+    assert!(select(&plan).script.unwrap().popups);
 }
 
 #[test]
@@ -677,6 +757,9 @@ component Item:
         replace: false,
         menu_ends: true,
         widgets: false,
+        tree: false,
+        listbox: false,
+        popups: false,
         grid: false,
         own_grid: false,
         own_groups: false,

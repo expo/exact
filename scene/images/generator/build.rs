@@ -637,10 +637,12 @@ fn main() {
         "mac_meter",
         "shared_labels",
         "route_motion",
+        "glass_unions",
         "split_detail_bar",
         "box_edges",
         "scroll_clip",
         "hover_look",
+        "mac_combobox",
         "focus_look",
         "scroll_zoom",
         "text_size_limit",
@@ -736,6 +738,9 @@ fn main() {
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
     }
+    if !optional::named("mac_combobox") {
+        omit(&mut table, &["tables"], "mac_combobox");
+    }
     if !optional::named("focus_look") {
         omit(&mut table, &["tables"], "focus_look");
     }
@@ -747,6 +752,9 @@ fn main() {
     }
     if !optional::named("route_motion") {
         omit(&mut table, &["tables"], "route_motion");
+    }
+    if !optional::named("glass_unions") {
+        omit(&mut table, &["tables"], "glass_unions");
     }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");

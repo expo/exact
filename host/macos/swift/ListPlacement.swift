@@ -102,6 +102,37 @@ extension SceneScrollView {
       MacPlacementAnswer(view: self, node: nodeId, reply: reply, rests: rests, step: step))
     host?.armMacScrollFlush()
   }
+
+  /// Whether the document can keep its height until the scroll ends. Each row that is measured moves the
+  /// end of a list by a few points, and AppKit places its clip, its bars and its edges again for that.
+  func holdsExtent(_ now: CGSize, _ next: CGSize) -> Bool {
+    let port = contentView.bounds
+    return isLiveScrolling && now.width == next.width && now.height != next.height
+      && abs(now.height - next.height) < port.height
+      && port.maxY + 4 * port.height < min(now.height, next.height)
+  }
+
+  /// Gives the document the height that waited for the end of a scroll.
+  func settleExtent() {
+    guard let extent = heldExtent else { return }
+    heldExtent = nil
+    geometryDepth += 1
+    defer { geometryDepth -= 1 }
+    flippedDoc.frame.size = extent
+  }
+
+  /// At rest the clip alone holds the position. No row moves on screen.
+  func settleDocument() {
+    let shift = flippedDoc.frame.minY
+    guard shift != 0 else { return }
+    let clip = contentView
+    let origin = CGPoint(x: clip.bounds.minX, y: clip.bounds.minY - shift)
+    settlingDocument = true
+    defer { settlingDocument = false }
+    flippedDoc.frame.origin.y = 0
+    clip.scroll(to: origin)
+    reflectScrolledClipView(clip)
+  }
 }
 
 extension SessionView {

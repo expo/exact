@@ -29,6 +29,7 @@ use test_files::Case;
 
 mod checks;
 mod gestures;
+mod sockets;
 
 /// Enough for a page that asks again after each reply, which would never come to rest.
 const REQUESTS_PER_STEP: usize = 1000;
@@ -51,7 +52,7 @@ enum Action<'a> {
     Burst(bool),
     Text(&'a str, &'a str),
     Tree(&'a str, bool),
-    Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
+    Screenshot(&'a str, [u32; 4], &'a str, Option<(u8, u16)>),
 }
 
 pub trait Browser: Host {
@@ -271,8 +272,9 @@ fn preflight<'a>(
                 rect,
                 name,
                 within,
+                except,
                 ..
-            } => Action::Screenshot(target, *rect, name, *within),
+            } => Action::Screenshot(target, *rect, name, within.map(|n| (n, *except))),
             _ => {
                 let span = step.span();
                 if let Some(action) = input(step, root) {
@@ -385,39 +387,13 @@ impl Requests {
             rest = true;
             let work = request.work;
             let call = work.method == CALL;
-            let mut table = self.faults.lock();
             if request.socket && request.stream.flatten().is_none() {
                 if request.live {
-                    let found = table.servers.schedule(&work.url).cloned();
-                    match found {
-                        Some(sched) => {
-                            let events: Vec<_> = sched
-                                .events
-                                .iter()
-                                .map(|(at, ev)| match ev {
-                                    StreamEvent::Value(t) => (*at, "value", t.clone()),
-                                    StreamEvent::Close => (*at, "close", String::new()),
-                                    StreamEvent::Error => (*at, "error", String::new()),
-                                })
-                                .collect();
-                            let code = sched.code;
-                            drop(table);
-                            browser
-                                .ask(&json!({"open_socket":{"ticket":work.capability.ticket,"events":events,"code":code}}))
-                                .map_err(|e| Problem::browser("socket", e))?;
-                        }
-                        None => {
-                            let why = format!("No server for {}. Add `answer socket`.", work.url);
-                            table.error(why.clone());
-                            drop(table);
-                            browser
-                                .ask(&json!({"open_socket":{"ticket":work.capability.ticket,"error":why}}))
-                                .map_err(|e| Problem::browser("socket", e))?;
-                        }
-                    }
+                    self.socket(browser, work)?;
                 }
                 continue;
             }
+            let mut table = self.faults.lock();
             let parts = (!call).then(|| table.fetch_parts(&work)).flatten();
             let reply = match request.awaited.filter(|_| request.live) {
                 None => None,
@@ -637,6 +613,7 @@ impl Requests {
         table.failed_call = None;
         table.before_data = false;
         table.answers.clear();
+        table.servers.reset();
         table.settled.clear();
         self.watch.reload(table.hits.len());
         self.held.clear();
@@ -647,34 +624,7 @@ impl Requests {
 
     fn check(&mut self, browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
         let why = if let Step::ExpectSocket { prefix, check, .. } = step {
-            let sent = browser
-                .ask(&json!({"drain_socket_sent": true}))
-                .map_err(|e| Problem::browser("socket sent", e))?;
-            let mut table = self.faults.lock();
-            if let Some(items) = sent["sent"].as_array() {
-                for item in items {
-                    let url = item["url"].as_str().unwrap_or("").to_owned();
-                    if let Some(text) = item["text"].as_str() {
-                        table.servers.record_sent(
-                            url,
-                            exact_js_ibex::actor::sockets::SocketMessage::Text(text.to_owned()),
-                        );
-                    } else if let Some(bytes) = item["bytes"].as_array() {
-                        let raw: Vec<u8> = bytes
-                            .iter()
-                            .filter_map(|v| v.as_u64().map(|n| n as u8))
-                            .collect();
-                        table.servers.record_sent(
-                            url,
-                            exact_js_ibex::actor::sockets::SocketMessage::Binary(raw),
-                        );
-                    }
-                }
-            }
-            table
-                .servers
-                .mismatch(prefix, check)
-                .map_err(Problem::Failed)?
+            self.check_socket(browser, prefix, check)?
         } else if let Step::ExpectFetch { assertion, .. } = step {
             self.faults.lock().check_fetch(assertion)
         } else {
@@ -1182,7 +1132,7 @@ impl<'a> Action<'a> {
     fn is_independent(&self) -> bool {
         match self {
             Self::Check(step) => !matches!(step, Step::RememberLayout { .. }),
-            Self::Screenshot(.., within) => within.is_some(),
+            Self::Screenshot(.., limits) => limits.is_some(),
             _ => matches!(self, Self::Requests(_) | Self::Text(..) | Self::Tree(..)),
         }
     }
@@ -1219,6 +1169,10 @@ impl<'a> Action<'a> {
             }) => requests.streams.arm(browser, resource, events)?,
             Self::Reply(step) => {
                 requests.faults.lock().arm(step);
+                if matches!(step, Step::AnswerSocket { .. }) {
+                    requests.socket_replies(browser)?;
+                    requests.serve(browser, journal, true)?;
+                }
             }
             Self::Defer(step) => requests.defer(browser, journal, step)?,
             Self::Requests(step) => requests.check(browser, step)?,
@@ -1283,7 +1237,7 @@ impl<'a> Action<'a> {
                     return Err(Failed(why));
                 }
             }
-            Self::Screenshot(id, rect, name, within) => {
+            Self::Screenshot(id, rect, name, limits) => {
                 let capture = Record::Screenshot {
                     test_id: id.into(),
                     rect,
@@ -1294,13 +1248,13 @@ impl<'a> Action<'a> {
                 let [_, _, width, height] = rect;
                 let pixels = rgba(&png, width, height)
                     .map_err(|why| Incomplete(format!("screenshot {id:?}: {why}")))?;
-                if let Some(tolerance) = within {
+                if let Some(limits) = limits {
                     let saved = remembered
                         .screenshots
                         .get(name)
                         .ok_or_else(|| Incomplete(format!("no screenshot named {name:?}")))?;
                     if let Some(why) = expect::screenshot(
-                        (id, name, tolerance),
+                        (id, name, limits),
                         (saved, &pixels),
                         (width as usize, 4),
                         (width, height),

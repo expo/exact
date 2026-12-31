@@ -795,7 +795,6 @@ fn lower_body<'a>(
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
         sites.access_actions = references.actions;
-        sites.pressed_access_actions = references.pressed_actions;
         sites.access_details = references.details;
         sites.slider_marks = references.marks;
         sites.field_suggestions = references.suggestions;
@@ -901,12 +900,11 @@ fn lower_body<'a>(
         let Some(p) = &r.placeholder else { continue };
         // @ref LLP 1054.000.002 D3 — `empty(…)` rides the resource's row.
         if p.source == contract_types::placeholder::EMPTY {
-            let value = contract_types::placeholder::materialize(
+            let value = contract_types::placeholder::for_resource(
+                r,
                 &root_types.resources[i],
-                &p.args,
+                p,
                 &l.types.shapes,
-                &r.name,
-                p.span,
             )
             .map_err(|errors| LowerError {
                 id: errors[0].id,
@@ -1187,6 +1185,9 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.visit_timers(ex)?;
+    if l.language_documents()? {
+        l.locale_slot()?;
+    }
     l.bake_texts()?;
     l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.

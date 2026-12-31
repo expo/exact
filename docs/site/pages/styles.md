@@ -544,19 +544,45 @@ A platform's file can also `use` a package that the other files do not. List the
 
 To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
 
-**Share a glass background between two buttons.** On iOS 26 and macOS 26 or later, put the glass on the row around Previous and Next. Give More its own glass outside that row. Both gaps can then be the same size.
+## Share one glass shape between buttons
 
-```text
-row flex-direction=direction gap=space:
-  row flex-direction=direction gap=space backgroundMaterial="glass" border-radius=999 glassInteractive=true:
-    button "Previous" buttonStyle="plain" press=prev disabled=(at == 0) width="5.5rem" height=44
-    button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
-  button "More" buttonStyle="glass" press=more width="5.5rem" height=44
+On iOS and macOS, give neighbouring glass buttons the same `-exact-glass-union` name. They then share one glass shape, and every other button keeps its own:
+
+```contract
+component App:
+  state at = 0
+  state stacked = false
+  action previous:
+    at = at - 1
+  action next:
+    at = at + 1
+  action turn:
+    stacked = !stacked
+  view:
+    column padding=24 align-items="flex-start":
+      row flex-direction=(stacked ? "column" : "row") gap=8:
+        button "Previous" buttonStyle="glass" -exact-glass-union="pages" press=previous disabled=(at == 0) width="5.5rem" height=44
+        if at < 9:
+          button "Next" buttonStyle="glass" -exact-glass-union="pages" press=next width="5.5rem" height=44
+        button "More" buttonStyle="glass" press=turn width="5.5rem" height=44
 ```
 
-Set `direction` to `"row"` or `"column"` and `space` to a gap in points, such as `8` or `12`. The two plain buttons keep separate actions. Disabling Previous leaves the background in place. Giving each button `buttonStyle="glass"` would draw another surface under each label.
+- The shape stays in one piece while Previous is disabled or pressed. When Next goes on the last page, the shape shrinks to Previous in one animated move.
+- The gap plays no part, so More stays apart at the same distance.
+- Each button keeps its own action, disabled look and VoiceOver element.
+- The name joins only children of the same element. Every row of a list can use `"pages"` again.
+- The name can be an expression. An empty name or `"none"` joins nothing.
+- The buttons need `buttonStyle="glass"` or `"clear-glass"`. The first one gives the shape its style, and its `border-radius` if it has one with `appearance="auto"`. Otherwise the shape is a capsule. On macOS a glass button on its own has 8-point corners, so give More `-exact-corner-style="capsule"` to match.
 
-On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It cannot select a pair by name. A native glass button can stay separate even within that spacing. On iOS 26.5, More stayed separate at both gaps when we added `glassGroup=12` to the outer row. Other hosts and earlier system versions do not provide this native glass effect.
+Before iOS 26 and macOS 26, the buttons share one blurred background. Other hosts refuse the attribute. For an app that also runs there, put the background on a row around the buttons instead:
+
+```text
+row gap=8 backgroundMaterial="glass" border-radius=999 glassInteractive=true:
+  button "Previous" buttonStyle="plain" press=previous disabled=(at == 0) width="5.5rem" height=44
+  button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
+```
+
+On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It goes by distance and cannot select a pair by name.
 
 ## Publish a value to a web stylesheet
 
@@ -924,9 +950,9 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | `border` | Yes | No | Yes | No |
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
-On Android and Windows, this padding makes room only where Exact breaks the lines itself: in every text of an Android app that justifies or balances one of its texts, and in an app with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). The background does not cover all of that room yet.
+On Android and Windows, this padding makes room only where Exact breaks the lines itself: in every text of an Android app that justifies or balances one of its texts, and in an app with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). The background covers that room with the uniform renderer only.
 
-`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. With the [uniform renderer](platforms/windows.md#before-you-ship) it also draws `dashed` and `dotted` borders on boxes, texts and buttons. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. With the [uniform renderer](platforms/windows.md#before-you-ship) it also draws `dashed` and `dotted` borders on boxes, texts and buttons. That renderer draws the `border` of an inner `text` on Android and Windows too. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
 A native app can wrap the whole paragraph by the `white-space` of the outer `text`, whatever an inner `text` says. A line can then break inside an inner `text` with `white-space="nowrap"`, which the web keeps together. Put a no-break space, `"\u{a0}"`, between words that must stay on one line.
 

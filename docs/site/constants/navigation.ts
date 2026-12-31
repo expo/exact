@@ -307,7 +307,7 @@ export const sections: NavSection[] = [
         route: 'styles',
         path: '/docs/learn/styles',
         source: 'site/pages/styles.md',
-        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants and lay out around safe areas and folds.',
+        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants, share one glass shape between buttons and lay out around safe areas and folds.',
       },
       {
         route: 'motion',
@@ -423,7 +423,7 @@ export const sections: NavSection[] = [
         route: 'testing',
         path: '/docs/learn/testing',
         source: 'site/pages/testing.md',
-        description: 'Write Contract tests, run them without a device, and use exact verify to explore screens and requests.',
+        description: 'Test screens and requests without a device, play a Convex deployment in memory and explore the app with exact verify.',
       },
     ],
   },

@@ -285,6 +285,52 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    pub(super) fn language_documents(&self) -> Result<bool, LowerError> {
+        let Some(routes) = &self.file.routes else {
+            return Ok(false);
+        };
+        let plan = self.b.plan();
+        let mut unbuilt = plan
+            .routes
+            .iter()
+            .filter(|r| r.render != exact_plan::RenderPolicy::Build);
+        let mut fixed = false;
+        for (index, row) in routes.rows.iter().enumerate() {
+            let mut fields = row.fields.iter().filter(|f| f.name == "lang");
+            let Some(field) = fields.next() else { continue };
+            let built = plan.routes.get(index).is_some_and(|r| {
+                plan.str(r.name) == row.name
+                    && r.render == exact_plan::RenderPolicy::Build
+                    && plan.str(r.pages) == exact_plan::STATIC_PAGES
+            });
+            let why = if !built || fields.next().is_some() {
+                "Use one `lang=` on a route with `render=build` and a list of paths in `pages=`"
+            } else if self.types.shapes.strings.is_none() {
+                "Add a strings table for `lang=` or remove the field"
+            } else if !plan.handlers.is_empty()
+                || !plan.timers.is_empty()
+                || !plan.resources.is_empty()
+            {
+                "Use `lang=` in a static site with no actions, timers or resources. Remove it for a live site"
+            } else if let Some(route) = unbuilt.next() {
+                if route.notfound {
+                    "Declare `notfound render=build` to use `lang=`"
+                } else {
+                    "Use `render=build` on every route or remove `lang=`"
+                }
+            } else {
+                fixed = true;
+                continue;
+            };
+            return Err(LowerError {
+                id: "lower-route-field",
+                message: format!("{why} (route `{}`)", row.name),
+                span: field.span,
+            });
+        }
+        Ok(fixed)
+    }
+
     pub(super) fn declare_routes(&mut self, file: &File) {
         let Some(routes) = &file.routes else { return };
         let mut names: std::collections::BTreeSet<String> =
@@ -835,6 +881,8 @@ fn route_policy(
             _ => "",
         };
         let refusal = match (field.name.as_str(), word) {
+            ("lang", _) if row.param(word).is_some_and(|p| !p.is_query && matches!(p.kind, contract_syntax::RouteParamKindAst::Text)) => continue,
+            ("lang", _) => "Give `lang=` the name of a text parameter in this path, such as `lang=tag` for `/:tag/terms`".to_owned(),
             ("render", "client") => {
                 render = RenderPolicy::Client;
                 continue;
@@ -884,7 +932,7 @@ fn route_policy(
             ("activate", _) => "`activate` is a word: idle, never or interaction".to_owned(),
             ("paint", _) => "`paint` is a word: settled or boot".to_owned(),
             (other, _) => format!(
-                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, `handoff=`, or `window=`"
+                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `lang=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, `handoff=`, or `window=`"
             ),
         };
         return err(

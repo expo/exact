@@ -132,8 +132,9 @@ fn unkeyed(attrs: &[Attr], children: &[Node], span: Span, controlled: &Controlle
     !(named || has(attrs, "keydown") || has(attrs, "keycapture") || keyed(children))
 }
 
-/// Whether an element under `nodes` is, or may be, a row of a grid.
-fn may_hold_row(nodes: &[Node]) -> bool {
+/// Whether an element under `nodes` has, or may have, the role `member`. A table row counts as a
+/// row, and so does a fallback list that starts with it. The other roles match as written.
+fn may_hold(nodes: &[Node], member: &str) -> bool {
     nodes.iter().any(|node| match node {
         Node::Element {
             tag,
@@ -141,13 +142,15 @@ fn may_hold_row(nodes: &[Node]) -> bool {
             children,
             ..
         } => {
-            tag == "tr"
+            tag == "tr" && member == "row"
                 || computed(attrs, "role")
-                || literal(attrs, "role").and_then(crate::roles::applied) == Some("row")
-                || may_hold_row(children)
+                || literal(attrs, "role").is_some_and(|role| {
+                    role == member || member == "row" && crate::roles::applied(role) == Some("row")
+                })
+                || may_hold(children, member)
         }
         Node::Use { .. } | Node::Children { .. } => true,
-        other => other.child_lists().any(may_hold_row),
+        other => other.child_lists().any(|nodes| may_hold(nodes, member)),
     })
 }
 
@@ -160,6 +163,7 @@ pub(super) fn keys(
     children: &[Node],
     span: Span,
     controlled: &Controlled<'_>,
+    host: Option<&str>,
 ) -> Option<LowerError> {
     const COMPOSITES: &[&str] = &[
         "radiogroup",
@@ -179,9 +183,24 @@ pub(super) fn keys(
             .iter()
             .any(|row| row.role == role)
     };
+    let choice = matches!(written, "listbox" | "tree");
+    let virtualized =
+        (attrs.iter()).any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)));
+    let on_web = choice
+        && host == Some("web")
+        && (written == "listbox" || !virtualized)
+        && !has(attrs, "aria-activedescendant");
+    let member = if written == "tree" {
+        "treeitem"
+    } else {
+        "option"
+    };
+    if on_web && may_hold(children, member) {
+        return None;
+    }
     let supplied = has_keys(written);
     if !COMPOSITES.contains(&role)
-        || supplied && (role != "grid" || may_hold_row(children))
+        || supplied && (role != "grid" || may_hold(children, "row"))
         || role == "toolbar" && has(attrs, "toolbarPlacement")
         || !unkeyed(attrs, children, span, controlled)
     {
@@ -189,14 +208,21 @@ pub(super) fn keys(
     }
     let message = if supplied {
         r#"this `role="grid"` holds no `role="row"`, so the arrows do nothing. Put each line of cells in a `row role="row"`, and give a cell the role `gridcell`, `columnheader` or `rowheader`"#.into()
+    } else if on_web {
+        format!(
+            "this `role=\"{written}\"` holds no `role=\"{member}\"`, so the arrows do nothing. Give each item the role `{member}`"
+        )
     } else {
+        let where_on = host
+            .filter(|_| choice)
+            .map_or(String::new(), |h| format!(" on {h}"));
         let exactly = if has_keys(role) {
             format!("; or write `role=\"{role}\"`, in lower case and alone, for the keys Exact supplies")
         } else {
             ".".into()
         };
         format!(
-            "Exact supplies no keys for `role=\"{written}\"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action{exactly}"
+            "Exact supplies no keys for `role=\"{written}\"`{where_on}: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action{exactly}"
         )
     };
     Some(LowerError {

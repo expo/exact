@@ -19,6 +19,7 @@
 //! page then draws without the view (`turn.bare`) until it arrives, and tries a failed fetch
 //! again each second (`view-late.js`).
 use super::data_library::{read, splice, through};
+use super::derive_tables::join;
 use crate::control_emission::pick;
 use crate::{census::Census, plan::Plan};
 use exact_plan::{Opcode as O, RegionKind, Stdlib, StrId};
@@ -352,7 +353,11 @@ pub(super) fn split(
         .strip_prefix(HEAD)
         .and_then(|rest| rest.strip_suffix('}'))
         .ok_or("The shared library does not open as one function")?;
-    let a = read(&format!("export default function($c){{{body}}}"))?;
+    let mut a = read(&format!("export default function($c){{{body}}}"))?;
+    for entry in a.statements.iter_mut().filter(|s| s.table.is_some()) {
+        entry.settle();
+    }
+    let a = a;
     let taken = |name: &str| a.symbols.contains(name) || a.globals.iter().any(|(g, _)| g == name);
     let turn = a
         .statements
@@ -367,7 +372,7 @@ pub(super) fn split(
     };
     let declares: BTreeMap<_, _> = a.declarations().collect();
     let references = a.references();
-    let edges: Vec<BTreeSet<_>> = references
+    let mut edges: Vec<BTreeSet<_>> = references
         .iter()
         .map(|uses| {
             uses.iter()
@@ -375,6 +380,9 @@ pub(super) fn split(
                 .collect()
         })
         .collect();
+    for (edges, s) in edges.iter_mut().zip(&a.statements) {
+        edges.extend(s.numbered.iter().filter_map(|n| declares.get(n.as_str())));
+    }
     // Move a function only when every call selects the same route set.
     let mut sites = BTreeMap::<&str, Vec<String>>::new();
     for pair in &a.dispatches {
@@ -426,10 +434,7 @@ pub(super) fn split(
             .filter(|i| !reached.iter().any(|(r, set)| r != route && set.contains(i)))
             .filter(|&i| a.statements[i].hoisted || !a.statements[i].live)
             .collect();
-        let bytes: usize = own
-            .iter()
-            .map(|&i| a.statements[i].end - a.statements[i].start)
-            .sum();
+        let bytes: usize = own.iter().map(|&i| a.statements[i].bytes()).sum();
         let minimum = if route.starts_with(GROUP) {
             32 * 1024
         } else if plan.facts.route_options.separate.iter().any(|r| r == route) {
@@ -441,7 +446,7 @@ pub(super) fn split(
             continue;
         }
         let mut reads = BTreeMap::new();
-        let mut text = ARM_EXPORT.to_owned();
+        let mut texts = Vec::with_capacity(own.len());
         for &i in &own {
             let s = &a.statements[i];
             let mut points = vec![];
@@ -455,7 +460,17 @@ pub(super) fn split(
                 *reads.entry(name.to_owned()).or_insert(false) |= u.write;
                 points.extend(through(ARMS, name, u));
             }
-            text.push_str(&splice(&a.source, s.start..s.end, &points, &[]));
+            texts.push((i, splice(&a.source, s.start..s.end, &points, &[])));
+        }
+        let entry = |i: usize| a.statements[i].table.is_some();
+        let entries = texts.iter().filter(|(i, _)| entry(*i));
+        let tables = join(entries.map(|(i, text)| (*i, text.as_str())))?;
+        let mut text = ARM_EXPORT.to_owned();
+        for (i, own) in &texts {
+            text.push_str(match entry(*i) {
+                true => tables.get(i).map_or("", String::as_str),
+                false => own,
+            });
             if !text.ends_with([';', '}']) {
                 text.push(';');
             }
@@ -485,6 +500,9 @@ pub(super) fn split(
     } else {
         HEAD.to_owned()
     };
+    let entries = a.statements.iter().enumerate();
+    let entries = entries.filter(|(i, s)| s.table.is_some() && !moved.contains(i));
+    let tables = join(entries.map(|(i, s)| (i, a.text(s))))?;
     for (i, s) in a.statements.iter().enumerate() {
         if let Some(route) = stubs.get(&i) {
             out.push_str(&format!(
@@ -497,6 +515,10 @@ pub(super) fn split(
             continue;
         }
         if moved.contains(&i) {
+            continue;
+        }
+        if s.table.is_some() {
+            out.extend(tables.get(&i).map(String::as_str));
             continue;
         }
         if i + 1 == a.statements.len() {

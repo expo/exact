@@ -397,7 +397,9 @@ def stage_mac_sources(core):
     for pattern in (
         "host/macos/swift/*.swift", "apple/include/*.h", "apple/swift/Clock.c",
         "apple/native-views/*.swift", "modules/apple-runtime/*.swift",
-        "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
+        "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/transport/RequestProof.swift",
+        "apple/transport/CarrierProtocol.swift", "apple/transport/ReplyProtocol.swift",
+        "apple/worker/CoreTextMeasure.swift",
         "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
         "apple/image-pipeline/ExactAppFiles.swift",
         "apple/vectors/swift/VectorDashes.swift", "apple/vectors/swift/VectorLoops.swift",

@@ -72,6 +72,8 @@ mod mount;
 mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
+#[cfg(feature = "pointer-events")]
+mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
@@ -118,6 +120,8 @@ pub(crate) use window::WindowFacts;
 
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
+#[cfg(feature = "pointer-events")]
+pub use pan::{Pace, Place};
 #[cfg(feature = "slider")]
 pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
@@ -172,6 +176,17 @@ pub trait Http {
     /// A device or network request can return its answer from another thread.
     fn submit(&mut self, work: &exact_engine_api::Work<Capability>, answer: HttpAnswer) {
         answer.give(self.fetch(&work.method, &work.url, &work.body));
+    }
+
+    /// Fetch the picture that the declared `source` answers.
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(
+        &mut self,
+        work: &exact_engine_api::Work<Capability>,
+        answer: HttpAnswer,
+        _source: &str,
+    ) {
+        self.submit(work, answer);
     }
 
     fn fetch(&mut self, _: &str, url: &str, _: &[u8]) -> Reply {
@@ -649,6 +664,34 @@ impl<
         exact_core_plan::access_actions(self.engine.plan())
     }
 
+    /// Those of `nodes` that keep the focus while they name an active element.
+    #[cfg(feature = "places")]
+    pub fn active_descendants(
+        &self,
+        nodes: impl Iterator<Item = u32>,
+    ) -> Vec<exact_core_engine::ActiveDescendant> {
+        (self.companion).active_descendants(&self.snapshot, nodes)
+    }
+
+    /// Whether an element of the app has `aria-activedescendant`.
+    #[cfg(feature = "places")]
+    pub fn has_active_descendants(&self) -> bool {
+        exact_core_plan::active_descendants(self.engine.plan())
+    }
+
+    /// Open or close the list of a field with `role="combobox"`, by the keys that such a field takes
+    /// (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/). The focus alone can open it.
+    #[cfg(feature = "places")]
+    pub fn unfold(&mut self, node: u32, open: bool) -> Result<(), String> {
+        if open && self.focus() != Some(node) {
+            self.set_focus(Some(node));
+            return Ok(());
+        }
+        let key = if open { "ArrowDown" } else { "Escape" };
+        self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+        Ok(())
+    }
+
     /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
     #[cfg(feature = "places")]
     pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {
@@ -910,11 +953,16 @@ impl<
                     item.headers.truncate(item.headers.len() - 2);
                 }
                 let limit = self.engine.request_limit(&item.capability);
+                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "picture-cache")]
-                if self.submit_cached_picture(&item, limit) {
+                if item.capability.picture.is_some() {
+                    if let Some(exact_core_engine::HttpOwner::Resource(source)) =
+                        self.engine.http_owner(&item.capability)
+                    {
+                        self.http.submit_picture(&item, answer, source);
+                    }
                     continue;
                 }
-                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
                     let owner = single

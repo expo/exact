@@ -70,7 +70,7 @@ protocol MacAccessibilityLeaf: AnyObject {
 extension SessionView {
   var rowRecycleAllowed: Bool {
     batchRecycleAllowed
-      ?? (!NSWorkspace.shared.isVoiceOverEnabled && !NSWorkspace.shared.isSwitchControlEnabled)
+      ?? (!assistance.voiceOver && !assistance.switchControl)
   }
 
   // Only inherited input and accessibility changed. Leave the content and frame alone.
@@ -485,7 +485,7 @@ extension SessionView {
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
           || macTemplateScale(snapshot, id) != nil
-          ? .view : macDrawsBoxAlone(self, snapshot, node) ? .nothing : snapshot.tier(node)
+          ? .view : macTier(snapshot, node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
         !(node.kind == SceneKind.box.rawValue && snapshot.firstChild(id) != nil
@@ -703,6 +703,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     syncMacListShadows(self, snapshot, placementIds)
+    settleMacGlassUnions(self, revision, snapshot, touched, placementIds)
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
@@ -859,6 +860,7 @@ extension SessionView {
     _ = reorderSubviews(in: snapshot, revision: revision, onlyParents: parents)
     MacSwipe.applyAccessibility(self, snapshot, snapshot.all)
     accessActions.applied(self, revision)
+    comboboxes.applied(self, revision)
     accessDetails.applied(self, revision)
     spokenText.applied(self, revision)
   }
@@ -1301,7 +1303,9 @@ extension SessionView {
           let ts: ExactSceneTextStyle? = snapshot.row(owner, .textstyle)
           let font = fonts.resolve(size: size, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
           let hasBackdrop =
-            macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
+            macosHasMaterial
+            && (control.subviews.first.map(isAppBackdropSubview) == true
+              || macSharesGlass(snapshot, id))
           let bezel = faceSpec?.bezel
           let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
           let nativeDisabled = disabled && macButtonDrawsDisabled(snapshot, id)
