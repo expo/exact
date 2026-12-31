@@ -269,6 +269,21 @@ fn streaming_reply_pulls_chunks_on_demand_and_full_duplex_upload_streams() {
                         ))
                         .into())
                     }
+                    "refused upload" => {
+                        let (tx, body) = exact_app::http::body_channel();
+                        let mut reply = exact_app::http::post("https://api.example.test/duplex")
+                            .body_stream(body)
+                            .open()
+                            .await?;
+                        while reply.chunk().await?.is_some() {}
+                        let unsent = tx.send(b"nobody reads this".to_vec()).await;
+                        Ok(exact_app::__private::Value::Text(format!(
+                            "{}:{}",
+                            reply.status,
+                            unsent.err().map(said).unwrap_or_default()
+                        ))
+                        .into())
+                    }
                     _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
                 }
             })
@@ -276,7 +291,10 @@ fn streaming_reply_pulls_chunks_on_demand_and_full_duplex_upload_streams() {
     }
     static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
     let lib = LIB.get_or_init(|| {
-        exact_app::__private::library::<StreamApp>(exact_app::__private::exports(&["stream"]), &[])
+        exact_app::__private::library::<StreamApp>(
+            exact_app::__private::exports(&["stream", "refused upload"]),
+            &[],
+        )
     });
     let library = unsafe { Library::new(lib) }.unwrap();
     let carrier = Carrier::start(library, make_net);
@@ -358,6 +376,39 @@ fn streaming_reply_pulls_chunks_on_demand_and_full_duplex_upload_streams() {
         .unwrap()
         .unwrap();
     assert_eq!(value(&ans), exact_plan::Value::str("200:yes:part-a-part-b"));
+
+    // A reply that ends first ends the upload too, so its sender does not wait for ever.
+    let (tx, rx) = mpsc::channel();
+    carrier.ask(
+        "refused upload",
+        exact_plan::Value::list(vec![]).to_bytes(),
+        Vec::new(),
+        move |a| {
+            let _ = tx.send(a);
+        },
+    );
+    let on_ev = loop {
+        if let Some((_, (_, ev))) = pool.in_flight.lock().unwrap().pop_first() {
+            break ev;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    on_ev(HopEvent::Head {
+        status: 413,
+        headers: Vec::new(),
+    });
+    on_ev(HopEvent::Chunk {
+        bytes: Vec::new(),
+        done: true,
+    });
+    let ans = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        value(&ans),
+        exact_plan::Value::str("413:E_CLOSED:the reply ended before the request body was sent")
+    );
 
     drop(closes);
     carrier.close();

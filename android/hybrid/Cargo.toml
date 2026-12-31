@@ -174,7 +174,8 @@ exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-service-timers = { path = "../../services/timers" }
 exact-service-secrets = { path = "../../services/secrets", features = ["memory-keys"] }
 exact-service-files = { path = "../../services/files" }
-exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh"] }
+exact-library-build = { path = "../../app-library/build" }
+exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh", "host-load"] }
 serde_json = "1"
 tempfile = "3"
 
@@ -452,6 +453,18 @@ path = "tests/native_views.rs"
 [[test]]
 name = "orientation_requests"
 path = "tests/orientation_requests.rs"
+
+[[test]]
+name = "kotlin_packages_emulator"
+path = "tests/kotlin_packages_emulator.rs"
+
+[[test]]
+name = "kotlin_table_bench_emulator"
+path = "tests/kotlin_table_bench_emulator.rs"
+
+[[test]]
+name = "kotlin_phone_check_emulator"
+path = "tests/kotlin_phone_check_emulator.rs"
 
 [[test]]
 name = "phone_check_emulator"

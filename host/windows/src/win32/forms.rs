@@ -905,6 +905,8 @@ impl FieldHost for Window<'_> {
 
     unsafe fn focused(&self, _: HWND) -> Result<()> {
         // The page gave this field the focus before the editor existed.
+        #[cfg(feature = "semantics")]
+        super::tree::entered(self.port);
         Ok(())
     }
 

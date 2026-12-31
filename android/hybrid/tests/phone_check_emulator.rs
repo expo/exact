@@ -544,6 +544,24 @@ fn ensure_unlocked(serial: &str) {
     }
 }
 
+fn copy_dir_without_exact(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).expect("create phone-check temp dir");
+    for entry in fs::read_dir(src).expect("read phone-check dir") {
+        let entry = entry.expect("dir entry");
+        let name = entry.file_name();
+        if name == ".exact" || name == "target" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(name);
+        if from.is_dir() {
+            copy_dir_without_exact(&from, &to);
+        } else {
+            fs::copy(&from, &to).expect("copy phone-check file");
+        }
+    }
+}
+
 fn ensure_apk(root: &Path) -> PathBuf {
     if let Ok(path) = std::env::var("EXACT_PHONE_CHECK_APK") {
         let p = PathBuf::from(path);
@@ -554,6 +572,11 @@ fn ensure_apk(root: &Path) -> PathBuf {
     let apk = root.join("target/phone-check/android/app.apk");
     let out_dir = apk.parent().unwrap();
     fs::create_dir_all(out_dir).expect("create target/phone-check/android");
+    let phone_check_copy = tempfile::tempdir().expect("create temp copy for phone-check");
+    copy_dir_without_exact(
+        &root.join("app-library/phone-check"),
+        phone_check_copy.path(),
+    );
     let exact = std::env::var_os("EXACT_BIN")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -564,7 +587,7 @@ fn ensure_apk(root: &Path) -> PathBuf {
             )
         });
     let status = Command::new(&exact)
-        .current_dir(root.join("app-library/phone-check"))
+        .current_dir(phone_check_copy.path())
         .args(["build", "android", "--release", "--out"])
         .arg(out_dir)
         .status()
