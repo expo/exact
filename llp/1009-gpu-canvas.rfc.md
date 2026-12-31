@@ -224,6 +224,7 @@ mark a draft as a whole.
   the input context only while a text canvas has focus. It consumes `VK_PROCESSKEY`, queues a result
   before any remaining draft and marks the target clause in UTF-16 units. A change of focus retires
   the queue entry's destination. `ImmSetCandidateWindow` excludes the caret in client pixels.
+  `ImmSetCompositionWindow` gives the same point to input methods that follow the draft.
   Check `canvas_composition` and `clause_and_caret_follow_the_focused_mount`.
 - On Linux a `GtkIMMulticontext` hears every key before the canvas. A character that one key
   commits by itself, with no draft, stays a key and keeps its place and modifiers. An input method can

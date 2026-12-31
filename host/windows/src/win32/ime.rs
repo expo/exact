@@ -46,6 +46,13 @@ unsafe fn place(hwnd: HWND, [left, top, height]: [i32; 3]) {
                 bottom: top.saturating_add(height),
             },
         };
+        // Some input methods follow the composition point for their popup.
+        let composition = COMPOSITIONFORM {
+            dwStyle: CFS_POINT,
+            ptCurrentPos: form.ptCurrentPos,
+            ..Default::default()
+        };
+        ImmSetCompositionWindow(im, &composition);
         ImmSetCandidateWindow(im, &form);
     });
 }
@@ -88,7 +95,10 @@ impl Ime {
         send: impl FnOnce(Arc<()>, Update),
     ) -> Option<LRESULT> {
         let action = action(msg, w, l)?;
-        let target = self.0.borrow().clone()?;
+        let Some(target) = self.0.borrow().clone() else {
+            // CPS_CANCEL can deliver a result after we retired its destination.
+            return matches!(msg, WM_IME_COMPOSITION | WM_IME_CHAR).then_some(0);
+        };
         match action {
             Action::Detach => {
                 self.attach(hwnd, None);
@@ -116,7 +126,8 @@ impl Port {
     pub(super) unsafe fn composition(&self, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         if msg == PLACE {
             let next = self.targets.canvas.lock().unwrap().clone();
-            self.ime.attach(self.hwnd, next);
+            self.ime
+                .attach(self.hwnd, next.filter(|_| GetFocus() == self.hwnd));
             return Some(0);
         }
         self.ime.message(
@@ -185,12 +196,18 @@ pub(crate) fn replay(target: Target) -> Vec<(Arc<()>, Update)> {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, &probe as *const Probe as isize);
             probe.ime.attach(hwnd, Some(target));
             let mut form = CANDIDATEFORM::default();
+            let mut composition = COMPOSITIONFORM::default();
             context(hwnd, |im| {
                 ImmGetCandidateWindow(im, 0, &mut form);
+                ImmGetCompositionWindow(im, &mut composition);
             });
             assert_eq!(
                 [form.rcArea.left, form.rcArea.top, form.rcArea.bottom],
                 [24, 36, 51]
+            );
+            assert_eq!(
+                [composition.ptCurrentPos.x, composition.ptCurrentPos.y],
+                [24, 36]
             );
             SendMessageW(hwnd, WM_IME_STARTCOMPOSITION, 0, 0);
             for flags in [GCS_COMPSTR, GCS_RESULTSTR] {
@@ -199,6 +216,19 @@ pub(crate) fn replay(target: Target) -> Vec<(Arc<()>, Update)> {
             SendMessageW(hwnd, WM_IME_ENDCOMPOSITION, 0, 0);
             probe.ime.attach(hwnd, None);
             assert!(ImmGetContext(hwnd).is_null());
+            for msg in [WM_IME_CHAR, WM_IME_COMPOSITION] {
+                assert_eq!(
+                    probe.ime.message(
+                        hwnd,
+                        msg,
+                        0,
+                        0,
+                        |_, _| unreachable!(),
+                        |_, _| unreachable!()
+                    ),
+                    Some(0)
+                );
+            }
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             Ok(())
         })

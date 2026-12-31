@@ -58,7 +58,10 @@ pub(crate) fn decode(flags: u32, query: impl Fn(u32, &mut [u8]) -> i32) -> Updat
     };
     if flags & (GCS_COMPSTR | GCS_COMPATTR | GCS_COMPCLAUSE | GCS_CURSORPOS) != 0 {
         let draft = string(GCS_COMPSTR);
-        update.end = draft.is_empty();
+        if draft.is_empty() {
+            update.end = flags & GCS_COMPSTR != 0 && update.result.is_none();
+            return update;
+        }
         update.draft = Some(draft);
         update.attributes = bytes(GCS_COMPATTR);
         update.cursor = query(GCS_CURSORPOS, &mut []).max(0) as usize;
@@ -109,4 +112,22 @@ fn conversion_reads_utf16_bytes_attributes_and_cursor() {
     assert!(!update.end);
     assert!(decode(GCS_COMPSTR, |_, _| 0).end);
     assert!(decode(0, |_, _| unreachable!()).end);
+}
+
+#[test]
+fn missing_cursor_snapshot_does_not_cancel_a_draft() {
+    let cursor = decode(GCS_CURSORPOS, |_, _| 0);
+    assert!(!cursor.end);
+    assert!(cursor.draft.is_none());
+    let commit = decode(GCS_RESULTSTR | GCS_COMPSTR, |kind, buf| {
+        if kind != GCS_RESULTSTR {
+            return 0;
+        }
+        if !buf.is_empty() {
+            buf.copy_from_slice(&[0xe5, 0x65]);
+        }
+        2
+    });
+    assert_eq!(commit.result.as_deref(), Some("日"));
+    assert!(!commit.end);
 }

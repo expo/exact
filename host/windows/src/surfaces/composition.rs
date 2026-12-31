@@ -13,6 +13,7 @@ pub(crate) struct Update {
 pub(super) struct Text {
     focus: Option<Arc<()>>,
     drafting: bool,
+    pub enabled: bool,
     pub caret: [f32; 3],
     pub area: [i32; 3],
 }
@@ -28,11 +29,16 @@ impl Text {
 impl Live {
     pub(super) fn accepts_text(&mut self, enabled: bool) {
         if enabled {
-            self.text.get_or_insert_with(Default::default);
-        } else if self.text.is_some() {
+            self.text.get_or_insert_with(Default::default).enabled = true;
+        } else if self.typing() {
             self.cancel();
-            self.text = None;
+            // The drawer reports the caret only when it moves.
+            self.text.as_mut().unwrap().enabled = false;
         }
+    }
+
+    pub(super) fn typing(&self) -> bool {
+        self.text.as_ref().is_some_and(|t| t.enabled)
     }
 
     pub(super) fn cancel(&mut self) {
@@ -45,7 +51,7 @@ impl Live {
     }
 
     pub(super) fn compose(&mut self, update: Update) {
-        let Some(text) = self.text.as_mut().filter(|_| self.focused) else {
+        let Some(text) = self.text.as_mut().filter(|t| self.focused && t.enabled) else {
             return;
         };
         // A single conversion can commit a prefix and leave a new draft.
@@ -115,7 +121,12 @@ impl PartialEq for Target {
 
 impl Canvases {
     pub(crate) fn target(&mut self) -> Option<Target> {
-        let text = self.live.iter_mut().find(|l| l.focused)?.text.as_mut()?;
+        let text = self
+            .live
+            .iter_mut()
+            .find(|l| l.focused && l.typing())?
+            .text
+            .as_mut()?;
         Some(Target {
             focus: text.focus.get_or_insert_with(Default::default).clone(),
             area: text.area,

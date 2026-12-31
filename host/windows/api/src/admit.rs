@@ -653,8 +653,6 @@ impl Report<'_> {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
             if canvas && binding.is_prop(PropId::InputMode) {
-                // This hint opens a software keyboard on Android. The Windows drawer
-                // keeps receiving physical keys in either mode.
                 let modes = exact_core_plan::literal_values(self.plan, &binding);
                 let supported = |value: &Value| {
                     value.as_str().is_some_and(|s| {

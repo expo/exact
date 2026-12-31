@@ -221,9 +221,7 @@ impl Canvases {
             while let Ok(said) = live.replies.try_recv() {
                 match said {
                     Reply::Caret(place) => {
-                        if let Some(text) = &mut live.text {
-                            text.caret = place;
-                        }
+                        live.text.get_or_insert_with(Default::default).caret = place;
                         continue;
                     }
                     Reply::Picture(picture) => {
@@ -345,7 +343,7 @@ impl Canvases {
             live.focus(live.shown && host.focus() == Some(node));
             if let Some(place) = visible {
                 let rect = grid.rect(place.rect);
-                if let Some(text) = &mut live.text {
+                if let Some(text) = live.text.as_mut().filter(|t| t.enabled) {
                     // The software frame can be stretched to fit the client.
                     let client = Grid::new(host.size(), client);
                     let origin = client.rect(place.rect);
@@ -447,7 +445,7 @@ impl Canvases {
             }
             Input::Physical(key) => {
                 if let Some(live) = self.live.iter_mut().find(|l| l.focused) {
-                    if !key.down && live.text.is_some() && !live.keys.contains(&key.code) {
+                    if !key.down && live.typing() && !live.keys.contains(&key.code) {
                         return false;
                     }
                     live.keys.retain(|&code| code != key.code);
@@ -655,6 +653,22 @@ mod tests {
         page.dispatch(input, |_, _| panic!("unexpected redraw"))
             .unwrap();
         assert_eq!(page.view.surfaces.target().unwrap().area, [12, 6, 15]);
+    }
+
+    #[test]
+    fn enabling_text_uses_the_last_reported_cursor() {
+        let (mut page, out) = focused("none");
+        out[0].caret([8., 4., 10.]);
+        send(&mut page, Input::Tick);
+        let canvases = &mut page.view.surfaces;
+        for _ in 0..2 {
+            assert!(canvases.target().is_none());
+            let live = &mut canvases.live[0];
+            live.accepts_text(true);
+            live.text.as_mut().unwrap().place(12, 30, (1.5, 1.5));
+            assert_eq!(canvases.target().unwrap().area, [24, 36, 15]);
+            canvases.live[0].accepts_text(false);
+        }
     }
 
     #[test]
