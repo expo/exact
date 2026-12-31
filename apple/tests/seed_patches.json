@@ -689,8 +689,8 @@
         "skips-sibling-outlet-order"
       ],
       "infrastructure": false,
-      "find": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole && (orderSet.contains(id) || tailSet.contains(id)),\n            let outlet = navigation[id]?.view, let parent = outlet.superview, parent !== views[id]\n",
-      "replace": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole && (orderSet.contains(id) || tailSet.contains(id))\n            && !seeded(\"skips-sibling-outlet-order\"),\n            let outlet = navigation[id]?.view, let parent = outlet.superview, parent !== views[id]\n"
+      "find": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole, case let at = entryByNode[id]?.outlet ?? id,\n            orderSet.contains(at) || tailSet.contains(at),\n            let outlet = navigation[at]?.view, let parent = outlet.superview, parent !== views[at]\n          {\n",
+      "replace": "        #if NAVIGATION && NATIVE_HINTS\n          if !whole, !seeded(\"skips-sibling-outlet-order\"), case let at = entryByNode[id]?.outlet ?? id,\n            orderSet.contains(at) || tailSet.contains(at),\n            let outlet = navigation[at]?.view, let parent = outlet.superview, parent !== views[at]\n          {\n"
     },
     {
       "file": "ApplierApply.swift",
