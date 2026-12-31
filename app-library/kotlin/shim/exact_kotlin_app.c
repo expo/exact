@@ -1,7 +1,7 @@
 /* Shared JNI shim core for Kotlin app libraries on Android ART and HotSpot JVM
  * (LLP 1279 D1, D2, D6).
  *
- * Compiled directly for production `app.kt` (exporting `exact_library_app`), and included under
+ * Compiled directly for production `app.kt` (exporting `exact_library_kotlin`), and included under
  * `EXACT_KOTLIN_SHIM_CORE_ONLY` by `exact_kotlin_jni.c` for fixture tests.
  *
  * Threading: each native thread attaches to the JVM/ART once as a daemon and detaches only in its
@@ -586,7 +586,7 @@ static void load_compiled_exports_once(JNIEnv *env, jobject loader, exact_bytes 
 
 /* The process has one Kotlin class loader because an edit restarts the app. Take the first
  * loader, encode exports once, and refuse any later call with a different loader. */
-const exact_library *exact_library_app(const exact_platform *platform) {
+const exact_library *exact_library_kotlin(const exact_platform *platform) {
     jobject incoming = platform ? (jobject)platform->class_loader : NULL;
     const exact_library *result = NULL;
     pthread_mutex_lock(&g_app_slot.lock);

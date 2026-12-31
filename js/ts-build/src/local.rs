@@ -88,7 +88,7 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
             text,
             "export interface {} {{ {} }}",
             shape.name,
-            fields(&shape.fields)
+            fields(&shape.fields, bytes::present)
         )
         .unwrap();
     }
@@ -103,12 +103,12 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
     }
     if runtime {
         for op in schema.operations.iter().filter(|op| !op.read_only) {
-            let (withheld, offered): (Vec<_>, Vec<_>) =
+            let (withheld, mut offered): (Vec<_>, Vec<_>) =
                 (op.args.iter().cloned()).partition(|f| standard::contract_only(id, &f.name));
             let args = if op.args.is_empty() {
                 String::new()
             } else {
-                format!("options: {{ {} }}", fields(&offered))
+                format!("options: {{ {} }}", arguments(id, &mut offered))
             };
             let name = &op.name;
             let reply = ty(&op.result);
@@ -133,12 +133,12 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
             .unwrap();
             writeln!(text, "export {{ _{name} as {name} }};").unwrap();
         }
-        for op in &streams {
-            let options = codec.args(&op.args);
+        for mut op in streams {
             let options_type = match op.args.is_empty() {
                 true => String::new(),
-                false => format!("options: {{ {} }}", fields(&op.args)),
+                false => format!("options: {{ {} }}", arguments(id, &mut op.args)),
             };
+            let options = codec.args(&op.args);
             let (name, item) = (&op.name, ty(&op.result));
             let value = codec.value(&op.result);
             writeln!(
@@ -153,14 +153,25 @@ export {{ _{name} as {name} }};"
     text
 }
 
-fn fields(args: &[FieldDecl]) -> String {
+/// A local option can be omitted or explicitly null. Mark it optional
+/// for the wire encoder too, so it supplies null for a missing key.
+fn arguments(id: &str, args: &mut [FieldDecl]) -> String {
+    if id.starts_with("local/") {
+        for field in &mut *args {
+            field.optional |= matches!(field.ty, TypeRef::Option { .. });
+        }
+    }
+    fields(args, |f| &f.ty)
+}
+
+fn fields(args: &[FieldDecl], value: fn(&FieldDecl) -> &TypeRef) -> String {
     args.iter()
         .map(|f| {
             format!(
                 "{}{}: {}",
                 f.name,
                 if f.optional { "?" } else { "" },
-                ty(bytes::present(f))
+                ty(value(f))
             )
         })
         .collect::<Vec<_>>()

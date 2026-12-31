@@ -1118,7 +1118,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("command.scrollBy", "The web, iOS, macOS, Android, Linux and Windows run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),
         #[cfg(not(exact_core_product))]
-        ("command.showPicker", "The web, iOS, macOS, Android and Linux run `showPicker` for files. Here, show an input that this host supports. A press on it opens its picker"),
+        ("command.showPicker", "The web, iOS, macOS, Android, Linux and Windows run `showPicker` for files. Here, show an input that this host supports. A press on it opens its picker"),
         #[cfg(not(exact_core_product))]
         ("stdlib.scrollMetrics", "The web, iOS, macOS, Android, Linux and Windows answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]

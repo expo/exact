@@ -1,7 +1,11 @@
 use super::*;
 
+#[path = "derive_label_tests.rs"]
+mod labels;
 #[path = "list_steps_tests.rs"]
 mod list_steps;
+#[path = "derive_read_tests.rs"]
+mod reads;
 
 fn prelude(plan: &Plan) -> String {
     let definitions = emit_definitions(plan);
@@ -93,7 +97,7 @@ fn unread_root_refusals_keep_the_copied_runners_turn_boundary() {
 fn cache_leaves_distinguish_signed_zero_and_retain_nan() {
     let plain = runtime(false, false, false);
     let accepts = |comparison: &str| {
-        let script = format!("{comparison}{plain}if(cacheEqual(-0,0)||cacheEqual([-0],[0])||cacheEqual([[-0]],[[0]])||!cacheEqual(NaN,NaN))process.exit(1);let calls=0;derived(0,'',[NaN],()=>{{calls++;return NaN}});derived(0,'',[NaN],()=>{{calls++;return NaN}});if(calls!==1)process.exit(2);");
+        let script = format!("{comparison}{plain}if(cacheEqual(-0,0)||cacheEqual([-0],[0])||cacheEqual([[-0]],[[0]])||!cacheEqual(NaN,NaN))process.exit(1);let calls=0;derived('d|0|',[NaN],()=>{{calls++;return NaN}});derived('d|0|',[NaN],()=>{{calls++;return NaN}});if(calls!==1)process.exit(2);");
         execute(&script)
     };
     assert!(accepts(crate::bindings::EQUALITY));
@@ -109,9 +113,9 @@ fn a_replacement_list_is_compared_by_content_only_once() {
     let equality = crate::bindings::EQUALITY;
     assert!(execute(&format!(
         r#"{equality}{plain}{bindings}
-for(const cache of [derived,kept]){{
+for(const cache of [derived.bind(null,'d|0|'),kept.bind(null,0,'')]){{
 let reads=0, calls=0;
-const read=list=>cache(0,'',[list],()=>{{calls++;return list}});
+const read=list=>cache([list],()=>{{calls++;return list}});
 const first=read([1]), copy=[1];
 Object.defineProperty(copy,0,{{get(){{reads++;return 1;}}}});
 if(read(copy)!==first||read(copy)!==first||reads!==1||calls!==1)process.exit(1);
@@ -202,7 +206,7 @@ function read(k){{const items=[k];return {title}+{code};}}
 if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
 s0='used';
 if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
-if(deriveCache.size!==3)throw Error('expected two codes and one title without forwarding entries');
+if(deriveCache.size!==3)throw Error('expected two codes and one title across both components');
 "#,
         runtime(false, false, false),
         prelude(&plan),
@@ -235,15 +239,21 @@ component Entry(seed: number):
         .position(|d| plan.str(d.name).starts_with("doubled"))
         .unwrap();
     let scope = Scope::at_arm(&plan, plan.derives[id].owner.unwrap());
+    let rollback = || crate::bindings::cache_runtime(&plan, false, false, false, false);
+    assert!(rollback().contains("typeof deriveCache"));
     let value = call(&plan, id as u32, &scope).unwrap();
+    let bindings = rollback();
+    assert!(!bindings.contains("typeof deriveCache"));
     crate::tests::run_js(&format!(
-        r#"{}{}
+        r#"{}{}{bindings}
 const slots={{a:{{value:1}},b:{{value:2}}}};
 function routeLocal(_,k){{return slots[k]}}
 function read(k){{return {value}}}
 if(read('a')!==2 || read('b')!==4) throw Error('wrong instance');
 slots.a.value=3;
-if(read('a')!==6 || read('b')!==4 || deriveCache.size!==2) throw Error('stale slot');"#,
+if(read('a')!==6 || read('b')!==4 || deriveCache.size!==2) throw Error('stale slot');
+cacheRefuse();
+if(deriveCache.size)throw Error('stale cache');"#,
         runtime(false, false, false),
         prelude(&plan),
     ));
@@ -251,7 +261,7 @@ if(read('a')!==6 || read('b')!==4 || deriveCache.size!==2) throw Error('stale sl
 
 #[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
-    let plain = runtime(false, false, false);
+    let plain = runtime(true, false, false);
     let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  derive caption = label + \"!\"\n  view:\n    text caption\n";
     let compiled = contract::compile(source).unwrap();
     let mut plan = Plan::new(&compiled);
@@ -268,10 +278,15 @@ const $work={{derives:{{}}}};
 function read(k,label,index){{const items=[[1,label],index];return {expr};}}
 if([read('x','A',0),read('x','A',1),read('x','B',1),read('y','B',1)].join('')!=='A!A!B!B!')process.exit(1);
 if([0,1,2].some(id=>$work.derives[id]!==3))process.exit(1);
+if(deriveCache.get('d|0|x').inputs!=='B')process.exit(2);
+if(deriveCache.size!==6||![...deriveCache.keys()].every(k=>routeSeen.entries.has(k)))throw Error('owners');
+scopeRetire(null,routeSeen);
+scopeRetire(routeSeen,null);
+if(deriveCache.size)throw Error('retired');
 "#,
-        prelude(&plan)
+        prelude(&plan) + &crate::bindings::scope_runtime(&plan, "", None)
     );
-    assert!(execute(&script));
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -305,6 +320,18 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         ("box.items.isEmpty() ? 1 : 0", vec![0, 0, 0], 1),
         ("box.items.length > 0 ? 1 : 0", vec![1, 1, 1], 1),
         ("box.items.length > 2 ? 1 : 0", vec![0, 0, 1], 2),
+        ("box.items.at(1.7) ?? 0", vec![4, 5, 4], 3),
+        ("box.items.at(-1) ?? 0", vec![4, 5, 1], 3),
+        (
+            "(box.items.at(0) ?? 0) + sum(box.items)",
+            vec![10, 11, 19],
+            3,
+        ),
+        (
+            "sum([0].map(i => box.items).at(0) ?? [0])",
+            vec![7, 8, 12],
+            3,
+        ),
         (
             "match first(box.items) { case some(n) => n, case none => 0 }",
             vec![3, 3, 7],
@@ -365,8 +392,20 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
             ));
         }
         assert!(execute(&script), "{body}: {script}");
+        if body == "box.items.at(1.7) ?? 0" {
+            let reuse = format!(
+                "{script}s0=[[2],10,[8,4,1],false];if({expr}!==4||$work.derives[0]!==3)process.exit(1);"
+            );
+            assert!(execute(&reuse));
+            assert!(!execute(&reuse.replace("s0?.[2]?.at(1.7)", "s0?.[2]")));
+        }
+        if body == "box.items.at(-1) ?? 0" {
+            let seed = script.replace("s0?.[2]?.at(-1)", "s0?.[2]?.[0]");
+            assert_ne!(script, seed);
+            assert!(!execute(&seed));
+        }
         if body == "box.inner.value" {
-            let seed = script.replace("[s0?.[0]?.[0]]", "[]");
+            let seed = script.replace("derived('d|0|',s0?.[0]?.[0],", "derived('d|0|',0,");
             assert_ne!(script, seed);
             assert!(!execute(&seed));
         }
@@ -401,6 +440,7 @@ component App:
   resource feed = read(cursor) pages cursor: string next page => page.token limit 3 as shape Page
   derive rows = feed.map(page => page.items).flat()
   derive count = feed.length + rows.length
+  derive recent = feed.at(-1)
   view:
     text count.toString()
 "#,
@@ -412,6 +452,7 @@ component App:
     let scope = Scope::default();
     let code = plan.derives[1].body;
     let deps = inputs(&plan, code, &scope).unwrap();
+    assert_eq!(deps, inputs(&plan, plan.derives[2].body, &scope).unwrap());
     let body = crate::expr::lower(&plan, code, &scope).unwrap();
     let script = format!(
         r#"
@@ -431,23 +472,25 @@ fn seeded_callback_read_is_lazy_and_local_to_one_evaluation() {
   state items = [0, 1, 2, 3]
   state wanted = 2
   derive picked = wanted + 0
-  derive found = items.filter(x => x > 0 && x == picked)
+  derive offset = wanted > 1 ? none : some(1 - wanted)
+  derive found = items.filter(x => x > 0 && x == picked + (offset ?? 0))
   view
     text found.length.toString()
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
     plan.facts.derive_cache.set(true);
-    let read = call(&plan, 1, &Scope::default()).unwrap();
+    let read = call(&plan, 2, &Scope::default()).unwrap();
     let functions = plan.facts.derive_functions.borrow();
-    let body = functions[&1].render_raw(1);
+    let body = functions[&2].render_raw(2);
     let check = r#"
 function verify(items, wanted, expected, n) {
     s0=items;
     s1=wanted;
-    visits=0;
+    visits=offsets=0;
     const values=read();
     if (values.join()!==expected) throw Error('value');
+    if (offsets!==n) throw Error('offsets '+offsets+' instead of '+n);
     if (visits!==n) throw Error('reads '+visits+' instead of '+n);
 }
 verify([],2,'',0);
@@ -455,16 +498,24 @@ verify([0,0],3,'',0);
 verify([0,1,2,3],2,'2',1);
 verify([0,1,2,3],1,'1',1);
 verify([0,1,2,3],1,'1',0);
+verify([0,1,2,3],0,'1',1);
 "#;
     let plain = runtime(false, false, false);
     let runtime = format!(
-        "{}{}{}{plain}let s0,s1,visits;function d0(){{visits++;return s1;}}const read=()=>{read};",
+        "{}{}{}{plain}let s0,s1,visits,offsets;
+function d0(){{visits++;return s1;}}
+function d1(){{offsets++;return s1>1?null:1-s1;}}
+const read=()=>{read};",
         crate::bindings::EQUALITY,
         equality(),
         include_str!("finite.js")
     );
     for (fault, code) in [
         ("", body.to_owned()),
+        (
+            "offsets 3",
+            body.replace("($d1??=[d1('')])[0]", "($d1??=d1(''))"),
+        ),
         ("reads 3", body.replace("($d0??=d0(''))", "d0('')")),
         ("reads 1", body.replace("let $d0;", "let $d0=d0('');")),
         ("value", format!("let $d0;{}", body.replace("let $d0;", ""))),
@@ -621,6 +672,20 @@ catch(error) {{ if(!error.message.includes('NonFiniteValue') || !error.message.i
             crate::expr::Helper::FiniteParts.source(),
         )));
     }
+    plan.facts.derive_cache.set(true);
+    let price = call(&plan, 1, &Scope::default()).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0=1;
+if({price}!==10)throw Error("initial");
+s0=2;
+if({price}!==5||deriveCache.size!==1)throw Error("expected only the quote cache");
+s0=0;
+try {{ {price}; throw Error("accepted"); }}
+catch(error) {{ if(!error.message.includes("NonFiniteValue"))throw error; }}"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
 }
 
 #[test]
@@ -754,6 +819,7 @@ component App:
       for p in products key=p.id:
         let available = !p.hidden && p.count > 0
         let first = p.label < p.code
+        let label = available ? "Available" : "Sold out"
         let title = p.hidden ? "Hidden" : (display.enabled ? p.label : display.fallback)
         let hidden = !available && p.count > 0
         let showCode = !hidden
@@ -761,8 +827,13 @@ component App:
         let pair = available && available
         let four = pair && pair
         let eight = four && four
+        let order = first ? "First" : "Last"
+        let check = `${p.label}${p.code}` == "AppleP"
+        let checked = check ? "Yes" : "No"
+        text order
+        text checked
         text title
-        text (available ? "Available" : "Sold out")
+        text label
         text (first ? p.label : p.code)
         text (showCode && choose && eight ? "Code" : "Price")
 "#,
@@ -773,7 +844,7 @@ component App:
         plan.facts.development = development;
         plan.facts.joined.set(true).unwrap();
         plan.facts.derive_cache.set(true);
-        for i in 0..9 {
+        for i in 0..13 {
             define(&plan, i).unwrap();
         }
         let script = format!(
@@ -781,21 +852,25 @@ component App:
 const $work={{derives:{{}}}};
 let s0=[true,"Offline"];
 const item=(count,hidden)=>[[1,count,hidden,"Apple","P"]];
-const read=(count,hidden)=>d0('p',item(count,hidden));
-if(!read(1,false)||read(0,false)||read(1,true)) process.exit(1);
+const read=(count,hidden)=>d2('p',item(count,hidden));
+if(read(1,false)!=='Available'||read(0,false)!=='Sold out'||read(1,true)!=='Sold out') process.exit(1);
 if(deriveCache.size!=={expected}) process.exit(2);
 if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
-if(d2('p',item(1,false))!=="Apple"||d2('p',item(1,true))!=="Hidden") process.exit(4);
+if(d3('p',item(1,false))!=="Apple"||d3('p',item(1,true))!=="Hidden") process.exit(4);
 s0=[false,"Closed"];
-if(d2('p',item(1,false))!=="Closed"||deriveCache.size!==2*{expected}+1) process.exit(5);
-if(!d4('p',item(1,false))||d4('p',item(1,true))) process.exit(6);
-if(!d5('p',item(1,false))||d5('p',item(0,false))) process.exit(7);
-if(!d8('p',item(1,false))||d8('p',item(1,true))) process.exit(8);
-if(deriveCache.size!=={expected}*6+3) process.exit(9);
+if(d3('p',item(1,false))!=="Closed"||deriveCache.size!=={expected}+1+{extra}) process.exit(5);
+if(!d5('p',item(1,false))||d5('p',item(1,true))) process.exit(6);
+if(!d6('p',item(1,false))||d6('p',item(0,false))) process.exit(7);
+if(!d9('p',item(1,false))||d9('p',item(1,true))) process.exit(8);
+if(deriveCache.size!=={extra}*7+3) process.exit(9);
+const before=deriveCache.size;
+if(d10('p',item(1,false))!=="First"||deriveCache.size!==before+{extra}) process.exit(10);
+if(d12('p',item(1,false))!=="Yes"||deriveCache.size!==before+{extra}+2) process.exit(11);
 "#,
             prelude(&plan),
             runtime(false, false, false),
-            expected = usize::from(development),
+            expected = 2 * usize::from(development),
+            extra = usize::from(development),
         );
         assert!(execute(&script), "{script}");
     }
@@ -1147,6 +1222,7 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
             DeriveEntry::Structured(std::sync::Arc::new(StructuredDerive {
                 params: "items".into(),
                 joined_frames: true,
+                owned: true,
                 direct: false,
                 unsettled: false,
                 list_steps: false,
@@ -1178,13 +1254,13 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
     let script = format!(
         r#"
         const $work={{derives:{{}}}}, routeLocal=i=>({{value:i*10}});
-        function derived(id,k,deps,f){{
-            if(deps[2] !== (id===0 ? d1 : d20))throw Error(id);
+        function derived(key,deps,f){{
+            if(!key.endsWith('|row') || deps[2] !== (key==='d|0|row' ? d1 : d20))throw Error(key);
             return f();
         }}
         function check(value,label){{return [value,label]}}
         function verify(i,f){{
-            const [v,label]=f('',[3]);
+            const [v,label]=f('row',[3]);
             if(v!==11*i+3||label!=='field#'+i||$work.derives[i]!==1)throw Error(i);
         }}
         {}{js}{roots}"#,
@@ -1194,6 +1270,9 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
     let one =
         emit_reachable_definitions_checked(&plan, &["d1('',[3]);obj.d2();$d3();"], false).unwrap();
     assert!(one.contains("function d20(") && one.contains("function d21("));
+    let cached =
+        emit_reachable_definitions_checked(&plan, &["deriveCache.get('d|1|');"], false).unwrap();
+    assert_eq!(cached, one);
     assert_eq!(one.matches("function d").count(), 3);
 }
 
@@ -1323,10 +1402,9 @@ fn cache_lookups_only_retain_derives_in_code() {
         .borrow_mut()
         .insert(0, DeriveEntry::Raw("function d0(){}".into()));
     let emit = |js: &str| emit_reachable_definitions_checked(&plan, &[js], false).unwrap();
-    assert!(emit("'deriveCache.get(0)';/*deriveCache.get(0)*/`deriveCache.get('0|')`").is_empty());
-    for script in ["deriveCache.get(0)", "deriveCache.get('0|')"] {
-        assert!(emit(script).contains("function d0("), "{script}");
-    }
+    let read = "deriveCache.get('d|0|')";
+    assert!(emit(&format!("\"{read}\";/*{read}*/`{read}`")).is_empty());
+    assert!(emit(read).contains("function d0("));
 }
 
 #[test]

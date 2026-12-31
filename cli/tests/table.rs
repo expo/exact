@@ -12,6 +12,8 @@ mod android_pointer;
 mod android_streams;
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "table/capture.rs"]
+mod capture;
 #[path = "table/clipboard.rs"]
 mod clipboard;
 #[path = "../../contract/cli/tests/it/docs/examples.rs"]

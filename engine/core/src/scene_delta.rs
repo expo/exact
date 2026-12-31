@@ -1019,6 +1019,15 @@ impl crate::CoreSession {
     /// Whether the edits since the last publication change a node's properties. Its text and
     /// its layout, `display` included, are not among them.
     pub fn pending_property_change(&self, id: SlotId) -> bool {
+        self.pending_properties_differ(id, |old, new| old != new)
+    }
+
+    /// Compare a projection of the properties before and after the pending edits.
+    pub fn pending_properties_differ(
+        &self,
+        id: SlotId,
+        differs: impl FnOnce(&Properties, &Properties) -> bool,
+    ) -> bool {
         let edits = &self.scene.pending.edits;
         edits.at(id.slot, |h| {
             let record = edits.read_row(h);
@@ -1027,7 +1036,7 @@ impl crate::CoreSession {
                 return true;
             };
             let (old, new) = (old.get(), new.get());
-            old.properties != new.properties
+            differs(&old.properties, &new.properties)
         }) == Some(true)
     }
 
