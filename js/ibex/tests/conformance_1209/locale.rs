@@ -28,9 +28,15 @@ fn locale_reaches_every_native_realm() {
             assert_eq!(call("check").unwrap(), expected);
         }
     });
+    check_restored(&module, expected);
+}
+
+#[cfg(apple_locale)]
+fn check_restored(module: &CompiledModule, expected: Value) {
     let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
     for _ in 0..2 {
-        let outcome = engine.call_stateless(&module, "check", &[], None).unwrap();
+        let outcome = engine.call_stateless(module, "check", &[], None).unwrap();
+        assert!(engine.last_used_template());
         assert_eq!(Value::from_bytes(&outcome.value_bytes).unwrap(), expected);
         assert!(engine.release_idle_vm());
     }
@@ -57,6 +63,7 @@ fn locale_keeps_web_prototypes() {
         "params.js",
         r#"
         export function check() {
+            if (new AbortController().signal.aborted) return "aborted"
             const language = new Intl.Locale("ja").language
             const params = new URLSearchParams("lang=" + language)
             const url = new URL("https://example.test/?" + params)
@@ -70,6 +77,7 @@ fn locale_keeps_web_prototypes() {
     each_native_realm(&module, |call| {
         assert_eq!(call("check").unwrap(), Value::str("ja"));
     });
+    check_restored(&module, Value::str("ja"));
 }
 
 #[cfg(apple_locale)]
@@ -144,6 +152,7 @@ fn locale_and_postcard_formatters_share_intl() {
                 Value::from_bytes(&outcome.value_bytes).unwrap(),
                 Value::str("US42")
             );
+            assert_eq!(engine.last_used_template(), init.is_empty());
             engine.release_idle_vm();
         }
     }
