@@ -939,3 +939,31 @@ fn collection_call_turn_releases_its_history_and_starts_the_transport() {
         exact_origin_view_free(raw);
     }
 }
+
+#[cfg(all(exact_native, target_os = "ios"))]
+#[test]
+fn a_start_time_in_the_opening_origin_view() {
+    extern "C" fn now() -> f64 {
+        50_000.
+    }
+    let source = CLOCK_FIXTURE
+        .replace(
+            "component App:",
+            "keyframes fade:\n  from opacity=0\n  to opacity=1\ncomponent App:",
+        )
+        .replace(
+            SAMPLE,
+            "      box animation=\"fade 1s linear both\" -exact-animation-start-time=250\n",
+        );
+    let (raw, _directory) = mounted(&clock_fixture(&source));
+    unsafe {
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        let frame = exact_origin_view_take(raw).cast::<Revision>();
+        assert!(!frame.is_null());
+        let frame = Box::from_raw(frame);
+        let origin = exact_origin_view_clock_origin(raw);
+        exact_origin_view_free(raw);
+        assert_eq!((origin, frame.keyframe_anims[0].start), (now(), 250));
+    }
+}

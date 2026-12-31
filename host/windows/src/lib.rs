@@ -1150,7 +1150,10 @@ impl<C: Sources> Display<C> {
             labels
         });
         #[cfg(all(windows, feature = "uniform"))]
-        let prepare = uniform::measure;
+        let prepare = {
+            let fonts = calls.fonts().cloned();
+            move |engine: &mut _| uniform::measure(engine, fonts)
+        };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
         // The first requests of the page can depend on the turn of the display, and on the
