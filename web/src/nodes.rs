@@ -514,6 +514,7 @@ pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
     pub needs_href: bool,
+    pub clears_href: bool,
     pub shortcuts: bool,
     pub motion: bool,
     pub exits: bool,
@@ -546,6 +547,7 @@ impl LiveRows {
             image: self.has_image() && other.has_image(),
             media: self.media && other.media,
             needs_href: self.needs_href && other.needs_href,
+            clears_href: self.clears_href && other.clears_href,
             shortcuts: self.shortcuts && other.shortcuts,
             motion: self.motion && other.motion,
             exits: self.exits && other.exits,
@@ -562,6 +564,7 @@ impl LiveRows {
         self.image |= other.image;
         self.media |= other.media;
         self.needs_href |= other.needs_href;
+        self.clears_href |= other.clears_href;
         self.shortcuts |= other.shortcuts;
         self.motion |= other.motion;
         self.exits |= other.exits;
@@ -716,6 +719,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                     || crate::press_keys::auto_index(plan, site)
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
+        Some(PropId::Href) => plan.facts.live_rows.borrow().clears_href,
         Some(PropId::SemanticTag) => crate::grouped::part(plan, site).optional_header.is_some(),
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
         Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),

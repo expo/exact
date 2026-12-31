@@ -78,6 +78,8 @@ class ImageDiskCache(
     enum class Freshness { FRESH, STALE_WHILE_REVALIDATE, REVALIDATE, EXPIRED }
 
     private val dir: File
+    /** Next to the entries, so that whatever clears them clears it. */
+    private val first get() = File(dir, "first")
     private val io = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ExactImageDiskCache").apply { isDaemon = true }
     }
@@ -168,6 +170,29 @@ class ImageDiskCache(
         executeIo {
             existing.read()?.let { writeAtomic(url, merged, it) }
             maybeSweepAfterWrite()
+        }
+    }
+
+    /** The pictures of the last [keepFirst]. */
+    fun first(): List<ImageCacheKey> = try {
+        first.readLines().mapNotNull { line ->
+            val words = line.split(' ', limit = 4)
+            val numbers = words.take(3).mapNotNull(String::toIntOrNull)
+            if (words.size < 4 || numbers.size < 3) null else ImageCacheKey(words[3], numbers[0], numbers[1], numbers[2])
+        }
+    } catch (_: IOException) {
+        emptyList()
+    }
+
+    /** Keeps for [first] those of [pictures] that are assets of the app or stored here, where a file has the address. */
+    fun keepFirst(pictures: List<ImageCacheKey>) {
+        executeIo {
+            val kept = pictures.filter { isSafeExicField(it.url) && (!it.url.startsWith("http") || entryFile(it.url).isFile) }
+            try {
+                first.writeText(kept.joinToString("\n") { "${it.bucketW} ${it.bucketH} ${it.fit} ${it.url}" })
+            } catch (_: IOException) {
+                // Half a list only names fewer pictures.
+            }
         }
     }
 

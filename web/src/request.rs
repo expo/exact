@@ -204,7 +204,7 @@ impl Server {
                         )
                     };
                     let row = match policy(plan, &routes, &sample, true) {
-                        policy @ Policy::Render(_) => shell(policy),
+                        policy @ Policy::Render(..) => shell(policy),
                         policy => Some((policy, None)),
                     };
                     interactive.extend(row.map(|row| (i, row)));
@@ -213,7 +213,7 @@ impl Server {
         }
         let rendered = policies
             .iter()
-            .filter_map(|(&i, p)| matches!(p, Policy::Render(_)).then_some(i));
+            .filter_map(|(&i, p)| matches!(p, Policy::Render(..)).then_some(i));
         let rendered: BTreeSet<usize> = rendered.collect();
         let opened = |&route: &usize| openers.open(plan, Some(route), &rendered);
         let opened = rendered.iter().copied().filter(opened).collect();
@@ -282,10 +282,10 @@ impl Server {
         } else {
             (self.policies.get(&route)?, None)
         };
-        let inputs = match policy {
+        let (inputs, atom_css) = match policy {
             Policy::Shell => return None,
             Policy::Refuse(why) => return Some(Answer::refused(why)),
-            Policy::Render(inputs) => inputs,
+            Policy::Render(inputs, css) => (inputs, css),
         };
         let result = (|| {
             budget.check()?;
@@ -313,7 +313,7 @@ impl Server {
                     let address = (url, canonical.as_str());
                     shell.document(&self.recipe, &settled, &self.documents, address, answers)?
                 }
-                _ => self.document(&settled, self.opened.contains(&route))?,
+                _ => self.document(&settled, self.opened.contains(&route), atom_css)?,
             };
             budget.check()?;
             Ok(document)
@@ -325,6 +325,7 @@ impl Server {
         &self,
         settled: &exact_core_engine::DevStyleSnapshot,
         opened: bool,
+        atom_css: &str,
     ) -> Result<Answer, Answer> {
         let mut source = Plan::new(settled.plan());
         let _ = source.facts.view.page_scroll.set(self.page_scroll);
@@ -361,6 +362,7 @@ impl Server {
                 "Serve the published shell for a page that needs activation",
             ));
         }
+        page.part_style.push_str(atom_css);
         page.app_head.clone_from(&self.app_head);
         if crate::grouped::selected(&source) {
             page.grouped_style = crate::grouped::document_sheet(&source, settled, false, false);
@@ -374,6 +376,7 @@ impl Server {
             insets,
             self.sides,
             None,
+            &source.facts.replies.icons,
         )
         .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
@@ -418,7 +421,7 @@ fn needs_browser(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
 enum Policy {
     Shell,
     Refuse(String),
-    Render(BTreeSet<String>),
+    Render(BTreeSet<String>, Box<str>),
 }
 
 // Resolve the guard's dependencies and the route-name branches once, at publication.
@@ -511,7 +514,15 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
     if crate::page_scroll::offset(&selected) {
         return Policy::Shell;
     }
-    Policy::Render(inputs)
+    let mut css = String::new();
+    let replies = &plan.facts.replies;
+    if !interactive && !replies.icons.is_empty() {
+        let icons = crate::assets::atom_icons(&selected);
+        if !icons.is_empty() {
+            replies.atom_style(plan, &icons, &mut css);
+        }
+    }
+    Policy::Render(inputs, css.into_boxed_str())
 }
 
 type Request = Work<Capability>;

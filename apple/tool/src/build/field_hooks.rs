@@ -123,7 +123,7 @@ impl SwiftHooks {
         );
         config.vertical_input = enabled(exact_core_link::plan_uses_vertical_input);
         self.vertical_input = self.field && config.vertical_input;
-        self.growing_textarea = textarea && enabled(selection::growing_textarea);
+        self.growing_textarea = textarea && enabled(selection::editor_lines);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
             "swift/TextAreaDismissal",
