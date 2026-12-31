@@ -267,6 +267,11 @@ struct System {
     known: RefCell<HashMap<(u32, bool), [u32; 2]>>,
 }
 
+enum PaintPass {
+    Resting { idle: bool },
+    Feedback,
+}
+
 impl System {
     fn colour(&self, role: u32, idle: bool) -> Option<[u32; 2]> {
         let nth = usize::try_from(role).ok()?.checked_sub(1)?;
@@ -306,16 +311,22 @@ impl System {
     fn of<'a>(
         &'a self,
         scene: &'a Snapshot,
-        idle: bool,
+        pass: PaintPass,
     ) -> (
         impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + 'a,
         bool,
     ) {
+        let idle = matches!(pass, PaintPass::Resting { idle: true });
+        #[cfg(exact_platform_paint)]
+        let named = match pass {
+            PaintPass::Resting { .. } => self.named.as_deref(),
+            PaintPass::Feedback => None,
+        };
         let (of, all) = in_scene(scene, move |_, role| self.colour(role, idle));
         let of = move |node, what, role, own| {
             #[cfg(exact_platform_paint)]
-            if matches!(what, Use::Ink | Use::Ground)
-                && let Some(named) = &self.named
+            if let Some(named) = named
+                && matches!(what, Use::Ink | Use::Ground)
                 && let Some(&pair) = named.get(&(node, what == Use::Ink))
             {
                 return of(node, what, 0, pair);
@@ -329,7 +340,7 @@ impl System {
             of(node, what, role, both)
         };
         #[cfg(exact_platform_paint)]
-        let all = all || self.named.is_some();
+        let all = all || named.is_some();
         (of, all || self.raise.is_some())
     }
 }
@@ -359,7 +370,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
 fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
-    let (of, all) = system.of(scene, false);
+    let (of, all) = system.of(scene, PaintPass::Feedback);
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
     let rest = |node| scene.row::<Effect>(node).map_or(1., |it| it.0.opacity);
@@ -821,7 +832,6 @@ impl View {
         let named = (!next.is_empty()).then_some(&next);
         if named != self.system.named.as_deref() {
             self.system.named = (!next.is_empty()).then(|| Box::new(next));
-            self.looks = looks(&self.scene, &self.system);
             self.again();
         }
     }
@@ -1239,7 +1249,7 @@ impl View {
                 height + top + bottom,
             );
         }
-        let (of, all) = self.system.of(&self.scene, idle);
+        let (of, all) = self.system.of(&self.scene, PaintPass::Resting { idle });
         let outlined = self.bordered.then(|| {
             let bits = |node| grouped(&self.scene, node);
             // AppKit's drawing has these.
