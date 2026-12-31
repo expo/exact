@@ -98,7 +98,7 @@ impl<
         let asked = owner.and_then(|n| self.context_binding(n, ask.anchor));
         if let Some(node) = action {
             self.prevented = false;
-            self.engine.terminal_context_menu(node, &ask.of(node))?;
+            self.engine.terminal_menu_request(node, &ask.of(node))?;
             self.settle()?;
             if self.prevented {
                 return Ok(false);

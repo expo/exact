@@ -444,6 +444,24 @@ pub(in crate::desktop) fn node(widget: &Widget) -> Option<(u32, u32)> {
     unsafe { widget.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) }
 }
 
+#[cfg(feature = "context-menus")]
+const AROUND: &str = "exact-around";
+
+/// Let the widget of a fixed box name the closest element around it that answers a secondary
+/// click. GTK shows the box outside that element.
+#[cfg(feature = "context-menus")]
+pub(in crate::desktop) fn name_around(widget: &Widget, owner: Target) {
+    // SAFETY: `AROUND` holds a `Target` written and read only on this GTK thread.
+    unsafe { widget.set_data(AROUND, owner) }
+}
+
+/// The element that [`name_around`] gave `widget`.
+#[cfg(feature = "context-menus")]
+pub(in crate::desktop) fn around(widget: &Widget) -> Option<Target> {
+    // SAFETY: As in `name_around`. The value is copied before GTK can drop it.
+    unsafe { widget.data::<Target>(AROUND).map(|owner| *owner.as_ref()) }
+}
+
 /// The widget of an element, in or below `widget`.
 pub(in crate::desktop) fn named(widget: &Widget, target: Target) -> Option<Widget> {
     if node(widget) == Some((target.node, target.generation)) {

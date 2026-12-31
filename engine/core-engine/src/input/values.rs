@@ -4,7 +4,7 @@ use super::*;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
+    #[cfg(any(feature = "contact-input", feature = "pointer-events"))]
     /// The innermost element under a point of the border box of `node`, also outside `node`.
     pub(crate) fn under(&self, node: u32, aim: [f32; 2]) -> Option<SlotId> {
         let (aim, session) = (aim.map(f64::from), self.session.as_ref()?);
@@ -17,7 +17,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// The `PointerEvent` of a `contextmenu` action. A held finger and a key press no button, and
     /// report -1, as in a browser.
-    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
+    #[cfg(feature = "pointer-events")]
     pub(crate) fn menu_record(
         &self,
         node: u32,

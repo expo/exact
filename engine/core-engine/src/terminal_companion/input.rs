@@ -196,8 +196,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(true)
     }
 
-    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
-    pub fn terminal_context_menu(
+    pub fn terminal_context_menu(&mut self, node: u32) -> Result<(), String> {
+        self.companion_event(node, EventKind::Contextmenu, None)
+    }
+
+    /// Run a `contextmenu` action, which can take the record of the request.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_menu_request(
         &mut self,
         node: u32,
         request: &exact_engine_api::MenuRequest,

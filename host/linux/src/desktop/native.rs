@@ -611,7 +611,7 @@ pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
 #[cfg(feature = "context-menus")]
-pub(super) use fields::node;
+pub(super) use fields::{around, name_around, node};
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
@@ -976,29 +976,20 @@ impl Native {
                 paragraph.report_selection(target, contacts);
             }
         }
-        #[cfg(feature = "context-menus")]
-        if layers::asks_context(&c.meta) {
-            let field = c.kind == Kind::Field;
-            layers::watch_context(&widget, target, Some(&widget), field, &context);
+        #[cfg(feature = "commands")]
+        if let Some((owner, hears)) = c.around.as_ref().and_then(|around| around.pointer) {
+            contacts::attach(
+                &widget,
+                owner,
+                hears,
+                contacts::Over::Fixed,
+                pointer().trails.of(owner),
+                &pointer().queue,
+                context.clone(),
+            );
         }
         #[cfg(feature = "context-menus")]
-        if let Some(around) = &c.around {
-            #[cfg(feature = "commands")]
-            if let Some((owner, hears)) = around.pointer {
-                contacts::attach(
-                    &widget,
-                    owner,
-                    hears,
-                    contacts::Over::Fixed,
-                    pointer().trails.of(owner),
-                    &pointer().queue,
-                    context.clone(),
-                );
-            }
-            if let Some(owner) = around.context {
-                layers::watch_context(&widget, owner, None, false, &context);
-            }
-        }
+        layers::watch_menus(&widget, target, c, &context);
         if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
             mounts.focus_ring(&widget);
             let click = gtk4::GestureClick::new();

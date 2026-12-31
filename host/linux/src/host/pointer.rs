@@ -4,8 +4,12 @@
 
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
-use crate::paint::{Corner, Target};
-use exact_engine_api::{Engine, Event, MenuRequest, MouseRelease, PointerType, Verdict};
+#[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
+use crate::paint::Corner;
+use crate::paint::Target;
+#[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
+use exact_engine_api::MenuRequest;
+use exact_engine_api::{Engine, Event, MouseRelease, PointerType, Verdict};
 use exact_scene::flag;
 use std::time::{Duration, Instant};
 
@@ -42,6 +46,7 @@ impl Clicks {
 }
 
 impl Held {
+    #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
     /// The bits of a pointer event, which have Scroll Lock in place of the pointer.
     pub(crate) fn pointer_bits(self) -> u8 {
         self.bits() | (self.locks & exact_core_plan::POINTER_SCROLL_LOCK)
@@ -104,9 +109,33 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
+    /// Without pointer events, only an action that takes no record is admitted.
+    #[cfg(not(any(feature = "pointer-events", feature = "shortcut-menu")))]
+    pub fn context_menu(
+        &mut self,
+        at: Option<[(f32, f32); 2]>,
+        _keys: Held,
+        _pointer: PointerType,
+    ) -> Result<(), String> {
+        self.pointer_leave();
+        let target = match at {
+            Some([(x, y), _]) => self.hit(x, y),
+            None => self.focus.filter(|&id| {
+                let mut controls = self.presented.iter().flat_map(|frame| &frame.controls);
+                controls.any(|c| c.node == id && !c.rect.intersect(c.clip).is_empty())
+            }),
+        };
+        if let Some(node) = target.filter(|&n| !self.inert(n) && self.enabled(n)) {
+            self.engine.terminal_context_menu(node)?;
+            self.settle()?;
+        }
+        Ok(())
+    }
+
     /// A secondary press never activates the control's primary action.
     /// `at` is the painted cell under the pointer and the point in it. A key has neither, and
     /// requires a visible part of the focused control.
+    #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
     pub fn context_menu(
         &mut self,
         at: Option<[(f32, f32); 2]>,
@@ -149,8 +178,15 @@ impl<
             let mut around = std::iter::successors(Some(n), |&n| self.snapshot.parent(n));
             around.find(|&n| self.enabled(n) && self.handlers(n).menu)
         });
-        #[cfg(not(any(feature = "pointer-events", feature = "shortcut-menu")))]
-        let target = target.filter(|&n| self.enabled(n));
+        #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
+        let target = target.filter(|&n| {
+            let asked = match at {
+                Some([(x, y), _]) => self.hit(x, y),
+                None => self.focus,
+            };
+            // A field inside the element keeps its own menu.
+            !asked.is_some_and(|f| self.editable(f) && self.inside(f, n))
+        });
         #[cfg(feature = "shortcut-menu")]
         let (target, opener) = {
             self.shortcut = None;
@@ -171,7 +207,7 @@ impl<
                 buttons: 0,
                 focus: focus.map(|(id, _)| id),
             };
-            self.engine.terminal_context_menu(node, &request)?;
+            self.engine.terminal_menu_request(node, &request)?;
             self.settle()?;
         }
         #[cfg(feature = "shortcut-menu")]
@@ -182,14 +218,16 @@ impl<
     }
 
     /// What a secondary press at a point is on.
+    #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
     fn menu_hit(&self, (x, y): (f32, f32)) -> Option<u32> {
         #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
         return self.pointer_target(x, y, |p| p.menu).map(|(node, _)| node);
-        #[cfg(not(all(feature = "pointer-events", not(feature = "shortcut-menu"))))]
+        #[cfg(feature = "shortcut-menu")]
         self.hit(x, y)
     }
 
     /// The corner of an element in the frame presented.
+    #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
     fn corner_of(&self, node: u32) -> Option<Corner> {
         let frame = self.presented()?;
         #[cfg(feature = "pointer-events")]

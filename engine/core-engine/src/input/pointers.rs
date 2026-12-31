@@ -77,7 +77,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
 #[cfg(any(
     exact_engine_development,
-    not(any(exact_core_no_std, target_os = "android", target_os = "ios")),
+    feature = "pointer-events",
+    feature = "contact-input",
     all(
         exact_native,
         any(

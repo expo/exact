@@ -117,6 +117,21 @@ pub(super) fn asks_context(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
 #[cfg(feature = "context-menus")]
 const CONTEXT: &str = "context";
 
+/// Hear what asks for the context menu of an element, or of the one around a fixed box.
+#[cfg(feature = "context-menus")]
+pub(super) fn watch_menus(widget: &Widget, target: Target, c: &Control, tx: &Sender<Action>) {
+    let asks = asks_context(&c.meta);
+    if asks {
+        watch_context(widget, target, Some(widget), c.kind == Kind::Field, tx);
+    }
+    if let Some(owner) = c.around.as_ref().and_then(|around| around.context) {
+        native::name_around(widget, owner);
+        if !asks {
+            watch_context(widget, owner, None, false, tx);
+        }
+    }
+}
+
 /// Ask for the context menu of `target` on a right click or a held finger over `widget`, and on the
 /// Menu key and Shift+F10 in it. It hears them before GTK's labels, which would open a menu of their
 /// own. `shown` is the widget of the target, or `None` for a fixed box that it does not hold.
@@ -149,15 +164,22 @@ pub(super) fn watch_context(
         widget.add_controller(controller.clone());
     };
     let shown = shown.map(|w| w.downgrade());
+    let of = |widget: &Widget, target| native::named(widget.root()?.upcast_ref(), target);
+    let shown = Rc::new(move |widget: &Widget| match &shown {
+        Some(shown) => shown.upgrade(),
+        None => of(widget, target),
+    });
     let tx = tx.clone();
+    let holds = shown.clone();
     let send = Rc::new(move |widget: &Widget, anchor, request, text| {
-        let shown = match &shown {
-            Some(shown) => shown.upgrade(),
-            None => (widget.root()).and_then(|root| native::named(root.upcast_ref(), target)),
-        };
+        let shown = holds(widget);
         let corner = |w: &Widget| native::aim::bounds(w).map(|b| [b.x(), b.y()]);
         let own = shown.iter().filter_map(|w| Some((target.node, corner(w)?)));
-        let around = std::iter::successors(shown.as_ref().and_then(|w| w.parent()), |w| w.parent());
+        let out = |w: &Widget| {
+            let owner = native::around(w).and_then(|owner| of(w, owner));
+            owner.or_else(|| w.parent())
+        };
+        let around = std::iter::successors(shown.as_ref().and_then(out), out);
         let around = around.filter_map(|w| Some((native::node(&w)?.0, corner(&w)?)));
         let ask = Ask {
             anchor,
@@ -250,7 +272,12 @@ pub(super) fn watch_context(
             }
             // A field is inside the widget of its element.
             let mut around = std::iter::successors(Some(focus.clone()), |w| w.parent());
-            let (node, shown) = around.find_map(|w| Some((native::node(&w)?.0, w)))?;
+            let (node, named) = around.find_map(|w| Some((native::node(&w)?.0, w)))?;
+            // The frame of a dialog has its name and more around the element.
+            let shown = match node == target.node {
+                true => shown(&owner)?,
+                false => named,
+            };
             // A control that is scrolled away keeps its menu.
             let visible = native::aim::viewport(&window).and_then(|page| visible(&shown, &page));
             let middle = visible.or_else(|| native::aim::bounds(&shown))?.center();

@@ -31,7 +31,8 @@ pub(crate) mod observations;
 #[cfg(any(
     exact_native,
     exact_engine_development,
-    not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
+    feature = "pointer-events",
+    feature = "contact-input"
 ))]
 mod pointers;
 mod secure;
@@ -42,7 +43,8 @@ mod windows;
 pub(crate) use kinds::native_kind;
 #[cfg(any(
     exact_engine_development,
-    not(any(exact_core_no_std, target_os = "android", target_os = "ios")),
+    feature = "pointer-events",
+    feature = "contact-input",
     all(
         exact_native,
         any(

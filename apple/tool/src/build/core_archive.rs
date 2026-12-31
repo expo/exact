@@ -1061,6 +1061,8 @@ impl CoreArchivePlan {
             && !self.paint_order
             && !self.update_refusals
             && !self.bundle_version
+            // The no_std engine sends no optional field of an event.
+            && !self.event_facts
             && !self.root_settings
             && !self.restoration_state
             && !self.uikit.watch_state

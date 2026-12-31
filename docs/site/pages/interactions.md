@@ -919,7 +919,7 @@ On iOS, a long press on selectable text opens the text selection menu. Keep `use
 
 On Android, a long press runs the closest `contextmenu` action, with the same numbers as on iOS, and opens the closest menu at the finger. It does not press a button under the finger. A scroll that begins first ends it. A right click does the same without the wait. Selectable text and an element with a `long-press(…)` gesture keep their own long press, and there only a right click opens the menu. TalkBack offers the long press under **Actions**, with the menu's `aria-label` as its name. A menu opened from TalkBack stands at the middle of the element. The Menu key and Shift+F10 open nothing, because buttons and rows cannot hold the keyboard focus on Android.
 
-On Windows, a right click, a held finger, the Menu key and Shift+F10 run the closest `contextmenu` action. A disabled element leaves the click to the one around it. `exact check windows` refuses `contextPopover`.
+On Windows, a right click, a held finger, the Menu key and Shift+F10 run the closest `contextmenu` action. A disabled element leaves the click to the one around it. A click on a text field inside the element runs nothing, as on Linux. `exact check windows` refuses `contextPopover`.
 
 ### Open a menu at the pointer
 
@@ -961,7 +961,7 @@ The outer column fills the window, so `clientX` and `clientY` also count from it
 | A held finger | -1 | `"touch"` | The finger |
 | The Menu key or Shift+F10 | -1 | `"mouse"` | The middle of what shows of the element with the keyboard focus, which is also the `target` |
 
-`pressure`, `movementX` and `movementY` are 0 on Linux and Windows, and `isPrimary` is false. A key reports no `shiftKey`. `buttons` is 2 for a right click on Linux, which asks when the button goes down. It is 0 on Windows, which [asks when the button comes up](https://learn.microsoft.com/windows/win32/menurc/wm-contextmenu).
+`pressure`, `movementX` and `movementY` are 0 on Linux and Windows, and `isPrimary` is false. A key reports no `shiftKey`. When the focused element is scrolled wholly out of view, a key asks at its own middle on Linux and runs nothing on Windows. `buttons` is 2 for a right click on Linux, which asks when the button goes down. It is 0 on Windows, which [asks when the button comes up](https://learn.microsoft.com/windows/win32/menurc/wm-contextmenu).
 
 ### Add an action to the selection menu
 

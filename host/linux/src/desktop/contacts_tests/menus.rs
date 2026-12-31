@@ -181,3 +181,87 @@ fn seeded_a_context_menu_says_nothing_where_a_gesture_holds() {
         start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
     });
 }
+
+const CARD: &str = r#"component App:
+  state log = ""
+  action ask(e: PointerEvent):
+    log = `${e.target} ${round(e.offsetX)},${round(e.offsetY)} ${e.button}`
+  view:
+    column width=400 height=600:
+      button "Open" commandfor="card" command="show-modal"
+      dialog id="card" aria-label="Card" width=200 height=100 padding=0 border-width=0 contextmenu=ask:
+        text `Log ${log}.`
+"#;
+
+async fn ask_a_dialog() {
+    let hand = Hand::opened("Open").await;
+    hand.click_in("1", &labelled(hand.0.upcast_ref(), "Open").unwrap(), 0.5)
+        .await;
+    hand.shows("Log .").await;
+    hand.key("Menu").await;
+    hand.shows("Log card 100,50 -1.").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_context_menu_says_the_middle_of_a_dialog_with_the_focus() {
+    let name =
+        "contacts::tests::menus::seeded_a_context_menu_says_the_middle_of_a_dialog_with_the_focus";
+    in_window(name, contract::compile(CARD).unwrap(), ask_a_dialog());
+}
+
+// The action reads no `target`, so only GTK knows where the scroller is.
+const PINNED: &str = r#"component App:
+  state log = ""
+  action ask(e: PointerEvent):
+    log = `${log}${round(e.offsetX)},${round(e.offsetY)}; `
+  action clear:
+    log = ""
+  view:
+    column width=400 height=600:
+      scroll width=200 height=60:
+        column height=300:
+          button "Deep" width=100 height=40 margin-top=100
+          column width=100 height=60 contextmenu=ask:
+            box position="fixed" top=300 left=300 width=60 height=60 contextPopover="actions":
+              row width=30 height=30 contextPopover="actions"
+            box position="fixed" top=300 left=200 width=60 height=60
+      button "Clear" press=clear width=100 height=30
+      text `Log ${log}.`
+      column id="actions" popover="auto" role="menu" position="absolute":
+        button "Save" role="menuitem"
+"#;
+
+async fn ask_pinned_boxes() {
+    let hand = Hand::opened("Deep").await;
+    let deep = labelled(hand.0.upcast_ref(), "Deep").unwrap();
+    let port = deep.ancestor(ScrolledWindow::static_type()).unwrap();
+    let port = port.downcast::<ScrolledWindow>().unwrap();
+    port.vadjustment().set_value(120.);
+    hand.eventually(|_| native::aim::bounds(&deep).is_some_and(|b| b.y() < 0.))
+        .await;
+    // The element with the action starts at 140 in the scroller.
+    for (place, said, named) in [
+        ([350., 350.], "350,330; ", true),
+        ([310., 320.], "310,300; ", true),
+        ([250., 350.], "250,330; ", false),
+    ] {
+        at(&hand, 0., place, &["click", "3"]).await;
+        logs(&hand, said).await;
+        if named {
+            hand.focused("Save").await;
+            hand.key("Escape").await;
+        }
+        cleared(&hand).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_context_menu_says_the_place_in_the_element_around_a_fixed_box() {
+    let name =
+        "contacts::tests::menus::seeded_a_context_menu_says_the_place_in_the_element_around_a_fixed_box";
+    in_window(name, contract::compile(PINNED).unwrap(), ask_pinned_boxes());
+}

@@ -45,7 +45,7 @@ shortcut-menu = ["pointer-events"]
 pointer-events = []
 windows-cursor = ["pointer-events", "exact-core-plan/windows-cursor"]
 # A secondary click as an input with writes, for a window that shows a collection.
-context-input = ["exact-engine-api/context-input"]
+context-input = ["pointer-events", "exact-engine-api/context-input"]
 # The marks of grouped rows, for a host that draws the lines between them.
 row-lines = []
 # `truncationchange` from a host in the engine's process.

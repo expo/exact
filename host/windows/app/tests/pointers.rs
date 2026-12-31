@@ -1086,6 +1086,18 @@ fn seeded_a_context_menu_says_where_and_how_it_was_asked() {
             display.host.text("log").unwrap(),
             "open 30,11.5 52,8.5 -1 0 0 mouse"
         );
+        // A control that is wholly scrolled away asks for nothing.
+        send(
+            &mut display,
+            [
+                Wheel(30 * scale, 60 * scale, 30.),
+                Context(None, NONE, PointerType::Pen),
+            ],
+        );
+        assert_eq!(
+            display.host.text("log").unwrap(),
+            "open 30,11.5 52,8.5 -1 0 0 mouse"
+        );
     }
 }
 
@@ -1128,4 +1140,32 @@ fn seeded_a_waiting_context_menu_does_not_reach_a_replacement() {
         send(&mut display, [waiting]);
         assert_eq!(display.host.text("log").unwrap(), "new", "{body}");
     }
+}
+
+#[test]
+fn seeded_a_field_keeps_the_context_menu_from_the_element_around_it() {
+    let source = r#"component App:
+  state log = "none"
+  action ask(what: string):
+    log = what
+  view:
+    column align-items="start" width=200 height=200 contextmenu=ask("page"):
+      input value="Note" aria-label="Note" testId="note" width=100 height=30
+      textarea value="More" aria-label="More" testId="more" width=100 height=40
+      box width=100 height=30
+      text log testId="log"
+"#;
+    let mut display = open(source);
+    let press = |y| Context(Some((20, y)), NONE, PointerType::Mouse);
+    let key = Context(None, NONE, PointerType::Mouse);
+    for (y, field) in [(15, "note"), (50, "more")] {
+        send(&mut display, [press(y)]);
+        assert_eq!(display.host.text("log").unwrap(), "none", "{field}");
+        let node = display.host.find(field).unwrap();
+        display.host.set_focus(Some(node));
+        send(&mut display, [Expose, press(y), key]);
+        assert_eq!(display.host.text("log").unwrap(), "none", "{field} focused");
+    }
+    send(&mut display, [press(85)]);
+    assert_eq!(display.host.text("log").unwrap(), "page");
 }
