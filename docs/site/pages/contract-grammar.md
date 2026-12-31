@@ -2159,10 +2159,10 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
 | `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target for files | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux and Windows on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS and Linux on a [drop target for files](#drag-drop-and-reorder). |
-| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux on a `video`. Windows only `ended`, on a `video`. |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
-| `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux on a `video`. |
-| `seeked` | `video`, `audio` | | Web. Standalone iOS and macOS on a `video` when a `fastSeek` or `currentTime` move finishes, even while paused. A newer seek or a change of `src` cancels the pending event. |
+| `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
+| `seeked` | `video`, `audio` | | Web. Standalone iOS and macOS on a `video` when a `fastSeek` or `currentTime` move finishes, even while paused. A newer seek or a change of `src` cancels the pending event. Windows on a `video` when an explicit seek lands or the player installs the requested part timeline. |
 | `loadedmetadata`, `canplay`, `seeking`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `durationchange` | `video`, `audio` | `duration: number` | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |

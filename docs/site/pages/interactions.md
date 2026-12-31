@@ -2194,6 +2194,8 @@ Assigning a different item closes the first dialog and opens a fresh one, which 
 
 To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
 
+On Linux and Windows, removing an order also removes the button that opened the dialog, so nothing has the focus afterwards. The next Tab goes to the order below it, and Shift-Tab to the one above. In a [toolbar or grid](controls.md#toolbars-and-grids), the nearest button takes the focus at once. To choose another control, call `focus("id")` in `finish`.
+
 This works on the web, iOS, macOS, Android, Linux and Windows and in [terminal apps](platforms/terminal.md). On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets

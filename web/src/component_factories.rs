@@ -914,3 +914,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[path = "component_factories_parallel_tests.rs"]
 mod parallel_tests;
+
+#[cfg(test)]
+#[path = "component_defaults_tests.rs"]
+mod defaults_tests;
