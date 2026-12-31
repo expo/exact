@@ -416,6 +416,21 @@ class MacGrowingBase: NSTextView {
         measureStyledTextMac(&record, 1, &p, bytes, bytes.count, 240, &result)
         return result
       }
+      func mount(_ text: String, _ rect: NSRect, _ grows: Bool) -> MacGrowingArea {
+        let area = MacGrowingArea(usingTextLayoutManager: true)
+        area.frame = rect
+        area.minSize = rect.size
+        (area.textContainerInset, area.textContainer!.lineFragmentPadding) = (.zero, 0)
+        (area.isVerticallyResizable, area.drawsBackground) = (false, false)
+        (area.font, area.authoredStyle) = (font, (font, .black))
+        area.alignment = .left
+        area.insertionPointColor = .clear
+        area.string = text
+        content.addSubview(area)
+        if grows { area.growingHeight = rect.height }
+        area.applyGrowingEditor(ExactSceneTextStyle(), grows: grows)
+        return area
+      }
       for text in ["ปู่ฎุ๋", "بَّْٰٓ", "Tiếng Việt", "🧩"] {
         let whole = pixels {
           $0.textPosition = CGPoint(x: 10, y: 70)
@@ -426,18 +441,7 @@ class MacGrowingBase: NSTextView {
         let result = measure(text)
         for grows in [true, false] {
           let rect = NSRect(x: 0, y: 20, width: 240, height: grows ? CGFloat(result.height) : 100)
-          let area = MacGrowingArea(usingTextLayoutManager: true)
-          area.frame = rect
-          area.minSize = rect.size
-          (area.textContainerInset, area.textContainer!.lineFragmentPadding) = (.zero, 0)
-          (area.isVerticallyResizable, area.drawsBackground) = (false, false)
-          (area.font, area.authoredStyle) = (font, (font, .black))
-          area.alignment = .left
-          area.insertionPointColor = .clear
-          area.string = text
-          content.addSubview(area)
-          if grows { area.growingHeight = rect.height }
-          area.applyGrowingEditor(ExactSceneTextStyle(), grows: grows)
+          let area = mount(text, rect, grows)
           let manager = area.textLayoutManager!
           for focused in [false, true] {
             if focused { precondition(window.makeFirstResponder(area)) }
@@ -471,18 +475,23 @@ class MacGrowingBase: NSTextView {
               selection.minY <= 0 && selection.maxY >= height, "selection \(selection) \(name)")
           }
           window.makeFirstResponder(nil)
-          if text == "ปู่ฎุ๋" {
-            for value in ["café", "One\nปู่ฎุ๋  بَّْٰٓ\nthree", "One\nปู่ฎุ๋\nthree", "ปู่ฎุ๋\n\nthree", "ปู่ฎุ๋\n"] {
-              area.string = value
-              area.applyGrowingEditor(ExactSceneTextStyle(), grows: grows)
-              manager.ensureLayout(for: manager.documentRange)
-              let fit = CGFloat(measure(value).height)
-              let drawn = manager.usageBoundsForTextContainer.height
-              precondition(
-                fit.isFinite && fit == drawn,
-                "editor fit \(value.debugDescription) \(size) measured \(fit), drew \(drawn)")
-            }
-          }
+          area.removeFromSuperview()
+        }
+      }
+      for value in ["café", "One\nปู่ฎุ๋  بَّْٰٓ\nthree", "One\nปู่ฎุ๋\nthree", "ปู่ฎุ๋\n\nthree", "ปู่ฎุ๋\n"] {
+        let fit = CGFloat(measure(value).height)
+        precondition(fit.isFinite)
+        for grows in [true, false] {
+          let rect = NSRect(x: 0, y: 20, width: 240, height: grows ? fit : 100)
+          let area = mount(value, rect, grows)
+          // Moving the caret to the end can replace the final newline’s style with typing attributes.
+          area.selectedRange = NSRange()
+          let manager = area.textLayoutManager!
+          manager.ensureLayout(for: manager.documentRange)
+          let drawn = manager.usageBoundsForTextContainer.height
+          precondition(
+            fit == drawn,
+            "editor fit \(value.debugDescription) \(size) measured \(fit), drew \(drawn)")
           area.removeFromSuperview()
         }
       }
