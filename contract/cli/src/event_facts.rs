@@ -9,14 +9,13 @@ fn sends(target: &str, record: &str, field: &str) -> bool {
     if record == "ClipboardEvent" {
         return matches!(target, "macos" | "ios");
     }
+    if field == r#"getModifierState("ScrollLock")"# {
+        return target == "android";
+    }
     if field == "samples" {
         return target == "ios";
     }
-    match target {
-        "macos" | "ios" | "linux" | "windows" => true,
-        "android" => record != "PointerEvent",
-        _ => false,
-    }
+    matches!(target, "macos" | "ios" | "linux" | "android" | "windows")
 }
 
 fn remedy(record: &str, field: &str) -> &'static str {
@@ -58,8 +57,8 @@ pub(super) fn refusals(
         if !sends(target, record, field) {
             let hosts = match record {
                 "ClipboardEvent" => "macOS or iOS",
+                "PointerEvent" if field == r#"getModifierState("ScrollLock")"# => "web or Android",
                 "PointerEvent" if field == "samples" => "web or iOS",
-                "PointerEvent" => "web, macOS, iOS, Linux or Windows",
                 _ => "web, macOS, iOS, Android, Linux or Windows",
             };
             let remedy = remedy(record, field);

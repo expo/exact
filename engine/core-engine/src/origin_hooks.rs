@@ -340,12 +340,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let inner = || {
             let [left, top] = Self::padding_edge(view, session, node);
             let point = at.map(|[x, y]| [x + left, y + top]);
-            Self::event_target(view, session, node, point)
+            Self::event_target::<false>(view, session, node, point)
         };
         exact_core_plan::with_facts(record, session.press_facts(inner, Some(flags)))
     }
 
-    pub(super) fn event_target(
+    pub(super) fn event_target<const CANVAS_POINTER: bool>(
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
@@ -361,7 +361,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             style.and_then(|style| style.interactive) != Some(false)
         };
         let inner = border.map_or(node, |point| {
-            scene.innermost(
+            scene.hit_box::<CANVAS_POINTER>(
                 node,
                 point,
                 travel,

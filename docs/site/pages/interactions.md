@@ -2846,7 +2846,7 @@ On Android, take both arguments on the canvas. A handler that takes only the boo
 
 A mouse click on the item keeps it hovered. If the item becomes disabled or covered, it gets one leave. A removed item gets no event. If an item moves under a resting pointer, it gets its entry on the next pointer event.
 
-On the web, iOS, macOS, Linux and Windows, read `e.target` to identify the row.
+Read `e.target` to identify the row.
 
 ```contract
 component App:

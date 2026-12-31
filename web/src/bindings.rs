@@ -444,12 +444,7 @@ fn row_choice(
     use exact_plan::Opcode::{
         Eq, Field, Ge, Gt, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
     };
-    if !kind.is_view()
-        || plan.facts.development
-        || !scope.flat
-        || scope.root_text
-        || scope.component_def.is_some()
-    {
+    if !projects_rows(plan, scope, kind) {
         return None;
     }
     let arm = derive.owner?;
@@ -566,6 +561,38 @@ fn row_choice(
     ))
 }
 
+fn projects_rows(plan: &Plan, scope: &Scope, kind: Version) -> bool {
+    kind.is_view()
+        && !plan.facts.development
+        && scope.flat
+        && !scope.root_text
+        && scope.component_def.is_none()
+}
+
+// A row that reads a root list near its own position compares just that entry.
+fn row_entry(
+    plan: &Plan,
+    scope: &Scope,
+    arm: Option<ArmsId>,
+    kind: Version,
+    read: &[u8],
+) -> Option<String> {
+    if !projects_rows(plan, scope, kind) {
+        return None;
+    }
+    let mut read = exact_plan::bytecode::instructions(read).map(Result::unwrap);
+    let index = read.next().filter(|i| i.op == Opcode::LoadIndex)?;
+    let offset = crate::derive::row_offset(&mut read)?;
+    let owner = scope.owner(plan, Some(arm?)).ok()?;
+    if plan.region(owner.frame_region(index.args[0])?).kind != exact_plan::RegionKind::Each {
+        return None;
+    }
+    Some(crate::derive::row_lookup(
+        &owner.index(plan, index.args[0])?,
+        offset,
+    ))
+}
+
 pub(crate) fn instance_version(index: usize) -> String {
     format!("$bv[{index}]")
 }
@@ -589,11 +616,13 @@ fn version_inputs(
     let mut slots = BTreeMap::new();
     let mut comparisons = BTreeMap::new();
     let mut choices = Vec::new();
-    let mut pending = codes;
+    let mut lookups = Vec::new();
+    // Rows at different depths can share one body, where its index names a different row for each.
+    let mut pending: Vec<_> = codes.into_iter().map(|code| (code, None)).collect();
     let mut derives = BTreeMap::new();
     let mut seen = BTreeSet::new();
-    while let Some(code) = pending.pop() {
-        if !seen.insert((code.offset, code.len)) {
+    while let Some((code, arm)) = pending.pop() {
+        if !seen.insert((code.offset, code.len, arm)) {
             continue;
         }
         let bytes = plan.code(code);
@@ -631,16 +660,14 @@ fn version_inputs(
                     }
                     continue;
                 }
-                let body = plan.derives[id as usize].body;
-                let effects = crate::derive::effects(plan, body);
+                let row = &plan.derives[id as usize];
+                let effects = crate::derive::effects(plan, row.body);
                 let input = if !crate::derive::validates(plan, id) {
-                    if let Some((test, selection, rest)) =
-                        row_choice(plan, scope, &plan.derives[id as usize], kind)
-                    {
+                    if let Some((test, selection, rest)) = row_choice(plan, scope, row, kind) {
                         choices.push((test, selection));
-                        pending.push(rest);
+                        pending.push((rest, row.owner));
                     } else if effects.nonliteral {
-                        pending.push(body);
+                        pending.push((row.body, row.owner));
                     }
                     None
                 } else if kind != Version::Resource || effects.resource {
@@ -682,6 +709,15 @@ fn version_inputs(
                         // projections a single record keeps the key compact.
                         let slot = &plan.slots[id as usize];
                         let root = slot.owner.is_none();
+                        if root && !callback && count.is_none() {
+                            if let Some(lookup) = ops.peek().and_then(|next| {
+                                row_entry(plan, scope, arm, kind, &bytes[next.pc..])
+                            }) {
+                                ops.find(|i| i.op == Opcode::Call);
+                                lookups.push((format!("s{index}"), lookup));
+                                continue;
+                            }
+                        }
                         let field = ops.next_if(|i| root && i.op == Opcode::Field);
                         if root && !callback && count.is_none() {
                             if let Some(test) =
@@ -846,6 +882,11 @@ fn version_inputs(
             values.insert(value);
         } else if !values.contains(&value) {
             values.insert(format!("{value}{}", crate::derive::count_field(presence)));
+        }
+    }
+    for (list, lookup) in lookups {
+        if !values.contains(&list) {
+            values.insert(format!("{list}{lookup}"));
         }
     }
     // A direct read anywhere in the subtree already invalidates the row on every move.

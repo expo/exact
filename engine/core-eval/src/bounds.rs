@@ -38,12 +38,13 @@ impl Size {
     }
 }
 
-/// Keep the largest shared container while another reader still holds it.
+/// Prefer the largest shared container to a newly constructed value.
 /// Holding the allocation prevents a later value from reusing its address.
 #[derive(Default)]
 pub(super) struct Sizes {
     largest: Option<(Items, Size)>,
     saw_nan: bool,
+    pub(super) provisional: bool,
 }
 
 impl Sizes {
@@ -59,13 +60,18 @@ impl Sizes {
     // Release a discarded input before testing whether another reader
     // still holds it. Map and filter have charged every item they kept.
     pub(super) fn finish_list(&mut self, value: &Value, size: Size) {
+        self.remember(value, size, false);
+    }
+
+    fn remember(&mut self, value: &Value, size: Size, provisional: bool) {
         if size.nodes >= 64
             && self
                 .largest
                 .as_ref()
                 .is_none_or(|(held, _)| Items::strong_count(held) == 1)
         {
-            if let Value::List(items) = value {
+            if let Value::List(items) | Value::Record(items) = value {
+                self.provisional = provisional;
                 self.largest = Some((items.clone(), size));
             }
         }
@@ -83,7 +89,11 @@ impl Sizes {
     }
 
     pub(super) fn check(&mut self, value: &Value, pc: usize) -> Result<(), Trap> {
-        self.size(value, pc).map(|_| ())
+        let size = self.size(value, pc)?;
+        // The only owner of a fresh result can be the expression building it.
+        // Yield its slot to a shared child even when the child is smaller.
+        self.remember(value, size, true);
+        Ok(())
     }
     pub(super) fn charge(
         &mut self,
@@ -164,8 +174,9 @@ impl Sizes {
                 // its contents without increasing the child's reference count.
                 if out.nodes >= 64 && (through_option || Items::strong_count(xs) > 1) {
                     if self.largest.as_ref().is_none_or(|(held, old)| {
-                        old.nodes < out.nodes || Items::strong_count(held) == 1
+                        self.provisional || old.nodes < out.nodes || Items::strong_count(held) == 1
                     }) {
+                        self.provisional = false;
                         self.largest = Some((xs.clone(), out));
                     }
                     if level != 0 {
@@ -177,4 +188,23 @@ impl Sizes {
         }
         Ok(out)
     }
+}
+
+#[test]
+fn a_new_list_keeps_its_measurement_until_a_shared_value_needs_it() {
+    let mut sizes = Sizes::default();
+    let large = Value::list(alloc::vec![Value::Unit; 128]);
+    sizes.check(&large, 0).unwrap();
+    let Value::List(items) = &large else {
+        unreachable!()
+    };
+    assert!(Items::ptr_eq(sizes.clean().unwrap(), items));
+
+    let small = Value::list(alloc::vec![Value::Unit; 64]);
+    let wrapper = Value::Record([small.clone()].into());
+    sizes.check(&wrapper, 1).unwrap();
+    let Value::List(child) = &small else {
+        unreachable!()
+    };
+    assert!(Items::ptr_eq(sizes.clean().unwrap(), child));
 }
