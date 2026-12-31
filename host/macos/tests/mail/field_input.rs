@@ -48,12 +48,12 @@ fn a_field_shows_the_whole_glyphs_of_taller_scripts() {
             "hidden password",
         ),
         (
-            "placeholderString = text\n      fitTallGlyphs()",
+            "placeholderString = text\n      alignMacEditor()",
             "placeholderString = text",
             "new plain placeholder",
         ),
         (
-            "placeholderAttributedString = next\n      fitTallGlyphs()",
+            "placeholderAttributedString = next\n      alignMacEditor()",
             "placeholderAttributedString = next",
             "new styled placeholder",
         ),

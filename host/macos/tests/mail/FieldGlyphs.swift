@@ -166,7 +166,9 @@ let tall = ["ปู่ฎุ๋ ที่นี้", "བརྒྱུད་ས�
   bordered.applyMacFont(.systemFont(ofSize: 28))
   precondition(active.textContainerInset.height > room, "missed the larger font")
   bordered.applyPlaceholder("Name", colour: nil)
-  precondition(active.textContainerInset.height == 0, "kept the old placeholder")
+  precondition(
+    active.superview!.frame == bordered.cell!.drawingRect(forBounds: bordered.bounds)
+      && active.textContainerInset.height == 0, "kept the old placeholder")
   bordered.applyPlaceholder(tall[0], colour: .black)
   precondition(active.textContainerInset.height > room, "missed a new styled placeholder")
   precondition(window.makeFirstResponder(other))

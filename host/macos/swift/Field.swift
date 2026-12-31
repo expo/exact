@@ -174,7 +174,7 @@ extension NSTextField {
       else { return }
       if placeholderAttributedString != nil { placeholderAttributedString = nil }
       placeholderString = text
-      fitTallGlyphs()
+      alignMacEditor()
       return
     }
     let resolvedFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -193,7 +193,7 @@ extension NSTextField {
     let next = NSAttributedString(string: text, attributes: attrs)
     if placeholderAttributedString != next {
       placeholderAttributedString = next
-      fitTallGlyphs()
+      alignMacEditor()
     }
     insetCell?.placeholderCache = key
   }
