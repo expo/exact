@@ -1045,6 +1045,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let fallback = plan.routes.iter().any(|r| r.notfound);
     let redo = plan.routes.len() > 1 || fallback || parameterized || !plan.query_params.is_empty();
     let ops = operations(plan);
+    // `navigate(url)` of an embedded app can return to a page below without any action.
+    let native = ops.shorten || plan.facts.development || one_document(plan);
     let kinds = scroll_kinds(plan);
     let routed_input = input(plan);
     let place_scroll_in_task = redo || routed_input || ops.store;
@@ -1054,7 +1056,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         crate::route_scroll::enabled(plan),
         place_scroll_in_task,
         routed_input || ops.store && ops.shorten,
-        private_paths(plan),
+        native,
         options.kept_windows,
     )?;
     source = select_template(&source, "overlay-scroll", overlay);
@@ -1085,8 +1087,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let after_history = defers_until_stamp(plan, options.data_module);
     let timed = after_history && !plan.timers.is_empty();
     let source = select_template(&source, "timed-commit", timed);
-    // `navigate(url)` of an embedded app can return to a page below without any action.
-    let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
     let editor = split::editor(plan);

@@ -11,7 +11,7 @@ pub(super) fn shown(fit: u32) -> exact_painted::Picture {
         kind: 0,
         source: "photo".into(),
         fit,
-        tinted: false,
+        tint: None,
         extend: 0,
     }
 }
@@ -108,6 +108,62 @@ fn only_the_edges_of_a_box_show_under_an_opaque_picture() {
     // The inside and the edges of the box, then those of the picture.
     assert_eq!(draws(128), [0, 1, 0, 1]);
     assert_eq!(draws(255), [1, 0, 1]);
+}
+
+/// One pixel each of an opaque, a half clear and a clear red, in a box of that size.
+pub fn tinted(tint: [u32; 2]) -> (Drawing, Picture) {
+    let photo = photo(
+        [3, 1],
+        [255, 128, 0].map(|alpha| [255, 0, 0, alpha]).concat(),
+    );
+    let mut drawing = image((4., 4., 3., 1.), 1);
+    drawing.figure = Some(Box::new(Figure::Picture(exact_painted::Picture {
+        tint: Some(tint),
+        ..shown(1)
+    })));
+    (drawing, photo)
+}
+
+#[test]
+fn a_tint_is_drawn_as_opaque_as_the_picture_is() {
+    let (drawing, photo) = tinted([0x0000ffff, 0x00ff0080]);
+    let known = having(&photo);
+    for (scheme, tint) in [
+        (Scheme::Light, [0, 0, 255, 255]),
+        (Scheme::Dark, [0, 255, 0, 128]),
+    ] {
+        let vectors = Vectors::default();
+        let page = lower(&[drawing.clone()], &[], &known, &vectors, scheme, 1.).unwrap();
+        assert_eq!(page.images[0].tint, Some(tint));
+        let mut host = Host::new();
+        host.show(&page, 0);
+        let size = Size {
+            width: 64,
+            height: 64,
+        };
+        let [key] = host.renderer.wanted(size, |_| [0; 2])[..] else {
+            panic!("not one picture");
+        };
+        // How clear each pixel is, in one byte.
+        let raster = key.resample(&photo);
+        assert_eq!(*raster, [0, 127, 255]);
+        assert_eq!(*key.take(photo.clone()), *raster);
+        host.renderer.give(key, raster);
+        let frame = host.draw(0);
+        let is_mask = |command: &Command| {
+            let Command::CreateTexture(_, made) = command else {
+                return false;
+            };
+            made.format == Format::R8Unorm
+                && made.size
+                    == Size {
+                        width: 3,
+                        height: 1,
+                    }
+        };
+        assert_eq!(count(&frame, is_mask), 1);
+        assert_eq!(drawn(&frame), [(0, 1)]);
+    }
 }
 
 #[test]
@@ -329,7 +385,7 @@ fn album(count: usize) -> Page {
 }
 
 /// Gives the pictures wanted at this position, and says how wide each is.
-pub fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
+pub(super) fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
     let size = Size {
         width: 64,
         height: 64,

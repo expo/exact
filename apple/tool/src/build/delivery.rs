@@ -1029,6 +1029,10 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.list_selection),
             "-list-selection",
         ),
+        (
+            account.is_some_and(|a| a.archive.list_primary),
+            "-list-primary",
+        ),
         (account.is_some_and(|a| a.archive.geometry), "-geometry"),
         (
             account.is_some_and(|a| a.origin.account_windows),
@@ -1145,6 +1149,7 @@ fn archive_variant(
             ),
             (account.archive.list_pins, "exact_list_pins"),
             (account.archive.list_selection, "exact_list_selection"),
+            (account.archive.list_primary, "exact_list_primary"),
             (account.archive.geometry, "exact_geometry_observers"),
         ]));
         let clipboard = app.account_clipboard;

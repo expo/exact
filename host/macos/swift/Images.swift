@@ -256,7 +256,7 @@ final class MacImageLoader {
     let clean = raw.lowercased().filter {
       ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "." || $0 == "-" || $0 == "_"
     }
-    return clean.isEmpty ? "exact-macos" : String(clean.prefix(64))
+    return clean.isEmpty ? "exact-macos" : clean
   }
 
   private func unlink(_ entry: Entry) {

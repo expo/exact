@@ -661,6 +661,11 @@ pub(super) fn parse(
         c => literal_pair(c),
     };
     Some(match f {
+        // The style row stores a float. Take whole milliseconds from the original number.
+        F::AnimationStart => PaintOp::animation_start(exact_core_plan::paint::session_ms(
+            v.as_number()
+                .unwrap_or(f64::from(patch.animation_start_time)),
+        )?),
         F::Tint => PaintOp::tint(match patch.tint_color {
             None => Tint::Current,
             Some(ColorValue::Role(id)) if allow_roles.keeps(p, id) => Tint::Role(id + 1),

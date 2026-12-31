@@ -111,11 +111,16 @@ extension FlippedDocumentView {
       (key == .delete || key == .deleteForward) && deletes
       && event.modifierFlags.isDisjoint(with: [.command, .control, .option])
     let text = window?.firstResponder === self ? sidebar?.typedText(event) : nil
+    let opens = macListPrimary && opensSelection(event)
     guard selects, let scroll = scrollOwner, let host = scroll.host,
-      erases || key.map(keys.contains) == true || text != nil
+      erases || key.map(keys.contains) == true || text != nil || opens
     else { return super.keyDown(with: event) }
     // An app's `keydown` hears the key first and can prevent what the list does with it.
     if host.editorData.delivered !== event, host.dispatchMacKeyEvent(event, defaultOf: self) {
+      return
+    }
+    if opens {
+      if !event.isARepeat { move(32) }
       return
     }
     let clip = scroll.contentView
@@ -148,6 +153,14 @@ extension FlippedDocumentView {
         (key == .upArrow ? 1 : 0) | (flags.contains(.shift) ? 2 : 0)
           | (flags.contains(.option) ? 4 : 0))
     }
+  }
+
+  private func opensSelection(_ event: NSEvent) -> Bool {
+    guard event.keyCode == 36 || event.keyCode == 76,
+      event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+      let scroll = scrollOwner, let node = scroll.host?.snapshot?.node(scroll.nodeId)
+    else { return false }
+    return node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
   }
 
   private func move(_ key: Int) {

@@ -760,7 +760,7 @@ impl Program {
         }
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
-            ("focus" | "setLocale", 1)
+            ("focus" | "haptic" | "setLocale", 1)
             | ("setMode", 2)
             | ("preventDefault" | "stopPropagation", 0)
             | ("scrollIntoView", 4)
@@ -1152,7 +1152,10 @@ impl<C: Sources> Display<C> {
             labels
         });
         #[cfg(all(windows, feature = "uniform"))]
-        let prepare = uniform::measure;
+        let prepare = {
+            let fonts = calls.fonts().cloned();
+            move |engine: &mut _| uniform::measure(engine, fonts)
+        };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
         // The first requests of the page can depend on the turn of the display, and on the

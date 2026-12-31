@@ -32,6 +32,22 @@ pub(crate) struct AppLibraryState {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(exact_app_http)]
     http: Arc<OnceLock<Arc<MakeClient>>>,
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    services: Arc<std::sync::OnceLock<crate::library_services::AndroidServiceConfig>>,
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    life_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>>,
     epoch: u64,
     account: Option<String>,
     state: State,
@@ -43,10 +59,42 @@ impl Default for AppLibraryState {
             wake: None,
             #[cfg(exact_app_http)]
             http: Arc::new(OnceLock::new()),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            services: Arc::default(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            life_targets: Arc::default(),
             epoch: 0,
             account: None,
             state: State::Pending(Vec::new()),
         }
+    }
+}
+
+impl Drop for AppLibraryState {
+    fn drop(&mut self) {
+        #[cfg(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        ))]
+        self.life_targets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 }
 
@@ -85,6 +133,22 @@ impl Session {
         self.app_libraries.set_http(make_client);
     }
 
+    /// Installs per-session Android Step 5a services and returns a thread-safe lifecycle pusher.
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    pub fn install_library_services(
+        &mut self,
+        config: crate::library_services::AndroidServiceConfig,
+    ) -> crate::library_services::LifePusher {
+        let _ = self.app_libraries.services.set(config);
+        crate::library_services::LifePusher::new(self.app_libraries.life_targets.clone())
+    }
+
     /// Opens the compiled libraries of `app` with `platform`, waking the owner through `wake`
     /// whenever an answer arrives, and dispatches any calls queued during window open.
     ///
@@ -104,23 +168,85 @@ impl Session {
                 wake();
             }
         });
-        #[cfg(exact_app_http)]
+        #[cfg(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        ))]
         {
+            #[cfg(exact_app_http)]
             let http = self.app_libraries.http.clone();
-            let make_client: Arc<MakeClient> = Arc::new(move || {
-                let make = http
-                    .get()
-                    .ok_or_else(|| "the Android HTTP pool is not installed".to_owned())?;
-                make()
-            });
+            let config = self
+                .app_libraries
+                .services
+                .get()
+                .cloned()
+                .unwrap_or_default();
+            let staged_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>> =
+                Arc::default();
             libraries.install(app, platform, |grants| {
-                exact_library_session::network::Network::new(grants, make_client.clone())
+                #[cfg(exact_app_http)]
+                let (make_http, closes) = {
+                    let http = http.clone();
+                    let make_client: Arc<MakeClient> = Arc::new(move || {
+                        let make = http
+                            .get()
+                            .ok_or_else(|| "the Android HTTP pool is not installed".to_owned())?;
+                        make()
+                    });
+                    exact_library_session::network::Network::new(grants, make_client)?
+                };
+                #[cfg(not(exact_app_http))]
+                let (make_http, closes) = (exact_library_session::NoNetwork, ());
+                let prepared =
+                    crate::library_services::PreparedAndroidServices::new(grants, &config)?;
+                let targets = staged_targets.clone();
+                let make = move |replies: exact_library_session::Replies| {
+                    targets
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(replies.clone());
+                    let base = make_http(replies.clone());
+                    prepared.compose(base, replies)
+                };
+                Ok((make, closes))
+            })?;
+            let new_targets =
+                std::mem::take(&mut *staged_targets.lock().unwrap_or_else(|e| e.into_inner()));
+            *self
+                .app_libraries
+                .life_targets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = new_targets;
+        }
+        #[cfg(not(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        )))]
+        {
+            #[cfg(exact_app_http)]
+            {
+                let http = self.app_libraries.http.clone();
+                let make_client: Arc<MakeClient> = Arc::new(move || {
+                    let make = http
+                        .get()
+                        .ok_or_else(|| "the Android HTTP pool is not installed".to_owned())?;
+                    make()
+                });
+                libraries.install(app, platform, |grants| {
+                    exact_library_session::network::Network::new(grants, make_client.clone())
+                })?;
+            }
+            #[cfg(not(exact_app_http))]
+            libraries.install(app, platform, |_| {
+                Ok((exact_library_session::NoNetwork, ()))
             })?;
         }
-        #[cfg(not(exact_app_http))]
-        libraries.install(app, platform, |_| {
-            Ok((exact_library_session::NoNetwork, ()))
-        })?;
         libraries.set_plan(self.engine.plan());
         #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
         if let Some(ibex) = self.ibex.take() {
@@ -183,6 +309,14 @@ impl Session {
         match &self.app_libraries.state {
             State::Pending(queued) => queued.is_empty(),
             State::Ready(libraries) => libraries.idle(),
+        }
+    }
+
+    /// Broadcasts an Android Activity/process lifecycle transition (`onStart`, `onStop`,
+    /// `onTrimMemory`) to installed compiled libraries.
+    pub fn push_app_libraries_life(&self, event: exact_library_session::LifeEvent) {
+        if let State::Ready(libraries) = &self.app_libraries.state {
+            libraries.push_life(event);
         }
     }
 
