@@ -144,7 +144,6 @@ fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'stati
         }
         "accent_color" => Some("the iPhone widget draws `progress` in the system's colour; a `view` with a width and a `background-color` takes your own"),
         "symbol_rendering" | "symbol_palette" => Some("the iPhone widget draws a symbol in one colour; remove it"),
-        "view_that_fits" => Some("the widget does not choose among versions; keep the one that fits its size"),
         "symbol_variable_value_mode" => Some("omit `-exact-symbol-variable-value-mode` from the widget"),
         "symbol_color_rendering_mode" => Some("omit `-exact-symbol-color-rendering-mode` from the widget"),
         "symbol_scale" => Some("the iPhone widget draws a symbol at the scale of its font; remove it"),
@@ -610,7 +609,7 @@ component Card:
             (
                 "view -exact-view-that-fits=\"horizontal\"\n  text title\n  text \"b\"",
                 6,
-                "does not choose among versions",
+                "`-exact-view-that-fits`: remove this row",
             ),
         ] {
             let found = refusals(view);
