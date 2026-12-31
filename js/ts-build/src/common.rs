@@ -1,9 +1,7 @@
 //! CommonJS in the inputs of a bundle.
 use crate::{bundle_error, check, BuildError};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{AssignmentTarget, Expression, Program, SimpleAssignmentTarget, Statement};
 use oxc_ast::AstKind;
-use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType};
@@ -36,12 +34,16 @@ pub fn refuse_mixed(path: &str, file: &Path) -> Result<(), BuildError> {
         for &id in free.flat_map(|(_, uses)| uses) {
             let reference = scoping.get_reference(id);
             let node = reference.node_id();
+            let parent = semantic.nodes().parent_kind(node);
             // A library that looks for CommonJS runs without it.
-            if matches!(semantic.nodes().parent_kind(node), AstKind::UnaryExpression(e) if e.operator.is_typeof())
-            {
+            if matches!(parent, AstKind::UnaryExpression(e) if e.operator.is_typeof()) {
                 return Ok(());
             }
-            if reference.is_value() {
+            let sets = name == "exports"
+                || matches!(parent, AstKind::StaticMemberExpression(m) if m.property.name == "exports");
+            let mut around = semantic.nodes().ancestor_kinds(node);
+            let caught = around.any(|kind| matches!(kind, AstKind::TryStatement(_)));
+            if reference.is_value() && sets && !caught {
                 let at = semantic.nodes().kind(node).span().start as usize;
                 first = Some(first.map_or(at, |first: usize| first.min(at)));
             }
@@ -54,27 +56,4 @@ pub fn refuse_mixed(path: &str, file: &Path) -> Result<(), BuildError> {
     Err(bundle_error(format!(
         "{path}:{line}:{column}: A file that uses `import.meta` is an ES module, which has no `module.exports` or `exports`. Write `export` instead."
     )))
-}
-
-/// Whether a CommonJS file sets a property of `exports` below its top level. Bun turns each into an
-/// `export`, which is invalid there, unless the file sets `module.exports`.
-pub(crate) fn exports_inside(program: &Program<'_>) -> bool {
-    #[derive(Default)]
-    struct Finder(bool);
-    impl<'a> Visit<'a> for Finder {
-        fn visit_assignment_target(&mut self, target: &AssignmentTarget<'a>) {
-            if let Some(SimpleAssignmentTarget::StaticMemberExpression(member)) =
-                target.as_simple_assignment_target()
-            {
-                self.0 |=
-                    matches!(&member.object, Expression::Identifier(id) if id.name == "exports");
-            }
-        }
-    }
-    let mut finder = Finder::default();
-    let inner = program.body.iter();
-    for statement in inner.filter(|s| !matches!(s, Statement::ExpressionStatement(_))) {
-        finder.visit_statement(statement);
-    }
-    finder.0
 }

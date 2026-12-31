@@ -367,7 +367,7 @@ fn a_page_gets_an_empty_module_for_what_a_package_turns_off() {
         [
             (
                 "app.ts",
-                "import { count } from \"old\";\nexport function countLetters(text: string): number { return count + text.length; }\n",
+                "import { count } from \"old\";\nimport { off } from \"nested/lib/index.js\";\nexport function countLetters(text: string): number { return count + off + text.length; }\n",
             ),
             ("node_modules/old/package.json", browser),
             ("node_modules/old/index.d.ts", "export const count: number;\n"),
@@ -377,10 +377,21 @@ fn a_page_gets_an_empty_module_for_what_a_package_turns_off() {
                  export const count = [fs.readFileSync, readFile, list.length].filter(x => x === undefined).length + size;\n",
             ),
             ("node_modules/old/list.js", "export default [];\n"),
-            // Bun writes invalid JavaScript for such exports of a file that sets no `module.exports`.
             (
                 "node_modules/old/size.cjs",
                 "if (typeof window === \"undefined\") exports.size = 4; else exports.size = 5;\nexports.fs = require(\"fs\");\n",
+            ),
+            // The inner package.json has no `browser`, so the outer one holds. `..` is its `main`.
+            (
+                "node_modules/nested/package.json",
+                r#"{"name":"nested","main":"./index.js","browser":{"fs":false,"./index.js":false}}"#,
+            ),
+            ("node_modules/nested/lib/index.d.ts", "export const off: number;\n"),
+            ("node_modules/nested/index.js", "module.exports = \"on\";\n"),
+            ("node_modules/nested/lib/package.json", r#"{"type":"module"}"#),
+            (
+                "node_modules/nested/lib/index.js",
+                "import fs from \"fs\";\nimport own from \"..\";\nexport const off = JSON.stringify([fs, own]) === \"[{},{}]\" ? 10 : 0;\n",
             ),
         ]
     };
@@ -388,7 +399,7 @@ fn a_page_gets_an_empty_module_for_what_a_package_turns_off() {
     let on = r#"{"name":"old","type":"module","main":"index.js","types":"index.d.ts","browser":{"./list.js":false}}"#;
     let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
     for tools in [&tools, &bun] {
-        assert_eq!(page_answer(tools, &files(off)).unwrap(), "7");
+        assert_eq!(page_answer(tools, &files(off)).unwrap(), "17");
         // A module of Node that no entry turns off is still missing in a browser.
         let why = page_answer(tools, &files(on)).unwrap_err();
         assert!(why.contains("Could not resolve \"fs\""), "{why}");
@@ -419,9 +430,16 @@ fn a_file_that_is_half_commonjs_is_refused() {
             let why = page_answer(tools, &app(store)).unwrap_err();
             assert!(why.contains("store.js:2:1: ") && why.contains("`export`"), "{why}");
         }
-        // A library can look for CommonJS without the need for it.
-        let store = "export const size = () => import.meta.storage.fs.directories.data.length;\n\
-                     if (typeof module !== \"undefined\") module.exports = { size };\n";
-        assert_eq!(page_answer(tools, &app(store)).unwrap(), "9");
+        // A library can look for CommonJS without the need for it, and `module` can be another name.
+        for store in [
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             if (typeof module !== \"undefined\") module.exports = { size };\n",
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             try { module.exports = { size }; } catch {}\n",
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             export const hot = () => module.hot; // exports\n",
+        ] {
+            assert_eq!(page_answer(tools, &app(store)).unwrap(), "9");
+        }
     }
 }

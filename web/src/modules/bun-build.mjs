@@ -41,9 +41,9 @@ const DISABLED = "disabled";
 const ITSELF = "itself";
 // What esbuild reads without a setting, and WebAssembly. Bun would copy any other file.
 const KINDS = new Set(["", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".json", ".txt", ".css", ".wasm"]);
-const ENDS = ["", ".js", ".json", ".mjs", ".cjs", ".ts", "/index.js", "/index.ts"];
+const ENDS = ["", ".js", ".json", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", "/index.js", "/index.ts"];
 
-// The nearest package.json above a file, with its directory.
+// The nearest package.json above a file with an object in its `browser` field, and its directory.
 const packages = new Map();
 const packageOf = dir => {
   if (!packages.has(dir)) {
@@ -52,7 +52,8 @@ const packageOf = dir => {
     let found = up === dir ? {} : null;
     if (existsSync(file)) {
       try {
-        found = { dir, browser: JSON.parse(readFileSync(file, "utf8")).browser };
+        const { browser, main = "index.js" } = JSON.parse(readFileSync(file, "utf8"));
+        if (browser && typeof browser === "object") found = { dir, browser, main: join(main) };
       } catch {
         // Bun reports it if it needs the file.
       }
@@ -64,12 +65,12 @@ const packageOf = dir => {
 
 // What the `browser` field of the importing package says about `path`.
 const browserEntry = (path, from) => {
-  const { dir, browser } = packageOf(from);
-  if (!browser || typeof browser !== "object") return;
+  const { dir, browser, main } = packageOf(from);
+  if (!browser) return;
   let keys = [path];
   if (path.startsWith(".")) {
-    const file = "./" + slashes(relative(dir, resolve(from, path)));
-    keys = ENDS.flatMap(end => [file + end, file.slice(2) + end]);
+    const file = slashes(relative(dir, resolve(from, path)) || main);
+    keys = ENDS.flatMap(end => [`./${file}${end}`, file + end]);
   }
   const key = keys.find(key => Object.hasOwn(browser, key));
   return browser[key];
@@ -82,7 +83,19 @@ const installed = (name, from) => {
   }
 };
 
-const exportsOf = file => new Bun.Transpiler({ loader: /\.[cm]?tsx?$/.test(file) ? "ts" : "js" }).scan(readFileSync(file, "utf8"));
+const scan = file => {
+  const loader = extname(file).slice(1).replace(/^[cm]/, "") || "js";
+  return new Bun.Transpiler({ loader }).scan(readFileSync(file, "utf8"));
+};
+
+const isCommon = file => {
+  try {
+    const { exports, imports } = scan(file);
+    return !exports.length && !imports.some(({ kind }) => kind === "import-statement");
+  } catch {
+    return false; // Bun reports the place.
+  }
+};
 
 // Whether a file asks for itself, also by the name of its package.
 const itself = (path, from, importer) => {
@@ -101,6 +114,9 @@ const refused = [];
 const OWN = "exact:own/";
 const own = new Set();
 const alone = new Set();
+// Bun turns a CommonJS file that only sets properties of `exports` into an ES module. A lazy import
+// then takes `exports.default` for its default export, where Node and esbuild take all of `exports`.
+const wrapped = new Set();
 const resolver = {
   name: "exact",
   setup(build) {
@@ -127,23 +143,14 @@ const resolver = {
     build.onLoad({ filter: /.*/, namespace: DISABLED }, () => ({ contents: "module.exports = {};", loader: "js" }));
     build.onLoad({ filter: /.*/, namespace: ITSELF }, ({ path }) => {
       const file = JSON.stringify(resolve(path));
-      const main = exportsOf(resolve(path)).exports.includes("default") ? `export { default } from ${file};` : "";
+      if (isCommon(resolve(path))) return { contents: `module.exports = require(${file});`, loader: "js" };
+      const main = scan(resolve(path)).exports.includes("default") ? `export { default } from ${file};` : "";
       return { contents: `export * from ${file};${main}`, loader: "js" };
     });
-    // Bun turns the `exports.name = value` of a CommonJS file into exports, also within an `if`, where
-    // an export is no JavaScript. It leaves a file alone that sets `module.exports`.
-    build.onLoad({ filter: /\.c?js$/, namespace: "file" }, ({ path, loader }) => {
-      if (!loader.startsWith("js")) return;
-      const text = readFileSync(path, "utf8");
-      if (!/\bexports\b/.test(text) || text.includes("import.meta")) return;
-      try {
-        const { exports, imports } = exportsOf(path);
-        if (exports.length || imports.some(({ kind }) => kind === "import-statement")) return;
-      } catch {
-        return; // Bun reports the place.
-      }
-      const [start] = /^(?:#!.*)?(?:\s|\/\/.*|\/\*[^]*?\*\/)*(?:(["'])use strict\1;?)?/.exec(text);
-      return { contents: `${start};module.exports=exports;${text.slice(start.length)}`, loader: "js" };
+    // A file that reads `module` stays CommonJS, and `typeof` does no harm in an ES module.
+    build.onLoad({ filter: /\.c?js$/, namespace: "file" }, ({ path }) => {
+      if (!wrapped.has(named(path))) return;
+      return { contents: readFileSync(path, "utf8") + "\n;(() => typeof module)();", loader: "js" };
     });
   },
 };
@@ -170,7 +177,11 @@ const outputOf = () => new Map(Object.entries(built.metafile?.outputs ?? {})
   .map(([path, { entryPoint }]) => [slashes(entryPoint), path]));
 let lazy = outputOf();
 for (const file of own) if (!lazy.has(file)) alone.add(file);
-if (built.success && alone.size) {
+const lazily = Object.values(built.metafile?.inputs ?? {}).flatMap(({ imports }) => imports)
+  .filter(({ kind }) => kind === "dynamic-import").map(({ entryPoint, path }) => slashes(entryPoint ?? path));
+for (const file of [...lazily, ...alone])
+  if (/\.c?js$/.test(file) && existsSync(file) && isCommon(file)) wrapped.add(file);
+if (built.success && (alone.size || wrapped.size)) {
   refused.length = 0;
   built = await build();
   lazy = outputOf();

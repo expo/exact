@@ -61,7 +61,7 @@ impl Bindings {
             linked.hide_browser_entries(stage)?;
         } else {
             packages = TurnedOff::read(stage)?;
-            if packages.values().any(|package| !package.0.is_empty()) {
+            if packages.values().any(|package| !package.names.is_empty()) {
                 fs::write(stage.join(EMPTY), "module.exports = {};\n")?;
             }
         }
@@ -93,11 +93,9 @@ impl Bindings {
             let dirs = path.ancestors().skip(1);
             let package = dirs.map(|dir| Some((dir, packages.get(dir)?)));
             let package = package.flatten().next();
-            let package = package.filter(|(_, package)| !package.0.is_empty());
             if !names.keys().any(|name| used(name))
                 && !self.alias.iter().any(|(id, _)| used(id))
                 && package.is_none()
-                && !used("exports")
             {
                 continue;
             }
@@ -163,9 +161,6 @@ impl Bindings {
         // An import has effect in the whole module, so its place at the end moves no column.
         let module = parsed.program.source_type.is_module();
         let mut imports = String::new();
-        if !module && crate::common::exports_inside(&parsed.program) {
-            imports.push_str("module.exports = exports;");
-        }
         if edits.iter().any(|(_, to)| *to == storage) {
             let from = address(names[STORAGE]);
             imports += &format!("\nimport {{ \"{STORAGE}\" as {storage} }} from {from};");
@@ -221,10 +216,14 @@ impl Bindings {
 }
 
 /// What the `browser` field of a package sets to `false`.
-struct TurnedOff(BTreeSet<String>);
+struct TurnedOff {
+    names: BTreeSet<String>,
+    main: String,
+}
 
 impl TurnedOff {
-    /// The packages in `stage` by their directories.
+    /// The packages in `stage` with an object in their `browser` field, by their directories. It
+    /// holds for the files below, up to the next such package.
     fn read(stage: &Path) -> Result<BTreeMap<PathBuf, Self>, BuildError> {
         let mut files = Vec::new();
         staged(stage, &mut files, &|path| path.ends_with("package.json"))?;
@@ -232,12 +231,20 @@ impl TurnedOff {
         for path in files {
             let package: serde_json::Value =
                 serde_json::from_slice(&fs::read(&path)?).unwrap_or_default();
-            let entries = package["browser"].as_object().into_iter().flatten();
-            let off = entries.filter(|(_, to)| **to == serde_json::json!(false));
+            let Some(entries) = package["browser"].as_object() else {
+                continue;
+            };
+            let off = entries
+                .iter()
+                .filter(|(_, to)| **to == serde_json::json!(false));
             let off = off.map(|(name, _)| name.trim_start_matches("./").to_owned());
+            let main = package["main"].as_str().unwrap_or("index.js");
             packages.insert(
                 path.parent().unwrap_or(stage).to_owned(),
-                Self(off.collect()),
+                Self {
+                    names: off.collect(),
+                    main: main.trim_start_matches("./").to_owned(),
+                },
             );
         }
         Ok(packages)
@@ -246,7 +253,7 @@ impl TurnedOff {
     /// Whether `file` of the package in `dir` gets nothing for its import `id`.
     fn has(&self, dir: &Path, file: &Path, id: &str) -> bool {
         if !id.starts_with('.') {
-            return self.0.contains(id);
+            return self.names.contains(id);
         }
         let Ok(from) = file.parent().unwrap_or(dir).strip_prefix(dir) else {
             return false;
@@ -255,14 +262,18 @@ impl TurnedOff {
         for part in id.split('/') {
             match part {
                 "" | "." => {}
-                ".." => drop(parts.pop()),
+                ".." if parts.pop().is_none() => return false,
+                ".." => {}
                 part => parts.push(part.into()),
             }
         }
-        let name = parts.join("/");
+        let name = match parts.is_empty() {
+            true => self.main.clone(),
+            false => parts.join("/"),
+        };
         let ends = ["", ".js", ".json", ".mjs", ".cjs", "/index.js"];
         ends.iter()
-            .any(|end| self.0.contains(&format!("{name}{end}")))
+            .any(|end| self.names.contains(&format!("{name}{end}")))
     }
 }
 

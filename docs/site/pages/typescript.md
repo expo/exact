@@ -1511,10 +1511,11 @@ To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER
 EXACT_TS_CHECKER=bun EXACT_TS_BUNDLER=bun target/debug/exact test words
 ```
 
-With Bun, two things differ:
+With Bun, three things differ:
 
 - Bun keeps modern syntax as you wrote it, such as `??=` and private fields. esbuild rewrites it for ES2020.
 - In the web code of a module, Bun follows [`paths`](https://www.typescriptlang.org/tsconfig/#paths) in the app's `tsconfig.json`. esbuild ignores them there. Import by a relative path or a package name to get the same file from both.
+- In the web code of a module, Bun accepts an `await` outside a function. esbuild refuses it there.
 
 A web build whose toolchain includes TypeScript uses that copy and ignores both variables.
 

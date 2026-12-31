@@ -132,9 +132,12 @@ component App:
                 r#"import { Buffer } from "buffer";
 import old from "old";
 import { files } from "old/files.mjs";
-export const ping = async () => [Buffer, old.size, files(), process.env.NODE_ENV].join();
+import nested from "nested/lib/index.js";
+import text from "./text.js" with { type: "text" };
+export const ping = async () => [Buffer, old.size, files(), nested, text, process.env.NODE_ENV].join();
 "#,
             ),
+            ("modules/one/web/text.js", "exports.a = 1;"),
             // A setting for Bun as a runtime, which a build must not follow.
             ("bunfig.toml", "preload = [\"./absent.ts\"]\n"),
             (
@@ -155,6 +158,17 @@ export const ping = async () => [Buffer, old.size, files(), process.env.NODE_ENV
                 "import fs from 'fs';\nimport list from './list';\nexport const files = () => `${fs.readFileSync} ${list.length}`;\n",
             ),
             ("node_modules/old/list.js", "module.exports = [];\n"),
+            // The inner package.json has no `browser`, so the outer one holds. `..` is its `main`.
+            (
+                "node_modules/nested/package.json",
+                r#"{"name":"nested","main":"./index.js","browser":{"fs":false,"./index.js":false}}"#,
+            ),
+            ("node_modules/nested/index.js", "module.exports = 'on';\n"),
+            ("node_modules/nested/lib/package.json", r#"{"type":"module"}"#),
+            (
+                "node_modules/nested/lib/index.js",
+                "import fs from 'fs';\nimport own from '..';\nexport default JSON.stringify([fs, own]);\n",
+            ),
         ],
     );
     for bundler in BUNDLERS {
@@ -163,24 +177,28 @@ export const ping = async () => [Buffer, old.size, files(), process.env.NODE_ENV
             let args = ["build", "web", "--out", out.to_str().unwrap()];
             (exact(app.path(), bundler, &args), out)
         };
-        let ((built, said), out) = build("out");
-        assert!(built, "{bundler}: {said}");
-        let provider = fs::read_dir(out.join("exact-pkg/local/one")).unwrap();
-        let provider = provider.map(|file| file.unwrap().path()).next().unwrap();
-        let run = Command::new("bun")
-            .args(["-e", "const { ping } = await import(process.argv[1]); process.stdout.write(await ping());"])
-            .arg(&provider)
-            .current_dir(&out)
-            .output()
-            .unwrap();
-        let answer = String::from_utf8_lossy(&run.stdout);
-        let why = String::from_utf8_lossy(&run.stderr);
-        assert_eq!(
-            answer, "package,4,undefined undefined,development",
-            "{bundler}: {why}"
-        );
+        let answers = |name: &str| {
+            let ((built, said), out) = build(name);
+            assert!(built, "{bundler}: {said}");
+            let provider = fs::read_dir(out.join("exact-pkg/local/one")).unwrap();
+            let provider = provider.map(|file| file.unwrap().path()).next().unwrap();
+            let run = Command::new("bun")
+                .args(["-e", "const { ping } = await import(process.argv[1]); process.stdout.write(await ping());"])
+                .arg(&provider)
+                .current_dir(&out)
+                .output()
+                .unwrap();
+            let answer = String::from_utf8_lossy(&run.stdout);
+            let why = String::from_utf8_lossy(&run.stderr);
+            assert_eq!(
+                answer, "package,4,undefined undefined,[{},{}],exports.a = 1;,development",
+                "{bundler}: {why}"
+            );
+        };
+        answers("out");
 
         // What stops a build has one text with either bundler.
+        let entry = app.path().join("modules/one/web/index.mjs");
         for (line, reason) in [
             (
                 "import 'child_process';",
@@ -191,17 +209,21 @@ export const ping = async () => [Buffer, old.size, files(), process.env.NODE_ENV
                 "package styles and assets separately",
             ),
             (
+                "export const open = () => import('./lazy.mjs');",
+                "package styles and assets separately",
+            ),
+            (
                 "import './half.js';",
                 "modules/one/web/half.js:2:1: A file that uses `import.meta`",
             ),
         ] {
-            let entry = app.path().join("modules/one/web/index.mjs");
             let source = fs::read_to_string(&entry).unwrap();
             write(
                 app.path(),
                 &[
                     ("modules/one/web/index.mjs", &format!("{line}\n{source}")),
                     ("modules/one/web/one.css", "a { color: red }\n"),
+                    ("modules/one/web/lazy.mjs", "import './one.css';\n"),
                     (
                         "modules/one/web/half.js",
                         "const here = import.meta.url;\nmodule.exports = here;\n",
@@ -209,11 +231,20 @@ export const ping = async () => [Buffer, old.size, files(), process.env.NODE_ENV
                 ],
             );
             let ((built, said), _) = build("refused");
-            fs::write(entry, source).unwrap();
+            fs::write(&entry, source).unwrap();
             assert!(
                 !built && said["findings"].to_string().contains(reason),
                 "{bundler}: {said}"
             );
+        }
+        // esbuild refuses an `await` outside a function in the web code of a module.
+        if bundler == "bun" {
+            let source = fs::read_to_string(&entry).unwrap();
+            let source = format!("import './late.js';\n{source}");
+            let late = "// This file exports nothing, so it has no `exports`.\nawait null;\n";
+            write(app.path(), &[("modules/one/web/late.js", late)]);
+            fs::write(&entry, source).unwrap();
+            answers("late");
         }
     }
 }
