@@ -36,6 +36,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -46,6 +50,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -56,6 +64,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -76,6 +88,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -95,7 +111,11 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 | Rust (`app.rs`) | Works | Works | Works | Refused | Works | Works | Works | Works |
-| C (`app.c`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| C (`app.c`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 
@@ -106,6 +126,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -116,6 +140,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
@@ -137,6 +165,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
