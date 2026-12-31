@@ -32,8 +32,8 @@ function run(name, fields/*streams{*/, stream/*}else{*//*}streams*/) {
   const bytes = new Uint8Array(core.memory.buffer, input);
   bytes.set(operation);
   bytes.set(fields, operation.length);
-  /*streams{*/if (stream) names.set(stream[0], name);
-  /*}else{*//*}streams*/const answered = /*streams{*/stream ? core.exact_open(operation.length, ...stream) : /*}else{*//*}streams*/core.exact_call(operation.length);
+  const answered = /*streams{*/stream ? core.exact_open(operation.length, ...stream) : /*}else{*//*}streams*/core.exact_call(operation.length);/*streams{*/
+  if (stream && answered) names.set(stream[0], name);/*}else{*//*}streams*/
   return answered ? {value: decoded(results[name], JSON.parse(output()))} : {error: output()};
 }
 onmessage = async ({data}) => {
@@ -47,7 +47,8 @@ onmessage = async ({data}) => {
     return;
   }
   /*streams{*/if (!data[0]) {
-    try { core.exact_close(data[1]); } catch (error) { return postMessage({ended: output() || String(error)}); }
+    // An empty input clears the last answer, so it is not taken for the reason of a trap.
+    try { core.exact_input(0); core.exact_close(data[1]); } catch (error) { return postMessage({ended: output() || String(error)}); }
     names.delete(data[1]);
     postMessage({});
     return send();

@@ -44,9 +44,12 @@ impl Operations for Provider {
     fn recent(
         &mut self,
         _: &Context,
-        _: RecentArgs,
+        args: RecentArgs,
         sender: Sender<Vec<u8>>,
     ) -> Result<(), String> {
+        if args.first < 0.0 {
+            sender.on_close(|| std::process::abort());
+        }
         self.recent.push(sender);
         Ok(())
     }

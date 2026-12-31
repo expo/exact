@@ -1,7 +1,7 @@
 //! The provider script of a module written in Rust, and the module that its worker runs
 //! (LLP 1172.008.003 D3).
 use super::{local::provider_api, *};
-use exact_module_schema::{local, local::rust::web, ModuleSchema, StreamContract};
+use exact_module_schema::{local, local::rust::web, ModuleSchema};
 use sha2::{Digest, Sha256};
 use wasmparser::{Parser, Payload, Validator};
 
@@ -28,11 +28,8 @@ pub(super) fn provider(
         .streams
         .iter()
         .map(|stream| {
-            let capacity = match stream.contract {
-                StreamContract::LatestValue { .. } => 1,
-                StreamContract::LossTolerant { capacity } => capacity,
-                StreamContract::Lossless { .. } | StreamContract::Event { .. } => 0,
-            };
+            let (capacity, lossless) = stream.contract.limit();
+            let capacity = if lossless { 0 } else { capacity };
             (
                 &stream.name,
                 serde_json::json!([api["streams"][&stream.name][0], capacity]),

@@ -16,7 +16,7 @@ export function implementation() {
   let thread, running, ended, clock;
   const waiting = [];/*streams{*/
   const readers = new Map();
-  let opened = 0;/*}else{*//*}streams*/
+  let last = 0;/*}else{*//*}streams*/
   function end(reason, first = reason) {
     ended ??= reason;
     clearInterval(clock);
@@ -84,8 +84,8 @@ export function implementation() {
     });
   }
   /*streams{*/async function* read(name, args, {signal}) {
-    const id = ++opened, most = streams[name][1], values = [];
-    let end, wake;
+    const id = ++last, most = streams[name][1], values = [];
+    let opened, end, wake;
     const woken = () => wake?.();
     readers.set(id, data => {
       if (!("value" in data)) end ??= data;
@@ -95,6 +95,7 @@ export function implementation() {
     signal.addEventListener("abort", woken, {once: true});
     try {
       await call(name, args, {signal}, [id, most]);
+      opened = true;
       for (;;) {
         signal.throwIfAborted();
         if (values.length) yield values.shift();
@@ -105,7 +106,7 @@ export function implementation() {
     } finally {
       signal.removeEventListener("abort", woken);
       readers.delete(id);
-      if (thread && !end) {
+      if (opened && !end) {
         waiting.push({resolve() {}, reject() {}, message: [0, id]});
         next();
       }

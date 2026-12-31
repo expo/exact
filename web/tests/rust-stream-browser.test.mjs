@@ -70,6 +70,11 @@ test('Contract reads a stream of a module in Rust while its calls answer', async
   const seen = await page.evaluate(async script => {
     const {implementation} = await import(script);
     const signal = () => new AbortController().signal;
+    // What the console hears, and the clocks that run.
+    const told = [], clocks = new Set(), {setInterval, clearInterval} = window;
+    console.error = text => told.push(text);
+    window.setInterval = (...given) => { const id = setInterval(...given); clocks.add(id); return id; };
+    window.clearInterval = id => { clocks.delete(id); clearInterval(id); };
     const module = implementation(), call = (name, args = {}) => module[name](args, {signal: signal()});
     /** Reads into `values`, and `ended` tells why it stopped. */
     const read = (name, args) => {
@@ -117,6 +122,16 @@ test('Contract reads a stream of a module in Rust while its calls answer', async
     const waits = open.next().catch(error => error.message);
     other.destroy();
     out.destroyed = await waits;
+    out.late = await other.total({signal: signal()}).next().catch(error => error.message);
+    // A hook that ends the module without a panic leaves no text, and the last answer is not the reason.
+    const third = implementation(), stops = third.recent({first: -1}, {signal: signal()}), left = stops.next();
+    await third.add({count: 1}, {signal: signal()});
+    await left;
+    await stops.return();
+    out.stopped = await third.readers({}, {signal: signal()}).catch(error => error.message);
+    out.told = told.map(text => /unreachable/i.test(text) ? 'unreachable' : text.split('\n').at(-1));
+    // A reader of a module that has ended asks its worker for nothing.
+    out.clocks = clocks.size;
     return out;
   }, script);
   expect(seen).toEqual({
@@ -124,7 +139,8 @@ test('Contract reads a stream of a module in Rust while its calls answer', async
     two: 2, cancelled: true, one: 1, kept: [1, 6, 6], left: 5, after: 1, ended: 'end',
     refused: 'no such row', infinite: 'invalid number in the result',
     panic: 'provider panicked', last: ['provider retired', 'provider retired', 'provider retired'],
-    fresh: 0, slow: [0, 3, 4], destroyed: 'provider retired',
+    fresh: 0, slow: [0, 3, 4], destroyed: 'provider retired', late: 'provider retired',
+    stopped: 'provider retired', told: ["a provider's bug", 'unreachable'], clocks: 0,
   });
   await page.close();
 }, 120_000);

@@ -505,9 +505,23 @@ test('an embedded app that ends lets go of the stored files that its images show
     });
     await page.goto('https://app.test/');
     await page.evaluate(async () => { window.app = (await import('/index.js')).mount(document.querySelector('main')); });
-    await page.getByLabel('Pictures').setInputFiles({ name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>') });
+    const choose = () => page.getByLabel('Pictures').setInputFiles({ name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>') });
+    await choose();
     await page.waitForFunction(() => live.size === 1);
     await page.evaluate(() => app.destroy());
+    expect(await page.evaluate(() => live.size)).toBe(0);
+    // A mount's signal ends the app and leaves its elements, here while the page looks up the file.
+    await page.evaluate(async () => {
+      const end = new AbortController(), { get } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.get = function (key) {
+        end.abort();
+        this.transaction.addEventListener('complete', () => setTimeout(() => { window.found = true; }));
+        return get.call(this, key);
+      };
+      (await import('/index.js')).mount(document.querySelector('main'), { signal: end.signal });
+    });
+    await choose();
+    await page.waitForFunction(() => window.found);
     expect(await page.evaluate(() => live.size)).toBe(0);
   });
 }, 30000);
