@@ -49,6 +49,16 @@ const PLAIN: &str = "component App:
         row:
           text \"Tan\"
           image \"assets/tan.png\" height=40 alt=\"\"\n";
+/// A box with a green material over the edge between a black and a white one.
+const GLASS: &str = "component App:
+  view:
+    column width=\"100%\" height=\"100%\" padding-top=200 background-color=\"#800080\":
+      row height=120:
+        box width=100 background-color=\"#000000\"
+        box width=100 background-color=\"#ffffff\"
+      box position=\"absolute\" top=220 left=20 width=160 height=80 backgroundMaterial=\"glass\" \
+    -exact-glass-tint=\"#00ff0040\" border-radius=20 testId=\"glass\":
+        text \"Clear\" color=\"#0000ff\"\n";
 /// A list of green rows with gold fields, the text of which changes by itself, but not so often that
 /// `uiautomator` gets no answer. That waits until nothing has changed for a second.
 fn list() -> String {
@@ -231,6 +241,49 @@ impl<'a> Turned<'a> {
 impl Drop for Turned<'_> {
     fn drop(&mut self) {
         self.set(self.before.each_ref().map(String::as_str));
+    }
+}
+
+/// Whether windows are blurred on the device, which is as before at the end.
+struct Blurs<'a> {
+    serial: &'a str,
+    before: String,
+    can: bool,
+}
+
+const NO_BLURS: &str = "disable_window_blurs";
+
+impl<'a> Blurs<'a> {
+    fn new(serial: &'a str) -> Self {
+        let read = |command: &[&str]| adb(serial, command).1.trim().to_string();
+        let version = read(&["shell", "getprop", "ro.build.version.sdk_full"]);
+        let blur = "ro.surface_flinger.supports_background_blur";
+        Self {
+            serial,
+            before: read(&["shell", "settings", "get", "global", NO_BLURS]),
+            can: version.parse().is_ok_and(|version: f32| version >= 37.2)
+                && read(&["shell", "getprop", blur]) == "1",
+        }
+    }
+
+    fn set(&self, off: &str) {
+        let done = adb(
+            self.serial,
+            &["shell", "settings", "put", "global", NO_BLURS, off],
+        );
+        assert!(done.0, "{NO_BLURS} {off}");
+    }
+}
+
+impl Drop for Blurs<'_> {
+    fn drop(&mut self) {
+        match self.before.as_str() {
+            "null" => {
+                let delete = ["shell", "settings", "delete", "global", NO_BLURS];
+                adb(self.serial, &delete);
+            }
+            before => self.set(before),
+        }
     }
 }
 
@@ -453,7 +506,7 @@ fn the_drawing_is_where_the_host_says() {
 
     // The fields of a list are in its whole frames, and the window draws none while the list scrolls.
     fs::write(app.join("app.contract"), list()).unwrap();
-    let _opened = open(serial, &app);
+    let opened = open(serial, &app);
     let [[left, top, right, bottom]] = find(serial, ["text=\"Row 5 "]);
     let (end, height) = (right - 20, bottom - top);
     let gold = |screen: &Screen| {
@@ -491,5 +544,41 @@ fn the_drawing_is_where_the_host_says() {
             Instant::now() < end,
             "the words of the fields stay the same"
         );
+    }
+    drop(opened);
+
+    // What is behind a tinted material is blurred while Android blurs, and shows through its colour otherwise.
+    fs::write(app.join("app.contract"), GLASS).unwrap();
+    let blurs = Blurs::new(serial);
+    let _opened = open(serial, &app);
+    for on in [true, false] {
+        blurs.set(if on { "0" } else { "1" });
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let id = format!("{PKG}:id/glass\"");
+            let [glass, words] = find(serial, [&id, "text=\"Clear\""]);
+            let [left, top, right, bottom] = glass;
+            let (edge, y, by) = (
+                (left + right) / 2,
+                (top + 3 * bottom) / 4,
+                (right - left) / 40,
+            );
+            let screen = Screen::take(serial);
+            let [black, white] = [edge - by, edge + by].map(|x| screen.at(x, y)[0]);
+            let is_right = match on && blurs.can {
+                true => black > 40 && white < 150 && black < white,
+                false => black == 0 && (190..=192).contains(&white),
+            };
+            let [left, top, right, bottom] = words;
+            let mut inside = (top..bottom).flat_map(|y| (left..right).map(move |x| [x, y]));
+            let has_ink = inside.any(|[x, y]| screen.at(x, y)[2] > 200 && screen.at(x, y)[1] < 100);
+            if is_right && has_ink {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "with blurs {on}: {black} and {white} beside the edge, and ink {has_ink}"
+            );
+        }
     }
 }
