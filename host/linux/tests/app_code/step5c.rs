@@ -663,7 +663,7 @@ pub fn run_step5c_desktop_session(build_host: BuildHost, contract_target: &'stat
             None,
             &plan,
             false,
-            exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+            crate::exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
         )
         .unwrap_or_else(|e| panic!("{lang} open_file failed: {e}"));
 

@@ -704,7 +704,7 @@ fn run_lang_desktop_check(
         None,
         &plan,
         false,
-        exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+        crate::exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
     )
     .unwrap_or_else(|e| panic!("{lang} desktop open_file failed: {e}"));
     let carrier = ScriptWithAppCode::open(app_code, plan.clone(), ibc, ())
@@ -1101,7 +1101,7 @@ pub fn run_desktop_session(
         None,
         &plan,
         true,
-        exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+        crate::exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
     )
     .unwrap()
     .with_dev_nav(Some(dev_nav.path().to_path_buf()));
@@ -1219,7 +1219,7 @@ pub fn run_desktop_session(
         None,
         &plan,
         true,
-        exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+        crate::exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
     )
     .unwrap()
     .with_dev_nav(Some(dev_nav.path().to_path_buf()));
@@ -1255,7 +1255,7 @@ pub fn run_desktop_session(
         None,
         &c_plan,
         false,
-        exact_linux::app_code::AppIdentity::new(&c_plan.app_id, false),
+        crate::exact_linux::app_code::AppIdentity::new(&c_plan.app_id, false),
     )
     .unwrap();
     let (c_tx, c_rx) = mpsc::channel();
@@ -1447,7 +1447,7 @@ impl ComboApp {
         None,
         &plan,
         false,
-        exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+        crate::exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
     )
     .unwrap();
     let (tx, rx) = mpsc::channel();
