@@ -577,7 +577,7 @@ fn a_character_range_requires_a_host_that_measures_text() {
 }
 
 #[test]
-fn android_refuses_optional_pointer_fields_on_hover() {
+fn android_sends_optional_pointer_fields_on_hover() {
     let source = r#"component App:
   state seen = ""
   action over(inside: bool, e: PointerEvent):
@@ -588,11 +588,7 @@ fn android_refuses_optional_pointer_fields_on_hover() {
     box width=40 height=40 hover=over pointerdown=down
 "#;
     let out = check_focus("android", source);
-    let error = finding(&out, "[event-field-target]").unwrap();
-    assert_eq!(
-        error.message,
-        r#"[event-field-target] `android` does not send `PointerEvent.target`. Put the handler on the element itself and bind its name, as in `press=choose("title")`. Or target web, macOS, iOS or Linux."#
-    );
+    assert!(finding(&out, "[event-field-target]").is_none());
 }
 
 #[test]
@@ -643,7 +639,7 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
                 "e.movementX",
                 "e.movementY",
             ],
-            &["web", "macos", "ios", "linux"],
+            &sent,
         ),
     ] {
         for read in reads.iter().chain(&locks) {
@@ -666,6 +662,19 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
         for host in ["ios", "macos", "windows"] {
             assert!(finding(&check_focus(host, &source), "[event-field-target]").is_none());
         }
+    }
+    let source = app(
+        "PointerEvent",
+        r#"box width=40 height=40 pointerdown"#,
+        r#"e.getModifierState("ScrollLock")"#,
+    );
+    for host in ["web", "android", "linux", "ios", "macos", "windows"] {
+        let out = check_focus(host, &source);
+        assert_eq!(
+            finding(&out, "[event-field-target]").is_none(),
+            matches!(host, "web" | "android"),
+            "{host}"
+        );
     }
     // GTK opens a context menu without a record.
     for read in ["e.target", "e.movementX"] {

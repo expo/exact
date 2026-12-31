@@ -723,7 +723,7 @@ const CHARACTER_FIELD: &str = "characterRange";
 const PRIMARY_FIELD: &str = "isPrimary";
 /// The event fields that only an app that reads them has, in the order of each record.
 /// `getModifierState` of a lock key is one field for each name (`contract_syntax`'s parser).
-pub const OPTIONAL_EVENT_FIELDS: [&str; 20] = [
+pub const OPTIONAL_EVENT_FIELDS: [&str; 21] = [
     "ClipboardEvent.items",
     "PointerEvent.isPrimary",
     "PointerEvent.characterRange",
@@ -744,6 +744,7 @@ pub const OPTIONAL_EVENT_FIELDS: [&str; 20] = [
     "PointerEvent.movementY",
     r#"PointerEvent.getModifierState("CapsLock")"#,
     r#"PointerEvent.getModifierState("NumLock")"#,
+    r#"PointerEvent.getModifierState("ScrollLock")"#,
 ];
 
 /// Declare the optional fields of `record` after the ones it has.

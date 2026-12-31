@@ -1154,6 +1154,8 @@ impl LayoutSeam {
                 new.line_inks() != old.line_inks()
                     || new.underline_offset() != old.underline_offset()
             };
+            #[cfg(exact_view_that_fits)]
+            let refits = new.view_that_fits() != row.style.get().view_that_fits();
             let (changes, was, relayout) = {
                 let old = row.style.get();
                 if new == &*old {
@@ -1199,6 +1201,10 @@ impl LayoutSeam {
             if relayout && self.row(id)?.shrunk != 0 {
                 // The share by which its runs shrink depends on the paragraph's own size too.
                 Self::touch_runs(&mut self.rows, j, id)?;
+            }
+            #[cfg(exact_view_that_fits)]
+            if refits {
+                self.touch_versions(id, j)?;
             }
             self.needs_flush |= relayout;
             self.sync_paragraph_runs(id, None, j, driver)?;

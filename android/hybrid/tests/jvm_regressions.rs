@@ -610,7 +610,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
                                 | "SurfaceKeyboardStub.kt"
-                                // It needs the page of an iframe.
+                                // These need the page of an iframe.
+                                | "FrameFormsStub.kt"
                                 | "FrameTabsStub.kt"
                                 // It stands in for a part of EventStreams.kt.
                                 | "SocketStreamStub.kt"

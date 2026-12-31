@@ -408,8 +408,19 @@ impl Motion {
         }
         let modes = crate::mode::retained(plan)
             || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
+        let tint = exact_motion::Property::TintColor.css_name();
+        let tints = plan
+            .keyframes
+            .iter()
+            .any(|rule| plan.str(rule.css).contains(tint))
+            && (self
+                .exits
+                .values()
+                .any(|(_, choices)| choices.values().any(|effect| effect.contains(tint)))
+                || crate::keyframes::stylesheet(plan, BTreeSet::new()).contains(tint));
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
+            ("tints", tints),
             ("lazy", lazy_lists),
             ("ends", crate::commands::selected(plan).motion_end),
             ("fields", self.exit_fields),
