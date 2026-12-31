@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { describe, test } from 'bun:test';
 import { assertTierLinks, CEILING, EMBED, games, pageSeams, readPage } from '../pages.mjs';
-import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
-import { appended, assetName, entryHtml, localName } from '../../dev/place.mjs';
+import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, entryHtml, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
+import { appended, assetName, localName } from '../../dev/place.mjs';
 import { deviceSeams } from '../device-seams.mjs';
 import { assertConverterSize } from '../glb.mjs';
 import { BUILDS as IDENTITY_BUILDS, differences, main as identityMain } from './identity.mjs';
@@ -73,8 +73,10 @@ describe('the build reads every game from its description', () => {
       const check = `import { ${names} } from './browser-check.mjs';`;
       const build = (html, development = false) => entryHtml(html, 'index.html', { checkModule: './browser-check.mjs', names, development });
       for (const eol of ['\n', '\r\n']) {
-        const html = [host, check, 'open();'].join(eol);
-        assert.equal(build(html), `import { open, ${names} } from './host.mjs';${eol}open();`);
+        const prefix = '<!doctype html><script type="module">';
+        const suffix = 'open();</script>';
+        const html = [prefix, host, check, suffix].join(eol);
+        assert.equal(build(html), [prefix, `import { open, ${names} } from './host.mjs';`, suffix].join(eol));
         assert.equal(build(html, true), html);
         assert.throws(() => build([host, '', check].join(eol)), /on the line after open/);
       }
