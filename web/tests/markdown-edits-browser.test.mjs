@@ -48,6 +48,9 @@ const notes=`component App:
   state picked = ""
   state proposals = ""
   state refuses = false
+  action keep(key: string):
+    if key == "Backspace" && body == "> ":
+      preventDefault()
   action show:
     shown = true
   action pick(s: Selection):
@@ -63,7 +66,7 @@ const notes=`component App:
       button "Edit" press=show
       button "Refuse" press=refuse
       if shown:
-        textarea aria-label="Draft" markup="markdown" bind=body beforeinput=propose
+        textarea aria-label="Draft" markup="markdown" bind=body beforeinput=propose keydown=keep
         textarea aria-label="Other" value=""
       text body testId="table" markup="markdown" data-markdown-tables="true" user-select="text" selectionchange=pick
       text picked testId="picked"
@@ -82,6 +85,7 @@ test.each(engines)('%s: a drag moves the source of the selection in one edit, an
     const field=await editor(page);
     await field.evaluate(n=>{
       n.edits=[];
+      n.addEventListener('selectionchange',()=>{n.reported=[n.selectionStart,n.selectionEnd]});
       n.addEventListener('input',e=>n.edits.push(e.inputType));
     });
     const edits=()=>field.evaluate(n=>n.edits.splice(0));
@@ -114,13 +118,13 @@ test.each(engines)('%s: a drag moves the source of the selection in one edit, an
     ]){
       await drag(value,start,end,to);
       const label=JSON.stringify([value,start,to]);
+      expect(await state(field),label).toEqual(after);
       if(after[0]!==value){
-        expect(await state(field),label).toEqual(after);
         expect(await edits(),label).toEqual(['insertFromDrop']);
         await page.keyboard.press('ControlOrMeta+z');
         expect(await state(field),label+' undone').toEqual([value,start,end]);
         expect(await edits(),label).toEqual(['historyUndo']);
-      }else expect((await state(field))[0],label).toBe(value);
+      }else expect(await edits(),label).toEqual([]);
     }
     expect(await page.getByTestId('proposals').textContent()).toStartWith(' deleteByDrag insertFromDrop');
     // Another field takes the text in the browser's own way.
@@ -134,6 +138,7 @@ test.each(engines)('%s: a drag moves the source of the selection in one edit, an
     expect(await proposals.textContent()).toBe(prior+' deleteByDrag insertFromDrop');
     expect(await state(field)).toEqual(['one two\nthree',0,3]);
     expect(await edits()).toEqual([]);
+    await until(()=>field.evaluate(n=>n.reported?.[0]===0&&n.reported[1]===3),'original selection after a refused drop');
   }),30000);
 
 test.each(engines)('%s: a deletion without a direction takes its own range and joins no lines',engine=>
@@ -206,10 +211,16 @@ test.each(engines)('%s: a quoted line without text shows its bars in place of it
         expect(await state(field),label+' undone').toEqual([value,start,start]);
       }
     }
+    // Canceling the key must suppress even the proposal to delete.
+    await put(field,'> ',2);
+    const proposals=page.getByTestId('proposals'),prior=await proposals.textContent();
+    await page.keyboard.press('Backspace');
+    expect(await state(field)).toEqual(['> ',2,2]);
+    expect(await proposals.textContent()).toBe(prior);
     await page.getByRole('button',{name:'Refuse'}).click();
     await put(field,'>',1);
     await page.keyboard.press('Backspace');
-    expect(await page.getByTestId('proposals').textContent()).toEndWith(' deleteContentBackward');
+    expect(await proposals.textContent()).toBe(prior+' deleteContentBackward');
     expect(await state(field)).toEqual(['>',1,1]);
   }),30000);
 

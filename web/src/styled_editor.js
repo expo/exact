@@ -410,7 +410,16 @@ function styledEditor(){
     draw();input(reverse?'historyUndo':'historyRedo');
   }
   n._styled={
-    sync(){
+/*task{*/    // WebKit sees nothing to delete before the bars of a leading empty quote.
+    backspace(e){
+      const [from,to,last]=n._indents?.[0]??[];
+      if(from!==0||last===undefined||composing||closed()||document.activeElement!==n)return;
+      read();
+      if(start!==to||end!==to)return;
+      e.preventDefault();
+      n.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'deleteContentBackward'}));
+    },
+/*}else{*//*}task*/    sync(){
       const on=!n.disabled&&!n.readOnly;
       const mode=on?'plaintext-only':'false';
       if(identity!==n.id||n.disabled)forget();
@@ -489,18 +498,7 @@ function styledEditor(){
     e.clipboardData.setData('text/plain',value.slice(start,end));
     if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
-/*}else{*//*}copy*//*task{*/  // At the start of the field WebKit sees nothing to delete before an empty quote.
-  n.addEventListener('keydown',e=>{
-    if(e.key!=='Backspace'||e.altKey||e.ctrlKey||e.metaKey||e.defaultPrevented)return;
-    if(composing||e.isComposing||e.keyCode===229||closed())return;
-    const [from,to,last]=n._indents?.[0]??[];
-    if(from!==0||last===undefined)return;
-    read();
-    if(start!==to||end!==to)return;
-    e.preventDefault();
-    n.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'deleteContentBackward'}));
-  });
-  let pressed,touch;
+/*}else{*//*}copy*//*task{*/  let pressed,touch;
   // In a focused field iOS moves the caret for a tap whatever becomes of its mousedown.
   n.addEventListener('touchstart',e=>{
     touch=document.activeElement===n&&e.cancelable&&!e.defaultPrevented&&!e.touches[1]&&boxAt(e.touches[0])&&e.touches[0];
@@ -540,7 +538,7 @@ function styledEditor(){
     drop=null;
     if(prior&&prior[0]===value){
       [,start,end,back]=prior;
-      restore();
+      restore();notify();
     }
   });
 /*}else{*/  n.addEventListener('drop',()=>{drop={}});
@@ -663,4 +661,9 @@ function styledEditor(){
   },true);
   return n;
 }
-document.addEventListener('selectionchange',()=>document.activeElement?._styled?.read());
+/*task{*/// Let the app cancel the key before proposing a deletion.
+r.addEventListener('keydown',e=>{
+  if(e.key!=='Backspace'||e.altKey||e.ctrlKey||e.metaKey||e.defaultPrevented||e.isComposing||e.keyCode===229)return;
+  e.target._styled?.backspace(e);
+});
+/*}else{*//*}task*/document.addEventListener('selectionchange',()=>document.activeElement?._styled?.read());
