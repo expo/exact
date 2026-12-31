@@ -605,7 +605,7 @@ impl Program {
         #[cfg(feature = "player")]
         let mut audio = _calls.media().is_some();
         #[cfg(feature = "player")]
-        let mut video = C::VIDEO && audio && !pictures;
+        let mut video = C::VIDEO && audio;
         #[cfg(feature = "text-export")]
         let links = if C::TEXT_EXPORT
             && exact_core_plan::any_command(&plan, |name, n| name == "saveFile" && n == 4)
@@ -893,6 +893,8 @@ pub enum Input {
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
+    #[cfg(all(windows, feature = "surfaces"))]
+    canvas: Arc<std::sync::Mutex<Option<surfaces::composition::Target>>>,
     #[cfg(feature = "semantics")]
     tree: tree::Slot,
     #[cfg(feature = "button-access")]
@@ -940,6 +942,8 @@ pub struct Targets {
 }
 
 pub struct Message {
+    #[cfg(all(windows, feature = "surfaces"))]
+    composition: Option<Box<(Arc<()>, surfaces::composition::Update)>>,
     #[cfg(feature = "semantics")]
     element: Option<tree::Request>,
     #[cfg(all(windows, feature = "text-drag"))]

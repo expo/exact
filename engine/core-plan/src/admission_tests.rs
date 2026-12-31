@@ -374,6 +374,25 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
 "#,
     )
     .unwrap();
+    let player = Links {
+        native: Some(
+            &const {
+                native_tables::NativeTables::DESKTOP_VIDEO
+                    .with_media_time(true)
+                    .with_media_seek(true)
+            },
+        ),
+        ..DYNAMIC
+    };
+    for handler in [
+        "play=finish",
+        "playing=clock",
+        "pause=finish",
+        "seeked=finish",
+    ] {
+        assert!(admits(player, &format!("{video} {handler}")));
+        assert!(!admits(player, &format!("{audio} {handler}")));
+    }
     let seeking = Links {
         native: Some(
             &const {

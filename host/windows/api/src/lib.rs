@@ -23,10 +23,15 @@ pub const APP_CODE_FILE: &str = "exact_app_code.dll";
 /// Names the runner that can read a package. The digest covers
 /// the lists of what this crate accepts.
 pub fn protocol(runner: Runner) -> String {
+    package_protocol(runner, runner != Runner::Plain)
+}
+
+// A field without ranges keeps its original package bytes.
+fn package_protocol(runner: Runner, decorations: bool) -> String {
     format!(
         "exact-windows/{}/{}/{}",
         env!("CARGO_PKG_VERSION"),
         runner.name(),
-        admit::digest(runner)
+        admit::digest(runner, decorations)
     )
 }

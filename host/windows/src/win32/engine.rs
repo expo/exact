@@ -176,6 +176,7 @@ pub(super) fn engine<C: crate::Sources>(
         let playback = audio.map(|files| {
             let slot = targets.playback.clone();
             let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
+            let movies = C::VIDEO.then(|| files.clone());
             let playback = playback::Playback::start(
                 scope,
                 handle,
@@ -188,8 +189,18 @@ pub(super) fn engine<C: crate::Sources>(
             if C::MEDIA_SEEK {
                 display.host.on_media_seek(playback.seeker());
             }
-            if C::VIDEO {
-                display.host.pictures_with(playback.pictures());
+            if let Some(files) = movies {
+                display.host.video_pictures_with(
+                    move |key| match &files {
+                        crate::MediaFiles::Snapshots(map) => {
+                            map.get(key).is_some_and(|file| file.mime == "video/mp4")
+                        }
+                        crate::MediaFiles::Selected(map) => {
+                            map.get(key).is_some_and(|file| file.mime == "video/mp4")
+                        }
+                    },
+                    playback.pictures(),
+                );
             }
             playback
         });
@@ -351,6 +362,10 @@ pub(super) fn engine<C: crate::Sources>(
                     None
                 };
             }
+            #[cfg(feature = "surfaces")]
+            if let Some(event) = input.composition.take() {
+                display.view.surfaces.edit(&event.0, event.1);
+            }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -450,6 +465,8 @@ pub(super) fn engine<C: crate::Sources>(
             if !minimized {
                 entry::publish(handle, &mut display)?;
             }
+            #[cfg(feature = "surfaces")]
+            ime::publish(handle, &targets, display.view.surfaces.target())?;
             // A document goes on behind a minimized window.
             #[cfg(feature = "web")]
             frames::publish(handle, &mut display)?;

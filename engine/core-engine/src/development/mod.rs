@@ -283,6 +283,7 @@ pub(super) struct DevState {
     transport: Option<Box<transport::Recorder>>,
     pub(super) authored: bool,
     views: Option<Rc<BTreeMap<String, views::View>>>,
+    captures: Vec<(Mount, String, CanvasCapture)>,
     focused: Option<Mount>,
     /// The finger of a test's drag, from its touch to its lift.
     contact: Option<touch::Contact>,
@@ -322,6 +323,7 @@ impl DevState {
             transport: None,
             authored: false,
             views: None,
+            captures: Vec::new(),
             focused: None,
             contact: None,
             timed_out: Vec::new(),

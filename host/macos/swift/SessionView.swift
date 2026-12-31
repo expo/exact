@@ -1394,26 +1394,19 @@ final class SessionView: SessionViewBase {
             miss("A key step sends one key without modifiers. Write shortcut:\(parts[1]).")
             continue
           }
-          guard parts.count >= 2,
-            let event = NSEvent.keyEvent(
-              with: .keyDown, location: .zero, modifierFlags: [],
-              timestamp: ProcessInfo.processInfo.systemUptime,
-              windowNumber: window?.windowNumber ?? 0, context: nil, characters: parts[1],
-              charactersIgnoringModifiers: parts[1], isARepeat: false,
-              keyCode: value.flatMap(UInt16.init) ?? 0)
-          else {
+          guard parts.count >= 2 else {
             miss("Write key:<characters> or key:<characters>:<key code>.")
             continue
           }
           var took = false
           _ = timed {
-            took = dispatchMacKeyEvent(event)
+            took = pressScriptKey(parts[1], value.flatMap(UInt16.init) ?? 0)
             return true
           }
           let editor = macInputWindow(self)?.firstResponder as? NSTextView
           if !took, editor?.isEditable == true {
             miss(
-              "A field has the focus and the app took no key. A key step types nothing: write type:<testId>:<text>, submit:<testId> or tab."
+              "A field has the focus and the app took no key. There a key step only types one character: write type:<testId>:<text>, submit:<testId> or tab."
             )
             continue
           }
