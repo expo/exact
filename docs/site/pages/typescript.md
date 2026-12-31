@@ -1307,15 +1307,17 @@ The options form returns a frozen object with a numeric `status`, frozen `header
 
 Leave `host`, `content-length`, `transfer-encoding`, `connection`, `proxy-connection`, `keep-alive`, `te`, `trailer`, `upgrade` and `expect` to the transport. The worker refuses those names, invalid header names and values containing ASCII control characters other than a horizontal tab. See [RFC 9110 §5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5). On a redirect to another origin it removes `authorization`, `cookie` and `proxy-authorization`.
 
-You decide which servers `app.ts` can reach. Each line of `grants` admits one origin, a whole domain or every server:
+In `app.ts`, choose how broadly to grant HTTPS access. Use one line of `grants` for each rule.
 
 | Line | What it admits |
 |---|---|
 | `net.fetch https://api.example.com` | That origin. |
-| `net.fetch https://*.example.com` | Every host under `example.com`, but not `example.com` itself. |
+| `net.fetch https://*.example.com` | All subdomains of `example.com`. Grant `example.com` separately. |
 | `net.fetch https:` | Every public `https` server, on any port. |
 
-In the first two forms, include the port if it is not the usual one. A request to any other server throws. For a public `https` server, the message names the line to add. The app worker checks the original URL and every redirect before connecting. For a name such as `localhost`, the worker also checks every resolved address. Each non-public address needs its own matching IP grant or a matching `net.fetch local-network` grant. The latter covers private and link-local addresses and includes loopback only with `development`. Cloud metadata addresses are always denied.
+In the first two forms, include the port if it differs from 443. The app worker checks the original URL and every redirect before connecting. If a public HTTPS origin lacks a grant, the request throws and the message names the line to add.
+
+The worker also checks every resolved address, even for `localhost`. Each non-public address needs its own matching IP grant or a matching `net.fetch local-network` grant. The latter covers private and link-local addresses and includes loopback only with `development`. Cloud metadata addresses are always denied.
 
 A 301 or 302 redirect changes POST to GET. A 303 changes every method to GET, including HEAD. When the method changes to GET, the worker drops the body and its `content-type`, `content-encoding`, `content-language` and `content-location` headers. A 307 or 308 keeps the method and body. The grant for the destination must allow the resulting method.
 
