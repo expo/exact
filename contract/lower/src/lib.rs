@@ -240,7 +240,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 pub use theme::retained::DesignScan;
 pub use theme::rows;
 pub use warnings::described::undescribed;
-pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
+pub use warnings::{unshown_app, visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};

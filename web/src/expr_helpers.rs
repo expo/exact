@@ -81,6 +81,7 @@ helpers! {
     Locale => include_str!("canonical-locale.js"),
     Graphemes => "const $segments=s=>Array.from($clusters.segment(s),c=>[c.segment,c.index]);",
     // A page holds well-formed text, so removing a mark never joins two surrogate halves.
+    FoldLatinAccents => "const $foldLatinAccents=s=>s.normalize('NFD').replace(/(\\p{Script=Latin})\\p{Mn}+/gu,'$1').normalize();",
     FoldAccents => "const $foldAccents=s=>s.replace(/[^\\uac00-\\ud7a3]+/g,p=>p.normalize('NFD').replace(/\\p{Mn}/gu,''));",
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
@@ -411,6 +412,7 @@ pub(crate) fn call_form(
         Stdlib::Slice => Some(Slice),
         Stdlib::FirstGraphemes => Some(FirstGraphemes),
         Stdlib::CanonicalLocale => Some(Locale),
+        Stdlib::FoldLatinAccents => Some(FoldLatinAccents),
         Stdlib::FoldAccents => Some(FoldAccents),
         Stdlib::Graphemes => Some(Graphemes),
         Stdlib::ParseNumber => Some(Number),

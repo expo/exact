@@ -466,3 +466,63 @@ if(!appEsmSync())throw Error('lost the read after reopening');
         runtime(&plan)
     ));
 }
+
+#[test]
+fn keyed_sources_copy_lists_only_for_new_inputs_or_refreshes() {
+    let compiled = contract::compile(
+        r#"component App:
+  state names = ["elm", "ash"]
+  resource labels = describe(name, names) for name in names key=name as shape string
+  view:
+    text labels.join(",")
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.app_module = AppModule::owned(vec!["describe".into()], None);
+    let row = resource_row(&plan, &plan.resources[0]).unwrap();
+    let template = crate::mutation::plan_transaction(&plan);
+    let wired =
+        crate::resource::sources::wire(&plan, template, &Default::default(), false, false).unwrap();
+    let gates = &wired
+        [wired.find("function resourceKey(").unwrap()..wired.find("function commitView(").unwrap()];
+    let equal = crate::bindings::EQUALITY;
+    let check = r#"
+const forced=new Set(),$appPending=[];
+let $appSeq=0,s0=['elm','ash'],copies=0;
+const count=function(){copies++;return [...this]};
+s0.slice=count;
+gates();
+if(copies!==2||$appPending.length!==2)throw Error('duplicate copies');
+$appPending[0][3][1].reverse();
+gates();
+s0=[...s0];s0.slice=count;
+gates();
+if(copies!==2)throw Error('copied an unchanged list');
+forced.add(0);
+gates();
+if(copies!==4||$appPending[2][3][1][0]!=='elm')throw Error('lost a refresh');
+s0=['elm','oak'];
+gates();
+if($appPending.length!==6||$appPending[4][3][1][1]!=='oak')throw Error('missed edit');
+s0=['oak','elm','oak'];
+gates();
+const [oak,elm,again]=resources[0].members;
+if(oak!==again||oak===elm||$appPending.length!==8)throw Error('reordered keys');
+resources[0].gate=()=>false;
+gates();
+s0=[...s0];s0.slice=count;
+copies=0;
+gates();
+forced.add(0);
+gates();
+if(copies||$appPending.length!==8)throw Error('copied a list for a closed gate');
+resources[0].gate=()=>true;
+gates();
+if(copies!==2||$appPending.length!==10)throw Error('missed reopening');
+s0=[];
+gates();
+if(resources[0].members.length||$appPending.length!==10)throw Error('empty list');
+"#;
+    crate::tests::run_js(&format!("const resources=[{row}];{equal}{gates}{check}"));
+}

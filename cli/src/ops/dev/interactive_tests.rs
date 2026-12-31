@@ -637,6 +637,7 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
                 linked("no earlier link to keep"),
                 kept.clone(),
                 kept.clone(),
+                kept.clone(),
                 kept,
                 linked("modules/meter/ios/Meter.swift changed"),
                 linked("modules/meter/ios/Meter.swift changed"),
@@ -734,6 +735,16 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
     fs::write(dir.join("bench.swift"), "// not part of the app").unwrap();
     runner.reload(None).unwrap();
     assert!(runner.launched_pid == Some(shown) && pid_alive(shown));
+    // A test on the Simulator starts the app itself, under another process.
+    let sim = std::env::var("EXACT_SIM").unwrap();
+    let id = ios::bundle_id(dir, &InteractiveHost::Standalone(String::new())).unwrap();
+    let again = ["launch", "--terminate-running-process", &sim, &id];
+    let started = exact_apple_tool::simulator::simctl(&again).unwrap();
+    let started: u32 = started.rsplit(' ').next().unwrap().trim().parse().unwrap();
+    fs::create_dir(dir.join("scripts")).unwrap();
+    fs::write(dir.join("scripts/measure.mjs"), "// not part of the app").unwrap();
+    runner.reload(None).unwrap();
+    assert!(pid_alive(started) && !pid_alive(shown));
 
     let swift = "modules/meter/ios/Meter.swift";
     edit(swift, "\"ready\"", "nothing");

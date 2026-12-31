@@ -24,44 +24,6 @@ pub(super) type Effect = (Decoration, ID2D1SolidColorBrush);
 pub(super) type Effects = Option<Arc<[Effect]>>;
 type Shape = (IDWriteTextLayout, f32, Effects);
 
-impl Decoration {
-    pub fn text_range(&self) -> DWRITE_TEXT_RANGE {
-        DWRITE_TEXT_RANGE {
-            startPosition: self.range.start as u32,
-            length: self.range.len() as u32,
-        }
-    }
-
-    /// The editor and the page must break lines with the same letters.
-    pub fn apply_style(&self, layout: &IDWriteTextLayout) -> Result<()> {
-        let range = self.text_range();
-        unsafe {
-            #[cfg(feature = "decorations")]
-            if let Some(style) = &self.source {
-                if let Some(weight) = style.weight {
-                    layout.SetFontWeight(DWRITE_FONT_WEIGHT(weight.clamp(1, 999).into()), range)?;
-                }
-                if style.normal {
-                    layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, range)?;
-                }
-                if style.underline {
-                    layout.SetUnderline(true, range)?;
-                }
-            }
-            if self.bold {
-                layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
-            }
-            if self.strike {
-                layout.SetStrikethrough(true, range)?;
-            }
-            if self.italic {
-                layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
-            }
-        }
-        Ok(())
-    }
-}
-
 pub(super) fn layout(
     factory: &IDWriteFactory,
     format: &Format,
@@ -80,7 +42,7 @@ pub(super) fn layout(
                 return Err(E_INVALIDARG.into());
             }
             layout.SetDrawingEffect(brush, span.text_range())?;
-            span.apply_style(&layout)?;
+            span.apply_style(factory, &layout)?;
         }
         let sample = if interactive { text } else { &[] };
         let metrics = super::fallback::measure(factory, &layout, sample, stop)?;

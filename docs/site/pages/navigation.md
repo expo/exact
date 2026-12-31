@@ -799,7 +799,7 @@ The columns move at once, and the URL stays the same. Each visit to the list has
 
 ### Show the list as a sidebar
 
-On an iPad or a Mac, use `listStyle="sidebar"` for the destinations of a split. The selected row shows which deck is open.
+On an iPad or a Mac, use `listStyle="sidebar"` for the destinations of a split. The selected row identifies the first detail route in the next column.
 
 ```contract
 routes nav:
@@ -855,7 +855,7 @@ component Compose:
 - By default, the sidebar selects the one link whose `href` matches the whole address of the first page in the next column. Two matches or no matches leave the list unselected.
 - To keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a local link in this list, the whole address decides.
 - A sheet or a page pushed by the detail leaves the selection and scroll position in place.
-- `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
+- In this example, choosing a sidebar link calls `follow`. If the top route is `deck` or `cards`, `follow` replaces it with the link’s destination. Choose Trees from `/deck/birds` and the detail changes to `/deck/trees`. The selection moves from Birds to Trees. Without `follow`, Trees opens on top of Birds and Birds stays selected.
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
 - On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
 - Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.

@@ -6,7 +6,7 @@ use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-comparisons.rs"]
 mod comparisons;
-use comparisons::{mode_test, ModeTest};
+use comparisons::{mode_test, row_choices, ModeTest};
 #[path = "binding-constants.rs"]
 mod constants;
 pub(crate) use constants::{
@@ -437,31 +437,17 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// A row can track the result of a selection or progress comparison.
-// The guard and the rest of the expression can have other dependencies.
 fn row_choice(
     plan: &Plan,
     scope: &Scope,
-    (arm, body): (Option<ArmsId>, Code),
-    kind: Version,
+    arm: ArmsId,
     inline: bool,
-    mut enqueue: impl FnMut(Code),
+    first: exact_plan::bytecode::Instruction,
+    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
 ) -> Option<(String, String)> {
     use exact_plan::Opcode::{
-        Eq, Field, Ge, Gt, JumpIfFalse, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
+        Eq, Field, Ge, Gt, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
     };
-    if !projects_rows(plan, scope, kind) {
-        return None;
-    }
-    let arm = arm?;
-    let mut ops = exact_plan::bytecode::instructions(plan.code(body))
-        .map(Result::unwrap)
-        .peekable();
-    let mut first = ops.next()?;
-    let guard = ops.next_if(|i| matches!(first.op, LoadSlot | LoadDerive) && i.op == JumpIfFalse);
-    if guard.is_some() {
-        first = ops.next()?;
-    }
     let selection = (first.op == LoadSlot
         || first.op == LoadDerive && plan.derives[first.args[0] as usize].owner.is_none())
     .then_some(first);
@@ -505,7 +491,7 @@ fn row_choice(
         return None;
     }
     let id = read.args[0] as u32;
-    let (ty, value) = match read.op {
+    let (ty, value, local) = match read.op {
         LoadSlot if !crate::leaf_updates::left_to_leaves(plan, id) => {
             let slot = &plan.slots[id as usize];
             if slot.owner.is_some() {
@@ -520,11 +506,16 @@ fn row_choice(
                 }
             }
             let index = crate::resource::slots(plan).binary_search(&id).ok()?;
-            (slot.ty, scope.slot(plan, id, index))
+            (
+                slot.ty,
+                scope.slot(plan, id, index),
+                slot.owner.map(|_| index),
+            )
         }
         LoadDerive if crate::derive::selection_input(plan, id) => (
             plan.derives[id as usize].ty,
             crate::derive::call(plan, id, scope).ok()?,
+            None,
         ),
         _ => return None,
     };
@@ -565,21 +556,7 @@ fn row_choice(
         // Equality and inequality in either order change together.
         None => format!("{row}==={value}"),
     };
-    let consumed = ops.next()?.pc as u32;
-    if let Some(jump) = guard {
-        if jump.args[0] < u64::from(consumed) {
-            return None;
-        }
-        enqueue(Code {
-            len: first.pc as u32,
-            ..body
-        });
-    }
-    enqueue(Code {
-        offset: body.offset + consumed,
-        len: body.len - consumed,
-    });
-    Some((input, value))
+    Some((input, local.map(instance_version).unwrap_or(value)))
 }
 
 fn projects_rows(plan: &Plan, scope: &Scope, kind: Version) -> bool {
@@ -706,14 +683,17 @@ fn version_inputs(
                 let input = if !crate::derive::validates(plan, id)
                     && !crate::derive::pending_group(plan, id)
                 {
-                    if let Some(choice) =
-                        row_choice(plan, scope, (row.owner, row.body), kind, false, |code| {
-                            pending.push((code, row.owner))
-                        })
-                    {
-                        choices.push(choice);
-                    } else if effects.nonliteral {
-                        pending.push((row.body, row.owner));
+                    let rest = row_choices(
+                        plan,
+                        scope,
+                        (row.owner, row.body),
+                        kind,
+                        false,
+                        |choice| choices.push(choice),
+                        |code| pending.push((code, row.owner)),
+                    );
+                    if rest.is_some() || effects.nonliteral {
+                        pending.push((rest.unwrap_or(row.body), row.owner));
                     }
                     None
                 } else if kind != Version::Resource || effects.resource {
@@ -805,14 +785,27 @@ fn version_inputs(
             if i.op == Opcode::LoadResource
                 && plan.pagination(exact_plan::ResourcesId(id)).is_none()
             {
-                let ty = plan.resources[id as usize].ty;
+                use exact_plan::TypeKind::{Bool, List, Number, String};
+                let reply = &plan.resources[id as usize];
+                // At the root a scalar label can share its parent's whole-reply check.
+                let repeated = scope
+                    .frame_region(0)
+                    .is_some_and(|row| plan.region(row).kind == exact_plan::RegionKind::Each);
                 let field = ops
                     .peek()
                     .filter(|op| op.op == Opcode::Field)
                     .map(|op| op.args[0] as usize)
                     .filter(|&key| {
-                        plan.field_type(ty, key).is_some_and(|field| {
-                            plan.type_(field).kind == exact_plan::TypeKind::List
+                        plan.field_type(reply.ty, key).is_some_and(|field| {
+                            let kind = plan.type_(field).kind;
+                            kind == List
+                                || repeated
+                                    && !plan.facts.development
+                                    && matches!(kind, String | Bool | Number)
+                                    && plan.type_(reply.ty).fields.len > 1
+                                    && !callback
+                                    && reply.each.is_empty()
+                                    && !crate::resource::sources::platform(plan, reply)
                         })
                     });
                 // A visit arm may read one field while the enclosing view reads several.
@@ -958,15 +951,20 @@ impl Subtree<'_> {
     // A nested arm has an item and an index of its own.
     fn read(&mut self, plan: &Plan, arm: Option<ArmsId>, code: Code) {
         let row = self.row.filter(|&(_, row)| Some(row) == arm);
-        if let Some(choice) = row.and_then(|(scope, _)| {
-            row_choice(plan, scope, (arm, code), Version::Full, true, |part| {
-                self.codes.push(part)
-            })
-        }) {
-            self.choices.insert(choice);
-        } else {
-            self.codes.push(code);
-        }
+        let rest = row.and_then(|(scope, _)| {
+            row_choices(
+                plan,
+                scope,
+                (arm, code),
+                Version::Full,
+                true,
+                |choice| {
+                    self.choices.insert(choice);
+                },
+                |part| self.codes.push(part),
+            )
+        });
+        self.codes.push(rest.unwrap_or(code));
     }
 
     fn node(&mut self, plan: &Plan, site: NodesId) {
@@ -1249,6 +1247,26 @@ pub(crate) fn field_runtime(plan: &Plan, scopes: bool) -> String {
     )
 }
 
+// Only nested lists need to keep sibling groups. Each ordinary local
+// belongs to a prefix of its reader's key. Framed components, visit inputs
+// and account resets have separate owners.
+fn row_edits(plan: &Plan) -> bool {
+    plan.facts.release_single_session
+        && plan.facts.flat_view.get()
+        && plan.component_def_frames.is_empty()
+        && plan.visit_inputs.is_empty()
+        && !crate::admission::auth::declared(plan)
+        && plan.slots.iter().any(|slot| {
+            plan.repeat_regions(slot.owner)
+                .filter(|&id| {
+                    !crate::route_scroll::router_tabs(plan, id)
+                        && crate::route_scroll::visits(plan, id).is_none()
+                })
+                .nth(1)
+                .is_some()
+        })
+}
+
 /// The cache of the view. A deferred view can supply the caller of a region, which `shared` says.
 pub(crate) fn cache_runtime(
     plan: &Plan,
@@ -1280,6 +1298,7 @@ pub(crate) fn cache_runtime(
         RUNTIME,
         &[
             ("prior", facts.range_prior.get()),
+            ("row-edits", row_edits(plan)),
             ("kept-site", facts.kept_site.get()),
             ("shaped", shaped),
             (
@@ -1423,7 +1442,15 @@ pub(crate) fn scope_runtime(plan: &Plan, instances: &str, slots: Option<usize>) 
         ],
     );
     match slots {
-        Some(slots) => format!("{scopes}let $bv=Array({slots}).fill(0);{instances}"),
+        Some(slots) => {
+            let write = choose(
+                row_edits(plan),
+                "$bv[slot]=new RowEdit($bv[slot],slot,key);",
+                "$bv[slot]++;",
+            );
+            let instances = instances.replace("/*local.write*/", write);
+            format!("{scopes}let $bv=Array({slots}).fill(0);{instances}")
+        }
         None => format!("{scopes}let routeSeen=scopeNew(),acceptedScope=null;"),
     }
 }

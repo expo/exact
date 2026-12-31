@@ -531,7 +531,7 @@ impl Editor {
             ..active.face.clone()
         };
         let control = Control::new(HWND(port.hwnd), &face, 0, Line::interactive)?;
-        control.line.keep_hint_color();
+        control.line.set_form_contrast(active.high_contrast);
         control
             .store()
             .set_typeface(Some(typeface(&control.line, &active, &self.fonts)?))?;
@@ -702,6 +702,12 @@ impl Editor {
                 control.set_limit(open.active.borrow().face.max_length);
                 replaced
             },
+            |_words| {
+                #[cfg(feature = "field-markdown")]
+                return control.toolbar(&Window { port, editor: self }, _words);
+                #[cfg(not(feature = "field-markdown"))]
+                Ok(false)
+            },
         )
     }
 
@@ -785,7 +791,8 @@ impl Open {
         let now = self.active.borrow();
         let area = next.face.area;
         let colors = next.face.contrast();
-        let recolor = control.line.contrast() != colors;
+        let recolor = control.line.contrast() != colors || now.high_contrast != next.high_contrast;
+        control.line.set_form_contrast(next.high_contrast);
         control.line.set_contrast(colors);
         if now.style != next.style {
             control
