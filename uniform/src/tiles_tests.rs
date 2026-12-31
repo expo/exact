@@ -821,6 +821,21 @@ fn a_page_at_rest_lets_go_of_the_pictures_in_its_tiles() {
     assert!(window.tiles.forget().commands.is_empty());
 }
 
+/// The tiles of a part that has ended go to another, whose page can be one that nothing reads.
+#[test]
+fn nothing_is_left_of_a_page_that_is_cleared() {
+    let view = Drawing {
+        unread: Some(exact_painted::APART),
+        ..boxed(filled())
+    };
+    let mut window = Window::new(&rows(4, &[view, boxed(filled())]));
+    window.rest(0);
+    assert_eq!(window.layers.last().unwrap().over, 1);
+    window.tiles.clear();
+    window.rest(0);
+    assert!(window.layers.is_empty(), "{:?}", window.layers);
+}
+
 #[test]
 fn a_page_that_is_cleared_lets_go_of_its_pictures() {
     let mut window = Window::new(&album(40));

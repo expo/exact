@@ -1,13 +1,20 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
-#[cfg(feature = "desktop-app-code")]
+#[cfg(any(
+    feature = "desktop-app-code",
+    all(feature = "queries", feature = "app-code")
+))]
 pub mod app_code;
 mod details;
 mod disclosure;
 #[cfg(feature = "documents-host")]
 pub mod documents;
-#[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
+#[cfg(any(
+    feature = "script",
+    all(feature = "providers", feature = "origin"),
+    all(feature = "app-code", feature = "origin")
+))]
 mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
@@ -198,16 +205,6 @@ struct WindowState {
 }
 
 impl WindowState {
-    fn set_background(&self, pixels: Vec<u8>, size: (u32, u32)) -> Result<(), String> {
-        #[cfg(feature = "world-trial")]
-        if let Some(output) = &self.game_output {
-            return output.paint(&self.ground, pixels, size);
-        }
-        let node = Ground::background(pixels, size);
-        self.ground.imp().node.replace(Some(node));
-        Ok(())
-    }
-
     fn present(&mut self, mut frame: Frame) -> Result<(), String> {
         self.mounts.finish_edit();
         #[cfg(feature = "origin")]

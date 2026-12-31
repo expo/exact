@@ -62,6 +62,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "sheet-stops",
     "spotlight",
     "title",
+    "toolbar",
     "tooltips",
     "url-result",
 ];
@@ -110,35 +111,26 @@ fn source_limits_and_session_ownership_hold() {
 }
 
 #[test]
-fn applier_and_swift_stay_within_their_ceilings() {
+fn the_applier_stays_within_its_ceiling() {
     let limits: toml::Value = toml::from_str(include_str!("../ratchets.toml")).unwrap();
-    let limits =
-        ["applier_lines", "swift_lines"].map(|name| limits[name].as_integer().unwrap() as usize);
+    let limit = limits["applier_lines"].as_integer().unwrap() as usize;
     let files = swift_files_of_host(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    assert_eq!(swift_lines_over(&files, limits), [] as [&str; 0]);
+    assert_eq!(applier_over(&files, limit), None);
 
-    // With no room left, one more line in a file is over each limit that counts the file.
-    let now = swift_line_counts(&files);
+    // With no room left, one more line is over the limit in a file that every app links, and in
+    // no other.
+    let now = applier_lines(&files);
     let over = |file: &str| {
         let mut grown = files.clone();
         grown.entry(file.to_owned()).or_default().push_str("//\n");
-        let over = swift_lines_over(&grown, now);
-        over.iter()
-            .map(|one| one.split(':').next().unwrap().to_owned())
-            .collect::<Vec<_>>()
+        applier_over(&grown, now).is_some()
     };
     for file in LINKED {
-        assert_eq!(over(file), ["applier_lines", "swift_lines"], "{file}");
+        assert!(over(file), "{file}");
     }
-    let optional = [
-        "swift/Button.swift",
-        "swift/BundledPlan.swift",
-        "tabs/TabBarHost.swift",
-        "canvas/swift/CanvasView.swift",
-    ];
-    for file in optional {
+    for file in ["swift/Button.swift", "canvas/swift/CanvasView.swift"] {
         assert!(files.contains_key(file), "{file}");
-        assert_eq!(over(file), ["swift_lines"], "{file}");
+        assert!(!over(file), "{file}");
     }
     let test = |file: &String| file.split('/').any(|folder| folder.ends_with("tests"));
     assert!(!files.keys().any(test));

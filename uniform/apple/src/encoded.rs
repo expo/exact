@@ -308,7 +308,6 @@ mod tests {
             source: "photo".into(),
             fit: 0,
             tint: None,
-            extend: 0,
         };
         let drawing = Drawing {
             node: 1,
@@ -322,7 +321,6 @@ mod tests {
             heading: None,
             colour: None,
             roles: Default::default(),
-            inks: vec![],
             figure: Some(Box::new(Figure::Picture(picture))),
             drawn_by_role: None,
             unread: None,

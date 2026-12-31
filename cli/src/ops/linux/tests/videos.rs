@@ -1,5 +1,5 @@
 //! An app is copied from a presenter, or links one, with the video player only if it has a video.
-use super::super::{api, compile, presenter, providers::app_code_host};
+use super::super::{api, app_code::app_code_host, compile, presenter};
 use std::{fs, path::Path};
 
 const CLIP: &str = "      video \"assets/clip.mp4\" width=320 height=180\n";
@@ -87,7 +87,7 @@ fn seeded_app_code_beside_activities_links_the_player_only_for_a_video() {
         ("app.c", code),
     ];
     both(&files, "text words", |app, plan, video| {
-        let (features, _) = app_code_host(app, plan).unwrap();
+        let (features, _) = app_code_host(app, plan, false).unwrap();
         assert!(features.contains(&"activities"), "{features:?}");
         assert_eq!(features.contains(&"videos"), video, "{features:?}");
     });

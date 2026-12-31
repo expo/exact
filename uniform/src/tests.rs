@@ -26,7 +26,7 @@ use exact_layout::{
 };
 use exact_painted::{Clip, Clipper, Decor, Drawing, Faded, Figure};
 use exact_scene::{
-    Paint, Role, TextColour,
+    Paint, Role,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
 };
 use exact_uniform_text::{BundledShaper, Face, GlyphKey};
@@ -48,7 +48,6 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         heading: None,
         colour: None,
         roles: Default::default(),
-        inks: vec![],
         figure: None,
         drawn_by_role: None,
         unread: None,
@@ -185,7 +184,7 @@ fn a_text_is_in_its_own_colour_or_in_its_schemes() {
     assert_eq!(text(Scheme::Light), [0, 0, 0, 255]);
     assert_eq!(text(Scheme::Dark), [255; 4]);
     let mut text = written("I", &FontStyle::default());
-    text.colour = Some(TextColour::new(7, 0x112233ff, 0x445566ff));
+    text.colour = Some([0x112233ff, 0x445566ff]);
     assert_eq!(
         glyphs(text.clone(), Scheme::Dark, 1.)[0].colour,
         [0x44, 0x55, 0x66, 0xff]
@@ -356,8 +355,6 @@ fn seeded_undrawn_parts_are_refused_by_name() {
             d.figure = Some(Box::new(Figure::Picture(picture)));
         }
     };
-    refused(&shows(|p| p.kind = 2), "a symbol");
-    refused(&shows(|p| p.extend = 1), "beyond its box");
     refused(&shows(|p| p.fit = 6), "unknown way");
 }
 
@@ -904,7 +901,7 @@ fn a_page_with_no_new_glyph_draws_and_uploads_none() {
     let mut host = Host::new();
     let first = host.show(&page(text("one two one two", &style)), 0);
     let kept = host.renderer.atlas.masks.len();
-    assert!((5..=kept).contains(&uploads(&first)));
+    assert!(kept >= 5 && uploads(&first) > 0);
     assert_eq!(uploads(&host.draw(0)), 0);
     let later = host.show(&page(text("one two one", &style)), 0);
     assert_eq!(
@@ -916,6 +913,37 @@ fn a_page_with_no_new_glyph_draws_and_uploads_none() {
     more.extend(text("x", &style));
     host.renderer.show(&page(more)).unwrap();
     assert_eq!(uploads(&host.show(&page(text("x", &style)), 0)), 1);
+}
+
+#[test]
+fn new_masks_side_by_side_are_one_write() {
+    let mut host = Host::new();
+    let mut texels = vec![0; 1024 * 1024];
+    for (letters, most) in [("The quick brown fox", 4), ("jumps over the lazy dog", 5)] {
+        let frame = host.show(&page(text(letters, &FontStyle::default())), 0);
+        assert!((1..=most).contains(&uploads(&frame)));
+        let side = host.renderer.atlas.side;
+        for command in &frame.commands {
+            let Command::WriteTexture(_, Rect { x, y, width, .. }, bytes, pitch, _) = command
+            else {
+                continue;
+            };
+            assert_eq!(width, pitch);
+            let written = &frame.bytes[bytes.offset as usize..][..bytes.length as usize];
+            for (row, line) in (*y..).zip(written.chunks(*width as usize)) {
+                texels[(row * side + x) as usize..][..line.len()].copy_from_slice(line);
+            }
+        }
+        for (key, held) in &host.renderer.atlas.masks {
+            let (Some(mask), Some(place)) = (key.rasterize(), held.place) else {
+                continue;
+            };
+            for (row, line) in (place.at[1]..).zip(mask.coverage.chunks(mask.width as usize)) {
+                let at = (row * side + place.at[0]) as usize;
+                assert_eq!(&texels[at..at + line.len()], line);
+            }
+        }
+    }
 }
 
 #[test]

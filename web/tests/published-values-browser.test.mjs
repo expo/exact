@@ -859,6 +859,35 @@ ${routes}component App:
   });
 }
 
+published('listed pages navigate beside overlapping profile routes', 'listed-profiles', `routes nav:
+  home "/" render=build
+  docsPage "/en/docs/:slug" render=build pages=["auctions", "payments-fees"]
+  studio "/studio/:id" render=cached
+  profile "/:username" render=cached
+  profileArt "/:username/art" render=cached
+component App:
+  view:
+    column:
+      if top(nav).name == "docsPage":
+        h1 top(nav).params.slug
+        link "Fees" href=path("docsPage", "payments-fees")
+      else:
+        h1 top(nav).name
+`, '/en/docs/auctions', async page => {
+  await heading(page, 'auctions');
+  await page.getByRole('link', {name: 'Fees'}).click();
+  await heading(page, 'payments-fees');
+  expect(new URL(page.url()).pathname).toBe('/en/docs/payments-fees');
+  const built = await page.request.get(page.url());
+  expect(await built.text()).toContain('payments-fees</h1>');
+  await page.reload();
+  await heading(page, 'payments-fees');
+  for (const [path, owner] of [['/studio/art', 'studio'], ['/someone/art', 'profileArt']]) {
+    await page.goto(new URL(path, page.url()).href);
+    await heading(page, owner);
+  }
+});
+
 // The link opens the help page in the document of the first page.
 const home = 'home "/" render', help = 'help "/help" render';
 for (const [what, name, routes, parts, path = '/'] of [

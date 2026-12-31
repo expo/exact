@@ -485,6 +485,8 @@ component App:
       button "Done" aria-keyshortcuts="Escape" press=leave
 ```
 
+In [a Windows test](../testing.md), give `captureScreens()` a PNG with `answer call "captureScreens" with {"image":"display.png"}` as the first step. Without a picture the call fails. The test program never captures your desktop.
+
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
 To read the pixels in a Windows Rust canvas, add `"fs.read app:/data/modules/screen-capture"` to the grants in `app.json`. Pass the address with `canvas surface=editor(source=d.image)` and declare `Arg::string("source")` in the drawer’s `ARGS`. In `Surface::args`, open the PNG while the snapshot is live.
@@ -592,14 +594,14 @@ $to.Dispose(); $copy.Dispose()
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
-| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date and time inputs |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines) | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input | `showPicker` with the `id` of another control |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
 | Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
-| Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
+| Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button), and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, pictures and links inside a system menu |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
@@ -694,7 +696,7 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 
 ## Play part of a video
 
-You can bundle one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path on the `video`. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
+You can bundle one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path on the `video`. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `pictureCache` cannot play one.
 
 ```contract
 component App:
@@ -1129,12 +1131,14 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 Try the app on the oldest computer you support. By default, Windows draws the page with the CPU, so a very large window full of text costs more there.
 
-An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
+An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU.
 
 On the boxes, buttons and text that it draws, the uniform renderer shows these [state styles](../styles.md#states). A `transition` eases the `background-color`, the `opacity` and the `scale` that they set, and any other change shows at once:
 
 - `:hover` and `:focus-visible` draw `background-color`, `color`, `border-color`, `opacity` and `scale`, on the element or a named child (`#name:`). `exact check windows` accepts `box-shadow` and `outline`, but they draw nothing.
 - `:active` draws `background-color`, `opacity` and `scale`. `exact check windows` refuses `color`, `cursor` and `#name:` there.
-- In a Windows contrast theme, the system's colours replace the colours that these states set. Their `opacity` still applies.
+- In a Windows contrast theme, the system's colours replace the page's, and those that these states set. Their `opacity` still applies. Gradients, `box-shadow` and `text-shadow` are not drawn, and a button with a background gets an edge.
+
+It also draws what `exact check windows` refuses in other apps: gradients in the [`background-image`](../styles.md#layer-gradients-behind-a-container) of a box, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), `blur()`, and `dashed` and `dotted` borders. The host paints the box of a text field, a checkbox and each other control except a button. Put these styles on a box around such a control.
 
 The host has been tried on Windows 11 on x64 and Arm. Windows 10 and signed delivery are still being qualified. Windows does not [show a game in an app](index.md#not-there-yet) yet.

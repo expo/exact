@@ -2,7 +2,7 @@
 // navigation is reset (LLP 1192 D1). It has the host of js/ts-build/src/exact-actor.mjs, so it can
 // do nothing after its end.
 const $clientSources=/*sources*/,$clientSockets=/*sockets*/;
-let $client=null/*reset{*/,$clientReset=false,$clientNext=0/*}else{*//*}reset*/;
+let $client=null;
 // The actor can end between a call and the first read of its result.
 class $clientReader{
   constructor(iterator,signal){
@@ -121,7 +121,7 @@ function $clientOpen(){
   ready.catch(()=>{if($client===client)$clientEnd();});
   return client;
 }
-function $clientEnd(){$client?.end();$client=null;}
+function $clientEnd(){$client?.end();$client=null;/*trusted{*/$page=null;/*}else{*//*}trusted*/$appModP?.then(m=>m['exact:close']?.(),()=>{});}
 /*restart{*/// Invalidate the whole family if one member still depends on the client.
 function $clientRestart(readers=$readers){
   for(const [i,row]of resources.entries()){
@@ -152,32 +152,8 @@ function $clientFence(move){
   turn(move);
   /*}restart*/
 }
-/*}else{*//*}guards*//*reset{*/// A field can take back the reset of the turn around it, and then a visit from before it is still there.
-const $clientEnds=()=>$client&&$clientReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$clientNext);
-/*restart{*/function $clientGates(saved){
-  if($clientEnds()){
-    /*blur{*/// The turn around this one has cleared the rows and asked again.
-    if(Array.isArray($clientReset))return;
-    if(!routeBlur.field)$clientReset=saved.resources;
-    /*}else{*//*}blur*/$clientRestart();
-  }/*blur{*/else if(Array.isArray(saved.client)){
-    // Blur restored a visit. Run its gates from the outer turn's committed reads.
-    for(const [i,row]of resources.entries()){
-      const before=saved.client[i];
-      // A reset does not clear pages, and a copy would lose their computed value.
-      if(row.pageLimit)continue;
-      if($clientSources.includes(before?.source))resources[i]={...before};
-      else if($clientSources.includes(row.source))resources[i]={free:row.family};
-    }
-    $clientReset=false;
-  }/*}else{*//*}blur*/
-}
-/*}else{*//*}restart*/// Before the committed turn sends, so that its own calls reach the next client.
-function $clientTurn(){
-  if($clientEnds())$clientEnd();
-  $clientReset=false;
-  $clientNext=nav.next;
-}
+/*}else{*//*}guards*//*reset{*/// Before the committed turn sends, so that its own calls reach the next client.
+function $clientTurn(){if($client&&$ended())$clientEnd();}
 /*}else{*//*}reset*/addEventListener('pagehide',({persisted})=>{if(!persisted)$clientEnd();});
 r.addEventListener('exact-retire',$clientEnd);
 const $clientCode=()=>$appModP??=/*load*/.catch(e=>{$appModP=null;throw e;});

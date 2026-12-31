@@ -533,7 +533,8 @@ impl Modules {
                 }
             }
         } else if trusted && app.join("app.ts").is_file() {
-            let (text, names) = crate::app_data::types::signatures(plan, map)?;
+            let exclude = exact_library_build::sources(app).unwrap_or_default();
+            let (text, names) = crate::app_data::types::signatures_excluding(plan, map, &exclude)?;
             if file_picker || shares_files || shows_file || saves_file || !names.is_empty() {
                 account_named = account;
                 let handlers: Vec<_> = [

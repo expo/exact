@@ -276,21 +276,26 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
     }
     let kinds = scroll_kinds(plan);
     let places = crate::route_scroll::places(plan);
-    if places {
-        let selector = resource::quote(&scroll_selector(plan, &kinds, true));
-        script.push_str(&format!("const regionScrollers={selector};"));
-    }
-    let private = private_paths(plan).then(|| private_pattern(plan)).flatten();
-    if let Some(pattern) = &private {
-        script.push_str(&format!("const privateKey={pattern};"));
-    }
-    let (nodes, _) = crate::route_scroll::capture_nodes(
+    let (nodes, inert) = crate::route_scroll::capture_nodes(
         plan,
         &kinds,
         Some("r.inert||r.hidden?[]:r.querySelectorAll(regionScrollers)"),
         "[routePath(n),n.scrollLeft,n.scrollTop,null]",
         false,
     );
+    if places {
+        let mut selector = scroll_selector(plan, &kinds, !inert);
+        if inert {
+            let blocked = crate::route_scroll::CAPTURE_BLOCKED;
+            selector = crate::route_scroll::within_page(&selector, blocked);
+        }
+        let selector = resource::quote(&selector);
+        script.push_str(&format!("const regionScrollers={selector};"));
+    }
+    let private = private_paths(plan).then(|| private_pattern(plan)).flatten();
+    if let Some(pattern) = &private {
+        script.push_str(&format!("const privateKey={pattern};"));
+    }
     let capture = crate::control_emission::parts(
         include_str!("region-capture.js"),
         &[("capture-nodes", &nodes)],

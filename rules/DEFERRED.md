@@ -171,7 +171,7 @@ than the beta still needs that reason answered.
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps. On Linux it covers the autostart entry of an app without a collection.
-- **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer. The owner also released Android front camera capture and tracking from app-supplied frames.
+- **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer. The same waiver covers macOS camera capture and Vision estimates of facial weights and head rotation. It also covers Android front camera capture and tracking from app-supplied frames.
 - **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS and face detection in still pictures on Android under the same waiver. The owner also released `cropImage` for visitor photo uploads on iOS, macOS, Android and the web, and `resizeImage` for photo uploads on the same hosts (LLP 1172.008.004). Telling whose face it is stays out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still and moving shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
@@ -201,7 +201,9 @@ than the beta still needs that reason answered.
   On every host, two capture patterns may overlap in a table of plain
   literals and untyped captures. The earlier row must hold
   the literal at the first literal versus capture position. It owns the
-  shared URLs. Redirects and static pages remain excluded.
+  shared URLs. The owner waiver of 2026-12-23 also admits static pages
+  alongside these routes when each listed URL opens its declared route.
+  Redirects cannot share a URL with an active page.
 
 - **Web session admission** (LLP 1172.025 A2a). Granted on 2026-12-19
   under the owner's delegation, pending ratification. The CLI and session
@@ -703,6 +705,7 @@ than the beta still needs that reason answered.
   in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
   ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`). The owner waiver of
   2026-12-23 releases `exact push macos` for signed updates of direct Mac releases.
+  Under the same waiver the owner released an ideal content size for Window → Zoom.
 - **App-owned native views and modules (`LLP 1024`) and Web `<video>` / `<audio>` playback (`LLP 1042`)**
   (owner waiver 2026-12-11): enables app-owned custom hyphenated elements declared in `app.json`
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple

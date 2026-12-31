@@ -29,6 +29,7 @@ exact-scene = { path = "../../scene" }
 jni = { version = "0.22.4", default-features = false }
 
 [dev-dependencies]
+exact-gpu-device = { path = "../../gpu/device" }
 exact-uniform = { path = ".." }
 exact-painted = { path = "../../painted" }
 exact-scene = { path = "../../scene" }

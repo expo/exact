@@ -1459,6 +1459,7 @@ pub(crate) fn runtime_for(
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
+        ("split-editor", editor(plan)),
         ("split-field", field),
         ("split-covered", covered),
         ("split-columns", plan.reads_split() || field || covered),

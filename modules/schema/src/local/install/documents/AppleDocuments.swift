@@ -27,6 +27,8 @@ import os
 
 final class DocumentsModule: ExactModule {
   private var chosen: [String: URL] = [:]
+  /// The folder that holds the app's `data` folder.
+  var support = DocumentsModule.applicationSupport()
 
   static func contentTypes(_ names: [String]) throws -> [UTType] {
     guard !names.isEmpty else { return [.data] }
@@ -81,6 +83,58 @@ final class DocumentsModule: ExactModule {
     return try await accept(urls)
   }
 
+  func createDocument(context call: CallContext, args: LocalDocuments_CreateDocumentArgs)
+    async throws -> [ChosenDocument]
+  {
+    let name = try Self.fileName(args.name, mime: args.mime)
+    let start = args.startIn.flatMap { chosen[$0] }?.deletingLastPathComponent()
+    #if os(macOS)
+      let urls: [URL] = try await context.present(call) { owner, reply in
+        let panel = NSSavePanel()
+        panel.directoryURL = start
+        panel.nameFieldStringValue = name
+        panel.beginSheetModal(for: owner) { result in
+          reply.send(result == .OK ? panel.url.map { [$0] } ?? [] : [])
+        }
+        return { panel.cancel(nil) }
+      }
+      for url in urls { try Data().write(to: url) }
+    #else
+      // The picker copies a file that exists. It answers with the URL of the copy.
+      let files = FileManager.default
+      let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try files.createDirectory(at: folder, withIntermediateDirectories: false)
+      defer { try? files.removeItem(at: folder) }
+      let empty = folder.appendingPathComponent(name)
+      try Data().write(to: empty)
+      let urls: [URL] = try await context.present(call) { owner, reply in
+        let picker = UIDocumentPickerViewController(forExporting: [empty], asCopy: true)
+        picker.directoryURL = start
+        let choice = Choice(reply)
+        picker.delegate = choice
+        owner.present(picker, animated: true)
+        return { [choice] in
+          withExtendedLifetime(choice) { picker.dismiss(animated: false) }
+        }
+      }
+    #endif
+    return try await accept(urls)
+  }
+
+  /// The name that the picker offers, with the extension of `mime` if it has none.
+  static func fileName(_ name: String, mime: String) throws -> String {
+    guard !name.isEmpty, name != ".", name != "..", !name.utf8.contains(0),
+      !name.utf8.contains(UInt8(ascii: "/"))
+    else {
+      throw ModuleCallError.invalidArgument(
+        field: "name", detail: "Use a file name without a folder.")
+    }
+    guard (name as NSString).pathExtension.isEmpty,
+      let ending = UTType(mimeType: mime)?.preferredFilenameExtension
+    else { return name }
+    return "\(name).\(ending)"
+  }
+
   func accept(_ urls: [URL]) async throws -> [ChosenDocument] {
     var documents: [ChosenDocument] = []
     for url in urls {
@@ -106,7 +160,7 @@ final class DocumentsModule: ExactModule {
     return documents
   }
 
-  private func file(_ id: String) throws -> URL {
+  fileprivate func file(_ id: String) throws -> URL {
     guard let url = chosen[id] else { throw CocoaError(.fileReadNoPermission) }
     return url
   }
@@ -141,9 +195,60 @@ final class DocumentsModule: ExactModule {
   }
 }
 
+extension DocumentsModule {
+  func exportDocument(context: CallContext, args: LocalDocuments_ExportDocumentArgs) async throws
+    -> Bool
+  {
+    let url = try file(args.id)
+    let source = try Self.appFile(args.path, in: support)
+    return try await coordinated(url, writing: true) { file in
+      // Opened first, because opening the document empties it.
+      let input = try openFile(source, O_RDONLY, links: O_NOFOLLOW_ANY)
+      defer { try? input.close() }
+      let output = try openFile(file, O_WRONLY)
+      try output.truncate(atOffset: 0)
+      while try autoreleasepool(invoking: {
+        guard let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty else { return false }
+        try output.write(contentsOf: chunk)
+        return true
+      }) {}
+      try output.close()
+      return true
+    }
+  }
+
+  /// The place of a file such as `app:/data/export.csv`.
+  static func appFile(_ path: String, in support: String?) throws -> URL {
+    let names = path.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
+    guard path.hasPrefix("app:/data/"),
+      !path.utf8.contains(where: { $0 == 0 || $0 == UInt8(ascii: "%") || $0 == UInt8(ascii: "\\") }
+      ),
+      names.allSatisfy({
+        !$0.isEmpty && !$0.elementsEqual(".".utf8) && !$0.elementsEqual("..".utf8)
+      })
+    else {
+      throw ModuleCallError.invalidArgument(field: "path", detail: "Name a file in app:/data/.")
+    }
+    guard let support else { throw CocoaError(.fileNoSuchFile) }
+    return URL(fileURLWithPath: support + "/" + path.dropFirst("app:/".count))
+  }
+
+  private static func applicationSupport() -> String? {
+    // The home folder of an iPhone app can be behind a link, and a path to open can hold none.
+    guard let base = realpath(NSHomeDirectory(), nil) else { return nil }
+    defer { free(base) }
+    let support = "\(String(cString: base))/Library/Application Support"
+    #if os(macOS)
+      return Bundle.main.bundleIdentifier.map { "\(support)/\($0)" }
+    #else
+      return support
+    #endif
+  }
+}
+
 // Never create a missing file or follow a replacement link when access has gone.
-private func openFile(_ url: URL, _ flags: Int32) throws -> FileHandle {
-  let fd = open(url.path, flags | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+private func openFile(_ url: URL, _ flags: Int32, links: Int32 = O_NOFOLLOW) throws -> FileHandle {
+  let fd = open(url.path, flags | links | O_NONBLOCK | O_CLOEXEC)
   guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
   let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
   var info = stat()

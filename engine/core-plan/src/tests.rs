@@ -286,6 +286,22 @@ const APPKIT_WHEEL_KEYS: &str =
     "prop.navigationHistory handlers.event.wheel handlers.event.historyswipe";
 
 #[test]
+fn writing_tools_follow_the_selected_reader_and_repairs_stay_in_tools() {
+    assert_eq!(
+        catalog::PROPS
+            .iter()
+            .any(|&(_, name)| name == "writingTools"),
+        crate::support::WRITING_SUGGESTIONS
+    );
+    for key in ["prop.writingTools", "prop.writingSuggestions"] {
+        assert_eq!(
+            crate::lists::repair_for(key).is_some(),
+            !cfg!(exact_core_product)
+        );
+    }
+}
+
+#[test]
 fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     use exact_core::style_ir::StylePropId;
     let format: serde_json::Value =
@@ -802,7 +818,8 @@ component App:
         if mobile {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
-        if apple || host == AdmissionHost::AndroidCanvas {
+        let apple_canvas = apple || host == AdmissionHost::AndroidCanvas;
+        if apple_canvas {
             assert!(expected.insert("prop.textAxis".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
@@ -812,8 +829,8 @@ component App:
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), mobile);
-        assert!(mobile || expected.remove(start));
+        assert_eq!(lookup(start).is_some(), apple_canvas);
+        assert!(apple_canvas || expected.remove(start));
         for key in [
             "style.max_text_size",
             "style.content_transition",
@@ -836,6 +853,7 @@ component App:
             assert!(expected.insert("prop.keyboardAccessory".into()));
         }
         if apple && crate::support::WRITING_SUGGESTIONS {
+            assert!(expected.insert("prop.writingTools".into()));
             assert!(expected.insert("prop.writingSuggestions".into()));
         }
         for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"]

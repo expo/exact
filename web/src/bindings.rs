@@ -335,12 +335,17 @@ pub(crate) fn value(
 
 pub(crate) struct ValueBinding {
     js: String,
+    choice: Option<Box<crate::expr::StyleChoice>>,
     cache: Option<(BindingsId, crate::derive::BindingInputs)>,
 }
 
 impl ValueBinding {
     fn plain(js: String) -> Self {
-        Self { js, cache: None }
+        Self {
+            js,
+            cache: None,
+            choice: None,
+        }
     }
 
     fn emit(self, plan: &Plan, scope: &Scope, census: &mut crate::census::Census) -> String {
@@ -400,6 +405,7 @@ fn prepare_value(
     }
     Ok(ValueBinding {
         js: value,
+        choice: None,
         cache: Some((id, inputs)),
     })
 }
@@ -604,6 +610,8 @@ fn version_inputs(
 ) -> Result<VersionInputs, String> {
     let mut values = BTreeSet::new();
     let mut fields = BTreeMap::new();
+    // A visit may read the item outside the arm that reads the surface field.
+    let mut reads_row = matches!(kind, Version::Resource | Version::Membership(_));
     if kind.is_view() && plan.facts.replies.reads_live_markdown(&codes) {
         values.insert("!!liveReader".to_owned());
     }
@@ -618,6 +626,7 @@ fn version_inputs(
     };
     let mut slots = BTreeMap::new();
     let mut comparisons = BTreeMap::new();
+    let mut labels = BTreeMap::new();
     let mut choices = Vec::new();
     let mut lookups = Vec::new();
     // Rows at different depths can share one body, where its index names a different row for each.
@@ -639,6 +648,7 @@ fn version_inputs(
                 callback_end = callback_end.max(i.args[0] as usize);
             }
             let callback = i.pc < callback_end;
+            reads_row |= matches!(i.op, Opcode::LoadItem | Opcode::LoadIndex);
             let id = i.args[0] as u32;
             let count = if kind != Version::Resource
                 && !callback
@@ -652,6 +662,15 @@ fn version_inputs(
                 if let Some(count) = count.filter(|_| crate::derive::validates(plan, id)) {
                     record_count(crate::derive::call(plan, id, scope)?, count);
                     continue;
+                }
+                // A single label test needs only the result of the comparison.
+                // A second label or a direct read keeps the full value.
+                if !callback && count.is_none() {
+                    if let Some(label) = comparisons::derived_label(plan, id, kind, &mut ops) {
+                        if *labels.entry(id).or_insert(label) == label {
+                            continue;
+                        }
+                    }
                 }
                 let field = ops
                     .next_if(|next| next.op == Opcode::Field)
@@ -740,7 +759,9 @@ fn version_inputs(
                         let root = slot.owner.is_none();
                         if root && !callback && count.is_none() {
                             if let Some(lookup) = ops.peek().and_then(|next| {
-                                row_entry(plan, scope, arm, kind, &bytes[next.pc..])
+                                let rest = &bytes[next.pc..];
+                                row_entry(plan, scope, arm, kind, rest)
+                                    .or_else(|| crate::derive::fixed_lookup(rest))
                             }) {
                                 ops.find(|i| i.op == Opcode::Call);
                                 lookups.push((format!("s{index}"), lookup));
@@ -785,28 +806,11 @@ fn version_inputs(
             if i.op == Opcode::LoadResource
                 && plan.pagination(exact_plan::ResourcesId(id)).is_none()
             {
-                use exact_plan::TypeKind::{Bool, List, Number, String};
-                let reply = &plan.resources[id as usize];
-                // At the root a scalar label can share its parent's whole-reply check.
-                let repeated = scope
-                    .frame_region(0)
-                    .is_some_and(|row| plan.region(row).kind == exact_plan::RegionKind::Each);
                 let field = ops
                     .peek()
                     .filter(|op| op.op == Opcode::Field)
-                    .map(|op| op.args[0] as usize)
-                    .filter(|&key| {
-                        plan.field_type(reply.ty, key).is_some_and(|field| {
-                            let kind = plan.type_(field).kind;
-                            kind == List
-                                || repeated
-                                    && !plan.facts.development
-                                    && matches!(kind, String | Bool | Number)
-                                    && plan.type_(reply.ty).fields.len > 1
-                                    && !callback
-                                    && reply.each.is_empty()
-                                    && !crate::resource::sources::platform(plan, reply)
-                        })
+                    .and_then(|op| {
+                        records::resource_field(plan, scope, id, op.args[0] as usize, callback)
                     });
                 // A visit arm may read one field while the enclosing view reads several.
                 // Mark both as active so the visit guard also keeps the whole resource.
@@ -829,12 +833,14 @@ fn version_inputs(
     // Keep one input per resource even on a view that reads many fields.
     values.extend(fields.into_iter().map(|(value, field)| match field {
         Some(_) if matches!(kind, Version::Membership(view) if view.contains(&value)) => value,
-        Some(key) => format!("{value}?.[{key}]"),
-        None => value,
+        Some((key, needs_row)) if !needs_row || reads_row => format!("{value}?.[{key}]"),
+        _ => value,
     }));
     for (index, fields) in slots {
         fields.project(format!("s{index}"), scope, kind, false, &mut values);
     }
+    labels.retain(|id, _| !derives.contains_key(id));
+    comparisons::project_labels(plan, scope, kind, labels, &mut values, &mut choices)?;
     for record in derives.into_values().flatten() {
         record.project(plan, scope, kind, &mut values);
     }
@@ -859,18 +865,16 @@ fn version_inputs(
             }));
         }
     }
-    // A full text or list read covers its count. Membership reuses that
-    // input to stay a suffix of the visible view.
-    for (value, count) in counts {
+    // A full text or list read covers its count and its items. Membership
+    // reuses that input to stay a suffix of the visible view.
+    let counts = counts
+        .into_iter()
+        .map(|(value, count)| (value, count.field().into_owned()));
+    for (value, read) in counts.chain(lookups) {
         if matches!(kind, Version::Membership(view) if view.contains(&value)) {
             values.insert(value);
         } else if !values.contains(&value) {
-            values.insert(format!("{value}{}", count.field()));
-        }
-    }
-    for (list, lookup) in lookups {
-        if !values.contains(&list) {
-            values.insert(format!("{list}{lookup}"));
+            values.insert(format!("{value}{read}"));
         }
     }
     // A direct read anywhere in the subtree already invalidates the row on every move.
@@ -897,7 +901,7 @@ fn version_inputs(
     Ok(VersionInputs { values, router })
 }
 
-fn node_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
+pub(crate) fn node_inputs<'a>(plan: &'a Plan, site: NodesId) -> impl Iterator<Item = Code> + 'a {
     binding_inputs(plan, site).chain(other_inputs(plan, site))
 }
 
@@ -1294,11 +1298,21 @@ pub(crate) fn cache_runtime(
     // The only region returned a kept group. No other cache owns it.
     let single =
         root_only && shaped && plan.regions.len() == 1 && facts.fixed_text_range.get() && !viewport;
+    // Retained replies often differ late in the same list. A hint only
+    // changes the comparison order. Clear it during recursion so a stale
+    // index cannot double the walk at each level of an equal nested list.
+    let edits = row_edits(plan);
+    let cuts = viewport
+        && facts.flat_view.get()
+        && facts.keeps_records.get()
+        && !edits
+        && records::indexed_reply(plan);
     let cache = select(
         RUNTIME,
         &[
             ("prior", facts.range_prior.get()),
-            ("row-edits", row_edits(plan)),
+            ("row-edits", edits),
+            ("cuts", cuts),
             ("kept-site", facts.kept_site.get()),
             ("shaped", shaped),
             (

@@ -263,10 +263,7 @@ impl Viewport {
         let Some(slot) = self.targets.tree.0.lock().unwrap().upgrade() else {
             return;
         };
-        // A frame from before the client arrived has no places.
-        if places.is_empty() {
-            return;
-        }
+        // Hiding the last element publishes an empty tree to existing clients.
         let grid = Grid::new(host.size(), self.shown);
         let written = |node| {
             #[cfg(feature = "forms")]
@@ -357,15 +354,15 @@ impl Viewport {
 }
 
 /// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
-pub(super) fn visible_text(scene: &Snapshot, node: u32) -> String {
+pub(super) fn visible_text<C: Sources>(host: &Host<C>, node: u32) -> String {
     let mut all = String::new();
-    words(scene, node, &mut all);
+    words(host.snapshot(), &|id| host.hides(id), node, &mut all);
     // A paragraph with no shown text leaves its separator behind.
     all.truncate(all.trim_end().len());
     all
 }
 
-pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
+pub(super) fn words(scene: &Snapshot, hides: &dyn Fn(u32) -> bool, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
     if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() && !out.ends_with(' ') {
@@ -376,8 +373,10 @@ pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
     }
     for &child in scene.item(node).map_or(&[][..], |i| &i.children) {
         let authored = scene.row::<Authored>(child);
-        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0) {
-            words(scene, child, out);
+        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0)
+            && !hides(child)
+        {
+            words(scene, hides, child, out);
         }
     }
 }
@@ -428,7 +427,7 @@ fn build<C: Sources>(
         });
         for id in ids.split_ascii_whitespace() {
             if let Some(text) = named.find(scene, node, id) {
-                words(scene, text, all);
+                words(scene, &|id| host.hides(id), text, all);
             }
         }
     };
@@ -582,13 +581,16 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     let item = scene.item(node)?.node;
     let meta = host.companion().nodes.get(&node);
     let tag = meta.and_then(|m| m.semantic_tag.as_deref());
-    let label = || scene.name(node).unwrap_or_default();
+    let label = || {
+        let name = scene.name_without(node, |id| host.hides(id));
+        name.unwrap_or_default()
+    };
     let content = || {
         let name = label();
         if !name.is_empty() {
             return name;
         }
-        visible_text(scene, node)
+        visible_text(host, node)
     };
     if SceneKind::of(item.kind) == Some(SceneKind::Field) {
         let secure = meta.is_some_and(|m| m.secure);

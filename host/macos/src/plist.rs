@@ -26,25 +26,23 @@ pub fn render_info_plist_with_fonts(
     config: &MacosAppConfig,
     has_bundled_fonts: bool,
 ) -> Result<String, String> {
+    config.validate()?;
     let mut titles = String::new();
-    menu_titles(
-        &mut titles,
-        "ExactMenuTitles",
-        &config.lang,
-        !config.documents.is_empty(),
-    );
+    menu_titles(&mut titles, "ExactMenuTitles", &config.lang, config);
     render(config, has_bundled_fonts, &titles, &[])
 }
 
 /// The standard menu titles in `lang`, unless they are the English ones.
-fn menu_titles(xml: &mut String, key: &str, lang: &str, packages: bool) {
+fn menu_titles(xml: &mut String, key: &str, lang: &str, config: &MacosAppConfig) {
     let titles = crate::menu_titles::for_language(lang);
     if !titles.is_empty() {
         writeln!(xml, "  <key>{}</key>\n  <dict>", xml_escape(key)).unwrap();
         for (name, title) in titles {
-            string_entry(xml, name, title);
+            if *name != "Zoom" || config.has_ideal_size(None) {
+                string_entry(xml, name, title);
+            }
         }
-        if packages {
+        if !config.documents.is_empty() {
             for (name, title) in crate::menu_titles::package_titles(lang) {
                 string_entry(xml, name, title);
             }
@@ -58,7 +56,7 @@ fn localized_menu_titles(
     xml: &mut String,
     plan: &exact_plan::Plan,
     tables: &[&str],
-    packages: bool,
+    config: &MacosAppConfig,
 ) {
     let translated = |table: &&str| !crate::menu_titles::for_language(table).is_empty();
     if !tables.iter().any(translated) {
@@ -71,7 +69,7 @@ fn localized_menu_titles(
     xml.push_str("  </array>\n");
     xml.push_str("  <key>ExactMenuTitles</key>\n  <dict>\n");
     for table in tables {
-        menu_titles(xml, table, table, packages);
+        menu_titles(xml, table, table, config);
     }
     xml.push_str("  </dict>\n");
     if plan.chooses_locale() {
@@ -129,13 +127,20 @@ pub(crate) fn render_plan_plist(
             string_entry(&mut menus, key, value);
         }
     }
-    let documents = !config.documents.is_empty();
-    match crate::menu_titles::languages(plan, &config.lang).as_slice() {
-        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang, documents),
-        tables => localized_menu_titles(&mut menus, plan, tables, documents),
-    }
     let mut config = config.clone();
     packages.list_service_types(&mut config.info_keys);
+    config.validate()?;
+    // A shared development host decides whether to offer Zoom from the bundle.
+    for (name, window) in &mut config.named_windows {
+        if !window.named_zoom(name, Some(plan)) {
+            window.ideal_width = None;
+            window.ideal_height = None;
+        }
+    }
+    match crate::menu_titles::languages(plan, &config.lang).as_slice() {
+        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang, &config),
+        tables => localized_menu_titles(&mut menus, plan, tables, &config),
+    }
     render(&config, has_bundled_fonts, &menus, languages)
 }
 
@@ -145,7 +150,6 @@ fn render(
     menus: &str,
     languages: &[String],
 ) -> Result<String, String> {
-    config.validate()?;
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -265,6 +269,12 @@ fn render(
     let window = &config.window;
     flag(&mut xml, "keepRunning", window.keep_running, "    ");
     flag(&mut xml, "compactToolbar", window.compact_toolbar, "    ");
+    flag(
+        &mut xml,
+        "autoHideToolbar",
+        window.auto_hide_toolbar,
+        "    ",
+    );
     flag(&mut xml, "hiddenTitle", window.hidden_title, "    ");
     if !window.traffic_lights {
         xml.push_str("    <key>trafficLights</key><false/>\n");
@@ -390,19 +400,63 @@ pub(crate) fn bundle_entitlements_with_extra(
 fn menu_titles_keep_the_whole_table_name_for_language_matching() {
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let mut xml = String::new();
-    localized_menu_titles(&mut xml, &plan, &["en", "fr"], true);
+    let plain_config = MacosAppConfig::defaults_for("sample");
+    let mut plain = String::new();
+    menu_titles(&mut plain, "ExactMenuTitles", "ja", &plain_config);
+    let config = MacosAppConfig::parse_json(
+        r#"{"host":{"macos":{
+            "document":{"name":"Lesson","type":"org.example.lesson","extension":"lesson"},
+            "window":{"idealWidth":900,"idealHeight":700}
+        }}}"#,
+        "sample",
+    )
+    .unwrap();
+    localized_menu_titles(&mut xml, &plan, &["en", "fr"], &config);
     assert!(xml.is_empty());
-    localized_menu_titles(&mut xml, &plan, &["en", "ja-u-hc-h23"], true);
+    localized_menu_titles(&mut xml, &plan, &["en", "ja-u-hc-h23"], &config);
     assert!(!xml.contains("CFBundleLocalizations"));
     assert!(xml.contains("<string>ja-u-hc-h23</string>"));
     assert!(xml.contains("<key>ja-u-hc-h23</key>"));
-    let mut plain = String::new();
-    menu_titles(&mut plain, "ExactMenuTitles", "ja", false);
-    for title in ["新規", "複製", "保存した状態に戻す…"] {
+    for title in ["新規", "複製", "保存した状態に戻す…", "拡大／縮小"] {
         assert!(!plain.contains(&format!("<string>{title}</string>")));
         assert!(
             xml.contains(&format!("<string>{title}</string>")),
             "{title}"
         );
+    }
+}
+
+#[test]
+fn only_an_app_that_can_open_the_named_window_offers_zoom() {
+    let config = MacosAppConfig::parse_json(
+        r#"{"lang":"ja","host":{"macos":{"window":{"named":{
+            "draft":{"idealWidth":720,"idealHeight":540}
+        }}}}}"#,
+        "sample",
+    )
+    .unwrap();
+    for (link, zoom) in [
+        (r#"text "Hello""#, false),
+        (r#"link "Other" href="/" target="other""#, false),
+        (
+            r#"link "Other" href="https://example.org" target="draft""#,
+            false,
+        ),
+        (r#"link "Draft" href="/" target="draft""#, true),
+        (
+            r#"link "New" href="/" target=(top(nav).name == "home" ? "draft" : "_blank")"#,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "routes nav:\n  home \"/\"\n\ncomponent App:\n  view:\n    {link}\n"
+        ))
+        .unwrap();
+        let selected = crate::select::select_for_plan(&plan, &config, true);
+        let xml = render_plan_plist(&config, false, &plan, &Default::default(), None, false, &[])
+            .unwrap();
+        assert_eq!(selected.ideal_window_size, zoom, "{link}");
+        assert_eq!(xml.contains("<key>Zoom</key>"), zoom, "{link}");
+        assert_eq!(xml.contains("<key>idealWidth</key>"), zoom, "{link}");
     }
 }

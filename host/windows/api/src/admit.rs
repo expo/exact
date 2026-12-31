@@ -109,6 +109,7 @@ const PROPS: &[PropId] = {
         Type,
         Id,
         TestId,
+        RetainFocus,
         SemanticTag,
         Lang,
         Disabled,
@@ -302,6 +303,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("haptic", 1),
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
+    ("format", 2),
+    ("format", 3),
     ("setRangeText", 2),
     ("setRangeText", 4),
     ("setRangeText", 5),
@@ -652,6 +655,14 @@ impl Report<'_> {
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if kind == NodeType::TextInput && binding.is_prop(PropId::Markup) {
+                if literal(self.plan, node, PropId::SemanticTag) != Some("textarea")
+                    || !matches!(binding.direct_text(self.plan), Some("markdown" | "none"))
+                {
+                    self.refuse("On Windows use literal `markup=\"markdown\"` on a `textarea` or omit `markup`.".into(), Some(site));
+                }
+                continue;
+            }
             if binding.is_prop(PropId::Decorations) {
                 if kind != NodeType::TextInput {
                     self.refuse("Windows draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web.".into(), Some(site));
@@ -829,7 +840,7 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if matches!(prop, PropId::KeyboardContext | PropId::KeyboardAccessory | PropId::TextAxis | PropId::Screencapture | PropId::Screenbrightness) => {
+                        None if matches!(prop, PropId::WritingTools | PropId::KeyboardContext | PropId::KeyboardAccessory | PropId::TextAxis | PropId::Screencapture | PropId::Screenbrightness) => {
                             exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
@@ -953,13 +964,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     };
     #[cfg(not(feature = "video"))]
     let video = false;
-    if video && app.uniform {
-        report.refuse(
-            "Exact's renderer does not draw a `video` on Windows. Remove `renderer` from app.json."
-                .into(),
-            None,
-        );
-    }
     #[cfg(feature = "surfaces")]
     for row in plan.surfaces.iter() {
         let name = plan.str(row.name);
@@ -970,6 +974,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
     }
+    report.visibility();
     let status = plan_uses_menu_placement(plan, "status");
     let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -1057,6 +1062,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
     });
     exact_core_plan::any_command(plan, |name, arity| {
+        if name == "format"
+            && !plan
+                .nodes
+                .iter()
+                .any(|n| exact_core_plan::markdown_field(plan, &n).is_some())
+        {
+            report.refuse("Windows needs a `textarea` with `markup=\"markdown\"` for `format`. Add the field or remove the command.".into(), None);
+        }
         if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
             report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);
         }
@@ -1355,13 +1368,18 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
     const NATIVE: exact_core_plan::native_tables::NativeTables =
         DESKTOP.native.unwrap().with_windows_display(true);
+    let native = match app.uniform {
+        true => &const { NATIVE.with_uniform_renderer(true) },
+        false => &const { NATIVE },
+    };
     let links = exact_core_plan::Links {
-        native: Some(&const { NATIVE }),
+        native: Some(native),
+        styles: exact_linux_api::desktop_links().styles,
         columns: Some(
             &const {
                 exact_core_plan::ColumnLink {
                     windows_cursor: true,
-                    ..*DESKTOP.columns.unwrap()
+                    ..DESKTOP.columns.unwrap().with_visibility()
                 }
             },
         ),
@@ -1372,19 +1390,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     .with_surface_errors(surfaces);
     #[cfg(feature = "video")]
     let links = match video {
-        true => exact_core_plan::Links {
-            native: Some(
-                &const {
-                    NATIVE
-                        .with_video_parts()
-                        .with_media_time(true)
-                        .with_media_seek(true)
-                        .with_media_rate(true)
-                        .with_media_volume(true)
-                },
-            ),
-            ..links
-        },
+        true => {
+            const VIDEO: exact_core_plan::native_tables::NativeTables = NATIVE
+                .with_video_parts()
+                .with_media_time(true)
+                .with_media_seek(true)
+                .with_media_rate(true)
+                .with_media_volume(true);
+            exact_core_plan::Links {
+                native: Some(match app.uniform {
+                    true => &const { VIDEO.with_uniform_renderer(true) },
+                    false => &const { VIDEO },
+                }),
+                ..links
+            }
+        }
         false => links,
     };
     match supported(links.admit_selected::<true>(plan)) {

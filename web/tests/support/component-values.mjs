@@ -646,6 +646,7 @@ component App:
     };
     const green = [0, 128, 0], red = [255, 0, 0], blue = [0, 0, 255], pink = [255, 0, 255];
     await expectInks(green, green, pink);
+    expect(await page.getByRole('img', {name: 'Fixed tint'}).locator('image').count()).toBe(0);
     expect(requests).toBe(1);
     await change.click();
     await expectInks(red, blue, pink);
@@ -686,6 +687,7 @@ icons
     expect(await badge.locator('image').getAttribute('href')).toMatch(/stamp/);
     await page.getByRole('textbox').fill('seal');
     expect(await badge.locator('image').getAttribute('href')).toMatch(/seal/);
+    expect(await tinted.locator('image').count()).toBe(0);
     const {data, width} = decodePng(await tinted.screenshot());
     const inside = 4 * (8 * width + 3);
     expect(Array.from(data.subarray(inside, inside + 3))).toEqual([255, 0, 255]);
