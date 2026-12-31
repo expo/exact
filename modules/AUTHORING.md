@@ -4604,8 +4604,54 @@ On Linux and Windows one array can have at most 48 MiB and must fit in the
 names the limit and closes the stream. On the web, a `latest-value` stream
 gives the loop the latest sample for a frame, just as it does for a resource.
 
-iOS, macOS and Android refuse to build an `app.ts` that
-imports a stream.
+iOS, macOS and Android refuse a stream import in `app.ts`. If each
+notification means “refresh this workspace”, subscribe in Contract and
+pass the revision to `app.ts`. It can ask the same provider for a binary
+snapshot. Use this when a newer snapshot can replace an older one.
+For ordered logs, keep a `lossless` stream of text or records in Contract.
+
+In `modules/workspace/module.contract`, declare both operations.
+
+```text
+module:
+  stream revisions(workspace: string): number latest-value
+  async snapshot(revision: number) -> bytes
+```
+
+In `app.ts`, read the revision from the second byte of this example frame.
+
+```ts
+import { snapshot } from "local/workspace";
+export async function readFrame(revision: number): Promise<number> {
+  const frame = await snapshot({ revision });
+  return frame[1];
+}
+```
+
+In `app.contract`, wait for the first revision before asking for a snapshot.
+
+```contract
+use revisions from "local/workspace"
+component App:
+  resource revision = revisions(workspace="notes") as shape number else empty()
+  resource latest = readFrame(revision) when current(revision) as shape number else empty()
+  view:
+    text `Revision ${latest}` testId="revision"
+```
+
+In `app.test.contract`, name the resource in `answer events` and the
+operation in `answer call`. The two snapshots contain the bytes
+`a1 29` and `a1 2a` in hexadecimal.
+
+```contract-test
+test "Read the frame for each revision":
+  answer events "revision" with [at 0 41, at 100 42]
+  answer call "snapshot" with "oSk="
+  expect text "revision" == "Revision 41"
+  answer call "snapshot" with "oSo="
+  clock +100
+  expect text "revision" == "Revision 42"
+```
 
 ### Show each value while the loop runs
 
