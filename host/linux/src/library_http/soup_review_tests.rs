@@ -52,9 +52,8 @@ fn read_head(stream: &mut impl Read) -> (String, usize, Vec<u8>) {
 fn drain_body(stream: &mut impl Read, mut buf: Vec<u8>, cl: usize) -> Option<Vec<u8>> {
     let mut tmp = [0u8; 4096];
     while buf.len() < cl {
-        let n = stream
-            .read(&mut tmp[..(cl - buf.len()).min(tmp.len())])
-            .ok()?;
+        let take = (cl - buf.len()).min(tmp.len());
+        let n = stream.read(&mut tmp[..take]).ok()?;
         if n == 0 {
             return None;
         }

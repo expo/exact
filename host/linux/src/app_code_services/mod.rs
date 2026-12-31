@@ -582,7 +582,7 @@ mod bg_worker {
         Ok(())
     }
 
-    pub(in crate::app_code_services) struct BgTaskSpec<'a> {
+    pub struct BgTaskSpec<'a> {
         pub task_id: &'a str,
         pub source: &'a str,
         pub earliest_ms: Option<u64>,
@@ -591,9 +591,7 @@ mod bg_worker {
         pub req_power: bool,
     }
 
-    pub(in crate::app_code_services) trait DesktopBgOps:
-        Send + 'static
-    {
+    pub trait DesktopBgOps: Send + 'static {
         fn thread_name(&self) -> &'static str;
         fn availability(&self) -> (&'static str, String);
         fn schedule(&self, spec: &BgTaskSpec<'_>) -> Result<(), ServiceError>;
@@ -802,9 +800,9 @@ mod bg_worker {
 }
 
 #[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-pub use bg_worker::DesktopBgBackend;
+use bg_worker::check_no_control_chars;
 #[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-use bg_worker::{check_no_control_chars, BgTaskSpec, DesktopBgOps};
+pub use bg_worker::{BgTaskSpec, DesktopBgBackend, DesktopBgOps};
 
 #[cfg(test)]
 mod desktop_service_tests {

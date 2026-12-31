@@ -6,6 +6,7 @@
 mod common;
 #[path = "desktop_services/dbus_mock.rs"]
 mod dbus_mock;
+use ::exact_linux;
 
 use common::{
     bench_files_common, bench_pair, build_suite_row, call_text, encode_args, median_us,

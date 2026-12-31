@@ -5,7 +5,8 @@
 use gio::glib::{
     self,
     prelude::*,
-    variant::{Handle, ObjectPath, Variant, VariantTy},
+    variant::{Handle, ObjectPath, Variant},
+    VariantTy,
 };
 use std::{
     cell::RefCell,
