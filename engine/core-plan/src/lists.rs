@@ -22,11 +22,12 @@ use alloc::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
+use core::cell::OnceCell;
 use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 mod margin;
 use margin::Margin;
 mod geometry;
-use geometry::{box_shape, row_geometry, row_templates};
+use geometry::{box_shape, each_row, row_geometry};
 pub use geometry::{names_share, spells};
 
 // Check even the arms that have not mounted. A component can supply
@@ -427,8 +428,12 @@ pub fn written_leftward(p: &Plan, id: NodesId) -> Option<bool> {
 
 /// Whether a flex row places an item apart from its neighbours in the collection.
 fn orders_rows(p: &Plan, id: NodesId) -> bool {
-    let ordered = |&(_, row): &_| style(p, row, StyleId::Order).is_some();
-    row_templates(p, id).is_ok_and(|rows| rows.iter().any(ordered))
+    let mut ordered = false;
+    each_row::<true>(p, id, |row| {
+        ordered |= style(p, row, StyleId::Order).is_some()
+    })
+    .is_ok()
+        && ordered
 }
 
 /// What a windowed list declares that its host does not window. A host without horizontal
@@ -983,22 +988,28 @@ fn unique_style_binding(p: &Plan, id: NodesId, key: StyleId) -> Option<BindingsR
 /// The list around each loop: the element that holds it, or for the loop in the `children` of a
 /// call, the virtualized list that holds them in the body. A body draws such `children` once.
 pub fn loop_lists(p: &Plan) -> impl Fn(&exact_plan::RegionsRow) -> Option<NodesId> + '_ {
-    let mut fills = BTreeMap::new();
-    for slot in &p.component_slots {
-        let Some(list) = slot.parent.filter(|&id| enabled(p, id)) else {
-            continue;
-        };
-        for frame in &p.component_use_frames {
-            if let Some(fill) = frame.slot_arm {
-                if p.component_use(frame.use_id).def == slot.def {
-                    fills.insert(fill, list);
+    let lists = move || {
+        let mut fills = BTreeMap::new();
+        for slot in &p.component_slots {
+            let Some(list) = slot.parent.filter(|&id| enabled(p, id)) else {
+                continue;
+            };
+            for frame in &p.component_use_frames {
+                if let Some(fill) = frame.slot_arm {
+                    if p.component_use(frame.use_id).def == slot.def {
+                        fills.insert(fill, list);
+                    }
                 }
             }
         }
-    }
+        fills
+    };
+    // A plan whose loops all stand in elements looks at no slot.
+    let fills = OnceCell::new();
     move |row| {
         let filled = || row.arm.filter(|_| row.kind == RegionKind::Each);
-        row.parent.or_else(|| fills.get(&filled()?).copied())
+        let list = || fills.get_or_init(lists).get(&filled()?).copied();
+        row.parent.or_else(list)
     }
 }
 
@@ -1143,8 +1154,10 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     let row_err = if links.regions.is_none_or(|r| r.kept.is_none()) {
         Some("list.window-content")
+    } else if const { SELECT & crate::COMPONENTS != 0 } {
+        each_row::<true>(p, id, |_| ()).err()
     } else {
-        row_templates(p, id).err()
+        each_row::<false>(p, id, |_| ()).err()
     };
     if let Some(r) = row_err {
         count(r.into(), AdmissionSite::Node(id));
