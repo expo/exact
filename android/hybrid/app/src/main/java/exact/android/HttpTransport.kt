@@ -734,7 +734,6 @@ class HttpTransport(
             val encoded = ArrayList<Pair<ByteArray, ByteArray>>(headers.size)
             var total = 4
             for ((k, v) in headers) {
-                if (encoded.size >= 256) break
                 val kb = k.toByteArray(Charsets.UTF_8)
                 val vb = v.toByteArray(Charsets.UTF_8)
                 encoded.add(kb to vb)

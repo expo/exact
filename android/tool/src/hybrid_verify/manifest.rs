@@ -234,6 +234,47 @@ pub(crate) fn library_background_tree(tree: &str) -> Result<String> {
     Ok(rest)
 }
 
+const LIBRARY_TRANSFER_SERVICE: &str = "exact.android.LibraryTransferService";
+
+/// Remove the JobService added for compiled app-code background HTTP transfers (`P13`).
+pub(crate) fn library_transfer_tree(tree: &str) -> Result<String> {
+    let mut seen_service = false;
+    let mut rest = String::new();
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if !line.starts_with("          E: service ") {
+            rest.push_str(line);
+            continue;
+        }
+        let mut block = line.to_owned();
+        while let Some(row) = lines.next_if(|r| r.starts_with("           ")) {
+            block.push_str(row);
+        }
+        let attr = |key| verify::attribute(&block, "          E: service ", key);
+        let names = attr("name(0x01010003)");
+        let Some([value]) = names.as_deref() else {
+            rest.push_str(&block);
+            continue;
+        };
+        let name = verify::quoted(value).unwrap_or_default();
+        if name == LIBRARY_TRANSFER_SERVICE {
+            let perm = attr("permission(0x01010006)")
+                .and_then(|v| v.first().and_then(|s| verify::quoted(s)).map(str::to_owned));
+            let valid = block.lines().count() == 4
+                && attr("exported(0x01010010)") == Some(vec!["false"])
+                && perm.as_deref() == Some("android.permission.BIND_JOB_SERVICE");
+            reject_if!(!valid => "Unexpected library transfer service declaration. Rebuild the APK.");
+            reject_if!(seen_service => "Duplicate library transfer service declaration. Rebuild the APK.");
+            seen_service = true;
+            continue;
+        }
+        rest.push_str(&block);
+    }
+    reject_if!(!seen_service =>
+        "Missing library transfer service declaration. Rebuild the APK.");
+    Ok(rest)
+}
+
 /// Holds an app that draws with Vulkan to the one row that tells a store so.
 pub(crate) fn check_vulkan(tree: &str, required: bool) -> Result<()> {
     const ANDROID: &str = "        A: http://schemas.android.com/apk/res/android:";

@@ -559,18 +559,18 @@ fn compiled_library_refresh_http_sends_concurrent_requests_and_enforces_grants()
     // Minimal C-ABI pool hooks backed by std::net::TcpStream for hostless testing.
     struct Pool {
         ctx: *mut c_void,
-        complete: crate::library_http::Complete,
+        on_event: crate::library_http::OnHttpEvent,
         release: crate::library_http::Release,
     }
     unsafe impl Send for Pool {}
     unsafe extern "C" fn open_pool(
         ctx: *mut c_void,
-        complete: crate::library_http::Complete,
+        on_event: crate::library_http::OnHttpEvent,
         release: crate::library_http::Release,
     ) -> *mut c_void {
         Box::into_raw(Box::new(Pool {
             ctx,
-            complete,
+            on_event,
             release,
         }))
         .cast()
@@ -580,6 +580,12 @@ fn compiled_library_refresh_http_sends_concurrent_requests_and_enforces_grants()
         id: u64,
         head: *const u8,
         head_len: usize,
+        _: u8,
+        _: *const u8,
+        _: usize,
+        _: u64,
+        _: i64,
+        _: u8,
         _: *const u8,
         _: usize,
         _: u8,
@@ -592,7 +598,7 @@ fn compiled_library_refresh_http_sends_concurrent_requests_and_enforces_grants()
             .unwrap()
             .to_owned();
         let ctx = pool.ctx as usize;
-        let complete = pool.complete;
+        let on_event = pool.on_event;
         std::thread::spawn(move || {
             let run = || -> Result<String, String> {
                 let addr = url.strip_prefix("http://").ok_or("not http")?;
@@ -612,32 +618,41 @@ fn compiled_library_refresh_http_sends_concurrent_requests_and_enforces_grants()
             match run() {
                 Ok(body) => {
                     let headers = 0u32.to_le_bytes();
-                    complete(
+                    on_event(
                         ctx as *mut c_void,
                         id,
-                        true,
+                        1, // EV_HEAD
                         200,
                         headers.as_ptr(),
                         headers.len(),
+                        0,
+                    );
+                    on_event(
+                        ctx as *mut c_void,
+                        id,
+                        2, // EV_CHUNK
+                        0,
                         body.as_ptr(),
                         body.len(),
+                        1, // done = true
                     );
                 }
                 Err(msg) => {
-                    complete(
+                    on_event(
                         ctx as *mut c_void,
                         id,
-                        false,
-                        0,
-                        std::ptr::null(),
+                        5, // EV_FAILED
                         0,
                         msg.as_ptr(),
                         msg.len(),
+                        0,
                     );
                 }
             }
         });
     }
+    unsafe extern "C" fn read_next(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn push_body(_: *mut c_void, _: u64, _: *const u8, _: usize, _: bool) {}
     unsafe extern "C" fn cancel_hop(_: *mut c_void, _: u64) {}
     unsafe extern "C" fn close_pool(pool: *mut c_void) {
         let pool = Box::from_raw(pool.cast::<Pool>());
@@ -651,10 +666,15 @@ fn compiled_library_refresh_http_sends_concurrent_requests_and_enforces_grants()
     // Without HTTP hooks, the refresh must fail cleanly.
     assert!(refresh_library(&plan, &libs, port as f64, None).is_none());
     let hooks = crate::library_http::Hooks {
-        open: open_pool,
-        start: start_hop,
-        cancel: cancel_hop,
-        close: close_pool,
+        http: crate::library_http::ExactLibraryHttpHooks {
+            open: open_pool,
+            start: start_hop,
+            read_next,
+            push_body,
+            cancel: cancel_hop,
+            close: close_pool,
+        },
+        transfers: None,
     };
     let text = refresh_library(&plan, &libs, port as f64, Some(hooks)).unwrap();
     assert_eq!(text, "1000 [\"{title:s,}\",[\"SF+SJ:E_NETWORK\"]]\n");

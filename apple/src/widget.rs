@@ -380,7 +380,7 @@ pub unsafe extern "C" fn exact_widget_library_refresh(
 /// HTTP requests (LLP 1279 step 4).
 ///
 /// # Safety
-/// As for [`exact_widget_library_refresh`], and the four HTTP callbacks follow the
+/// As for [`exact_widget_library_refresh`], and the six HTTP callbacks follow the
 /// `LibraryHttpPool` ownership contract for the lifetime of the process.
 #[cfg(all(exact_app_library, exact_app_http))]
 #[cfg_attr(not(feature = "captured-archive"), no_mangle)]
@@ -389,10 +389,31 @@ pub unsafe extern "C" fn exact_widget_library_refresh_http(
     plan_len: usize,
     libraries: *const exact_library_session::AppLibraries,
     now_ms: f64,
-    open: crate::library_http::OpenPool,
-    start: crate::library_http::StartHop,
-    cancel: crate::library_http::CancelHop,
-    close: crate::library_http::ClosePool,
+    open: unsafe extern "C" fn(
+        *mut c_void,
+        crate::library_http::OnHttpEvent,
+        crate::library_http::Release,
+    ) -> *mut c_void,
+    start: unsafe extern "C" fn(
+        *mut c_void,
+        u64,
+        *const u8,
+        usize,
+        u8,
+        *const u8,
+        usize,
+        u64,
+        i64,
+        u8,
+        *const u8,
+        usize,
+        u8,
+        u64,
+    ),
+    read_next: unsafe extern "C" fn(*mut c_void, u64),
+    push_body: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize, bool),
+    cancel: unsafe extern "C" fn(*mut c_void, u64),
+    close: unsafe extern "C" fn(*mut c_void),
     write_ctx: *mut c_void,
     write: Option<TimelineWrite>,
 ) -> bool {
@@ -404,10 +425,15 @@ pub unsafe extern "C" fn exact_widget_library_refresh_http(
     }
     let plan = std::slice::from_raw_parts(plan, plan_len);
     let hooks = crate::library_http::Hooks {
-        open,
-        start,
-        cancel,
-        close,
+        http: crate::library_http::ExactLibraryHttpHooks {
+            open,
+            start,
+            read_next,
+            push_body,
+            cancel,
+            close,
+        },
+        transfers: None,
     };
     let Some(text) = refresh_library(plan, libraries, now_ms, Some(hooks)) else {
         return false;
