@@ -322,7 +322,6 @@ mod tests {
             heading: None,
             colour: None,
             roles: Default::default(),
-            inks: vec![],
             figure: Some(Box::new(Figure::Picture(picture))),
             drawn_by_role: None,
             unread: None,

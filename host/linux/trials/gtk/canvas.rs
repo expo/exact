@@ -276,7 +276,6 @@ fn launch<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         name,
         plan,
         hint_delays: Default::default(),
-        uniform: false,
         file,
         drawers: roster,
         providers,

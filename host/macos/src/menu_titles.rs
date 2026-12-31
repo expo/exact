@@ -68,5 +68,6 @@ pub(crate) fn for_language(lang: &str) -> &'static [(&'static str, &'static str)
         ("Reset Pane Widths", "パネルの幅をリセット"),
         ("Close", "閉じる"),
         ("Minimize", "しまう"),
+        ("Zoom", "拡大／縮小"),
     ]
 }

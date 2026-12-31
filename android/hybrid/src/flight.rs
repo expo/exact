@@ -74,6 +74,14 @@ fn share_entry(request: exact_core_engine::ShareRequest<u32>, revision: u64) -> 
             write!(entry, ",{}", node as i32).ok()?;
         }
     }
+    // U+0001 starts each file, with the number of pictures before it.
+    #[cfg(exact_share_files)]
+    for (at, path) in &request.paths {
+        if path.contains('\u{1}') {
+            return None;
+        }
+        write!(entry, "\u{1}{at} {path}").ok()?;
+    }
     let mut text = request.text;
     if let Some(url) = request.url {
         if crate::window::url_scheme(&url)?.eq_ignore_ascii_case("file") {

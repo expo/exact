@@ -148,6 +148,26 @@ component App:
             assert!(check(host).is_err(), "{host}");
         }
     }
+    let centered = view.replace(
+        r#"-exact-visibility-priority="high""#,
+        r#"toolbarPlacement="center""#,
+    );
+    for role in ["editor", "browser"] {
+        let source = centered.replace("header:", &format!(r#"header toolbarPlacement="{role}":"#));
+        std::fs::write(&path, &source).unwrap();
+        check("ios").unwrap();
+        for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+            let errors = check(host).err().expect("unsupported header style");
+            assert!(
+                errors.iter().any(|e| e.message.contains(role)),
+                "{host}: {errors:?}"
+            );
+        }
+        std::fs::write(&path, source.replace("header ", "column ")).unwrap();
+        assert!(check("ios").is_err());
+    }
+    std::fs::write(&path, centered).unwrap();
+    assert!(check("ios").is_err());
     for placement in ["pinned-trailing", "overflow"] {
         let source = view.replace(
             r#"-exact-visibility-priority="high""#,
