@@ -801,6 +801,60 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
     }
 
+    /// Wake specific compiled app sources (or all when `names` is empty) after `EXACT_REFRESH`.
+    pub(crate) fn refresh_compiled_sources(&mut self, names: &[String]) -> bool {
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        if self.engine.refresh_sources(&refs) {
+            self.absorb(None);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Applies one compiled stream lifecycle or sample update directly to the engine.
+    pub(crate) fn apply_compiled_stream(
+        &mut self,
+        ticket: Ticket,
+        action: crate::libraries::StreamAction,
+    ) -> bool {
+        let Some((cap, _)) = self.books.held.get(&ticket).cloned() else {
+            return false;
+        };
+        let mut ended = false;
+        let verdict = match action {
+            crate::libraries::StreamAction::Opened { lossless } => {
+                self.engine.open_compiled_stream(&cap, lossless)
+            }
+            crate::libraries::StreamAction::Value { sequence, bytes } => self
+                .engine
+                .publish_compiled_stream_value(&cap, sequence, &bytes),
+            crate::libraries::StreamAction::Table { sequence, table } => self
+                .engine
+                .publish_compiled_stream_table(&cap, sequence, &table),
+            crate::libraries::StreamAction::RawBytes { sequence, bytes } => self
+                .engine
+                .publish_compiled_stream_bytes(&cap, sequence, &bytes),
+            crate::libraries::StreamAction::Ended => {
+                ended = true;
+                self.engine.finish_compiled_stream(&cap)
+            }
+            crate::libraries::StreamAction::Failed(failure) => {
+                ended = true;
+                self.engine.deliver(&cap, Reply::Called(Err(failure)))
+            }
+        };
+        if ended {
+            self.books.outstanding.remove(&ticket);
+        }
+        if verdict == Verdict::Accepted {
+            self.absorb(None);
+            true
+        } else {
+            ended
+        }
+    }
+
     /// Ask again who is signed in, as a host does after a sign-in or a sign-out.
     pub(super) fn reread_account(&mut self) {
         if self.engine.reread_account() {

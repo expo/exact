@@ -1354,7 +1354,12 @@ pub(crate) fn collect(
             .dims
             .flatten()
             .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
-        let art = crate::projection::props::artwork::template(asset.published_path(), dims);
+        let url = format!(
+            "{}{}",
+            crate::embed_build::root(plan),
+            asset.published_path()
+        );
+        let art = crate::projection::props::artwork::template(&url, dims);
         result.templates.insert(name.clone(), art);
     }
     for file in icon_files(plan) {
@@ -1409,7 +1414,8 @@ pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
 pub(crate) fn url_for<'a>(plan: &Plan, source: &'a str) -> std::borrow::Cow<'a, str> {
     if let Some((name, suffix)) = local_asset(source) {
         if let Some(published) = plan.facts.asset_urls.get(name) {
-            return format!("/{published}{suffix}").into();
+            let root = crate::embed_build::root(plan);
+            return format!("{root}{published}{suffix}").into();
         }
     }
     url(source)

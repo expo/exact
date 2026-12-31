@@ -398,6 +398,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             sides,
             node,
             kind,
+            site.declaration,
             row,
             computed_style.as_deref(),
             paint.as_ref(),

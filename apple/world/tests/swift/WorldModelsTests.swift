@@ -91,7 +91,7 @@ private final class Download: URLProtocol {
     client!.urlProtocol(self, didLoad: Data([1, 2]))
     let last: [UInt8]
     switch url.path {
-    case "/large": last = [3, 4]
+    case "/large.glb": last = [3, 4]
     case "/draw": last = [5]
     default: last = [3]
     }
@@ -150,7 +150,7 @@ private final class Download: URLProtocol {
     precondition(replaced == 1 && world.streams.wait(timeout: .now()) == .success)
 
     let redirects = ["301", "302", "307", "308"].map { ($0, $0) }
-    for (path, why) in [("missing", "404"), ("large", "96 MiB")] + redirects {
+    for (path, why) in [("missing", "404"), ("large.glb", "large.glb exceeds 96 MiB")] + redirects {
       await withCheckedContinuation { done in
         send(path) { shown, error in
           precondition(!shown && error?.contains(why) == true)

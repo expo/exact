@@ -239,6 +239,18 @@ pub fn surface_role(value: &str) -> Option<usize> {
     })
 }
 
+/// The class colour or asset a folded token names for this host. A web colour
+/// may contain commas, and an asset name may contain spaces.
+pub fn platform_name<'a>(value: &'a str, host: &str) -> Option<&'a str> {
+    let args = value
+        .strip_prefix("-exact-platform-color(")?
+        .strip_suffix(')')?;
+    crate::computed::split_top(args, |c| c == ',').find_map(|part| {
+        let (platform, name) = part.trim().split_once(char::is_whitespace)?;
+        (platform == host).then(|| name.trim())
+    })
+}
+
 /// The last argument of a `-exact-platform-color(…)`: hex, or a `light-dark()` pair of hex.
 pub fn platform_fallback(value: &str) -> Option<&str> {
     let args = value

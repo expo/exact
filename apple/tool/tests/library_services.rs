@@ -1,6 +1,7 @@
 //! Compiles and runs `apple/native-views/LibraryServices.swift` directly on macOS against C
 //! probes verifying teardown, scoped cancellation, `ExactBgCancel` concurrency, `ExpireBox`
 //! exact-once ownership, and zero-deadlock `runOnMainAbortable` during `stop()` (`LLP 1279`).
+#![cfg(target_os = "macos")]
 
 use exact_apple_tool::{build::LIBRARY_SERVICES_HEADER, root};
 use std::fs;

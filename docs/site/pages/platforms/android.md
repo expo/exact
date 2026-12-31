@@ -53,7 +53,13 @@ exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
-The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
+The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. By default, Exact signs the APK with a local test key for your own phones and emulators. [Sign with your own key](#sign-with-your-own-key) to give the app to others.
+
+On macOS and Linux, new checkouts share your test key so a build from one can update an app from another without losing its data. Exact keeps `exact/android/debug.keystore` in your cache directory. It uses `$XDG_CACHE_HOME` if set and `$HOME/.cache` otherwise.
+
+A checkout that already has a key keeps it. If the cache is empty, build first from the checkout that signed the installed app. Exact will copy that key into the cache for new checkouts.
+
+Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
 
 ```sh
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
@@ -229,7 +235,7 @@ The canvas draws switches, checkboxes, sliders, progress bars and spinners in th
 
 ### Popovers and menus
 
-Android opens a popover in its own window and leaves the page undimmed. With a [`position-area`](../contract-grammar.md#popover-position-area) the popover opens at its button, and with a [`position-anchor`](../interactions.md#popovers) beside the box you name. It follows either as the page scrolls. Without them it is in the middle of the screen. A tap outside reaches the control under your finger. For `popover="auto"` and `popover="hint"`, that tap or Back also requests dismissal. Android receives the outside touch as soon as your finger goes down. A button that targets the open popover runs its own command on release.
+Android opens a popover in its own window and leaves the page undimmed. With a [`position-area`](../contract-grammar.md#popover-position-area) the popover opens at its button, and with a [`position-anchor`](../interactions.md#popovers) beside the box you name. It follows either as the page scrolls. Without them a panel is in the middle of the screen, and a `role="menu"` opens [below its button](../interactions.md#dialogs-menus-and-sheets). A tap outside reaches the control under your finger. For `popover="auto"` and `popover="hint"`, that tap or Back also requests dismissal. Android receives the outside touch as soon as your finger goes down. A button that targets the open popover runs its own command on release.
 
 A `manual` popover stays open on an outside tap or Back. Give it a button with `popovertarget` and `popovertargetaction="hide"`. An explicit `closedby` overrides these defaults. Use `any` for both ways to dismiss, `closerequest` for Back alone or `none` for neither.
 

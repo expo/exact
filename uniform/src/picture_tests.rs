@@ -662,6 +662,20 @@ fn enlarged_reduced_provider_raster() {
     );
 }
 
+#[cfg(feature = "reduced-pictures")]
+#[test]
+fn a_picture_that_the_host_draws_is_never_enlarged() {
+    let mut pictures = Pictures::default();
+    pictures.insert("photo", [100, 50]);
+    pictures.reduced("photo", [i32::MAX as u32; 2]);
+    let shown = image((0., 0., 900., 700.), 1);
+    let light = Scheme::Light;
+    let page = lower(&[shown], &[], &pictures, &Vectors::default(), light, 1.);
+    let drawn = page.unwrap().images[0];
+    assert!(drawn.enlarged.is_none());
+    assert_eq!(drawn.key.picture_size(), [900., 700.]);
+}
+
 #[test]
 fn a_large_picture_has_a_raster_for_each_part_of_its_box() {
     let photo = photo([6, 4], (0..96u8).map(|nth| nth.wrapping_mul(37)).collect());

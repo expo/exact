@@ -11,7 +11,7 @@ mod pair_tests;
 mod player;
 mod stream;
 #[cfg(test)]
-mod stream_tests;
+pub(super) mod stream_tests;
 #[cfg(test)]
 mod tests;
 use super::{raster, worker::Target, Action, Control};
@@ -194,18 +194,27 @@ impl ObjectSubclass for ViewData {
 impl ObjectImpl for ViewData {}
 impl WidgetImpl for ViewData {
     fn snapshot(&self, frame: &gtk4::Snapshot) {
-        let view = self.obj();
-        let [top, right, bottom, left] = self.edges.get();
+        // The stage of the uniform renderer shows it.
+        if !cfg!(feature = "uniform") {
+            self.obj().paint(frame);
+        }
+    }
+}
+
+impl View {
+    pub fn paint(&self, frame: &gtk4::Snapshot) {
+        let (view, data) = (self, self.imp());
+        let [top, right, bottom, left] = data.edges.get();
         let (w, h) = (
             view.width() as f32 - left - right,
             view.height() as f32 - top - bottom,
         );
-        if let Some(drawn) = self
+        if let Some(drawn) = data
             .poster
             .borrow()
             .drawn
             .as_ref()
-            .filter(|_| !self.began.get())
+            .filter(|_| !data.began.get())
         {
             let cr = frame.append_cairo(&graphene::Rect::new(left, top, w, h));
             cr.translate(left.into(), top.into());
@@ -216,11 +225,11 @@ impl WidgetImpl for ViewData {
                 .and_then(|_| cr.paint());
             return;
         }
-        let Some(picture) = &*self.picture.borrow() else {
+        let Some(picture) = &*data.picture.borrow() else {
             return;
         };
         let size = [picture.width(), picture.height()].map(f64::from);
-        let place = crate::frame::image_box(self.fit.get(), w as i32, h as i32, size[0], size[1]);
+        let place = crate::frame::image_box(data.fit.get(), w as i32, h as i32, size[0], size[1]);
         let [x, y, width, height] = place.map(|n| n as f32);
         frame.push_clip(&graphene::Rect::new(left, top, w, h));
         frame.append_texture(
@@ -229,9 +238,14 @@ impl WidgetImpl for ViewData {
         );
         frame.pop();
     }
-}
 
-impl View {
+    /// Draws the view again, or the stage that shows it.
+    fn redraw(&self) {
+        self.queue_draw();
+        #[cfg(feature = "uniform")]
+        super::uniform::redraw(self);
+    }
+
     pub fn new(app: Sender<Action>, rates: Rates) -> Self {
         let view: Self = glib::Object::new();
         view.set_overflow(Overflow::Hidden);
@@ -247,7 +261,7 @@ impl View {
         let framed = data.fit.replace(packet.fit) != packet.fit
             || data.edges.replace(packet.edges) != packet.edges;
         if framed {
-            self.queue_draw();
+            self.redraw();
         }
         let size = (c.rect.w, c.rect.h);
         if data.size.replace(size) != size || framed {
@@ -266,7 +280,7 @@ impl View {
             player => {
                 data.picture.replace(None);
                 data.began.set(false);
-                self.queue_draw();
+                self.redraw();
                 *player = Some((packet.facts.clone(), self.open(c, packet)));
             }
         }
@@ -296,7 +310,7 @@ impl View {
         let Some(photo) = packet.poster.as_ref().filter(|_| !self.imp().began.get()) else {
             if poster.drawn.is_some() {
                 *poster = Poster::default();
-                self.queue_draw();
+                self.redraw();
             }
             return;
         };
@@ -315,7 +329,7 @@ impl View {
         poster.drawn = (size.0 > 0 && size.1 > 0)
             .then(|| photo.compose(size, device, sources, dark, self.color()))
             .flatten();
-        self.queue_draw();
+        self.redraw();
     }
 
     fn open(&self, c: &Control, packet: &Packet) -> Option<Player> {
@@ -374,7 +388,7 @@ impl View {
                     view.imp().began.set(true);
                     view.imp().poster.take();
                 }
-                view.queue_draw();
+                view.redraw();
             }
         });
         Some(player)

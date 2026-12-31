@@ -5,7 +5,7 @@ use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
 use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
-use exact_plan::{ResourcesRow, TypeKind, TypesId};
+use exact_plan::{ResourcesId, ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
@@ -33,6 +33,7 @@ pub(crate) struct AppModule {
     /// The standalone entry includes app.ts.
     pub(crate) typescript: bool,
     pub(crate) local_imports: bool,
+    pub(super) iterator_sources: BTreeSet<String>,
     pub(crate) owned_sources: bool,
     pub(crate) client: Option<Client>,
     pub(crate) wasm_paths: Vec<String>,
@@ -91,6 +92,19 @@ impl AppModule {
 /// True when `row` is answered by the bundled browser ESM `app.ts` carrier.
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.app_module.enabled() && plan.facts.app_module.has_source(plan.str(row.source))
+}
+
+/// A page can use the module adapter without displaying intermediate results.
+pub(crate) fn script_streams(plan: &Plan) -> bool {
+    let module = &plan.facts.app_module;
+    let names = &module.iterator_sources;
+    module.local_imports
+        && !names.is_empty()
+        && plan.resources.iter().enumerate().any(|(i, row)| {
+            row.each.is_empty()
+                && plan.pagination(ResourcesId(i as u32)).is_none()
+                && names.contains(plan.str(row.source))
+        })
 }
 
 /// True when this plan needs the ESM dispatcher.
@@ -174,6 +188,7 @@ pub(crate) fn prepare_with_direct(
     required_exports: &[String],
     client: Option<Client>,
     plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
     direct: Option<DirectLink<'_>>,
@@ -188,6 +203,7 @@ pub(crate) fn prepare_with_direct(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
+    let mut iterator_sources = BTreeSet::new();
     let mut direct_fns = BTreeSet::new();
     let mut direct_table = false;
     let mut required = vec![(0, required_exports.to_vec())];
@@ -230,6 +246,9 @@ pub(crate) fn prepare_with_direct(
             .with_build_nodes(true)
             .build(&parsed.program)
             .semantic;
+        if modules.is_empty() && map.imports_module_stream() {
+            iterator_sources = admit::iterator_sources(&semantic, required_exports);
+        }
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
         if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
@@ -338,7 +357,7 @@ pub(crate) fn prepare_with_direct(
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
     let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
     if bundled_with_direct {
-        // Esbuild wraps `local` in an IIFE (`bind`) and `account`/`client` in an async factory
+        // The bundler wraps `local` in a function (`bind`) and `account`/`client` in an async factory
         // (`create`) where nested ES imports are illegal; route through a virtual bridge module
         // reading `__exactDirect` and prepend the static ES import at the top of the output.
         let bridge_idx = modules.len();
@@ -362,7 +381,8 @@ pub(crate) fn prepare_with_direct(
     }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
-        let contract_dts = contract::typescript(plan)?;
+        let mut contract_dts = contract::typescript(plan)?;
+        map.declare_stream_reads(plan, &mut contract_dts);
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,
@@ -472,6 +492,7 @@ pub(crate) fn prepare_with_direct(
             asset_path: path(0),
             typescript: true,
             local_imports: local,
+            iterator_sources,
             client,
             exports: required_exports.iter().cloned().collect(),
             assets,
@@ -1041,7 +1062,11 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let module = &plan.facts.app_module;
     let account = crate::admission::auth::declared(plan);
     // Import off the session stack so the browser need not reparse it to locate the caller.
-    let path = quote(&format!("/{}", module.asset_path));
+    let path = quote(&format!(
+        "{}{}",
+        crate::embed_build::root(plan),
+        module.asset_path
+    ));
     let mut load = format!("Promise.resolve().then(()=>import({path}))");
     let owned = module.has_owned_sources();
     if owned && module.asset_path == APP_SOURCES {
@@ -1129,18 +1154,23 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start) = if owned || module.client.is_some() {
-        let stream =
-            crate::routes::select_template(include_str!("source-stream.js"), "owned", owned);
+    let wasm = module.links_wasm();
+    let scripts = script_streams(plan);
+    let iterators = scripts || module.client.is_some();
+    let (stream, retire_stream, start) = if owned || iterators || wasm {
+        use crate::routes::select_template;
+        let stream = select_template(include_str!("source-stream.js"), "owned", owned);
+        let stream = select_template(&stream, "client", module.client.is_some());
+        let stream = select_template(&stream, "wasm", wasm);
+        let stream = select_template(&stream, "script", scripts);
         (
-            crate::routes::select_template(&stream, "client", module.client.is_some()),
+            select_template(&stream, "iterator", iterators),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )
     } else {
         (String::new(), "", "settle(true,v)")
     };
-    let wasm = module.links_wasm();
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
     let release_inner = match (owned, wasm) {
@@ -1169,6 +1199,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     );
     // A local call can change native state. Release these jobs only after the
     // app turn commits, including when the browser has already loaded the ESM.
+    let wasm_bind = pick(wasm, "v['exact:host']?.($wasmHost);");
+    let wasm_bind_m = pick(wasm, "m['exact:host']?.($wasmHost);");
     let (ready, loader, retire, owner) = if local {
         // Cache the JavaScript module. Each call receives its own closure so
         // a suspended continuation cannot inherit a replacement's owner.
@@ -1177,7 +1209,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         let loader = format!(
             "const $appScopes=new Map();\
              async function {loader}(_name,live){{\
-               const m=$appMod??await ($appModP??={load}.then(v=>($appMod=v)).catch(e=>{{$appModP=null;throw e;}}));\
+               const m=$appMod??await ($appModP??={load}.then(v=>{{{wasm_bind}return $appMod=v;}}).catch(e=>{{$appModP=null;throw e;}}));\
                const lease=new AbortController();\
                if(live){{if(hidden||!live())throw Error('retired');$appScopes.set(lease,live);}}\
                return m.bind((pkg,op,args)=>$modReady.then(h=>{{\
@@ -1186,11 +1218,26 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                }}));\
              }}"
         );
+        // The first yield clears pending. Its iterator still owns the module calls.
+        let active = choose(
+            scripts,
+            "(resources[i].pending||$readers.get(i)?.seq===seq)",
+            "resources[i].pending",
+        );
+        let sweep = "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}";
+        let (loader, retire) = if scripts {
+            (
+                format!("{loader}function $retireScopes(){{{sweep}}}"),
+                "$retireScopes();",
+            )
+        } else {
+            (loader, sweep)
+        };
         (
             "false",
             loader,
-            "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}",
-            format!(",()=>{current}resources[i]?.seq===seq&&resources[i].pending"),
+            retire,
+            format!(",()=>{current}resources[i]?.seq===seq&&{active}"),
         )
     } else {
         (
@@ -1208,10 +1255,10 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             } else if account {
                 format!("function {loader}(){{\
                   const gen=accountGen;\
-                  return $appModP??={load}.then(m=>{{accountStill(gen);return $appMod=m}}).catch(e=>{{if(gen===accountGen)$appModP=null;throw e;}});\
+                  return $appModP??={load}.then(m=>{{accountStill(gen);{wasm_bind_m}return $appMod=m}}).catch(e=>{{if(gen===accountGen)$appModP=null;throw e;}});\
                 }}")
             } else {
-                format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}")
+                format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>{{{wasm_bind_m}return $appMod=m}}).catch(e=>{{$appModP=null;throw e;}}));}}")
             },
             "",
             pick(module.client.is_some(), ",true").to_owned(),
@@ -1243,7 +1290,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         ("", "const args=row.args(),key=JSON.stringify(args);")
     };
-    let wasm_decl = pick(wasm, "const $appAborts=new Map();");
+    let host = || super::code::pkg::host_object(plan);
+    let wasm_decl = wasm.then(host).unwrap_or_default();
     let wasm_retire = pick(
         wasm,
         "for(const [i,[seq,ac]]of $appAborts)if(hidden||!resources[i]?.pending||resources[i].seq!==seq){$appAborts.delete(i);ac.abort();}",
@@ -1361,7 +1409,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
             let patched = match (packages, wasm) {
                 (true, true) => {
                     "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
-                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a),true):run(...a);"
                 }
                 (true, false) => {
                     "const run=module[appSource],\
@@ -1369,7 +1417,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                 }
                 (false, true) => {
                     "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
-                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a),true):run(...a);"
                 }
                 (false, false) => unreachable!(),
             };

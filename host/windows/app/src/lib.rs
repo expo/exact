@@ -227,6 +227,13 @@ impl Calls for Standard {
         self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
     }
 
+    #[cfg(feature = "app-code")]
+    fn attach_platform_main(&self, hook: exact_windows::app_code::DesktopPlatformMainHook) {
+        if let Some(app_code) = &self.app_code {
+            app_code.attach_platform_main(hook);
+        }
+    }
+
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
         #[cfg(feature = "modules")]
         if let Some(modules) = self.modules.as_mut().filter(|m| {
@@ -711,6 +718,10 @@ fn check_linked_for(
         page.script_files(folder(&app));
     }
     link(&app, &plan, &mut page)?;
+    #[cfg(all(feature = "modules", feature = "app-code"))]
+    if let (Some(app_code), Some(modules)) = (page.app_code.as_ref(), page.modules.as_ref()) {
+        app_code.set_package_host(modules.package_host());
+    }
     #[cfg(all(feature = "modules", feature = "script"))]
     if let Some(modules) = page.modules.as_mut().filter(|_| joined) {
         exact_js_ibex::IbexAppCarrier::verify_partition(&plan, &app.module, &[])?;

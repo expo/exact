@@ -334,9 +334,15 @@ fn classify_compiled(
     );
     let signs = |grant: &str| grant == APPLE_SIGN_IN || local::signs_entitlements(grant);
     if local && strings(&manifest.json["grants"]).any(signs) {
-        for id in packages.values().filter(|id| local::slug(id).is_ok()) {
-            let schema = local::interface(req.app_dir, id)
-                .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        for id in packages.values() {
+            let schema = if local::provider_interface(id) == local::age_range::PACKAGE_ID {
+                local::age_range::schema()
+            } else if local::slug(id).is_ok() {
+                local::interface(req.app_dir, id)
+                    .map_err(|e| StampError::new("stamp.compile-failed", e))?
+            } else {
+                continue;
+            };
             for grant in schema.slices.iter().flat_map(|s| &s.grants) {
                 let GrantSpec::Capability { name } = grant else {
                     continue;
@@ -1019,12 +1025,6 @@ pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action`. "auto" leav
 
 pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph. In a button, that is a `text` inside it.";
 
-pub fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<BindingsId> {
-    let style = StyleId::from_name(name)?;
-    let ids = plan.node(NodesId(site)).bindings;
-    ids.iter().find(|&id| plan.binding(id).is_style(style))
-}
-
 fn uikit_carries(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
     if binding.is_style(StyleId::TouchAction) && binding.direct_text(plan) == Some("manipulation") {
         // A zoomable scroll uses this value to turn off double-tap zoom.
@@ -1150,6 +1150,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_cuts_unlinked", unlinked_video_cuts(plan)),
         ("video_start_unlinked", unlinked_video_start(plan)),
         ("video_poster_unlinked", unlinked_video_poster(plan)),
         ("video_part_unlinked", unlinked_video_part(plan)),
@@ -1161,6 +1162,7 @@ fn classify_plan(
             "split_reader_unlinked",
             unlinked_split_reader(plan).filter(|_| !template.split_presenter),
         ),
+        ("visible_visits_unlinked", unlinked_visible_visits(plan)),
         ("pane_choice_unlinked", unlinked_pane_choice(plan)),
         ("inspector_width_unlinked", unlinked_inspector_width(plan)),
         ("sidebar_unlinked", unlinked_sidebar(plan)),

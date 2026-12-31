@@ -55,15 +55,30 @@ function makeFakeLibrary(onTurn) {
             const recLen = view.getUint32(eventsPtr + 4, true);
             const eventBytes = mem.slice(recPtr, recPtr + recLen);
             const w = new Writer();
-            onTurn(turnIdx++, eventBytes, w);
+            const outViews = [];
+            onTurn(turnIdx++, eventBytes, w, outViews);
             if (w.length > 0) {
               const outPtr = alloc(w.length);
               new Uint8Array(memory.buffer, outPtr, w.length).set(w.buf.subarray(0, w.length));
+              let viewsPtr = 0;
+              if (outViews.length > 0) {
+                viewsPtr = alloc(outViews.length * 16);
+                const vdv = new DataView(memory.buffer);
+                for (let i = 0; i < outViews.length; i++) {
+                  const vb = outViews[i];
+                  const bp = alloc(vb.byteLength);
+                  new Uint8Array(memory.buffer, bp, vb.byteLength).set(vb);
+                  const off = viewsPtr + i * 16;
+                  vdv.setBigUint64(off, 0n, true);
+                  vdv.setUint32(off + 8, bp, true);
+                  vdv.setUint32(off + 12, vb.byteLength, true);
+                }
+              }
               const outView = new DataView(memory.buffer);
               outView.setUint32(workPtr + 0, outPtr, true);
               outView.setUint32(workPtr + 4, w.length, true);
-              outView.setUint32(workPtr + 8, 0, true);
-              outView.setUint32(workPtr + 12, 0, true);
+              outView.setUint32(workPtr + 8, viewsPtr, true);
+              outView.setUint32(workPtr + 12, outViews.length, true);
             }
             return 0;
           },
@@ -253,5 +268,173 @@ test('createOpfsStore.write aborts writable stream when write fails', async () =
       value: origNav,
       configurable: true,
     });
+  }
+});
+
+test('web carrier dispatches parallel package calls, package events, refuses platform_main, and filters refresh', async () => {
+  const pkgCalls = [];
+  const unsubscribed = [];
+  const refreshed = [];
+  let pushEvent = null;
+
+  let repliesSeen = 0;
+  let gotEvent = false;
+  const mod = makeFakeLibrary((turn, evBytes, w, outViews) => {
+    if (turn === 0) {
+      // Emit: 2 parallel PACKAGE_CALLs, 1 PACKAGE_SUBSCRIBE, 1 PLATFORM_MAIN (refused on web),
+      // and 2 REFRESH records (one with owned + foreign source, one empty = refresh_all).
+      outViews.push(new Uint8Array([1, 2, 3, 4]));
+      w.list(6);
+      // 1. PACKAGE_CALL req 1
+      w.list(7); w.number(60); w.number(1); w.number(1); w.text('@exact/device'); w.text('getInfo'); w.list(0); w.list(0);
+      // 2. PACKAGE_CALL req 2
+      w.list(7); w.number(60); w.number(1); w.number(2); w.text('@exact/device'); w.text('getNetwork'); w.list(0); w.list(0);
+      // 3. PACKAGE_SUBSCRIBE sub 10
+      w.list(7); w.number(61); w.number(1); w.number(10); w.text('@exact/device'); w.text('networkChanges'); w.list(0); w.list(0);
+      // 4. PLATFORM_MAIN req 3 (must be refused on web with E_UNSUPPORTED)
+      w.list(4); w.number(63); w.number(1); w.number(3); w.number(0);
+      // 5. REFRESH ["run", "other_lib_source"] -> must filter to ["run"]
+      w.list(2); w.number(69); w.list(2); w.text('run'); w.text('other_lib_source');
+      // 6. REFRESH [] -> must expand to owned ["run"]
+      w.list(2); w.number(69); w.list(0);
+    } else {
+      repliesSeen++;
+      if (gotEvent) {
+        w.list(2);
+        w.list(2); w.number(62); w.number(10); // PACKAGE_UNSUBSCRIBE
+        w.list(3); w.number(1); w.number(1); w.text('done'); // ANSWER
+      }
+    }
+  });
+
+  const carrier = start(mod, {
+    send() {},
+    stop() {},
+    onRefresh(names) {
+      refreshed.push(names);
+    },
+    packageCall(token, req, replies) {
+      pkgCalls.push(`${req.pkg}.${req.operation}`);
+      const w = new Writer();
+      w.text(`ok:${req.operation}`);
+      replies.giveService(token, 60, {
+        ok: true,
+        value: w.buf.subarray(0, w.length).slice(),
+        views: [],
+      });
+    },
+    packageSubscribe(opening, subId, req, replies) {
+      pkgCalls.push(`sub:${req.pkg}.${req.event}`);
+      pushEvent = (payload) =>
+        replies.pushPackageEvent(opening, { subId, kind: 1, payload, views: [] });
+    },
+    packageUnsubscribe(_opening, subId) {
+      unsubscribed.push(subId);
+    },
+  });
+
+  const p = carrier.ask('run', encodeUnitArgs());
+  await new Promise((r) => setTimeout(r, 20));
+  expect(pkgCalls).toEqual([
+    '@exact/device.getInfo',
+    '@exact/device.getNetwork',
+    'sub:@exact/device.networkChanges',
+  ]);
+  expect(refreshed).toEqual([['run'], ['run']]);
+  expect(repliesSeen).toBeGreaterThanOrEqual(1);
+
+  gotEvent = true;
+  const ew = new Writer();
+  ew.number(7);
+  pushEvent(ew.buf.subarray(0, ew.length).slice());
+
+  const ans = await p;
+  expect(ans).toBeInstanceOf(Uint8Array);
+  expect(unsubscribed).toEqual([10]);
+  carrier.close();
+});
+
+test('web carrier delivers every-value streams with demand credits', async () => {
+  const demands = [];
+  let stage = 0;
+
+  const mod = makeFakeLibrary((turn, evBytes, w) => {
+    if (turn === 0) {
+      // Open EVERY stream with capacity 2, emit 2 values, then wait for STREAM_DEMAND.
+      w.list(3);
+      w.list(4); w.number(64); w.number(1); w.number(2); w.number(2); // STREAM_OPEN(EVERY, cap=2)
+      w.list(3); w.number(65); w.number(1); w.number(10); // STREAM_EMIT(10)
+      w.list(3); w.number(65); w.number(1); w.number(20); // STREAM_EMIT(20)
+      stage = 1;
+    } else if (stage === 1) {
+      // Receive EVENT_STREAM_DEMAND (63) and emit final item + STREAM_END (68).
+      demands.push(evBytes.length);
+      w.list(2);
+      w.list(3); w.number(65); w.number(1); w.number(30);
+      w.list(2); w.number(68); w.number(1);
+      stage = 2;
+    }
+  });
+
+  const carrier = start(mod, { send() {}, stop() {} });
+  const stream = await carrier.ask('run', encodeUnitArgs());
+  expect(stream.__exactStream).toBe(true);
+  expect(stream.isLatest).toBe(false);
+  const reader = stream.readable.getReader();
+  const seen = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    seen.push(value.bytes);
+  }
+  expect(seen.length).toBe(3);
+  expect(demands.length).toBeGreaterThanOrEqual(1);
+  carrier.close();
+});
+
+test('web carrier fails immediately naming source when stream is disallowed', async () => {
+  const mod = makeFakeLibrary((turn, _evBytes, w) => {
+    if (turn === 0) {
+      w.list(1);
+      w.list(4); w.number(64); w.number(1); w.number(1); w.number(1); // STREAM_OPEN(LATEST)
+    }
+  });
+  const carrier = start(mod, { send() {}, stop() {} });
+  let err = null;
+  try {
+    await carrier.ask('livePrices', encodeUnitArgs(), [], { stream: false });
+  } catch (e) {
+    err = e;
+  }
+  expect(err).not.toBeNull();
+  expect(err.message).toContain('livePrices');
+  carrier.close();
+});
+
+test('web latest-value stream still delivers newest value when hidden (rAF paused)', async () => {
+  const { createWebStream } = await import('../services.mjs');
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCaf = globalThis.cancelAnimationFrame;
+  let rafCalled = 0;
+  // Simulate a hidden browser tab where requestAnimationFrame never fires.
+  globalThis.requestAnimationFrame = () => ++rafCalled;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const s = createWebStream(true, 1, () => {}, () => {});
+    for (let i = 0; i < 500; i++) {
+      s.push({ bytes: new Uint8Array([i & 0xff]), isBytes: false });
+    }
+    const reader = s.handle.readable.getReader();
+    const got = await Promise.race([
+      reader.read(),
+      new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 250)),
+    ]);
+    await reader.cancel();
+    expect(got.timeout).not.toBe(true);
+    expect(got.done).toBe(false);
+    expect(got.value.bytes[0]).toBe(499 & 0xff);
+  } finally {
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCaf;
   }
 });

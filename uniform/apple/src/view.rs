@@ -15,8 +15,8 @@ use exact_scene::{
 };
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
-    Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes, lower_rest,
-    outlined,
+    Said, Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes,
+    lower_rest, outlined,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -30,6 +30,8 @@ use std::{
     sync::Mutex,
     thread::JoinHandle,
 };
+
+mod still;
 
 /// `QOS_CLASS_USER_INITIATED` of `<sys/qos.h>`, as the host's own decoder has: a person waits for
 /// the pictures of a page that opens.
@@ -169,7 +171,7 @@ pub struct View {
     states: Vec<(State, u32)>,
     courses: Courses,
     /// What the view has said that it does not draw.
-    said: HashSet<String>,
+    said: Said,
     /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
     moved: bool,
 }
@@ -196,7 +198,11 @@ impl Surface {
 
     /// How far, in points, the part is from where the scene has it.
     fn shift(&self, scene: &Snapshot, top: u32) -> [f32; 2] {
-        let from = scene.window_frame(top);
+        let node = match top {
+            PAGE => scene.roots().first(),
+            _ => Some(&top),
+        };
+        let from = node.and_then(|node| scene.window_frame(*node));
         let (Some(to), Some((x, y, ..))) = (self.corner, from) else {
             return [0.; 2];
         };
@@ -438,7 +444,7 @@ impl View {
             bordered: false,
             states: vec![],
             courses: Courses::default(),
-            said: HashSet::new(),
+            said: Said::default(),
             moved: false,
         })
     }
@@ -830,8 +836,7 @@ impl View {
         let turned = |(_, was): &(_, Scheme)| links && *was != scheme;
         if surface.changed || surface.read.as_ref().is_some_and(turned) {
             let apart: Vec<u32> = self.surfaces.keys().chain(&self.far).copied().collect();
-            let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
-            varied.dedup();
+            let varied = self.varied();
             let inner = self.surfaces.iter().filter(|(_, it)| it.layers.moves);
             let inner = inner.map(|(top, _)| *top);
             let inner = inner.chain(surface.layers.moves.then_some(top));
@@ -897,34 +902,15 @@ impl View {
             let mut looks = page.changes.iter().map(|change| &change.look);
             let turns = looks.any(|look| goes(look).is_some());
             surface.turning = turns.then(|| page.clone());
-            let by = |look: &Look| {
-                let is_in = || self.states.contains(&(look.state, look.element));
-                goes(look).unwrap_or_else(|| f32::from(u8::from(is_in())))
-            };
-            if let Err(why) = surface.tiles.show(&page.turned(by)) {
+            let turned = page.turned(|look| self.by(look, now));
+            if let Err(why) = surface.tiles.show(&turned) {
                 self.say(why);
             }
         }
         let moves = surface.moves || surface.turning.is_some();
         self.surfaces.insert(top, surface);
-        let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
-        self.workers.give(GIVEN, |key, pixels| {
-            let asked = surfaces.values_mut();
-            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(it));
-            match pixels {
-                Raster::Copied(pixels) => {
-                    let Some(first) = asked.next() else { return };
-                    asked.for_each(|it| it.tiles.give(key, pixels.clone()));
-                    first.tiles.give(key, pixels);
-                }
-                Raster::Lent(lease) => asked.for_each(|it| {
-                    if let Some(texture) = it.tiles.lend(key, lease.is_opaque()) {
-                        gpu.lend(texture, lease.clone());
-                    }
-                }),
-            }
-        });
-        let (scrollers, scene) = (&self.scrollers, &self.scene);
+        self.give(GIVEN, None);
+        let (scrollers, scene, surfaces) = (&self.scrollers, &self.scene, &mut self.surfaces);
         let scrolled = |node: u32| match scrollers.get(&node) {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
@@ -966,6 +952,47 @@ impl View {
             false if !moves && !self.closing.is_empty() => Again::Later,
             false => later(&self.gpu),
         }
+    }
+
+    /// Gives the parts what the workers have made for them, and `still` what it asked for.
+    fn give(&mut self, most: usize, mut still: Option<(&mut Tiles, &mut HashSet<RasterKey>)>) {
+        let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
+        self.workers.give(most, |key, pixels| {
+            let asked = surfaces.values_mut();
+            let asked = asked.map(|it| (&mut it.tiles, &mut it.asked));
+            let asked = asked.chain(
+                still
+                    .as_mut()
+                    .map(|(tiles, asked)| (&mut **tiles, &mut **asked)),
+            );
+            let mut asked = asked.filter_map(|(tiles, asked)| asked.remove(&key).then_some(tiles));
+            match pixels {
+                Raster::Copied(pixels) => {
+                    let Some(first) = asked.next() else { return };
+                    asked.for_each(|tiles| tiles.give(key, pixels.clone()));
+                    first.give(key, pixels);
+                }
+                Raster::Lent(lease) => asked.for_each(|tiles| {
+                    if let Some(texture) = tiles.lend(key, lease.is_opaque()) {
+                        gpu.lend(texture, lease.clone());
+                    }
+                }),
+            }
+        });
+    }
+
+    /// The nodes whose opacity a state can change, in order.
+    fn varied(&self) -> Vec<u32> {
+        let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
+        varied.dedup();
+        varied
+    }
+
+    /// How much of a look shows at `now`, from 0 to 1.
+    fn by(&self, look: &Look, now: f64) -> f32 {
+        let is_in = || self.states.contains(&(look.state, look.element));
+        let on_its_way = self.courses.by(look, now);
+        on_its_way.unwrap_or_else(|| f32::from(u8::from(is_in())))
     }
 
     /// Gives the links of the texts their look.
@@ -1032,9 +1059,8 @@ impl View {
     }
 
     fn say(&mut self, why: String) {
-        if !self.said.contains(&why) {
+        if self.said.is_new(&why) {
             eprintln!("The uniform renderer leaves this out: {why}");
-            self.said.insert(why);
         }
     }
 }
@@ -1098,12 +1124,31 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
 }
 
 #[cfg(all(test, target_os = "macos", exact_canvas_images))]
+fn white(side: usize) -> Encoded {
+    use objc2_core_graphics::*;
+    let mut pixels = vec![255_u8; side * side * 4];
+    // SAFETY: `pixels` has the rows and outlives the context.
+    let image = unsafe {
+        let context = CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            side,
+            side,
+            8,
+            side * 4,
+            Some(&crate::display::srgb()),
+            CGImageAlphaInfo::NoneSkipLast.0,
+        );
+        CGBitmapContextCreateImage(context.as_deref()).unwrap()
+    };
+    Encoded::new(image).unwrap()
+}
+
+#[cfg(all(test, target_os = "macos", exact_canvas_images))]
 #[test]
 fn a_page_that_rests_lends_its_pictures_to_the_system() {
     use exact_scene::{
         ClipRect, ImageSource, Item, Kind, Node, Producer, ScrollExtent, Side, Tables,
     };
-    use objc2_core_graphics::*;
     const SIDE: usize = 200;
     const VIEW: [f32; 2] = [200., 640.];
     // A scroller with a photo that is past the tiles drawn ahead, and less than a screen away.
@@ -1139,24 +1184,10 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
         ..Default::default()
     };
     ImageSource::of_mut(&mut scene.sides).insert(2, (source, "photo".into()));
-    let mut pixels = vec![255; SIDE * SIDE * 4];
-    // SAFETY: `pixels` has the rows and outlives the context.
-    let photo = unsafe {
-        let context = CGBitmapContextCreate(
-            pixels.as_mut_ptr().cast(),
-            SIDE,
-            SIDE,
-            8,
-            SIDE * 4,
-            Some(&crate::display::srgb()),
-            CGImageAlphaInfo::NoneSkipLast.0,
-        );
-        CGBitmapContextCreateImage(context.as_deref()).unwrap()
-    };
     let mut view = View::open(CALayer::new()).unwrap();
     let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
     view.apply(&scene).unwrap();
-    view.picture("photo", Encoded::new(photo).unwrap());
+    view.picture("photo", white(SIDE));
     let refresh = |view: &mut View| {
         let [width, height] = VIEW.map(|side| side as u32);
         let (size, space) = (Size { width, height }, crate::display::srgb());

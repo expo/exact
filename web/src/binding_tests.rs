@@ -430,7 +430,9 @@ fn viewport_rollback_leaves_list_captions_intact() {
         assert!(emitted(&format!(r#"text:"{caption}""#)));
         assert!(emitted("const saved=snapshot();viewportBegin();"));
         assert!(emitted("function cacheRefuse(){viewportRollback();"));
-        assert!(emitted("turn.error=error;}viewportEnd();return verdict;}"));
+        assert!(emitted(
+            "turn.error=error;}finally{viewportEnd();}return verdict;}"
+        ));
     }
 }
 
