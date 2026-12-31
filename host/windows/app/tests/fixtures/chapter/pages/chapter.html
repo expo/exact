@@ -14,7 +14,8 @@
     note.textContent = "Page two";
   }
   document.addEventListener("submit", event => {
-    if (event.submitter) event.submitter.formAction = "https://pages.test/two?send";
+    const button = event.submitter;
+    if (button && !button.hasAttribute("formaction")) button.formAction = "https://pages.test/two?send";
     event.stopImmediatePropagation();
   });
   // Each way out that a script has by itself, before and after the window measures the document.

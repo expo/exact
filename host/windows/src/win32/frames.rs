@@ -52,28 +52,35 @@ const NO_CALLS: PCWSTR =
     w!("delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection");
 
 // Chromium also announces the GET with its fields, or opens a new window for
-// the form. Give that step a non-web address. Restore the action before reading
-// it in formdata, or on the next turn if a handler cancelled the submission.
-// A submit handler can choose a different address before the browser reads it.
+// the form. It copies the action after the last submit handler and before
+// formdata, so this handler gives it a non-web address then, and formdata puts
+// the action back. If a page handler stops the event first, the form leaves the
+// document until the next turn: a form outside a document cannot navigate.
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#cannot-navigate
 const FORMS: &str = r#"
-  const button = pending.button;
-  const el = button || form, name = button ? "formaction" : "action";
-  let before;
-  const redirect = () => {
+  const el = pending.button || form, name = pending.button ? "formaction" : "action";
+  let before, changed = false;
+  const redirect = late => {
+    if (late !== event || event.defaultPrevented) return;
     before = read(el, name);
-    Element.prototype.setAttribute.call(el, name, "data:,");
+    changed = true;
+    el.setAttribute(name, "data:,");
   };
-  redirect();
-  const changes = new MutationObserver(() => {
-    changes.disconnect();
-    redirect();
-  });
-  changes.observe(el, {attributeFilter: [name]});
+  addEventListener("submit", redirect);
   pending.restore = () => {
-    changes.disconnect();
-    if (read(el, name) !== "data:,") return;
-    if (before === null) Element.prototype.removeAttribute.call(el, name);
-    else Element.prototype.setAttribute.call(el, name, before);
+    removeEventListener("submit", redirect);
+    if (!changed) return;
+    if (before === null) el.removeAttribute(name);
+    else el.setAttribute(name, before);
+  };
+  pending.hold = () => {
+    if (changed) return;
+    const at = document.activeElement, place = new Comment();
+    form.replaceWith(place);
+    setTimeout(() => {
+      place.replaceWith(form);
+      if (form.contains(at)) at.focus({preventScroll: true});
+    }, 0);
   };"#;
 
 /// The width that the document has and the height that it needs, in pixels. A scroll bar
@@ -196,6 +203,8 @@ struct Open {
     web: Cell<bool>,
     /// The browser of the web view ended. The next web view starts another one.
     lost: Cell<bool>,
+    /// The web view has the script that hears a form.
+    forms: Cell<bool>,
     /// The document whose process ended, or whose first page the app stopped. It stays so until
     /// the app loads it again.
     stopped: Cell<Option<u64>>,
@@ -272,6 +281,14 @@ impl Frames {
 }
 
 impl Engine {
+    /// A web view without its scripts shows no document. The next one gets a new view.
+    unsafe fn prepared(&self, done: Result<()>) {
+        if done.is_err() {
+            self.lost.set(true);
+        }
+        self.check(done);
+    }
+
     unsafe fn place(self: &Rc<Self>, parent: HWND) {
         // A call to WebView2 can hand this thread the next message before it returns.
         self.again.set(true);
@@ -483,6 +500,7 @@ impl Open {
             asked: Cell::default(),
             web: Cell::default(),
             lost: Cell::default(),
+            forms: Cell::default(),
             stopped: Cell::default(),
             sent: Cell::default(),
             navigation: Cell::default(),
@@ -539,9 +557,6 @@ impl Open {
             }
         }
         if last.document != next.document {
-            if last.listens != next.listens && !self.web.get() && self.view().is_some() {
-                self.lost.set(true);
-            }
             self.address.take();
             self.fresh.set(true);
             self.tale.forget();
@@ -603,7 +618,8 @@ impl Open {
         }
         // A page of the web and a document of the app share no history and no limits.
         let web = matches!(shown.content, Content::Web(_));
-        if self.lost.take() || !nothing && web != self.web.get() {
+        let other = web != self.web.get() || !web && shown.listens != self.forms.get();
+        if self.lost.take() || !nothing && other {
             if let Some((controller, _)) = self.view.take() {
                 self.sent.set(None);
                 self.release();
@@ -870,6 +886,7 @@ impl Open {
         let web = matches!(self.shown.borrow().content, Content::Web(_));
         self.web.set(web);
         let forms = (!web && self.shown.borrow().listens).then(Forms::new);
+        self.forms.set(forms.is_some());
         let view = self.restrict(&controller, web, forms);
         // The next load can replace this web view.
         self.asked.set(false);
@@ -892,7 +909,7 @@ impl Open {
         let ready = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
             move |result, _| {
                 if let Some(open) = open.upgrade() {
-                    open.check(result.and_then(|()| match forms {
+                    open.prepared(result.and_then(|()| match forms {
                         Some(forms) => open.observe_forms(forms),
                         None => open.arrived(true),
                     }));
@@ -915,7 +932,7 @@ impl Open {
         let frame = Rc::downgrade(self);
         let ready = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |done, _| {
             if let Some(open) = frame.upgrade() {
-                open.check(done.and_then(|()| open.arrived(true)));
+                open.prepared(done.and_then(|()| open.arrived(true)));
             }
             Ok(())
         }));
@@ -935,7 +952,7 @@ impl Open {
                         &ready,
                     )
                 };
-                open.check(done.and_then(|()| add()));
+                open.prepared(done.and_then(|()| add()));
                 Ok(())
             }));
         view.CallDevToolsProtocolMethod(w!("Page.enable"), w!("{}"), &enabled)

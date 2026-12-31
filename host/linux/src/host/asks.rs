@@ -89,7 +89,9 @@ addEventListener("formdata", data => {{
   if (!action) return;
   let url;
   try {{ url = new URL(action, document.baseURI); }} catch {{ return; }}
-  if (/^https?:$/.test(url.protocol)) location = "https://form.invalid/{tag}#" + url.href;
+  if (!/^https?:$/.test(url.protocol)) return;
+  location = "https://form.invalid/{tag}#" + url.href;
+  pending.hold?.();
 }}, true);
 }})()"#
         )
