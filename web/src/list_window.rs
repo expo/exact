@@ -357,10 +357,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && (across || plain)
         && exact_items(plan, node, &row, share, across);
     (exact || !share).then_some(())?;
-    let leftward = across && lists::can_run_left(plan, id);
-    // Mixed-width snap marks assume a left start, including in an embedding page.
-    let turns = leftward || plan.facts.route_options.hosted;
-    (!turns || !across || snap.is_none() || exact).then_some(())?;
+    // The page around an embedded app decides where the app writes no direction.
+    let hosted = plan.facts.route_options.hosted;
+    let leftward = across
+        && (lists::can_run_left(plan, id) || hosted && lists::written_leftward(plan, id).is_none());
+    // Mixed-width snap marks assume a left start.
+    (!leftward || snap.is_none() || exact).then_some(())?;
     let fits = if across {
         fits_across(plan, node, &row, share)
             && ![MarginLeft, MarginRight, MarginInlineStart, MarginInlineEnd]
@@ -717,7 +719,9 @@ fn snap_styles(plan: &Plan, item: NodesId, across: bool) -> Option<String> {
     ] {
         if let Some(binding) = first_style(plan, &node, id) {
             let value = scalar_literal(plan, binding.expr)?;
-            css.push_str(&format!("{name}:{};", value.as_str()?));
+            // The script reads two words with one space between them.
+            let words: Vec<_> = value.as_str()?.split_ascii_whitespace().collect();
+            css.push_str(&format!("{name}:{};", words.join(" ")));
         }
     }
     let sides: [(StyleId, &str, &[StyleId]); 2] = if across {
@@ -897,6 +901,7 @@ const ACROSS: &[(&str, &str)] = &[
     ("windowSlotStyle(", "windowSlotStyle(state,"),
     ("'position:absolute;inset-inline:0;top:'", "(state.across?'position:absolute;display:flex;align-items:inherit;inset-block:0;width:max-content;left:':'position:absolute;inset-inline:0;top:')"),
     ("getComputedStyle(node).paddingTop", "getComputedStyle(node)[state.across?'paddingLeft':'paddingTop']"),
+    ("getComputedStyle(node).paddingBottom", "getComputedStyle(node)[state.across?'paddingInlineEnd':'paddingBottom']"),
     // The width of a vertical list decides the heights of its rows, and the height of a strip the
     // widths of its items.
     ("contentRect:{width:next,height}} of entries){", "contentRect:box} of entries){const next=box[state.across?'height':'width'],height=box[state.size];"),
@@ -1274,6 +1279,8 @@ window_flags! {
     estimated => window.measured,
     measured_document => window.measured && window.document,
     measured_element => window.measured && !window.document,
+    // Home and End scroll no strip.
+    end_keys => window.measured && !window.document && !window.across,
     padded => window.padded,
     pub across => window.across,
     pub leftward => window.leftward,

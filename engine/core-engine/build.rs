@@ -100,6 +100,7 @@ fn main() {
     if env::var_os("CARGO_FEATURE_MOTION_RESULTS").is_some() {
         println!("cargo:rustc-cfg=exact_motion_results");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_video_cuts)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_start)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_poster)");
@@ -218,6 +219,10 @@ fn main() {
     let routed = enabled("HOST_APPKIT") || enabled("KEY_ROUTES");
     if !no_std && (!product || routed) && !(routed && enabled("NATIVE")) {
         println!("cargo:rustc-cfg=exact_lazy_keys");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_world_models)");
+    if general || (!no_std && enabled("WORLD_MODELS")) {
+        println!("cargo:rustc-cfg=exact_world_models");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_world_motion)");
     if general || enabled("APPLE_WORLD") || enabled("ANDROID_WORLD") {

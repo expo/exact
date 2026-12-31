@@ -593,7 +593,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         ],
     }];
     let b64 = encode_base64_wire(&valid_enter, &valid_exit).expect("encode EXKA");
-    let crate::motion::WireMotion { enter: dec_enter, exit: dec_exit, timeline } =
+    let crate::motion::WireMotion { enter: dec_enter, exit: dec_exit, timeline, .. } =
         decode_base64_wire(&b64).expect("decode EXKA");
     assert_eq!(dec_enter, valid_enter);
     assert_eq!(dec_exit, valid_exit);
@@ -698,6 +698,20 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     assert_eq!(decoded.timeline.as_ref(), Some(&binding));
     assert_eq!(decoded.enter, entries);
     assert!(decoded.exit.is_empty());
+    assert_eq!(decoded.exit_address, None);
+    let address = b"site:2:a/";
+    let keyed = crate::motion::encode_base64_addressed(
+        &entries,
+        &valid_exit,
+        Some(&binding),
+        Some(address),
+    )
+    .unwrap();
+    let restored = decode_base64_wire(&keyed).unwrap();
+    assert_eq!(restored.exit_address.as_deref(), Some(address.as_slice()));
+    assert_eq!(restored.timeline.as_ref(), Some(&binding));
+    assert_eq!(restored.exit, valid_exit);
+    assert!(decode_base64_wire(&keyed[..keyed.len() - 4]).is_err());
     for (horizontal, drag) in [(false, true), (true, true)] {
         let moved = crate::motion::WireTimeline { horizontal, drag, ..binding.clone() };
         let wire = crate::motion::encode_motion(&[], &[], Some(&moved)).unwrap();

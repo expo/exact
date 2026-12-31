@@ -7,7 +7,8 @@ private final class Follower: NSObject, NSTextViewDelegate {
 }
 
 extension ExactMacAppDelegate {
-  /// AppKit follows a link where the renderer draws it. The view shows nothing of its own but a selection.
+  /// AppKit follows a link where the renderer draws it. A text's view shows nothing of its own but a
+  /// selection, also that of a text that can be pressed.
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     NSApp.finishLaunching()
@@ -38,8 +39,8 @@ extension ExactMacAppDelegate {
       check(apart < 1, "\(native) is not where \(drawn) is")
     }
 
-    /// The colours of the view's own pixels, in all of it or left of a place.
-    func shown(until end: CGFloat = .infinity) -> Set<UInt32> {
+    /// The colours of a view's own pixels, in all of it or left of a place.
+    func shown(_ reader: NSView, until end: CGFloat = .infinity) -> Set<UInt32> {
       // Four pixels a point, so that some are covered whole.
       let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: Int(reader.bounds.width) * 4,
@@ -62,12 +63,16 @@ extension ExactMacAppDelegate {
       }
       return colours
     }
-    check(shown().isEmpty, "the view draws over the renderer: \(shown())")
+    let option = host.views[host.testIds.first { $0.value == "option" }!.key]!
+    for view in [reader, option] {
+      check(shown(view).isEmpty, "a view draws over the renderer: \(shown(view))")
+    }
     reader.setSelectedRange(place)
     pump(0.2)
-    check(shown().contains(0x0000ee), "the selected link has another colour: \(shown())")
+    check(
+      shown(reader).contains(0x0000ee), "the selected link has another colour: \(shown(reader))")
     let start = lines.selectionRects(for: place.location..<NSMaxRange(place))[0].minX
-    check(shown(until: start - 1).isEmpty, "the view draws what is not selected")
+    check(shown(reader, until: start - 1).isEmpty, "the view draws what is not selected")
     reader.setSelectedRange(NSRange())
 
     let follower = Follower()

@@ -872,6 +872,34 @@ animation.unload(&mut renderer, STAGE).unwrap();
 assert!(!animation.assets().ready(STAGE));
 ```
 
+**Choose an animation after loading.** Keep the `AnimationState` returned by `animated_models`. When the load finishes, call `animation.clips(STAGE)` once to populate the preview menu. Each length is in ticks at the rate passed to `convert`. For a file converted at 60 Hz, divide by 60 to display seconds. A ready model with no clips gives an empty list. An empty place or a load still in progress gives `None`.
+
+```rust
+use exact_game_3d::{Animate, AnimationState};
+use exact_game_asset::Model;
+use exact_game_clips::{Clip, FrameClips, Library, Mode, Playback, Playing};
+
+fn preview_clip(animation: &AnimationState, place: Model, choice: &str)
+    -> Option<(Library, Playing)>
+{
+    let clips = animation.clips(place)?;
+    for (name, ticks) in &clips {
+        println!("{name} ({:.2} s)", *ticks as f64 / 60.0);
+    }
+    let (_, ticks) = clips.iter().find(|(name, _)| name == choice)?;
+    let clip = Clip::build(choice, *ticks).finish().ok()?;
+    let library = Library::new(vec![clip], vec![]).ok()?;
+    let playing = Playing::new(library.id(choice)?, Mode::Loop);
+    Some((library, playing))
+}
+
+fn look(library: &Library, playing: &Playing) -> Animate {
+    Animate(FrameClips::read(library, Playback::Playing(playing)))
+}
+```
+
+For Fox, call `preview_clip(&animation, STAGE, "Walk")`. Keep the returned pair, advance `playing.step(&library, &mut crossed)` once per game tick with a reusable `Vec<u32>` for `crossed`, and emit `look(&library, &playing)` beside the same owner's `ModelLook`. Choose again after replacing the model. The preview uses the curves in the model record. For markers or root motion, keep the simulation clips from `Converted::clips` before calling `bundle()`.
+
 - **What is checked first.** `load` compares the model with its place and checks every record before it writes anything. A refusal says what is short, for example ``the model needs 70000 vertices, and its place has 60000``, and the old model stays.
 - **What is on the screen meanwhile.** The old model goes when `load` returns `Ok`. Until the new one is on the device, looks draw their stand-in, or nothing. A model attached to one of its joints waits with it. A model with no picture that fits one step is there in the next frame. To keep the old model until the new one is ready, reserve two places, load into the free one, and change the look once `step` returns `true`.
 - **What it costs.** A place takes 36 bytes a vertex, 20 more in an animated producer, and 24 bytes a triangle. An RGBA8 layer takes 0.35, 1.4, 5.6 or 22 MB at 256, 512, 1,024 or 2,048 pixels. ASTC 4×4 and BC7 take about a quarter as much. All places share the layers. The renderer keeps the same amount again in ordinary memory. Loading and unloading never change it. Each look also has a draw record for every reserved part.

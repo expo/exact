@@ -408,8 +408,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     // The list shares rotation's clock. A gesture or a keyframe player owns its own sample.
     use exact_core_plan::presentation::{transition_properties, LIST_TRANSITION};
     let mut conflicts = BTreeSet::new();
+    let mut invalid_panels = BTreeSet::new();
     for (i, node) in p.nodes.iter().enumerate() {
         let bindings = || exact_core_plan::node_bindings(p, &node);
+        for (id, b) in node.bindings.iter().zip(bindings()) {
+            if b.is_style(StyleId::Transition)
+                && !exact_core_plan::visibility::apple_transition(p, &node, &b, || true)
+            {
+                invalid_panels.insert(id);
+            }
+        }
         if exact_core_plan::vocab::NodeType::from_wire(node.node_type)
             .is_some_and(|ty| ty.svg_tag().is_some())
             || !bindings().any(|b| b.is_style(StyleId::Transform))
@@ -558,11 +566,17 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if b.id == StyleId::Transition as u16 {
             // One entry the row cannot carry drops the whole list.
+            let supported = exact_core_plan::presentation::transition_supported(
+                p,
+                &b,
+                exact_core_plan::AdmissionHost::AndroidCanvas,
+                crate::open_colours::android,
+            );
             let plays = |property| {
-                carries(p, &b)
+                supported
                     && match property {
                         Property::Translate => !pivots.contains(&id) && !percents.contains(&id),
-                        Property::Visibility => false,
+                        Property::Visibility => !invalid_panels.contains(&id),
                         Property::Rotate => !photos.contains(&id),
                         Property::Scale => true,
                         _ => !gestured.contains(&id) && !photos.contains(&id),
@@ -579,7 +593,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     .is_some_and(|row| {
                         row.starts()
                             && (row.property == Transform || listed.contains(&id))
-                            && (!carries(p, &b)
+                            && (row.property == All
+                                || !supported
                                 || conflicts.contains(&id)
                                 || gestured.contains(&id)
                                 || photos.contains(&id))
@@ -618,8 +633,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             ),
             Gap::Transition(Property::Visibility) => (
                 "host.android.transition.visibility".into(),
-                "Android changes `visibility` immediately.".into(),
-                "If the list uses `all`, replace it with the properties to animate, such as `translate 600ms`. Omit `visibility` or give it `visibility 0s`. To hide a sliding panel later, use `after` in a task that runs while the panel is closing.".into(),
+                "Android cannot time `visibility` on this box.".into(),
+                "Set visibility on the same box, choose visible or hidden and use a keyword easing such as linear. Omit a motion wait on the box. For an immediate change, append `visibility 0s`.".into(),
             ),
             Gap::Transition(property) => {
                 let name = property.name();

@@ -748,10 +748,33 @@ impl<
                 continue;
             }
             #[cfg(any(feature = "commands", feature = "toggles"))]
-            if let exact_core_engine::HostCommand::ShowPicker { id, .. } = command {
+            if let exact_core_engine::HostCommand::ShowPicker {
+                id,
+                opener: _opener,
+                ..
+            } = command
+            {
+                // Only a file input opens while the page does not show it.
+                if self.kind(id) != Some(Kind::File) && !self.displayed(id) {
+                    continue;
+                }
+                // The panel took the front from the window that the picker belongs to.
+                #[cfg(all(feature = "status-item", feature = "kept-window"))]
+                if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
+                    let (scene, gtk) = (&self.snapshot, self.native_aim.is_some());
+                    if self.inert(id)
+                        || !super::opens_picker(scene, &self.companion, &self.engine, id, gtk)
+                    {
+                        continue;
+                    }
+                    self.asked_window = Some(true);
+                }
                 // The window takes it as a press on the input.
                 #[cfg(feature = "toggles")]
-                if self.native_aim.is_none() && self.kind(id) == Some(Kind::File) {
+                if self.native_aim.is_none()
+                    && !self.inert(id)
+                    && matches!(self.kind(id), Some(Kind::File | Kind::Color | Kind::Select))
+                {
                     self.opened = Some(id);
                 }
                 #[cfg(feature = "commands")]
@@ -1313,7 +1336,11 @@ impl<
         if let Some(revision) = revision {
             let shown = self.acknowledgement(revision);
             self.engine.acknowledge(shown);
-            #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+            #[cfg(any(
+                feature = "commands",
+                feature = "surface-snapshots",
+                feature = "toggles"
+            ))]
             {
                 let commands = self.engine.take_acknowledged_host_commands(shown);
                 self.resolved_commands(commands);

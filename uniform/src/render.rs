@@ -15,7 +15,7 @@ use std::{
 mod instances;
 mod pictures;
 use {
-    instances::{Instances, Room},
+    instances::{Instances, KeptTexts, Room},
     pictures::Kept,
 };
 
@@ -225,6 +225,7 @@ pub(crate) struct Cover {
 }
 
 /// An instance's edges, and a hash of what it draws there that no place on the atlas changes.
+#[derive(Clone, Copy)]
 pub(crate) struct Mark {
     pub edges: [f32; 4],
     pub hash: u64,
@@ -322,6 +323,7 @@ pub struct Renderer {
     pub(crate) chunks: Vec<Chunk>,
     pub(crate) covers: Vec<Cover>,
     pub(crate) marks: Vec<Mark>,
+    kept: KeptTexts,
     /// The page's fades, each after the one it is in.
     fades: Vec<Drawn>,
     /// The handle and size of each texture that fades are drawn into, and those outgrown.
@@ -447,6 +449,7 @@ impl Renderer {
             chunks: vec![],
             covers: vec![],
             marks: vec![],
+            kept: KeptTexts::default(),
             fades: vec![],
             sheets: vec![],
             outgrown: vec![],
@@ -511,6 +514,7 @@ impl Renderer {
         self.marks = made.marks;
         self.fades = made.fades;
         self.instances = Some(made.data);
+        self.kept = made.kept;
         Ok(())
     }
 
@@ -574,6 +578,11 @@ impl Renderer {
             frame.bytes.clear();
             self.spare = frame;
         }
+    }
+
+    /// Lets go of what it keeps of the texts on its page, which only makes the next page slower.
+    pub(crate) fn forget_texts(&mut self) {
+        self.kept = KeptTexts::default();
     }
 
     /// Lets go of the memory kept for the next frame, which then takes new.
@@ -1147,8 +1156,12 @@ impl Renderer {
     /// that does not hold them has more textures.
     fn instances<'a>(&mut self, page: &'a Page) -> Result<Instances<'a>, String> {
         if self.atlas.masks.is_empty() {
-            let has_mask = |item: &&Item| !matches!(item, Item::Quad(_) | Item::Image(_));
-            if page.items.iter().filter(has_mask).nth(FEW).is_some() {
+            let masks = |item: &Item| match item {
+                Item::Quad(_) | Item::Image(_) => 0,
+                Item::Letters(index) => page.texts[*index as usize].letters.items.len(),
+                _ => 1,
+            };
+            if page.items.iter().map(masks).sum::<usize>() > FEW {
                 self.atlas.side = self.atlas.side.max(MANY);
             }
         }
@@ -1160,7 +1173,9 @@ impl Renderer {
             // In the memory of those that no frame took, or of a frame that came back.
             let old = self.instances.take();
             let data = old.unwrap_or_else(|| std::mem::take(&mut self.spare.bytes));
-            if let Some(made) = Instances::of(page, &mut self.atlas, &mut self.masks, data) {
+            let kept = std::mem::take(&mut self.kept);
+            let made = Instances::of(page, &mut self.atlas, &mut self.masks, data, kept);
+            if let Some(made) = made {
                 self.atlas.close();
                 return Ok(made);
             }

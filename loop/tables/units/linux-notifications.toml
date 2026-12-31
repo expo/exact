@@ -1,7 +1,7 @@
 check = '''
 set -e
-cargo test -p exact-linux --lib --features notifications,origin,context-menus,tray,clipboard,login-item -- providers::login providers::portal_tests desktop::entry desktop::reminders desktop::origin
-xvfb-run -a cargo test -p exact-linux --lib --features notifications,origin,context-menus,tray,clipboard,login-item -- --ignored --test-threads=1 desktop::start::reminder_click_tests desktop::reminders
+cargo test -p exact-linux --lib --features notifications,origin,account,context-menus,tray,clipboard,login-item -- providers::login providers::portal_tests desktop::entry desktop::reminders desktop::origin desktop::account::tests::login
+xvfb-run -a cargo test -p exact-linux --lib --features notifications,origin,account,context-menus,tray,clipboard,login-item -- --ignored --test-threads=1 desktop::start::reminder_click_tests desktop::reminders
 xvfb-run -a cargo test -p exact-linux --lib --features notifications,origin,clipboard,commands -- --ignored --test-threads=1 desktop::start::reminder_click_tests
 xvfb-run -a cargo test -p exact-linux --lib --features notifications -- --ignored --test-threads=1 desktop::start::reminder_click_tests
 '''
@@ -15,4 +15,4 @@ package = "exact-linux"
 paths = ["host/linux", "modules/schema", "modules/packages/notifications", "modules/packages/login-item", "modules/registry/declarations/notifications.json"]
 requires = ["command -v dbus-run-session", "command -v xvfb-run", "command -v xauth", "command -v xdotool", "command -v xprop", "pkg-config --atleast-version=4.14 gtk4"]
 
-reason = "Exercise session reminders and worker shutdown against a private notification portal, click them with the window behind another, hidden and closed, and the menus and status item of a collection that has reminders but no window commands. With those commands, also draw a range of a field and hear a selection and the pointer. Without the clipboard, answer a permission request pressed in the window in front. Follow the autostart entry of an app that opens at login, and ask a private portal for it."
+reason = "Exercise session reminders and worker shutdown against a private notification portal, click them with the window behind another, hidden and closed, and the menus and status item of a collection that has reminders but no window commands. With those commands, also draw a range of a field and hear a selection and the pointer. Without the clipboard, answer a permission request pressed in the window in front. Follow the autostart entry of an app that opens at login, also beside a collection and with an account, and ask a private portal for it."

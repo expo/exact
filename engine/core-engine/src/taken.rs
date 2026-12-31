@@ -187,6 +187,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let sends = self.issued_activity_sends();
             self.window.activity_sends.extend(sends);
         }
+        #[cfg(exact_world_models)]
+        self.collect_models();
         #[cfg(exact_world_motion)]
         self.collect_motion();
         let calls = self
