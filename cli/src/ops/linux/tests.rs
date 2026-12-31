@@ -1286,6 +1286,8 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-queries", "context menu"),
         ("exact-linux-queries", "sidebar"),
         ("exact-linux-query-commands", "context menu"),
+        ("exact-linux-query-commands", "fade"),
+        ("exact-linux-query-commands", "swipe"),
         ("exact-linux-query-commands", "text command"),
         ("exact-linux-reads", "sidebar"),
         ("exact-linux-reads", "translation"),

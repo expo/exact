@@ -10,6 +10,17 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsId, Code, EventKind, NodesId, Opcode, RegionKind, Stdlib,
 };
 
+/// The field that a row key reads from the item, if it reads nothing else.
+pub(crate) fn simple_key<'a>(key: &'a str, item: &str) -> Option<&'a str> {
+    key.strip_prefix(item).filter(|path| {
+        path.is_empty()
+            || path
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|field| field.parse::<u32>().is_ok())
+    })
+}
+
 fn single_read(plan: &Plan) -> bool {
     // A single always-enabled read can start only on first use or refresh.
     // One newest-write row has at most one active entry, already in send order.
@@ -68,7 +79,7 @@ fn plain_key(plan: &Plan, row: &exact_plan::RegionsRow) -> bool {
 
 // A routed list can also skip copying its enclosing frames for simple keys.
 // Keep the compact traversal used by standalone pages.
-pub(super) fn pass_index(plan: &Plan) -> bool {
+pub(crate) fn pass_index(plan: &Plan) -> bool {
     plan.router.is_some() && !plan.facts.development && crate::expr::indexed(plan)
 }
 
@@ -729,14 +740,35 @@ fn fixed_fields(plan: &Plan, arm: ArmsId) -> bool {
     })
 }
 
+/// Whether a flat row can take its ID from the cache. Joined routes pass the frame there,
+/// shells move the row to another function and inline children share a site.
+pub(super) fn own_site(
+    plan: &Plan,
+    scope: &Scope,
+    row: Option<&crate::binding_elide::RowPlan>,
+) -> bool {
+    let own = scope.flat
+        && !crate::routes::joined(plan)
+        && matches!(row, Some(crate::binding_elide::RowPlan::Shared(..)));
+    if own {
+        plan.facts.kept_site.set(true);
+    }
+    own
+}
+
 pub(super) fn fields(
     census: &mut Census,
     scope: &Scope,
     id: usize,
     level: Option<usize>,
+    own_site: bool,
     attrs: &[String],
 ) -> String {
-    let key = level.map_or_else(|| format!("'n{id}'+k"), |i| format!("'n'+s[{i}]+k"));
+    let key = match level {
+        Some(i) => format!("'n'+s[{i}]+k"),
+        None if own_site => "_+k".to_owned(),
+        None => format!("'n{id}'+k"),
+    };
     let attrs = attrs.join(",");
     if scope.shared_press && attrs.is_empty() {
         let empty = census.view_functions.constant("Object.freeze({})", None);

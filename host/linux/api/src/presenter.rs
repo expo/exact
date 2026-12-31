@@ -464,6 +464,8 @@ impl Provider {
     pub(super) fn supports_motion(self) -> bool {
         match self {
             Self::Motion | Self::MotionWindow(_) => true,
+            #[cfg(feature = "query-motion")]
+            Self::QueryCommands => true,
             #[cfg(feature = "app-code")]
             Self::AppCode | Self::AppCodeHttp => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -593,6 +595,14 @@ impl Provider {
             Self::TimedQueries | Self::QueryCommands => true,
             _ => false,
         }
+    }
+
+    /// Whether this is the window with commands of an app with Rust queries.
+    pub fn query_window(self) -> bool {
+        #[cfg(feature = "query-clock")]
+        return self == Self::QueryCommands;
+        #[cfg(not(feature = "query-clock"))]
+        false
     }
 
     pub(super) fn context_menus(self) -> bool {
@@ -855,7 +865,7 @@ impl App {
             #[cfg(feature = "signed-live")]
             Some(Payload::Live(_)) => return Provider::Live,
             #[cfg(feature = "queries")]
-            Some(Payload::Queries(_)) => return live::provider(plan),
+            Some(Payload::Queries(_)) => return live::provider(self, plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
                 #[cfg(feature = "app-code")]

@@ -565,6 +565,13 @@ impl<
         Ok(host)
     }
 
+    /// The arguments of each mounted canvas, with its colours resolved like box backgrounds.
+    #[cfg(feature = "app-surfaces")]
+    pub fn shown_surfaces(&self) -> Vec<(u32, u32, String, Vec<u8>)> {
+        self.engine
+            .shown_surfaces_with(|node, colour| self.palette_at(node).surface_colour(colour))
+    }
+
     #[cfg(feature = "app-surfaces")]
     pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
@@ -738,7 +745,9 @@ impl<
     fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
+        let mut activated = press;
         for turn in 0..64 {
+            let press = std::mem::take(&mut activated);
             self.drain_input();
             #[cfg(feature = "picture-cache")]
             self.observe_picture_account()?;
@@ -774,7 +783,7 @@ impl<
             #[cfg(feature = "event-streams")]
             let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
-            if press && turn == 0 {
+            if press {
                 for write in self.engine.take_ordered_clipboard_writes() {
                     for call in &write.take_earlier(&mut calls) {
                         self.ask(call, true);
@@ -786,7 +795,7 @@ impl<
                 all(feature = "clipboard", not(feature = "clipboard-read")),
                 feature = "copy-output"
             ))]
-            if press && turn == 0 {
+            if press {
                 self.engine.take_clipboard_writes(|text| {
                     #[cfg(feature = "copy-output")]
                     if let Some(write) = &self.copy {
@@ -799,7 +808,7 @@ impl<
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
-                self.ask(call, press && turn == 0);
+                self.ask(call, press);
             }
             #[cfg(feature = "reminders")]
             self.calls.flush_reminders();
@@ -834,6 +843,12 @@ impl<
                             self.engine.deliver(&capability, Reply::Called(reply));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::CalledTable(call, table) => {
+                        if let Some(capability) = self.asked.remove(&call) {
+                            self.engine.deliver(&capability, Reply::CalledTable(table));
+                        }
+                    }
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(test, not(feature = "services")))]
@@ -845,6 +860,15 @@ impl<
                     }
                     #[cfg(feature = "reminder-clicks")]
                     Mail::Reminder(path) => self.open_reminder(path),
+                    #[cfg(feature = "reminder-clicks")]
+                    Mail::ReminderClick(event) => {
+                        self.asked_window = Some(true);
+                        crate::providers::reminders::run(&event, |package, name, decode| {
+                            let verdict = self.engine.module_activation(package, name, decode);
+                            activated = verdict == exact_engine_api::Verdict::Accepted;
+                            verdict
+                        });
+                    }
                     Mail::Typed(text) => {
                         self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
                             asked.reply = Some(text);
@@ -856,7 +880,7 @@ impl<
             #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
             self.http.window_epoch(self.engine.seen_auth_epoch());
             #[cfg(feature = "loopback")]
-            let single = press && turn == 0 && work.len() == 1;
+            let single = press && work.len() == 1;
             for mut item in work {
                 // Few workers send these requests, and a cancelled one keeps its worker. So no
                 // server is asked to hold one, and a `live` read polls (LLP 1016.004 D2).
@@ -885,11 +909,11 @@ impl<
             }
             self.http.dispatch(&|cap| self.engine.http_owner(cap));
             #[cfg(feature = "text-export")]
-            if press && turn == 0 {
+            if press {
                 self.export_text(&commands);
             }
             #[cfg(feature = "web-links")]
-            if press && turn == 0 {
+            if press {
                 self.preview_file(&commands);
                 self.open_url(&commands);
             }
@@ -1039,7 +1063,11 @@ impl<
         self.apply_aims();
         #[cfg(feature = "focus-groups")]
         self.recover_stops(stops.unwrap_or_default());
-        #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+        #[cfg(any(
+            feature = "commands",
+            feature = "surface-snapshots",
+            feature = "toggles"
+        ))]
         {
             let commands = self.engine.take_host_commands();
             self.resolved_commands(commands);

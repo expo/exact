@@ -81,7 +81,7 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
 }
 
 fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)> {
-    use exact_plan::Opcode;
+    use exact_plan::{Opcode, TypeKind};
     let subject = plan.region(row).subject;
     let (base, offset) = match crate::plan::direct(plan, subject) {
         Some(op) if op.op == Opcode::LoadDerive => {
@@ -90,11 +90,23 @@ fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)>
         }
         _ => (subject, 0),
     };
-    let [load, field] = crate::plan::pair(plan, base)?;
+    // The full group is still available to the list expression, including any filter or slice.
+    let mut ops = exact_plan::bytecode::instructions(plan.code(base));
+    let load = ops.next()?.ok()?;
+    let field = ops.next()?.ok()?;
     if load.op != Opcode::LoadItem || field.op != Opcode::Field {
         return None;
     }
-    Some((load.args[0] + u64::from(offset), field.args[0]))
+    let depth = load.args[0] + u64::from(offset);
+    // A longer expression can also start with a scalar field, such as the count of a range.
+    if ops.next()?.ok()?.op != Opcode::Return {
+        let item = plan.item_type(scope.frame_region(depth)?)?;
+        let ty = plan.field_type(item, field.args[0] as usize)?;
+        if plan.type_(ty).kind != TypeKind::List {
+            return None;
+        }
+    }
+    Some((depth, field.args[0]))
 }
 
 fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
@@ -174,6 +186,15 @@ fn with_positions(subject: &str) -> String {
     format!("{subject}.map((v,i)=>[v,i])")
 }
 
+/// Whether an arm holds one cached row and nothing else.
+fn lone_kept(expr: &str) -> bool {
+    let row = expr
+        .strip_prefix("[kept('n")
+        .and_then(|row| row.strip_suffix(")]"))
+        .and_then(|row| row.rsplit_once("],j"));
+    row.is_some_and(|(inputs, body)| !inputs.contains("),") && body.parse::<u32>().is_ok())
+}
+
 #[allow(clippy::too_many_arguments, reason = "Grouping adds a one-use type.")]
 pub(super) fn emit(
     plan: &Plan,
@@ -189,6 +210,10 @@ pub(super) fn emit(
     lazy: Option<crate::list_window::Window>,
 ) -> Result<String, String> {
     let joined = scope.uses_route_frames(plan);
+    // A route selector keeps a named function in every document, so that a split page and a whole
+    // one number their functions alike.
+    let direct =
+        joined && !census.development && !crate::regions::RouteTargets::candidate(plan, id);
     // Shared route modules and whole documents must agree on every sibling ID.
     let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
@@ -210,6 +235,10 @@ pub(super) fn emit(
             return expr.clone();
         }
         let names = environment(plan, arm);
+        // The arm of a condition has the names of the view around it, so a lone row needs no call.
+        if direct && args == params && names == env && lone_kept(expr) {
+            return expr.clone();
+        }
         let mut params = vec!["k".to_owned()];
         params.extend(names);
         let name = census
@@ -318,13 +347,7 @@ pub(super) fn emit(
             // Match the lowered expression so a guard or a projection on an
             // outer frame can never be dropped with the unused parameters.
             let value = choose(joined && !key_arguments, "items[0]", item);
-            let simple = key_expr.strip_prefix(value).filter(|path| {
-                path.is_empty()
-                    || path
-                        .strip_prefix('[')
-                        .and_then(|s| s.strip_suffix(']'))
-                        .is_some_and(|field| field.parse::<u32>().is_ok())
-            });
+            let simple = super::range_rows::simple_key(&key_expr, value);
             // A single list outside a component has no other key function to share.
             let share = !census.development
                 && (joined || scope.component_def.is_some() || multiple_lists(plan));
@@ -390,7 +413,7 @@ pub(super) fn emit(
             };
             let row = row_function(arm);
             if let Some(window) = lazy {
-                census.list_windows.include_lazy(window);
+                census.list_windows.include_lazy(window, plan);
                 // A row out of view keeps its height without a new drawing while these stay the same.
                 let inputs = if window.row_content() {
                     let (_, row_scope) = &arms[0];
@@ -447,7 +470,7 @@ pub(super) fn emit(
                     .filter(|id| plan.facts.derive_functions.borrow().contains_key(id))
                     .map(|id| {
                         plan.facts.filtered_rows.set(true);
-                        format!(",deriveCache.get('{id}|')?.value")
+                        format!(",deriveCache.get('d|{id}|')?.value")
                     })
                     .unwrap_or_default();
                 format!(
@@ -609,7 +632,7 @@ fn enter(
     let subject = if let Some(subject) = baked_row {
         subject
     } else if let Some(ref view) = page {
-        census.list_windows.page_items_indexed = Some(crate::expr::indexed(plan));
+        census.list_windows.pages = true;
         view.clone()
     } else {
         match plan.baked_arms().get(&exact_plan::RegionsId(id as u32)) {
@@ -628,10 +651,9 @@ fn enter(
     let joined = scope.uses_route_frames(plan);
     let item = scope.next(joined);
     let index = crate::expr::indexed(plan).then(|| format!("x{}", item.trim_start_matches('v')));
-    // An ordinary flat list can defer pairing until its key and body are known.
-    let pair_now = !scope.flat || lazy_window.is_some();
+    // A lazy window pairs its own rows. Other flat lists wait until the key and body are known.
     let (subject, param) = match &index {
-        Some(x) if pair_now && region.kind == RegionKind::Each && page.is_none() => {
+        Some(x) if !scope.flat && region.kind == RegionKind::Each && lazy_window.is_none() => {
             (with_positions(&subject), format!("[{item},{x}]"))
         }
         _ => (subject, item.clone()),
