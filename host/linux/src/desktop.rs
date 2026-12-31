@@ -289,7 +289,7 @@ impl WindowState {
             self.veil.apply(&dialog.backdrop, veil.unwrap_or_default());
             // It takes the focus and the keys when nothing in it does.
             native::name_node(card.upcast_ref(), modal.target);
-            dialog.listen(modal, &self.input);
+            dialog.listen(modal, &self.mounts, &self.input);
             match &self.motion {
                 Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
                 _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),

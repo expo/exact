@@ -7,6 +7,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+pub(super) fn changes_inputs(op: Opcode, deferred: bool) -> bool {
+    use Opcode::*;
+    match op {
+        StoreSlot => !deferred,
+        Refresh | MoreResource | RetryResource | Send | SendKey | Command | CallActionProp => true,
+        _ => false,
+    }
+}
+
 // Root writes already go through the turn journal. Private rows and the router write directly,
 // so delay them when a later read (including an inlined let) can see the edit.
 pub(super) fn defer_writes(
@@ -45,18 +54,18 @@ pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> boo
         && plan.str(derive.name).starts_with("@argument:")
 }
 
-/// Each region is a frame, including branches that bind no row index.
+/// A reply, timer or request can be the only reader of a position. Visit the bodies the
+/// plan names, since the pool can still contain discarded reads.
 pub(crate) fn indexed(plan: &Plan) -> bool {
     *plan.facts.indexed.get_or_init(|| {
-        let bindings = plan.bindings.iter().map(|b| b.expr);
-        let regions = plan.regions.iter().flat_map(|r| [r.subject, r.key]);
-        let handlers = plan
-            .handlers
-            .iter()
-            .flat_map(|h| crate::active::handler_codes(plan, &h));
-        let args = crate::active::component_args(plan);
-        let codes = bindings.chain(regions).chain(handlers).chain(args);
-        plan.any_instruction(codes.collect(), |i| i.op == Opcode::LoadIndex)
+        let mut found = false;
+        plan.each_code(&mut |body| {
+            found = found
+                || exact_plan::bytecode::instructions(&plan.code_at(body))
+                    .flatten()
+                    .any(|op| op.op == Opcode::LoadIndex);
+        });
+        found
     })
 }
 

@@ -18,7 +18,9 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydown`. Remove the handler from its Linux entry or use an ordinary GTK window.";
+pub(super) const GAME_KEYS_REFUSAL: &str = "A Linux game sends its keys to the game and none to its page. Remove `keydown`, `keyup` and `keycapture` from its Linux entry.";
+
+pub(super) const DRAWING_KEYS_REFUSAL: &str = "A Linux app with a Rust drawing sends `keydown` only to the focused text field, and sends no `keyup` or `keycapture`. Put `keydown` on the field itself, and remove `keyup` and `keycapture` from its Linux entry.";
 
 pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` does not hear how the display is turned. Remove `orientationType` or `orientationAngle` from its Linux entry.";
 
