@@ -19,6 +19,7 @@ internal fun UniformPage.close() {}
 internal fun UniformPage.pictureArrived() {}
 internal fun UniformPage.trim() {}
 internal typealias PictureDecoder = Unit
+internal val GIVEN: android.graphics.Bitmap get() = throw IllegalStateException()
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun pictureDecoder() {}
 internal fun PictureDecoder.decode(

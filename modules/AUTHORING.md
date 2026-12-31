@@ -689,8 +689,12 @@ awake, that limits the uncertainty from waiting for the answer to 4 ms
 either way. Retry a slow read. You can reuse the shift for later cues
 while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
-The mobile hosts refuse a computed `animation-delay`, so this conversion
-alone cannot start keyframes on a beat.
+
+On iOS and the web, `start + shift` is also the start of the take for
+[keyframes](../docs/site/pages/motion.md#start-with-a-sound). A note whose
+animation reaches the playhead after one second takes
+`-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
+and macOS refuse it.
 
 ### Read notes from a MIDI keyboard
 
@@ -2954,6 +2958,53 @@ gets a value on every host: after `prop paused: boolean = false`, `props.paused`
 is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
 `prop note: option<string> = null`, which Swift reads as `String?`.
 
+### Open one of the app's own files
+
+A Rust source or `app.ts` names a file such as `app:/data/pages/1.pdf`. Pass
+that path to the module as a `string` and turn it into a file there. Exact
+keeps `app:/data/` in this folder:
+
+| Provider | Folder of `app:/data/` |
+|---|---|
+| Swift on iOS | `Library/Application Support/data` in the app's container |
+| Swift on macOS | `Library/Application Support/<app ID>/data` in the person's home folder |
+| Kotlin on Android | `data` in the app's `filesDir` |
+| Rust in `linux/lib.rs` or `windows/lib.rs` | `context.app_data_dir()?` |
+
+In Swift:
+
+```swift
+import Foundation
+
+func appFile(_ path: String) -> URL? {
+  let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+  guard path.hasPrefix("app:/data/"), !parts.contains("..") else { return nil }
+  var folder = URL.applicationSupportDirectory
+  #if os(macOS)
+    guard let id = Bundle.main.bundleIdentifier else { return nil }
+    folder.append(path: id)
+  #endif
+  return folder.appending(path: "data/" + path.dropFirst("app:/data/".count))
+}
+```
+
+In Kotlin:
+
+```kotlin
+import android.content.Context
+import java.io.File
+
+fun appFile(app: Context, path: String): File? {
+    if (!path.startsWith("app:/data/") || ".." in path.split("/")) return null
+    return File(app.filesDir, "data/" + path.removePrefix("app:/data/"))
+}
+```
+
+Pass `context.androidContext` as `app`. The file may not exist yet, so handle a
+failed read. On iOS and macOS, the path of a
+[picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/` and
+needs `withFile` instead.
+
 ### Read a picked file in place
 
 On iOS and macOS, pass the selected `Picked.path` to a Swift provider. This input
@@ -3492,6 +3543,13 @@ host builds it when the module has no provider of its own for that host:
 - Android: no Kotlin in `android/`.
 - Linux: no `linux/lib.rs`.
 - Windows: no `windows/lib.rs`.
+
+On Windows and Linux, a Rust provider can set `IMAGE_DECODER` in
+`impl Operations` to decode pictures on a worker. Check the file signature
+and return `None` for a format you do not read. The
+[Windows photo viewer](https://exact.expo.dev/docs/platforms/windows#use-a-rust-crate)
+shows how to return upright sRGB pixels for an `image` from a URL,
+the app's package, a file input or the provider's own folder.
 
 On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
 
