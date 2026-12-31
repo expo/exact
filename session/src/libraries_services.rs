@@ -11,10 +11,12 @@ use exact_library_session::{
     background::run_background_task,
     services::{
         clock_sample_from_snapshot, BackgroundBackend, LifeBackend, NativeFileBackend,
-        NativeSecretBackend, OsTimerBackend, ServiceBundle, TimerBackend,
+        NativeSecretBackend, OsTimerBackend, PackageBackend, PlatformMainBackend, ServiceBundle,
+        TimerBackend,
     },
-    BgReply, BgRequest, ClockSample, DynamicEntry, LifeTaskReply, NoNetwork, Replies, ServiceError,
-    ServiceReply, Services, Token,
+    BgReply, BgRequest, ClockSample, DynamicEntry, LifeTaskReply, MainClosure, NoNetwork,
+    PackageCallRequest, PackageEvent, PackageReply, PackageSubscribeRequest, Replies, ServiceError,
+    ServiceReply, Services, Table, Token,
 };
 use exact_plan::Value;
 use exact_service_files::{
@@ -98,6 +100,7 @@ pub(crate) struct TestServices {
     grants: String,
     entries: Vec<DynamicEntry>,
     faults: Option<Faults>,
+    package_sources: Arc<BTreeMap<(String, String), String>>,
     keys: Arc<MemoryHardwareKeys>,
     folders: AppFolders,
     assets_dir: Option<PathBuf>,
@@ -108,11 +111,22 @@ pub(crate) struct TestServices {
 impl TestServices {
     pub fn new(
         app_root: &Path,
+        plan: &exact_plan::Plan,
         entries: Vec<DynamicEntry>,
         grants: String,
         faults: Option<Faults>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, String> {
+        let mut package_sources = BTreeMap::new();
+        for m in crate::test_faults::imported_modules(plan) {
+            let pkg = plan.str(m.package);
+            let op = plan.str(m.declared).to_owned();
+            let src = plan.str(plan.source(m.source).name).to_owned();
+            package_sources.insert((pkg.to_owned(), op.clone()), src.clone());
+            if let Some(public) = pkg.strip_prefix("local/").filter(|s| s.starts_with('@')) {
+                package_sources.insert((public.to_owned(), op), src);
+            }
+        }
         // Reuse the test table's per-test TempDir when running under `exact test` so files
         // survive `reload` and disappear at the end of the test.
         let (root_path, temp_guard) = if let Some(faults) = &faults {
@@ -149,6 +163,7 @@ impl TestServices {
             grants,
             entries,
             faults,
+            package_sources: Arc::new(package_sources),
             keys: Arc::new(MemoryHardwareKeys::new()),
             folders,
             assets_dir,
@@ -157,20 +172,56 @@ impl TestServices {
         })
     }
 
-    /// Attaches Step 5a test services around `http` for library `owner`.
+    /// Root folder matching `files::private` (`data/private`) for relative `body_file` /
+    /// `save_to_file` / background transfer paths.
+    pub fn private_root(&self) -> PathBuf {
+        self.folders.data.join("private")
+    }
+
+    /// App-support folder persisted across `reload` within one test for background transfer journals.
+    pub fn transfer_store_dir(&self) -> PathBuf {
+        self.folders.data.join("exact-transfers")
+    }
+
+    /// Attaches Step 5a & 5b test services around `http` for library `owner`.
     pub fn wrap<H: Services>(
         &self,
         owner: usize,
         http: H,
         replies: Replies,
-    ) -> Result<ServiceBundle<H>, String> {
+        ws_hub: Arc<Mutex<crate::libraries_net::TestWsHub>>,
+    ) -> Result<
+        (
+            ServiceBundle<H>,
+            exact_library_session::sockets::SocketCloses,
+        ),
+        String,
+    > {
         {
             let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
             hub.replies.insert(owner, replies.clone());
         }
         let granted = self.make_granted_secrets()?;
         let assets = Arc::new(DirAssetBackend::new(self.assets_dir.clone()));
-        Ok(ServiceBundle::new(http, replies.clone())
+        let wake = self.wake.clone();
+        let make_ws: Arc<exact_library_session::sockets::MakeSocketClient> = Arc::new(move || {
+            let client_id = ws_hub
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .alloc_client_id();
+            Ok(Arc::new(crate::libraries_net::TestWsClient {
+                client_id,
+                hub: ws_hub.clone(),
+                owned: Mutex::default(),
+                wake: wake.clone(),
+            }))
+        });
+        let (ws_backend, ws_closes) = exact_library_session::sockets::SocketsBackend::new(
+            &self.grants,
+            make_ws,
+            replies.clone(),
+        )?;
+        let bundle = ServiceBundle::new(http, replies.clone())
             .with_timers(TestTimerBackend {
                 owner,
                 hub: self.hub.clone(),
@@ -188,7 +239,14 @@ impl TestServices {
                 &self.grants,
                 self.hub.clone(),
                 self.wake.clone(),
-            )))
+            ))
+            .with_packages(TestPackageBackend {
+                names: self.package_sources.clone(),
+                faults: self.faults.clone(),
+            })
+            .with_platform_main(TestPlatformMainBackend)
+            .with_sockets(ws_backend);
+        Ok((bundle, ws_closes))
     }
 
     fn make_granted_secrets(&self) -> Result<Arc<GrantedSecrets>, String> {
@@ -268,7 +326,9 @@ impl TestServices {
                     .with_secrets(NativeSecretBackend::new(granted))
                     .with_files(NativeFileBackend::new(folders, assets, picker, replies))
             },
+            None,
             source,
+            &[],
             Duration::from_secs(5),
             None,
         );
@@ -611,6 +671,176 @@ impl BackgroundBackend for TestBackgroundBackend {
     fn close_opening(&mut self, _: u64) {}
 }
 
+struct TestPlatformMainBackend;
+
+impl PlatformMainBackend for TestPlatformMainBackend {
+    fn run_main(&mut self, token: Token, closure: MainClosure, replies: &Replies) {
+        let handles = abi::PlatformHandles::empty(abi::platform_kind::HOSTLESS);
+        closure.run_with(&handles);
+        replies.give_service(token, ServiceReply::PlatformMain(Ok(())));
+    }
+
+    fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
+}
+
+struct TestPackageBackend {
+    names: Arc<BTreeMap<(String, String), String>>,
+    faults: Option<Faults>,
+}
+
+impl TestPackageBackend {
+    fn lookup_source(&self, pkg: &str, op: &str) -> Option<&str> {
+        self.names
+            .get(&(pkg.to_owned(), op.to_owned()))
+            .or_else(|| {
+                pkg.strip_prefix("@")
+                    .and_then(|_| self.names.get(&(format!("local/{pkg}"), op.to_owned())))
+            })
+            .map(String::as_str)
+    }
+
+    fn decode_reply(bytes: Vec<u8>) -> Result<PackageReply, ServiceError> {
+        let (arrays, val) = exact_js_ibex::carrier::arrays::split(&bytes)
+            .map_err(|e| ServiceError::new("E_PROTOCOL", e))?;
+        Ok(PackageReply {
+            value: val.to_vec(),
+            views: arrays.into_iter().map(Table::new).collect(),
+        })
+    }
+}
+
+impl PackageBackend for TestPackageBackend {
+    fn call(&mut self, token: Token, req: PackageCallRequest, replies: &Replies) {
+        let Some(source) = self.lookup_source(&req.package, &req.operation) else {
+            let err = ServiceError::new(
+                "E_UNKNOWN",
+                format!(
+                    "undeclared package operation `{}.{}`",
+                    req.package, req.operation
+                ),
+            );
+            replies.give_service(token, ServiceReply::Package(Err(err)));
+            return;
+        };
+        let reply = if let Some(faults) = &self.faults {
+            match faults.lock().local_reply(source, false) {
+                Some(Ok(bytes)) => Self::decode_reply(bytes),
+                Some(Err(fail)) => Err(ServiceError::new(
+                    fail.source_code.as_deref().unwrap_or("E_UNAVAILABLE"),
+                    fail.message,
+                )),
+                None => Err(ServiceError::new(
+                    "E_UNAVAILABLE",
+                    crate::carried::no_host(&req.package, &req.operation),
+                )),
+            }
+        } else {
+            Err(ServiceError::new(
+                "E_UNAVAILABLE",
+                crate::carried::no_host(&req.package, &req.operation),
+            ))
+        };
+        replies.give_service(token, ServiceReply::Package(reply));
+    }
+
+    fn subscribe(
+        &mut self,
+        opening: u64,
+        _call: u64,
+        sub_id: u64,
+        req: PackageSubscribeRequest,
+        replies: &Replies,
+    ) {
+        let Some(source) = self.lookup_source(&req.package, &req.event) else {
+            replies.push_package_event(
+                opening,
+                PackageEvent {
+                    sub_id,
+                    kind: abi::pkg_event::ERROR,
+                    payload: Vec::new(),
+                    views: Vec::new(),
+                    error: Some(ServiceError::new(
+                        "E_UNKNOWN",
+                        format!("undeclared package event `{}.{}`", req.package, req.event),
+                    )),
+                },
+            );
+            return;
+        };
+        let outcome = self
+            .faults
+            .as_ref()
+            .and_then(|f| f.lock().local_reply(source, false));
+        match outcome {
+            Some(Ok(bytes)) => match Self::decode_reply(bytes) {
+                Ok(rep) => {
+                    replies.push_package_event(
+                        opening,
+                        PackageEvent {
+                            sub_id,
+                            kind: abi::pkg_event::ITEM,
+                            payload: rep.value,
+                            views: rep.views,
+                            error: None,
+                        },
+                    );
+                    replies.push_package_event(
+                        opening,
+                        PackageEvent {
+                            sub_id,
+                            kind: abi::pkg_event::END,
+                            payload: Vec::new(),
+                            views: Vec::new(),
+                            error: None,
+                        },
+                    );
+                }
+                Err(err) => replies.push_package_event(
+                    opening,
+                    PackageEvent {
+                        sub_id,
+                        kind: abi::pkg_event::ERROR,
+                        payload: Vec::new(),
+                        views: Vec::new(),
+                        error: Some(err),
+                    },
+                ),
+            },
+            Some(Err(fail)) => replies.push_package_event(
+                opening,
+                PackageEvent {
+                    sub_id,
+                    kind: abi::pkg_event::ERROR,
+                    payload: Vec::new(),
+                    views: Vec::new(),
+                    error: Some(ServiceError::new(
+                        fail.source_code.as_deref().unwrap_or("E_UNAVAILABLE"),
+                        fail.message,
+                    )),
+                },
+            ),
+            None => replies.push_package_event(
+                opening,
+                PackageEvent {
+                    sub_id,
+                    kind: abi::pkg_event::ERROR,
+                    payload: Vec::new(),
+                    views: Vec::new(),
+                    error: Some(ServiceError::new(
+                        "E_UNAVAILABLE",
+                        crate::carried::no_host(&req.package, &req.event),
+                    )),
+                },
+            ),
+        }
+    }
+
+    fn unsubscribe(&mut self, _opening: u64, _sub_id: u64) {}
+    fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -684,5 +914,19 @@ mod tests {
         assert_eq!(backend.os.sets, vec![(2, 9, 4, Duration::from_millis(5))]);
         assert_eq!(backend.os.clears, vec![(2, 4)]);
         assert_eq!(backend.os.closed, vec![2]);
+    }
+
+    #[test]
+    fn test_package_backend_preserves_literal_at_zero_text_beside_sidecar_bytes() {
+        let val = Value::record(vec![Value::str("@0"), Value::str("@0")]).to_bytes();
+        let framed = exact_js_ibex::carrier::arrays::frame(&[b"PNGDATA".to_vec()], &val);
+        let reply = TestPackageBackend::decode_reply(framed).unwrap();
+        assert_eq!(reply.views.len(), 1);
+        assert_eq!(reply.views[0].bytes(), b"PNGDATA");
+        let Value::Record(fields) = Value::from_bytes(&reply.value).unwrap() else {
+            panic!("expected record");
+        };
+        assert_eq!(fields[0].as_str(), Some("@0"));
+        assert_eq!(fields[1].as_str(), Some("@0"));
     }
 }

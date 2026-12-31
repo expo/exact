@@ -4,7 +4,7 @@
 #[cfg(feature = "field-decorations")]
 pub(crate) mod decorations;
 use crate::{
-    field::{Event, Face, Keyboard},
+    field::{Copied, Event, Face, Keyboard, Paste},
     Host, Input, Sources, Targets,
 };
 use display::{host::Editor, EditorCommand, Rect};
@@ -53,6 +53,8 @@ pub struct Active {
     pub decorations: Option<Box<[exact_windows_editor::Decoration]>>,
     pub high_contrast: bool,
     pub writing_suggestions: bool,
+    /// Set for a field that hears `paste`: whether its action reads the HTML.
+    pub pastes: Option<bool>,
     /// The visible part of the field's border box. A press on its padding
     /// moves the caret.
     pub outer: Rect,
@@ -190,6 +192,12 @@ pub(crate) struct Forms {
     asked: Vec<Field>,
     revision: Option<(u64, u64)>,
     focus: Option<Editor>,
+    /// Whether the app has heard that this editor has the focus.
+    heard: bool,
+    /// The element that had the focus at the last call, with its generation.
+    was: Option<(u32, u32)>,
+    /// Another window has the keyboard. The page keeps its focus and hears that the field lost it.
+    pub away: bool,
     serial: u64,
 }
 
@@ -205,15 +213,24 @@ impl Forms {
             if left.is_some() && left == host.focus() {
                 host.set_focus(None);
             }
-            let next = host.focused_field().and_then(|node| {
+            let known = |node| {
                 let generation = host.snapshot().item(node)?.node.generation;
                 Some((node, generation))
-            });
-            if next == self.focus.map(|f| (f.node, f.generation)) {
+            };
+            let next = host.focused_field().and_then(known);
+            let now = host.focus().and_then(known);
+            let same = next == self.focus.map(|f| (f.node, f.generation));
+            if same && (next.is_none() || self.heard != self.away) {
+                self.was = now.filter(|_| !self.away);
                 break;
             }
-            if let Some(old) = self.focus.take() {
-                host.editor_focus(old, false, None)?;
+            let old = self.focus.take();
+            if let Some(old) = old.filter(|_| std::mem::take(&mut self.heard)) {
+                let other = now.filter(|_| !self.away);
+                host.editor_focus(old, false, other)?;
+                self.was = Some((old.node, old.generation)).filter(|_| !self.away);
+                // The app can have moved the focus on.
+                continue;
             }
             if let Some((node, generation)) = next {
                 self.serial += 1;
@@ -223,7 +240,10 @@ impl Forms {
                     serial: self.serial,
                 };
                 self.focus = Some(editor);
-                host.editor_focus(editor, true, None)?;
+                if !self.away {
+                    self.heard = true;
+                    host.editor_focus(editor, true, self.was)?;
+                }
             }
         }
         Ok(())
@@ -307,6 +327,7 @@ impl Forms {
         };
         match event {
             Event::Draft(sent, marked) => self.edit(host, sent, marked)?,
+            Event::Paste(paste) => self.paste(host, *paste)?,
             Event::CompositionStart(field, serial) => {
                 self.read(host);
                 let form = self.fields.get(&field.node);
@@ -379,6 +400,33 @@ impl Forms {
     #[cfg(feature = "semantics")]
     pub fn text(&self, node: u32) -> Option<&str> {
         self.fields.get(&node).map(|form| form.ledger.text())
+    }
+
+    /// The action hears of the paste before the field's `input`, as in a browser. The window
+    /// has the text in its editor already and takes it back if the action keeps it out.
+    fn paste<C: Sources>(&mut self, host: &mut Host<C>, paste: Paste) -> Result<(), String> {
+        let Paste {
+            field,
+            copied,
+            sent,
+        } = paste;
+        self.read(host);
+        let mounted = |form: &&mut Form| form.field == field;
+        if self.fields.get_mut(&field.node).filter(mounted).is_none() {
+            return Ok(());
+        }
+        let prevented = host.paste(field.node, &copied.text, copied.html.as_deref())?;
+        self.read(host);
+        let Some(sent) = sent else {
+            return Ok(());
+        };
+        if !prevented {
+            return self.edit(host, sent, false);
+        }
+        if let Some(form) = self.fields.get_mut(&field.node).filter(mounted) {
+            form.ledger.refuse(&sent);
+        }
+        Ok(())
     }
 
     fn edit<C: Sources>(
@@ -512,6 +560,7 @@ impl Forms {
             },
             #[cfg(feature = "field-decorations")]
             decorations: decorations::field(host, node, &published.text),
+            pastes: host.pastes(node),
             published,
             outer: grid.rect(outer.rect.intersect(outer.clip)),
             clip,
@@ -674,6 +723,17 @@ impl Targets {
     pub fn composition_start(&self, field: Field, serial: u64) -> crate::Message {
         let mut message = self.capture(Input::Tick);
         message.field = Some(Event::CompositionStart(field, serial));
+        message
+    }
+
+    /// A paste into a field that hears of it, with the edit that it made.
+    pub fn paste(&self, field: Field, copied: Copied, sent: Option<Sent>) -> crate::Message {
+        let mut message = self.capture(Input::Tick);
+        message.field = Some(Event::Paste(Box::new(Paste {
+            field,
+            copied,
+            sent,
+        })));
         message
     }
 

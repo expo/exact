@@ -47,6 +47,7 @@ type PlanKey = (bool, bool, bool, Lang);
 struct Instance {
     variation: ShaperInstance,
     metrics: FontMetrics,
+    cap_height: f32,
     plans: HashMap<PlanKey, ShapePlan>,
 }
 
@@ -74,6 +75,7 @@ impl Instance {
                 ideographic_baseline: -descent,
                 hanging_baseline: ascent,
             },
+            cap_height: metrics.cap_height.unwrap_or(ascent),
             plans: HashMap::new(),
         }
     }
@@ -343,10 +345,19 @@ impl Shaper for BundledShaper {
         self.instance(font).metrics
     }
 
+    fn cap_height(&mut self, font: FontId) -> f32 {
+        if let (Some(platform), Some(index)) = (&self.platform, Face::of(font.0).platform()) {
+            let font = FontId(index).at_size(font.size());
+            return platform.borrow_mut().cap_height(font);
+        }
+        let font = Face::requested(font, 400).at(font.size());
+        self.instance(font).cap_height
+    }
+
     fn primary(&mut self, style: &FontStyle) -> FontId {
         let face = Face::requested(style.font, style.weight);
         match &self.platform {
-            Some(platform) if face.absent().is_some() => {
+            Some(platform) if is_absent(face, style) => {
                 lent(platform.borrow_mut().primary(&asked(style)))
             }
             _ => face.at(style.size),
@@ -364,7 +375,7 @@ impl Shaper for BundledShaper {
         }
         let face = Face::requested(style.font, style.weight);
         let font = face.at(style.size);
-        let absent = face.absent().is_some();
+        let absent = is_absent(face, style);
         // Each bundled font holds all of ASCII.
         if !absent && text.is_ascii() {
             return vec![(0..text.len(), font)];
@@ -420,6 +431,15 @@ impl Shaper for BundledShaper {
             unsafe_to_concat: true,
         }
     }
+
+    fn shows_every_text(&self) -> bool {
+        true
+    }
+}
+
+/// Whether a style asks for what no bundled font has. None has small capitals.
+fn is_absent(face: Face, style: &FontStyle) -> bool {
+    face.absent().is_some() || style.features.has(FeatureSetId::SMALL_CAPS)
 }
 
 /// What a platform's shaper is asked for. It has no font for titles.

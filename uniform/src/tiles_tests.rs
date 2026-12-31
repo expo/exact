@@ -205,6 +205,15 @@ impl Window {
         panic!("never at rest");
     }
 
+    /// Whether `layers` are enough with node 5's content moved down, for a view `wider` than the screen.
+    fn covers(&self, layers: &[Layer], scrolled: i32, wider: u32) -> bool {
+        let [width, height] = SCREEN.map(|side| side as u32);
+        let width = width + wider;
+        let by = |node| [0, if node == 5 { scrolled } else { 0 }];
+        self.tiles
+            .covers(layers, Size { width, height }, Some([255; 3]), by)
+    }
+
     /// The colours, or the lack of one, of the tiles of a layer.
     fn colours(&self, layer: usize) -> Vec<Option<[u8; 3]>> {
         let colour = |tile: &Tile| match tile.shows {
@@ -471,8 +480,19 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
         window.layers, before,
         "the tile that shows, until the GPU is done"
     );
+    // The last colour arrives while the GPU is still drawing the one before it.
+    page.quads[index as usize].colour = [0, 0, 255, 255];
+    window.tiles.show(&page).unwrap();
+    assert!(window.plan(0).0.is_empty());
+    assert!(window.busy);
+    window.done();
+    assert_eq!(window.plan(0).0.len(), 1);
+    let last = Shows::Drawn(Handle::new(window.next, 1));
+    assert!(window.busy);
     window.done();
     window.plan(0);
+    assert_eq!(window.layers[0].tiles[1].shows, last);
+    assert!(!window.busy);
     let changed = |at: usize| window.layers[0].tiles[at].shows != before[0].tiles[at].shows;
     assert_eq!(
         (0..before[0].tiles.len()).map(changed).collect::<Vec<_>>(),
@@ -744,6 +764,39 @@ fn a_view_in_a_list_moves_with_it_and_is_cut_by_it() {
 }
 
 #[test]
+fn a_framed_view_shows_over_its_box_and_inside_its_border() {
+    let paint = Paint {
+        top_left_x: 10.,
+        top_left_y: 10.,
+        ..bordered(2.)
+    };
+    let view = Drawing {
+        node: 9,
+        rectangle: (20., 30., 100., 60.),
+        unread: Some(exact_painted::FRAMED),
+        ..boxed(paint)
+    };
+    let caption = Drawing {
+        rectangle: (30., 40., 20., 10.),
+        ..boxed(filled())
+    };
+    let (pictures, vectors) = (Pictures::default(), Vectors::default());
+    let page = [view, caption];
+    let page = lower(&page, &[], &pictures, &vectors, Scheme::Light, 1.).unwrap();
+    let mut window = Window::new(&page);
+    window.rest(0);
+    let [place] = window.parts[..] else {
+        panic!("{:?}", window.parts)
+    };
+    let round = place.round.map(|round| (round.edges, round.corners.x));
+    assert_eq!((place.node, place.clip), (9, [22, 32, 118, 88]));
+    assert_eq!(round, Some(([22., 32., 118., 88.], [8., 0., 0., 0.])));
+    let each = |layer: &Layer| (layer.over, layer.tiles[0].edges);
+    let layers: Vec<_> = window.layers.iter().map(each).collect();
+    assert_eq!(layers, [(0, [20, 30, 120, 90]), (1, [30, 40, 50, 50])]);
+}
+
+#[test]
 fn a_window_over_another_place_of_a_page_draws_what_is_there() {
     let far = Drawing {
         rectangle: (3000.5, -20., 100., 40.),
@@ -1003,6 +1056,40 @@ fn a_page_of_many_layers_is_one_that_a_scroll_draws_again() {
 }
 
 #[test]
+fn a_list_of_many_views_that_move_still_scrolls_without_drawing() {
+    // A card that a view of its own shows, and a title under it or on it.
+    let page = |title: f32| {
+        let rows = (0..20).flat_map(|at| {
+            let top = at as f32 * 50.;
+            let card = Drawing {
+                node: 100 + at,
+                rectangle: (0., top, 200., 30.),
+                unread: Some(exact_painted::APART),
+                within: Some(5),
+                ..boxed(filled())
+            };
+            let title = Drawing {
+                rectangle: (0., top + title, 200., 10.),
+                within: Some(5),
+                ..boxed(filled())
+            };
+            [card, title]
+        });
+        let list = clipper(5, (0., 0., 256., 640.), 1000.);
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        let rows: Vec<_> = rows.collect();
+        lower(&rows, &[list], &pictures, &vectors, Scheme::Light, 1.).unwrap()
+    };
+    let mut window = Window::new(&page(35.));
+    window.rest(-10);
+    assert_eq!(window.layers.len(), 1);
+    assert_eq!(window.rest(-20), 0);
+    window.tiles.show(&page(10.)).unwrap();
+    window.rest(-10);
+    assert!(window.layers.len() > 1 && window.rest(-20) > 0);
+}
+
+#[test]
 fn textures_come_free_when_a_page_goes() {
     let mut window = Window::new(&rows(100, &[]));
     window.rest(0);
@@ -1075,6 +1162,29 @@ fn a_scroll_among_the_same_tiles_needs_no_plan() {
     assert!(window.tiles.scrolls(5) && !window.tiles.scrolls(6));
 }
 
+/// A host shows an earlier plan for as long, while another thread plans the next.
+#[test]
+fn an_earlier_plan_covers_a_scroll_until_its_tiles_end() {
+    let mut window = Window::new(&rows(100, &[]));
+    window.rest(0);
+    window.rest(-1000);
+    let layers = window.layers.clone();
+    let tiles = || layers.iter().flat_map(|layer| &layer.tiles);
+    let top = tiles().map(|tile| tile.edges[1]).min().unwrap();
+    let bottom = tiles().map(|tile| tile.edges[3]).max().unwrap();
+    assert!(top <= 1000 && bottom >= 1000 + SCREEN[1] + TILE / 2);
+    for to in -bottom..=0 {
+        let is_in = -to >= top && SCREEN[1] - to <= bottom;
+        assert_eq!(window.covers(&layers, to, 0), is_in, "{to}");
+    }
+    assert!(!window.covers(&layers, -1000, 1), "a wider view");
+    assert!(!window.covers(&[], -1000, 0), "no plan");
+    let mut less = layers.clone();
+    let tiles = less.iter_mut().map(|layer| &mut layer.tiles);
+    tiles.max_by_key(|tiles| tiles.len()).unwrap().remove(1);
+    assert!(!window.covers(&less, -1000, 0), "a tile is not drawn yet");
+}
+
 /// Core Animation could move what a scroller holds, but not under the opacity of what is around.
 #[test]
 fn a_scroller_in_a_translucent_box_stays_in_the_layer_of_the_box() {
@@ -1103,15 +1213,14 @@ fn a_scroller_in_a_translucent_box_stays_in_the_layer_of_the_box() {
         )
         .unwrap()
     };
-    let nodes = |page: &Page| {
-        let mut window = Window::new(page);
-        window.plan(0);
-        window
-            .layers
-            .iter()
-            .map(|it| it.key.node)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(nodes(&page(1.)), [5]);
-    assert_eq!(nodes(&page(0.5)), [0]);
+    for (opacity, node) in [(1., 5), (0.5, 0)] {
+        let mut window = Window::new(&page(opacity));
+        window.rest(0);
+        let layers = window.layers.clone();
+        let nodes: Vec<_> = layers.iter().map(|it| it.key.node).collect();
+        assert_eq!(nodes, [node]);
+        assert!(window.covers(&layers, 0, 0));
+        // The tiles of the box show the list where it was.
+        assert_eq!(window.covers(&layers, -1, 0), node == 5);
+    }
 }

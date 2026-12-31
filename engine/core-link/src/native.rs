@@ -405,6 +405,7 @@ pub fn enable_plan_updates(links: &mut String) {
         LEAF_REFRESH,
         NATIVE_SLOTS,
         TEXT_FIT,
+        HYPHENS,
         NUMERALS,
         VIEW_TIMELINES,
         KEYFRAME_WIRE,
@@ -419,6 +420,7 @@ pub fn enable_plan_updates(links: &mut String) {
         REQUEST_BODIES,
         LIVE_TIME,
         VISIBILITY_MOTION,
+        VISIBILITY_KEYFRAMES,
         TRANSITIONS,
         LOCALE_CHOICE,
         FULL_DATES,
@@ -812,7 +814,10 @@ pub(super) fn admit_product(
     }
     let host = target.presenter();
     if !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-        && plan.bindings.iter().any(exact_core_plan::scales_font(plan))
+        && plan
+            .bindings
+            .unique_iter()
+            .any(exact_core_plan::scales_font(plan))
     {
         return Err(
             "Only iOS and macOS support `-exact-scaled()`. Use `font-size=20` for a fixed size."
@@ -826,7 +831,7 @@ pub(super) fn admit_product(
     }
     if !collection
         && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-        && super::canvas_visibility(plan)
+        && super::apple_visibility(plan)
     {
         links.columns = Some(super::apple_columns(host == AdmissionHost::AppKit));
     }
@@ -1267,8 +1272,8 @@ pub use android::{
     android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
 };
 
-/// On iOS, macOS, Linux and Windows, which play a transition and cannot yet skip it for one update.
-pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
+/// For a host that plays a transition and cannot skip it for one update.
+pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS, macOS, Linux and Windows skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
 pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Android, Linux, Windows and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";
@@ -1282,7 +1287,11 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
     use exact_core_plan::presentation::{may_have_gesture, transition_properties, LIST_TRANSITION};
     use exact_core_plan::{node_bindings, vocab::NodeType};
     use exact_motion::Property::{Rotate, Scale, Translate};
-    if !crate::plan_uses_box_lists(p) && !p.bindings.iter().any(|b| b.is_style(StyleId::Transition))
+    if !crate::plan_uses_box_lists(p)
+        && !p
+            .bindings
+            .unique_iter()
+            .any(|b| b.is_style(StyleId::Transition))
     {
         return Ok(());
     }
@@ -1408,7 +1417,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return check_android_commands(p, true, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
-    } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {
+    } else if !apple_scene && p.bindings.unique_iter().any(|b| rotates(&b)) {
         "Select the native UIKit transform presenter, use a z rotation on AppKit or an Android canvas leaf, or remove `rotate`."
     } else if scene || host == Some(AdmissionHost::UIKit) {
         return Ok(());

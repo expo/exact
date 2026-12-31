@@ -6,6 +6,9 @@ use std::ffi::OsString;
 #[derive(Clone, Default)]
 pub struct LaunchUrl {
     path: Option<String>,
+    /// The login started the app.
+    #[cfg(feature = "login-item")]
+    at_login: bool,
     /// What later launches ask, until the first window takes it.
     #[cfg(feature = "tray")]
     launches: std::sync::Arc<std::sync::Mutex<Option<super::tray::Launches>>>,
@@ -32,6 +35,14 @@ impl LaunchUrl {
     }
 
     pub fn split(args: &[OsString]) -> Result<(Self, &[OsString]), String> {
+        #[cfg(feature = "login-item")]
+        if crate::providers::login::starts(args) {
+            let entry = Self {
+                at_login: true,
+                ..Self::default()
+            };
+            return Ok((entry, &[]));
+        }
         if !args.iter().any(|arg| arg == "--url") {
             return Ok((Self::default(), args));
         }
@@ -55,8 +66,17 @@ impl LaunchUrl {
         self.path.is_some()
     }
 
-    /// Nothing when an app with a status item runs already, and its window shows. Ask before the
-    /// app opens a store or asks for a folder, because the running copy holds them.
+    #[cfg(any(feature = "notifications", feature = "tray"))]
+    pub(super) fn at_login(&self) -> bool {
+        #[cfg(feature = "login-item")]
+        return self.at_login;
+        #[cfg(not(feature = "login-item"))]
+        false
+    }
+
+    /// Nothing when an app with a status item runs already. Its window shows, unless the login
+    /// started this copy. Ask before the app opens a store or asks for a folder, because the
+    /// running copy holds them.
     pub(super) fn first(
         self,
         _plan: &exact_plan::Plan,
@@ -64,7 +84,7 @@ impl LaunchUrl {
     ) -> Result<Option<Self>, String> {
         #[cfg(feature = "tray")]
         if !_dev && api::status_item(_plan) {
-            let Some(launches) = super::tray::Launches::first(self.explicit())? else {
+            let Some(launches) = super::tray::Launches::first(&self)? else {
                 return Ok(None);
             };
             *self.launches.lock().unwrap() = launches;
@@ -200,6 +220,12 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
     let context = cfg!(feature = "context-menus").then_some(api::CONTEXT);
+    let refuses = matches!(
+        provider,
+        Some(api::Provider::Regions | api::Provider::World(_))
+    );
+    let ranges = cfg!(feature = "field-decorations") && !refuses;
+    let ranges = ranges.then_some(api::DECORATIONS);
     #[cfg(feature = "query-secrets")]
     let secrets = Some(api::live::SECRETS);
     #[cfg(not(feature = "query-secrets"))]
@@ -220,6 +246,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(ranges)
         .chain(provider.into_iter().flat_map(beside_queries))
         .collect();
     protocol + &linked
@@ -273,13 +300,9 @@ pub(super) fn package_for<const MOTION: bool>(
 
 fn package_at<const MOTION: bool>(
     provider: api::Provider,
-    #[cfg_attr(not(feature = "login-item"), allow(unused_mut))] mut args: Vec<OsString>,
+    args: Vec<OsString>,
     path: std::path::PathBuf,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
-    #[cfg(feature = "login-item")]
-    if crate::providers::login::starts(&args) {
-        args.remove(0);
-    }
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
         print_protocol(provider);

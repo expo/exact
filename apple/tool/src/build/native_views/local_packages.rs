@@ -380,20 +380,27 @@ pub(super) fn resolve_packages(
         let (transport, id) =
             transport.ok_or_else(|| "Keep device.calls on the iOS transport.".to_owned())?;
         result.call_transport = Some(id);
+        let account = plan.account_call().is_some();
+        let (configure, owner) = if account {
+            ("requireCallRegistration(module)", "accountCallHost(host)")
+        } else {
+            ("", "host")
+        };
         writeln!(
             result.call_launch,
             r#"  if let module = resolve(ExactCallsProvider()) {{
+    {configure}
     configureCallReceiver(module, open: {{ [weak host] failed in
       openCallSession(host, failed: failed)
     }}, audio: {{ [weak host] session, active in
-      let transport = host?.module({transport}Provider()) as? ExactCallAudio
+      let transport = {owner}?.module({transport}Provider()) as? ExactCallAudio
       transport?.callAudio(session, active: active)
     }})
   }}"#
         )
         .unwrap();
         #[cfg(test)]
-        if app.starts_with(root().join("modules/packages/calls/tests/ios")) {
+        if !account && app.starts_with(root().join("modules/packages/calls/tests/ios")) {
             result
                 .call_launch
                 .push_str("  simulateCall(resolve(ExactCallsProvider())!)");

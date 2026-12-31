@@ -89,6 +89,14 @@ impl Artwork {
         &self.vectors
     }
 
+    /// The drawing of each symbol by its name.
+    #[cfg(all(windows, feature = "uniform"))]
+    pub(crate) fn symbols(&self) -> impl Iterator<Item = (&str, Option<Drawing>)> {
+        let read = |symbol| Drawing::read(&exact_vector::record::try_encode(symbol).ok()?).ok();
+        let all = self.symbols.iter();
+        all.map(move |(name, symbol)| (name.as_str(), read(symbol)))
+    }
+
     /// Whether a plan shows a picture or a drawing.
     pub fn needed(plan: &Plan) -> bool {
         let shows = [NodeType::Image as u8, NodeType::Svg as u8];

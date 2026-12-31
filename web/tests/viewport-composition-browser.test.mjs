@@ -16,7 +16,8 @@ async function publications(source, manifest, run, files = {}, engine) {
     for (const [name, text] of Object.entries(files)) writeFileSync(resolve(app, name), text);
     writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Viewport', app:{id:'dev.exact.viewport',name:'Viewport'}, ...manifest}));
     server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
-      const path = new URL(request.url).pathname;
+      let path = new URL(request.url).pathname;
+      if (path.startsWith('/item/')) path = '/routes/1.html';
       return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
     }});
     browser = await suiteBrowser(engine);
@@ -195,8 +196,216 @@ test('world and platform observations stay mounted alongside a declared fetch', 
   });
 }, 30000);
 
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  const check = async (page, url) => {
+    await page.goto(url);
+    const box = page.locator('#box');
+    const offsets = () => box.evaluate(node => [node.scrollLeft, node.scrollTop]);
+    const initial = await offsets();
+    await box.evaluate(node => node.scrollTo(46, 258));
+    await page.getByRole('button', {name:'Edit 0'}).click();
+    await page.getByText('Edit 1').waitFor();
+    expect([initial, await offsets()]).toEqual([[77, 132], [46, 258]]);
+  };
+  const box = `      scroll id="box" overflow="auto" width=200 height=80 scrollLeft=77 scrollTop=132:
+        row width=800 min-width=800 height=600:
+          text "Pages"`;
+  const edit = `  state count = 0
+  action edit:
+    count = count + 1`;
+  for (const large of [false, true]) test(`a passive scroller keeps the reader's position in ${engine} (large=${large})`, async () => {
+    // The first patch can skip passive rows at 48 nodes and wait for input at 24 KB.
+    let page = `component App:
+${edit}
+  view:
+    column:
+      button \`Edit \${count}\` press=edit
+${box}
+` + '      text "Pad"\n'.repeat(48);
+    if (large) page += `      text (count == 0 ? "Ready" : "${'x'.repeat(24000)}")\n`;
+    await publications(page, {}, check, {}, engine);
+  }, 60000);
+
+  test(`a long list opens in place before either startup task in ${engine}`, async () => {
+    await publications(`type Viewport = {width: number}
+component App:
+  resource port = exactViewport() as shape Viewport
+${edit}
+  state at = 132
+  action move:
+    at = 200
+  view:
+    column:
+      button \`Edit \${count}\` press=edit
+      button "Move" press=move
+      if port.width > 9000:
+        text "Wide"
+      scroll id="box" overflow="auto" width=200 height=80 scrollLeft=77 scrollTop=at:
+        for i in range(500) key=i:
+          text \`Row \${i} \${count}\` min-width=800 height=20 flex-shrink=0
+`, {}, async (page, url, site, development) => {
+      await page.addInitScript(() => {
+        self.tasks = [];
+        Object.defineProperty(self, 'scheduler', {value:{postTask:run => tasks.push(run)}});
+      });
+      await page.goto(url);
+      const box = page.locator('#box');
+      const offsets = () => box.evaluate(n => [n.scrollLeft, n.scrollTop]);
+      expect(await page.evaluate(() => tasks.length)).toBe(development ? 0 : 1);
+      expect(await offsets()).toEqual([77, 132]);
+      await box.evaluate(n => n.scrollTo(46, 258));
+      if (!development) {
+        await page.evaluate(() => tasks.shift()());
+        expect(await page.evaluate(() => tasks.length)).toBe(1);
+        await page.evaluate(() => tasks.shift()());
+      }
+      await page.getByRole('button', {name:'Edit 0'}).click();
+      await page.getByText('Edit 1').waitFor();
+      expect(await offsets()).toEqual([46, 258]);
+      await page.getByRole('button', {name:'Move'}).click();
+      expect(await offsets()).toEqual([46, 200]);
+    }, {}, engine);
+  }, 60000);
+
+  test(`a page driven only by its address places the box on open and on a hash change in ${engine}`, async () => {
+    await publications(`routes nav:
+  home "/" render=build
+  item "/item/:at" render=request
+component App:
+  view:
+    column:
+      text fragment(top(nav))
+${box.replace('scrollTop=132', 'scrollTop=(fragment(top(nav)) == "low" ? 300 : 132)')}
+`, {}, async (page, url) => {
+      await page.goto(url);
+      const box = page.locator('#box');
+      const offsets = () => box.evaluate(n => [n.scrollLeft, n.scrollTop]);
+      expect(await offsets()).toEqual([77, 132]);
+      expect(await box.evaluate(n => n.hasAttribute('scrolltop') || n.hasAttribute('scrollleft'))).toBe(false);
+      await box.evaluate(n => n.scrollTo(46, 258));
+      await page.evaluate(() => location.hash = 'low');
+      await page.getByText('low').waitFor();
+      expect(await offsets()).toEqual([46, 300]);
+    }, {}, engine);
+  }, 60000);
+
+  test(`a text edit on a split route leaves the scroll box in place in ${engine}`, async () => {
+    await publications(`routes nav:
+  home "/" render=build
+    detail "/detail" render=request
+  notfound render=build
+component App:
+${edit}
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+${box}
+      if top(nav).name == "home":
+        button \`Edit \${count}\` press=edit
+        link "Detail" href="/detail"
+      else:
+        text "Detail"
+`, {}, check, {}, engine);
+  }, 60000);
+
+  test(`a scroll box is in place before the modules of its page arrive in ${engine}`, async () => {
+    // Eight local routes share their activation in modules.
+    const names = [...'abcdefgh'];
+    await publications(`routes nav:
+  home "/" render=build
+${names.map(name => `  ${name} "/${name}" render=build`).join('\n')}
+  notfound render=build
+component App:
+${edit}
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button \`Edit \${count}\` press=edit
+      if top(nav).name == "home":
+${box.replace(/^/gm, '  ')}
+${names.map(name => `      if top(nav).name == "${name}":\n        text "Page ${name}"`).join('\n')}
+`, {}, async (page, url, site, development) => {
+      const {promise: released, resolve: release} = Promise.withResolvers();
+      // A development page loads its script before it is ready.
+      if (development) release();
+      await page.route('**/*.js', async route => { await released; await route.continue(); });
+      try {
+        await page.goto(url, {waitUntil:'domcontentloaded'});
+        const box = page.locator('#box');
+        const offsets = () => box.evaluate(node => [node.scrollLeft, node.scrollTop]);
+        expect(await offsets()).toEqual([77, 132]);
+        await box.evaluate(node => node.scrollTo(46, 258));
+        release();
+        await page.getByRole('button', {name:'Edit 0'}).click();
+        await page.getByText('Edit 1').waitFor();
+        expect(await offsets()).toEqual([46, 258]);
+      } finally {
+        release();
+      }
+    }, {}, engine);
+  }, 60000);
+
+  test(`a smooth scroll box opens in place for the address of its page in ${engine}`, async () => {
+    const smooth = low => box.replace('width=200', 'scroll-behavior="smooth" width=200')
+      .replace('scrollTop=132', `scrollTop=(${low} == "low" ? 300 : 40)`).replace(/^/gm, '  ');
+    const source = `routes nav:
+  home "/" render=build
+  item "/item/:at" render=request
+component App:
+${edit}
+  derive at = searchParam(top(nav), "at")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button \`Edit \${count}\` press=edit
+      if top(nav).name == "home":
+${smooth('at')}
+      else:
+${smooth('top(nav).params.at')}
+`;
+    await publications(source, {}, async (page, url) => {
+      await page.addInitScript(() => {
+        globalThis.tops = [];
+        requestAnimationFrame(function read() {
+          const box = document.querySelector('#box');
+          if (box) tops.push(box.scrollTop);
+          requestAnimationFrame(read);
+        });
+      });
+      for (const [path, top] of [['item/high', 40], ['item/low', 300], ['?at=low', 300]]) {
+        await page.goto(url + path);
+        await page.waitForFunction(top => tops.at(-1) === top, top);
+        // The published page can show 40 until its script reads the address. A slide shows more.
+        expect((await page.evaluate(() => tops)).filter(at => at !== 40 && at !== top)).toEqual([]);
+      }
+    }, {}, engine);
+  }, 60000);
+
+  for (const snapshot of [false, true]) test(`a page of links opens at its bound position in ${engine} (snapshot=${snapshot})`, async () => {
+    const manifest = snapshot ? {web:{url_states:['/', '/more'], snapshots:{}}} : {};
+    await publications(`routes nav:
+  home "/" render=build
+  more "/more" render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column${snapshot ? '' : ' navigationKey="main" navigate=follow'}:
+      link "More" href="/more"
+${box}
+`, manifest, async (page, url) => {
+      await page.goto(url);
+      expect(await page.locator('#box').evaluate(n => [n.scrollLeft, n.scrollTop])).toEqual([77, 132]);
+    }, {}, engine);
+  }, 60000);
+}
+
 test('a new smooth scroller starts at its declared offsets, and later offsets slide together', async () => {
-  await publications(fixture('smooth-offset'), {}, async (page, url) => {
+  const source = fixture('smooth-offset') + '      text "Pad"\n'.repeat(48);
+  await publications(source, {}, async (page, url) => {
     page.setDefaultTimeout(5000);
     await page.goto(url);
     const press = id => page.evaluate(async id => {
@@ -206,6 +415,7 @@ test('a new smooth scroller starts at its declared offsets, and later offsets sl
       return [scrollLeft, scrollTop];
     }, id);
     const before = await page.getByTestId('pager').elementHandle();
+    expect(await before.evaluate(node => [node.scrollLeft, node.scrollTop])).toEqual([400, 300]);
     expect(await press('grow')).toEqual([400, 300]);
     expect(await before.evaluate(node => node.isConnected)).toBe(false);
     const [left, top] = await press('move');
@@ -1028,6 +1238,131 @@ component App:
     expect(swaps).toEqual([[0,1], [256,1]]);
   });
 }, 30000);
+
+// Mulberry32: the same seed gives the same run.
+const random = seed => () => {
+  seed = seed + 0x6D2B79F5 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+};
+// Each button gives the page other lists and conditions.
+const structures = (() => {
+  const next = random(7), flag = () => next() < .5, below = n => Math.floor(next() * n);
+  const names = () => JSON.stringify(['a', 'b', 'c', 'd', 'e'].map(name => [next(), name]).sort((a, b) => a[0] - b[0])
+    .slice(0, below(6)).map(([, name]) => name));
+  const buttons = Array.from({length:12}, (_, i) => i);
+  return `type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state xs = ["a", "b"]
+  state ys = ["c"]
+  state open = false
+  state more = false
+  state count = 0
+  state draft = ""
+  action edit(value: string):
+    draft = value
+${buttons.map(i => `  action go${i}:
+    xs = ${names()}
+    ys = ${names()}
+    open = ${flag()}
+    more = ${flag()}
+    count = ${below(4)}
+`).join('')}  view:
+    column:
+${buttons.map(i => `      button "Go" press=go${i} testId="go${i}"\n`).join('')}      text \`\${viewport.width}\`
+      column testId="body":
+        if open:
+          text "First"
+          for x in xs key=x:
+            text \`first \${x}\`
+            input value=draft input=edit aria-label=\`Draft \${x}\`
+        for x in (more ? xs : ys) key=x:
+          if open:
+            text \`open \${x} \${count}\` font-weight=(count == 1 ? 700 : 400)
+            text \`more \${x}\`
+          else:
+            for y in ys key=y:
+              button \`\${x} \${y}\` press=go0
+        for x in xs key=x:
+          for y in ys key=y:
+            text \`pair \${x} \${y} \${count}\`
+            if more:
+              column:
+                for z in xs key=z:
+                  text \`deep \${x} \${y} \${z}\`
+          text \`end \${x}\`
+        for x in ys key=x:
+          text \`last \${x}\`
+`;
+})();
+test.each([
+  ['a page', ''],
+  // Its route runs a step between the last write of the patch and the removal of the elements that leave.
+  ['a page with routes', 'routes nav:\n  tab home "/"\n  tab other "/other"\n  notfound\n\n'],
+])('a refused change of structure leaves each row of %s once', async (_, routes) => {
+  let refusals = 0, interrupted = 0;
+  await publications(routes + structures, {}, async (page, url) => {
+    const ready = () => page.waitForFunction(() => !!document.querySelector('[data-testid=go1]')?.onclick);
+    // After the first load, the first change is refused while the page still has the published markup.
+    let want;
+    for (let seed = 0; seed < 6; seed++) {
+      await page.goto(url);
+      await ready();
+      const run = await page.evaluate(({random, seed, want}) => {
+        const next = eval(random)(seed), below = n => Math.floor(next() * n);
+        const body = document.querySelector('[data-testid=body]');
+        const buttons = [...document.querySelectorAll('[data-testid^=go]')];
+        const show = (node = body) => [...node.children].map(child =>
+          `<${child.localName} ${child.style.fontWeight} ${child.ariaLabel}>${child.children.length ? show(child) : child.textContent}`).join('');
+        want ??= buttons.map(button => (button.click(), show()));
+        const doors = [[Node, 'insertBefore'], [Element, 'moveBefore'], [Node, 'textContent'], [Element, 'setAttribute'],
+          [Element, 'remove'], [CharacterData, 'remove'], [CharacterData, 'data'], [HTMLElement, 'onclick'], [Document, 'createElement']]
+          .map(([owner, name]) => [owner.prototype, name, Object.getOwnPropertyDescriptor(owner.prototype, name)])
+          .filter(([, , door]) => door);
+        let current = show(), refusals = 0, interrupted = 0;
+        for (let i = 0; i < 120; i++) {
+          const go = below(buttons.length), lasting = next() < .5;
+          let left = below(1 + below(80)), refused, marks = i % 8;
+          // A walk moves the other rows around the one with the focus.
+          const fields = body.querySelectorAll('input,button');
+          if (next() < .5) fields[below(fields.length)]?.focus();
+          // The write numbered `left` fails. A lasting fault fails those after it too, the undo among them.
+          for (const [proto, name, door] of doors) {
+            const kind = door.set ? 'set' : 'value';
+            Object.defineProperty(proto, name, {...door, [kind](...args) {
+              // Interrupt the undo once, while removing old marks or placing new ones.
+              const mark = seed % 2 ? name === 'remove' && this.nodeType === 8 :
+                seed > 0 && name === 'insertBefore' && args[0].nodeType === 8;
+              if (refused && !lasting && mark && marks-- === 0) {
+                interrupted++;
+                throw Error('refuse range mark');
+              }
+              if (left === 0 || lasting && left < 0) { left--; refused = name; throw Error('refuse ' + name); }
+              left--;
+              return door[kind].apply(this, args);
+            }});
+          }
+          try { buttons[go].click(); } catch {}
+          finally { for (const door of doors) Object.defineProperty(...door); }
+          if (refused) refusals++;
+          if (refused && !lasting && show() !== current) return {seed, i, refused, wanted:current, undone:show()};
+          buttons[go].click();
+          current = want[go];
+          if (show() !== current) return {seed, i, refused, lasting, wanted:current, retried:show()};
+        }
+        return {want, refusals, interrupted};
+      }, {random:`(${random})`, seed, want});
+      expect(run).toEqual({want:expect.any(Array), refusals:expect.any(Number), interrupted:expect.any(Number)});
+      want = run.want;
+      refusals += run.refusals;
+      interrupted += run.interrupted;
+    }
+  });
+  expect(refusals).toBeGreaterThan(1000);
+  expect(interrupted).toBeGreaterThan(0);
+}, 60000);
 
 for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {
   test(engine + ' restores the rows after a failed write, even when keys change', async () => {

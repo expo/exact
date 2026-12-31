@@ -134,7 +134,8 @@ impl Receiver {
                 if entry.explicit() {
                     return Err("Close the running Linux app before launching with --url.".into());
                 }
-                if !service {
+                // A login leaves the running window as it is.
+                if !service && !entry.at_login() {
                     application.activate();
                 }
                 return Ok(None);

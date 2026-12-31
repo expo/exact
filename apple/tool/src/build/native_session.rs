@@ -194,6 +194,14 @@ impl Host {
     ) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
         super::wakelock::reject_unlinked_screen_readers(plan, self.screen_orientation)
             .map_err(Failure::check)?;
+        if exact_core_plan::opens_find(plan)
+            && (exact_core_link::reader::selected(plan)
+                || !exact_core_plan::native_tables::editor_find(plan))
+        {
+            return Err(Failure::check(
+                "Use `openFind` with a `textarea -exact-find=true` in an embedded view. Build a standalone UIKit app for an `iframe`.",
+            ));
+        }
         if exact_core_plan::page_motion::has_page_motion(plan) {
             return Err(Failure::check(
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
@@ -436,6 +444,7 @@ impl Host {
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         self.hooks.select_event_fields(plan, false);
         self.hooks.box_transforms = exact_core_link::plan_uses_box_lists(plan);
+        self.hooks.box_tilts = exact_core_link::plan_uses_box_tilts(plan);
         self.hooks.list_transitions =
             self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let mut sources = Vec::new();
@@ -460,6 +469,8 @@ impl Host {
         }
 
         let hooks = &mut self.hooks;
+        hooks.backdrop_colour =
+            hooks.apple_backdrop && exact_core_plan::backdrops::names_colour(plan, "ios");
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
         // An embedded host can receive its first swipe after the seed plan.
@@ -475,6 +486,7 @@ impl Host {
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
+        hooks.font_leading = exact_core_plan::font_leading(plan);
         hooks.numerals = selection::numerals(plan);
         hooks.face_options = selection::face_options(plan);
         hooks.scroll_zoom = exact_core_plan::max_zoom(plan);
@@ -523,7 +535,8 @@ impl Host {
             sources.push(crate::root().join("apple/image-pipeline/ExactAppFiles.swift"));
         }
         let number = hooks.field && selection::number_field(plan);
-        let editor_find = exact_core_plan::native_tables::editor_find(plan);
+        let editor_find = hooks.textarea && exact_core_plan::native_tables::editor_find(plan);
+        let open_editor_find = editor_find && exact_core_plan::opens_find(plan);
         let language = exact_core_plan::text_language(plan);
         let mut bindings = Bindings {
             vectors,
@@ -552,6 +565,7 @@ impl Host {
                 (commands.share_files, "exact_share_files"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.backdrop_colour, "exact_backdrop_colour"),
                 (hooks.box_transforms, "exact_box_transforms"),
                 (hooks.list_transitions, "exact_list_transitions"),
                 (hooks.popover_side, "exact_popover_side"),
@@ -580,6 +594,7 @@ impl Host {
                 (hooks.control_focus, "exact_control_focus"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
+                (open_editor_find, "exact_document_commands"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
@@ -614,6 +629,7 @@ impl Host {
         let vertical = selection::vertical_text(plan);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
+            files.swift(hooks.box_tilts, "tilt/BoxTilt");
             files.swift(hooks.list_transitions, "transform/ListTransition");
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
@@ -659,7 +675,7 @@ impl Host {
         files.swift(hooks.inset_clip, "clip/InsetClip");
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
         files.swift(
-            hooks.text_size_limit || selection::grouped_labels(plan),
+            hooks.text_size_limit || hooks.font_leading || selection::grouped_labels(plan),
             "text-size/TextSizeCategory",
         );
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
@@ -806,6 +822,10 @@ impl Host {
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             files.swift(editor_find, "keyboard/TextAreaFind");
+            if open_editor_find {
+                files.focus(true);
+                files.swift(true, "keyboard/OpenEditorFind");
+            }
             let refuses = hooks.field_length || selection::field_refuses(plan);
             files.swift(refuses, "controls/FieldPaste");
             files.swift(refuses, "controls/FieldLimit");

@@ -71,7 +71,19 @@ pub enum PaintValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoxList {
     pub text: alloc::borrow::Cow<'static, str>,
-    pub matrix: [u32; 6],
+    pub matrix: BoxMatrix,
+}
+
+#[cfg(any(not(exact_core_product), exact_box_transforms))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxMatrix {
+    Affine([u32; 6]),
+    /// Degrees and reciprocal camera distance, both stored as float bits.
+    Tilt {
+        about_x: bool,
+        degrees: u32,
+        inverse: u32,
+    },
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -87,6 +99,13 @@ pub fn rotates(b: &BindingsRow) -> bool {
 /// millisecond, and refuses a time past 2^53, where an `f64` no longer counts each one.
 pub fn session_ms(at: f64) -> Option<u32> {
     (at.abs() <= 9_007_199_254_740_992.).then(|| (at + 0.5_f64.copysign(at)) as i64 as u32)
+}
+
+/// The milliseconds from `start`, a [`session_ms`], to `now` on the session clock. Below zero
+/// before the start.
+pub fn since_start(now: f64, start: u32) -> f64 {
+    let whole = now as i64;
+    f64::from((whole as u32).wrapping_sub(start) as i32) + (now - whole as f64)
 }
 
 pub fn symbol_level(value: f32) -> u32 {
@@ -116,7 +135,7 @@ pub use shadows::{ShadowColour, ShadowLayer, ShadowList};
 #[path = "motion.rs"]
 mod motion;
 #[cfg(not(exact_core_no_std))]
-pub use motion::{named_animations, parse_keyframe_animation};
+pub use motion::{named_animations, parse_keyframe_animation, parse_tracks};
 pub use motion::{
     press_opacity_active, press_scale_active, AnimEasing, AnimEntry, AnimList, AnimStop, Timeline,
     TimelineInputs,
@@ -159,8 +178,10 @@ pub struct ColourScope {
 impl PaintInputs<'_> {
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub fn matrix(&self) -> Option<[f32; 6]> {
-        self.transform_list
-            .map(|list| list.matrix.map(f32::from_bits))
+        self.transform_list.and_then(|list| match list.matrix {
+            BoxMatrix::Affine(m) => Some(m.map(f32::from_bits)),
+            BoxMatrix::Tilt { .. } => None,
+        })
     }
 
     pub fn colour_scope(&self) -> Option<ColourScope> {

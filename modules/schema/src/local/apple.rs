@@ -246,6 +246,7 @@ fn signed_row(name: &str) -> Option<&'static Device> {
             "health-read"
                 | "health-write"
                 | "health-background"
+                | "age-range"
                 | "private-cloud-compute"
                 | "cloudkit"
                 | "icloud-documents"
@@ -900,6 +901,7 @@ pub fn apple_provider(
     | calls::PACKAGE_ID
     | login_item::PACKAGE_ID
     | vision::PACKAGE_ID
+    | age_range::PACKAGE_ID
     | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | local_network::PACKAGE_ID
@@ -926,6 +928,13 @@ pub fn apple_provider(
             ),
             login_item::PACKAGE_ID => login_item::provider(plan, id),
             vision::PACKAGE_ID => vision::linked(plan, id),
+            age_range::PACKAGE_ID => linked_slice(
+                plan,
+                id,
+                age_range::schema(),
+                age_range::CALLS,
+                include_bytes!("../../../registry/declarations/age-range.json"),
+            ),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),

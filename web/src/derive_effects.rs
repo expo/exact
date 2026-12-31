@@ -4,12 +4,14 @@ use super::{arithmetic, literal_op, Code, Instruction, Opcode, Plan, Stdlib};
 #[derive(Default, Copy, Clone, PartialEq)]
 pub(crate) struct Effects {
     pub(super) frames: bool,
+    pub(super) needs_array: bool,
     pub(super) instance: bool,
     pub nonliteral: bool,
     // A reference disqualifies a literal body, but can still name a settled literal.
     pub(super) computed: bool,
     pub(super) refuses: bool,
     pub(super) list_work: bool,
+    list_steps: bool,
     pub arithmetic: bool,
     pub resource: bool,
     pub concat: bool,
@@ -24,11 +26,13 @@ impl Effects {
         let before = *self;
         *self = Self {
             frames: before.frames || other.frames,
+            needs_array: before.needs_array || other.needs_array,
             instance: before.instance || other.instance,
             nonliteral: before.nonliteral || other.nonliteral,
             computed: before.computed || other.computed,
             refuses: before.refuses || other.refuses,
             list_work: before.list_work || other.list_work,
+            list_steps: before.list_steps || other.list_steps,
             arithmetic: before.arithmetic || other.arithmetic,
             resource: before.resource || other.resource,
             concat: before.concat || other.concat,
@@ -38,6 +42,20 @@ impl Effects {
         };
         *self != before
     }
+}
+
+/// A worker may reach a reader before its inputs. Its counter must include
+/// the list steps of those inputs even when the reader hits the cache.
+pub(crate) fn list_steps(plan: &Plan, body: Code) -> bool {
+    use crate::expr::Helper::ListSteps;
+    if !crate::component_factories::may_split_view(plan) {
+        return ListSteps.needed(plan);
+    }
+    let steps = effects(plan, body).list_steps;
+    if steps {
+        ListSteps.require(plan);
+    }
+    steps
 }
 
 pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
@@ -92,8 +110,16 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
         e.arithmetic |= arithmetic(i);
         match i.op {
             Opcode::Unwrap => e.refuses = true,
+            Opcode::Map | Opcode::Filter => e.list_steps = true,
             // LoadParam in a request reads the request item, never the view row.
-            Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
+            Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
+                e.frames = true;
+                e.needs_array |= i.op == Opcode::LoadIndex || i.args[0] != 0;
+            }
+            // A local callee can refer to a different row even at depth zero.
+            Opcode::LoadDerive => {
+                e.needs_array |= plan.derives[i.args[0] as usize].owner.is_some();
+            }
             Opcode::NativeProps => {
                 e.frames = true;
                 e.instance = true;
@@ -105,6 +131,7 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
                 let Some(f) = Stdlib::from_wire(i.args[0] as u8) else {
                     continue;
                 };
+                e.list_steps |= f != Stdlib::Range && exact_plan::bytecode::stdlib_list_stepped(f);
                 match crate::expr::call_check(f) {
                     CallCheck::Total => (),
                     CallCheck::Refuses => e.refuses = true,
@@ -125,4 +152,50 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
         }
     }
     e
+}
+
+// Lists and records can serve all the children of one row. For a scalar
+// called in its own row, passing items[0] at each call can cost more bytes.
+pub(crate) fn takes_item(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let e = effects(plan, d.body);
+    plan.facts.release_single_session
+        && !plan.facts.tx_split
+        && !plan.facts.development
+        && !plan.facts.test_hooks
+        && matches!(plan.type_(d.ty).kind, List | Record)
+        && e.frames
+        && !e.needs_array
+        && !e.instance
+}
+
+// When a map rebuilds a record, every row that captures it would otherwise
+// compare its entire nested list again, even if only a label changed.
+pub(super) fn mapped_groups(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let ty = plan.type_(d.ty);
+    ty.kind == List
+        && ty.elem.is_some_and(|id| {
+            let record = plan.type_(id);
+            record.kind == Record
+                && record
+                    .fields
+                    .iter()
+                    .any(|f| plan.type_(plan.field(f).ty).kind == List)
+        })
+        && exact_plan::bytecode::instructions(plan.code(d.body))
+            .any(|op| op.unwrap().op == Opcode::Map)
+}
+
+pub(super) fn group_lists(plan: &Plan) -> bool {
+    let eligible = |id: usize| mapped_groups(plan, &plan.derives[id]);
+    if plan.facts.tx_split {
+        (0..plan.derives.len()).any(eligible)
+    } else {
+        plan.facts
+            .derive_functions
+            .borrow()
+            .keys()
+            .any(|&id| eligible(id as usize))
+    }
 }

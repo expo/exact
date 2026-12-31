@@ -63,6 +63,10 @@ exact-library-session = { path = "../../app-library/session" }
 [target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
+[target.'cfg(all(exact_app_library, exact_app_sockets))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["sockets"] }
+exact-service-sockets = { path = "../../services/sockets" }
+
 # Step 5a compiled app services on Android (pay-for-what-you-use, zero JS engine pulled, P9).
 [target.'cfg(all(exact_app_library, exact_app_timers))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["timers"] }
@@ -83,13 +87,27 @@ exact-service-files = { path = "../../services/files" }
 exact-library-session = { path = "../../app-library/session", features = ["background"] }
 exact-pkg-background = { path = "../../modules/packages/background" }
 
+# Step 5c compiled app services on Android (packages, platform handles, streams, refresh; P9).
+[target.'cfg(all(exact_app_library, exact_app_packages))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["packages"] }
+
+[target.'cfg(all(exact_app_library, exact_app_platform))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["platform"] }
+
+[target.'cfg(all(exact_app_library, exact_app_streams))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["streams"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["app-modules"] }
+
+[target.'cfg(all(exact_app_library, exact_app_refresh))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["refresh"] }
+
 [target.'cfg(exact_app_direct)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 
 [target.'cfg(exact_app_http)'.dependencies]
 exact-service-http = { path = "../../services/http" }
 
-[target.'cfg(not(exact_core_product))'.dependencies]
+[target.'cfg(any(not(exact_core_product), exact_core_dynamic))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 
 [target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
@@ -159,7 +177,7 @@ exact-service-http = { path = "../../services/http" }
 exact-service-timers = { path = "../../services/timers" }
 exact-service-secrets = { path = "../../services/secrets", features = ["memory-keys"] }
 exact-service-files = { path = "../../services/files" }
-exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background"] }
+exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh"] }
 serde_json = "1"
 tempfile = "3"
 
@@ -192,6 +210,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_image_sizes)',
   'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_core_dynamic)',
   'cfg(exact_reminder_clicks)',
   'cfg(exact_activities)',
   'cfg(exact_app_secrets)',
@@ -218,6 +237,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_media_seek)',
   'cfg(exact_video_picture)',
   'cfg(exact_canvas_capture)',
+  'cfg(exact_share_files)',
   'cfg(exact_show_file)',
   'cfg(exact_file_cancel)',
   'cfg(exact_file_error)',
@@ -269,6 +289,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',
   'cfg(exact_selection_events)',
+  'cfg(exact_hint_size)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',
@@ -322,6 +343,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_library_secrets)',
   'cfg(exact_app_files)',
   'cfg(exact_app_background)',
+  'cfg(exact_app_packages)',
+  'cfg(exact_app_platform)',
+  'cfg(exact_app_streams)',
+  'cfg(exact_app_refresh)',
+  'cfg(exact_app_sockets)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
@@ -450,5 +476,13 @@ name = "updates"
 path = "tests/updates.rs"
 
 [[test]]
+name = "core_product_ibex"
+path = "tests/core_product_ibex.rs"
+
+[[test]]
 name = "vectors"
 path = "tests/vectors.rs"
+
+[[test]]
+name = "writes_once"
+path = "tests/writes_once.rs"

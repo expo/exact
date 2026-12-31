@@ -43,6 +43,10 @@ pub(in super::super) struct Frame {
     pub motions: Vec<(u32, u32)>,
     /// An action called `close()`. Such a frame carries nothing else.
     pub closes: bool,
+    /// Ask GTK for a display tick (or hidden fallback) to flush compiled `latest-value` streams.
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "app-code")]
+    pub stream_frame: bool,
     /// Whether the window drops the selection of its paragraphs.
     #[cfg(feature = "commands")]
     pub unselect: bool,
@@ -82,8 +86,8 @@ pub(in super::super) struct Frame {
     pub edit: u64,
     pub receipt: Receipt,
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
-    /// The order in which Tab visits a page with `parts`.
-    pub order: Vec<u32>,
+    /// The order in which Tab visits the page.
+    pub order: Vec<(u32, places::Span)>,
     /// The nodes in closed disclosures, each with the button that opens it.
     pub folded: HashMap<u32, u32>,
     /// The elements around a box with an exit that have left the scene.
@@ -92,4 +96,19 @@ pub(in super::super) struct Frame {
     pub actions: actions::Actions,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
+}
+
+#[cfg(feature = "app-code")]
+pub(in crate::desktop) fn schedule_stream_frame(window: &Window, input: &Sender<Action>) {
+    let tx = input.clone();
+    if window.is_mapped() && window.is_visible() {
+        window.add_tick_callback(move |_, _| {
+            let _ = tx.send(Action::StreamFrame);
+            glib::ControlFlow::Break
+        });
+    } else {
+        glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
+            let _ = tx.send(Action::StreamFrame);
+        });
+    }
 }

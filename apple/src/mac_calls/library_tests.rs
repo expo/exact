@@ -63,6 +63,16 @@ impl App for Probe {
                         other => Err(Error::code("E_STATUS", other.to_string())),
                     }
                 }
+                ("latestStream", []) => {
+                    let out = exact_app::Stream::<f64>::open_for_current_call();
+                    std::thread::spawn(move || {
+                        let _ = out.try_send(42.0);
+                        std::thread::sleep(Duration::from_millis(250));
+                        let _ = out.try_send(99.0);
+                        out.close();
+                    });
+                    Ok(Answer::StreamDone)
+                }
                 ("boom", []) => panic!("boom"),
                 ("spin", []) => {
                     let _ = exact_app::thread(spin_wait).await;
@@ -148,6 +158,7 @@ extern "C" fn exact_library_app(_: *const abi::Platform) -> *const abi::Library 
             "boom",
             "spin",
             "sumOrders",
+            "latestStream",
         ]),
         &[],
     )))
@@ -470,9 +481,13 @@ fn closing_a_session_while_a_library_works_neither_hangs_nor_crashes() {
 mod network {
     //! Mock pooled hooks for testing `mac_calls::library` integration end to end without sockets.
     use super::*;
-    use crate::library_http::{Complete, Release};
+    use crate::library_http::{ExactLibraryHttpHooks, OnHttpEvent, Release};
     use std::collections::BTreeMap;
     use std::sync::Mutex;
+
+    const EV_HEAD: u8 = 1;
+    const EV_CHUNK: u8 = 2;
+    const EV_FAILED: u8 = 5;
 
     const ADD: &str = r#"component App:
   state shown = true
@@ -487,7 +502,7 @@ mod network {
 
     struct MockPool {
         ctx: *mut c_void,
-        complete: Complete,
+        on_event: OnHttpEvent,
         release: Release,
         live: Mutex<BTreeMap<u64, bool>>,
     }
@@ -497,12 +512,12 @@ mod network {
 
     unsafe extern "C" fn open_pool(
         ctx: *mut c_void,
-        complete: Complete,
+        on_event: OnHttpEvent,
         release: Release,
     ) -> *mut c_void {
         Box::into_raw(Box::new(MockPool {
             ctx,
-            complete,
+            on_event,
             release,
             live: Mutex::default(),
         }))
@@ -527,44 +542,84 @@ mod network {
         }
     }
 
+    unsafe extern "C" fn noop_read_next(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn noop_push_body(_: *mut c_void, _: u64, _: *const u8, _: usize, _: bool) {}
+    unsafe extern "C" fn noop_cancel(_: *mut c_void, _: u64) {}
+
+    type StartFn = unsafe extern "C" fn(
+        *mut c_void,
+        u64,
+        *const u8,
+        usize,
+        u8,
+        *const u8,
+        usize,
+        u64,
+        i64,
+        u8,
+        *const u8,
+        usize,
+        u8,
+        u64,
+    );
+
+    unsafe fn install_mock(
+        worker: *mut c_void,
+        start: StartFn,
+        cancel: unsafe extern "C" fn(*mut c_void, u64),
+        close: unsafe extern "C" fn(*mut c_void),
+    ) -> bool {
+        let hooks = ExactLibraryHttpHooks {
+            open: open_pool,
+            start,
+            read_next: noop_read_next,
+            push_body: noop_push_body,
+            cancel,
+            close,
+        };
+        exact_library_http_install(
+            worker,
+            &hooks,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+        )
+    }
+
     unsafe extern "C" fn answer(
         pool: *mut c_void,
         id: u64,
         _: *const u8,
         _: usize,
+        _: u8,
         body: *const u8,
         length: usize,
+        _: u64,
+        _: i64,
+        _: u8,
+        _: *const u8,
+        _: usize,
         _: u8,
         _: u64,
     ) {
         assert_eq!(std::slice::from_raw_parts(body, length), b"x");
         let pool = &*pool.cast::<MockPool>();
         let ctx = pool.ctx as usize;
-        let complete = pool.complete;
+        let on_event = pool.on_event;
         std::thread::spawn(move || {
-            complete(
-                ctx as *mut c_void,
-                id,
-                true,
-                201,
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                0,
-            );
+            on_event(ctx as *mut c_void, id, EV_HEAD, 201, std::ptr::null(), 0, 0);
+            on_event(ctx as *mut c_void, id, EV_CHUNK, 0, std::ptr::null(), 0, 1);
         });
     }
-
-    unsafe extern "C" fn noop_cancel(_: *mut c_void, _: u64) {}
 
     #[test]
     fn a_source_sends_a_write_and_waits_for_the_reply() {
         let grants = "net.listen.loopback\nnet.fetch\thttp://127.0.0.1:9";
         let mut window = Window::granted(ADD, grants);
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe {
-            exact_library_http_install(window.worker, open_pool, answer, noop_cancel, close_pool)
-        });
+        assert!(unsafe { install_mock(window.worker, answer, noop_cancel, close_pool) });
         window.until("added", &exact_plan::Value::str("added"));
     }
 
@@ -588,6 +643,12 @@ mod network {
         id: u64,
         _: *const u8,
         _: usize,
+        _: u8,
+        _: *const u8,
+        _: usize,
+        _: u64,
+        _: i64,
+        _: u8,
         _: *const u8,
         _: usize,
         _: u8,
@@ -611,15 +672,7 @@ mod network {
         let mut windows = [Window::granted(ADD, grants), Window::granted(ADD, grants)];
         for window in &mut windows {
             // SAFETY: the callbacks live as long as the process.
-            assert!(unsafe {
-                exact_library_http_install(
-                    window.worker,
-                    open_pool,
-                    never,
-                    cancel,
-                    close_pool_cancelling,
-                )
-            });
+            assert!(unsafe { install_mock(window.worker, never, cancel, close_pool_cancelling) });
             window.pump();
         }
         SEEN.until(0, 2);
@@ -640,15 +693,7 @@ mod network {
         );
         let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe {
-            exact_library_http_install(
-                window.worker,
-                open_pool,
-                never,
-                cancel,
-                close_pool_cancelling,
-            )
-        });
+        assert!(unsafe { install_mock(window.worker, never, cancel, close_pool_cancelling) });
         window.pump();
         SEEN.until(0, 3);
         crate::tests::pressed(&mut window.session, "hide");
@@ -670,9 +715,7 @@ mod network {
 "#;
         let mut window = Window::granted(app, "net.fetch https://example.com");
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe {
-            exact_library_http_install(window.worker, open_pool, answer, noop_cancel, close_pool)
-        });
+        assert!(unsafe { install_mock(window.worker, answer, noop_cancel, close_pool) });
         window.until("code", &exact_plan::Value::str("E_NETWORK"));
     }
 
@@ -684,6 +727,12 @@ mod network {
         id: u64,
         _: *const u8,
         _: usize,
+        _: u8,
+        _: *const u8,
+        _: usize,
+        _: u64,
+        _: i64,
+        _: u8,
         _: *const u8,
         _: usize,
         _: u8,
@@ -776,9 +825,8 @@ component App:
                 "net.fetch http://127.0.0.1:9",
             );
             assert!(exact_app_libraries_install(worker, &libs));
-            assert!(exact_library_http_install(
+            assert!(install_mock(
                 worker,
-                open_pool,
                 account_never,
                 account_cancel,
                 account_close_pool,
@@ -819,6 +867,12 @@ component App:
         id: u64,
         _: *const u8,
         _: usize,
+        _: u8,
+        _: *const u8,
+        _: usize,
+        _: u64,
+        _: i64,
+        _: u8,
         _: *const u8,
         _: usize,
         _: u8,
@@ -869,9 +923,8 @@ component App:
         let mut window = Window::granted(app, "net.fetch http://127.0.0.1:9");
         // SAFETY: the callbacks live as long as the process.
         assert!(unsafe {
-            exact_library_http_install(
+            install_mock(
                 window.worker,
-                open_pool,
                 never_panic,
                 cancel_after_panic,
                 close_pool_panic,
@@ -927,8 +980,14 @@ component App:
         id: u64,
         head: *const u8,
         head_len: usize,
+        _: u8,
         body: *const u8,
         body_len: usize,
+        _: u64,
+        _: i64,
+        _: u8,
+        _: *const u8,
+        _: usize,
         _: u8,
         _: u64,
     ) {
@@ -942,7 +1001,7 @@ component App:
         };
         let pool = &*pool.cast::<MockPool>();
         let ctx = pool.ctx as usize;
-        let complete = pool.complete;
+        let on_event = pool.on_event;
         std::thread::spawn(move || {
             let rest = url.strip_prefix("http://").unwrap();
             let (addr, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
@@ -983,15 +1042,23 @@ component App:
             let encoded = encode_headers(&pairs);
             let mut reply_body = Vec::new();
             reader.read_to_end(&mut reply_body).unwrap();
-            complete(
+            on_event(
                 ctx as *mut c_void,
                 id,
-                true,
+                EV_HEAD,
                 status,
                 encoded.as_ptr(),
                 encoded.len(),
+                0,
+            );
+            on_event(
+                ctx as *mut c_void,
+                id,
+                EV_CHUNK,
+                0,
                 reply_body.as_ptr(),
                 reply_body.len(),
+                1,
             );
         });
     }
@@ -1054,15 +1121,7 @@ component App:
         let grants = format!("net.fetch http://127.0.0.1:{port}");
         let mut window = Window::granted(&app, &grants);
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe {
-            exact_library_http_install(
-                window.worker,
-                open_pool,
-                loopback_http,
-                noop_cancel,
-                close_pool,
-            )
-        });
+        assert!(unsafe { install_mock(window.worker, loopback_http, noop_cancel, close_pool) });
         window.until("saved", &exact_plan::Value::str("200|\"rev-7\"|saved"));
         server.join().unwrap();
     }
@@ -1074,6 +1133,12 @@ component App:
         id: u64,
         _: *const u8,
         _: usize,
+        _: u8,
+        _: *const u8,
+        _: usize,
+        _: u64,
+        _: i64,
+        _: u8,
         _: *const u8,
         _: usize,
         _: u8,
@@ -1081,16 +1146,7 @@ component App:
     ) {
         REFUSED_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let pool = &*pool.cast::<MockPool>();
-        (pool.complete)(
-            pool.ctx,
-            id,
-            false,
-            0,
-            std::ptr::null(),
-            0,
-            b"unexpected".as_ptr(),
-            10,
-        );
+        (pool.on_event)(pool.ctx, id, EV_FAILED, 0, b"unexpected".as_ptr(), 10, 0);
     }
 
     #[test]
@@ -1114,15 +1170,7 @@ component App:
             );
             let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
             // SAFETY: the callbacks live as long as the process.
-            assert!(unsafe {
-                exact_library_http_install(
-                    window.worker,
-                    open_pool,
-                    count_hits,
-                    noop_cancel,
-                    close_pool,
-                )
-            });
+            assert!(unsafe { install_mock(window.worker, count_hits, noop_cancel, close_pool) });
             loop {
                 window.pump();
                 if let Some(text) = window
@@ -1148,4 +1196,30 @@ component App:
         }
         assert_eq!(REFUSED_HITS.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
+}
+
+#[cfg(exact_app_streams)]
+#[test]
+fn apple_ordinary_pump_holds_latest_stream_until_frame_flush() {
+    let app = r#"component App:
+  resource live = latestStream() as shape number else empty()
+  view:
+    text `${live}`
+"#;
+    let mut window = Window::open(app);
+    window.pump();
+    let _ = window.wakes.recv_timeout(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(30));
+    // Ordinary wake pump MUST deliver StreamOpened, NOT flush latest-value samples.
+    window.pump();
+    assert_ne!(
+        window.value("live"),
+        Some(exact_plan::Value::Number(42.0)),
+        "ordinary exact_mac_calls_pump must hold latest-value stream samples until the display frame"
+    );
+    assert!(unsafe { exact_mac_calls_has_pending_latest(window.worker) });
+    // Display-frame flush delivers the coalesced newest sample once.
+    assert!(unsafe { exact_mac_calls_pump_frame(window.worker, (&raw mut window.session).cast()) });
+    assert_eq!(window.value("live"), Some(exact_plan::Value::Number(42.0)));
+    assert!(!unsafe { exact_mac_calls_has_pending_latest(window.worker) });
 }

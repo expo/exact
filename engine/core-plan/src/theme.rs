@@ -239,16 +239,27 @@ pub fn surface_role(value: &str) -> Option<usize> {
     })
 }
 
-/// The last argument of a `-exact-platform-color(…)`: hex, or a `light-dark()` pair of hex.
+/// The class colour or asset a folded token names for this host. A web colour
+/// may contain commas, and an asset name may contain spaces.
+pub fn platform_name<'a>(value: &'a str, host: &str) -> Option<&'a str> {
+    let args = value
+        .strip_prefix("-exact-platform-color(")?
+        .strip_suffix(')')?;
+    crate::computed::split_top(args, |c| c == ',').find_map(|part| {
+        let (platform, name) = part.trim().split_once(char::is_whitespace)?;
+        (platform == host).then(|| name.trim())
+    })
+}
+
+/// The last argument of a `-exact-platform-color(…)`. A CSS function can contain commas.
 pub fn platform_fallback(value: &str) -> Option<&str> {
     let args = value
         .strip_prefix("-exact-platform-color(")?
         .strip_suffix(')')?;
-    let start = match args.ends_with(')') {
-        true => args.rfind("light-dark(")?,
-        false => args.rfind(',')? + 1,
-    };
-    Some(args[start..].trim())
+    crate::computed::split_top(args, |c| c == ',')
+        .skip(1)
+        .last()
+        .map(str::trim)
 }
 
 /// The RGBA of a hex colour, or of the side of a `light-dark(#hex, #hex)` pair. A platform colour

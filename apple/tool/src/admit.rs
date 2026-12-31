@@ -82,11 +82,13 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
+        ("value.style.animation", "Use a named keyframes rule. On Android, remove `visibility` from the stops. On iOS and macOS, set visibility at every stop on a page box and use a whole number of plays. Use a keyword easing such as `linear` on the animation and omit easing on the stops. Combine opacity only with a single two-stop fade from visible to hidden, as in `fadeAway 600ms both`. Remove other animations, `transition` and any `motion(..., then=...)` wait on that box."),
         ("value.style.visibility", VISIBILITY_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
         ("value.style.transform_origin", SCALE_ORIGIN_HINT),
+        ("value.style.transform", "Put the `transform` of an `svg` on a `box` around it. On a `g` or a shape inside the `svg`, write a literal `transform`."),
         ("value.style.control_size", CONTROL_SIZE_HINT),
         ("value.style.shadow_pair", "UIKit draws one alpha shadow per element. To combine filter and text-shadow, put the shadow on an element around it."),
         ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),
@@ -100,7 +102,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
         ("value.style.clip_path", "On iOS, put clip-path on the enclosing text or button. Use a literal rectangular inset() or none. SVG shapes and groups accept a local url(#id)."),
         ("style.clip_path", "Remove `clip-path` on this host. Keep the control visible to preserve its accessible name and action."),
-        ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
+        ("value.style.scroll_behavior", r#"On iOS and macOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
@@ -112,7 +114,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.truncationchange", "Build a standalone UIKit app to hear whether a text is cut, or always offer the full text."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
-        ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
+        ("handlers.toggle-target", "Only the web, macOS and Windows report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
@@ -434,7 +436,7 @@ pub(crate) enum Unlinked {
     AccountCollection,
 }
 
-fn links_incoming_calls(plan: &Plan) -> bool {
+pub(crate) fn links_incoming_calls(plan: &Plan) -> bool {
     local::calls(plan)
         .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
 }
@@ -477,10 +479,10 @@ fn unlinked_providers(
     let calls = local::calls(plan).filter(|row| {
         let id = modules::provider_interface(plan.str(row.package));
         match session {
-            Unlinked::AccountCollection => false,
+            Unlinked::AccountCollection if transport.is_none() => false,
             Unlinked::Drawers => true,
             Unlinked::Collection if unresolved => false,
-            Unlinked::Collection => transport
+            Unlinked::Collection | Unlinked::AccountCollection => transport
                 .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
         }
     });
@@ -556,6 +558,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub video_cuts: bool,
     pub video_start: bool,
     pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
@@ -582,6 +585,7 @@ impl Playback {
         self.audio
             || self.video_policy
             || self.part
+            || self.video_cuts
             || self.video_start
             || self.poster
             || self.picture
@@ -647,6 +651,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_cuts(plan))
         .or(exact_apple_stamp::classify::unlinked_video_start(plan))
         .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
@@ -682,10 +687,11 @@ pub(crate) fn playback(
             && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
         audio_level,
         video_seek: video_seek.is_some(),
-        video_reports: events.is_some(),
+        video_reports: events.is_some() || exact_core_plan::native_tables::video_cuts(plan),
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        video_cuts: exact_core_plan::native_tables::video_cuts(plan),
         video_start: exact_core_plan::native_tables::video_start(plan),
         poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),

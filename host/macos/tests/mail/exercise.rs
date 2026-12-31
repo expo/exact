@@ -84,7 +84,7 @@ pub(in super::super) fn exercise_list_fixture(
         "lang": language,
         "data": if matches!(case, "Atoms" | "Collection" | "SelectionGroup") { vec!["markdown-links"] } else { vec![] },
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
-        "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
+        "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio" | "UnloadKept" | "UnloadHTTP"), "compactToolbar":compact_toolbar}}}
     });
     if case == "Paste" {
         manifest["packages"] =
@@ -102,6 +102,9 @@ pub(in super::super) fn exercise_list_fixture(
         "Tab" | "Sidebar" | "PressLook" | "PressAtoms" | "GroupKeys"
     ) {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
+    }
+    if case == "Screen" || (case == "Review" && worker) {
+        manifest["host"]["macos"]["window"]["autoHideToolbar"] = true.into();
     }
     if case == "Review" {
         manifest["host"]["macos"]["window"]["hiddenTitle"] = true.into();
@@ -151,6 +154,9 @@ pub(in super::super) fn exercise_list_fixture(
                 | "DoubleClick"
                 | "TitleSegments"
                 | "Closing"
+                | "Unload"
+                | "UnloadKept"
+                | "UnloadHTTP"
                 | "WorkerRestart"
         ) || active_editor,
     )

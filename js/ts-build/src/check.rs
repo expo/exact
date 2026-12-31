@@ -154,7 +154,7 @@ pub(super) fn config(work: &crate::snapshot::CheckerWork, files: &[&str]) -> ser
     config
 }
 
-fn is_bun(checker: &Path) -> bool {
+pub(super) fn is_bun(checker: &Path) -> bool {
     checker
         .file_stem()
         .is_some_and(|name| name.eq_ignore_ascii_case("bun"))
@@ -198,7 +198,7 @@ pub(super) fn find(spec: &Path) -> Result<PathBuf, BuildError> {
     })
 }
 
-fn checker_refusal(code: &'static str, reason: &str) -> BuildError {
+pub(super) fn checker_refusal(code: &'static str, reason: &str) -> BuildError {
     BuildError::new(
         code,
         format!("{reason}; correct `{CHECKER_ENV}`, or unset it to use the pinned `tsc`"),
@@ -274,7 +274,7 @@ fn diagnostic<'a>(
                     || message.contains("AsyncGenerator<")
             }) {
                 messages.push(format!(
-                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages can return an async iterator. On Linux and Windows, in an app.ts that reads a module's stream, so can a source used exclusively for resources without pages and `for`. Yield its declared shape or return one result."
+                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages can return an async iterator. On Linux, Windows and the web, an app.ts that reads a module's stream can also yield values for resources without `pages` or `for`. Yield its declared shape or return one result."
                 ));
             }
             let (line, col) = export_position(source, name.map(String::as_str));

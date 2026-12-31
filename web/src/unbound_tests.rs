@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What a page, a worker or the language has. Add a name here when a script needs another one.
 const BROWSER: &str =
     "AbortController AbortSignal Array ArrayBuffer BigInt BigUint64Array Blob Boolean \
-    BroadcastChannel CSS CSSStyleSheet CustomEvent DOMException DataView Date DecompressionStream Element Error \
+    BroadcastChannel CSS CSSStyleSheet Comment CustomEvent DOMException DataView Date DecompressionStream Element Error \
     ErrorEvent Event File Float32Array Float64Array FontFace Function HTMLAnchorElement HTMLDialogElement HTMLElement \
     HTMLImageElement HTMLVideoElement Headers IDBKeyRange Image Infinity InputEvent Int32Array Int8Array \
     IntersectionObserver Intl JSON Map Math MediaMetadata \

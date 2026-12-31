@@ -802,6 +802,7 @@ fn seeded_list_item_joins_with_its_pressable() {
     child.meta.popover = Some(Box::new(exact_core_engine::terminal_menus::Popover {
         panel: None,
         system_menu: false,
+        anchored: false,
         site: 1,
         target: None,
         hide: false,
@@ -1209,7 +1210,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
-        groups: Default::default(),
+        groups: crate::desktop::groups::Keys::attach(&window, &root),
         motion: None,
         reorder: None,
         receipt: Rc::default(),

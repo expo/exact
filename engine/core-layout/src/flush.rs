@@ -2,6 +2,9 @@
 //! to stay under the 1,500-line source cap).
 use super::*;
 use alloc::borrow::Cow;
+#[cfg(exact_native_slots)]
+use observations::LAST_STEPS;
+use observations::{MEASURED_PASSES, MOST_PASSES};
 
 /// UIKit draws the buttons. A test without a host has its rules.
 pub(super) const UIKIT: bool = cfg!(any(target_os = "ios", all(test, not(exact_host_appkit))));
@@ -37,8 +40,9 @@ pub(super) struct ButtonChrome {
 impl ButtonChrome {
     pub(super) fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
         use exact_core::style_ir::{StylePropId as P, StyleValue};
-        let owns =
-            |a, b| !UIKIT || !(style.written(P::PADDING) || (style.written(a) && style.written(b)));
+        let owns = |a, b| {
+            !UIKIT || !(style.authored(P::PADDING) || (style.authored(a) && style.authored(b)))
+        };
         let (column, gap) = style.caption_axis();
         let gap = match gap {
             StyleValue::Length(units) => units.max(0),
@@ -59,7 +63,7 @@ impl ButtonChrome {
             } else {
                 0
             },
-            one_side: UIKIT && style.written(P::PAD_LEFT) != style.written(P::PAD_RIGHT),
+            one_side: UIKIT && style.authored(P::PAD_LEFT) != style.authored(P::PAD_RIGHT),
             vertical: owns(P::PAD_TOP, P::PAD_BOTTOM),
             column,
             gap,
@@ -358,16 +362,16 @@ impl CoreLayoutDriver {
             self.job.arena().clone(),
         );
         let mut stats = DriverStats::default();
-        const MAX_PASSES: usize = 8;
-        let mut released = BTreeMap::new();
+        let (mut released, mut before) = (BTreeMap::new(), BTreeMap::new());
+        let mut again = self.starts_measured();
         #[cfg(exact_view_that_fits)]
         let mut chosen = BTreeMap::new();
         #[cfg(exact_view_that_fits)]
         self.measure_versions(true)?;
         // A box inside a version needs layouts of its own to be measured and to choose.
         #[cfg(exact_view_that_fits)]
-        let mut choices = MAX_PASSES * self.choosing_depth();
-        let (mut pass, mut first) = (1, true);
+        let mut choices = MEASURED_PASSES * self.choosing_depth();
+        let (mut pass, mut passes, mut first) = (1, 1, true);
         loop {
             let res = self
                 .job
@@ -477,23 +481,36 @@ impl CoreLayoutDriver {
                 }
                 continue;
             }
+            if passes == MOST_PASSES {
+                debug_assert!(false, "the insets still change after {passes} layouts");
+                break;
+            }
             #[cfg(exact_native_slots)]
-            let resized =
-                fit_slots && self.fit_slots(&mut root_specs, &mut dirty_emit, &mut dirty_seen);
+            let resized = fit_slots
+                && pass < LAST_STEPS
+                && self.fit_slots(&mut root_specs, &mut dirty_emit, &mut dirty_seen);
             #[cfg(not(exact_native_slots))]
             let resized = false;
             if !self
-                .refresh_observations(slices, &mut dirty_emit, &mut released, pass == MAX_PASSES)
+                .refresh_observations(slices, &mut dirty_emit, &mut released, &mut before, pass)
                 .await?
                 && !resized
             {
                 break;
             }
-            // A self-moving inset can oscillate. Refuse the entire turn before emitting any frames.
-            if pass == MAX_PASSES {
-                return Err(LayoutRefusalKey::UNSTABLE_INSETS);
+            if pass == MEASURED_PASSES && core::mem::take(&mut again) {
+                self.start_again()?;
+                released.clear();
+                before.clear();
+                pass = 0;
             }
             pass += 1;
+            passes += 1;
+        }
+        exact_core::layout_diagnostics! {
+            if passes > MEASURED_PASSES {
+                self.note_unsettled()?;
+            }
         }
         #[cfg(exact_view_that_fits)]
         self.settle_versions();

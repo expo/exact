@@ -487,6 +487,7 @@ impl Tiles {
                 memory.aside(*view);
             }
         }
+        self.renderer.forget_texts();
         self.rests = false;
     }
 
@@ -697,6 +698,47 @@ impl Tiles {
             && placed(&self.renderer.groups, scrolled) == self.window
     }
 
+    /// Whether the layers of the last plan have a tile wherever the page shows something, now that its
+    /// scrollers have moved, and none of them has moved inside a tile.
+    pub fn covers(
+        &self,
+        layers: &[Layer],
+        size: Size,
+        background: Option<[u8; 3]>,
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> bool {
+        let groups = &self.renderer.groups;
+        let window = placed(groups, scrolled);
+        let is_same = |at: usize| {
+            let by = |window: &[Placed], axis: usize| {
+                window[at].offset[axis] - window[groups[at].within].offset[axis]
+            };
+            // A scroller moves by whole pixels.
+            (0..2).all(|axis| (by(&window, axis) - by(&self.window, axis)).abs() < 0.5)
+        };
+        let in_tiles = |at: &usize| {
+            let is_plane = |plane: &Plane| plane.scroller == Some(*at);
+            groups[*at].scrolls && !self.planes.iter().any(is_plane)
+        };
+        (self.size, self.background) == (size, background)
+            && self.window.len() == groups.len()
+            && (0..groups.len()).filter(in_tiles).all(is_same)
+            && layers.len() == self.planes.len()
+            && self.planes.iter().zip(layers).all(|(plane, layer)| {
+                let at = window[plane.scroller.unwrap_or(0)];
+                let [left, top, right, bottom] = shown(plane.bounds, at, floats(self.screen()));
+                let clip = [left.floor(), top.floor(), right.ceil(), bottom.ceil()];
+                let area = |edges: [f32; 4]| match is_empty(edges) {
+                    true => 0,
+                    false => pixels(edges.map(|edge| edge as i32)),
+                };
+                let at = Placed { clip, ..at };
+                let tiles = layer.tiles.iter();
+                let tiles = tiles.map(|tile| area(shown(floats(tile.edges), at, clip)));
+                tiles.sum::<i64>() == area(clip)
+            })
+    }
+
     /// Whether the page has a scroller of this node.
     pub fn scrolls(&self, node: u32) -> bool {
         let mut groups = self.renderer.groups.iter();
@@ -864,7 +906,7 @@ impl Tiles {
         let new = self.placed.is_empty() || self.size != size || self.background != background;
         if new {
             (self.size, self.background) = (size, background);
-            self.planes = planes(&self.renderer, window);
+            self.planes = planes(&self.renderer, &self.apart, window);
             self.groups.clone_from(&self.renderer.groups);
             for group in self.planes.iter().filter_map(|plane| plane.scroller) {
                 self.groups[group].clip = UNCLIPPED;
@@ -1347,7 +1389,42 @@ fn scroller(groups: &[Group], window: &[Placed], mut group: usize) -> Option<usi
     out.filter(|group| cuts_alike(groups, window, *group))
 }
 
-fn planes(renderer: &Renderer, window: &[Placed]) -> Vec<Plane> {
+/// Planes that a scroller moves, as one where only views that it moves too are between them, and none of
+/// those views is under what the later one shows.
+fn joined(
+    planes: Vec<Plane>,
+    renderer: &Renderer,
+    apart: &[Apart],
+    window: &[Placed],
+) -> Vec<Plane> {
+    let mut out: Vec<Plane> = vec![];
+    for plane in planes {
+        let under = |part: &Apart| {
+            let mut chunks = renderer.chunks[plane.chunks.clone()].iter();
+            chunks.any(|chunk| {
+                let ([a, b, c, d], [left, top, right, bottom]) = (chunk.bounds, part.edges);
+                a < right && left < c && b < bottom && top < d
+            })
+        };
+        let moved = |part: &Apart| {
+            scroller(&renderer.groups, window, part.group) == plane.scroller && !under(part)
+        };
+        let last = out.last_mut().filter(|last| {
+            let same = plane.scroller.is_some() && last.scroller == plane.scroller;
+            same && apart[last.over..plane.over].iter().all(moved)
+        });
+        match last {
+            Some(last) => {
+                last.instances.end = plane.instances.end;
+                last.chunks.end = plane.chunks.end;
+            }
+            None => out.push(plane),
+        }
+    }
+    out
+}
+
+fn planes(renderer: &Renderer, apart: &[Apart], window: &[Placed]) -> Vec<Plane> {
     let mut out: Vec<Plane> = vec![];
     for (at, chunk) in renderer.chunks.iter().enumerate() {
         let scroller = scroller(&renderer.groups, window, chunk.mover);
@@ -1371,6 +1448,9 @@ fn planes(renderer: &Renderer, window: &[Placed]) -> Vec<Plane> {
                 });
             }
         }
+    }
+    if out.len() > LAYERS {
+        out = joined(out, renderer, apart, window);
     }
     if out.len() > LAYERS {
         let mut whole: Vec<Plane> = vec![];

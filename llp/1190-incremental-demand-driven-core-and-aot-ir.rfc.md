@@ -391,10 +391,20 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-In a keyed list among siblings, check the common prefix and any common
-suffix at unchanged indices against their items, reads and local writes.
-Replace the entire intervening span together so a move cannot cross a
-retained row. On a trim include the last surviving row in the replacement.
+In a keyed list among siblings, check the common prefix and suffix
+against their items, reads and local writes. A root rendered by sites
+can keep a suffix at new positions if the plan never loads an index.
+Otherwise the indices must match. Replace the intervening span together
+so a move cannot cross a retained row. When a deletion leaves no new
+row in that span, include the first row of the suffix to account for
+the removed children. A tail trim can use an empty span.
+Beside a virtualized list, selecting a row, inserting at the front and
+removing the first item each render one node at both 70 and 2,400 rows.
+In a stack inside a tab panel the same edits render two nodes each,
+and Back renders one. The renderer still checks the keys and charges
+retained windows against the same string limit as a full render
+(`changing_shapes_beside_a_window_or_in_a_panel`).
+
 Retire old paths even if they emitted no rows. Replacing the first or
 last of three counters skips the other two buttons and labels.
 Restoring the removed counter starts its count at zero
@@ -1274,11 +1284,13 @@ Check short stacks before operand types, at the operator's wire position.
 Record and list instructions move operands directly from the stack into
 shared storage. A size check counts every occurrence against the value
 limit. It caches large nested containers when shared, including contents
-shared through an option. A map or filter that has charged at least 64
-nodes can leave its result and size in the same slot when no other reader
-holds the previous collection. Both callback paths release a discarded
-input first so the next result in a chain can take its place. Retention
-skips that result only if the measurement saw no NaN. The row allocation
+shared through an option. For a field below the sharing threshold with only
+scalar children and room for both levels, the check counts children by
+arity. It still counts text bytes and records NaNs. A map or filter that
+has charged at least 64 nodes can leave its result and size in the same
+slot when no other reader holds the previous collection. Both callback
+paths release a discarded input first so the next result in a chain can
+take its place. Retention skips that result only if the measurement saw no NaN. The row allocation
 test loads ten and then 100 records with 100 numbers apiece. Each extra row costs at most six
 allocations on average, with the row count and last cell checked after
 each load.
@@ -1564,12 +1576,22 @@ of a slot in a loop starts with mounted expressions and follows derives
 and component arguments. It visits unentered arms and handler arguments
 last. A failed check stops at the first disqualifying expression. The
 first check in a forest allocates a cache of answers by loop and slot.
-Each read of a changed slot must compare it for equality or inequality
-with the loop's key, an item, field path or index. Both operands must
+Each read of a changed slot must compare it with the loop's key.
+Equality and inequality can use an item, field path or index. Both operands must
 load in one basic block at the right lexical depth. A caller slot outlet,
 canvas surface or unknown read rules out narrowing.
 
-Only the old and new keys can change the answer. Kept rows look them
+For a loop keyed by the item in a literal `range(n)`, a comparison
+`i >= shown - 1` changes only for keys between the two lower bounds,
+including the smaller bound. For `i <= shown + 1` the interval includes
+the larger bound instead. Either comparison can add or subtract a
+constant. Fractional bounds, bounds outside signed 32-bit arithmetic
+and expansions past 64 candidate keys use ordinary invalidation.
+Moving from page 10 to 11 with content within one page and placeholders
+within six runs 37 bindings at both 24 and 240 pages
+(`a_page_turn_changes_only_the_edges_of_each_band`).
+
+For equality and inequality only the old and new keys can change the answer. Kept rows look them
 up by typed identity, which compares both signs of zero alike. Windows
 and siblings check identities during their existing passes. A repeated
 key disables narrowing for the whole kept loop or window. Among
@@ -1640,13 +1662,22 @@ the same number of bindings at 24 and 240 rows
 (`one_change_on_a_page_costs_the_same_beside_a_list_of_any_length`).
 A product whose only loops render pages omits the code that keeps
 lists beside other content (`a_router_without_a_list_uses_only_sites`).
-Each page can keep its own list. In a stack alone or a stack in each
+Each page can keep its own list. When a row changes shape, the list
+renders once to give its rows separate sites. Moving the selection again
+renders four nodes in a stack and three at the root at both 70 and 2,400
+rows (`a_root_list_whose_rows_change_shape_is_no_longer_kept`).
+In a stack alone or a stack in each
 of two tabs, a reply that changes one of 100 titles visits one row per
 mounted copy (`a_route_keeps_the_fetched_list_in_each_page`).
 In a direct loop over `stack(nav)`, Back can reuse the surviving visits
 without rendering their rows
-(`each_page_keeps_its_own_list`). In a loop over `nav.tabs`, Back changes
-the tab record that holds the stack, so that tab renders again.
+(`each_page_keeps_its_own_list`). In a loop over `nav.tabs`, a push or Back
+also changes the record of the tab. Under the same name only its stack can
+differ, so the tab renders again and keeps its children. Each site under it
+that reads the tab beyond `name` renders again, also where only a handler
+reads it. A component call whose arguments or content read the stack renders
+its whole body. Every other page stands with the record it captured
+(`a_stack_in_a_tab_changes_without_rendering_the_pages_that_stay`).
 
 A virtualized list that uses the router as its source keeps its window
 (`a_virtualized_list_of_routes_keeps_its_window`). A plan without a router

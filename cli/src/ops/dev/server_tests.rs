@@ -5,7 +5,7 @@ fn dev_server_reads_public_url_from_environment() {
     const EXPECTED: &str = "EXACT_TEST_EXPECTED_PUBLIC_URL";
     if let Ok(expected) = std::env::var(EXPECTED) {
         let dir = tempfile::tempdir().unwrap();
-        let result = DevServer::bind(dir.path().into(), Some(0), false);
+        let result = DevServer::bind(dir.path().into(), Some(0), false, false);
         if expected.is_empty() {
             assert!(result
                 .err()
@@ -111,7 +111,7 @@ fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
     let public = Ipv4Addr::new(172, 32, 0, 1);
     for lan in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let server = DevServer::bind(dir.path().into(), Some(0), lan).unwrap();
+        let server = DevServer::bind(dir.path().into(), Some(0), lan, false).unwrap();
         let bound = server.bound;
         assert_eq!(bound.ip().is_loopback(), !lan);
         if lan {
@@ -137,7 +137,7 @@ fn lan_dev_accepts_an_implicit_port_only_for_http_port_80() {
 }
 
 fn serve_files(dir: &Path) -> DevServer {
-    let server = DevServer::bind(dir.into(), Some(0), false).unwrap();
+    let server = DevServer::bind(dir.into(), Some(0), false, false).unwrap();
     *server.state.active.lock().unwrap() = Arc::new(ActiveState {
         retained: vec![dir.into()],
         ..ActiveState::default()
@@ -285,7 +285,7 @@ fn an_image_outlives_a_build_that_changed_nothing() {
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>"#,
     );
     write("app.contract", &view("One"));
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
     for _ in 0..2 {
@@ -297,7 +297,8 @@ fn an_image_outlives_a_build_that_changed_nothing() {
     let edited = server.refresh();
     assert!(edited.passed, "{}", edited.summary);
     // The first site, for a page that still shows it, and the edited one.
-    assert_eq!(fs::read_dir(&server.run_root).unwrap().count(), 2);
+    let sites = fs::read_dir(&server.run_root).unwrap().flatten();
+    assert_eq!(sites.filter(|entry| entry.path().is_dir()).count(), 2);
 }
 
 #[test]
@@ -316,7 +317,7 @@ fn a_web_build_counts_the_warnings_that_check_explains() {
         outcome.warnings
     };
     write("app.contract", &view(&(hands.to_owned() + moves)));
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let two = "warning: run `exact check web` to read 2 compiler warnings";
     let first = server.refresh();
     assert!(first.summary.contains(two), "{}", first.summary);
@@ -361,7 +362,7 @@ component Home:
     fs::write(app.path().join("app.json"), manifest).unwrap();
     let checked = crate::run(&["check".into(), "web".into()], app.path());
     assert_eq!(checked.findings.len(), 1, "{:?}", checked.findings);
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let built = server.refresh();
     assert!(built.passed, "{}", built.summary);
     let one = "warning: run `exact check web` to read 1 compiler warning";
@@ -387,7 +388,7 @@ fn a_font_outlives_the_removal_of_every_build() {
     )
     .unwrap();
     write("One");
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
     fs::remove_dir_all(app.path().join(".exact")).unwrap();
@@ -445,7 +446,7 @@ impl Demo {{
     let current_rev = |server: &DevServer| server.state.active.lock().unwrap().revision.clone();
 
     write_rs("v1");
-    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(root.into(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
     let rev1 = current_rev(&server);
@@ -570,6 +571,83 @@ fn ios_revisions_serve_immutable_paired_plan_and_bytecode_and_refuse_unknown_rev
 }
 
 #[test]
+fn ios_revision_keeps_native_overflow_and_menu_after_a_label_edit() {
+    use exact_schema::{NodeType, PropId};
+
+    let app = tempfile::tempdir().unwrap();
+    let mut compiler = contract::CompileSession::new();
+    for label in ["Before", "After"] {
+        let source = format!(
+            r#"component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    main:
+      column overflow="auto" height=120 testId="feed":
+        text "{label}" height=480
+      button "Open" popovertarget="details"
+      column overflow="auto" role="menu" id="details" popover="auto" max-height=300 testId="menu":
+        button "Turn" press=turn popovertarget="details" popovertargetaction="hide"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let revision = compile_ios_revision(&mut compiler, app.path(), label).unwrap();
+        let plan = exact_plan::Plan::decode(&revision.plan).unwrap();
+        for (id, expected) in [("feed", NodeType::ScrollView), ("menu", NodeType::View)] {
+            let node = plan
+                .nodes
+                .iter()
+                .find(|node| exact_core_plan::literal_text(&plan, node, PropId::TestId) == Some(id))
+                .unwrap();
+            assert_eq!(node.node_type, expected as u8, "{label} {id}");
+        }
+    }
+}
+
+#[test]
+fn ios_revision_refuses_a_manifest_that_requires_a_standalone_host() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.exact.health","name":"Health"},
+            "host":{"ios":{"minimumOS":"18.0"}},"frame_health":{"mode":"core"}}"#,
+    )
+    .unwrap();
+    assert!(
+        compile_ios_revision(&mut contract::CompileSession::new(), app.path(), "health").is_none()
+    );
+}
+
+#[test]
+fn ios_revision_matches_the_ordinary_plan_and_sites() {
+    for name in ["hello", "apple-text", "apple-list"] {
+        let app = exact_apple_tool::root().join("apps").join(name);
+        let entry = app.join("app.contract");
+        let contract::PortCompiled::Ordinary(mut plan, map) = contract::CompileSession::new()
+            .compile_path_ported_for_target(&entry, "ios")
+            .unwrap()
+        else {
+            panic!("{name} needs an ordinary plan");
+        };
+        exact_apple_tool::build::admit_ordinary(&mut plan, &map).unwrap();
+        let bytes = plan.encode();
+        let revision =
+            compile_ios_revision(&mut contract::CompileSession::new(), &app, name).unwrap();
+        assert!(revision.plan == bytes, "{name} plan");
+        assert!(
+            revision.sites == map.development_table(&bytes, &app).unwrap(),
+            "{name} sites"
+        );
+    }
+}
+
+#[test]
 fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -589,7 +667,7 @@ fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
     )
     .unwrap();
 
-    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(root.into(), Some(0), false, false).unwrap();
     server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
@@ -719,7 +797,7 @@ impl Demo {
         fs::write(root.join("app.contract"), page).unwrap();
     };
     edit("bundled");
-    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(root.into(), Some(0), false, false).unwrap();
     assert!(
         server.ios_compiler.is_some(),
         "run with EXACT_DEV_EMIT_IOS=1"
@@ -780,7 +858,7 @@ fn ios_poll_skips_a_web_build_with_a_broken_ios_import() {
     let card = "component Card:\n  view:\n    text \"First\"\n";
     write("card.contract", card);
     write("card.ios.contract", card);
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
     let version = "/__exact_dev/ios/version";
     assert_eq!(request(&server, "GET", version, "").2, "");
@@ -858,7 +936,7 @@ component Card:
 
     let mut inputs = InputWatch::new(&app);
     inputs.opens(Some("web"));
-    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
     let mut publish = |manual| {
         inputs.rebuild(manual, |watch| {
@@ -881,4 +959,107 @@ component Card:
     assert_eq!(current, edited, "iOS-only edit reloaded the browser");
     write(suffix, "export const suffix = '!!!!';\n");
     assert_ne!(publish(false).1, third, "missed hoisted TypeScript package");
+}
+
+/// The release preview splits the routes that the published site does. Seeds: the development
+/// build of the same app carries the view, and a view in an `else` is refused with the reason.
+#[test]
+fn a_release_preview_loads_a_listed_route_apart() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(app.path().join(path), text).unwrap();
+    let rows = |name: &str| -> String {
+        (0..14)
+            .map(|i| format!("        text \"{name} paragraph {i}\"\n"))
+            .collect()
+    };
+    let view = |admin: &str| {
+        format!(
+            "routes nav:\n  home \"/\" render=build:\n    admin \"/admin\" render=build\n\
+             component App:\n  state n = 0\n  action inc:\n    n = n + 1\n  view:\n    column:\n      \
+             link href=path(\"admin\"):\n        text \"Admin\"\n      button press=inc:\n        \
+             text `count ${{n}}`\n      if top(nav).name == \"home\":\n{}      {admin}:\n{}",
+            rows("HOME-VIEW"),
+            rows("ADMIN-VIEW")
+        )
+    };
+    let manifest = |rest: &str| {
+        format!(
+            r#"{{"app":{{"id":"com.example.listed","name":"Listed"}},"web_routes":{{"separate":["admin"]}}{rest}}}"#
+        )
+    };
+    write("app.json", &manifest(r#","host":{"web":{"offline":true}}"#));
+    write("app.contract", &view("if top(nav).name == \"admin\""));
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
+    let get = |server: &DevServer, path: &str| {
+        let active = Arc::clone(&server.state.active.lock().unwrap());
+        match resolve_request(&active, path) {
+            Resolved::Inline(status, _, body) => (status, String::from_utf8(body).unwrap()),
+            Resolved::File(status, _, mut file, _) => {
+                let mut body = String::new();
+                file.read_to_string(&mut body).unwrap();
+                (status, body)
+            }
+            Resolved::Redirect { .. } => panic!("{path} redirects"),
+        }
+    };
+    let built = server.refresh();
+    assert!(built.passed, "{}", built.summary);
+    assert!(get(&server, "/").1.contains("ADMIN-VIEW"));
+
+    server.release = true;
+    let built = server.refresh();
+    assert!(built.passed, "{}", built.summary);
+    let (status, home) = get(&server, "/");
+    assert!(status == 200 && home.contains("HOME-VIEW") && !home.contains("ADMIN-VIEW"));
+    let regions = server
+        .state
+        .active
+        .lock()
+        .unwrap()
+        .retained
+        .last()
+        .unwrap()
+        .join("regions");
+    let modules: Vec<_> = fs::read_dir(regions)
+        .unwrap()
+        .map(|file| {
+            format!(
+                "/regions/{}",
+                file.unwrap().file_name().into_string().unwrap()
+            )
+        })
+        .map(|path| get(&server, &path))
+        .collect();
+    assert!(modules
+        .iter()
+        .any(|(status, js)| *status == 200 && js.contains("ADMIN-VIEW")));
+    // A worker would keep the site at this address after the server stops.
+    assert_eq!(get(&server, "/exact-offline.js").0, 404);
+
+    write("app.contract", &view("else"));
+    assert!(!server.refresh().passed);
+    let (status, page) = get(&server, "/");
+    assert!(
+        status == 500 && page.contains("does not load separately"),
+        "{page}"
+    );
+}
+
+#[test]
+fn only_the_web_takes_a_release_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Hi\"\n",
+    )
+    .unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let args = ["dev", host, "--release", "--once"].map(String::from);
+        let env = crate::run(&args, dir.path());
+        assert_eq!(env.findings[0].id, "dev.refused", "{host}");
+        assert!(
+            exact_diag::render(&env.findings[0]).contains("exact dev web"),
+            "{host}"
+        );
+    }
 }

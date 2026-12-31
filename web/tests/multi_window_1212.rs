@@ -863,9 +863,9 @@ component NotFound
         let host = makeEl('div');
         const r = host;
         const routeRows = [
-          {{ name: 'folders', anc: [] }},
-          {{ name: 'notes', anc: [0] }},
-          {{ name: 'note', anc: [0, 1] }},
+          {{ name: 'folders' }},
+          {{ name: 'notes', up: 0 }},
+          {{ name: 'note', up: 1 }},
         ];
         const nav = {{
           stack: [

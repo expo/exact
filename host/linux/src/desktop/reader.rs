@@ -2,10 +2,12 @@
 use super::{api, backend::Surface, entry, Action};
 use crate::host::asks::{self, Ask, Told};
 use exact_core_engine::CoreEngine;
-use exact_core_plan::{handles, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
+use exact_core_plan::{
+    frame_veto, handles, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS,
+};
 use exact_plan::{EventKind, NodesId};
 use futures_channel::oneshot;
-use gtk4::{glib, prelude::*, Label, Overlay, Widget};
+use gtk4::{glib, prelude::*, Label, Widget};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, HashMap, VecDeque},
@@ -17,10 +19,12 @@ use std::{
         Arc, Mutex,
     },
 };
+use tabs::Frame;
 use webkit::WebKit;
 #[cfg(feature = "guest-trial")]
 mod bundle;
 mod moves;
+mod tabs;
 mod webkit;
 
 #[derive(Clone)]
@@ -33,8 +37,12 @@ enum Page {
         links: bool,
     },
     /// An address on the web with its `sandbox`. It keeps cookies with `allow-same-origin`. The
-    /// app can listen to where the page goes.
-    Web { sandbox: Arc<str>, listens: bool },
+    /// app can listen to where the page goes. With `asks`, it decides that.
+    Web {
+        sandbox: Arc<str>,
+        listens: bool,
+        asks: bool,
+    },
     #[cfg(feature = "guest-trial")]
     Bundle(Arc<bundle::Bundle>),
 }
@@ -80,7 +88,12 @@ impl Documents {
             if exact_core_link::reader::web_page(plan, &site) {
                 let listens = FRAME_EVENTS[1..].iter().any(|&e| handles(plan, &site, e));
                 let sandbox = sandbox(plan, resource).into();
-                return Some(Page::Web { sandbox, listens });
+                let asks = frame_veto(plan, site) == Some(true);
+                return Some(Page::Web {
+                    sandbox,
+                    listens,
+                    asks,
+                });
             }
             Some(document(plan, resource, inline(&source)?))
         });
@@ -278,114 +291,6 @@ impl Message {
     }
 }
 
-// Traverse adjacent document and scroll controls in the displayed
-// container. Keep GTK's usual key handling elsewhere.
-fn traversal(window: &gtk4::Window) {
-    use gtk4::gdk::{Event, Key, ModifierType};
-    let inside = |focus: &Widget| {
-        let parent = focus.parent();
-        parent.is_some_and(|parent| parent.has_css_class("exact-reader"))
-    };
-    // The last Tab of a page. When the page has nothing more to focus, WebKit moves the focus to
-    // the next widget, without a key. Another page there needs the key to reach its first field.
-    let passed = Rc::new(RefCell::new(None::<Event>));
-    let next = passed.clone();
-    window.connect_focus_widget_notify(move |window| {
-        let Some(focus) = gtk4::prelude::GtkWindowExt::focus(window) else {
-            return;
-        };
-        if let Some(event) = next.take().filter(|_| inside(&focus)) {
-            #[allow(deprecated)] // GTK has no other call for this.
-            WidgetExt::display(window).put_event(&event);
-        }
-    });
-    let pointer = gtk4::GestureClick::builder().button(0).build();
-    pointer.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    let pressed = passed.clone();
-    pointer.connect_pressed(move |_, _, _, _| drop(pressed.take()));
-    window.add_controller(pointer);
-    // Capture below the window so the app always gets the first chance to cancel Tab,
-    // even when the first reader appears after the window opens.
-    let Some(content) = window.child() else {
-        return;
-    };
-    let keys = gtk4::EventControllerKey::new();
-    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    keys.connect_key_pressed(move |controller, key, _, modifiers| {
-        passed.take();
-        if !matches!(key, Key::Tab | Key::ISO_Left_Tab | Key::KP_Tab)
-            || modifiers.intersects(
-                ModifierType::ALT_MASK | ModifierType::CONTROL_MASK | ModifierType::SUPER_MASK,
-            )
-        {
-            return glib::Propagation::Proceed;
-        }
-        let backwards = key == Key::ISO_Left_Tab || modifiers.contains(ModifierType::SHIFT_MASK);
-        let Some(focus) = controller.widget().and_then(|w| w.root()?.focus()) else {
-            return glib::Propagation::Proceed;
-        };
-        if inside(&focus) {
-            passed.replace(controller.current_event());
-        }
-        let Some(parent) = focus.parent().and_downcast::<gtk4::Fixed>() else {
-            return glib::Propagation::Proceed;
-        };
-        let mut stops = Vec::new();
-        let mut sibling = parent.first_child();
-        while let Some(child) = sibling {
-            sibling = child.next_sibling();
-            if child.is_visible()
-                && child.is_sensitive()
-                && (child.is_focusable()
-                    || child.is::<gtk4::ScrolledWindow>()
-                    || child.has_css_class("exact-reader"))
-            {
-                stops.push(child);
-            }
-        }
-        stops.sort_by_key(|w| {
-            let (x, y) = parent.child_position(w);
-            (y.round() as i32, x.round() as i32)
-        });
-        let at = stops.iter().position(|w| w == &focus);
-        let Some(at) = at.filter(|_| stops.iter().any(|w| w.has_css_class("exact-reader"))) else {
-            return glib::Propagation::Proceed;
-        };
-        let count = stops.len();
-        for step in 1..count {
-            let step = if backwards { count - step } else { step };
-            let dest = &stops[(at + step) % count];
-            if dest.is::<gtk4::ScrolledWindow>() {
-                dest.set_focusable(true);
-            }
-            // The view of a page that takes input is inside its box.
-            let page = dest.first_child().filter(|view| {
-                dest.has_css_class("exact-reader") && !dest.is_focusable() && view.can_focus()
-            });
-            let taken = match &page {
-                // The same key then moves the focus to the first or last field of the page.
-                Some(view) => {
-                    let taken = view.grab_focus();
-                    controller.forward(view);
-                    taken
-                }
-                // GTK passes over a text without links.
-                None if dest.is::<gtk4::Label>() => dest.child_focus(if backwards {
-                    gtk4::DirectionType::TabBackward
-                } else {
-                    gtk4::DirectionType::TabForward
-                }),
-                None => dest.grab_focus(),
-            };
-            if taken {
-                return glib::Propagation::Stop;
-            }
-        }
-        glib::Propagation::Proceed
-    });
-    content.add_controller(keys);
-}
-
 const MISSING: &str = "To show this page, install libwebkitgtk-6.0-4 (webkitgtk6.0 on Fedora).";
 const UNSAFE: &str = "This page needs bubblewrap, and a system that lets it start a sandbox.";
 const FAILED: &str = "This page did not load.";
@@ -480,7 +385,7 @@ fn sandboxed() -> bool {
 }
 
 pub(super) struct Mount {
-    root: Overlay,
+    root: Frame,
     tx: Sender<Action>,
     app: Rc<App>,
     load: Option<Rc<Load>>,
@@ -488,7 +393,7 @@ pub(super) struct Mount {
 
 impl Mount {
     pub(super) fn new(tx: Sender<Action>, app: Rc<App>) -> Self {
-        let root = Overlay::new();
+        let root = Frame::new();
         root.set_overflow(gtk4::Overflow::Hidden);
         root.add_css_class("exact-reader");
         root.connect_realize(|root| {
@@ -496,7 +401,7 @@ impl Mount {
             let window = root.root().and_downcast::<gtk4::Window>();
             if let Some(window) = window.filter(|window| !window.has_css_class(KEYS)) {
                 window.add_css_class(KEYS);
-                traversal(&window);
+                tabs::traversal(&window);
             }
         });
         Self {
@@ -518,7 +423,7 @@ impl Mount {
             }
         }
         self.load = None;
-        clear(&self.root);
+        self.root.clear();
         if let Some(Packet { grant, page, size }) = packet {
             self.open(grant.clone(), page.clone(), *size);
         }
@@ -532,7 +437,7 @@ impl Mount {
     /// Open the page again, at an address that the app asked for since it named the source.
     fn again(&mut self, load: &Load, address: String) {
         self.load = None;
-        clear(&self.root);
+        self.root.clear();
         self.open_at(
             load.grant.clone(),
             load.page.clone(),
@@ -588,6 +493,9 @@ impl Mount {
             (Ask::Reload { whole }, Some(Page::Web { .. })) if !load.failed.get() => {
                 if let (Some(view), Ok(webkit)) = (load.view(), self.app.webkit()) {
                     load.restore(&webkit);
+                    if load.asks() {
+                        load.lift(&webkit, &load.address());
+                    }
                     webkit.reload(&view, whole);
                 }
             }
@@ -599,16 +507,10 @@ impl Mount {
     }
 }
 
-fn clear(root: &Overlay) {
-    if let Some(child) = root.first_child() {
-        root.remove_overlay(&child);
-    }
-}
-
 // Replacement drops the last strong reference. Resizing keeps focus
 // and selection in the guest and cancels only the old measurement.
 struct Load {
-    root: Overlay,
+    root: Frame,
     tx: Sender<Action>,
     app: Rc<App>,
     grant: Grant,
@@ -632,6 +534,11 @@ struct Load {
 impl Load {
     fn web(&self) -> bool {
         matches!(self.page, Some(Page::Web { .. }))
+    }
+
+    /// Whether the app decides about each step of the page.
+    fn asks(&self) -> bool {
+        matches!(self.page, Some(Page::Web { asks: true, .. }))
     }
 
     fn resize(self: &Rc<Self>, size: Size) {
@@ -697,14 +604,13 @@ impl Load {
         }
         // Cancel pending body measurements. A refusal label only reports size.
         self.delivered.replace(Arc::new(AtomicBool::new(true)));
-        clear(&self.root);
+        self.root.clear();
         let label = Label::new(Some(reason));
         label.set_wrap(true);
         label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         label.set_xalign(0.);
-        // The overlay gives a wrapped label the height that it needs at its least width.
         label.set_yalign(0.);
-        self.root.add_overlay(&label);
+        self.root.show(&label);
         self.measure_label(&label);
     }
 
@@ -900,7 +806,10 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
     let (failed, lost) = (owner.clone(), webkit.clone());
     view.connect_local("load-failed", false, move |values| {
         match failed.upgrade().filter(|load| load.web()) {
-            Some(load) => load.breaks(&lost, &values[3].get::<glib::Error>().unwrap()),
+            Some(load) => {
+                let address = values[2].get::<String>().unwrap_or_default();
+                load.breaks(&lost, address, &values[3].get::<glib::Error>().unwrap());
+            }
             None => refuse(&failed),
         }
         Some(true.to_value())
@@ -920,7 +829,7 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
         }
         None
     });
-    load.root.add_overlay(&view);
+    load.root.show(&view);
     Some(view)
 }
 
@@ -1030,7 +939,8 @@ fn navigation(
                 return allow(false);
             }
         }
-        if step.gesture && step.link && web && !(load.web() && home(&step.address)) {
+        let asks = load.asks();
+        if step.gesture && step.link && web && !asks && !(load.web() && home(&step.address)) {
             if forms.is_some() {
                 load.presses(step.address);
             } else {
@@ -1047,14 +957,28 @@ fn navigation(
             return allow(false);
         }
         // The page can go back to a site where the app has taken it before.
-        if step.history && !home(&step.address) && load.recalls(&webkit, &step.address) {
+        let back = step.history && !asks && !home(&step.address);
+        if back && load.recalls(&webkit, &step.address) {
             load.leaves(&webkit, &step.address, true);
         }
         if load.site.opens() {
-            return allow(load.site.asks_for(&step) && home(&step.address));
+            let ours = load.site.asks_for(&step);
+            if ours && asks && step.redirect {
+                load.turns(&webkit, step.address);
+                return allow(false);
+            }
+            return allow(ours && home(&step.address));
         }
-        let link = (step.gesture && step.link).then_some(step.address);
-        load.moves.link.replace(link);
+        if asks {
+            // A frame in the page is empty without this step too.
+            if step.address.starts_with("about:blank") {
+                return allow(false);
+            }
+            load.moves.starts(step);
+        } else {
+            let link = (step.gesture && step.link).then_some(step.address);
+            load.moves.link.replace(link);
+        }
         if load.site.waits(&decision) {
             return Some(true.to_value());
         }
@@ -1064,7 +988,14 @@ fn navigation(
 
 /// Show the new window of a page with `allow-popups` in the browser of the person, once they have
 /// pressed something. A form that posts what they wrote opens nothing, since an address leaves it out.
+/// An app that decides gets each of them instead.
 fn open(load: &Load, step: &webkit::Step) {
+    if load.asks() {
+        if step.gesture && origin(&step.address).is_some() {
+            load.presses(format!("{}\n{}", step.kind(), step.address));
+        }
+        return;
+    }
     let allowed =
         matches!(&load.page, Some(Page::Web { sandbox, .. }) if has(sandbox, "allow-popups"));
     if allowed && step.gesture && step.get && origin(&step.address).is_some() {

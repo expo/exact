@@ -223,11 +223,17 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
                 .iter()
                 .any(|arg| arg.contains("exact_no_route_results")));
             assert!(args.iter().any(|arg| arg.contains("exact_no_send_keys")));
+            assert!(args
+                .iter()
+                .any(|arg| arg.contains("exact_no_skipped_lists")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    // Pair each of the last two bits with the first 12 to bound the loop.
-    for mask in (1..528384).chain(1_048_576..1_052_672) {
+    // Pair each of the last three bits with the first 12 to bound the loop.
+    for mask in (1..528384)
+        .chain(1_048_576..1_052_672)
+        .chain(2_097_152..2_101_248)
+    {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -240,6 +246,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             route_results: mask & 65536 != 0,
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
+            skipped_lists: mask & 2_097_152 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
             app_services: Default::default(),
@@ -293,6 +300,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             pinch: false,
             layout_pan: mask & 4096 != 0,
             apple_backdrop: false,
+            backdrop_colour: false,
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,
@@ -309,6 +317,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
+            visible_visits: false,
             frame_counts: false,
             activities: mask & 32 != 0,
         };
@@ -367,6 +376,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(
             flags.contains("exact_no_field_defaults"),
             !selected.field_defaults
+        );
+        assert_eq!(
+            flags.contains("exact_no_skipped_lists"),
+            !selected.skipped_lists
         );
         assert_eq!(
             flags.contains("exact_no_system_spacing"),
@@ -527,18 +540,20 @@ fn the_session_and_image_archives_match_the_label_reader() {
 #[test]
 fn resident_rust_flags_match_the_uikit_host() {
     use crate::build::prebuilt::{Recipe, ResidentKind};
-    for kind in [
-        ResidentKind::Core,
-        ResidentKind::Calls,
-        ResidentKind::Canvas,
-        ResidentKind::CanvasCalls,
+    for recipe in [
+        Recipe::LIVE,
+        Recipe::new(ResidentKind::Core),
+        Recipe::new(ResidentKind::Calls),
+        Recipe::new(ResidentKind::Canvas),
+        Recipe::new(ResidentKind::CanvasCalls),
     ] {
-        let recipe = Recipe::new(kind);
+        let kind = recipe.kind;
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert_eq!(flags.contains("exact_shared_labels"), !kind.draws());
             assert!(flags.contains("exact_layout_pan"));
             assert_eq!(flags.contains("exact_motion_results"), !kind.draws());
+            assert_eq!(flags.contains("exact_visible_visits"), !kind.draws());
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());

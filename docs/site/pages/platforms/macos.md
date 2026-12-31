@@ -4,6 +4,8 @@ Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` 
 
 A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours.
 
+To [share a TypeScript client across calls](../typescript.md#share-typescript-state-across-calls), list its sources in `dataActor.sources`. Build from source without a host pack or `delivery.json`. Run `exact check macos --release` before `exact build macos --release`. Direct and Mac App Store releases require `wss://`. If you manage sign-in yourself, reset navigation whenever the user changes.
+
 ## Install the tools
 
 On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
@@ -370,6 +372,8 @@ component App:
 - Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
+
+To give a viewer more room in full screen, set `host.macos.window.autoHideToolbar` to `true` in `app.json`. Enter full screen with the green button or `requestFullscreen()`. Move the pointer to the menu bar to reveal the same commands in the order you chose. Leaving full screen restores the toolbar’s previous visibility. A toolbar you hid stays hidden.
 
 To start with text under the icons, put `value="both"` on the window toolbar row. Use `"icons"` for icons alone or `"labels"` for text alone. Omit `value` to keep the usual appearance. AppKit shows icons alone in a compact toolbar.
 

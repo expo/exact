@@ -19,6 +19,7 @@ pub(super) struct SessionArchive {
     pub date_styles: bool,
     pub route_results: bool,
     pub send_keys: bool,
+    pub skipped_lists: bool,
     pub file_drops: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -68,6 +69,7 @@ pub(super) struct SessionArchive {
     pub access_disabled: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub modal_panels: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -84,6 +86,7 @@ pub(super) struct SessionArchive {
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
+    pub visible_visits: bool,
     pub frame_counts: bool,
     pub activities: bool,
     pub markdown_runs: bool,
@@ -145,6 +148,7 @@ impl SessionArchive {
             date_styles: !plan.date_styles.is_empty(),
             route_results: plan.has_route_results(),
             send_keys: plan.has_send_keys(),
+            skipped_lists: plan.has_skipped_lists(),
             file_drops: crate::selection::file_drops(plan),
             link_moves: crate::selection::link_moves(plan),
             drag_results: crate::selection::drag_results(plan),
@@ -192,6 +196,7 @@ impl SessionArchive {
             access_disabled: crate::selection::access_disabled(plan),
             press_detail: plan.needs_press_detail(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
+            backdrop_colour: exact_core_plan::backdrops::names_colour(plan, "ios"),
             modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
@@ -212,6 +217,7 @@ impl SessionArchive {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
+            visible_visits: exact_core_plan::host_facts::reads_visible_visits(plan),
             frame_counts: exact_core_plan::host_facts::reads_frames(plan),
             activities: exact_core_plan::uses_activities(plan),
         };
@@ -260,6 +266,7 @@ impl SessionArchive {
             self.route_results,
             self.shared_answers,
             self.send_keys,
+            self.skipped_lists,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
@@ -269,6 +276,9 @@ impl SessionArchive {
         }
         if self.send_keys {
             dir.push_str("-send-keys");
+        }
+        if self.skipped_lists {
+            dir.push_str("-skipped-lists");
         }
         if self.functions {
             dir.push_str("-functions");
@@ -350,6 +360,11 @@ impl SessionArchive {
                 "-apple-backdrop",
                 "exact_apple_backdrop",
             ),
+            (
+                self.backdrop_colour,
+                "-backdrop-colour",
+                "exact_backdrop_colour",
+            ),
             (self.modal_panels, "-modal-panels", "exact_popovers"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
             (
@@ -385,6 +400,11 @@ impl SessionArchive {
             ),
             (self.app_services.files, "-files", "exact_app_files"),
             (self.app_services.background, "-bg", "exact_app_background"),
+            (self.app_services.packages, "-pkgs", "exact_app_packages"),
+            (self.app_services.platform, "-plat", "exact_app_platform"),
+            (self.app_services.streams, "-streams", "exact_app_streams"),
+            (self.app_services.refresh, "-refresh", "exact_app_refresh"),
+            (self.app_services.sockets, "-sockets", "exact_app_sockets"),
             (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
@@ -434,6 +454,11 @@ impl SessionArchive {
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
             (self.update_refusals, "-refusals", "exact_update_refusals"),
             (self.page || self.frame_counts, "-page", "exact_page"),
+            (
+                self.visible_visits,
+                "-visible-visits",
+                "exact_visible_visits",
+            ),
             (self.frame_counts, "-frame-counts", "exact_frame_counts"),
             (self.activities, "-activities", "exact_activities"),
         ] {

@@ -224,23 +224,54 @@ fn computed_image_spellings_share_the_published_file() {
     // Compare with the published URL, including its query and fragment.
     let js = crate::component_factories::component_dom::extract_scripts(&html);
     crate::tests::run_js(&format!(
-        r#"const writes = [], nodes = [];
-const root = {{querySelector() {{
-  const node = {{complete:true, naturalWidth:20,
-    getAttribute: () => '/{file}?v=1#top', setAttribute: (_, url) => writes.push(url)}};
-  nodes.push(node);
-  return node;
-}}}};
-const document = {{currentScript:{{parentElement:root, parentNode:root, remove(){{}}}}}};
+        r#"function update(complete, naturalWidth, currentSrc, retry) {{
+  const writes = [], nodes = [];
+  const root = {{querySelector() {{
+    const node = {{complete, naturalWidth, currentSrc, getAttribute: () => '/{file}?v=1#top',
+      setAttribute: (_, url) => writes.push(url), removeAttribute: () => writes.push('')}};
+    nodes.push(node);
+    return node;
+  }}}};
+  const document = {{currentScript:{{parentElement:root, parentNode:root, remove(){{}}}}}};
 {js}
-const button = nodes.find(node => node.onclick);
-button.onclick({{stopPropagation(){{}}}});
-if (writes.length !== 2 || writes.some(url => !url.endsWith('blue.png?v=1#top'))) throw Error(writes);
-writes.length = 0;
-for (const node of nodes) node.naturalWidth = 0;
-button.onclick({{stopPropagation(){{}}}});
-if (!writes.includes('/{file}?v=1#top')) throw Error('Missing retry');"#
+  const button = nodes.find(node => node.onclick);
+  button.onclick({{stopPropagation(){{}}}});
+  if (writes.filter(url => url.endsWith('blue.png?v=1#top')).length !== 2 ||
+      writes.includes(url) !== retry || writes.length !== (retry ? 4 : 2))
+    throw Error(JSON.stringify({{complete, naturalWidth, currentSrc, writes}}));
+  writes.length = 0;
+  button.onclick({{stopPropagation(){{}}}});
+  if (writes.includes(url)) throw Error('Retried an unchanged spelling');
+}}
+const url = '/{file}?v=1#top';
+update(true, 20, url, false);
+update(false, 0, url, false);
+update(true, 0, '', false);
+update(true, 0, url, true);"#
     ));
+}
+
+#[test]
+fn changing_a_symbol_beside_a_fixed_image_needs_no_retry_writer() {
+    use std::fs;
+    let source = r#"component App:
+  state on = false
+  action swap:
+    on = !on
+  view:
+    column:
+      button "Swap" press=swap
+      image (on ? "symbol:more" : "symbol:add") alt="Action"
+      image "assets/red.png" alt="Red"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    fs::create_dir(request.app.join("assets")).unwrap();
+    fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(!html.contains("naturalWidth"));
 }
 
 #[test]

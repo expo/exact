@@ -24,6 +24,7 @@ pub(crate) struct Features {
     field_scheme: bool,
     field_sizing: bool,
     vertical_input: bool,
+    hint_size: bool,
     caret: bool,
     disclosures: bool,
     keyboard: bool,
@@ -259,6 +260,7 @@ impl Features {
             field_scheme: scheme && keyboard,
             field_sizing,
             vertical_input,
+            hint_size: exact_core_plan::native_tables::hint_size(plan),
             caret,
             disclosures: exact_core_plan::disclosures(plan),
             tap_positions: plan.uses_tap_positions()
@@ -556,6 +558,7 @@ impl Features {
             (self.field_scheme, "fields", "FieldScheme"),
             (self.field_sizing, "fields", "GrowingField"),
             (self.vertical_input, "fields", "VerticalInput"),
+            (self.hint_size, "fields", "HintSize"),
             (self.caret, "fields", "Caret"),
             (self.disclosures, "fields", "Disclosure"),
             (self.sound_session.is_some(), "sounds", "Sounds"),
@@ -571,7 +574,9 @@ impl Features {
             sources.push(src.join("sounds/SoundOutput.kt"));
             // This builder refuses the media that can play in the background.
             let file = dir.join("SoundSession.kt");
-            let body = format!("package exact.android\n\ninternal const val SOUND_SESSION = \"{session}\"\ninternal const val BACKGROUND_AUDIO = false\n");
+            let fast = session.ends_with("+fast");
+            let session = session.trim_end_matches("+fast");
+            let body = format!("package exact.android\n\ninternal const val FAST_SOUND = {fast}\ninternal const val SOUND_SESSION = \"{session}\"\ninternal const val BACKGROUND_AUDIO = false\n");
             io(fs::write(&file, body), "stage the Android sound session")?;
             sources.push(file);
         }
@@ -841,6 +846,7 @@ pub(crate) fn compile_rust(
         (features.scroll_zoom, "--cfg=exact_scroll_zoom"),
         (features.image_fade, "--cfg=exact_image_fade"),
         (features.source_pictures, "--cfg=exact_source_pictures"),
+        (features.hint_size, "--cfg=exact_hint_size"),
         (features.slider, "--cfg=exact_android_slider"),
         (
             features.slider || features.own_spinbutton,

@@ -105,6 +105,7 @@ mod live_time;
 mod match_view;
 mod media;
 mod media_rows;
+mod menu_look;
 mod menu_rows;
 mod menus;
 pub use menus::opposite as opposite_shortcut;
@@ -138,6 +139,7 @@ mod shape_types;
 mod sharing;
 mod shorthands;
 mod sites;
+mod skipped_lists;
 mod sounds;
 mod spelling;
 mod state_looks;
@@ -1250,6 +1252,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
+                self.mark_skipped_fields(name, id);
                 self.ty_ids.insert(name.clone(), id);
                 id
             }

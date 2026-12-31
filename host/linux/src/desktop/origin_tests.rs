@@ -7,6 +7,12 @@ use futures_channel::mpsc::UnboundedReceiver;
 pub(in crate::desktop) mod clipboard;
 #[path = "origin_tests/intersect.rs"]
 mod intersect;
+#[cfg(any(feature = "clipboard-rich", feature = "login-item"))]
+#[path = "origin_tests/linked.rs"]
+pub(in crate::desktop) mod linked;
+#[cfg(feature = "login-item")]
+#[path = "origin_tests/login.rs"]
+mod login;
 #[path = "origin_tests/menus.rs"]
 mod menus;
 #[path = "origin_tests/motions.rs"]
@@ -91,6 +97,8 @@ pub(in crate::desktop) fn channels(
         commands,
         #[cfg(feature = "commands")]
         port: None,
+        #[cfg(feature = "app-code")]
+        platform_main: None,
         frames,
         input,
         events,
@@ -143,7 +151,7 @@ fn module(root: &std::path::Path, source: &str) -> Vec<u8> {
 }
 
 /// What the program of `app` gives to [`run`].
-#[cfg(any(feature = "script", feature = "providers"))]
+#[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
 fn connected(_app: &mut api::App, _plan: &exact_plan::Plan) -> Option<script::Connect> {
     #[cfg(feature = "script-http")]
     if _app.provider(_plan).app_http() {
@@ -164,16 +172,19 @@ fn launch(
     Pages,
     std::thread::JoinHandle<Result<(), String>>,
 ) {
-    #[cfg_attr(not(any(feature = "script", feature = "providers")), allow(unused_mut))]
+    #[cfg_attr(
+        not(any(feature = "script", feature = "providers", feature = "app-code")),
+        allow(unused_mut)
+    )]
     let (mut app, envelope) = compiled(root, source);
-    #[cfg(any(feature = "script", feature = "providers"))]
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = connected(&mut app, envelope.plan());
     start(
         root,
         app,
         envelope,
         entry,
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         calls,
     )
 }
@@ -183,7 +194,9 @@ fn start(
     app: api::App,
     envelope: exact_plan::collection::CollectionPlan,
     entry: LaunchUrl,
-    #[cfg(any(feature = "script", feature = "providers"))] calls: Option<script::Connect>,
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
+        script::Connect,
+    >,
 ) -> (
     Sender<Action>,
     Pages,
@@ -221,7 +234,7 @@ fn start(
             font,
             channels,
             false,
-            #[cfg(any(feature = "script", feature = "providers"))]
+            #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
             calls,
         )
     });

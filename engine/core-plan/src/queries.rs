@@ -62,14 +62,17 @@ pub fn uses_show_picker(plan: &Plan) -> bool {
     calls_command(plan, "showPicker")
 }
 
-/// Whether each `showPicker` can name a file input, for a host that opens no other picker with it.
-/// `inactive` tells which elements the host never shows.
+/// Whether each `showPicker` can name a control that `opens` accepts. `inactive` tells which
+/// elements the host never shows.
 ///
 /// A computed id can resolve only at presentation. It admits a literal that names no other
-/// element, because the file input could have that id.
+/// element, because such a control could have that id.
 #[cfg(not(exact_core_product))]
-pub fn file_picker_targets(plan: &Plan, inactive: impl Fn(&Plan, NodesId) -> bool) -> bool {
-    let files: BTreeSet<_> = crate::file_inputs(plan).map(|id| id.0).collect();
+pub fn picker_targets(
+    plan: &Plan,
+    opens: impl Fn(&Plan, &exact_plan::NodesRow) -> bool,
+    inactive: impl Fn(&Plan, NodesId) -> bool,
+) -> bool {
     let (mut ids, mut others, mut computed) = (BTreeSet::new(), BTreeSet::new(), false);
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = NodesId(i as u32);
@@ -80,7 +83,7 @@ pub fn file_picker_targets(plan: &Plan, inactive: impl Fn(&Plan, NodesId) -> boo
         if inactive(plan, id) {
             continue;
         }
-        match (files.contains(&id.0), binding.direct_text(plan)) {
+        match (opens(plan, &node), binding.direct_text(plan)) {
             (true, Some(name)) => _ = ids.insert(name),
             (true, None) => computed = true,
             (false, Some(name)) => _ = others.insert(name),
@@ -330,7 +333,7 @@ pub fn route_sheets(plan: &Plan) -> bool {
     let declared = |r: &exact_plan::RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
     plan.routes.iter().any(declared)
         || plan.router.is_some()
-            && plan.bindings.iter().any(|b| {
+            && plan.bindings.unique_iter().any(|b| {
                 let mut sheet = false;
                 b.is_prop(PropId::NavigationPresentation)
                     && (!crate::closed_words(plan, &b, |word| sheet |= word == "modal") || sheet)
@@ -354,7 +357,10 @@ pub fn root_font_command_required(plan: &Plan) -> bool {
 
 /// Select the native dialog action carrier from executable plan rows.
 pub fn dialog_commands_required(plan: &Plan) -> bool {
-    modal_back_required(plan) || direct_dialog_commands_required(plan)
+    modal_back_required(plan)
+        || direct_dialog_commands_required(plan)
+        // The carrier also reports the open dialogs, which block the panes that the app measures.
+        || crate::host_facts::reads_visible_visits(plan) && needs_dialogs(plan)
 }
 
 /// The carrier is also needed by imperative commands and buttons that acquire a target on press.
@@ -426,7 +432,7 @@ pub fn modal_back_required(plan: &Plan) -> bool {
         !id.is_empty()
             && plan
                 .bindings
-                .iter()
+                .unique_iter()
                 .any(|b| b.is_prop(PropId::NavigationBack) && possible(&b, &|name| name == id))
     };
     plan.nodes.iter().any(|node| {
@@ -496,7 +502,7 @@ pub fn confirms_leave(plan: &Plan) -> bool {
 /// Select the Back reader from the route plan's authored bindings.
 pub fn back_guards_required(plan: &Plan) -> bool {
     plan.router.is_some()
-        && plan.bindings.iter().any(|b| {
+        && plan.bindings.unique_iter().any(|b| {
             b.is_prop(PropId::ConfirmLeave)
                 || (b.is_prop(PropId::NavigationBack)
                     && crate::native_tables::literal_string(plan, b.expr)
@@ -602,7 +608,7 @@ pub fn uses_activities(plan: &Plan) -> bool {
 
 /// Whether an element shows the host's time: a `time`, or a `progress` between two instants.
 pub fn shows_time(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.kind == BindingKind::Prop
             && matches!(
                 PropId::from_wire(b.id),
@@ -646,7 +652,7 @@ pub fn never_wakes(plan: &Plan) -> bool {
             .iter()
             .all(|r| !r.reader && quiet_read(plan.str(r.source)))
         && actions_quiet
-        && plan.bindings.iter().all(|r| match r.kind {
+        && plan.bindings.unique_iter().all(|r| match r.kind {
             BindingKind::Prop => !matches!(
                 PropId::from_wire(r.id),
                 Some(PropId::ReorderFor | PropId::Datetime | PropId::Start | PropId::End)

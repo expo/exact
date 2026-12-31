@@ -261,7 +261,10 @@ pub enum Event {
     },
     /// The motion of `motion("id", then=action)` with this ticket ended while the host showed
     /// `revision`. Another motion or a removal can stop it before it has finished.
-    #[cfg(feature = "motion-results")]
+    #[cfg(any(
+        feature = "motion-results",
+        not(any(exact_core_no_std, exact_core_product))
+    ))]
     MotionEnd {
         revision: u64,
         ticket: u32,
@@ -529,8 +532,9 @@ pub struct Work<C> {
     #[serde(default)]
     pub cacheable: bool,
 }
-/// How a request failed before a usable reply. `Status` and `Decode` give the app `error`;
-/// the others give `offline`, `timeout` and `refused`.
+/// How an exchange failed. `Unsent` proves no server has the request: none received
+/// all of it, or the only server that did refused it with 401, without applying it
+/// (RFC 9110 §15.5.2). `Network` means a server may have the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FailureKind {
     Network,
@@ -538,6 +542,7 @@ pub enum FailureKind {
     Refused,
     Status,
     Decode,
+    Unsent,
 }
 /// Shared read-only bytes that cross the host and engine boundary without copying (for example
 /// an IBSL v1 table owned or borrowed by a compiled app library, LLP 1279 D4).

@@ -260,6 +260,7 @@ component About(visitId: string):
             let frame = [
                 "'data-route-frame':k",
                 "node.matches('[data-route-pane]')",
+                "focusFrame:node.closest('[data-route-pane]')?",
                 "routeOwner=node=>node.closest('[data-route-pane]')",
             ];
             assert!(frame.iter().any(|f| html.contains(f)), "{file}\n{source}");
@@ -536,6 +537,35 @@ fn an_unsupported_local_action_identifies_its_button() {
 }
 
 #[test]
+fn a_literal_choice_can_skip_a_row_local_that_reads_state() {
+    let app = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  state extra = 2
+  action show:
+    count = count + 1
+  view:
+    column:
+      button "Show" press=show
+      if count > 0:
+        for r in [1] key=r:
+          let total = r + count + extra
+          text (CHOICE).toString()
+"#;
+    for (choice, expected) in [
+        ("false ? total : r", "1"),
+        ("true ? r : total", "1"),
+        ("true ? total : r", "4"),
+    ] {
+        let source = app.replace("CHOICE", choice);
+        for dev in [false, true] {
+            press(&source, "/", expected, "/", dev);
+        }
+    }
+}
+
+#[test]
 fn unused_router_reads_and_moves_do_not_change_a_local_script() {
     let baseline = source("\"visible\"");
     let dead = baseline.replace(
@@ -805,15 +835,15 @@ assert.equal(walk(root).at(-1), '3');
 }
 
 // The key on a page's root element lets the script cover the page below, so the script is the
-// one that separate components get.
+// one that separate components get. The routes scroll differently, so each has an arm of its own.
 #[test]
 fn two_routes_can_name_one_page_component() {
     let shared = r#"routes nav
   home "/" Page
     render=build
-  far "/far" Page
+  far "/far" Page scroll="lines"
     render=build
-  notfound Page
+  notfound Page scroll="address"
     render=build
 component App
   action open

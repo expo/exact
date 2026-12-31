@@ -1,10 +1,12 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.cpp`, `app.zig`,
 //! `app.lsr`, `app.blood`, `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
+mod apple;
 mod blood;
 mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod code_config;
+pub use apple::{apple_target, apple_triple, xcrun_sdk_path, AppleTarget};
 pub use code_config::drawing_only_module;
 pub mod codegen;
 pub mod codegen_blood;
@@ -13,10 +15,12 @@ pub mod codegen_cpp;
 pub mod codegen_kotlin;
 mod codegen_kotlin_jni;
 pub mod codegen_laser;
+pub mod codegen_packages;
 mod codegen_schema_c;
 pub mod codegen_swift;
 pub mod codegen_zig;
 mod cpp;
+pub mod delivery;
 pub mod desktop;
 pub mod direct;
 mod direct_blood;
@@ -33,6 +37,8 @@ mod kotlin;
 mod kotlin_android_tests;
 mod kotlin_maven;
 mod laser;
+#[cfg(test)]
+mod random_tests;
 pub mod rust_naming;
 mod services;
 mod swift;
@@ -47,8 +53,6 @@ mod typed_blood_tests;
 mod typed_c_tests;
 #[cfg(test)]
 mod typed_cpp_tests;
-#[cfg(test)]
-mod random_tests;
 #[cfg(test)]
 mod typed_kotlin_tests;
 #[cfg(test)]
@@ -66,6 +70,7 @@ pub use c::{c_headers, c_types_source};
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
 pub use cpp::{cpp_headers, cpp_types_source};
+pub use delivery::delivery_digest;
 pub use desktop::{
     build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
 };
@@ -872,6 +877,18 @@ pub fn sends(manifest: &serde_json::Value) -> bool {
     })
 }
 
+/// Whether the app declares any `net.websocket` grant so the host links its native WebSocket client.
+pub fn opens_sockets(manifest: &serde_json::Value) -> bool {
+    manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|line| {
+            line.as_str()
+                .is_some_and(|line| capability(line) == "net.websocket")
+        })
+}
+
 /// Whether the app declares any `secret.keep` grant so the host links its native secret store.
 pub fn keeps_secrets(manifest: &serde_json::Value) -> bool {
     manifest["grants"]
@@ -897,88 +914,6 @@ pub fn has_background_tasks(manifest: &serde_json::Value) -> bool {
                 line.as_str()
                     .is_some_and(|line| capability(line) == "background.sync")
             })
-}
-
-/// Shared Apple target decomposition for C, Swift, and Apple host linking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AppleTarget {
-    pub sdk: &'static str,
-    pub clang_system: &'static str,
-    pub swift_system: &'static str,
-    pub min_env: &'static str,
-    pub default_min: &'static str,
-    pub simulator: &'static str,
-}
-
-pub fn apple_target(target: &str) -> Result<AppleTarget, String> {
-    match target {
-        t if t.ends_with("-darwin") => Ok(AppleTarget {
-            sdk: "macosx",
-            clang_system: "macosx",
-            swift_system: "macos",
-            min_env: "MACOSX_DEPLOYMENT_TARGET",
-            default_min: "14.0",
-            simulator: "",
-        }),
-        t if t.ends_with("-ios-sim") => Ok(AppleTarget {
-            sdk: "iphonesimulator",
-            clang_system: "ios",
-            swift_system: "ios",
-            min_env: "IPHONEOS_DEPLOYMENT_TARGET",
-            default_min: "16.0",
-            simulator: "-simulator",
-        }),
-        t if t.ends_with("-ios") => Ok(AppleTarget {
-            sdk: "iphoneos",
-            clang_system: "ios",
-            swift_system: "ios",
-            min_env: "IPHONEOS_DEPLOYMENT_TARGET",
-            default_min: "16.0",
-            simulator: "",
-        }),
-        t if t.ends_with("-watchos-sim") => Ok(AppleTarget {
-            sdk: "watchsimulator",
-            clang_system: "watchos",
-            swift_system: "watchos",
-            min_env: "WATCHOS_DEPLOYMENT_TARGET",
-            default_min: "26.0",
-            simulator: "-simulator",
-        }),
-        t if t.ends_with("-watchos") => Ok(AppleTarget {
-            sdk: "watchos",
-            clang_system: "watchos",
-            swift_system: "watchos",
-            min_env: "WATCHOS_DEPLOYMENT_TARGET",
-            default_min: "26.0",
-            simulator: "",
-        }),
-        other => Err(format!("compiled app code does not target {other}")),
-    }
-}
-
-pub fn apple_triple(target: &str, system: &str, minimum: &str, simulator: &str) -> String {
-    let arch = target
-        .split('-')
-        .next()
-        .unwrap_or_default()
-        .replace("aarch64", "arm64");
-    format!("{arch}-apple-{system}{minimum}{simulator}")
-}
-
-pub fn xcrun_sdk_path(sdk: &str) -> Result<PathBuf, String> {
-    let output = Command::new("xcrun")
-        .args(["--sdk", sdk, "--show-sdk-path"])
-        .output()
-        .map_err(|e| format!("xcrun --sdk {sdk} --show-sdk-path: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "xcrun --sdk {sdk} --show-sdk-path:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    Ok(PathBuf::from(
-        String::from_utf8_lossy(&output.stdout).trim(),
-    ))
 }
 
 /// Computes a 64-bit FNV-1a stamp over string keys, file metadata (`path`, canonical path, size,
@@ -1307,7 +1242,7 @@ impl Package<'_> {
         let release_profile = if self.target.starts_with("wasm32") {
             "opt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true"
         } else {
-            "opt-level = 3\nlto = true\ncodegen-units = 1"
+            "opt-level = 3\nlto = true\ncodegen-units = 1\ndebug = \"line-tables-only\""
         };
         let sdk_path = self.root.join("app-library/sdk");
         let plans = self
@@ -1331,6 +1266,7 @@ impl Package<'_> {
         )?;
         let types_src = codegen::render_types_crate(plans, &decl, &direct_surface)?;
         write_changed(&types_dir.join("src/lib.rs"), &types_src)?;
+        codegen_packages::prepare_rust_crate(&package, &app, &sdk_path, plans)?;
 
         // Validate and merge optional `<app>/Cargo.toml` and sync `<app>/Cargo.lock`.
         let author = cargo_toml::load(&app)?;

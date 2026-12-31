@@ -20,8 +20,32 @@ pub fn has_datetime(plan: &Plan) -> bool {
         .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Datetime as u16)
 }
 
+impl App {
+    /// Whether compiled app code answers sources of the app.
+    pub(super) fn has_app_code(&self) -> bool {
+        #[cfg(feature = "app-code")]
+        return self.app_code.is_some();
+        #[cfg(not(feature = "app-code"))]
+        false
+    }
+}
+
+/// The collection of an app without app code or packages. [`collection`] reads any described app.
 pub fn plan(bytes: &[u8]) -> Result<CollectionPlan, String> {
     validated(bytes, false, false)
+}
+
+/// The device collection in the package of a described or decoded `app`, or nothing if it has none.
+pub fn collection(app: &App) -> Result<Option<CollectionPlan>, String> {
+    let code = app.has_app_code();
+    match &app.payload {
+        Some(Payload::Device(bytes)) => validated(bytes, code, false).map(Some),
+        #[cfg(feature = "script")]
+        Some(Payload::DeviceScript(bytes, _)) => validated(bytes, true, false).map(Some),
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(linked)) => linked.envelope_for(code),
+        _ => Ok(None),
+    }
 }
 
 pub(super) fn validated(
@@ -285,6 +309,77 @@ fn decode_checked(bytes: &[u8], check: Check) -> Result<(App, CollectionPlan), S
     header.app.payload = Some(Payload::DeviceScript(bytes.to_vec(), module.to_vec()));
     Ok((
         validate_header::<false, false>(header, envelope.plan())?,
+        envelope,
+    ))
+}
+
+/// Describes a Linux device-local collection whose application sources are answered by compiled app
+/// code, optionally split with `app.ts` (LLP 1279).
+#[cfg(feature = "app-code")]
+pub fn describe_app_code(
+    root: &Path,
+    bytes: Vec<u8>,
+    dev: bool,
+    code: app_code::AppCode,
+    #[cfg(feature = "script")] module: Option<Vec<u8>>,
+) -> Result<(App, Plan), Refusals> {
+    let p = validated(&bytes, true, false)?.into_plan();
+    #[cfg(feature = "script")]
+    let payload = if let Some(module) = module {
+        app_code::verify_script(&p, &module, &code.sources)?;
+        Payload::DeviceScript(bytes, module)
+    } else {
+        Payload::Device(bytes)
+    };
+    #[cfg(not(feature = "script"))]
+    let payload = Payload::Device(bytes);
+    let app = describe_with_app_code(root, &p, dev, Some(payload), Some(code))?;
+    Ok((app, p))
+}
+
+/// Decodes a Linux device-local collection package with compiled app code (and optional `app.ts`).
+#[cfg(feature = "app-code")]
+pub fn decode_app_code<const MOTION: bool>(
+    bytes: &[u8],
+    http: bool,
+) -> Result<(App, CollectionPlan), String> {
+    let (mut header, payload) = unpack(bytes)?;
+    let Some(code) = header.app.app_code.as_ref() else {
+        return Err("Missing compiled app code metadata for Linux collection".into());
+    };
+    #[cfg(feature = "script")]
+    let scripted = header
+        .protocol
+        .starts_with(&Provider::OriginScript.protocol())
+        || header
+            .protocol
+            .starts_with(&Provider::OriginScriptHttp.protocol());
+    #[cfg(not(feature = "script"))]
+    let scripted = false;
+    let envelope = if scripted {
+        #[cfg(feature = "script")]
+        {
+            let (env_bytes, module) = script::split_module(payload)?;
+            let envelope = validated(env_bytes, true, false)?;
+            if !http && (code.http || script::sends(module)) {
+                return Err("Wrong Linux collection presenter for outbound HTTP".into());
+            }
+            app_code::verify_script(envelope.plan(), module, &code.sources)?;
+            header.app.payload = Some(Payload::DeviceScript(env_bytes.to_vec(), module.to_vec()));
+            envelope
+        }
+        #[cfg(not(feature = "script"))]
+        unreachable!()
+    } else {
+        let envelope = validated(payload, true, false)?;
+        if !http && code.http {
+            return Err("Wrong Linux collection presenter for outbound HTTP".into());
+        }
+        header.app.payload = Some(Payload::Device(payload.to_vec()));
+        envelope
+    };
+    Ok((
+        validate_header::<MOTION, false>(header, envelope.plan())?,
         envelope,
     ))
 }

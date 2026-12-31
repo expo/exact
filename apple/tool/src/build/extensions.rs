@@ -1,6 +1,5 @@
 //! Compiled iOS extensions bring their own executable, plist and resources.
 use super::*;
-use ::plist::Value;
 use exact_apple_stamp::fs_confined::{join_confined, read_no_follow, write_file_mode};
 use exact_apple_stamp::plist::apfs_fold;
 use exact_apple_stamp::{
@@ -9,6 +8,7 @@ use exact_apple_stamp::{
 };
 use exact_module_schema::{local::IosBundles, BundleContribution, GrantSpec};
 use exact_toolchain_api::macho;
+use plist::Value;
 use serde_json::{json, Value as Json};
 use std::collections::BTreeSet;
 
@@ -491,7 +491,7 @@ impl Bundles {
             let watch = match watch {
                 Some(watch) => watch,
                 None => {
-                    product = watch::compile(map.compiled_app_root(), &entry)
+                    product = watch::compile(map.compiled_app_root(), &entry, development)
                         .map_err(|errors| errors[0].message.clone())?;
                     &product
                 }

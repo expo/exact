@@ -145,6 +145,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             "apple/video/AudioLevel.swift",
         ),
         (s.video, "apple/video/VideoResolution.swift"),
+        (s.video_cuts, "apple/video/VideoCuts.swift"),
         (s.video_start, "apple/video/VideoStart.swift"),
         (s.video_poster, "apple/video/VideoPoster.swift"),
         (
@@ -197,11 +198,16 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     let ibex_http =
         s.archive_plan.app_http && (s.archive_plan.ibex_carrier || !s.archive_plan.app_code);
     let library_http = s.archive_plan.app_http && s.archive_plan.app_code;
+    let library_sockets = s.archive_plan.app_code && s.archive_plan.app_services.sockets;
     let library_services = s.archive_plan.app_code && s.archive_plan.app_services.any();
+    let library_streams = s.archive_plan.app_code && s.archive_plan.app_services.streams;
     for (enabled, name) in [
         (ibex_http, "HttpSender"),
         (library_http, "LibraryHttp"),
+        (library_http, "LibraryHttpTransfers"),
+        (library_sockets, "LibrarySockets"),
         (library_services, "LibraryServices"),
+        (library_streams, "StreamFramePacer"),
         (s.archive_plan.app_upload, "HttpUpload"),
         (s.archive_plan.app_download, "HttpDownload"),
     ] {
@@ -308,6 +314,7 @@ fn only_a_poster_links_the_video_image_and_its_overlay() {
     let config = MacosAppConfig::defaults_for("Film");
     for (props, poster, overlay) in [
         ("controls=true", false, false),
+        (r#"-exact-video-cuts="1:5,7:10""#, false, false),
         ("poster=\"assets/cover.png\"", true, false),
         ("poster=\"assets/cover.png\" controls=true", true, true),
     ] {
@@ -318,6 +325,18 @@ fn only_a_poster_links_the_video_image_and_its_overlay() {
             let selected = select_for_plan(&plan, &config, release);
             let sources = host_sources(&selected, Path::new("."), false);
             let has = |file: &str| sources.iter().any(|p| p.ends_with(file));
+            let cuts = props.contains("-exact-video-cuts");
+            assert_eq!(has("VideoCuts.swift"), cuts);
+            assert_eq!(has("VideoReports.swift"), cuts);
+            assert_eq!(has("MacVideoReports.swift"), cuts);
+            assert_eq!(
+                selected
+                    .archive_plan
+                    .product_rustflags()
+                    .contains(&"exact_audio_reports"),
+                cuts
+            );
+            assert_eq!(selected.archive_plan.playback.video_cuts, cuts);
             assert_eq!(has("VideoPoster.swift"), poster);
             assert_eq!(has("VideoPosterControls.swift"), overlay);
             assert_eq!(emit_links(&selected).1.contains("vid.showPoster("), poster);

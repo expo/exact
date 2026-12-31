@@ -1,5 +1,5 @@
-//! Resolved-IP classification and local-network checks for HTTP requests.
-use crate::{CarrierError, LOCAL_NETWORK_GRANT};
+//! Resolved-IP classification and local-network checks for HTTP requests and WebSockets.
+use crate::{CarrierError, LOCAL_NETWORK_GRANT, SOCKET_LOCAL_NETWORK_GRANT};
 use exact_grants::policy::APP_PRINCIPAL;
 use exact_grants::{is_cloud_metadata, is_local_network, Grant, HttpMethod, Origin};
 use exact_service_authority::{sanitize_summary, CapSecSession, DenialReason, DenialRecord};
@@ -14,19 +14,35 @@ pub fn check_resolved_ips(
     method: HttpMethod,
     ips: &[IpAddr],
 ) -> Result<IpAddr, CarrierError> {
+    checked_addresses(session, principal, origin, method, ips.to_vec()).map(|ips| ips[0])
+}
+
+/// Check the entire answer before selecting any candidates, even those we may never try.
+pub(crate) fn checked_addresses(
+    session: &CapSecSession,
+    principal: &str,
+    origin: &Origin,
+    method: HttpMethod,
+    mut ips: Vec<IpAddr>,
+) -> Result<Vec<IpAddr>, CarrierError> {
     if ips.is_empty() {
         return Err(CarrierError::Transport(
             "DNS resolution returned no addresses".into(),
         ));
     }
-    for &ip in ips {
+    for &ip in &ips {
         if let Err(suggested_minimal_grant) =
             check_resolved_ip(session, principal, origin, method, ip)
         {
             let denial = DenialRecord {
                 turn_id: session.turn_id(),
                 principal: principal.to_string(),
-                cap: "net.fetch".into(),
+                cap: if socket(origin) {
+                    "net.websocket"
+                } else {
+                    "net.fetch"
+                }
+                .into(),
                 operation_summary: sanitize_summary(&format!(
                     "resolved-ip blocked {} -> {ip}",
                     origin.host
@@ -39,7 +55,43 @@ pub fn check_resolved_ips(
             return Err(CarrierError::Denied(denial));
         }
     }
-    choose_address(origin, ips)
+    if plain(origin) {
+        // In plain HTTP a name and every fallback must belong to the same place,
+        // this device or the local network (LLP 1133.036 D5).
+        let place =
+            |host: &str| is_local_network(host, true).then(|| is_local_network(host, false));
+        let named = place(&origin.host);
+        let first = ips[0];
+        ips.retain(|ip| named.is_some() && named == place(&host_of(*ip)));
+        if ips.is_empty() {
+            return Err(CarrierError::Transport(format!(
+                "Use HTTPS for {} at {first}. Plain HTTP needs a local name and a local address",
+                origin.host
+            )));
+        }
+    }
+
+    // Keep link-local IPv6 last because IpAddr lacks the interface. Interleave
+    // the other families in resolver order, starting with its first choice (RFC 8305 §4).
+    let link = |ip: &IpAddr| matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local());
+    ips.sort_by_key(link);
+    for i in 1..ips.len() {
+        let other = |ip: &IpAddr| !link(ip) && ip.is_ipv4() != ips[i - 1].is_ipv4();
+        let Some(offset) = ips[i..].iter().position(other) else {
+            break;
+        };
+        ips[i..=i + offset].rotate_right(1);
+    }
+    Ok(ips)
+}
+
+/// Whether the host names loopback even without a DNS lookup.
+pub fn is_localhost(host: &str) -> bool {
+    let name = host.trim_end_matches('.');
+    name.eq_ignore_ascii_case("localhost")
+        || name.rsplit_once('.').is_some_and(|(prefix, suffix)| {
+            !prefix.is_empty() && suffix.eq_ignore_ascii_case("localhost")
+        })
 }
 
 /// Zero-relay private/metadata address check for trusted native pooled clients: enforces the same
@@ -52,17 +104,10 @@ pub(crate) fn check_host_without_dns(
     method: HttpMethod,
 ) -> Result<(), CarrierError> {
     let bare = origin.host.trim_matches(['[', ']']);
-    let literal = bare.parse::<IpAddr>().ok().or_else(|| {
-        let name = bare.trim_end_matches('.');
-        if name.eq_ignore_ascii_case("localhost")
-            || (name.len() > ".localhost".len()
-                && name[name.len() - ".localhost".len()..].eq_ignore_ascii_case(".localhost"))
-        {
-            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        } else {
-            None
-        }
-    });
+    let literal = bare
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| is_localhost(bare).then_some(IpAddr::V4(Ipv4Addr::LOCALHOST)));
     if let Some(ip) = literal {
         check_resolved_ips(session, principal, origin, method, &[ip])?;
         return Ok(());
@@ -104,7 +149,10 @@ pub(crate) fn check_resolved_ip(
     let pkg_grants = session.policy().grants_for_principal(principal);
     let admits_ip = |grants: &exact_grants::GrantSet| {
         grants.iter().any(|g| match g {
-            Grant::Fetch(o) => o == &ip_origin,
+            Grant::Fetch(o) | Grant::WebSocket(o) => o == &ip_origin,
+            Grant::WebSocketLocalNetwork { loopback } => {
+                socket(&ip_origin) && is_local_network(&ip_host, *loopback)
+            }
             Grant::FetchLocalNetwork { loopback } => {
                 matches!(ip_origin.scheme.as_str(), "http" | "https")
                     && is_local_network(&ip_host, *loopback)
@@ -122,8 +170,12 @@ pub(crate) fn check_resolved_ip(
     };
     if !admits_ip(app_grants) {
         return Err(
-            (principal == APP_PRINCIPAL && needs_local_network(req_origin, ip))
-                .then(|| LOCAL_NETWORK_GRANT.into()),
+            (principal == APP_PRINCIPAL && needs_local_network(req_origin, ip)).then(
+                || match socket(req_origin) {
+                    true => SOCKET_LOCAL_NETWORK_GRANT.into(),
+                    false => LOCAL_NETWORK_GRANT.into(),
+                },
+            ),
         );
     }
     if !admits_ip(pkg_grants) || !admits_ip(&session_grant) {
@@ -132,30 +184,19 @@ pub(crate) fn check_resolved_ip(
     Ok(())
 }
 
-/// The first address that the request may go to. In plain HTTP the name and the address belong to
-/// the same place, this device or the local network (LLP 1133.036 D5). So no name can lead such a
-/// request from one to the other, or from outside to either.
-pub(crate) fn choose_address(origin: &Origin, ips: &[IpAddr]) -> Result<IpAddr, CarrierError> {
-    let place = |host: &str| is_local_network(host, true).then(|| is_local_network(host, false));
-    let named = place(&origin.host);
-    let allowed =
-        |ip: &&IpAddr| origin.scheme != "http" || named.is_some() && named == place(&host_of(**ip));
-    // The address of a link needs the interface, which `IpAddr` does not carry.
-    let link = |ip: &&IpAddr| matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local());
-    let ip = ips.iter().filter(allowed).min_by_key(link);
-    ip.copied().ok_or_else(|| {
-        CarrierError::Transport(format!(
-            "Use HTTPS for {} at {}. Plain HTTP needs a local name and a local address",
-            origin.host, ips[0]
-        ))
-    })
-}
-
-/// Whether [`LOCAL_NETWORK_GRANT`] would let a request for `origin` go to `ip`. [`choose_address`]
-/// refuses a public name in plain HTTP with the grant too.
+/// Whether the local-network grant would let a request for this origin go to this address.
 fn needs_local_network(origin: &Origin, ip: IpAddr) -> bool {
     is_local_network(&host_of(ip), false)
-        && (origin.scheme != "http" || is_local_network(&origin.host, false))
+        && (!plain(origin) || is_local_network(&origin.host, false))
+}
+
+fn socket(origin: &Origin) -> bool {
+    matches!(origin.scheme.as_str(), "ws" | "wss")
+}
+
+/// Whether the connection has no TLS.
+fn plain(origin: &Origin) -> bool {
+    matches!(origin.scheme.as_str(), "http" | "ws")
 }
 
 /// Whether a redirect leaves a device that answers in plain HTTP for anything outside the local
@@ -174,7 +215,8 @@ fn host_of(ip: IpAddr) -> String {
     }
 }
 
-fn is_disallowed_metadata_ip(ip: IpAddr) -> bool {
+/// Whether `ip` is a cloud metadata address, which no grant admits.
+pub fn is_disallowed_metadata_ip(ip: IpAddr) -> bool {
     const CGNAT_METADATA: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
     let ip_host = match ip {
         IpAddr::V4(v4) => {
@@ -216,7 +258,7 @@ fn ipv4_compatible_v6(v6: Ipv6Addr) -> Option<Ipv4Addr> {
 }
 
 /// True only for globally routable unicast IPv4/IPv6 addresses per RFC 6890.
-fn is_globally_routable_ip(ip: IpAddr) -> bool {
+pub fn is_globally_routable_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_globally_routable_v4(v4),
         IpAddr::V6(v6) => is_globally_routable_v6(v6),

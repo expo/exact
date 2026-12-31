@@ -221,6 +221,123 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
     (reads_router && (!split || only_route_names(plan, code, router))).then_some(short_circuit)
 }
 
+/// Whether a guard that `route_name_guard` admits can pass on the route `name`, whatever the state
+/// holds and in whichever order the guard reads it.
+pub(super) fn can_pass(plan: &Plan, guard: Code, name: &str) -> bool {
+    let mut steps = 1_024;
+    known(plan, guard, 0, (vec![], vec![]), name, &mut steps) != Known::Bool(false)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Known<'p> {
+    Router,
+    Visit,
+    Text(&'p str),
+    Bool(bool),
+    /// The value depends on the state, or takes too many steps to follow.
+    Any,
+}
+
+/// The value of `code` from the instruction `at`, with the operands and the locals it has by then.
+fn known<'p>(
+    plan: &'p Plan,
+    code: Code,
+    mut at: usize,
+    (mut stack, mut locals): (Vec<Known<'p>>, Vec<Known<'p>>),
+    name: &'p str,
+    steps: &mut u32,
+) -> Known<'p> {
+    use Known::{Any, Bool, Router, Text, Visit};
+    let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(code))
+        .flatten()
+        .collect();
+    let index = |pc: u64| ops.iter().position(|op| op.pc as u64 == pc);
+    while let Some(op) = ops.get(at).filter(|_| *steps > 0) {
+        *steps -= 1;
+        at += 1;
+        let arg = op.args[0];
+        let mut pop = || stack.pop().unwrap_or(Any);
+        let value = match op.op {
+            Opcode::LoadSlot if plan.router.is_some_and(|id| u64::from(id.0) == arg) => Router,
+            Opcode::Str => Text(plan.str(exact_plan::StrId(arg as u32))),
+            Opcode::Bool => Bool(arg != 0),
+            Opcode::LoadDerive => {
+                let body = plan.derives[arg as usize].body;
+                known(plan, body, 0, (vec![], vec![]), name, steps)
+            }
+            Opcode::Field => match pop() {
+                Visit => Text(name),
+                _ => Any,
+            },
+            Opcode::Eq | Opcode::Ne => match (pop(), pop()) {
+                (Any, _) | (_, Any) => Any,
+                (a, b) => Bool((a == b) == (op.op == Opcode::Eq)),
+            },
+            Opcode::Not => match pop() {
+                Bool(value) => Bool(!value),
+                _ => Any,
+            },
+            Opcode::Call => match (Stdlib::from_wire(arg as u8), pop()) {
+                (Some(Stdlib::Top), Router) => Visit,
+                (Some(call @ (Stdlib::StartsWith | Stdlib::EndsWith)), part) => {
+                    match (pop(), part) {
+                        (Text(all), Text(part)) if call == Stdlib::StartsWith => {
+                            Bool(all.starts_with(part))
+                        }
+                        (Text(all), Text(part)) => Bool(all.ends_with(part)),
+                        _ => Any,
+                    }
+                }
+                (Some(Stdlib::Slice), _) => {
+                    pop();
+                    pop();
+                    Any
+                }
+                _ => return Any,
+            },
+            Opcode::Neg => {
+                pop();
+                Any
+            }
+            Opcode::LoadSlot | Opcode::Number => Any,
+            Opcode::LoadLocal => locals.get(arg as usize).copied().unwrap_or(Any),
+            Opcode::BindLocal => {
+                locals.push(pop());
+                continue;
+            }
+            Opcode::DropLocal => {
+                locals.pop();
+                continue;
+            }
+            Opcode::Jump | Opcode::JumpIfFalse => {
+                let Some(target) = index(arg) else {
+                    return Any;
+                };
+                let test = if op.op == Opcode::Jump {
+                    Bool(false)
+                } else {
+                    pop()
+                };
+                match test {
+                    Bool(true) => {}
+                    Bool(false) => at = target,
+                    _ => {
+                        let other = (stack.clone(), locals.clone());
+                        let passed = known(plan, code, at, other, name, steps);
+                        let failed = known(plan, code, target, (stack, locals), name, steps);
+                        return if passed == failed { passed } else { Any };
+                    }
+                }
+                continue;
+            }
+            Opcode::Return => return pop(),
+            _ => return Any,
+        };
+        stack.push(value);
+    }
+    Any
+}
+
 /// The arms that a live page draws, and the names of the routes whose views it leaves out.
 pub(crate) type LiveViews = (BTreeMap<u32, usize>, BTreeSet<String>);
 

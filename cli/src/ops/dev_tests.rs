@@ -194,7 +194,7 @@ fn dev_server_serves_pages_routes_redirects_404_and_reload_script() {
     let dir = temp_dir("routes");
     fs::write(dir.join("app.contract"), ROUTED_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -237,7 +237,7 @@ fn dev_server_finishes_development_scripts_across_a_rebuild() {
     let app = tempfile::tempdir().unwrap();
     fs::write(app.path().join("app.json"), SAMPLE_MANIFEST).unwrap();
     let entry = app.path().join("app.contract");
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let port = server.port();
     let publish = |server: &mut DevServer, suffix: &str| {
         let rows = format!("      text \"Row{suffix}\"\n").repeat(800);
@@ -313,7 +313,7 @@ component Example:
         r#"{"app":{"id":"com.exact.example","name":"Example"},"packages":["@exact/keyboard"]}"#,
     )
     .unwrap();
-    let mut server = DevServer::bind(dir.path().to_owned(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.path().to_owned(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -362,7 +362,7 @@ fn dev_server_decodes_an_asset_path() {
     )
     .unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -390,7 +390,7 @@ fn dev_server_advances_version_on_error_and_recovers_on_fix() {
     let dir = temp_dir("error-recover");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let ok1 = server.rebuild();
     assert!(ok1.passed, "{}", ok1.summary);
 
@@ -433,7 +433,7 @@ fn a_file_the_site_does_not_use_leaves_open_pages_alone() {
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
     let mut inputs = InputWatch::new(&dir);
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let first = server.rebuild().revision;
     let mut save = |name: &str, text: &str| {
         fs::write(dir.join(name), text).unwrap();
@@ -476,7 +476,7 @@ fn dev_watch_detects_edits_and_new_optional_files() {
     });
     assert_eq!(builds, 2);
 
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let mut publications = Vec::new();
     fs::create_dir_all(dir.join("components/strings")).unwrap();
     inputs.rebuild(false, |_| panic!("unrelated empty directory rebuilt"));
@@ -530,7 +530,7 @@ fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
     let dir = temp_dir("hardened");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
     let port = server.port();
@@ -608,7 +608,7 @@ fn lan_dev_server_admits_only_a_private_ipv4_host() {
         let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n");
         request_status(port, request.as_bytes())
     };
-    let mut local = DevServer::bind(app.into(), Some(0), false).unwrap();
+    let mut local = DevServer::bind(app.into(), Some(0), false, false).unwrap();
     let port = local.port();
     let host = format!("{private}:{port}");
     let origin = format!("http://{host}");
@@ -616,7 +616,7 @@ fn lan_dev_server_admits_only_a_private_ipv4_host() {
     assert_eq!(status(port, &format!("localhost:{port}"), &origin), 403);
     local.shutdown();
 
-    let mut lan = DevServer::bind(app.into(), Some(0), true).unwrap();
+    let mut lan = DevServer::bind(app.into(), Some(0), true, false).unwrap();
     assert!(lan.rebuild().passed);
     let port = lan.port();
     for ip in [
@@ -737,12 +737,21 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
             "--release",
             "--plan",
         ][..],
+        &[
+            "build",
+            "ios",
+            "--profile",
+            "app-store",
+            "--release",
+            "--plan",
+        ][..],
+        &["build", "ios", "--profile", "app-drop", "--plan"][..],
     ] {
         let env = run(args);
         assert_eq!(env.verdict, Verdict::Pass, "{args:?}: {}", messages(&env));
     }
 
-    // A device build needs a signing choice.
+    // A prebuilt host pack is refused, and a device build without --unsigned / signing is refused.
     let ios_standalone = exact_apple_tool::build::app_code::ios_standalone("app.rs");
     for (args, expected) in [
         (
@@ -751,17 +760,6 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         ),
         (
             &["build", "ios", "--host-pack", "pack", "--plan"][..],
-            ios_standalone.as_str(),
-        ),
-        (
-            &[
-                "build",
-                "ios",
-                "--profile",
-                "app-store",
-                "--release",
-                "--plan",
-            ][..],
             ios_standalone.as_str(),
         ),
         (
@@ -778,72 +776,56 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         );
     }
 
-    // Refused: delivery.json.
-    write("delivery.json", "{}");
-    let no_delivery = exact_apple_tool::build::app_code::no_delivery("app.rs");
-    for args in [
-        &["check", "ios"][..],
-        &["build", "ios", "--sdk", "simulator", "--plan"][..],
-    ] {
-        let env = run(args);
-        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
-        assert!(
-            messages(&env).contains(&no_delivery),
-            "{args:?}: {}",
-            messages(&env)
-        );
-    }
-    fs::remove_file(root.join("delivery.json")).unwrap();
-
-    // Refused: collections.
+    // Combined features: collections pass `check ios` beside app.rs.
     write(
         "app.contract",
-        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    column:\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n",
+        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  resource greeting = greeting() as shape string\n  view:\n    column:\n      text greeting\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n",
     );
-    let no_collections = exact_apple_tool::build::app_code::no_collections("app.rs");
-    for args in [
-        &["check", "ios"][..],
-        &["build", "ios", "--sdk", "simulator", "--plan"][..],
-    ] {
-        let env = run(args);
-        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
-        assert!(
-            messages(&env).contains(&no_collections),
-            "{args:?}: {}",
-            messages(&env)
-        );
-    }
+    let coll_check = run(&["check", "ios"]);
+    assert_eq!(
+        coll_check.verdict,
+        Verdict::Pass,
+        "{}",
+        messages(&coll_check)
+    );
     write("app.contract", contract);
 
-    // Refused: rust.module.package, dataActor.
-    write("app.ts", "export function greeting() { return 'ts'; }\n");
-    let no_queries = exact_apple_tool::build::app_code::no_queries("app.rs");
-    let no_data_actor = exact_apple_tool::build::app_code::no_data_actor("app.rs");
-    for (manifest, expected) in [
-        (
-            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"data"}}}"#,
-            no_queries.as_str(),
-        ),
-        (
-            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
-            no_data_actor.as_str(),
-        ),
-    ] {
-        write("app.json", manifest);
-        for args in [
-            &["check", "ios"][..],
-            &["build", "ios", "--sdk", "simulator", "--plan"][..],
-        ] {
-            let env = run(args);
-            assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
-            assert!(
-                messages(&env).contains(expected),
-                "{args:?}: {}",
-                messages(&env)
-            );
-        }
-    }
+    // Combined features: dataActor (disjoint app.ts source) and background_tasks pass `check ios`
+    // beside app.rs, while overlapping dataActor / app.ts sources are refused.
+    write(
+        "app.contract",
+        "component App:\n  resource greeting = greeting() as shape string\n  resource tsNote = tsNote() as shape string\n  view:\n    column:\n      text greeting\n      text tsNote\n",
+    );
+    write(
+        "app.ts",
+        "export function tsNote(): string { return 'ts'; }\n",
+    );
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["tsNote"]}}"#,
+    );
+    let actor_ok = run(&["check", "ios"]);
+    assert_eq!(actor_ok.verdict, Verdict::Pass, "{}", messages(&actor_ok));
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
+    );
+    let actor_overlap = run(&["check", "ios"]);
+    assert_ne!(actor_overlap.verdict, Verdict::Pass);
+    assert!(
+        messages(&actor_overlap).contains("dataActor")
+            && messages(&actor_overlap).contains("greeting"),
+        "{}",
+        messages(&actor_overlap)
+    );
     fs::remove_file(root.join("app.ts")).unwrap();
+    write("app.contract", contract);
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"background_tasks":[{"id":"sync","kind":"refresh","handler":"greeting"}]}"#,
+    );
+    let bg_ok = run(&["check", "ios"]);
+    assert_eq!(bg_ok.verdict, Verdict::Pass, "{}", messages(&bg_ok));
     write("app.json", base_manifest);
 
     // Refused: missing source not covered by app.rs or app.ts.

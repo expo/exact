@@ -62,6 +62,7 @@ FrameFormsStubKt.class
 FullSizeSheetsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
+HintSizeStubKt.class
 HitSlopStubKt.class
 HoverLookStubKt.class
 ImageBlurStubKt.class
@@ -82,6 +83,7 @@ LayerPlacesStubKt.class
 LayoutPanStubKt.class
 LibraryHttpStubKt.class
 LibraryServicesStubKt.class
+LibrarySocketsStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class

@@ -47,6 +47,8 @@ impl Window {
             commands: false,
             #[cfg(feature = "commands")]
             port: None,
+            #[cfg(feature = "app-code")]
+            platform_main: None,
             frames,
             input: input.clone(),
             events,
@@ -1183,7 +1185,9 @@ fn radio_arrows_press_once_and_leave_other_buttons_their_keys_on_wayland() {
 
 #[test]
 fn keys_move_in_groups_on_wayland() {
-    let mut window = Window::open(crate::desktop::groups::EXAMPLE, 1);
+    // This presenter leaves an app with `direction` to GTK, so the radio buttons run left to right.
+    let source = crate::desktop::groups::EXAMPLE.replace(" direction=\"rtl\"", "");
+    let mut window = Window::open(&source, 1);
     window.host.window_focus(true);
     let mut shown = access::Shown::default();
     let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
@@ -1195,6 +1199,7 @@ fn keys_move_in_groups_on_wayland() {
     assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
     window.host.focus(window.find("Before"));
     for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
+        let name = if words == "Thick" { "Right" } else { name };
         window.key(name);
         while name == "space" && window.find("Beta").is_some() {
             window.next();
@@ -1295,4 +1300,86 @@ fn a_toolbar_whose_controls_were_all_off_starts_again_on_wayland() {
     }
     window.key("shift+Tab");
     assert_eq!(window.host.focused, window.find("Bold"));
+}
+
+#[test]
+fn tab_follows_the_page_and_goes_on_from_a_control_that_went_on_wayland() {
+    let source = r#"component App:
+  state gone = ""
+  action drop(name: string):
+    gone = name
+  view:
+    column:
+      row:
+        column z-index=2 position="relative" width=100:
+          if gone != "Left 1":
+            button "Left 1" press=drop("Left 1")
+          button "Left 2" press=drop("Left 2") disabled=(gone == "Left 2")
+          if gone != "Left 3":
+            column padding=4:
+              button "Left 3" press=drop("Left 3")
+        column width=100:
+          button "Right 1"
+          button "Right 2" press=drop("")
+      button "After"
+"#;
+    let mut window = Window::open(source, 1);
+    window.host.window_focus(true);
+    let stops = [
+        "Left 1", "Left 2", "Left 3", "Right 1", "Right 2", "After", "Left 1",
+    ];
+    for name in stops {
+        window.key("Tab");
+        assert_eq!(window.host.focused, window.find(name), "{name}");
+    }
+    for (gone, key, next) in [
+        ("Left 1", "Tab", "Left 2"),
+        ("Left 1", "shift+Tab", "After"),
+        ("Left 2", "Tab", "Left 3"),
+        ("Left 2", "shift+Tab", "Left 1"),
+        ("Left 3", "Tab", "Right 1"),
+        ("Left 3", "shift+Tab", "Left 2"),
+    ] {
+        window.host.focus(window.find(gone));
+        window.key("space");
+        window.next();
+        assert_eq!(window.host.focused, None, "{gone} keeps the focus");
+        window.key(key);
+        assert_eq!(window.host.focused, window.find(next), "{key} from {gone}");
+        // A press on the page forgets the place.
+        window.host.focus(window.find("Right 2"));
+        window.host.focus(None);
+        window.key("Tab");
+        let first = window.find("Left 1").or(window.find("Left 2"));
+        assert_eq!(window.host.focused, first, "{gone}");
+        window.host.focus(window.find("Right 2"));
+        window.key("space");
+        window.next();
+    }
+}
+
+/// A pinned box has the page for its parent, and its place in the tree tells where Tab goes on.
+#[test]
+fn a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_wayland() {
+    let source = r#"component App:
+  state gone = false
+  action drop:
+    gone = true
+  view:
+    column gap=4:
+      button "First"
+      column padding=4 background-color="gray":
+        if !gone:
+          button "Pinned" position="fixed" left=200 top=100 width=80 press=drop
+        button "Inside"
+      button "Last"
+"#;
+    let mut window = Window::open(source, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Pinned"));
+    window.key("space");
+    window.next();
+    assert_eq!(window.host.focused, None);
+    window.key("Tab");
+    assert_eq!(window.host.focused, window.find("Inside"));
 }

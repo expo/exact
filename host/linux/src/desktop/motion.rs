@@ -16,6 +16,9 @@ use crate::host::motion_ends::{tracks, Ends, Track};
 
 #[cfg(feature = "uniform")]
 mod drawn;
+mod start;
+pub(super) use start::{zero, Clock};
+use start::{Follow, Timeline};
 
 /// The values a box is styled with, and how it comes to them.
 #[derive(Clone, PartialEq)]
@@ -33,54 +36,13 @@ pub(super) struct Motion {
     /// From the center: pixels across and down, then percentages of the box.
     origin: [f32; 4],
     transitions: Transitions,
+    skip: bool,
     animations: Animations,
     exit: Animations,
-    follows: Option<Follow>,
+    timeline: Timeline,
     /// The element around one with an exit, also one without a widget. The exit does not
     /// outlive it.
     around: Option<Box<Element>>,
-}
-
-/// The drag that an animation follows instead of the clock.
-#[derive(Clone, Copy, PartialEq)]
-struct Follow {
-    timeline: NamedTimeline,
-    horizontal: bool,
-    range: [f64; 2],
-    /// Where the dragged element stands without the drag.
-    rest: [f64; 2],
-}
-
-impl Follow {
-    fn read(
-        scene: &exact_scene::Snapshot,
-        companion: &TerminalCompanion,
-        node: u32,
-        style: &TimelineStyle,
-    ) -> Option<Self> {
-        let name = Some(style.consumer).filter(|&name| name != 0)?;
-        let names = |id| companion.nodes.get(&id)?.motion.as_ref()?.timeline.as_ref();
-        let sets = |id| names(id).is_some_and(|t| t.source == name);
-        let found = named_drag(
-            node,
-            |id| scene.parent(id),
-            sets,
-            |id| names(id).is_some_and(|t| t.scopes(name)),
-            companion.nodes.keys().copied().filter(|&id| sets(id)),
-        );
-        let source = found.ok().and_then(|id| Some((id, scene.item(id)?)));
-        let moved = source.and_then(|(id, _)| companion.nodes.get(&id)?.translation);
-        Some(Self {
-            timeline: match (found, source) {
-                (Err(without), _) => without,
-                (_, Some((id, item))) => NamedTimeline::Source(numbered(item.node.generation, id)),
-                _ => NamedTimeline::Inactive,
-            },
-            horizontal: found.is_ok_and(|id| names(id).is_some_and(|t| t.horizontal)),
-            range: style.range.map(f64::from),
-            rest: moved.unwrap_or_default().map(f64::from),
-        })
-    }
 }
 
 /// A node of the scene and its generation.
@@ -119,9 +81,10 @@ impl Motion {
             list: None,
             origin: [0.; 4],
             transitions: Transitions::NONE,
+            skip: false,
             animations: Animations::NONE,
             exit: Animations::NONE,
-            follows: None,
+            timeline: Timeline::Frame,
             around: None,
         }
     }
@@ -158,7 +121,7 @@ impl Motion {
 
     #[cfg(test)]
     pub fn timeline(&self) -> Option<NamedTimeline> {
-        self.follows.map(|f| f.timeline)
+        self.timeline.drag().map(|f| f.timeline)
     }
 
     pub fn read(
@@ -167,20 +130,30 @@ impl Motion {
         scene: &exact_scene::Snapshot,
         companion: &TerminalCompanion,
         node: u32,
+        skip: bool,
+        zero: Clock,
     ) -> Result<Box<Self>, String> {
         let timeline = style.timeline.as_deref();
         let follows = timeline.and_then(|t| Follow::read(scene, companion, node, t));
         let [x, y, across, down] = style.translate.map(f64::from);
         let [wide, high] = style.scale.map(f64::from);
-        let transitions = style.transition.map(|text| Transitions::parse(&text));
-        let list = |text: Option<String>| {
+        // GTK also uses the declared timing for later hover and focus changes.
+        let transitions = style
+            .transition
+            .as_deref()
+            .map(Transitions::parse)
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(Transitions::NONE);
+        let list = |text: Option<&str>| {
             let Some(text) = text else {
                 return Ok(Animations::NONE);
             };
-            exact_core_plan::named_animations(plan, &text)
+            exact_core_plan::named_animations(plan, text)
                 .ok_or_else(|| format!("Linux cannot read the animation {text:?}"))
         };
-        let (animations, exit) = (list(style.animation)?, list(style.exit)?);
+        let animations = list(style.animation.as_deref())?;
+        let exit = list(style.exit.as_deref())?;
         let listed = style.list.map(|text| {
             TransformList::parse(&text)
                 .ok_or_else(|| format!("Linux cannot read the transform {text:?}"))
@@ -196,14 +169,16 @@ impl Motion {
             degrees: style.degrees.into(),
             visible: style.visible,
             nest: None,
-            transitions: transitions
-                .transpose()
-                .map_err(|e| e.to_string())?
-                .unwrap_or(Transitions::NONE),
+            transitions,
+            skip,
             animations,
             around: None,
             exit,
-            follows,
+            timeline: match (follows, style.start) {
+                (Some(drag), _) => Timeline::Drag(drag),
+                (_, Some(at)) => Timeline::Session { at, zero },
+                _ => Timeline::Frame,
+            },
         }))
     }
 }
@@ -306,7 +281,7 @@ pub(super) struct Moved {
     size: (i32, i32),
     calculation: Calculation,
     animations: Animations,
-    follows: Option<Follow>,
+    timeline: Timeline,
     paint: exact_scene::Paint,
     shown: [Value; 6],
     /// The color at rest of the text that the widget shows.
@@ -644,12 +619,17 @@ pub(super) fn turned(at: gsk::Transform, matrix: Affine) -> gsk::Transform {
 struct State {
     engine: Engine,
     boxes: HashMap<u64, Moved>,
+    /// The session clock has already advanced the engine for this batch of boxes.
+    sampled: bool,
     /// The dragged elements that an animation follows.
     sources: std::collections::HashSet<u64>,
     menus: Vec<Veiled>,
     still: bool,
     /// Only for an app with an action that awaits a motion.
     ends: Option<Box<(Sender<Action>, Ends)>>,
+    /// A test steps the clock itself.
+    #[cfg(test)]
+    now: Option<Clock>,
 }
 
 /// What the box plays now.
@@ -659,20 +639,6 @@ fn played(engine: &Engine, boxes: &HashMap<u64, Moved>, key: u64) -> Vec<Track> 
 }
 
 impl State {
-    /// With animations off, a list that ends is over at once, and an endless one never starts. A
-    /// list that follows a drag still does: the finger moves it, not the clock.
-    fn animate(&mut self, key: u64) {
-        let moved = &self.boxes[&key];
-        let (mut list, follows) = (moved.animations.clone(), moved.follows);
-        if self.still && follows.is_none() {
-            crate::end_at_once(&mut list);
-        }
-        // `exact check` admits only the lists that the engine reads.
-        let _ = self.engine.set_animations(key, &list);
-        let bound = follows.map(|f| (f.timeline, f.range));
-        self.engine.set_animation_timeline(key, bound);
-    }
-
     fn drag(&mut self, source: u64, [x, y]: [f64; 2]) {
         let (property, value) = (Slot::Translate, Value::new(x, y));
         let _ = self.engine.observe(Change {
@@ -694,10 +660,7 @@ impl State {
             }
         }
         for (key, shown) in &mut self.boxes {
-            if let Some(track) = &mut shown.list {
-                track.present(&self.engine);
-                moved |= shown.turn(&self.engine, *key);
-            }
+            moved |= shown.turn(&self.engine, *key);
         }
         moved
     }
@@ -862,6 +825,7 @@ fn discard(gone: Vec<Moved>) {
 
 pub(super) struct Player {
     window: glib::WeakRef<Window>,
+    groups: Rc<groups::Groups>,
     state: RefCell<State>,
     tick: Cell<Option<gtk4::TickCallbackId>>,
     wake: Cell<Option<glib::SourceId>>,
@@ -872,13 +836,21 @@ pub(super) struct Player {
 }
 
 /// With a sender, the player tells the app when a motion that an action awaits has ended.
-pub(super) type Install = fn(&Window, Option<Sender<Action>>) -> Box<dyn Play>;
+pub(super) type Install = fn(&Window, Rc<groups::Groups>, Option<Sender<Action>>) -> Box<dyn Play>;
 
-pub(super) fn install(window: &Window, ends: Option<Sender<Action>>) -> Box<dyn Play> {
-    Box::new(player(window, ends))
+pub(super) fn install(
+    window: &Window,
+    groups: Rc<groups::Groups>,
+    ends: Option<Sender<Action>>,
+) -> Box<dyn Play> {
+    Box::new(player(window, groups, ends))
 }
 
-pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player> {
+pub(super) fn player(
+    window: &Window,
+    groups: Rc<groups::Groups>,
+    ends: Option<Sender<Action>>,
+) -> Rc<Player> {
     let settings = window.settings();
     let mut engine = Engine::new();
     engine
@@ -888,13 +860,17 @@ pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player
     engine.set_still(still);
     let player = Rc::new(Player {
         window: window.downgrade(),
+        groups,
         state: RefCell::new(State {
             engine,
             boxes: HashMap::new(),
+            sampled: false,
             sources: Default::default(),
             menus: Vec::new(),
             still,
             ends: ends.map(|input| Box::new((input, Ends::default()))),
+            #[cfg(test)]
+            now: None,
         }),
         tick: Cell::default(),
         wake: Cell::default(),
@@ -950,6 +926,9 @@ impl Player {
         let now = now.max(state.engine.now());
         state.engine.present_frame(now).ok()?;
         state.engine.advance(now).ok()?;
+        for track in state.boxes.values_mut().filter_map(|m| m.list.as_mut()) {
+            track.present(&state.engine);
+        }
         // The stage of the uniform renderer looks after each layout for what has changed.
         if state.draw() || cfg!(feature = "uniform") {
             self.request_pose();
@@ -969,6 +948,7 @@ impl Player {
         let next = ends.chain(changes).reduce(f64::min);
         drop(borrowed);
         discard(gone);
+        self.let_go();
         next
     }
 
@@ -985,6 +965,15 @@ impl Player {
         }
         let now = state.engine.now();
         state.inherit(Some(now));
+        drop(state);
+        self.let_go();
+    }
+
+    /// What hides between two frames of the page cannot keep the focus.
+    fn let_go(&self) {
+        if let Some(window) = self.window.upgrade() {
+            self.groups.let_go(&window, window.is_active());
+        }
     }
 
     #[cfg(test)]
@@ -1091,14 +1080,16 @@ impl Player {
             if let Some(track) = track.filter(|_| still) {
                 track.snap();
             }
-            state.animate(key);
+            state.animate(key, false);
             state.show(key);
         }
+        state.finish_sample();
         let now = state.engine.now();
         state.inherit(Some(now));
         state.report();
         drop(state);
         discard(gone);
+        self.let_go();
         self.commit_poses();
     }
 
@@ -1123,7 +1114,11 @@ impl Player {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
         let played = state.tracks(key);
-        let mut before = state.boxes.remove(&key).filter(|m| m.widget == *widget);
+        let before = state.boxes.remove(&key);
+        let restart = before
+            .as_ref()
+            .is_none_or(|m| m.timeline != motion.timeline);
+        let mut before = before.filter(|m| m.widget == *widget);
         let track = before.as_mut().and_then(|m| m.list.take());
         let hollow = (before.as_ref()).is_some_and(|m| m.shell().is_some_and(|s| s.hollow));
         if let Some(shell) = &mut shell {
@@ -1150,7 +1145,7 @@ impl Player {
                 calculation: motion.calculation,
                 animations: motion.animations.clone(),
                 exit: motion.exit.clone(),
-                follows: motion.follows,
+                timeline: motion.timeline,
                 around: motion.around.clone(),
                 leaving: None,
                 paint,
@@ -1189,9 +1184,9 @@ impl Player {
                 kept: true,
             },
         );
-        let _ = state
-            .engine
-            .set_transitions(key, motion.transitions.clone());
+        let (transitions, restore) =
+            crate::desktop_transitions(&motion.transitions, motion.skip, drawn);
+        let _ = state.engine.set_transitions(key, transitions);
         let sides = (f64::from(size.0), f64::from(size.1));
         state.engine.set_translate_box(key, Some(sides));
         for (property, value) in SLOTS.into_iter().zip([
@@ -1227,6 +1222,9 @@ impl Player {
                 .get_or_insert_with(|| TransformTrack::new(to.clone()))
                 .observe(&mut state.engine, key, to.clone()),
         }
+        if let Some(declared) = restore {
+            let _ = state.engine.set_transitions(key, declared);
+        }
         // An animation takes its `light-dark()` colors when it starts.
         state.engine.set_node_dark(key, Some(dark), false);
         if let Some(Follow {
@@ -1234,14 +1232,14 @@ impl Player {
             horizontal,
             rest,
             ..
-        }) = motion.follows
+        }) = motion.timeline.drag()
         {
             state.sources.insert(source);
             state.engine.set_drag_timeline(source, Some(horizontal));
             // A frame ends the drag. A change of the setting does not.
             state.drag(source, rest);
         }
-        state.animate(key);
+        state.animate(key, restart);
         state.changed(key, played);
         state.show(key);
     }
@@ -1413,15 +1411,14 @@ impl Play for Rc<Player> {
         let gone: Vec<_> = gone.collect();
         sources.retain(|source| {
             let timeline = NamedTimeline::Source(*source);
-            let mut follows = boxes.values().filter_map(|m| m.follows);
+            let mut follows = boxes.values().filter_map(|m| m.timeline.drag());
             let followed = follows.any(|f| f.timeline == timeline);
             if !followed {
                 engine.remove(*source);
             }
             followed
         });
-        // `place` has drawn these values.
-        engine.frame();
+        state.finish_sample();
         // The window can place a fixed box before the box that it inherits from.
         state.inherit(None);
         let State { ends, .. } = &mut *state;

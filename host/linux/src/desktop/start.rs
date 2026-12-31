@@ -20,10 +20,6 @@ pub fn run_sends() -> Result<(), String> {
     with_sends(app, plan, (), catalogue, options)
 }
 
-/// Whether a program linked for an app plays motion.
-#[cfg(any(feature = "providers", feature = "sends"))]
-const LINKED_MOTION: bool = cfg!(feature = "uniform");
-
 #[cfg(feature = "sends")]
 fn with_sends(
     app: api::App,
@@ -176,7 +172,7 @@ fn query_pictures(mut app: api::App, plan: &exact_plan::Plan) -> Result<api::App
 
 /// What the live queries of `app` may ask for.
 #[cfg(feature = "queries")]
-fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
+pub(super) fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
     let secrets = query_secrets(app)?;
     if !api::live::keeps_files(app) {
         return Ok(secrets);
@@ -292,7 +288,7 @@ pub(super) struct Linked<'a> {
 #[cfg(feature = "providers")]
 #[derive(Default)]
 pub(super) struct Launch<'a> {
-    entry: LaunchUrl,
+    pub entry: LaunchUrl,
     dev: bool,
     /// The first argument of a packaged program.
     flag: Option<std::ffi::OsString>,
@@ -417,8 +413,9 @@ pub(super) fn show_providers(
     let module_commands = api::module_commands(&app, &plan);
     let row = api::providers::WindowServices::for_app(&app, &plan);
     let row_commands = row.is_some_and(|row| row.commands());
-    // A collection without reminders has `commands` in its row also when its plan needs none.
-    let needed = module_commands || row_commands && api::providers::reminders(&plan);
+    // The clipboard brings `commands` into the row of a collection also when its plan needs none.
+    let spare = api::providers::clipboard(&plan) && !api::providers::reminders(&plan);
+    let needed = module_commands || row_commands && !spare;
     if needed && !cfg!(feature = "commands") {
         return Err("Linux module presenter lacks the required window commands".into());
     }
@@ -491,7 +488,7 @@ pub(super) fn show_providers(
     } else {
         false
     };
-    #[cfg(not(feature = "app-code"))]
+    #[cfg(all(not(feature = "app-code"), feature = "script"))]
     let opened_app_code = false;
     #[cfg(feature = "script")]
     if !opened_app_code {
@@ -511,41 +508,39 @@ pub(super) fn show_providers(
         }
     };
     #[cfg(feature = "origin")]
-    if let Some(api::Payload::Providers(data)) = &app.payload {
-        if let Some(envelope) = data.envelope()? {
-            fonts()?;
-            let mut options = Options::collection(&app.id, commands, &plan, dev);
-            options.entry = entry;
-            options.size = size;
-            options.hint_delays = app.hint_delays;
-            #[cfg(feature = "surfaces")]
-            {
-                options.surfaces = surface::App::new(&app);
-            }
-            options.editors = editors;
-            #[cfg(feature = "notifications")]
-            {
-                options.reminders = receiver;
-            }
-            #[cfg(all(feature = "notifications", feature = "tray"))]
-            {
-                options.badges = badges;
-            }
-            return window(app.name.clone(), options, move |font, channels| {
-                origin::run::<false>(
-                    data_dir(&app)?,
-                    app,
-                    envelope,
-                    catalogue,
-                    font,
-                    channels,
-                    dev,
-                    Some(Box::new(|_, input| {
-                        Ok(script::CollectionCalls::linked(calls, input))
-                    })),
-                )
-            });
+    if let Some(envelope) = api::origin::collection(&app)? {
+        fonts()?;
+        let mut options = Options::collection(&app.id, commands, &plan, dev);
+        options.entry = entry;
+        options.size = size;
+        options.hint_delays = app.hint_delays;
+        #[cfg(feature = "surfaces")]
+        {
+            options.surfaces = surface::App::new(&app);
         }
+        options.editors = editors;
+        #[cfg(feature = "notifications")]
+        {
+            options.reminders = receiver;
+        }
+        #[cfg(all(feature = "notifications", feature = "tray"))]
+        {
+            options.badges = badges;
+        }
+        return window(app.name.clone(), options, move |font, channels| {
+            origin::run::<false>(
+                data_dir(&app)?,
+                app,
+                envelope,
+                catalogue,
+                font,
+                channels,
+                dev,
+                Some(Box::new(|_, input| {
+                    Ok(script::CollectionCalls::linked(calls, input))
+                })),
+            )
+        });
     }
     #[cfg(not(feature = "origin"))]
     if matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some()) {
@@ -557,8 +552,7 @@ pub(super) fn show_providers(
     use api::Transport;
     let transport = linked_transport(&app, &plan)?;
     fonts()?;
-    #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
-    let mut options = Options {
+    let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
         reminders: receiver,
@@ -580,9 +574,8 @@ pub(super) fn show_providers(
         dev,
         hint_delays: app.hint_delays,
         ..Options::of(&plan)
-    };
-    #[cfg(feature = "uniform")]
-    options.motion::<true>(&plan);
+    }
+    .linked_motion(&plan);
     let reorder = options.reorder;
     #[cfg(feature = "queries")]
     let supervisor = worker
@@ -670,7 +663,8 @@ pub(super) fn show<const MOTION: bool, H: Http + 'static>(
     window(name, options, start)
 }
 
-#[cfg(all(test, feature = "notifications", feature = "clipboard"))]
+#[cfg(all(test, feature = "notifications"))]
+#[cfg_attr(not(feature = "clipboard"), allow(dead_code))]
 #[path = "reminder_click_tests.rs"]
 mod reminder_click_tests;
 

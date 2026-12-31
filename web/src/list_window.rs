@@ -82,6 +82,17 @@ impl Window {
         self.measured && (self.patch_items || self.section_gap.is_some())
     }
 
+    /// The window of the list `node`, whose length can come from the call of a shared component.
+    pub fn of(self, node: exact_core_engine::SsrNode<'_>) -> Self {
+        let size = if self.across {
+            StyleId::Width
+        } else {
+            StyleId::Height
+        };
+        let port = self.port.or_else(|| points(node.style.get(size)));
+        Self { port, ..self }
+    }
+
     // Both the viewport and the snapshot limit the number of rows in the HTML.
     pub fn cold_count(self, list: &SsrCollection) -> usize {
         list.rows.len().min(cold_rows(self.port, self.pitch))
@@ -203,10 +214,12 @@ fn fixed_pixels(value: Value) -> Option<f64> {
     style
         .set_dynamic(StyleId::Height, &StyleValue::Text(text.into()))
         .ok()?;
-    match style.get(StyleId::Height) {
-        RowValue::Dimension(Dimension::Points(height)) if height.is_finite() && height > 0. => {
-            Some(f64::from(height))
-        }
+    points(style.get(StyleId::Height))
+}
+
+fn points(value: RowValue) -> Option<f64> {
+    match value {
+        RowValue::Dimension(Dimension::Points(n)) if n.is_finite() && n > 0. => Some(f64::from(n)),
         _ => None,
     }
 }
@@ -357,10 +370,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && (across || plain)
         && exact_items(plan, node, &row, share, across);
     (exact || !share).then_some(())?;
-    let leftward = across && lists::can_run_left(plan, id);
-    // Mixed-width snap marks assume a left start, including in an embedding page.
-    let turns = leftward || plan.facts.route_options.hosted;
-    (!turns || !across || snap.is_none() || exact).then_some(())?;
+    // The page around an embedded app decides where the app writes no direction.
+    let hosted = plan.facts.route_options.hosted;
+    let leftward = across
+        && (lists::can_run_left(plan, id) || hosted && lists::written_leftward(plan, id).is_none());
+    // Mixed-width snap marks assume a left start.
+    (!leftward || snap.is_none() || exact).then_some(())?;
     let fits = if across {
         fits_across(plan, node, &row, share)
             && ![MarginLeft, MarginRight, MarginInlineStart, MarginInlineEnd]
@@ -717,7 +732,9 @@ fn snap_styles(plan: &Plan, item: NodesId, across: bool) -> Option<String> {
     ] {
         if let Some(binding) = first_style(plan, &node, id) {
             let value = scalar_literal(plan, binding.expr)?;
-            css.push_str(&format!("{name}:{};", value.as_str()?));
+            // The script reads two words with one space between them.
+            let words: Vec<_> = value.as_str()?.split_ascii_whitespace().collect();
+            css.push_str(&format!("{name}:{};", words.join(" ")));
         }
     }
     let sides: [(StyleId, &str, &[StyleId]); 2] = if across {
@@ -897,6 +914,7 @@ const ACROSS: &[(&str, &str)] = &[
     ("windowSlotStyle(", "windowSlotStyle(state,"),
     ("'position:absolute;inset-inline:0;top:'", "(state.across?'position:absolute;display:flex;align-items:inherit;inset-block:0;width:max-content;left:':'position:absolute;inset-inline:0;top:')"),
     ("getComputedStyle(node).paddingTop", "getComputedStyle(node)[state.across?'paddingLeft':'paddingTop']"),
+    ("getComputedStyle(node).paddingBottom", "getComputedStyle(node)[state.across?'paddingInlineEnd':'paddingBottom']"),
     // The width of a vertical list decides the heights of its rows, and the height of a strip the
     // widths of its items.
     ("contentRect:{width:next,height}} of entries){", "contentRect:box} of entries){const next=box[state.across?'height':'width'],height=box[state.size];"),
@@ -996,7 +1014,7 @@ pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live
     let site = runner.view_site(view).unwrap();
     let list = runner.collection(view);
     match pitch(plan, site) {
-        Some(window) => !window.complete(list),
+        Some(window) => !window.of(runner.view_node(view).unwrap()).complete(list),
         None => list.is_some_and(|list| {
             let blank = live
                 && list.count > 0
@@ -1274,6 +1292,8 @@ window_flags! {
     estimated => window.measured,
     measured_document => window.measured && window.document,
     measured_element => window.measured && !window.document,
+    // Home and End scroll no strip.
+    end_keys => window.measured && !window.document && !window.across,
     padded => window.padded,
     pub across => window.across,
     pub leftward => window.leftward,

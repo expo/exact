@@ -56,6 +56,7 @@ read_plan_features() {
         has_full_size_sheets:--has-full-size-sheets \
         has_gradients:--has-gradients \
         has_haptics:--has-haptic-commands \
+        has_hint_size:--has-hint-size \
         has_head:--has-head \
         has_hit_slop:--has-hit-slop \
         has_hover_look:--has-hover-look \
@@ -78,6 +79,7 @@ read_plan_features() {
         has_link_role:--has-link-role \
         has_load_sizes:--has-load-sizes \
         has_pinch:--has-pinch \
+        has_list_pins:--has-list-pins \
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
         has_list_strip:--has-list-strip \

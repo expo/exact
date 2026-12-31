@@ -274,6 +274,7 @@ fn compute_stamp(
     ) {
         for hdr in [
             "app-library/c/exact_app.h",
+            "app-library/c/exact_net.h",
             "app-library/c/exact_services.h",
             "app-library/c/exact_slab.h",
             "app-library/c/exact_json.h",

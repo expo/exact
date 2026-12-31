@@ -198,6 +198,11 @@ pub fn plan_uses_named_windows(plan: &Plan) -> bool {
     window_links(plan, true, appkit_window_name)
 }
 
+/// A computed target can name any window. Only Settings has an implicit target.
+pub fn plan_links_to_window(plan: &Plan, name: &str) -> bool {
+    window_links(plan, name == "settings", |target| target == name)
+}
+
 /// Android sends a press, so Core resolves the window target before root navigation.
 pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
     window_links(plan, false, new_window_target)
@@ -213,7 +218,7 @@ pub fn plan_uses_scene_links(plan: &Plan) -> bool {
 
 // Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool {
+fn window_links(plan: &Plan, include_settings: bool, opens: impl Fn(&str) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
@@ -224,7 +229,7 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
             } else if binding.is_prop(PropId::Target) {
                 target = Some(literal_string(plan, binding.expr).is_none_or(&opens));
-            } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
+            } else if include_settings && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
         }
@@ -374,7 +379,10 @@ pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
 /// The ordered list keys of a mounted node. The frame address also contains
 /// position, branch and component indices, which are local to each declaration.
 #[cfg(any(
-    all(exact_native, any(exact_invokers, exact_popover_anchor)),
+    all(
+        exact_native,
+        any(exact_invokers, exact_popover_anchor, exact_list_selection)
+    ),
     not(exact_core_no_std)
 ))]
 pub fn invocation_scope(
@@ -439,6 +447,23 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
         || (cfg!(exact_native)
             && host == crate::AdmissionHost::Portable
             && column == Some(crate::StyleColumn::Ios))
+}
+
+const HINT_SIZE_KEY: &str = "exact-placeholder-size";
+
+pub fn placeholder_size(data: &str) -> Option<u8> {
+    exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?
+        .parse()
+        .ok()
+}
+
+#[cfg(not(exact_core_no_std))]
+pub fn hint_size(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == HINT_SIZE_KEY)
+        && plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::TextInput as u8
+                && crate::presentation::may_have_dataset_key(plan, &node, HINT_SIZE_KEY)
+        })
 }
 
 /// A reserved dataset key selects the field reader even on a plain textarea.
@@ -671,6 +696,7 @@ native_readers! {
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
+        "share-panel" => [share_panel],
         "kept-window" => [kept_window],
         "full-screen" => [full_screen],
         "pointer-events" => [pointer_events],
@@ -693,84 +719,6 @@ native_readers! {
 }
 
 impl NativeTables {
-    pub const fn with_windows_display(mut self, forms: bool) -> Self {
-        self.windows_display = Some(forms);
-        self
-    }
-
-    pub const fn with_uniform_renderer(mut self, draws: bool) -> Self {
-        self.uniform_renderer = draws;
-        self
-    }
-
-    /// Standalone Apple windows can replace their session in place.
-    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart().with_vertical_text();
-    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW;
-
-    /// Select only when the window owner can install a fresh engine and provider graph.
-    pub const fn with_session_restart(mut self) -> Self {
-        self.restart_session = true;
-        self
-    }
-
-    pub const DYNAMIC: Self = Self::select::<{ u8::MAX }>()
-        .with_selection(true, true)
-        .with_sheet_headers();
-
-    /// The hostless style reader observes authored values through DevStyleSnapshot.
-    pub const STYLE_SNAPSHOT: Self = Self {
-        style_snapshot: true,
-        ..Self::DYNAMIC
-    };
-
-    /// A portable development session records commands without a presenter.
-    pub const PREVIEW: Self = Self {
-        preview: true,
-        ..Self::DYNAMIC
-    };
-
-    /// A session that a test or a walk drives also accepts styles that only a presenter reads.
-    pub const UNPAINTED: Self = Self {
-        unpainted: true,
-        ..Self::PREVIEW
-    };
-
-    pub const fn with_vertical_text(mut self) -> Self {
-        self.vertical_text = true;
-        self
-    }
-
-    pub const fn with_sheet_headers(mut self) -> Self {
-        self.sheet_headers = Some(crate::tags::prepare_headers);
-        self
-    }
-
-    pub const fn with_selection(mut self, paragraphs: bool, groups: bool) -> Self {
-        self.selectable_paragraphs = paragraphs;
-        self.selection_groups = groups;
-        self
-    }
-
-    /// The semantics comparison reads committed commands without an output device.
-    pub const COMMAND_OBSERVER: Self = Self {
-        record_commands: true,
-        ..Self::DYNAMIC
-    };
-
-    /// A portable command observer that also schedules one sequence's sounds.
-    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-    pub const SEQUENCE_OBSERVER: Self = Self::COMMAND_OBSERVER.silent();
-
-    /// A resident UIKit session observes commands but cannot replace its listener.
-    pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
-
-    /// A resident UIKit session whose page schedules one sequence's sounds.
-    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self {
-        sequence_observer: true,
-        ..Self::UIKIT_OBSERVER
-    };
-
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         if self.sequence_metadata(key) {
@@ -812,6 +760,8 @@ impl NativeTables {
             "command.saveFile.text" => self.text_export,
             #[cfg(feature = "web-links")]
             "command.openURL" => self.web_links,
+            #[cfg(feature = "share-panel")]
+            "command.share" | "send.@share" | "completion.@share" => self.share_panel,
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
             #[cfg(feature = "full-screen")]
@@ -825,8 +775,10 @@ impl NativeTables {
             "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
             #[cfg(feature = "intersections")]
             "handlers.event.truncationchange" if self.intersections => true,
-            // Every display of the Windows host reports it.
-            "handlers.event.truncationchange" => self.windows_display.is_some(),
+            // Every display of the Windows host reports them.
+            "handlers.event.scrollsnapchange" | "handlers.event.truncationchange" => {
+                self.windows_display.is_some()
+            }
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -929,6 +881,13 @@ impl NativeTables {
     #[cfg(feature = "web-links")]
     pub const fn with_web_links(mut self) -> Self {
         self.web_links = true;
+        self
+    }
+
+    /// A portable presenter that opens the system's share panel and reports how it ended.
+    #[cfg(feature = "share-panel")]
+    pub const fn with_share_panel(mut self) -> Self {
+        self.share_panel = true;
         self
     }
 
@@ -1380,6 +1339,7 @@ mod popovers;
 pub use popovers::*;
 #[cfg(exact_native)]
 mod rows;
+mod selections;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 mod workspace;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]

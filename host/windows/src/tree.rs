@@ -44,6 +44,8 @@ pub enum Kind {
     /// A checkbox or a switch.
     Toggle,
     Slider,
+    /// A spinbutton that the app draws itself.
+    Spin,
     /// A select.
     Choice,
     Image,
@@ -72,13 +74,14 @@ pub struct Element {
     pub id: Id,
     pub kind: Kind,
     pub name: String,
-    /// A field's text or a select's option. A password has none.
+    /// A field's text, a select's option or the words for a spinbutton's number. A password has none.
     pub value: Option<String>,
     /// A file button’s selection or a colour, and the text that `aria-describedby` names.
     pub description: String,
     /// The keys that press it, as `aria-keyshortcuts` spells them.
     pub keys: Option<String>,
-    /// Value, minimum, maximum and two steps. Progress has no steps.
+    /// Value, minimum, maximum and two steps. Progress has no steps. A spinbutton can have infinite
+    /// limits.
     pub range: Option<[f64; 5]>,
     /// Horizontal and vertical scroll percentages and visible shares.
     pub scroll: Option<[Scroll; 2]>,
@@ -187,6 +190,7 @@ pub enum Action {
     Show,
     Write(String),
     Slide(f64),
+    Spin(f64),
     Scroll([Option<Movement>; 2]),
     #[cfg(feature = "toggles")]
     Choose(Choice),
@@ -263,10 +267,7 @@ impl Viewport {
         let Some(slot) = self.targets.tree.0.lock().unwrap().upgrade() else {
             return;
         };
-        // A frame from before the client arrived has no places.
-        if places.is_empty() {
-            return;
-        }
+        // Hiding the last element publishes an empty tree to existing clients.
         let grid = Grid::new(host.size(), self.shown);
         let written = |node| {
             #[cfg(feature = "forms")]
@@ -326,6 +327,7 @@ impl Viewport {
                     }
                 }
             }
+            Action::Spin(value) => host.spin(node, value)?,
             Action::Focus => {
                 host.set_focus(Some(node));
                 host.show_node(node);
@@ -357,15 +359,15 @@ impl Viewport {
 }
 
 /// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
-pub(super) fn visible_text(scene: &Snapshot, node: u32) -> String {
+pub(super) fn visible_text<C: Sources>(host: &Host<C>, node: u32) -> String {
     let mut all = String::new();
-    words(scene, node, &mut all);
+    words(host.snapshot(), &|id| host.hides(id), node, &mut all);
     // A paragraph with no shown text leaves its separator behind.
     all.truncate(all.trim_end().len());
     all
 }
 
-pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
+pub(super) fn words(scene: &Snapshot, hides: &dyn Fn(u32) -> bool, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
     if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() && !out.ends_with(' ') {
@@ -376,8 +378,10 @@ pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
     }
     for &child in scene.item(node).map_or(&[][..], |i| &i.children) {
         let authored = scene.row::<Authored>(child);
-        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0) {
-            words(scene, child, out);
+        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0)
+            && !hides(child)
+        {
+            words(scene, hides, child, out);
         }
     }
 }
@@ -428,7 +432,7 @@ fn build<C: Sources>(
         });
         for id in ids.split_ascii_whitespace() {
             if let Some(text) = named.find(scene, node, id) {
-                words(scene, text, all);
+                words(scene, &|id| host.hides(id), text, all);
             }
         }
     };
@@ -469,7 +473,10 @@ fn build<C: Sources>(
                     id = *top;
                 }
             }
+            let facts = companion.node(node);
+            let spin = facts.and_then(|m| m.widget.as_ref()?.spin.as_ref());
             let value = match kind {
+                Kind::Spin => spin.map(|s| s.words()),
                 Kind::Field { secure: false } => Some(written(node).unwrap_or_default()),
                 #[cfg(feature = "toggles")]
                 Kind::Choice => host
@@ -482,6 +489,14 @@ fn build<C: Sources>(
                 (Kind::Slider, _) => host
                     .slider_value(node)
                     .map(|s| [s.value, s.min, s.max, s.small_change, s.large_change]),
+                // ARIA has no word for the step of a spinbutton, so this is HTML's for a number.
+                (Kind::Spin, _) => spin.and_then(|s| {
+                    let (min, max) = (
+                        s.min.unwrap_or(-f64::INFINITY),
+                        s.max.unwrap_or(f64::INFINITY),
+                    );
+                    Some([s.now?, min, max, 1., 1.])
+                }),
                 // The frame carries the filled fraction in millionths.
                 (Kind::Progress, Some(row)) if states & state::VALUED != 0 => {
                     Some([f64::from(row.value) / 10_000., 0., 100., 0., 0.])
@@ -496,7 +511,6 @@ fn build<C: Sources>(
             let flags = item.node.flags;
             let usable = host.usable(node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-            let facts = host.companion().nodes.get(&node);
             let mut description = String::new();
             if cfg!(feature = "controls") && SceneKind::of(item.node.kind) == Some(SceneKind::File)
             {
@@ -582,13 +596,16 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     let item = scene.item(node)?.node;
     let meta = host.companion().nodes.get(&node);
     let tag = meta.and_then(|m| m.semantic_tag.as_deref());
-    let label = || scene.name(node).unwrap_or_default();
+    let label = || {
+        let name = scene.name_without(node, |id| host.hides(id));
+        name.unwrap_or_default()
+    };
     let content = || {
         let name = label();
         if !name.is_empty() {
             return name;
         }
-        visible_text(scene, node)
+        visible_text(host, node)
     };
     if SceneKind::of(item.kind) == Some(SceneKind::Field) {
         let secure = meta.is_some_and(|m| m.secure);
@@ -626,6 +643,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Role::Checkbox | Role::Switch => Kind::Toggle,
         Role::Radio => Kind::Radio,
         Role::Slider => Kind::Slider,
+        Role::Spinbutton => Kind::Spin,
         Role::Button | Role::Menuitem => Kind::Button,
         Role::Image | Role::GraphicsDocument | Role::GraphicsSymbol => Kind::Image,
         Role::Progressbar | Role::Meter => Kind::Progress,

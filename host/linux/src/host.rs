@@ -44,6 +44,12 @@ mod dialogs;
 mod fields;
 mod focus;
 pub(crate) use focus::displayed;
+#[cfg(all(
+    feature = "status-item",
+    feature = "kept-window",
+    any(feature = "commands", feature = "toggles")
+))]
+pub(crate) use focus::opens_picker;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
@@ -69,6 +75,8 @@ pub mod pages;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+#[cfg(feature = "scroll-rests")]
+mod rests;
 pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
@@ -76,10 +84,14 @@ pub(crate) use mount::Request;
 #[cfg(feature = "status-item")]
 pub mod bar;
 pub(crate) mod pointer;
+#[cfg(feature = "share")]
+mod share;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 #[cfg(feature = "custom-sidebar")]
 mod sidebar;
+#[cfg(feature = "share")]
+pub use share::{can_share, Share};
 mod stage;
 #[cfg(feature = "status-item")]
 pub mod status;
@@ -114,7 +126,12 @@ pub use pointer::TOUCH_SLOP;
 #[cfg(feature = "web-links")]
 pub enum Launch<'a> {
     Web(&'a str),
-    File { path: &'a str, title: &'a str },
+    File {
+        path: &'a str,
+        title: &'a str,
+    },
+    #[cfg(feature = "share")]
+    Share(Box<Share>),
 }
 
 /// What carries the plan's HTTP work.
@@ -271,7 +288,9 @@ pub struct Host<
     pub(crate) delivery: Option<mount::Request>,
     windowed: bool,
     #[cfg(feature = "contrast")]
-    contrast: Option<crate::paint::Contrast>,
+    desktop: stage::WindowColours,
+    #[cfg(not(feature = "contrast"))]
+    design: Option<Box<[u32; 2]>>,
     #[cfg(feature = "clear-ground")]
     clear: bool,
     /// A select whose list should open.
@@ -326,8 +345,11 @@ pub struct Host<
     /// What the texts were told, in an app with a `truncationchange` action.
     #[cfg(feature = "text-cuts")]
     cuts: Option<Box<exact_core_engine::Cuts>>,
+    /// The movement of the scrollers, in an app that hears it.
+    #[cfg(feature = "scroll-rests")]
+    rests: Option<Box<rests::Rests>>,
     /// The revision applied and not yet presented.
-    unshown: Option<u64>,
+    unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
     /// The texts of `postMessage` from the turns up to the applied revision.
     #[cfg(feature = "surfaces")]
@@ -627,6 +649,20 @@ impl<
         exact_core_plan::access_actions(self.engine.plan())
     }
 
+    /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
+    #[cfg(feature = "places")]
+    pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {
+        let generation = self.live_generation(node);
+        exact_core_engine::spin_to(to, |key| {
+            if let Some(key) = key {
+                self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+            }
+            // A frame can wait for the display, so `companion` may be behind.
+            let live = self.engine.node_generation(node) == generation && self.usable(node);
+            Ok(self.engine.spin_value(node).filter(|_| live))
+        })
+    }
+
     /// The node an author named with `id` or `testId`, in the applied revision.
     pub fn find(&self, name: &str) -> Option<u32> {
         self.companion.nodes.iter().find_map(|(&id, m)| {
@@ -689,7 +725,7 @@ impl<
     /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
     /// makes another frame due, and a fast sender would never let the display return.
     fn settle_shown(&mut self) -> Result<(), String> {
-        self.settle_with(false, false)
+        self.settle_with(false, false, 0)
     }
 
     fn drain_input(&mut self) {
@@ -701,14 +737,16 @@ impl<
     }
 
     pub(crate) fn settle_from(&mut self, press: bool) -> Result<(), String> {
-        self.settle_with(press, true)
+        self.settle_with(press, true, 0)
     }
 
-    fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
+    fn settle_with(&mut self, press: bool, streams: bool, clicks: usize) -> Result<(), String> {
+        #[cfg(feature = "reminder-clicks")]
+        let mut clicks = clicks;
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         let mut activated = press;
-        for turn in 0..64 {
+        for turn in 0..64 + clicks {
             let press = std::mem::take(&mut activated);
             self.drain_input();
             #[cfg(feature = "picture-cache")]
@@ -742,6 +780,8 @@ impl<
                 }
             }
             let called = !calls.is_empty();
+            #[cfg(feature = "data-actor")]
+            let called = self.run_actor(&mut calls, streams && turn == 0) || called;
             // No display of this host has a motion sensor.
             #[cfg(feature = "motion-answer")]
             let called = {
@@ -788,7 +828,12 @@ impl<
             // What a function answered at once is here already; the rest arrives later.
             // A stream can send faster than the page settles, so each settling takes its
             // values once.
-            let mail = self.take_mail(streams && turn == 0);
+            let mail = self.take_mail(streams && (turn == 0 || clicks != 0));
+            // A reply can precede a launch click. Only clicks advance the first frame.
+            #[cfg(feature = "reminder-clicks")]
+            if clicks != 0 {
+                clicks = clicks.saturating_sub(Mail::launch_clicks(&mail));
+            }
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
             #[cfg(any(feature = "web-reads", feature = "reads"))]
@@ -820,6 +865,8 @@ impl<
                             self.engine.deliver(&capability, Reply::CalledTable(table));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::Compiled(mail) => self.deliver_compiled(mail),
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(feature = "services", feature = "script-worker"))]
@@ -892,6 +939,8 @@ impl<
                 self.preview_file(&commands);
                 self.open_url(&commands);
             }
+            #[cfg(feature = "share")]
+            self.share(&commands);
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
             }
@@ -901,6 +950,9 @@ impl<
             // before taking a revision, without waiting for workers or a new wake.
             #[cfg(any(feature = "web-reads", feature = "reads"))]
             if pictures_only {
+                continue;
+            }
+            if cfg!(feature = "reminder-clicks") && clicks != 0 {
                 continue;
             }
             // `take` leaves later changes in the engine while a frame waits.
@@ -918,6 +970,10 @@ impl<
                     self.follow_dialogs();
                     if let Some(dialogs) = &mut self.dialogs {
                         dialogs.closed.clear();
+                    }
+                    #[cfg(feature = "status-item")]
+                    if self.tell_popovers()? {
+                        continue;
                     }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
@@ -1018,7 +1074,8 @@ impl<
             } else {
                 self.companion.revision = revision.header.revision;
             }
-            self.unshown = Some(revision.header.revision);
+            // Snapshot::apply accepts only a revision above the previous one, initially zero.
+            self.unshown = std::num::NonZeroU64::new(revision.header.revision);
             #[cfg(feature = "custom-sidebar")]
             if self.sync_custom_sidebar()? {
                 self.engine
@@ -1067,6 +1124,10 @@ impl<
         self.calls_asked += 1;
         self.asked.insert(self.calls_asked, call.capability.clone());
         let answer = Answer::to(self.calls_asked, self.mailbox.clone());
+        #[cfg(feature = "share")]
+        if call.source == exact_plan::SHARE_SEND {
+            return self.send_share(&call.args, answer);
+        }
         #[cfg(any(test, feature = "services"))]
         let answer = {
             let mut answer = answer;
@@ -1128,11 +1189,11 @@ impl<
         self.asked.len()
     }
 
-    fn acknowledgement(&self, revision: u64) -> Acknowledgement {
+    fn acknowledgement(&self, revision: impl Into<u64>) -> Acknowledgement {
         Acknowledgement {
             session: self.snapshot.header.session,
             generation: self.snapshot.header.generation,
-            revision,
+            revision: revision.into(),
         }
     }
 
@@ -1199,8 +1260,30 @@ impl<
         self.navigation.hidden.contains(&node)
     }
 
+    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, buttons that
+    /// the system shows, and the sidebar.
+    pub fn apart(&self) -> Vec<u32> {
+        #[cfg(feature = "custom-sidebar")]
+        let sidebar = self.sidebar.as_ref().and(self.companion.custom_sidebar());
+        #[cfg(not(feature = "custom-sidebar"))]
+        let sidebar = None;
+        apart(&self.companion, &self.navigation, sidebar)
+    }
+
     pub(crate) fn inert(&self, node: u32) -> bool {
         self.navigation.covered(&self.snapshot, node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
+            || self.menus.hidden(&self.snapshot, &self.companion, node)
+    }
+
+    /// As `inert`, for the picker of a control. The dialog of a file input opens also while its
+    /// `visibility` hides the input.
+    #[cfg(any(feature = "commands", feature = "toggles"))]
+    fn picker_inert(&self, node: u32) -> bool {
+        if self.kind(node) != Some(Kind::File) {
+            return self.inert(node);
+        }
+        self.navigation.buried(&self.snapshot, node)
             || self.navigation.inert(&self.snapshot, &self.companion, node)
             || self.menus.hidden(&self.snapshot, &self.companion, node)
     }
@@ -1335,6 +1418,19 @@ impl<
         self.engine.armed_deadline().map(|arm| arm.time.at_ms)
     }
 
+    /// Whether any compiled `latest-value` stream has a buffered sample waiting for the next frame.
+    #[cfg(feature = "app-code")]
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.calls.has_pending_latest_streams()
+    }
+
+    /// Flushes coalesced `latest-value` compiled stream samples on a display frame (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    pub fn flush_latest_streams(&mut self) -> Result<(), String> {
+        self.calls.poll_frame();
+        self.settle()
+    }
+
     /// The lent clock reads `now_ms`: run the timer that is due, if one is.
     pub fn wake(&mut self, now_ms: f64) -> Result<(), String> {
         if let Some(arm) = self
@@ -1347,6 +1443,22 @@ impl<
         }
         Ok(())
     }
+}
+
+/// See [`Host::apart`].
+fn apart(
+    companion: &TerminalCompanion,
+    navigation: &crate::navigation::Navigation,
+    sidebar: Option<u32>,
+) -> Vec<u32> {
+    let nodes = companion.nodes.iter().filter(|(&node, meta)| {
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        meta.popover.is_some() && companion.menu_root(node)
+            || meta.semantic_tag.as_deref() == Some("dialog")
+            || navigation.hidden.contains(&node)
+            || sidebar == Some(node)
+    });
+    nodes.map(|(&node, _)| node).collect()
 }
 
 pub(crate) fn viewport(size: (u32, u32)) -> Viewport {

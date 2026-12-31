@@ -370,7 +370,75 @@ export function report(least: number): string {
 }
 ```
 
-To export both sources and direct functions from one file, write `let exactApp = exactExport(App.self, "trips", "addTrip", direct: "total")`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, flat record, or `Table<T>`. Throw `DirectError(code)` to report a non-zero error code to TypeScript.
+To export both sources and direct functions from one file, write `let exactApp = exactExport(App.self, "trips", "addTrip", direct: "total")`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, flat record of numbers and booleans, or `Table<T>`. Throw `DirectError(code)` to report a non-zero error code to TypeScript.
+
+## Localize a language picker
+
+On iOS and macOS, call Foundation from a direct function. Native `app.ts` has no `Intl.Locale` or `Intl.DisplayNames`. Foundation reads the system's locale data. Expand the tag before reading the region so `ja` gets Japan and `en-GB` keeps the United Kingdom. Pass the currency separately because a language tag does not specify which currency to show.
+
+Use a one-row table to return strings to TypeScript. Create these files in a new folder.
+
+```json app.json
+{
+  "name": "Picker",
+  "app": { "id": "com.example.picker", "name": "Picker" }
+}
+```
+
+```contract app.contract
+type Labels = {
+  language: string,
+  region: string,
+  currency: string,
+}
+
+component App:
+  state lang = "en"
+  resource ja = caption("ja", lang, "JPY") as shape string
+  action german:
+    lang = "de"
+  view:
+    column padding=20 gap=10:
+      text ja testId="japan"
+      button "Deutsch" press=german testId="de"
+```
+
+```swift app.swift
+import ExactApp
+import ExactTypes
+import Foundation
+
+func labels(_ tag: String, _ displayLanguage: String, _ currency: String) throws -> Table<Labels> {
+  let expanded = Locale.Language(identifier: tag).maximalIdentifier
+  let language = Locale.Language(identifier: expanded)
+  let code = language.languageCode?.identifier ?? "und"
+  let region = language.region?.identifier ?? ""
+  let display = Locale(identifier: displayLanguage)
+  let english = Locale(identifier: "en")
+  var rows = TableBuilder<Labels>(capacity: 1)
+  try rows.push(Labels(
+    language: display.localizedString(forLanguageCode: code)
+      ?? english.localizedString(forLanguageCode: code) ?? code,
+    region: display.localizedString(forRegionCode: region)
+      ?? english.localizedString(forRegionCode: region) ?? region,
+    currency: display.localizedString(forCurrencyCode: currency)
+      ?? english.localizedString(forCurrencyCode: currency) ?? currency
+  ))
+  return rows.finish()
+}
+
+let exactApp = exactExport(direct: "labels")
+```
+
+```ts app.ts
+import { labels } from "exact:app"
+export function caption(tag: string, lang: string, currency: string): string {
+  const row = labels(tag, lang, currency).get(0)
+  return [row.language, row.region, row.currency].join(' / ')
+}
+```
+
+The first row reads `Japanese / Japan / Japanese Yen`. Press **Deutsch** to see `Japanisch / Japan / Japanischer Yen`. When Foundation returns no name, the helper tries English and then the code. Wording can vary by system version.
 
 ## Minimum system versions
 
@@ -390,4 +458,4 @@ To export both sources and direct functions from one file, write `let exactApp =
 | Web (`exact test web`) | Gap (2026-12-31) | Official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain, standard `wasm32-unknown-wasip1` links 11 MB `libswiftCore.a` + 1.1 MB `libswift_Concurrency.a` + 3.9 MB `libc`/`libc++`, and Embedded Swift forbids untyped `throws` and existential protocols used by `ExactApp`. Use [`app.kt`](kotlin.md), [`app.rs`](rust.md), or [`app.c`](c.md) on the web |
 | Linux, Windows | Gap (2026-12-31) | Neither OS ships the Swift runtime, so standalone releases must bundle ~8.3 MB stripped core (~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux or Windows build hosts. Use [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) |
 
-Current limits for `app.swift` follow [the compiled-code limits](rust.md#current-limits). Exact's timers, app life, secrets, files and background work are complete in [`app.rs`](rust.md) and [`app.c`](c.md) and not yet in `app.swift`; until then use Swift's own `Task.sleep`, Foundation and Security for these. Sockets and platform handles for presenting SwiftUI/UIKit views remain open.
+Current limits for `app.swift` follow [the compiled-code limits](rust.md#platform-and-packaging-limits). Exact's timers, app life, secrets, files and background work are complete in [`app.rs`](rust.md) and [`app.c`](c.md) and not yet in `app.swift`; until then use Swift's own `Task.sleep`, Foundation and Security for these. Sockets and platform handles for presenting SwiftUI/UIKit views remain open.

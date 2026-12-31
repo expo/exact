@@ -1,6 +1,38 @@
 //! Link the compiled app with its archives, sign it for the simulator and finish its bundle.
 use super::*;
 
+/// The archive worker and release packaging need line tables before the executable is stripped.
+pub(in crate::build) fn device_symbols(
+    args: &mut Vec<String>,
+    options: Options,
+    explicit: Option<&Path>,
+) -> Option<PathBuf> {
+    if options.simulator {
+        return None;
+    }
+    let path = explicit.map(Path::to_path_buf).or_else(|| {
+        (!options.development)
+            .then(|| std::env::var_os("EXACT_DEVICE_DSYM").map(PathBuf::from))
+            .flatten()
+    })?;
+    args.push("-gline-tables-only".into());
+    Some(path)
+}
+
+pub(in crate::build) fn save_dsym(executable: &Path, destination: &Path) -> Result<()> {
+    let source = dsym_path(executable);
+    match fs::rename(&source, destination) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            fs::create_dir(destination)?;
+            resident::copy_dir(&source, destination, false)?;
+            fs::remove_dir_all(source)?;
+            Ok(())
+        }
+        Err(e) => Err(format!("preserve device dSYM: {e}").into()),
+    }
+}
+
 pub(super) fn dsym_path(executable: &Path) -> PathBuf {
     let mut path = executable.as_os_str().to_os_string();
     path.push(".dSYM");
@@ -155,14 +187,14 @@ pub(super) fn link_and_finalize(
     }
     if let Some(object) = &ctx.uniform {
         args.push(object.display().to_string());
-        let frameworks = ["Metal", "MetalPerformanceShaders", "Accelerate"];
-        args.extend(swift_args("-framework", frameworks));
+        args.extend(swift_args("-framework", uniform::FRAMEWORKS));
     }
+    let symbols_out = device_symbols(&mut args, ctx.options, action.dsym());
     let linked_app_code = app_code_build(ctx);
     if !ctx.hooks.app_code_loaded {
         if let Some(code) = &linked_app_code {
             let (objects, flags) = code
-                .objects_with_flags(!development)
+                .objects_with_debug(!development, symbols_out.is_some())
                 .map_err(Failure::check)?;
             args.extend(objects.iter().map(|path| path.display().to_string()));
             args.extend(flags);
@@ -186,7 +218,6 @@ pub(super) fn link_and_finalize(
         // Small selector stubs share that stub's binding.
         args.extend(strings(&["-Xlinker", "-objc_stubs_small"]));
     }
-    let symbols_out = device_symbols(&mut args, ctx.options);
     // The linker's default UUID hashes the output, so it keeps the bytes reproducible;
     // dyld refuses to launch an executable without LC_UUID, on a phone and in the simulator.
     let staged_order_file =
@@ -283,8 +314,11 @@ pub(super) fn link_and_finalize(
         hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.config.share_files || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
         hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
-        hooks.app_http && !hooks.background_tasks.is_empty() && hooks.ibex_carrier, "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
-        hooks.app_code && hooks.app_services, "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
+        hooks.app_http && (hooks.ibex_carrier || !hooks.app_code) && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
+        hooks.app_code && hooks.app_services.any(), "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
+        hooks.app_code && hooks.app_services.streams, "compiled app streams", "StreamFramePacer.swift" => ["ExactStreamFramePacer", "exact_mac_calls_pump_frame"];
+        hooks.app_code && hooks.app_services.transfers, "compiled app background transfers", "LibraryHttpTransfers.swift" => ["LibraryBackgroundTransferManager", "exactHandleLibraryBackgroundURLSession"];
+        hooks.app_code && hooks.app_services.sockets, "compiled app WebSockets", "LibrarySockets.swift" => ["LibrarySocketsPool", "exact_library_sockets_install"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
         hooks.app_socket, "a WebSocket in `dataActor`", "ActorSocket.swift" => ["ActorSocket", "exact_actor_socket_install"];
@@ -297,6 +331,7 @@ pub(super) fn link_and_finalize(
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["boxListMatrix", "boxPoint"];
+        hooks.box_tilts, "a tilt in a transform list", "BoxTilt.swift" => ["collapsedProjection"];
         hooks.list_transitions, "a transition of a transform list", "ListTransition.swift" => ["transitionList", "ListPath"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
@@ -350,17 +385,20 @@ pub(super) fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
-    if ctx.own.config.app_services.secrets {
-        if let Some(desc) = ctx
+    if ctx.hooks.app_code || ctx.own.config.app_services.any() {
+        if let Some(perms) = ctx
             .manifest
             .json
-            .pointer("/apple/permissions/NSFaceIDUsageDescription")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
+            .pointer("/apple/permissions")
+            .and_then(|v| v.as_object())
         {
-            opts.usage_descriptions
-                .entry("NSFaceIDUsageDescription".into())
-                .or_insert_with(|| desc.to_owned());
+            for (key, value) in perms {
+                if let Some(desc) = value.as_str().filter(|s| !s.trim().is_empty()) {
+                    opts.usage_descriptions
+                        .entry(key.clone())
+                        .or_insert_with(|| desc.to_owned());
+                }
+            }
         }
     }
     widgets::package(ctx, &mut opts, &entitlements)?;

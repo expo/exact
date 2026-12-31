@@ -290,14 +290,27 @@ pub(super) fn specialize_build_time(
     app: &Path,
     manifest: &serde_json::Value,
     langs: &[Language],
-    rust_sources: &[String],
+    source_owners: &BTreeMap<String, Language>,
     ts_sources: &[String],
     ts_uses_direct: bool,
     has_direct: bool,
     grants: &code::FetchGrants,
     resolve: &mut crate::ResolveInput,
 ) -> Result<(), Box<Diagnostic>> {
-    let file = langs.first().map_or("app.rs", |l| l.file_name());
+    let files_label = if langs.is_empty() {
+        "app.rs".to_owned()
+    } else {
+        langs
+            .iter()
+            .map(|l| l.file_name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let owner_of = |source: &str| {
+        source_owners
+            .get(source)
+            .map_or(files_label.as_str(), |l| l.file_name())
+    };
     let has_kotlin = langs.contains(&Language::Kotlin);
     let refuse = |source: Option<&str>, message: String, fix: &str| {
         let mut d = diagnostic::refusal(diagnostic::STATIC, message, fix);
@@ -314,21 +327,23 @@ pub(super) fn specialize_build_time(
 
     // Keep the refusal for app.ts sources importing `exact:app` on build-time routes/snapshots.
     if ts_uses_direct && !ts_sources.is_empty() {
-        code::check_build_time_rendering(compiled, manifest, ts_sources, file).map_err(|why| {
-            refuse(
-                None,
-                why,
-                "Use client rendering for pages that call direct app.ts functions",
-            )
-        })?;
+        code::check_build_time_rendering(compiled, manifest, ts_sources, &files_label).map_err(
+            |why| {
+                refuse(
+                    None,
+                    why,
+                    "Use client rendering for pages that call direct app.ts functions",
+                )
+            },
+        )?;
     }
-    if rust_sources.is_empty() {
+    if source_owners.is_empty() {
         return Ok(());
     }
 
     let reads =
         resource_steps(compiled).map_err(|why| refuse(None, why, "Check resource declarations"))?;
-    let rust_set: BTreeSet<&str> = rust_sources.iter().map(String::as_str).collect();
+    let rust_set: BTreeSet<&str> = source_owners.keys().map(String::as_str).collect();
     let fixable = fixable_resources(compiled, &reads, &rust_set);
     let view = web_plan::Plan::new(compiled);
 
@@ -345,7 +360,7 @@ pub(super) fn specialize_build_time(
             return Err(refuse(
                 None,
                 format!(
-                    "Route `{pattern}` renders at build time with dynamic pages and cannot run {file}; render the route on the client or use static pages."
+                    "Route `{pattern}` renders at build time with dynamic pages and cannot run {files_label}; render the route on the client or use static pages."
                 ),
                 "Render the route on the client or use static pages",
             ));
@@ -359,10 +374,11 @@ pub(super) fn specialize_build_time(
                 let source = compiled.str(compiled.resources[res_idx as usize].source);
                 if rust_set.contains(source) {
                     if !fixable[res_idx as usize] {
+                        let owner = owner_of(source);
                         return Err(refuse(
                             Some(source),
                             format!(
-                                "Route `{pattern}` renders at build time and its guard reads `{source}` from {file} with runtime inputs or clock; render the route on the client or remove `{source}` from build-time route guards."
+                                "Route `{pattern}` renders at build time and its guard reads `{source}` from {owner} with runtime inputs or clock; render the route on the client or remove `{source}` from build-time route guards."
                             ),
                             "Use fixed inputs for build-time route guards or render the route on the client",
                         ));
@@ -401,10 +417,11 @@ pub(super) fn specialize_build_time(
                 let source = compiled.str(compiled.resources[res_idx as usize].source);
                 if rust_set.contains(source) {
                     if !fixable[res_idx as usize] {
+                        let owner = owner_of(source);
                         return Err(refuse(
                             Some(source),
                             format!(
-                                "Snapshot route `{url}` renders at build time and reads `{source}` from {file}, whose arguments, refresh, or clock are not fixed at build time; remove `{url}` from web.url_states or give `{source}` fixed build-time arguments."
+                                "Snapshot route `{url}` renders at build time and reads `{source}` from {owner}, whose arguments, refresh, or clock are not fixed at build time; remove `{url}` from web.url_states or give `{source}` fixed build-time arguments."
                             ),
                             "Use fixed build-time arguments without clock reads or remove the URL from web.url_states",
                         ));
@@ -445,7 +462,18 @@ pub(super) fn specialize_build_time(
         ));
     }
 
-    match evaluate_and_fold(compiled, app, langs, &reads, fixable, resolve) {
+    let selected = if strict {
+        (0..compiled.resources.len())
+            .map(|i| {
+                fixable[i]
+                    && (build_route_ids.contains(&(i as u32)) || snapshot_ids.contains(&(i as u32)))
+            })
+            .collect()
+    } else {
+        fixable
+    };
+
+    match evaluate_and_fold(compiled, app, langs, &reads, selected, resolve) {
         EvalOutcome::Folded(folded) => {
             *compiled = folded;
             Ok(())

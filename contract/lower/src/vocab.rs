@@ -38,6 +38,9 @@ pub fn in_state_block(name: &str) -> bool {
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
+        "margin-inline" => Some(
+            r#"Write `margin-inline="-exact-card"` directly on a section header or footer in an `inset-grouped` or `grouped` list to measure padding from the card edges. Horizontal padding then defaults to zero."#,
+        ),
         "-exact-defer-system-gestures" => Some(
             "iOS only. The active controller asks the system to defer gestures on these edges. Use `none` to cancel an ancestor's request.",
         ),
@@ -60,13 +63,19 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             r#"`font-size="-exact-scaled(20px, -exact-title2)"` starts at 20 points and follows the title2 Dynamic Type curve on iOS. On macOS it stays at 20 points. The same size applies to a fallback face. On other targets use a fixed size or a named text style."#,
         ),
         "line-height" => Some(
-            r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS, Android and Windows support it. The literal `line-height="calc(1lh + 4px)"` gives the same spacing. On the other targets write a height for every line, such as `line-height=1.5`."#,
+            r#"On iOS and macOS, `line-height="-exact-tight"` and `line-height="-exact-loose"` ask a system text style to choose the distance between baselines. `line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS, Android and Windows support it. The literal `line-height="calc(1lh + 4px)"` gives the same spacing. On the other targets write a height for every line, such as `line-height=1.5`."#,
         ),
         "border-radius" => Some(
             r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`. `env(-exact-display-corner-radius, 0px)` is the corner radius of the display on iOS 26 and later and Android 12 and later. Use it alone or in `calc()` and `max()`. Elsewhere the fallback applies."#,
         ),
         "intersect" | "intersect-margin" => Some(
             "The web, macOS, Linux and standalone iOS apps deliver `intersect`. Use it on any element. For paging, use a keyed marker as in `contract vocab responsive-columns`. It reports once on mount, then on every entry and exit at threshold 0, relative to the nearest scroller or the viewport. An element that only touches the edge counts as visible, with ratio 0; a margin such as \"0px -1px\" excludes it. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
+        ),
+        "-exact-accessibility-drag-points" => Some(
+            "Named drag points for VoiceOver on iOS. Write each position as in transform-origin, followed by a colon and its name. Separate points with a semicolon.",
+        ),
+        "-exact-accessibility-drop-points" => Some(
+            "Named drop points for VoiceOver on iOS. Write each position as in transform-origin, followed by a colon and its name. Separate points with a semicolon.",
         ),
         "-exact-accessibility-activation-point" => Some(
             "Where a double tap and hold of VoiceOver on iOS starts in this element, in the form of `transform-origin`: `-exact-accessibility-activation-point=\"80% 50%\"`. Without it, the touch starts in the middle.",
@@ -133,6 +142,9 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
         ),
         "-exact-fallback-title" => Some(
             r#"The title of a button with an `-exact-button-role` on the web, Android, Linux and Windows and in `exact test`, which have no system toolbar buttons. iOS and macOS leave it out and show the system's symbol or word."#,
+        ),
+        "-exact-prevents-app-termination" => Some(
+            r#"On a macOS `dialog role="alertdialog"`, true blocks Quit until the alert closes. False lets Quit proceed through the usual checks for unsaved changes. Omit it to let AppKit decide."#,
         ),
         "-exact-severity" => Some(
             r#""critical" on a `dialog role="alertdialog"`. macOS then shows the caution symbol with the app's icon. Keep it for an unexpected loss of data, such as quitting after a save that failed. Deleting what the person chose to delete is no such case. iOS shows the alert as usual."#,
@@ -218,9 +230,9 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: crate::dataset::PAN_START,
-        accepts: r#""auto", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
-        only: "an element with `pan` and no `gesture` on web, iOS, macOS or Android",
-        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point.",
+        accepts: r#""auto", "none", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
+        only: "an element with `pan` and no `gesture` on web, iOS, macOS or Android. Use `none` on a layout box (such as a `row` or `column`), button or link inside it",
+        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point. A drag that starts on an element with none starts no `pan` around that element.",
     },
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
@@ -357,6 +369,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("rowspan", "`th` or `td`, a whole number from 0 (the rest of its row group) to 65534"),
     ("scope", "`th`: \"col\" or \"row\""),
     ("partition", "`iframe`"),
+    ("-exact-navigation", "`iframe`"),
     ("messageOrigins", "`iframe`"),
     ("zoom", "`iframe`"),
     ("currententrychange", "`iframe`"),
@@ -378,7 +391,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS, Android canvas boxes and Linux draw other lists at rest, in `keyframes` and in transitions";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS, Android canvas boxes and Linux draw other 2D lists at rest, in `keyframes` and in transitions. On the web, iOS and macOS, a `row`, `column` or `box` can also choose between `none` and literal turns about X or Y, as in `rotateX(6deg)` or `perspective(800px) rotateY(6deg)`";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {

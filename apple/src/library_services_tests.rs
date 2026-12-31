@@ -20,7 +20,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Default)]
-struct MemNativeSecrets {
+pub(super) struct MemNativeSecrets {
     items: Mutex<BTreeMap<String, (Vec<u8>, SecretOptions)>>,
 }
 
@@ -428,7 +428,9 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
     let bg_out = run_background_task(
         test_library(),
         |replies| compose_apple_services(NoNetwork(replies.clone()), replies, None, None),
+        None,
         "bg_wake",
+        &[],
         Duration::from_secs(3),
         None,
     )
@@ -447,7 +449,9 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
     let expired = run_background_task(
         test_library(),
         |replies| compose_apple_services(NoNetwork(replies.clone()), replies, None, None),
+        None,
         "bg_hang",
+        &[],
         Duration::from_secs(10),
         Some(cancel),
     );
@@ -1065,7 +1069,10 @@ fn apple_life_early_expiration_delivers_nonzero_task_id() {
 
 #[test]
 fn swift_bridge_begin_task_early_expire_on_false_frees_once() {
-    use bridge::{config_from_swift, BytesDoneCb, ExactAppleServicesHooks, ExpireCb};
+    use bridge::{
+        config_from_swift, BytesDoneCb, ExactAppleServicesHooks, ExpireCb, PlatformDropCb,
+        PlatformInvokeCb,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     unsafe extern "C" fn noop_release(_: *mut c_void) {}
@@ -1156,6 +1163,18 @@ fn swift_bridge_begin_task_early_expire_on_false_frees_once() {
     }
 
     for (begin_fn, expect_fired) in [(fire_then_fail as _, 55u64), (drop_then_fail as _, 0u64)] {
+        unsafe extern "C" fn noop_platform_main(
+            _: *mut c_void,
+            ctx: *mut c_void,
+            _: PlatformInvokeCb,
+            drop_cb: PlatformDropCb,
+            done_ctx: *mut c_void,
+            done: BytesDoneCb,
+        ) {
+            drop_cb(ctx);
+            done(done_ctx, true, std::ptr::null(), 0);
+        }
+
         let hooks = ExactAppleServicesHooks {
             release_host: noop_release,
             begin_task: begin_fn,
@@ -1167,6 +1186,7 @@ fn swift_bridge_begin_task_early_expire_on_false_frees_once() {
             open_picked: noop_open,
             release_picked: noop_end,
             bg_op: noop_bg,
+            platform_main: noop_platform_main,
         };
         let cfg = unsafe {
             config_from_swift(

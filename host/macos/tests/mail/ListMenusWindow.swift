@@ -210,6 +210,12 @@ extension ExactMacAppDelegate {
       until("the context menu") { menus.activeContextMenu != nil }
       return menus.activeContextMenu!
     }
+    for name in ["Right", "Left"] {
+      let file = contextMenu(name)
+      check(file.items.first?.title == "File row", "menu of \(name)")
+      file.performActionForItem(at: 0)
+      until("file in \(name)") { text("saved-\(name)") == "\(name) saved A" }
+    }
     var menu = contextMenu()
     check(
       menu.items.map(\.title) == ["Archive", "File", "Copy Cards", "Cut Cards", "Rename", "Flag"],

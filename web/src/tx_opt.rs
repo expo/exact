@@ -18,13 +18,34 @@ pub(crate) fn release_single_session(
         crate::list_hint::literal_range_count(plan, r.subject) >= Some(48)
     };
     let large = || plan.nodes.len() >= 48 || plan.regions.iter().any(large_range);
-    !options.development
-        && options.fragment.is_none()
+    options.fragment.is_none()
+        && whole_release(plan, options.development, census)
+        && (tx_split || large() || shared_columns(plan, census))
+}
+
+fn whole_release(plan: &Plan, development: bool, census: &crate::census::Census) -> bool {
+    !development
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
         && !crate::window_mode::repaints(plan)
-        && (tx_split || large() || shared_columns(plan, census))
+}
+
+/// Without a length in the source, a list whose rows hold state can be long. An edit in
+/// one of its rows must cost the same however many there are, on a small page too.
+pub(crate) fn open_row_edits(
+    plan: &Plan,
+    development: bool,
+    census: &crate::census::Census,
+) -> bool {
+    use crate::list_hint::{literal_list_count, literal_range_count};
+    census.fragment.is_none()
+        && whole_release(plan, development, census)
+        && crate::bindings::stateful_lists(plan).any(|id| {
+            let subject = plan.region(id).subject;
+            literal_range_count(plan, subject).is_none()
+                && literal_list_count(plan, subject).is_none()
+        })
 }
 
 // Copies of one shared column add data, so crossing the size threshold
@@ -149,7 +170,7 @@ pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
 /// The function that reads a mutation's answer. app.ts and HTTP can answer the same mutation, so
 /// its caller says which one did.
 fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
-    use crate::resource::sources::{decode_app, sends_app};
+    use crate::resource::sources::{decode_app, sends_app, Marks};
     let row = &plan.mutations[mutation];
     if plan.type_(row.ty).kind == exact_plan::TypeKind::Unit {
         // `null` is an empty option. Unit is `undefined`, so a named mutation that settled reads
@@ -162,7 +183,8 @@ fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
         .into());
     }
     let app = sends_app(plan, mutation).then_some("app");
-    let decode = decode_app(plan, row.ty, plan.str(row.name), app)?;
+    let marks = Marks::sent(plan, mutation)?;
+    let decode = decode_app(plan, row.ty, plan.str(row.name), app, marks)?;
     let takes = choose(decode.contains("$fields("), "(v,app)", "v");
     Ok(format!("{takes}=>{decode}"))
 }
@@ -406,6 +428,8 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
     }
     crate::projection::nodes::plan_element(plan, &node)
         .is_ok_and(|(tag, _)| !matches!(tag.as_str(), "input" | "select" | "textarea" | "dialog"))
+        // Static markup cannot set even a literal scroll position.
+        && !crate::projection::props::moves(plan, &node)
         && crate::plan::bindings(plan, &node)
             .all(|b| expr_pure_static(plan, b.expr, allow_local_item))
         && children_static_pure(plan, Some(node_id), node.arm, allow_local_item)
@@ -771,8 +795,8 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     let mut local_decls = String::new();
     for (declared, locals) in [
         (
-            "const requests=new Map();",
-            "let entry,pending,openers;const requests=new Map();",
+            "const requests=new Map(),opener=Symbol();",
+            "let entry,pending;const requests=new Map(),opener=Symbol();",
         ),
         ("foreign,fresh={}", "let foreign,fresh={};"),
     ] {
@@ -825,7 +849,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Adoption skips the children of a kept block. Their markup can omit keys
     // or repeat one site key for several rows. Only the block itself has a row key.
     tail_part.after(
-        "for(let key of path||[]){",
+        "for(let key of path){",
         "if(typeof key==='number'){node=node?.children[key];continue;}",
     )?;
     let contexts = crate::routes::tab_contexts(plan);
@@ -849,7 +873,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
           const {key,node}=left;
           left={key,publication:scopeKey,at:Date.now(),focus:routeTrace(node),focusVisit:routeTop()[0]",
     );
-    tail_part.patch("focus=routePath(node)", "focus=routeTrace(node)")?;
+    tail_part.patch("routePath(node);", "routeTrace(node);")?;
     // Back can recreate a visit with a new ID. Its frame identifies which key to update.
     let frames = tail_part.contains("focusFrame:routeOwner(node)");
     tail_part.push_str(choose(
@@ -864,7 +888,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     if places {
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
-        let (nodes, _) = route_scroll::capture_nodes(plan, &boxes, None, &node, false);
+        let (nodes, ..) = route_scroll::capture_nodes(plan, &boxes, None, &node, false);
         tail_part +=
             &format!(",scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}");
     }

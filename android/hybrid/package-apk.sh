@@ -6,11 +6,11 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" "$vulkan_optional" "${app_code_secrets:-0}" "${app_code_background:-0}" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" "$vulkan_optional" "${app_code_secrets:-0}" "${app_code_background:-0}" "${app_code_transfers:-0}" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, drawn, cleartext, minimum, icon, playback, optional, lib_secrets, lib_bg = sys.argv[1:]
+source, output, package, label, drawn, cleartext, minimum, icon, playback, optional, lib_secrets, lib_bg, lib_transfers = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if drawn:
@@ -28,6 +28,11 @@ if lib_bg == '1':
         xml = xml.replace('<application', '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application', 1)
     if 'exact.android.LibraryBackgroundService' not in xml:
         xml = xml.replace('</application>', '    <service android:name="exact.android.LibraryBackgroundService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />\n    </application>')
+if lib_transfers == '1':
+    if 'android.permission.RUN_USER_INITIATED_JOBS' not in xml:
+        xml = xml.replace('<application', '<uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />\n    <application', 1)
+    if 'exact.android.LibraryTransferService' not in xml:
+        xml = xml.replace('</application>', '    <service android:name="exact.android.LibraryTransferService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />\n    </application>')
 if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
 # `with_television` in the verifier makes the same edit for a relinked host.
@@ -181,7 +186,27 @@ if [ "$app_code_dev" = 1 ]; then set -- "$@" --debug-mode; fi
 host_tool exact-android-tool check-hybrid-entries "$stage/unsigned.apk"
 "$build_tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"
 
-keystore="$storage/debug.keystore"
+# Link a complete, private copy into place. Concurrent builds keep the first key.
+share_key() {
+    python3 -I - "$1" "$2" <<'PYEOF'
+import os, sys, tempfile
+from pathlib import Path
+source, target = map(Path, sys.argv[1:])
+try:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent) as copy:
+        copy.write(source.read_bytes())
+        copy.flush()
+        try:
+            os.link(copy.name, target)
+        except FileExistsError:
+            if not target.is_file():
+                raise
+except OSError as error:
+    sys.exit(f"Cannot copy the Android test key from {source} to {target}. Check both paths. {error}")
+PYEOF
+}
+
 key_alias=exact
 store_pass=pass:android
 key_pass=pass:android
@@ -190,11 +215,23 @@ if [ "$own_key" = 1 ]; then
     key_alias=$EXACT_STORE_ALIAS
     store_pass=env:EXACT_STORE_PASSWORD
     key_pass=env:EXACT_KEY_PASSWORD
-elif [ ! -f "$keystore" ]; then
-    keytool -genkeypair -v -keystore "$stage/debug.keystore" -storepass android -keypass android \
-        -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=Exact,O=Exact,C=US" >/dev/null 2>&1
-    mv -n "$stage/debug.keystore" "$keystore" 2>/dev/null || true
+else
+    # Keep the signer of installed apps, even if another checkout seeded the cache.
+    shared="${XDG_CACHE_HOME:-$HOME/.cache}/exact/android/debug.keystore"
+    checkout="$storage/debug.keystore"
+    keystore=$checkout
+    if [ ! -f "$checkout" ]; then
+        keystore=$shared
+        if [ ! -f "$shared" ]; then
+            keytool -genkeypair -keystore "$stage/debug.keystore" -storepass android -keypass android \
+                -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Exact,O=Exact,C=US" >"$stage/keytool.log" 2>&1 || {
+                cat "$stage/keytool.log" >&2
+                exit 1
+            }
+            share_key "$stage/debug.keystore" "$shared"
+        fi
+    fi
 fi
 
 echo "[5/6] Signing staged APK (v2/v3 only)..." >&3
@@ -206,6 +243,12 @@ echo "[5/6] Signing staged APK (v2/v3 only)..." >&3
     --key-pass "$key_pass" \
     --out "$stage/signed.apk" \
     "$stage/aligned.apk"
+
+# Copy an existing key only after apksigner has opened it and signed the app.
+if [ "$own_key" = 0 ]; then
+    [ -f "$shared" ] || share_key "$keystore" "$shared"
+    [ -f "$checkout" ] || share_key "$keystore" "$checkout"
+fi
 
 echo "[6/6] Verifying staged APK (exact-android-tool verify-hybrid)..." >&3
 set -- \

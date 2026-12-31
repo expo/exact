@@ -124,6 +124,17 @@ impl crate::SourceMap {
     }
 }
 
+impl crate::Manifest {
+    /// The declared settings and their values, without compiling the app.
+    pub fn app_settings(&self, app: &Path) -> Result<BTreeMap<String, Option<String>>, String> {
+        let app = app
+            .canonicalize()
+            .map_err(|e| format!("Cannot read {}: {e}", app.display()))?;
+        let keys = declared(&self.json)?.into_iter();
+        resolve(&app, keys.map(|(key, setting)| (key, setting.value)), None)
+    }
+}
+
 fn valid_base(value: &str) -> bool {
     !value.contains(['{', '}', '?', '#', '\\', '"', '<', '>'])
         && value.split('%').skip(1).all(|rest| {

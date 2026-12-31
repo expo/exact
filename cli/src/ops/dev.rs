@@ -8,6 +8,7 @@ mod ios;
 mod macos;
 mod phone;
 mod preview;
+mod runs;
 pub(crate) mod server;
 mod sharing;
 mod simulators;
@@ -23,16 +24,19 @@ use exact_diag::{ids, Diagnostic};
 use exact_macos::build::{self, BuildError};
 use exact_op::{Next, Outcome, Request, Verdict};
 use serde_json::{json, Value};
+#[cfg(test)]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::BTreeSet,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use macos::MacosRunner;
+use runs::{pid_alive, prune as prune_stale_runs, run_id};
 use server::DevServer;
 use sharing::Sharing;
 use simulators::{resolve_simulator, simulator_json, simulator_label};
@@ -65,6 +69,13 @@ pub fn run(request: &Request) -> Outcome {
     if preview.is_some() && !matches!(host, Some("ios" | "macos")) {
         return Outcome::refused(vec![refused(
             "To open a named preview, use exact dev macos --preview <name> or exact dev ios --preview <name>.",
+            None,
+        )]);
+    }
+    let release = request.flag("release");
+    if release && !matches!(host, None | Some("web")) {
+        return Outcome::refused(vec![refused(
+            "Use --release with exact dev web. It serves the web pages of a release build.",
             None,
         )]);
     }
@@ -128,10 +139,21 @@ pub fn run(request: &Request) -> Outcome {
         }
     }
 
-    let start_web = |inputs: &mut InputWatch| -> Result<DevServer, String> {
-        let mut server = DevServer::bind(app.clone(), port, lan)?;
-        let first = server.rebuild();
-        eprintln!("exact dev: serving {}", server.url());
+    let start_web = |inputs: &mut InputWatch, open: bool| -> Result<DevServer, String> {
+        let mut server = DevServer::bind(app.clone(), port, lan, release)?;
+        // The site of the last run is up while the first build confirms it.
+        let warm = server.serves();
+        if warm {
+            eprintln!("exact dev: serving {} from the last run", server.url());
+            if open {
+                open_browser(server.url());
+            }
+        }
+        let mut first = server.refresh();
+        first.repeated = false;
+        if !warm {
+            eprintln!("exact dev: serving {}", server.url());
+        }
         if lan {
             eprintln!(
                 "exact dev: on the LAN, use http://<this computer's IPv4 address>:{}/",
@@ -139,6 +161,9 @@ pub fn run(request: &Request) -> Outcome {
             );
         }
         report_build(inputs, first);
+        if open && !warm {
+            open_browser(server.url());
+        }
         Ok(server)
     };
 
@@ -153,7 +178,7 @@ pub fn run(request: &Request) -> Outcome {
     let mut server: Option<DevServer> = if native {
         None
     } else {
-        match start_web(&mut inputs) {
+        match start_web(&mut inputs, host == Some("web")) {
             Ok(server) => Some(server),
             Err(err) => return Outcome::refused(vec![refused(err, None)]),
         }
@@ -182,9 +207,6 @@ pub fn run(request: &Request) -> Outcome {
     if host == Some("macos") {
         macos.data_dir = data_dir;
         macos.preview = preview.map(str::to_owned);
-    }
-    if let (Some("web"), Some(s)) = (host, server.as_ref()) {
-        open_browser(s.url());
     }
     let launch = match host {
         Some("ios") => {
@@ -234,16 +256,15 @@ pub fn run(request: &Request) -> Outcome {
                 Ok(_) => match byte[0] {
                     b'q' | 0x03 => break,
                     b'w' => {
-                        if server.is_none() {
-                            match start_web(&mut inputs) {
-                                Ok(s) => server = Some(s),
-                                Err(err) => eprintln!("exact dev (web): {err}"),
-                            }
-                        }
                         if let Some(s) = server.as_ref() {
                             let url = s.url();
                             eprintln!("exact dev: opening {url}");
                             open_browser(url);
+                        } else {
+                            match start_web(&mut inputs, true) {
+                                Ok(s) => server = Some(s),
+                                Err(err) => eprintln!("exact dev (web): {err}"),
+                            }
                         }
                     }
                     b'r' => manual = true,
@@ -425,14 +446,6 @@ pub(crate) fn dev_cache(app: &Path, host: &str) -> PathBuf {
     app.join(".exact").join(contract::for_variant(host))
 }
 
-fn run_id() -> String {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    format!("{}-{now_ms}", std::process::id())
-}
-
 fn run_once(request: &Request) -> Outcome {
     let app = request.cwd.as_path();
     let host = request.host;
@@ -491,16 +504,17 @@ fn run_once(request: &Request) -> Outcome {
     let request = exact_static_web::Build {
         app: app.to_path_buf(),
         out: out_dir.clone(),
-        development: true,
+        development: !request.flag("release"),
         fragment: None,
     };
     let mut session = exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile);
-    let envelope = exact_static_web::build_dev(&request, &mut session);
+    let mut envelope = exact_static_web::build_dev(&request, &mut session);
     let _ = fs::remove_dir_all(&out_dir);
     if envelope.verdict != Verdict::Pass {
         if envelope.findings.is_empty() {
             return Outcome::refused(vec![refused(envelope.text, None)]);
         }
+        explain_shapes(app, "web", &mut envelope.findings);
         return Outcome::refused(envelope.findings);
     }
 
@@ -1202,12 +1216,18 @@ fn checked_directory(path: &Path) -> Result<PathBuf, String> {
     })
 }
 
+/// Name the shapes that no longer fit the app's backend, as `exact check` does.
+fn explain_shapes(app: &Path, host: &str, findings: &mut Vec<Diagnostic>) {
+    super::check::shapes::explain(app, &app.join("app.contract"), Some(host), findings);
+}
+
 fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
     use exact_apple_tool::Failure::{Admission, DevelopmentHost, Internal, ResidentSwift};
     if matches!(
         error,
         Admission(_) | DevelopmentHost(_) | ResidentSwift { .. } | Internal(_)
-    ) {
+    ) || super::check::shapes::refuses_types(&error.to_string())
+    {
         for refusal in ios_refusals(request, error) {
             eprint!("{}", exact_diag::render(&refusal));
         }
@@ -1230,10 +1250,12 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
         return vec![launch_refusal(app, error)];
     }
     if request.host == Some("ios") && request.string("preview").is_some() {
-        return match error {
+        let mut found = match error {
             exact_apple_tool::Failure::Admission(findings) | DevelopmentHost(findings) => findings,
             error => vec![launch_refusal(app, error)],
         };
+        explain_shapes(app, "ios", &mut found);
+        return found;
     }
     let argv = ["check", "ios"].map(String::from);
     let mut found = crate::parse::parse(&crate::grammar(), &argv, app)
@@ -1268,7 +1290,7 @@ fn report_macos_error(request: &Request, error: BuildError) {
 }
 
 fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
-    match error {
+    let mut found = match error {
         BuildError::Source(findings) => findings,
         error @ (BuildError::Presentation(_)
         | BuildError::GroupProfile(_)
@@ -1281,7 +1303,9 @@ fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
                 .unwrap_or_else(|| refused(log, None))]
         }
         error => vec![refused(error.to_string(), None)],
-    }
+    };
+    explain_shapes(&request.cwd, "macos", &mut found);
+    found
 }
 
 const SIMULATOR_BUILD: &str = "exact build ios --sdk simulator --profile direct";
@@ -1384,46 +1408,6 @@ fn stamped_bundle_id(app: &Path) -> Option<String> {
         .or_else(|| value.get("id"))?
         .as_str()?;
     Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
-}
-
-fn prune_stale_runs(root: &Path) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let pid = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.strip_prefix("run-"))
-            .and_then(|rest| rest.split('-').next())
-            .and_then(|pid| pid.parse().ok());
-        if pid.is_some_and(|pid| pid != std::process::id() && !pid_alive(pid)) {
-            let _ = fs::remove_dir_all(&path);
-        }
-    }
-}
-
-fn pid_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        Command::new("/bin/kill")
-            .args(["-0", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    }
-    #[cfg(not(unix))]
-    {
-        let listed = Command::new("tasklist")
-            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
-            .output();
-        // Keep the folder when nobody can say.
-        listed.map_or(true, |o| {
-            String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\""))
-        })
-    }
 }
 
 fn open_browser(url: &str) {

@@ -31,9 +31,11 @@ component App:
         };
         let runtime = hooks.runtime("", "", "").unwrap();
         let source = crate::bindings::dom(&runtime, false, "", false, hooks.placement()).unwrap();
-        let render = |s| dom(&plan, s, "");
+        let render = |s| dom(&plan, s, "", "");
         let generated = render(source.clone()).unwrap();
         assert_eq!(generated.contains("!viewportHolds("), stable_focus);
+        // Both ends of a range share the focus found while claiming its rows.
+        assert!(!generated.contains("...slots.values()"));
         for anchor in DOM_HOOKS.iter().map(|h| h.0).chain(["if(node===cursor||"]) {
             check_anchor(&source, anchor, render);
         }
@@ -71,6 +73,9 @@ fn check_edits(source: &str, script: impl Fn(&str) -> String, edits: &[(&str, &s
         check_script(&script(&changed), error);
     }
 }
+
+/// A page without rows, for a script that undoes a turn.
+const EMPTY_PAGE: &str = "const r={},document={createNodeIterator:()=>({nextNode(){}})};";
 
 fn check_script(script: &str, expected: &str) {
     let output = crate::tests::bun::run(script);
@@ -180,7 +185,7 @@ viewportForget('viewport-list:0|k');viewportForget('viewport-list:1|k');assert.e
         RUNTIME,
         |runtime| {
             format!(
-                "{}{}{runtime}{check}",
+                "{EMPTY_PAGE}{}{}{runtime}{check}",
                 crate::bindings::EQUALITY,
                 crate::bindings::tests::plain_runtime()
             )
@@ -193,13 +198,13 @@ viewportForget('viewport-list:0|k');viewportForget('viewport-list:1|k');assert.e
             ),
             (
                 "cache assertion",
-                "for(const [identity,entry]of journal)if(entry)",
-                "for(const [identity,entry]of [])if(entry)",
+                "of viewportJournals.at(-1)??[])",
+                "of [])",
             ),
             (
                 "cache assertion",
-                "if(parent)for(const [identity,entry]of journal)",
-                "if(false)for(const [identity,entry]of journal)",
+                "of viewportJournals){",
+                "of viewportJournals.slice(-1)){",
             ),
         ],
     );
@@ -272,7 +277,7 @@ if(!Object.is(back.children[0].x,0)||back.children[3]!==mixed.children[5])throw 
     let ordinary = compared_rows(false).unwrap();
     let script = |src: &str| {
         format!(
-            "{}{}{RUNTIME}{src}{check}",
+            "{EMPTY_PAGE}{}{}{RUNTIME}{src}{check}",
             crate::bindings::EQUALITY,
             crate::bindings::tests::plain_runtime()
         )
@@ -323,7 +328,7 @@ fn filtered_indexes_follow_the_source_and_release_the_predecessor() {
 const all=[2,1,2,3],other=all.slice(),identity='viewport-list:5|';
 function see(items,selected,source=all){
   const compared=viewportEach(5,[selected],items,x=>x,(x,key)=>[{key,on:x===selected}],[''],source);
-  viewportRemember(identity);
+  viewportRemember(identity,viewportRegions.get(identity));
   viewportRegions.set(identity,{value:{compared}});
   return compared;
 }
@@ -351,7 +356,7 @@ if(see(all,1).children[3]===start.children[3])throw Error('retired');
     assert!(!compared_rows(false).unwrap().contains("hidden"));
     check_edits(
         &body,
-        |source| format!("{RUNTIME}{source}{check}"),
+        |source| format!("{EMPTY_PAGE}{RUNTIME}{source}{check}"),
         &[
             ("weak", "new WeakMap(", "new Map("),
             (

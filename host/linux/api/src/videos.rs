@@ -5,6 +5,8 @@ use exact_plan::{BindingsRow, EventKind, NodesId, NodesRow};
 use exact_schema::NodeType;
 use std::{collections::BTreeSet, path::Path};
 
+pub mod rendition;
+
 /// Ends the protocol of a presenter that links the video player.
 pub const PART: &str = "+video";
 pub const REPAIR: &str =
@@ -17,6 +19,7 @@ const START: &str = "Remove `-exact-video-start` from the video. On Linux it cho
 /// What the admission calls a video that asks for the system's controls.
 pub const CONTROLS: &str = "value.prop.controls";
 pub const CONTROLS_REPAIR: &str = "Linux draws no playback controls. Remove `controls` from the video, or set it to the literal `false`, and put the actions on buttons.";
+const CUTS: &str = "Use a local video file with `-exact-video-cuts`. Linux joins the cuts of a file of the app, and not of an address or of data.";
 const EVENT: &str = "Put this handler on a `video`.";
 
 fn node(plan: &Plan, node: &NodesRow) -> bool {
@@ -141,8 +144,12 @@ fn check(plan: &Plan, window: Result<(), &str>) -> Result<(), Refusals> {
         if node(plan, &row) {
             let plays = window.and_then(|()| {
                 let sources = sources(plan, &row)?;
-                let mut bindings = row.bindings.iter().map(|id| plan.binding(id));
-                let best = bindings.any(|b| b.is_prop(PropId::VideoStart));
+                let bound = |prop| row.bindings.iter().any(|id| plan.binding(id).is_prop(prop));
+                let (best, cuts) = (bound(PropId::VideoStart), bound(PropId::VideoCuts));
+                let local = |all: &BTreeSet<String>| !all.iter().any(|source| read_url(source));
+                if cuts && !sources.as_ref().is_some_and(local) {
+                    return Err(CUTS);
+                }
                 let streams = sources.is_none_or(|all| all.iter().any(|source| stream(source)));
                 match best && !streams {
                     true => Err(START),
@@ -188,6 +195,7 @@ pub(super) fn takes(plan: &Plan, row: &NodesRow, binding: &BindingsRow) -> bool 
         EndTime,
         Playsinline,
         VideoStart,
+        VideoCuts,
         Controls,
         Poster,
         PlaybackRate,
@@ -221,49 +229,4 @@ fn window(app: &App) -> bool {
         Some(_) => false,
     };
     own && app.world.is_none()
-}
-
-/// The box of a video in pixels of the screen.
-#[derive(Clone, Copy)]
-pub struct Room {
-    pub size: (u32, u32),
-    /// The picture fills the box, and its edges can lie outside.
-    pub cover: bool,
-}
-
-/// The longest master playlist that a host reads. A longer one keeps the ordinary start.
-pub const LIMIT: usize = 128 << 10;
-
-/// The `BANDWIDTH` of the largest rendition that fits, or of the smallest if none does. Windows
-/// knows a rendition by it.
-pub fn best(master: &str, room: Room) -> Option<u32> {
-    let (width, height) = room.size;
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let renditions = master.lines().filter_map(|line| {
-        let list = line.trim_end().strip_prefix("#EXT-X-STREAM-INF:")?;
-        let (w, h) = attribute(list, "RESOLUTION")?.split_once('x')?;
-        let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
-        let fits = match room.cover {
-            true => w <= width || h <= height,
-            false => w <= width && h <= height,
-        };
-        let rate = attribute(list, "BANDWIDTH")?.parse::<u32>().ok()?;
-        Some((fits, u64::from(w) * u64::from(h), rate))
-    });
-    let renditions: Vec<_> = renditions.collect();
-    let fitting = renditions.iter().filter(|r| r.0).max();
-    let best = fitting.or_else(|| renditions.iter().min())?;
-    Some(best.2)
-}
-
-/// A value of an attribute list. A quoted value can hold commas.
-pub fn attribute<'a>(list: &'a str, name: &str) -> Option<&'a str> {
-    let mut quoted = false;
-    let mut fields = list.split(move |c| {
-        quoted ^= c == '"';
-        c == ',' && !quoted
-    });
-    fields.find_map(|field| field.trim_start().strip_prefix(name)?.strip_prefix('='))
 }
