@@ -605,7 +605,7 @@ impl Program {
         #[cfg(feature = "player")]
         let mut audio = _calls.media().is_some();
         #[cfg(feature = "player")]
-        let mut video = C::VIDEO && audio && !pictures;
+        let mut video = C::VIDEO && audio;
         #[cfg(feature = "text-export")]
         let links = if C::TEXT_EXPORT
             && exact_core_plan::any_command(&plan, |name, n| name == "saveFile" && n == 4)
