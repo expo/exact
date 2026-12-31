@@ -744,7 +744,7 @@ while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
 
 On iOS and the web, `start + shift` is also the start of the take for
-[keyframes](../docs/site/pages/motion.md#start-with-a-sound). A note whose
+[keyframes](https://exact.expo.dev/docs/learn/motion#start-with-a-sound). A note whose
 animation reaches the playhead after one second takes
 `-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
 and macOS refuse it.
