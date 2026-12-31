@@ -206,27 +206,41 @@ fn a_scroll_handler_can_change_the_rows_at_the_landing() {
     }
 }
 
-#[cfg(all(exact_native, exact_host_appkit))]
+#[cfg(all(
+    exact_native,
+    any(exact_host_appkit, exact_list_reveals, target_os = "ios")
+))]
 #[test]
 fn a_scroll_handler_can_move_again_from_the_landing() {
     use exact_core_engine::HostCommand;
     let source = listening("    if y == 2980\n      scrollBy(\"messages\", 0, -115)\n");
-    let (mut engine, list) = boot(&source);
-    let rev = scroll_and_take(&mut engine, list, ScrollMotion::Offset(2990.)).unwrap();
-    let h = rev.header;
-    let commands = engine.take_acknowledged_host_commands(Acknowledgement::new(
-        h.session,
-        h.revision,
-        h.generation,
-    ));
-    let [HostCommand::ScrollBy(node, [_, delta])] = commands.as_slice() else {
-        panic!("expected one scroll command, got {commands:?}");
-    };
-    assert_eq!((*node, f32::from_bits(*delta)), (list, -115.));
-    scroll_and_take(
-        &mut engine,
-        *node,
-        ScrollMotion::By(f32::from_bits(*delta).into()),
-    );
-    assert_eq!(text_of(&mut engine, "log"), " 2980/3180 2865/3180");
+    for ranged in [false, true] {
+        let (mut engine, list) = boot_report(&source);
+        let ack = if ranged {
+            assert_eq!(
+                report(&mut engine, list, "2990/3000", exact_scene::Phase::Changed),
+                Verdict::Accepted
+            );
+            let h = engine.take_revision().unwrap().unwrap().header;
+            let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            ack
+        } else {
+            let h = scroll_and_take(&mut engine, list.node, ScrollMotion::Offset(2990.))
+                .unwrap()
+                .header;
+            Acknowledgement::new(h.session, h.revision, h.generation)
+        };
+        let commands = engine.take_acknowledged_host_commands(ack);
+        let [HostCommand::ScrollBy(node, [_, delta])] = commands.as_slice() else {
+            panic!("expected one scroll command, got {commands:?}");
+        };
+        assert_eq!((*node, f32::from_bits(*delta)), (list.node, -115.));
+        scroll_and_take(
+            &mut engine,
+            *node,
+            ScrollMotion::By(f32::from_bits(*delta).into()),
+        );
+        assert_eq!(text_of(&mut engine, "log"), " 2980/3180 2865/3180");
+    }
 }

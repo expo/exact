@@ -326,22 +326,28 @@ fn a_plain_list_reads_the_corrected_offset_after_layout() {
 
 #[test]
 fn a_reader_displays_the_measured_landing_of_an_absolute_jump() {
-    let mut host = metrics(
-        "s",
-        r#"      text seen testId="position"
+    for ranged in [false, true] {
+        let mut host = metrics(
+            "s",
+            r#"      text seen testId="position"
       list id="s" testId="s" height=200 listStyle="none" virtualized=true estimated-item-height=40:
         for i in range(80) key=i:
           column height=(i == 73 ? 20 : 40)
 "#,
-    );
-    scroll(&mut host, 2990.);
-    host.apply(&Op::Present);
-    read(&mut host);
-    let node = host.node("position");
-    let Ok(Answered::Texts(text)) = host.engine.sync(Question::Text { node }) else {
-        panic!("missing scroll metrics");
-    };
-    assert_eq!(text.join(""), "0,2980 200x3180 200x200");
+        );
+        if ranged {
+            scroll_within(&mut host, 2990., 3000.);
+        } else {
+            scroll(&mut host, 2990.);
+        }
+        host.apply(&Op::Present);
+        read(&mut host);
+        let node = host.node("position");
+        let Ok(Answered::Texts(text)) = host.engine.sync(Question::Text { node }) else {
+            panic!("missing scroll metrics");
+        };
+        assert_eq!(text.join(""), "0,2980 200x3180 200x200");
+    }
 }
 
 #[test]
