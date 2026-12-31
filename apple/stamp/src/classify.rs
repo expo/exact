@@ -334,9 +334,15 @@ fn classify_compiled(
     );
     let signs = |grant: &str| grant == APPLE_SIGN_IN || local::signs_entitlements(grant);
     if local && strings(&manifest.json["grants"]).any(signs) {
-        for id in packages.values().filter(|id| local::slug(id).is_ok()) {
-            let schema = local::interface(req.app_dir, id)
-                .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        for id in packages.values() {
+            let schema = if local::provider_interface(id) == local::age_range::PACKAGE_ID {
+                local::age_range::schema()
+            } else if local::slug(id).is_ok() {
+                local::interface(req.app_dir, id)
+                    .map_err(|e| StampError::new("stamp.compile-failed", e))?
+            } else {
+                continue;
+            };
             for grant in schema.slices.iter().flat_map(|s| &s.grants) {
                 let GrantSpec::Capability { name } = grant else {
                     continue;
