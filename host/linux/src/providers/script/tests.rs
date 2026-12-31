@@ -437,3 +437,118 @@ export function __exactLocalPump() {
     d.services.cancel(1);
     assert_eq!(next(&d), "closed");
 }
+
+#[cfg(feature = "reminder-clicks")]
+#[test]
+#[ignore = "compiles app.ts with the installed TypeScript tools"]
+fn desktop_reminders_from_app_ts_answer_the_worker_and_open_the_window() {
+    use exact_js_ts_build::{build_with_default_tools, compile_to_ibc, BuildMode, BuildRequest};
+
+    struct Notices(mpsc::Sender<(String, Fields, Opener)>);
+    impl Service for Notices {
+        fn invoke(&mut self, ctx: &Context, name: &str, args: &Fields) -> Result<Json, String> {
+            self.0
+                .send((name.into(), args.clone(), ctx.opener()?))
+                .unwrap();
+            Ok(Json::Null)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let page = r#"component App:
+  mutation result as shape string
+  action call(show: bool):
+    send result = review("42", show)
+  view:
+    column:
+      button "Post" press=call(true)
+      button "Dismiss" press=call(false)
+"#;
+    let package = exact_pkg_notifications::PACKAGE_ID;
+    let script = r#"import { scheduleLocal, cancelLocal } from "PACKAGE";
+export async function review(id: string, show: boolean): Promise<string> {
+  if (show) {
+    await Promise.all([
+      scheduleLocal({ id, title: "First draft" }),
+      scheduleLocal({ id, title: "Review " + id }),
+    ]);
+  } else {
+    await cancelLocal({ id });
+  }
+  return id;
+}
+"#;
+    let manifest = serde_json::json!({
+        "app": {"id":"test.notes", "name":"Notes"},
+        "packages": [package], "grants": ["notifications.deliver"]
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(app.join("app.contract"), page).unwrap();
+    fs::write(app.join("app.ts"), script.replace("PACKAGE", package)).unwrap();
+    for (host, target) in [("linux", Target::Linux), ("windows", Target::Windows)] {
+        let compiled =
+            contract::compile_path_ported_for_target(&app.join("app.contract"), host).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            panic!()
+        };
+        let bundle = build_with_default_tools(&BuildRequest {
+            app_dir: app,
+            entry_file: "app.ts",
+            contract_dts: &contract::typescript(&plan).unwrap(),
+            expected_sources: &["review".into()],
+            dep_root: None,
+            grants: Default::default(),
+            mode: BuildMode::Release,
+        })
+        .unwrap();
+        let id = local::provider_ids(&plan).next().unwrap();
+        let mut schema =
+            local::reminder_provider(&plan, id, exact_pkg_notifications::schema()).unwrap();
+        local::finish_selection(id, &mut schema).unwrap();
+        let (send, notices) = mpsc::channel();
+        let package = Package::linked(&serde_json::to_vec(&schema).unwrap(), move || {
+            Box::new(Notices(send))
+        })
+        .unwrap();
+        let mut grants = SessionGrants::default();
+        grants.allow_capability("notifications.deliver");
+        let mut services =
+            Services::start(&plan, vec![package], grants, Some(app), target).unwrap();
+        services
+            .run_script(&plan, compile_to_ibc(&bundle).unwrap())
+            .unwrap();
+        let mail = Arc::new(Mailbox::default());
+        let (notify, ready) = mpsc::channel();
+        mail.wake_with(Box::new(move || notify.send(()).unwrap()));
+        for (key, op) in [(1, local::SCHEDULE), (2, local::CANCEL)] {
+            services.call(
+                "review",
+                &[Value::str("42"), Value::Bool(key == 1)],
+                Answer::to(key, mail.clone()),
+            );
+            ready.recv_timeout(LIMIT).unwrap();
+            let Some(Mail::Called(k, reply)) = mail.take(true).pop() else {
+                panic!()
+            };
+            assert_eq!(k, key);
+            assert_eq!(
+                Value::from_bytes(&reply.unwrap()).unwrap(),
+                Value::str("42")
+            );
+            let (name, args, opener) = notices.try_recv().unwrap();
+            assert_eq!(name, op);
+            assert!(notices.try_recv().is_err());
+            assert_eq!(args["id"], "42");
+            if key == 1 {
+                assert_eq!(args["title"], "Review 42");
+                opener.open(None);
+                assert!(
+                    matches!(&mail.take(true)[..], [Mail::Reminder(None)]),
+                    "{host}"
+                );
+                ready.recv_timeout(LIMIT).unwrap();
+            }
+        }
+    }
+}

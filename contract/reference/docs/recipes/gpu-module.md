@@ -430,7 +430,7 @@ On every native host `exact check` refuses a token with a `-exact-platform-color
 | `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. `w.modifiers` has the keys held with it. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. `k.key` is its text or its name, and `k.modifiers` the keys held with it. |
-| `Edit(edit)` | Except on Windows, a draft, committed text or a deletion from an [input method](#write-japanese-chinese-and-accents) or a software keyboard. |
+| `Edit(edit)` | A draft, committed text or a deletion from an [input method](#write-japanese-chinese-and-accents) or a software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
 
@@ -519,7 +519,7 @@ is a guess from the size of the step: a mouse wheel on a Mac or on a zoomed page
 
 An input method shows a draft while a person types, and then commits a word. A phone's keyboard
 writes in the same way. To let them write into a drawer, add `inputmode="text"` to its `canvas`. This
-works on every host except Windows:
+works on every host.
 
 ```text
 component Editor:
@@ -567,7 +567,7 @@ impl Line {
 ```
 
 - `Edit::Compose { text, marked: [start, end] }` replaces the previous draft. Underline the marked
-  part of `text`. The offsets count UTF-16 units and exclude the end. On macOS, the input method can
+  part of `text`. The offsets count UTF-16 units and exclude the end. On macOS and Windows, the input method can
   mark one part of a word. Linux and the web mark the whole draft.
 - `Edit::Commit(text)` clears the draft and inserts the string once. An empty string cancels the
   draft. The Enter key of a software keyboard sends `"\n"`.
@@ -592,6 +592,8 @@ self.waker.set_text_cursor([x, y], line_height);
   On iOS, `inputmode="none"` hides it, and a hardware keyboard keeps the canvas.
 - On a Mac, click the canvas to give it the input method. While a draft is open, the input method can
   take shortcuts with Control to convert it.
+- On Windows, click the canvas to give it the input method. A dead key arrives as `Dead`, and the
+  next key carries the combined character, such as `é`. Insert it once from `key.text()`.
 - On Linux the input method of the desktop hears every key first, chords too. An accent key is a draft
   there, such as `´`, and the next key commits `é`.
 - In a browser a hidden text field at the cursor takes the text. A tap opens the keyboard of a phone,

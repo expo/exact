@@ -1427,6 +1427,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "permissions_policy",
         "reader_policies",
         "reader_worker",
+        "reader_wasm",
         "local_workers",
     ] {
         if let Some(value) = envelope.result.get(key) {

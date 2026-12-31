@@ -222,7 +222,7 @@ component Status(broken: bool):
         let js = prelude(&plan);
         for id in 0..5 {
             assert_eq!(
-                js.contains(&format!("derived({id},")),
+                js.contains(&format!("derived('d|{id}|'")),
                 development || hooks || matches!(id, 2 | 3),
                 "{js}"
             );
@@ -239,4 +239,45 @@ for(const pending of [false,true,false])for(const failed of [true,false]){{
             runtime(false, false, false)
         )));
     }
+}
+
+#[test]
+fn field_inputs_read_the_current_answer_in_order() {
+    let compiled = contract::compile(
+        r#"type Item = { count: number }
+type Stock = { a: number, b: number, c: number, d: Item }
+component App:
+  resource stock = read() as shape Stock
+  derive part = stock.a + stock.b + stock.c + stock.a
+  derive size = stock.a + stock.b + stock.c + stock.d.count
+  view:
+    text size.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |i: usize| inputs(&plan, plan.derives[i].body, &Scope::default()).unwrap();
+    let reader = crate::expr::Helper::ResourceField;
+    assert_eq!(read(0).len(), 3);
+    assert!(!reader.needed(&plan));
+    binding_inputs(&plan, plan.derives[1].body, &Scope::default(), false).unwrap();
+    assert!(!reader.needed(&plan), "comparing the inputs prints none");
+    let deps = read(1).join(",");
+    assert!(
+        reader.source().len() + deps.len() < "resources[0].value?.[0]".len() * 4,
+        "{deps}"
+    );
+    let helpers = prelude(&plan);
+    crate::tests::run_js(&format!(
+        r#"
+{helpers}
+const resources=[{{value:null}}], read=()=>[{deps}];
+if (read().some(x=>x!==undefined)) throw Error("empty");
+let n=0;
+resources[0]={{get value(){{n++;return [n,10*n,100*n,[1000*n]];}}}};
+if (read().join()!=="1,20,300,4000") throw Error("order");
+resources[0]={{value:[1,2,3,null]}};
+if (read().join()!=="1,2,3,") throw Error("replacement");
+"#
+    ));
 }

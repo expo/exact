@@ -136,10 +136,13 @@ fn a_derive_that_can_lengthen_text_carries_the_size_check() {
     ] {
         for route in ["", BUILD_ROUTE] {
             let source = format!(
-                "{route}component App:\n  state word = \"a b\"\n  derive caption = {call}\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text caption\n"
+                "{route}component App:\n  state word = \"a b\"\n  derive caption = {call}\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text `Preview of your item description: ${{caption}}`\n"
             );
             let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
             assert_eq!(html.contains("limit=67108864"), measured, "{call}: {html}");
+            if call == "word.trim()" {
+                assert_eq!(html.matches(".trim(").count(), 1, "{html}");
+            }
         }
     }
 }

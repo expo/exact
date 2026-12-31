@@ -567,6 +567,7 @@ fn test_steps(
     let host_step = host.is_some()
         && (text.contains("burst")
             || text.contains("fail")
+            || text.contains("capture")
             || (text.contains("drag") && text.contains("release")));
     if !host_step && !text.contains("stored") {
         return (false, vec![]);
