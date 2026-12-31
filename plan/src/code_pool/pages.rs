@@ -35,9 +35,9 @@ type CacheLock = std::sync::Mutex<PageCache>;
 type CacheLock = core::cell::RefCell<PageCache>;
 
 #[cfg(not(exact_core_no_std))]
-type OnceBox = std::sync::OnceLock<Box<[u8]>>;
+pub(super) type OnceBox = std::sync::OnceLock<Box<[u8]>>;
 #[cfg(exact_core_no_std)]
-type OnceBox = core::cell::OnceCell<Box<[u8]>>;
+pub(super) type OnceBox = core::cell::OnceCell<Box<[u8]>>;
 
 /// A body of at most [`SHORT_BODY`] bytes, or a free slot when `len` is 0.
 #[derive(Clone, Copy, Default)]

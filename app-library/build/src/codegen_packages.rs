@@ -4,7 +4,10 @@
 
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
-use crate::services::{collect_c_sources, collect_rust_sources, strip_comments_and_strings_for};
+use crate::services::{
+    collect_c_sources, collect_manifest_extra_sources, collect_rust_sources,
+    collect_sibling_sources, strip_comments_and_strings_for,
+};
 use crate::{detect_all, Language};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,7 +84,20 @@ fn rust_mod_name(slug: &str) -> String {
     slug.replace('-', "_")
 }
 
-fn upper_camel_name(name: &str) -> String {
+/// UpperCamel type/namespace name for a package slug (`local-auth` -> `LocalAuth`).
+pub(crate) fn package_type_name(slug: &str) -> String {
+    let mut out = String::with_capacity(slug.len());
+    for part in slug.split(['-', '_']) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.push(first.to_ascii_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
+pub(crate) fn upper_camel_name(name: &str) -> String {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return String::new();
@@ -94,7 +110,7 @@ fn upper_camel_name(name: &str) -> String {
 
 /// Matches `js/ts-build/src/local/standard.rs::contract_only` (P11): options whose presence is
 /// tracked only on Contract calls and omitted from imperative app-code options structs.
-fn contract_only_option(package: &str, option: &str) -> bool {
+pub(crate) fn contract_only_option(package: &str, option: &str) -> bool {
     match package {
         "@exact/clipboard" => matches!(option, "sensitive" | "expiresIn" | "localOnly"),
         "@exact/notifications" => matches!(option, "tapUrl" | "actions" | "at" | "daily"),
@@ -153,8 +169,12 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     };
     let mut rust_code = String::new();
     let mut c_code = String::new();
+    let mut swift_code = String::new();
+    let mut kotlin_code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
+    let mut has_swift = false;
+    let mut has_kotlin = false;
     for (lang, path) in entries {
         if let Ok(raw) = fs::read_to_string(&path) {
             let nested_block = !matches!(lang, Language::C | Language::Cpp);
@@ -170,6 +190,16 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
                     c_code.push('\n');
                     c_code.push_str(&stripped);
                 }
+                Language::Swift => {
+                    has_swift = true;
+                    swift_code.push('\n');
+                    swift_code.push_str(&stripped);
+                }
+                Language::Kotlin => {
+                    has_kotlin = true;
+                    kotlin_code.push('\n');
+                    kotlin_code.push_str(&stripped);
+                }
                 _ => {}
             }
         }
@@ -180,13 +210,149 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     if has_c {
         collect_c_sources(app, app, &mut c_code);
     }
+    if has_swift {
+        collect_sibling_sources(app, "swift", "app.swift", &mut swift_code);
+        collect_manifest_extra_sources(app, "swift", &mut swift_code);
+    }
+    if has_kotlin {
+        collect_sibling_sources(app, "kt", "app.kt", &mut kotlin_code);
+        collect_manifest_extra_sources(app, "kotlin", &mut kotlin_code);
+    }
     if !rust_code.is_empty() {
         scan_rust_exact_packages(&rust_code, &mut out);
     }
     if !c_code.is_empty() {
         scan_c_exact_packages(&c_code, &mut out);
     }
+    if !swift_code.is_empty() {
+        scan_swift_exact_packages(&swift_code, &mut out);
+    }
+    if !kotlin_code.is_empty() {
+        scan_kotlin_exact_packages(&kotlin_code, &mut out);
+    }
     out
+}
+
+fn package_for_type_ident(ident: &str) -> Option<&'static str> {
+    PACKAGE_DECLARATIONS
+        .iter()
+        .find_map(|&(pkg, slug, _)| (package_type_name(slug) == ident).then_some(pkg))
+}
+
+fn map_camel_member_to_declared(pkg: &str, camel: &str) -> Option<String> {
+    if pkg == "@exact/location" && camel == "current" {
+        return Some("getCurrentPosition".to_owned());
+    }
+    let text = declaration_json(pkg)?;
+    let doc: Json = serde_json::from_str(text).ok()?;
+    for op in doc["operations"].as_array().into_iter().flatten() {
+        if let Some(name) = op["name"].as_str() {
+            if name == camel {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    if let Some(streams) = doc["streams"].as_object() {
+        for name in streams.keys() {
+            if name == camel {
+                return Some(name.clone());
+            }
+        }
+    }
+    None
+}
+
+fn scan_dot_package_refs(
+    code: &str,
+    prefix: &str,
+    allow_unqualified: bool,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let mut pos = 0;
+    while let Some(rel) = code[pos..].find(prefix) {
+        let hit = pos + rel;
+        if hit > 0 && is_ident_char(code.as_bytes()[hit - 1]) {
+            pos = hit + prefix.len();
+            continue;
+        }
+        let after = hit + prefix.len();
+        if let Some((ty_ident, next)) = read_ident(code, after) {
+            if let Some(pkg) = package_for_type_ident(ty_ident) {
+                let set = out.entry(pkg.to_owned()).or_default();
+                let tail = code[next..].trim_start();
+                if let Some(after_dot) = tail.strip_prefix('.') {
+                    if let Some((member, _)) = read_ident(after_dot, 0) {
+                        if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                            set.insert(decl);
+                        }
+                    }
+                }
+            }
+        }
+        pos = after;
+    }
+
+    if !allow_unqualified {
+        return;
+    }
+    for &(pkg, slug, _) in PACKAGE_DECLARATIONS {
+        let ty = package_type_name(slug);
+        let needle = format!("{ty}.");
+        let mut p = 0;
+        while let Some(rel) = code[p..].find(&needle) {
+            let hit = p + rel;
+            let prev_ok = hit == 0
+                || (!is_ident_char(code.as_bytes()[hit - 1]) && code.as_bytes()[hit - 1] != b'.');
+            let after = hit + needle.len();
+            if prev_ok {
+                if let Some((member, _)) = read_ident(code, after) {
+                    if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                        out.entry(pkg.to_owned()).or_default().insert(decl);
+                    }
+                }
+            }
+            p = after;
+        }
+    }
+}
+
+fn scan_swift_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    let imports_pkg = code.contains("import ExactPackages");
+    scan_dot_package_refs(code, "ExactPackages.", imports_pkg, out);
+}
+
+fn scan_kotlin_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    let wildcard = code.contains("import exact.packages.*");
+    scan_dot_package_refs(code, "exact.packages.", wildcard, out);
+    // Also scan explicit single-package imports (`import exact.packages.Device` + `Device.getInfo()`).
+    let prefix = "import exact.packages.";
+    let mut pos = 0;
+    while let Some(rel) = code[pos..].find(prefix) {
+        let after = pos + rel + prefix.len();
+        if let Some((ty_ident, _)) = read_ident(code, after) {
+            if let Some(pkg) = package_for_type_ident(ty_ident) {
+                let set = out.entry(pkg.to_owned()).or_default();
+                let needle = format!("{ty_ident}.");
+                let mut p = 0;
+                while let Some(r2) = code[p..].find(&needle) {
+                    let hit = p + r2;
+                    let prev_ok = hit == 0
+                        || (!is_ident_char(code.as_bytes()[hit - 1])
+                            && code.as_bytes()[hit - 1] != b'.');
+                    let after2 = hit + needle.len();
+                    if prev_ok {
+                        if let Some((member, _)) = read_ident(code, after2) {
+                            if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                                set.insert(decl);
+                            }
+                        }
+                    }
+                    p = after2;
+                }
+            }
+        }
+        pos = after;
+    }
 }
 
 fn is_ident_char(b: u8) -> bool {
@@ -360,7 +526,7 @@ fn scan_c_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>
 }
 
 #[derive(Clone, Debug)]
-enum WireType {
+pub(crate) enum WireType {
     Unit,
     Bool,
     Number,
@@ -404,32 +570,32 @@ impl WireType {
 }
 
 #[derive(Clone, Debug)]
-struct PkgField {
-    wire_name: String,
-    ty: WireType,
+pub(crate) struct PkgField {
+    pub(crate) wire_name: String,
+    pub(crate) ty: WireType,
 }
 
 #[derive(Clone, Debug)]
-struct PkgOp {
-    wire_name: String,
-    options: Vec<PkgField>,
-    result: WireType,
+pub(crate) struct PkgOp {
+    pub(crate) wire_name: String,
+    pub(crate) options: Vec<PkgField>,
+    pub(crate) result: WireType,
 }
 
 #[derive(Clone, Debug)]
-struct PkgStream {
-    wire_name: String,
-    options: Vec<PkgField>,
-    item: WireType,
+pub(crate) struct PkgStream {
+    pub(crate) wire_name: String,
+    pub(crate) options: Vec<PkgField>,
+    pub(crate) item: WireType,
 }
 
-struct ParsedPackage {
-    package_id: String,
-    slug: String,
-    enums: BTreeMap<String, Vec<String>>,
-    shapes: BTreeMap<String, Vec<PkgField>>,
-    operations: Vec<PkgOp>,
-    streams: Vec<PkgStream>,
+pub(crate) struct ParsedPackage {
+    pub(crate) package_id: String,
+    pub(crate) slug: String,
+    pub(crate) enums: BTreeMap<String, Vec<String>>,
+    pub(crate) shapes: BTreeMap<String, Vec<PkgField>>,
+    pub(crate) operations: Vec<PkgOp>,
+    pub(crate) streams: Vec<PkgStream>,
 }
 
 fn parse_fields(obj: &Json) -> Result<Vec<PkgField>, String> {
@@ -447,7 +613,11 @@ fn parse_fields(obj: &Json) -> Result<Vec<PkgField>, String> {
     Ok(out)
 }
 
-fn parse_package(package_id: &str, slug: &str, text: &str) -> Result<ParsedPackage, String> {
+pub(crate) fn parse_package(
+    package_id: &str,
+    slug: &str,
+    text: &str,
+) -> Result<ParsedPackage, String> {
     let doc: Json = serde_json::from_str(text).map_err(|e| format!("{package_id}: {e}"))?;
     let mut enums = BTreeMap::new();
     if let Some(map) = doc["enums"].as_object() {

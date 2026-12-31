@@ -34,6 +34,21 @@ pub(crate) fn package(
     assets: Option<&Path>,
     installed: bool,
 ) -> Result<HybridSizes> {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    package_in(stage, app, output, plan, assets, installed, &local)
+}
+
+fn package_in(
+    stage: Option<&Path>,
+    app: &Path,
+    output: &Path,
+    plan: Option<&Plan>,
+    assets: Option<&Path>,
+    installed: bool,
+    local: &Path,
+) -> Result<HybridSizes> {
     let (ref sdk, _) = crate::hybrid_sdk(stage.is_none())?;
     let parent = output.parent().ok_or("Missing APK output directory")?;
     let scratch = io(tempfile::tempdir_in(parent), "create APK staging directory")?;
@@ -71,16 +86,92 @@ pub(crate) fn package(
         let exports = sdk.dynamic_exports(&dir.join("payload").join(HYBRID_LIB), "read exports")?;
         crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;
     }
-    let key = dir.join("development.p12");
-    development_key(sdk, &key, "365")?;
     opts.from_host_jars = from_host_jars;
-    opts.apk = sign_aligned(sdk, dir, &key)?;
+    opts.apk = sign_test_apk(sdk, dir, local)?;
     let sizes = verify_hybrid_apk(&opts)?;
     if let (None, Some(export)) = (stage, std::env::var_os("EXACT_ANDROID_EXPORT")) {
         export_host(dir, Path::new(&export))?;
     }
     io(fs::rename(opts.apk, output), "publish verified APK")?;
     Ok(sizes)
+}
+
+const TEST_ALIAS: &str = "exact-android-test";
+
+fn sign_test_apk(sdk: &Sdk, dir: &Path, local: &Path) -> Result<PathBuf> {
+    with_test_key(
+        local,
+        |path| development_key(sdk, path, "10000", TEST_ALIAS),
+        |path| sign_aligned(sdk, dir, path, Some(TEST_ALIAS)),
+    )
+}
+
+// Hold each directory open while the signer uses the key by name.
+fn key_directory(path: &Path) -> Result<fs::File> {
+    if let Err(error) = fs::create_dir(path) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(format!("create Android key directory: {error}"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        crate::build::key_access::directory(path)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        io(
+            fs::File::options()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(path),
+            "use a directory without links for the Android test key",
+        )
+    }
+}
+
+fn with_test_key(
+    local: &Path,
+    make: impl FnOnce(&Path) -> Result<()>,
+    sign: impl FnOnce(&Path) -> Result<PathBuf>,
+) -> Result<PathBuf> {
+    if !local.is_absolute() {
+        bail!("Set LOCALAPPDATA to your absolute local application data directory for the Android test key.");
+    }
+    #[cfg(windows)]
+    let local = dunce::simplified(local);
+    let exact = local.join("exact");
+    let cache = exact.join("android");
+    let key = cache.join("debug.keystore");
+    let run = || {
+        io(fs::create_dir_all(local), "open LOCALAPPDATA")?;
+        let _exact = key_directory(&exact)?;
+        let _android = key_directory(&cache)?;
+        match key.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                crate::build::keep_key(&key, make)?;
+            }
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => {}
+        }
+        #[cfg(windows)]
+        let _guard = crate::build::key_access::open(&key)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = io(key.symlink_metadata(), "inspect Android key")?;
+            if !meta.is_file() || meta.mode() & 0o077 != 0 {
+                bail!("Expected a private regular file.");
+            }
+        }
+        sign(&tool_path(&key)?)
+    };
+    run().map_err(|e| {
+        format!(
+            "Cannot sign with Android test key {}. Check the path or restore the original key. {e}",
+            key.display()
+        )
+    })
 }
 
 /// Copies the unstripped libraries, as `package-apk.sh` does.

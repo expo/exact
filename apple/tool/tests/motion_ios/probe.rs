@@ -1,5 +1,7 @@
 #[path = "axis_scale.rs"]
 mod axis_scale;
+#[path = "exit_return.rs"]
+mod exit_return;
 #[path = "../appearance/gesture.rs"]
 mod gesture;
 #[path = "gesture_motion.rs"]
@@ -74,6 +76,20 @@ fn anim_op(
         easing: WireEasing::Linear,
         stops: vec![op_stop(0.0, from), op_stop(1.0, to)],
     }
+}
+
+/// The choice of a paint layer that `style` makes in a build with COLOUR_SCOPES.
+fn scoped_paint() -> String {
+    let style = include_str!("../../../swift/Style.swift");
+    let (_, choice) = style
+        .split_once("#if COLOUR_SCOPES\n      let layer =")
+        .unwrap();
+    let (choice, _) = choice.split_once("let owner").unwrap();
+    format!(
+        "\nfinal class ScopedPaintLayer: CALayer {{}}\n\
+         func scopedPaint(_ current: CALayer?, _ takePooledLayer: () -> CALayer?) -> CALayer {{\n\
+         let layer ={choice}\nreturn layer\n}}\n"
+    )
 }
 
 pub(crate) fn run_ios_simulator_motion_host_probe() {
@@ -486,6 +502,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let held_translation_checks = held_translation::checks();
     let round3_checks = round3::swift_checks();
     let shadow_checks = include_str!("KeyframeShadows.swift");
+    let turns = exit_return::wires();
     let exit_checks = include_str!("ExitSnapshots.swift");
     let route_motion = include_str!("../../../motion/RouteMotion.swift");
     let mock_scene = include_str!("MockScene.swift");
@@ -1296,6 +1313,7 @@ func runProbe() {{
   let pausedAlpha2 = ptView.alpha
   check(pausedAlpha2 > pausedAlpha1 + 0.08, "second pause after resume must advance monotonically: \(pausedAlpha1) -> \(pausedAlpha2)")
 {round3_checks}
+  checkReturningExit(session, snap, {turns:?})
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
   {axis_scale_checks}
   checkContrastBackground(session, snap, r4ElapsedOpBgWire)
@@ -1320,7 +1338,7 @@ MainActor.assumeIsolated {{ runProbe() }}
     let main_swift = tmp.path().join("main.swift");
     let wire_swift = tmp.path().join("MotionWire.swift");
     let bin = tmp.path().join("motion_probe");
-    fs::write(&main_swift, harness).expect("write main.swift");
+    fs::write(&main_swift, harness + &scoped_paint()).expect("write main.swift");
     fs::write(&wire_swift, exact_scene::VIEW_LIST_MOTION_SWIFT).expect("write MotionWire.swift");
 
     let motion_host = repo_root().join("apple/motion/MotionHost.swift");
@@ -1412,6 +1430,7 @@ MainActor.assumeIsolated {{ runProbe() }}
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/motion_ios/ListPixels.swift"
             ),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/ExitReturn.swift"),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
             concat!(

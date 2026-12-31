@@ -389,14 +389,17 @@ impl App {
 
     // 5. app-library/phone-check declares every grant and setting it needs and checks clean
     //    on native hosts, while web refuses its native-only secrets/background grants.
-    let phone_check = repo_root().join("app-library/phone-check");
+    //    Run against a temporary copy so the checkout's app-library/phone-check never gains `.exact/`.
+    let phone_check_src = repo_root().join("app-library/phone-check");
+    let phone_check_copy = tempfile::tempdir().unwrap();
+    copy_dir_without_exact(&phone_check_src, phone_check_copy.path());
     for args in [
         &["check"][..],
         &["check", "ios"][..],
         &["check", "android"][..],
         &["check", "macos"][..],
     ] {
-        let out = exact(args, &phone_check);
+        let out = exact(args, phone_check_copy.path());
         assert_eq!(
             out.exit_code, 0,
             "phone-check {args:?} failed:\n{}\n{:?}",
@@ -408,8 +411,30 @@ impl App {
             out.findings
         );
     }
-    let web_phone_check = exact(&["check", "web"], &phone_check);
+    let web_phone_check = exact(&["check", "web"], phone_check_copy.path());
     assert_ne!(web_phone_check.exit_code, 0);
+    assert!(
+        !phone_check_src.join(".exact").exists(),
+        "checking phone-check must not leave .exact/ inside the checkout"
+    );
+}
+
+fn copy_dir_without_exact(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name == ".exact" || name == "target" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(name);
+        if from.is_dir() {
+            copy_dir_without_exact(&from, &to);
+        } else {
+            fs::copy(&from, &to).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -418,14 +443,24 @@ fn seeded_service_mistakes_fail_each_suite_row() {
     let cases: &[(&str, &str, &str, &str)] = &[
         ("timers", "app.rs", "slept:{want}", "wrong:{want}"),
         ("timers", "app.c", "\"timed-out\"", "\"finished\""),
+        ("timers", "app.swift", "slept:\\(want)", "wrong:\\(want)"),
+        ("timers", "app.kt", "slept:$want", "wrong:$want"),
         ("life", "app.rs", "\"foreground\"", "\"background\""),
         ("life", "app.c", "\"life-ok\"", "\"life-bad\""),
+        ("life", "app.swift", "\"life-ok\"", "\"life-bad\""),
+        ("life", "app.kt", "\"life-ok\"", "\"life-bad\""),
         ("secrets", "app.rs", "72 * 1024", "16 * 1024"),
         ("secrets", "app.c", "\"keys-ok\"", "\"keys-bad\""),
+        ("secrets", "app.swift", "72 * 1024", "16 * 1024"),
+        ("secrets", "app.kt", "72 * 1024", "16 * 1024"),
         ("files", "app.rs", "b\"from-files\"", "b\"wrong-data\""),
         ("files", "app.c", "\"from-files\"", "\"wrong-data\""),
+        ("files", "app.swift", "\"from-files\"", "\"wrong-data\""),
+        ("files", "app.kt", "\"from-files\"", "\"wrong-data\""),
         ("background", "app.rs", "b\"bg-done\"", "b\"bg-wrong\""),
         ("background", "app.c", "\"bg-done\"", "\"bg-wrong\""),
+        ("background", "app.swift", "\"bg-done\"", "\"bg-wrong\""),
+        ("background", "app.kt", "\"bg-done\"", "\"bg-wrong\""),
     ];
     let suite = repo_root().join("app-library/suite");
     for &(cap, file, from, to) in cases {
@@ -643,4 +678,215 @@ EXACT_EXPORT(CPart, cSleep, cRead, cDenied, cLife);
 
     let out = exact(&["test"], dir.path());
     assert_all_tests_passed(&out, "mixed Rust + C shared services");
+}
+
+#[test]
+#[ignore = "compiles app.swift and app.kt to verify native services, Flow, blocking pool, and pre-build grant checks"]
+fn hostless_swift_and_kotlin_services_full_parity() {
+    use exact_library_build::Language;
+
+    let contract_src = r#"component App:
+  mutation step as shape string
+  action run(op: string):
+    send step = runOp(op)
+  view:
+    column:
+      text match step { case some(v) => v, case none => "idle" } testId="step"
+      button "Dirs" press=run("dirs") testId="dirs"
+      button "ReadMarker" press=run("read-marker") testId="read-marker"
+      button "Asset" press=run("asset") testId="asset"
+      button "Picked" press=run("picked") testId="picked"
+      button "Watch" press=run("watch") testId="watch"
+      button "LifeTask" press=run("life-task") testId="life-task"
+      button "Interval" press=run("interval") testId="interval"
+"#;
+    let test_contract = r#"test "native dirs, blocking, reload, asset, picked, watch, life task, and interval":
+  tap "dirs"
+  expect text "step" == "true:persisted-native"
+  reload
+  tap "read-marker"
+  expect text "step" == "persisted-native"
+  tap "asset"
+  expect text "step" == "hello-asset"
+  tap "picked"
+  expect text "step" == "picked-content"
+  tap "watch"
+  expect text "step" == "watched"
+  tap "life-task"
+  expect text "step" == "rem:30"
+  tap "interval"
+  clock +25
+  expect text "step" == "ticks:2"
+
+test "second test starts with an isolated temporary folder":
+  tap "read-marker"
+  expect text "step" == "absent"
+"#;
+
+    if exact_library_build::test_compiler(Language::Swift) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("assets")).unwrap();
+        fs::write(dir.path().join("assets/greeting.txt"), "hello-asset").unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.test.swift.native","name":"SwiftNative"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("app.contract"), contract_src).unwrap();
+        fs::write(dir.path().join("app.test.contract"), test_contract).unwrap();
+        fs::write(
+            dir.path().join("app.swift"),
+            r#"import ExactApp
+import Foundation
+
+final class SwiftNativeApp {
+  func runOp(_ op: String) async throws -> String {
+    switch op {
+    case "dirs":
+      let dirs = try await Files.dirs()
+      let target = dirs.data + "/marker.txt"
+      let fm = FileManager.default
+      let hasAll =
+        fm.fileExists(atPath: dirs.caches) && fm.fileExists(atPath: dirs.temp)
+        && (dirs.shared.map { fm.fileExists(atPath: $0) } ?? false)
+        && (dirs.assets.map { fm.fileExists(atPath: $0) } ?? false)
+      let written = try await blocking {
+        try "persisted-native".write(toFile: target, atomically: true, encoding: .utf8)
+        return try String(contentsOfFile: target, encoding: .utf8)
+      }
+      return "\(hasAll):\(written)"
+    case "read-marker":
+      let dirs = try await Files.dirs()
+      let target = dirs.data + "/marker.txt"
+      return (try? String(contentsOfFile: target, encoding: .utf8)) ?? "absent"
+    case "asset":
+      return try await Files.assetString("greeting.txt")
+    case "picked":
+      let picked = try await Files.pick()
+      let handle = try await Files.openPicked(picked[0].token, writable: false)
+      guard let path = handle.path else {
+        throw ExactError.code("E_NO_PATH", "expected path")
+      }
+      let content = try await blocking { try String(contentsOfFile: path, encoding: .utf8) }
+      handle.close()
+      return content
+    case "watch":
+      let dirs = try await Files.dirs()
+      let watchDir = dirs.temp + "/watched"
+      try FileManager.default.createDirectory(atPath: watchDir, withIntermediateDirectories: true)
+      let watcher = try await Files.watch(watchDir, recursive: false)
+      let file = watchDir + "/note.txt"
+      try await blocking { try "changed".write(toFile: file, atomically: true, encoding: .utf8) }
+      var saw = false
+      for await _ in watcher {
+        saw = true
+        break
+      }
+      watcher.stop()
+      return saw ? "watched" : "closed"
+    case "life-task":
+      let task = try await Life.beginBackgroundTask(name: "flush")
+      let rem = (task.remainingMs ?? 0) / 1000
+      task.end()
+      return "rem:\(rem)"
+    case "interval":
+      var count = 0
+      for try await _ in interval(milliseconds: 10) {
+        count += 1
+        if count == 2 { break }
+      }
+      return "ticks:\(count)"
+    default:
+      throw ExactError.code("E_UNKNOWN", op)
+    }
+  }
+}
+
+let exactApp = exactExport(SwiftNativeApp.self, "runOp")
+"#,
+        )
+        .unwrap();
+        let out = exact(&["test"], dir.path());
+        assert_all_tests_passed(&out, "hostless Swift native services");
+    }
+
+    if exact_library_build::test_compiler(Language::Kotlin) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("assets")).unwrap();
+        fs::write(dir.path().join("assets/greeting.txt"), "hello-asset").unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.test.kotlin.native","name":"KotlinNative"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("app.contract"), contract_src).unwrap();
+        fs::write(dir.path().join("app.test.contract"), test_contract).unwrap();
+        // Exercise `kotlinx.coroutines` Flow extensions (`Files.watchFlow`, `Time.intervalFlow`).
+        fs::write(
+            dir.path().join("app.kt"),
+            r#"import exact.app.*
+import java.io.File
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlin.time.Duration.Companion.milliseconds
+
+class KotlinNativeApp {
+    suspend fun runOp(op: String): String = when (op) {
+        "dirs" -> {
+            val dirs = Files.dirs()
+            val target = File(dirs.data, "marker.txt")
+            val hasAll = File(dirs.caches).exists() &&
+                File(dirs.temp).exists() &&
+                (dirs.shared?.let { File(it).exists() } ?: false) &&
+                (dirs.assets?.let { File(it).exists() } ?: false)
+            val written = blocking {
+                target.writeText("persisted-native")
+                target.readText()
+            }
+            "$hasAll:$written"
+        }
+        "read-marker" -> {
+            val dirs = Files.dirs()
+            val target = File(dirs.data, "marker.txt")
+            if (target.exists()) target.readText() else "absent"
+        }
+        "asset" -> Files.assetString("greeting.txt")
+        "picked" -> {
+            val picked = Files.pick()
+            Files.openPicked(picked[0].token, writable = false).use { handle ->
+                val path = handle.path ?: throw ExactError.code("E_NO_PATH", "expected path")
+                blocking { File(path).readText() }
+            }
+        }
+        "watch" -> {
+            val dirs = Files.dirs()
+            val watchDir = File(dirs.temp, "watched")
+            watchDir.mkdirs()
+            val watcher = Files.watch(watchDir.path, recursive = false)
+            blocking { File(watchDir, "note.txt").writeText("changed") }
+            val ev = watcher.asFlow().first()
+            if (ev.path.isNotEmpty()) "watched" else "closed"
+        }
+        "life-task" -> {
+            Life.beginBackgroundTask("flush").use { task ->
+                val rem = (task.remainingMs ?: 0L) / 1000L
+                "rem:$rem"
+            }
+        }
+        "interval" -> {
+            val ticks = Time.intervalFlow(10.milliseconds).take(2).toList()
+            "ticks:${ticks.size}"
+        }
+        else -> throw ExactError.code("E_UNKNOWN", op)
+    }
+}
+
+val exactApp = exactExport(::KotlinNativeApp, "runOp")
+"#,
+        )
+        .unwrap();
+        let out = exact(&["test"], dir.path());
+        assert_all_tests_passed(&out, "hostless Kotlin native services + Flow");
+    }
 }

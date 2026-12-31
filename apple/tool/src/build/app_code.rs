@@ -231,6 +231,43 @@ pub struct Build<'a> {
     pub plan: Option<&'a exact_plan::Plan>,
 }
 
+/// Objects, linker flags, and SwiftPM runtime assets produced by statically linking compiled
+/// app code into an Apple `.app` bundle.
+pub struct Linked {
+    pub objects: Vec<PathBuf>,
+    pub link_flags: Vec<String>,
+    pub resource_bundles: Vec<PathBuf>,
+    pub frameworks: Vec<PathBuf>,
+}
+
+/// Converts clang-style linker flags (e.g. `-ObjC`, `-weak_framework Name`) into flags accepted
+/// by `swiftc` when linking an Apple app executable.
+fn to_swiftc_link_flags(flags: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(flags.len());
+    let mut iter = flags.iter();
+    while let Some(flag) = iter.next() {
+        if flag == "-ObjC" {
+            out.push("-Xlinker".into());
+            out.push("-ObjC".into());
+        } else if flag == "-weak_framework" {
+            if let Some(fw) = iter.next() {
+                out.push("-Xlinker".into());
+                out.push("-weak_framework".into());
+                out.push("-Xlinker".into());
+                out.push(fw.clone());
+            }
+        } else if let Some(rest) = flag.strip_prefix("-Wl,") {
+            for part in rest.split(',') {
+                out.push("-Xlinker".into());
+                out.push(part.to_owned());
+            }
+        } else {
+            out.push(flag.clone());
+        }
+    }
+    out
+}
+
 impl<'a> Build<'a> {
     /// For the host that `exact dev ios` keeps.
     pub fn for_simulator(app: &'a Path, manifest: &'a serde_json::Value, work: PathBuf) -> Self {
@@ -252,7 +289,7 @@ impl<'a> Build<'a> {
     /// signed program as it is. Returns the files that the library was compiled from.
     pub fn bundle(&self, bundle: &Path) -> Result<Vec<PathBuf>, String> {
         let built = self.compile_bundle()?;
-        self.copy_bundle(&built.library, bundle)?;
+        self.copy_built(&built, bundle)?;
         Ok(built.files)
     }
 
@@ -269,10 +306,14 @@ impl<'a> Build<'a> {
         link.args(["-dynamiclib", "-O1"]).arg(&entry);
         let mut files = Vec::new();
         let mut link_flags = declared_framework_flags(self.manifest, self.target)?;
+        let mut resource_bundles = Vec::new();
+        let mut frameworks = Vec::new();
         let multi = built_all.len() > 1;
         for (lang, built) in built_all {
             files.extend(built.files);
             link_flags.extend(built.link_flags);
+            resource_bundles.extend(built.resource_bundles);
+            frameworks.extend(built.frameworks);
             if multi {
                 let obj = self.work.join(format!("AppCode_{}.o", lang.id()));
                 let keep = [format!("_{}", lang.entry_symbol())];
@@ -297,6 +338,9 @@ impl<'a> Build<'a> {
                 link.args(["-L", "/usr/lib/swift", "-Wl,-rpath,/usr/lib/swift"]);
             }
         }
+        if !frameworks.is_empty() {
+            link.arg("-Wl,-rpath,@loader_path");
+        }
         link.args(&link_flags)
             .args([
                 "-Wl,-adhoc_codesign",
@@ -311,6 +355,8 @@ impl<'a> Build<'a> {
             library,
             files,
             link_flags,
+            resource_bundles,
+            frameworks,
         })
     }
 
@@ -327,15 +373,134 @@ impl<'a> Build<'a> {
         Ok(())
     }
 
-    /// The objects and extra link flags for a link into the app. Each compiled library hides every
-    /// name except its per-language entry symbol. Keeps DWARF line tables on macOS release links
-    /// and on iOS release links when `EXACT_DEVICE_DSYM` is set so `dsymutil` captures compiled
-    /// library symbols before the shipped executable is stripped.
-    pub fn objects_with_flags(&self, release: bool) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+    /// Copies a compiled development library together with any SwiftPM resource `.bundle`s and
+    /// dynamic `.xcframework` slices into `bundle`, ad-hoc signing any newly embedded frameworks.
+    pub fn copy_built(&self, built: &Built, bundle: &Path) -> Result<(), String> {
+        self.copy_bundle(&built.library, bundle)?;
+        if built.resource_bundles.is_empty() && built.frameworks.is_empty() {
+            return Ok(());
+        }
+        let apple = apple_target(self.target)?;
+        let triple = apple_triple(
+            self.target,
+            apple.swift_system,
+            self.minimum,
+            apple.simulator,
+        );
+        let mut ignored_args = Vec::new();
+        self.stage_assets(
+            &built.resource_bundles,
+            &built.frameworks,
+            bundle,
+            &triple,
+            &mut ignored_args,
+        )?;
+        let sign_base = if apple.sdk == "macosx" {
+            bundle.join("Contents")
+        } else {
+            bundle.to_path_buf()
+        };
+        native_views::sign_frameworks(&sign_base, "-", false)?;
+        Ok(())
+    }
+
+    /// Copies SwiftPM resource `.bundle`s and embeds dynamic `.xcframework` slices into `bundle`,
+    /// appending the required `-Xlinker -rpath` flag when dynamic frameworks are present.
+    pub fn stage_assets(
+        &self,
+        resource_bundles: &[PathBuf],
+        frameworks: &[PathBuf],
+        bundle: &Path,
+        triple: &str,
+        swiftc_args: &mut Vec<String>,
+    ) -> Result<(), String> {
+        if resource_bundles.is_empty() && frameworks.is_empty() {
+            return Ok(());
+        }
+        let mac = triple.contains("-apple-macos");
+        let resources_dir = if mac {
+            bundle.join("Contents/Resources")
+        } else {
+            bundle.to_path_buf()
+        };
+        fs::create_dir_all(&resources_dir)
+            .map_err(|e| format!("{}: {e}", resources_dir.display()))?;
+
+        let mut all_bundles: Vec<PathBuf> = resource_bundles.to_vec();
+        if !frameworks.is_empty() {
+            let mut fw_map = BTreeMap::new();
+            for fw in frameworks {
+                let stem = fw
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(|| format!("non-UTF-8 framework {}", fw.display()))?;
+                fw_map.insert(stem.to_ascii_lowercase(), fw.clone());
+            }
+            let fw_root = if mac {
+                bundle.join("Contents/Frameworks")
+            } else {
+                bundle.join("Frameworks")
+            };
+            for fw in fw_map.values() {
+                if let Some(name) = fw.file_name() {
+                    let existing = fw_root.join(name);
+                    if existing.is_dir() && !existing.is_symlink() {
+                        fs::remove_dir_all(&existing)
+                            .map_err(|e| format!("{}: {e}", existing.display()))?;
+                    }
+                }
+            }
+            let mut embed_args = Vec::new();
+            let static_res_dirs =
+                native_views::embed_frameworks(&fw_map, &resources_dir, triple, &mut embed_args)?;
+            for dir in static_res_dirs {
+                if let Ok(entries) = fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_dir() && p.extension().is_some_and(|e| e == "bundle") {
+                            all_bundles.push(p);
+                        }
+                    }
+                }
+            }
+            if !embed_args.is_empty()
+                && !swiftc_args
+                    .windows(embed_args.len())
+                    .any(|w| w == embed_args.as_slice())
+            {
+                swiftc_args.extend(embed_args);
+            }
+        }
+
+        for src in all_bundles {
+            let name = src
+                .file_name()
+                .ok_or_else(|| format!("resource bundle {} has no name", src.display()))?;
+            let dst = resources_dir.join(name);
+            if dst.is_symlink() {
+                return Err(format!(
+                    "resource bundle destination {} is a symlink",
+                    dst.display()
+                ));
+            }
+            if dst.is_dir() {
+                fs::remove_dir_all(&dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+            }
+            resident::copy_dir(&src, &dst, false).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// The objects, `swiftc` linker flags, resource `.bundle`s, and `.xcframework` slices for a
+    /// static link into an Apple app. Each compiled library hides every name except its
+    /// per-language entry symbol. Keeps DWARF line tables on macOS release links and on iOS
+    /// release links when `EXACT_DEVICE_DSYM` is set so `dsymutil` captures compiled library
+    /// symbols before the shipped executable is stripped.
+    pub fn objects_with_assets(&self, release: bool) -> Result<Linked, String> {
         let keep_debug = release
             && (self.target.ends_with("-darwin")
                 || std::env::var_os("EXACT_DEVICE_DSYM").is_some());
-        self.objects_with_debug(release, keep_debug)
+        self.objects_with_assets_and_debug(release, keep_debug)
     }
 
     pub fn objects_with_debug(
@@ -343,6 +508,15 @@ impl<'a> Build<'a> {
         release: bool,
         keep_debug: bool,
     ) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+        let linked = self.objects_with_assets_and_debug(release, keep_debug)?;
+        Ok((linked.objects, linked.link_flags))
+    }
+
+    pub fn objects_with_assets_and_debug(
+        &self,
+        release: bool,
+        keep_debug: bool,
+    ) -> Result<Linked, String> {
         let lock = lock_work(&self.work)?;
         let langs = self.languages()?;
         let expected = sources(self.app)?;
@@ -363,7 +537,9 @@ impl<'a> Build<'a> {
         )?;
         let mut out_objs = Vec::with_capacity(built_all.len() + 1);
         out_objs.push(entry);
-        let mut link_flags = declared_framework_flags(self.manifest, self.target)?;
+        let mut raw_link_flags = declared_framework_flags(self.manifest, self.target)?;
+        let mut resource_bundles = Vec::new();
+        let mut frameworks = Vec::new();
         for (lang, built) in built_all {
             let object = if langs.len() == 1 {
                 self.work.join("AppCode.o")
@@ -381,9 +557,21 @@ impl<'a> Build<'a> {
                 &object,
             )?;
             out_objs.push(object);
-            link_flags.extend(built.link_flags);
+            raw_link_flags.extend(built.link_flags);
+            resource_bundles.extend(built.resource_bundles);
+            frameworks.extend(built.frameworks);
         }
-        Ok((out_objs, link_flags))
+        Ok(Linked {
+            objects: out_objs,
+            link_flags: to_swiftc_link_flags(&raw_link_flags),
+            resource_bundles,
+            frameworks,
+        })
+    }
+
+    pub fn objects_with_flags(&self, release: bool) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+        let linked = self.objects_with_assets(release)?;
+        Ok((linked.objects, linked.link_flags))
     }
 
     pub fn objects(&self, release: bool) -> Result<Vec<PathBuf>, String> {

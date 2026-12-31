@@ -283,7 +283,11 @@ pub(super) fn keeper(widget: &Widget) -> Widget {
     #[cfg(feature = "uniform")]
     let holds = holds || widget.is::<uniform::Words>();
     let inner = || widget.first_child().filter(|_| holds);
-    line().or_else(inner).unwrap_or_else(|| spoken(widget))
+    let held = || button(widget).map(|button| button.clone().upcast());
+    line()
+        .or_else(inner)
+        .or_else(held)
+        .unwrap_or_else(|| spoken(widget))
 }
 
 /// The part that holds the focus, if it can take it now.
@@ -432,7 +436,7 @@ fn gesture_data(c: &Control) -> Option<&String> {
     c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
 }
 
-fn selection_keys(button: &Button) {
+fn selection_keys(tab: &Widget) {
     let keys = gtk4::EventControllerKey::new();
     keys.connect_key_pressed(|keys, key, _, mods| {
         let forward = match key {
@@ -467,7 +471,7 @@ fn selection_keys(button: &Button) {
                 && widget.is_sensitive()
                 && widget.can_focus()
             {
-                if let Some(button) = widget.downcast_ref::<Button>() {
+                if let Some(button) = button(&widget) {
                     button.grab_focus();
                     button.emit_clicked();
                     return glib::Propagation::Stop;
@@ -477,7 +481,7 @@ fn selection_keys(button: &Button) {
         }
         glib::Propagation::Proceed
     });
-    button.add_controller(keys);
+    tab.add_controller(keys);
 }
 
 // Input methods can use the surface's unmap notification to dismiss their
@@ -541,7 +545,8 @@ pub(super) fn restack<'a>(
     let retired = retired.into_iter();
     let mut pending = HashMap::new();
     for gone in retired.clone() {
-        let flags = gone.state_flags();
+        let front = front(gone);
+        let flags = front.state_flags();
         if !flags.intersects(Flags::PRELIGHT | Flags::ACTIVE | Flags::FOCUSED) {
             continue;
         }
@@ -549,8 +554,8 @@ pub(super) fn restack<'a>(
             .filter_map(|w| w.downcast::<Fixed>().ok())
             .find(|parent| siblings.contains_key(parent))
         {
-            if gone.is::<Button>() && gone.is_focus() {
-                scroll::retire_press(gone, &parent);
+            if front.is::<Button>() && front.is_focus() {
+                scroll::retire_press(front, &parent);
             }
             *pending.entry(parent).or_insert(Flags::empty()) |=
                 flags & (Flags::PRELIGHT | Flags::ACTIVE);
@@ -583,6 +588,7 @@ pub(super) fn restack<'a>(
     }
 }
 
+mod acting;
 pub(super) mod content;
 pub(super) mod crossing;
 mod fading;
@@ -599,6 +605,7 @@ mod roles;
 mod rows;
 mod sets;
 mod spin;
+pub(super) use acting::{button, front};
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
@@ -696,7 +703,8 @@ impl Native {
             // A field holds a selection and its undo steps, so it moves to its new parent.
             && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
-            && lined::fits(&self.widget, c.row.is_some())
+            && acting::fits(&self.widget, c)
+            && lined::fits(front(&self.widget), c.row.is_some())
             && spin::fits(&self.widget, c)
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
@@ -893,9 +901,6 @@ impl Native {
                     button.set_child(Some(&child));
                     content = Some(child);
                 }
-                if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
-                    selection_keys(&button);
-                }
                 let release = aim::button_release(&button, c)?;
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
@@ -918,7 +923,14 @@ impl Native {
                 } else {
                     button.connect_clicked(click);
                 }
-                button.upcast()
+                let widget = match c.acts {
+                    true => acting::new(button),
+                    false => button.upcast(),
+                };
+                if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
+                    selection_keys(&widget);
+                }
+                widget
             }
         };
         #[cfg(feature = "commands")]
@@ -1053,9 +1065,10 @@ impl Native {
     #[allow(deprecated)]
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
+        let front = front(w);
         if let Some(row) = c.row {
             // The uniform renderer draws the lines of the rows.
-            lined::set(w, row.line.filter(|_| !cfg!(feature = "uniform")));
+            lined::set(front, row.line.filter(|_| !cfg!(feature = "uniform")));
         }
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
@@ -1089,9 +1102,9 @@ impl Native {
             scroll.apply(port);
         }
         let mut properties = String::new();
-        let pressable = w.downcast_ref::<Pressable>();
-        if w.is::<Button>() {
-            w.set_focus_on_click(!c.meta.retain_focus);
+        let pressable = front.downcast_ref::<Pressable>();
+        if front.is::<Button>() {
+            front.set_focus_on_click(!c.meta.retain_focus);
             if pressable.is_none() {
                 // The allocated box includes the authored padding.
                 properties.push_str("padding: 0; min-width: 0; min-height: 0; border-width: 0;");
@@ -1204,20 +1217,20 @@ impl Native {
         }
         if drawn {
             properties.clear();
-            if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
+            if let Some(p) = c.background.filter(|_| front.is::<Button>()) {
                 // The ring around the focus has the box's corners.
                 push_radii(&mut properties, &p);
             }
         }
-        hover::apply(&mut self.background, w, c, properties, tinted && !drawn);
+        hover::apply(&mut self.background, front, c, properties, tinted && !drawn);
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
         let class = |name: &str, on| {
             if on {
-                w.add_css_class(name)
+                front.add_css_class(name)
             } else {
-                w.remove_css_class(name)
+                front.remove_css_class(name)
             }
         };
         class("background", c.sticky.is_some() && !drawn);
@@ -1288,8 +1301,8 @@ impl Native {
         let pressed = c.state & state::PRESSED != 0;
         let tri = |yes| if yes { Tri::True } else { Tri::False };
         if c.state & (state::EXPANDED | state::COLLAPSED) != 0 {
-            if self.expanded_state.replace(true).is_none() && w.is::<Button>() {
-                disclosure::press_once(w);
+            if self.expanded_state.replace(true).is_none() && front.is::<Button>() {
+                disclosure::press_once(front);
             }
             w.update_state(&[State::Expanded(Some(c.state & state::EXPANDED != 0))]);
         } else if self.expanded_state == Some(true) {
@@ -1349,7 +1362,7 @@ impl Native {
             && !c.title.is_empty()
             && (c.symbol.is_some() || c.graphic.is_some())
         {
-            captioned_symbol(w.downcast_ref::<Button>().unwrap(), c);
+            captioned_symbol(front.downcast_ref::<Button>().unwrap(), c);
         } else if let Some(photo) = &c.photo {
             // A button can replace its child. Only a direct drawing area keeps its callback.
             if !w.is::<DrawingArea>() || self.drawing.changed(photo) {
@@ -1459,7 +1472,7 @@ impl Native {
             }
         } else if let Some(bar) = w.downcast_ref::<ProgressBar>() {
             bar.set_fraction(f64::from(c.value.min(1_000_000)) / 1_000_000.);
-        } else if let Some(button) = w.downcast_ref::<Button>().filter(|_| !c.group) {
+        } else if let Some(button) = front.downcast_ref::<Button>().filter(|_| !c.group) {
             if let Some(icon) = c.symbol {
                 button.set_icon_name(icon);
             } else {

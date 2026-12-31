@@ -229,6 +229,7 @@ fn ios_press_feedback_and_keyframes_app_compiles_with_motion_symbols() {
         "iOS app with press feedback, conditional keyframes, and exit animation must compile",
     );
     let syms = nm_symbols(&obj);
+    assert!(syms.contains("Departure"), "exit app lost its presenter");
     let host_count = syms.lines().filter(|l| l.contains("MotionHost")).count();
     let wire_count = syms.lines().filter(|l| l.contains("MotionWire")).count();
     assert!(
@@ -261,7 +262,14 @@ component App:
         ("drag-beside-scroll", r#"-exact-drag-timeline="--card x""#),
     ] {
         let source = source.replace(" DRAG", format!(" {drag}").trim_end());
-        compile_contract(name, &source).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let object =
+            compile_contract(name, &source).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let symbols = nm_symbols(&object);
+        assert!(symbols.contains("MotionHost"), "{name} lost motion");
+        assert!(
+            !symbols.contains("Departure"),
+            "{name} linked the exit presenter"
+        );
     }
 }
 

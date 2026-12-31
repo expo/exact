@@ -555,6 +555,7 @@ pub(super) fn link(
         own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
+            archive.code_shapes |= delivery_json.is_some();
         }
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))

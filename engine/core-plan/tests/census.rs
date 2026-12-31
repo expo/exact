@@ -348,6 +348,24 @@ fn app_and_declared_fixture_plans() {
         .unwrap();
 }
 
+#[test]
+fn the_audit_reads_a_plan_that_shares_bodies() {
+    let mut source = String::from("component App:\n  state n = 0\n");
+    for i in 0..60 {
+        let arms: String = (0..60).map(|arm| format!("n == {arm} ? {i} : ")).collect();
+        source += &format!("  derive d{i} = {arms}0\n");
+    }
+    source += "  view:\n    column\n";
+    for i in 0..60 {
+        source += &format!("      text `${{d{i}}}`\n");
+    }
+    let mut plan = contract::compile(&source).unwrap();
+    plan.share_code_shapes();
+    assert!(plan.shares_code_shapes());
+    let schema = serde_json::from_str(include_str!("../../../plan/tables/format.json")).unwrap();
+    audit::check(&plan, &plan.encode(), &admit(&plan).unwrap().used, &schema);
+}
+
 #[cfg(feature = "desktop-audio")]
 #[test]
 fn desktop_audio_refuses_video_on_its_existing_node() {
