@@ -29,6 +29,8 @@ mod closing;
 mod engine;
 #[cfg(feature = "global-shortcuts")]
 mod hotkey;
+#[cfg(feature = "surfaces")]
+pub(crate) mod ime;
 mod keys;
 #[cfg(feature = "authored-tests")]
 mod observations;
@@ -326,6 +328,8 @@ pub unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
+    #[cfg(feature = "surfaces")]
+    ime: Box<ime::Ime>,
     #[cfg(feature = "shell")]
     kind: Option<shell::WindowKind>,
     #[cfg(feature = "resident")]
@@ -521,6 +525,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "global-shortcuts")]
     let mut app = app;
     let port = Box::new(Port {
+        #[cfg(feature = "surfaces")]
+        ime: Default::default(),
         #[cfg(feature = "shell")]
         kind: app.shell.as_ref().map(|s| s.kind),
         #[cfg(feature = "resident")]
@@ -586,6 +592,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         }
         port.targets.look.kept.hide(maximized);
     }
+    #[cfg(feature = "surfaces")]
+    ime::detach(hwnd);
     SetLastError(0);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*port as *const Port as isize);
     if GetLastError() != 0 {
@@ -768,6 +776,9 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     #[cfg(feature = "surfaces")]
     if hwnd == (*sender).hwnd {
+        if let Some(result) = (*sender).composition(message, wparam, lparam) {
+            return result;
+        }
         (*sender).points(message);
     }
     #[cfg(feature = "custom-sidebar")]

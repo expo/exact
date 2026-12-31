@@ -11,6 +11,7 @@ const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
 pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
     use exact_plan::{bytecode::instructions, SlotsId, StrId};
     let (module, mut any_send, mut app_send) = (&plan.facts.app_module, false, false);
+    let results: BTreeSet<_> = plan.mutations.iter().map(|row| row.slot).collect();
     for action in &plan.actions {
         // What each path has done with each result slot. Branches that exclude each other
         // may each do one of the two. Jumps only go forward.
@@ -27,8 +28,9 @@ pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
                 used = Some(mutation.slot);
                 app_send |=
                     module.enabled() && module.has_source(plan.str(StrId(op.args[1] as u32)));
-            } else if op.op == Opcode::StoreSlot && !plan.mutations.is_empty() {
-                used = Some(SlotsId(op.args[0] as u32));
+            } else if op.op == Opcode::StoreSlot {
+                let slot = SlotsId(op.args[0] as u32);
+                used = results.contains(&slot).then_some(slot);
             }
             if let Some(slot) = used {
                 let sends = op.op == Opcode::Send;
@@ -344,6 +346,7 @@ pub(super) fn page_request_template(
         "finite-args" => numeric && crate::resource::guarded(plan, None),
         "forced" => development || delivery && !bare,
         "draft" => draft,
+        "batch" => !plan.mutations.is_empty(),
         "decode-scalar" => decodes(&plan.facts.scalar_decoder),
         "decode-array" => decodes(&plan.facts.array_decoder),
         "resources" => !bare,
@@ -409,6 +412,7 @@ pub(super) fn page_request_template(
 fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
     let choices = [
         "instances",
+        "batch",
         "hydrate",
         "trace",
         "finite-args",
@@ -443,7 +447,7 @@ fn whole_template(source: &str, writes: bool) -> String {
     request_template(source, |choice| match choice {
         "draft" | "hydrate" | "live" | "instances" | "owners" | "keys" | "replies" | "handlers"
         | "preparation" => false,
-        "mixed" | "scheduled" | "writes" => writes,
+        "batch" | "mixed" | "scheduled" | "writes" => writes,
         _ => true,
     })
 }

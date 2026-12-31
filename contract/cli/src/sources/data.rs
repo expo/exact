@@ -498,7 +498,8 @@ impl Loader<'_, '_> {
             if linked || !name.starts_with("local/") || !module.declared.contains('.') {
                 // A whole-module import brings in only what TypeScript can call.
                 let callable = linked
-                    || contract_only(module).is_none()
+                    || module.kind != contract_syntax::ModuleKind::Event
+                        && contract_only(module).is_none()
                         && !unread.contains(module.declared.as_str())
                         && !presses.contains(module.declared.as_str());
                 module.imported |= all && callable || names.contains(&module.declared);
@@ -540,10 +541,8 @@ fn refused_operation(
             let on = format!("On {host}, ");
             Some(locate("startAudioRecording", needs_press("startAudioRecording", id, &on, Span::default())))
         }
-        // The Linux worker for app.ts sends no calls to a provider. The one on Windows has no way
-        // to open a page from a click.
         "@exact/notifications" if matches!(host, "linux" | "windows") => {
-            let calls = ["scheduleLocal", "cancelLocal", "setAppBadge", "clearAppBadge"];
+            let calls = ["setAppBadge", "clearAppBadge"];
             let name = calls.into_iter().find(|name| reads(name))?;
             Some(locate(name, super::name_error(
                 "contract-module-target-unsupported",
