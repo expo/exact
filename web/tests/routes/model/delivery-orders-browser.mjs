@@ -211,7 +211,19 @@ function setup({controlled, holdFrames, redirect}) {
       for (const [kind, arg, mode] of steps) {
         let result = 'delivered';
         if (kind === 'action') click(arg);
-        else if (kind === 'link') click('fragment-link');
+        else if (kind === 'link') {
+          // A click can enqueue the link behind the next timer. Deliver it before the next action.
+          const landed = new Promise(resolve => {
+            function changed(event) {
+              if (event.navigationType !== 'push' || current() !== arg) return;
+              navigation.removeEventListener('currententrychange', changed);
+              resolve();
+            }
+            navigation.addEventListener('currententrychange', changed);
+          });
+          click('fragment-link');
+          await landed;
+        }
         else if (kind === 'advance') {
           if (redirect) {
             const deadline = performance.now() + 1500;
@@ -281,6 +293,23 @@ function within(work, name) {
   ]).finally(() => clearTimeout(deadline));
 }
 
+async function plainLink(context, url) {
+  const page = await context.newPage();
+  await page.route(url, route => route.fulfill({contentType:'text/html', body:'<a href="/x#details">Details</a>'}));
+  await page.goto(url);
+  const entries = await page.evaluate(async () => {
+    history.pushState(null, '', '/a');
+    history.pushState(null, '', '/b');
+    navigation.addEventListener('navigate', event => event.intercept(), {once:true});
+    const landed = new Promise(resolve => navigation.addEventListener('currententrychange', () => resolve(), {once:true}));
+    document.querySelector('a').click();
+    await landed;
+    return navigation.entries().map(entry => entry.url.slice(location.origin.length));
+  });
+  await page.close();
+  return entries;
+}
+
 async function run(browser, engine, tree, root, profile, walk, controlled) {
   const holdFrames = walk.name === landing || arrivalOrders.includes(walk);
   const server = serve(join(root, 'delivery-' + walk.fixture, profile), seeds[tree]);
@@ -316,6 +345,11 @@ async function run(browser, engine, tree, root, profile, walk, controlled) {
     }
     if (steps.length) await play();
     if (controlled) {
+      if (walk.name === 'held fragment then push with draft') {
+        const entries = await within(plainLink(context, server.url.href), 'plain link');
+        assert.deepEqual(trace[0].entries.map(([url]) => url), entries, 'the link pushes the same entry as a plain page');
+        assert.deepEqual([trace[0].view, trace[0].value], ['/x', '7'], 'the linked visit shows the edit');
+      }
       const expected = expectedOrders[walk.name][tree === 'main' ? 'main' : 'rule'];
       const {address, view, focus, value, events} = trace.at(-1);
       assert.deepEqual([address, view], expected.slice(0, 2), walk.name + ' settles at its expected address and view');
