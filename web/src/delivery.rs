@@ -4,7 +4,6 @@
 #![forbid(unsafe_code)]
 
 use crate::diagnostic::{refusal, IO};
-use exact_delivery::DeliveryBootstrap;
 use exact_diag::Diagnostic;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -46,18 +45,11 @@ pub(crate) fn prepare(app_dir: &Path) -> Result<Option<Vec<u8>>, Box<Diagnostic>
             "Provide a readable UTF-8 delivery.json or remove it to disable web delivery",
         ))
     })?;
-    let (cfg, _) = DeliveryBootstrap::parse_and_validate(&raw).map_err(|e| {
+    let cfg = contract::delivery_bootstrap(app_dir, &raw).map_err(|e| {
         Box::new(refusal(
             IO,
             format!("Invalid delivery.json: {e}"),
             "Fix delivery.json fields or signed root_text (exact-trust-v1:root)",
-        ))
-    })?;
-    contract::check_delivery_domain(app_dir, &cfg.domain).map_err(|e| {
-        Box::new(refusal(
-            IO,
-            e,
-            "Sign a root with the id of the variant as its domain",
         ))
     })?;
     let canonical = serde_json::to_vec(&cfg).map_err(|e| {

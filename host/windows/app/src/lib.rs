@@ -58,8 +58,7 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     if !data.is_absolute() {
         return Err("LOCALAPPDATA is not a full path".into());
     }
-    let space = if app.dev { "dev" } else { "apps" };
-    Ok(data.join("Exact").join(space).join(&app.id))
+    Ok(app.data_dir(&data))
 }
 
 #[cfg(any(feature = "canvas-capture", feature = "query-files"))]

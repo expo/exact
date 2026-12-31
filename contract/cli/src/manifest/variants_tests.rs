@@ -83,8 +83,7 @@ fn without_a_variant_the_app_is_as_if_it_declared_none() {
     plain.as_object_mut().unwrap().remove("variants");
     apply(&mut released, None).unwrap();
     assert_eq!(released, plain);
-    apply(&mut plain, Some("dev")).unwrap();
-    assert_eq!(released, plain);
+    assert!(apply(&mut plain, Some("dev")).is_err());
 }
 
 #[test]
@@ -106,7 +105,18 @@ fn only_the_listed_members_differ_and_no_two_builds_install_over_each_other() {
         errors.map(|e| e.pointer).collect::<Vec<_>>()
     };
     assert_eq!(refused(|_| {}), [""; 0]);
-    let cases: [(fn(&mut Value), &str); 11] = [
+    let cases: [(fn(&mut Value), &str); 13] = [
+        (
+            |v| v["app"]["name"] = json!("NotesDev"),
+            "/variants/dev/name",
+        ),
+        (
+            |v| {
+                v["app"]["name"] = json!("A-B");
+                v["variants"]["dev"]["name"] = json!("A/B");
+            },
+            "/variants/dev/name",
+        ),
         (
             |v| v["variants"]["dev"]["grants"] = json!([]),
             "/variants/dev/grants",
@@ -163,4 +173,27 @@ fn only_the_listed_members_differ_and_no_two_builds_install_over_each_other() {
     for (change, at) in cases {
         assert_eq!(refused(change), [at]);
     }
+}
+
+#[test]
+fn a_scheme_that_ends_in_the_suffix_still_belongs_to_the_released_app() {
+    let mut json = app();
+    json["protocol_handlers"] = json!([
+        {"protocol":"notes.dev-1", "url":"/open?u=%s"},
+        {"protocol":"com.example.notes", "url":"/open?u=%s"}
+    ]);
+    let mut collision = json.clone();
+    apply(&mut json, Some("dev")).unwrap();
+    assert_eq!(
+        json["protocol_handlers"][0]["protocol"],
+        "notes.dev-1.dev-1"
+    );
+    assert_eq!(
+        json["protocol_handlers"][1]["protocol"],
+        "com.example.notes.dev-1"
+    );
+    collision["protocol_handlers"][1]["protocol"] = json!("notes");
+    assert!(apply(&mut collision, Some("dev"))
+        .unwrap_err()
+        .contains("notes.dev-1"));
 }

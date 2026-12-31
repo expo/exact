@@ -160,12 +160,33 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
     }
 }
 
-/// Without this, an app that declares no `variants` would be built as the released one.
+/// The app named by the command, if it has a manifest.
+pub fn variant_manifest(request: &exact_op::Request) -> Option<std::path::PathBuf> {
+    // Only these verbs have a path as their target.
+    let place = match request.verb {
+        "check" => request.string("stdin-as").or(request.target.as_deref()),
+        "test" | "verify" => request.target.as_deref(),
+        _ => None,
+    };
+    let start = request.cwd.join(place.unwrap_or("."));
+    start
+        .ancestors()
+        .map(|dir| dir.join("app.json"))
+        .find(|p| p.is_file())
+}
+
+/// Refuse before starting a build or attaching to a session.
 fn undeclared_variant(op: &spec::OpSpec, request: &exact_op::Request) -> Option<Diagnostic> {
     let takes = op.args.iter().any(|arg| arg.name == "variant");
     let given = takes.then(|| request.string("variant")).flatten();
     let chosen = contract::variant();
     let name = given.or(chosen.as_deref())?;
+    if request.args.get("bundle-id").is_some_and(Option::is_some) {
+        let why = format!(
+            "Omit --bundle-id with --variant. Set variants.{name}.idSuffix in app.json instead."
+        );
+        return Some(Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, why));
+    }
     let check = op.verb == "check";
     let grammar = ["grammar-textmate", "grammar-treesitter"];
     if check && grammar.iter().any(|flag| request.flag(flag))
@@ -173,43 +194,21 @@ fn undeclared_variant(op: &spec::OpSpec, request: &exact_op::Request) -> Option<
     {
         return None;
     }
-    // Only these verbs have a path as their target.
-    let place = match op.verb {
-        "check" => request.string("stdin-as").or(request.target.as_deref()),
-        "test" | "verify" => request.target.as_deref(),
-        _ => None,
-    };
-    let start = request.cwd.join(place.unwrap_or("."));
-    let file = start.ancestors().map(|dir| dir.join("app.json"));
-    let json = match file.filter_map(|path| std::fs::read(path).ok()).next() {
-        // The command itself reports a manifest that it cannot read.
-        Some(bytes) => Some(serde_json::from_slice::<Value>(&bytes).ok()?),
+    let json = match variant_manifest(request) {
+        Some(path) => serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok()?,
         None if given.is_none() && !matches!(op.verb, "build" | "dev") => return None,
-        None => None,
+        None => Value::Null,
     };
-    let declared = json.as_ref().map(|json| &json["variants"]);
-    if declared.is_some_and(|variants| variants.get(name).is_some()) {
-        return None;
-    }
-    let names = declared.and_then(Value::as_object);
-    let names: Vec<_> = names.into_iter().flat_map(|all| all.keys()).collect();
-    let expected = if names.is_empty() {
-        "a name in `variants` of app.json, which declares none".to_owned()
-    } else {
-        format!("one of {names:?}")
-    };
+    let message = exact_module_schema::local::variant::selected(&json["variants"], name).err()?;
     Some(
-        Diagnostic::new(
-            ids::CLI_ARGUMENT_MALFORMED,
-            format!("app.json declares no variant `{name}`"),
-        )
-        .lost("The command did not start.")
-        .expected(expected)
-        .fix(Fix::command(
-            "Read how to declare a variant",
-            Applicability::None,
-            ["exact", "help", "build"],
-        )),
+        Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, message)
+            .lost("The command did not start.")
+            .expected("a name declared in `variants` of app.json")
+            .fix(Fix::command(
+                "Read how to declare a variant",
+                Applicability::None,
+                ["exact", "help", "build"],
+            )),
     )
 }
 

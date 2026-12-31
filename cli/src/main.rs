@@ -36,16 +36,19 @@ fn choose_variant() {
         .skip(1)
         .filter_map(|word| word.into_string().ok())
         .collect();
-    if !args.iter().any(|word| word.starts_with("--variant")) {
+    if contract::variant().is_none() && !args.iter().any(|word| word.starts_with("--variant")) {
         return;
     }
     let parsed = std::env::current_dir()
         .ok()
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok());
     // The word can also be the value of another argument of a verb without this one.
-    let variant = parsed.and_then(|(_, request)| request.args.get("variant").cloned().flatten());
-    if let Some(exact_op::Arg::String(name)) = variant {
+    let Some((_, request)) = parsed else { return };
+    if let Some(Some(exact_op::Arg::String(name))) = request.args.get("variant") {
         std::env::set_var(contract::VARIANT, name);
+    } else if request.verb == "check" && exact_cli::variant_manifest(&request).is_none() {
+        // A standalone Contract file has no build identity to inherit.
+        std::env::remove_var(contract::VARIANT);
     }
 }
 

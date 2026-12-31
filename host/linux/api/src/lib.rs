@@ -230,6 +230,11 @@ pub use presenter::{
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
+/// The folder for an installed app or development session below the Exact data root.
+pub fn app_dir(root: &Path, id: &str, dev: bool) -> std::path::PathBuf {
+    root.join(if dev { "dev" } else { "apps" }).join(id)
+}
+
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, Refusals> {
     describe_inner(root, plan, dev, None)
 }

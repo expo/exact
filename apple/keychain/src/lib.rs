@@ -13,7 +13,7 @@ mod security;
 mod unlocks;
 
 pub use guard::{Accessible, Guard, Protection, Unlock};
-pub use kept::KeptStore;
+pub use kept::{kept_service, KeptStore};
 #[cfg(unix)]
 pub use lease::keep_readable_with;
 pub use lease::{

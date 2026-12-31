@@ -59,8 +59,8 @@ impl Setting {
                     .read_to_end(&mut data)
             })
             .map_err(|e| format!("{name}: {e}"))?;
-        let (mut boot, _) =
-            DeliveryBootstrap::parse_and_validate(&data).map_err(|e| format!("{name}: {e}"))?;
+        let mut boot =
+            contract::delivery_bootstrap(root, &data).map_err(|e| format!("{name}: {e}"))?;
         if drawing::setting(root)?.is_some() {
             let live = match self {
                 Self::NextLaunch {} => false,

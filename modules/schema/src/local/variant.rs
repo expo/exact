@@ -39,10 +39,8 @@ const SHARED_SCHEMES: [&str; 28] = [
 ];
 
 /// Members that can spell an id of the app. The id in them follows the variant.
-const NAMES_THE_APP: [&str; 8] = [
-    "/id",
+const NAMES_THE_APP: [&str; 6] = [
     "/auth/callback",
-    "/protocol_handlers",
     "/host/ios/appGroups",
     "/host/ios/keychainGroups",
     "/host/ios/urlSchemes",
@@ -62,19 +60,16 @@ pub fn apply_variant(json: &mut Value) -> Result<(), String> {
 
 /// Gives `json` the identity of the variant `name`, and takes `variants` out of it.
 pub fn apply(json: &mut Value, name: Option<&str>) -> Result<(), String> {
-    let Some(variants) = json
+    let variants = json
         .as_object_mut()
-        .and_then(|members| members.remove("variants"))
-    else {
-        return Ok(());
-    };
-    let Some(name) = name else {
-        return Ok(());
-    };
-    let Some(variant) = variants.get(name) else {
-        return Err(undeclared(&variants, name));
-    };
-    let suffix = variant["idSuffix"].as_str().unwrap_or_default();
+        .and_then(|m| m.remove("variants"))
+        .unwrap_or_default();
+    let Some(name) = name else { return Ok(()) };
+    let variant = selected(&variants, name)?;
+    let suffix = variant["idSuffix"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Set variants.{name}.idSuffix in app.json."))?;
     let id = |json: &Value, at: &str| json.pointer(at)?.as_str().map(str::to_owned);
     let mut ids: Vec<_> = ["/app/id", "/host/ios/bundleId"]
         .into_iter()
@@ -87,19 +82,46 @@ pub fn apply(json: &mut Value, name: Option<&str>) -> Result<(), String> {
             follow(value, &ids, suffix);
         }
     }
-    let handlers = json
-        .pointer_mut("/protocol_handlers")
-        .and_then(Value::as_array_mut);
-    for handler in handlers.into_iter().flatten() {
-        if let Some(Value::String(scheme)) = handler.get_mut("protocol") {
-            let plain = scheme.trim_end_matches(':').to_ascii_lowercase();
-            let own = !plain.starts_with("web+") && !SHARED_SCHEMES.contains(&plain.as_str());
-            if own && !plain.ends_with(&suffix.to_ascii_lowercase()) {
+    let plain = |s: &str| s.trim_end_matches(':').to_ascii_lowercase();
+    let mut schemes: std::collections::BTreeSet<_> =
+        ["/host/ios/urlSchemes", "/host/macos/urlSchemes"]
+            .into_iter()
+            .filter_map(|at| json.pointer(at)?.as_array())
+            .flatten()
+            .filter_map(|v| v.as_str().map(plain))
+            .collect();
+    if let Some(handlers) = json
+        .get_mut("protocol_handlers")
+        .and_then(Value::as_array_mut)
+    {
+        let originals = handlers.iter().filter_map(|h| h["protocol"].as_str());
+        schemes.extend(originals.map(plain));
+        for handler in handlers {
+            let Some(original) = handler["protocol"].as_str().map(plain) else {
+                continue;
+            };
+            if original.starts_with("web+") || SHARED_SCHEMES.contains(&original.as_str()) {
+                continue;
+            }
+            // Only an actual id substitution counts. A literal ending in the suffix is still the original.
+            follow(handler, &ids, suffix);
+            let Value::String(scheme) = &mut handler["protocol"] else {
+                continue;
+            };
+            if plain(scheme) == original {
                 *scheme = format!("{}{suffix}", scheme.trim_end_matches(':'));
+            }
+            if !schemes.insert(plain(scheme)) {
+                return Err(format!(
+                    "The scheme {scheme} is already declared. Change variants.{name}.idSuffix or the scheme."
+                ));
             }
         }
     }
-    for at in ["/app/id", "/host/ios/bundleId"] {
+    if json.get("id").is_none() {
+        json["id"] = json.get("start_url").unwrap_or(&json["app"]["id"]).clone();
+    }
+    for at in ["/app/id", "/host/ios/bundleId", "/id"] {
         if let Some(Value::String(id)) = json.pointer_mut(at) {
             id.push_str(suffix);
         }
@@ -140,13 +162,24 @@ pub fn apply(json: &mut Value, name: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn undeclared(variants: &Value, name: &str) -> String {
-    let names = variants.as_object().into_iter().flat_map(Map::keys);
-    let names: Vec<_> = names.map(|name| format!("`{name}`")).collect();
-    format!(
-        "app.json declares no variant `{name}`. Choose {} or declare it in `variants`.",
-        names.join(", ")
-    )
+/// Command startup and every rebuild must agree even if the declaration disappears.
+pub fn selected<'a>(variants: &'a Value, name: &str) -> Result<&'a Value, String> {
+    variants.get(name).ok_or_else(|| {
+        let mut message = format!("app.json declares no variant `{name}`");
+        let names: Vec<_> = variants
+            .as_object()
+            .into_iter()
+            .flat_map(Map::keys)
+            .map(|n| format!("`{n}`"))
+            .collect();
+        if !names.is_empty() {
+            message.push_str(&format!(
+                ". Choose {} or declare it in `variants`.",
+                names.join(", ")
+            ));
+        }
+        message
+    })
 }
 
 /// Puts `suffix` after each of `ids` in the strings of `value`, where it stands as a whole.

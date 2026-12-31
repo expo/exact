@@ -1,8 +1,7 @@
 //! A development build of an app beside the released one (`variants` in app.json).
 
-#[cfg(target_os = "linux")]
 use crate::mobile::{common::Fixture, linux_bootstrap};
-use crate::{run, Files};
+use crate::Scratch;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,17 +14,25 @@ const SOURCE: &[u8] = b"api notes:
 component App:
   state draft = \"\" persist
   resource note = notes.first() else empty()
+  action save:
+    draft = note
   view:
-    text note
+    column:
+      text draft
+      button \"Save\" press=save
 ";
 
 const HOSTS: [&str; 5] = ["ios", "macos", "android", "linux", "web"];
 
-fn manifest() -> Vec<u8> {
+fn manifest() -> Value {
     json!({
         "app": { "id": "org.example.notes", "name": "Notes" },
         "name": "Notes",
-        "id": "org.example.notes",
+        "id": "/notes",
+        "host": {
+            "ios": { "bundleId": "org.example.notes-ios" },
+            "android": { "applicationId": "org.example.notes_android" }
+        },
         "start_url": "/",
         "icons": [{ "src": "assets/icon.svg", "type": "image/svg+xml" }],
         "env": ["API_URL"],
@@ -38,15 +45,12 @@ fn manifest() -> Vec<u8> {
             }
         }
     })
-    .to_string()
-    .into_bytes()
 }
 
 const ICON: &[u8] =
     b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0 0h8v8z\"/></svg>";
 
-/// `exact` as a person starts it, which a call of [`run`] cannot show: the process chooses the
-/// variant before it does anything else.
+/// Only the command process can choose a variant for all its readers.
 fn exact(app: &Path, args: &[&str]) -> (bool, Value) {
     exact_with("", app, args)
 }
@@ -65,108 +69,136 @@ fn exact_with(variant: &str, app: &Path, args: &[&str]) -> (bool, Value) {
     (out.status.success(), json)
 }
 
-/// What each host's builder reads from the app in `EXACT_TEST_APP`.
-#[test]
-#[ignore = "runs in a process of its own, started by the next test"]
-fn identities() {
-    let app = std::env::var_os("EXACT_TEST_APP").unwrap();
-    let app = Path::new(&app);
-    let source = app.join("app.contract");
-    let plan = |host| match contract::compile_path_ported_for_target(&source, host).unwrap() {
-        contract::PortCompiled::Ordinary(plan, _) => plan,
-        _ => panic!("a collection"),
-    };
-    let mac = exact_macos::MacosAppConfig::load(app).unwrap();
-    let manifest = contract::Manifest::read(app).unwrap();
-    let ios = exact_apple_stamp::plist::declared_bundle_id(&manifest);
-    let linux = exact_linux_api::describe(app, &plan("linux"), false).unwrap();
-    let grants = |host| format!("{:?}", plan(host)).contains("https://staging.example/v1/first");
-    let read = json!({
-        "macos": [mac.bundle_id, mac.name, mac.url_schemes],
-        "ios": [ios, manifest.name],
-        "android": [exact_android_tool::app_package(app).unwrap(), manifest.name],
-        // `exact/apps/<id>` below the data folder of the person is the folder of the app.
-        "linux": [linux.id, linux.name],
-        "plans": HOSTS.map(|host| plan(host).app_id),
-        "staging": HOSTS.map(grants),
-        "output": contract::for_variant("macos"),
-        "updates": (["org.example.notes", "org.example.notes.dev"]
-            .map(|domain| contract::check_delivery_domain(app, domain).is_ok())),
-    });
-    println!("identities {read}");
-}
+const HI: &[u8] = b"component App:\n  view:\n    text \"Hi\"\n";
+const PLAIN: &[u8] = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
 
-#[test]
-fn a_variant_is_another_app_on_every_host() {
-    // The domain of an update stream is `app.id`, whatever the stores call the app.
-    let mut app: Value = serde_json::from_slice(&manifest()).unwrap();
-    app["host"] = json!({
-        "ios": { "bundleId": "org.example.notes-ios" },
-        "android": { "applicationId": "org.example.notes_android" }
-    });
-    let app = app.to_string();
-    let files: Files = &[
-        ("app.contract", SOURCE),
-        ("app.json", app.as_bytes()),
+fn notes(source: &[u8]) -> Scratch {
+    Scratch::new(&[
+        ("app.contract", source),
+        ("app.json", manifest().to_string().as_bytes()),
         (".env", b"API_URL=https://notes.example/v1"),
         ("assets/icon.svg", ICON),
-    ];
-    let (_, dir) = run("exact version", files);
-    let read = |variant: &str| -> Value {
-        let out = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "variants::identities",
-                "--exact",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env("EXACT_TEST_APP", &dir.0)
+    ])
+}
+
+/// Each host reads the same app in the two environments that the builds inherit.
+#[test]
+fn a_variant_is_another_app_on_every_host() {
+    for variant in ["", "dev"] {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["variants::identities::", "--ignored"])
             .env("EXACT_VARIANT", variant)
-            .output()
+            .status()
             .unwrap();
-        let text = String::from_utf8(out.stdout).unwrap();
-        let at = text.find("identities {");
-        let at = at.unwrap_or_else(|| panic!("{text}{}", String::from_utf8_lossy(&out.stderr)));
-        let line = text[at..].lines().next().unwrap();
-        serde_json::from_str(&line["identities ".len()..]).unwrap()
-    };
-    let expected = |id: &str, name: &str, scheme: &str, staging: bool, output: &str| {
-        json!({
-            "macos": [id, name, [scheme]],
-            "ios": [id.replace("notes", "notes-ios"), name],
-            "android": [id.replace("notes", "notes_android"), name],
-            "linux": [id, name],
-            "plans": (vec![id; HOSTS.len()]),
-            "staging": (vec![staging; HOSTS.len()]),
-            "output": output,
-            "updates": [!staging, true],
-        })
-    };
-    assert_eq!(
-        read(""),
-        expected("org.example.notes", "Notes", "notes", false, "macos")
-    );
-    assert_eq!(
-        read("dev"),
-        expected(
-            "org.example.notes.dev",
-            "Notes Dev",
-            "notes.dev",
-            true,
-            "macos-dev"
-        )
-    );
+        assert!(status.success());
+    }
+}
+
+mod identities {
+    use super::*;
+
+    fn build() -> (Scratch, &'static str, &'static str) {
+        match std::env::var("EXACT_VARIANT").as_deref() {
+            Ok("dev") => (notes(SOURCE), ".dev", "Notes Dev"),
+            _ => (notes(SOURCE), "", "Notes"),
+        }
+    }
+
+    #[test]
+    #[ignore = "run in both build environments"]
+    fn linux_data_and_compiled_plans() {
+        let (app, suffix, name) = build();
+        let id = format!("org.example.notes{suffix}");
+        let source = app.0.join("app.contract");
+        for host in HOSTS {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&source, host).unwrap()
+            else {
+                panic!("a collection")
+            };
+            assert_eq!(plan.app_id, id, "{host}");
+            let staging = format!("{plan:?}").contains("https://staging.example/v1/first");
+            assert_eq!(staging, suffix == ".dev", "{host}");
+            if host == "linux" {
+                let linux = exact_linux_api::describe(&app.0, &plan, false).unwrap();
+                assert_eq!(linux.name, name);
+                let data = exact_linux_api::app_dir(&app.0, &linux.id, linux.dev);
+                assert_eq!(data, app.0.join("apps").join(&id));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "run in both build environments"]
+    fn windows_data() {
+        let (app, suffix, _) = build();
+        let windows = exact_windows_api::describe(&app.0, false).unwrap();
+        let data = app.0.join(format!("Exact/apps/org.example.notes{suffix}"));
+        assert_eq!(windows.data_dir(&app.0), data);
+    }
+
+    #[test]
+    #[ignore = "run in both build environments"]
+    fn apple_keychain_and_extensions() {
+        use exact_apple_stamp::{
+            plist::{declared_bundle_id, Entitlements},
+            SdkTarget,
+        };
+        let (app, suffix, name) = build();
+        let mac = exact_macos::MacosAppConfig::load(&app.0).unwrap();
+        assert_eq!(mac.name, name);
+        assert_eq!(mac.url_schemes, [format!("notes{suffix}")]);
+        assert_eq!(
+            exact_apple_keychain::kept_service(&mac.bundle_id),
+            format!("org.example.notes{suffix}/exact.secrets")
+        );
+        let manifest = contract::Manifest::read(&app.0).unwrap();
+        let ios = declared_bundle_id(&manifest).unwrap();
+        let signed = Entitlements::new(&manifest, ios, SdkTarget::Device, false, false, false);
+        let id = format!("org.example.notes-ios{suffix}");
+        assert_eq!(
+            signed.widget_extension(&manifest).bundle_id(),
+            format!("{id}.widgets")
+        );
+        assert_eq!(
+            signed.share_extension(&manifest).bundle_id(),
+            format!("{id}.share")
+        );
+    }
+
+    #[test]
+    #[ignore = "run in both build environments"]
+    fn android_package() {
+        let (app, suffix, name) = build();
+        let settings = || exact_android_tool::hybrid_settings(&app.0, false);
+        let android = settings().unwrap();
+        assert_eq!(
+            android.split(':').nth(1).unwrap(),
+            format!("org.example.notes_android{suffix}")
+        );
+        assert!(android.ends_with(name));
+        if suffix.is_empty() {
+            return;
+        }
+        // The last settings read before exact dev android installs a rebuilt APK.
+        let path = app.0.join("app.json");
+        for edited in [
+            br#"{"app":{"id":"org.example.notes","name":"Notes"},"variants":{}}"#.as_slice(),
+            PLAIN,
+        ] {
+            std::fs::write(&path, edited).unwrap();
+            let why = settings().unwrap_err();
+            assert!(why.contains("app.json declares no variant `dev`"), "{why}");
+        }
+        std::fs::remove_file(path).unwrap();
+        assert!(settings().is_err());
+        assert!(exact_macos::MacosAppConfig::load(&app.0).is_err());
+    }
 }
 
 #[test]
 fn both_builds_of_a_page_stand_beside_each_other() {
-    let files: Files = &[
-        ("app.contract", SOURCE),
-        ("app.json", &manifest()),
-        (".env", b"API_URL=https://notes.example/v1"),
-        ("assets/icon.svg", ICON),
-    ];
-    let (_, dir) = run("exact version", files);
+    let dir = notes(SOURCE);
     let built = |args: &[&str]| {
         let (passed, out) = exact(&dir.0, args);
         assert!(passed, "{out}");
@@ -182,14 +214,15 @@ fn both_builds_of_a_page_stand_beside_each_other() {
     let dev = built(&["build", "web", "--variant", "dev"]);
     let app = built(&["build", "web"]);
     // The second build leaves the first in place.
-    assert_eq!(
-        identity(&dev),
-        (json!("org.example.notes.dev"), json!("Notes Dev"))
-    );
-    assert_eq!(identity(&app), (json!("org.example.notes"), json!("Notes")));
+    assert_eq!(identity(&dev), (json!("/notes.dev"), json!("Notes Dev")));
+    assert_eq!(identity(&app), (json!("/notes"), json!("Notes")));
 
     let before = files_of(&app);
-    let mut json: Value = serde_json::from_slice(&manifest()).unwrap();
+    for (bundle, id) in [(&app, "org.example.notes"), (&dev, "org.example.notes.dev")] {
+        let page = std::fs::read_to_string(bundle.join("index.html")).unwrap();
+        assert!(page.contains(&format!("exact:persist:v1:{id}:")), "{id}");
+    }
+    let mut json = manifest();
     json.as_object_mut().unwrap().remove("variants");
     std::fs::write(dir.0.join("app.json"), json.to_string()).unwrap();
     assert!(
@@ -217,17 +250,7 @@ fn files_of(bundle: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 
 #[test]
 fn a_variant_that_no_one_declared_starts_nothing() {
-    let plain: Files = &[
-        (
-            "app.contract",
-            b"component App:\n  view:\n    text \"Hi\"\n",
-        ),
-        (
-            "app.json",
-            br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#,
-        ),
-    ];
-    let (_, dir) = run("exact version", plain);
+    let dir = Scratch::new(&[("app.contract", HI), ("app.json", PLAIN)]);
     for verb in [
         &["build", "web"][..],
         &["dev", "web", "--once"],
@@ -243,18 +266,13 @@ fn a_variant_that_no_one_declared_starts_nothing() {
 
 #[test]
 fn the_environment_chooses_a_variant_only_for_commands_about_an_app() {
-    let page: &[u8] = b"component App:\n  view:\n    text \"Hi\"\n";
-    let files: Files = &[
-        ("plain/app.contract", page),
-        (
-            "plain/app.json",
-            br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#,
-        ),
-        ("lone/app.contract", page),
-        ("app/app.contract", page),
-        ("app/app.json", &manifest()),
-    ];
-    let (_, dir) = run("exact version", files);
+    let dir = Scratch::new(&[
+        ("plain/app.contract", HI),
+        ("plain/app.json", PLAIN),
+        ("lone/app.contract", HI),
+        ("app/app.contract", HI),
+        ("app/app.json", manifest().to_string().as_bytes()),
+    ]);
     // These verbs have no `--variant`, and `verify` has no host.
     for args in [&["push"][..], &["verify"], &["open", "/"]] {
         let (passed, out) = exact_with("dev", &dir.0.join("plain"), args);
@@ -287,15 +305,7 @@ fn the_environment_chooses_a_variant_only_for_commands_about_an_app() {
 
 #[test]
 fn a_windows_build_of_a_variant_has_a_folder_of_its_own() {
-    let files: Files = &[
-        (
-            "app.contract",
-            b"component App:\n  view:\n    text \"Hi\"\n",
-        ),
-        ("app.json", &manifest()),
-        ("assets/icon.svg", ICON),
-    ];
-    let (_, dir) = run("exact version", files);
+    let dir = notes(HI);
     let program = |args: &[&str]| {
         let (passed, out) = exact(&dir.0, &[&["build", "windows", "--plan"], args].concat());
         assert!(passed, "{out}");
@@ -312,7 +322,7 @@ fn a_windows_build_of_a_variant_has_a_folder_of_its_own() {
 
 #[test]
 fn a_store_package_keeps_the_identity_of_its_approved_input() {
-    let (_, dir) = run("exact version", &[("app.json", &manifest())]);
+    let dir = notes(HI);
     let digest = "a".repeat(64);
     let approved = ["--store-input", "input", "--expect", &digest];
     let build = ["build", "ios", "--release", "--profile", "app-store"];
@@ -337,27 +347,16 @@ fn a_store_package_keeps_the_identity_of_its_approved_input() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_variant_refuses_the_update_stream_of_the_app() {
-    let stream = |domain: &str| {
-        let mut signed = Fixture::new();
-        signed.root.domain = domain.into();
-        linux_bootstrap(&mut signed).to_string()
-    };
     let app = json!({
         "app": { "id": "test.app", "name": "Example" },
         "host": { "linux": { "updates": { "mode": "nextLaunch" } } },
         "variants": { "dev": { "idSuffix": ".dev", "name": "Example Dev" } }
     })
     .to_string();
-    let plan = |variant: &[&str], streams: Files| {
-        let mut files: Vec<(&str, &[u8])> = vec![
-            (
-                "app.contract",
-                b"component App:\n  view:\n    text \"Hi\"\n",
-            ),
-            ("app.json", app.as_bytes()),
-        ];
+    let plan = |variant: &[&str], streams: crate::Files| {
+        let mut files = vec![("app.contract", HI), ("app.json", app.as_bytes())];
         files.extend(streams);
-        let (_, dir) = run("exact version", &files);
+        let dir = Scratch::new(&files);
         let line = [&["build", "linux", "--release", "--plan"], variant].concat();
         let (passed, out) = exact(&dir.0, &line);
         (
@@ -366,7 +365,10 @@ fn a_variant_refuses_the_update_stream_of_the_app() {
             out,
         )
     };
-    let (base, own) = (stream("test.app"), stream("test.app.dev"));
+    let (base, own) = (
+        stream("test.app", 7, "linux"),
+        stream("test.app.dev", 8, "linux"),
+    );
     let (base, own) = (base.as_bytes(), own.as_bytes());
     let dev = &["--variant", "dev"][..];
 
@@ -382,4 +384,55 @@ fn a_variant_refuses_the_update_stream_of_the_app() {
     // A variant without a stream of its own takes no updates.
     let (passed, domain, out) = plan(dev, &[("delivery.json", base)]);
     assert!(passed && domain.is_null(), "{out}");
+}
+
+#[test]
+fn a_bundle_override_cannot_undo_a_variant() {
+    let dir = notes(HI);
+    for args in [&["build", "macos", "--plan"][..], &["dev", "ios", "--once"]] {
+        let both = ["--bundle-id", "org.example.notes", "--variant", "dev"];
+        let (passed, out) = exact(&dir.0, &[args, &both].concat());
+        assert!(!passed && out.to_string().contains("idSuffix"), "{out}");
+    }
+}
+
+fn stream(domain: &str, seed: u8, target: &str) -> String {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let mut f = Fixture::new();
+    f.root.domain = domain.into();
+    f.key = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+    for role in [&mut f.root.root, &mut f.root.targets, &mut f.root.timestamp] {
+        let key = &mut role.keys[0];
+        key.public_key = f.key.public_key().as_ref().try_into().unwrap();
+        key.key_id = exact_trust::key_id(&key.public_key);
+    }
+    let mut boot = linux_bootstrap(&mut f);
+    boot["target"] = json!(target);
+    boot.to_string()
+}
+
+#[test]
+fn signed_updates_require_distinct_domains_and_keys() {
+    let released = stream("org.example.notes", 7, "web");
+    let dev = stream("org.example.notes.dev", 8, "web");
+    let shared = stream("org.example.notes", 8, "web");
+    let dir = notes(HI);
+    // The domain is reserved even before the variant has its own signed file.
+    std::fs::write(dir.0.join("delivery.json"), &dev).unwrap();
+    let (passed, out) = exact(&dir.0, &["build", "web"]);
+    assert!(
+        !passed && out.to_string().contains("delivery.dev.json"),
+        "{out}"
+    );
+    std::fs::write(dir.0.join("delivery.dev.json"), &dev).unwrap();
+    for (root, expected) in [(&released, true), (&dev, false), (&shared, false)] {
+        std::fs::write(dir.0.join("delivery.json"), root).unwrap();
+        let (passed, out) = exact(&dir.0, &["build", "web"]);
+        assert_eq!(passed, expected, "{out}");
+        if !passed {
+            assert!(out.to_string().contains("delivery.dev.json"), "{out}");
+        }
+        let (passed, out) = exact_with("dev", &dir.0, &["build", "web"]);
+        assert_eq!(passed, expected, "{out}");
+    }
 }

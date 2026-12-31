@@ -126,12 +126,14 @@ exact build macos
 exact build macos --variant dev
 ```
 
-The first command builds Notes, `org.example.notes`, in `.exact/build/macos`. The second builds Notes Dev, `org.example.notes.dev`, in `.exact/build/macos-dev`. Every host builds a variant in the same way, and its default output folder also ends in `-dev`. For the other commands, such as `exact push`, set `EXACT_VARIANT=dev`. A name that `variants` lacks is refused, and a build without a variant is the same as if the key were absent.
+The first command builds Notes, `org.example.notes`, in `.exact/build/macos`. The second builds Notes Dev, `org.example.notes.dev`, in `.exact/build/macos-dev`. Every host builds a variant in the same way, and its default output folder also ends in `-dev`. For the other commands, such as `exact push`, set `EXACT_VARIANT=dev`. A build without a variant is the same as if the key were absent.
+
+The command refuses an undeclared variant. If you remove the selected variant while `exact dev` is running, it keeps the last good build until you restore the declaration. To change the bundle id, edit the variant’s `idSuffix`. The command refuses `--bundle-id` with a variant.
 
 A variant can set these members and no others:
 
-- `idSuffix`, required, follows `app.id`, `host.ios.bundleId` and `host.android.applicationId`, where a hyphen becomes an underscore. Start it with a dot and a letter.
-- `name`, required, replaces `app.name`, `name` and `short_name`.
+- `idSuffix`, required, follows `app.id`, `host.ios.bundleId` and `host.android.applicationId`, where a hyphen becomes an underscore. Start it with a dot and a letter. The web manifest gets the suffix too, so `/notes` becomes `/notes.dev`.
+- `name`, required, replaces `app.name`, `name` and `short_name`. Choose names that produce distinct filenames. For example, `NotesDev` and `Notes Dev` both produce `NotesDev.app` on macOS.
 - `icons` replaces `icons`, `color_scheme_dark.icons` and `host.ios.icon`.
 - `host.ios.icon` is the variant's own Icon Composer project. As in the app itself, it makes `exact check` without a host include iOS.
 - `env` gives values to settings that the app lists in [`env`](#data-build-and-run). They come before `.env.local` and `.env`, and after the process environment.
@@ -139,7 +141,7 @@ A variant can set these members and no others:
 These follow the id, so the builds do not share them:
 
 - The data folder, the preferences, and the Keychain service of `@exact/secrets`.
-- The schemes in `protocol_handlers`: `notes` becomes `notes.dev`. A scheme that many apps serve, such as `mailto`, and one that starts with `web+` stay as they are.
+- Each custom scheme in `protocol_handlers` gets the suffix once. For example, `notes` becomes `notes.dev` and an original `notes.dev` becomes `notes.dev.dev`. The build refuses a scheme that would collide with a declared one. A scheme that many apps serve, such as `mailto`, and one that starts with `web+` stay as they are.
 - The App Groups, Keychain groups, `urlSchemes` and `auth.callback` that contain the app's id: `group.org.example.notes` becomes `group.org.example.notes.dev`. The builds share a group or scheme that does not contain it.
 - The ids of the app's extensions and its watch app.
 - The topic of a push on Apple platforms, which is the bundle id.
@@ -148,7 +150,7 @@ Register what a service knows by id again for the variant: its App ID, App Group
 
 A Rust data source gets the id of the build. If yours returns an id of its own from `app_id`, remove that function. Otherwise a variant is refused, because the two ids differ.
 
-Signed updates also belong to one identity. The app reads `delivery.json`, and the variant `dev` reads `delivery.dev.json`, whose `domain` must be `org.example.notes.dev`, the variant's `app.id`, even if a store id differs from it. Each build therefore refuses the updates of the other. A variant without this file takes no signed updates.
+Signed updates also belong to one identity. The app reads `delivery.json`, and the variant `dev` reads `delivery.dev.json`, whose `domain` must be `org.example.notes.dev`, the variant's `app.id`, even if a store id differs from it. Give every build its own signing keys and domain. The released app refuses any domain reserved for a variant, and each build checks its keys against the other declared builds’ files. A variant without its own file takes no signed updates.
 
 `--store-input` and `--from-export` refuse a variant, because the approved input fixes the identity.
 

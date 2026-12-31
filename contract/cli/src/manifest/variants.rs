@@ -23,19 +23,96 @@ pub fn delivery_file(app: &Path) -> PathBuf {
     })
 }
 
-/// An update stream names its domain. A variant with a domain of its own refuses the updates of
-/// the app and of every other variant, and they refuse its updates.
-pub fn check_delivery_domain(app: &Path, domain: &str) -> Result<(), String> {
-    let Some(variant) = variant() else {
-        return Ok(());
-    };
-    let id = super::Manifest::read(app)?.id;
-    if domain == id {
-        return Ok(());
+/// Check the signed root against the identities and keys of the other builds.
+#[cfg(feature = "exact-delivery")]
+pub fn delivery_bootstrap(
+    app: &Path,
+    raw: &[u8],
+) -> Result<exact_delivery::DeliveryBootstrap, String> {
+    use exact_delivery::DeliveryBootstrap;
+    use std::io::Read;
+    let (boot, root) = DeliveryBootstrap::parse_and_validate(raw).map_err(|e| e.to_string())?;
+    let (manifest, bytes) = super::Manifest::read_with_source(app)?;
+    if !manifest.declared {
+        return Ok(boot);
     }
-    Err(format!(
-        "delivery.{variant}.json: sign an update root for the domain {id:?}. With {domain:?}, this build and another one could install each other's updates."
-    ))
+    let json: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let Some(variants) = json["variants"].as_object() else {
+        return Ok(boot);
+    };
+    let chosen = variant();
+    let id = manifest.id;
+    if let Some(name) = chosen.as_ref().filter(|_| boot.domain != id) {
+        return Err(format!(
+            "Match the domain of delivery.{name}.json to {id}, the id of the variant."
+        ));
+    }
+    let keys = [root.root, root.targets, root.timestamp]
+        .into_iter()
+        .flat_map(|role| role.keys)
+        .map(|k| k.public_key)
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in std::iter::once(None).chain(variants.keys().map(Some)) {
+        if name == chosen.as_ref() {
+            continue;
+        }
+        let file = match name {
+            None => "delivery.json".to_string(),
+            Some(name) => {
+                let suffix = variants[name]["idSuffix"].as_str().unwrap();
+                if chosen.is_none() && boot.domain == format!("{id}{suffix}") {
+                    return Err(format!(
+                        "The domain {id}{suffix} belongs to delivery.{name}.json. Sign delivery.json for {id}."
+                    ));
+                }
+                format!("delivery.{name}.json")
+            }
+        };
+        let mut bytes = Vec::new();
+        match std::fs::File::open(app.join(&file)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("Read {file}: {e}")),
+            Ok(f) => f
+                .take(exact_delivery::BOOTSTRAP_LIMIT as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("Read {file}: {e}"))?,
+        };
+        let (_, other) = DeliveryBootstrap::parse_for_launch(&bytes)
+            .map_err(|e| format!("Check {file}: {e}"))?;
+        if other.domain == boot.domain
+            || [other.root, other.targets, other.timestamp]
+                .into_iter()
+                .flat_map(|role| role.keys)
+                .any(|k| keys.contains(&k.public_key))
+        {
+            return Err(format!(
+                "Use a different update domain and signing keys from {file}."
+            ));
+        }
+    }
+    Ok(boot)
+}
+
+#[path = "../../../../host/windows/api/src/filename.rs"]
+mod filename;
+
+/// The Mac executable and bundle stem, or the fallback identifier derived from a folder name.
+pub fn macos_name(raw: &str, extra: char, fallback: &str) -> String {
+    let mut name: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == extra)
+        .collect();
+    if name.is_empty() {
+        name.push_str(fallback);
+    }
+    name
+}
+
+fn product_names(name: &str) -> [String; 2] {
+    [
+        macos_name(name, '_', "ExactApp").to_ascii_lowercase(),
+        filename::windows_name(name).to_lowercase(),
+    ]
 }
 
 /// What the schema cannot say: that no two builds install over each other, and that `env` gives
@@ -52,7 +129,7 @@ pub(super) fn check(json: &Value, issues: &mut Issues<'_>) {
         .collect();
     let mut names: Vec<_> = [&json["app"]["name"], &json["name"], &json["short_name"]]
         .into_iter()
-        .filter_map(|name| name.as_str().map(str::to_owned))
+        .filter_map(|name| name.as_str().map(product_names))
         .collect();
     let mut suffixes = Vec::new();
     for (key, variant) in variants {
@@ -66,13 +143,15 @@ pub(super) fn check(json: &Value, issues: &mut Issues<'_>) {
             issues.add("manifest-value", format!("{at}/idSuffix"), why);
         }
         suffixes.push(suffix);
-        let name = variant["name"].as_str().unwrap_or_default();
-        if names.iter().any(|other| other.eq_ignore_ascii_case(name)) {
-            let why =
-                "Give each variant a name of its own. A Mac keeps one app of a name in a folder.";
+        let name = product_names(variant["name"].as_str().unwrap_or_default());
+        if names
+            .iter()
+            .any(|other| other[0] == name[0] || other[1] == name[1])
+        {
+            let why = "Choose a different name. Two builds produce the same .app or .exe filename.";
             issues.add("manifest-value", format!("{at}/name"), why);
         }
-        names.push(name.to_owned());
+        names.push(name);
         for setting in variant["env"].as_object().into_iter().flat_map(Map::keys) {
             if !settings.contains(&setting.as_str()) {
                 let why = format!("Add {setting:?} to `env` of the app, or remove it here.");

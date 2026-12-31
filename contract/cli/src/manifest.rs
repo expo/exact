@@ -30,9 +30,9 @@ pub use activities::{Activity, LiveUpdate};
 pub use car::CarAppService;
 pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
 pub use streams::{EventStream, ResolvedStream};
-pub use variants::{
-    apply_variant, check_delivery_domain, delivery_file, for_variant, variant, VARIANT,
-};
+#[cfg(feature = "exact-delivery")]
+pub use variants::delivery_bootstrap;
+pub use variants::{apply_variant, delivery_file, for_variant, macos_name, variant, VARIANT};
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 
@@ -578,10 +578,10 @@ impl Manifest {
         if declared && issues.diagnostics.is_empty() {
             schema::check(&json, &mut issues);
             variants::check(&json, &mut issues);
-            if issues.diagnostics.is_empty() {
-                if let Err(message) = apply_variant(&mut json) {
-                    issues.add("manifest-value", "/variants", message);
-                }
+        }
+        if issues.diagnostics.is_empty() {
+            if let Err(message) = apply_variant(&mut json) {
+                issues.add("manifest-value", "/variants", message);
             }
         }
         let directory = app_dir

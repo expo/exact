@@ -59,12 +59,13 @@ pub(crate) fn read(path: &Path) -> Result<DeliveryBootstrap> {
             path.display()
         )
     })?;
-    let (bootstrap, _) = DeliveryBootstrap::parse_and_validate(&raw).map_err(|error| {
-        format!(
-            "invalid {}: {error}; fix the signed root or delivery.json fields",
-            path.display()
-        )
-    })?;
+    let bootstrap = contract::delivery_bootstrap(path.parent().unwrap_or(Path::new(".")), &raw)
+        .map_err(|error| {
+            format!(
+                "invalid {}: {error}; fix the signed root or delivery.json fields",
+                path.display()
+            )
+        })?;
     Ok(bootstrap)
 }
 
@@ -153,7 +154,6 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         ));
     }
     let mut bootstrap = read(&source)?;
-    contract::check_delivery_domain(app, &bootstrap.domain)?;
     if bootstrap.target != "android-arm64" {
         return Err(format!(
             "{} is for {:?}. Sign one with target \"android-arm64\" for this APK.",

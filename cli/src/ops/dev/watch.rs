@@ -455,6 +455,13 @@ impl InputWatch {
             std::mem::swap(&mut self.seen, &mut self.scratch);
             self.remember();
             manual = false;
+            // Do not replace a running variant or its published page while its declaration is missing.
+            if contract::variant().is_some() {
+                if let Err(why) = contract::Manifest::read(&self.root) {
+                    eprintln!("exact dev: {why}");
+                    return;
+                }
+            }
             build(self);
         }
     }
