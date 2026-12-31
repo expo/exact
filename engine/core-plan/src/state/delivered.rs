@@ -118,6 +118,8 @@ fn kept(p: &Plan) -> Vec<u32> {
     let choice = |&r: &u32| !keyed(r) && !skip[r as usize];
     // The root keeps each of its lists where it has other content.
     let of_root = |r: u32| root.is_none() && !super::rows::beside::in_row(p, r);
+    // The root renders a router loop by sites. Each page can hold a list of its own.
+    let pages = |r| root.is_none() && super::rows::beside::pages(p, r);
     let window = |r: u32| {
         p.regions[r as usize]
             .parent
@@ -129,6 +131,9 @@ fn kept(p: &Plan) -> Vec<u32> {
     let mut in_arm = vec![false; p.arms.len()];
     let mut kept = vec![false; p.regions.len()];
     for r in (0..p.regions.len() as u32).filter(|&r| root != Some(r) && keyed(r) && !reached(r)) {
+        if pages(r) {
+            continue;
+        }
         // From the region through the conditions around it to the node that holds its rows.
         let mut at = Some(r);
         let mut first = true;
@@ -168,7 +173,7 @@ fn kept(p: &Plan) -> Vec<u32> {
     let nested = |&r: &u32| {
         kept[r as usize]
             && core::iter::successors(around(r), |&r| around(r))
-                .all(|r| root == Some(r) || kept[r as usize] || choice(&r))
+                .all(|r| root == Some(r) || kept[r as usize] || choice(&r) || pages(r))
     };
     root.into_iter()
         .chain((0..p.regions.len() as u32).filter(nested))

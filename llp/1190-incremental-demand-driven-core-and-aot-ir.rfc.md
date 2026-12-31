@@ -1618,8 +1618,13 @@ by sites even when the loop is its only content. A change to a page
 renders the parts that read it. A clock above a grouped list evaluates
 the same number of bindings at 24 and 240 rows
 (`one_change_on_a_page_costs_the_same_beside_a_list_of_any_length`).
-Each page keeps its own list. In a direct loop over `stack(nav)`, Back
-can reuse the surviving visits without rendering their rows
+A product whose only loops render pages omits the code that keeps
+lists beside other content (`a_router_without_a_list_uses_only_sites`).
+Each page can keep its own list. In a stack alone or a stack in each
+of two tabs, a reply that changes one of 100 titles visits one row per
+mounted copy (`a_route_keeps_the_fetched_list_in_each_page`).
+In a direct loop over `stack(nav)`, Back can reuse the surviving visits
+without rendering their rows
 (`each_page_keeps_its_own_list`). In a loop over `nav.tabs`, Back changes
 the tab record that holds the stack, so that tab renders again.
 

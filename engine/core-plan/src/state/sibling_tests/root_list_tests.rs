@@ -444,6 +444,15 @@ fn a_root_list_charges_every_key_after_the_content_before_it() {
 }
 
 #[test]
+fn a_router_without_a_list_uses_only_sites() {
+    let p = plan(&paged("text title"));
+    let [s, _] = sessions(&p);
+    let region = s.state.as_ref().unwrap().region.as_ref().unwrap();
+    assert!(region.rows.is_none());
+    assert!(!crate::rows_beside(&p));
+}
+
+#[test]
 fn classifying_lists_without_a_router_reads_no_bytecode() {
     let mut p = plan("LIST");
     assert!(p.router.is_none());

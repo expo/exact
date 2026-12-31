@@ -148,7 +148,7 @@ pub(in crate::state) fn in_row(p: &Plan, region: u32) -> bool {
 /// Whether the root has a list, wherever its content places it.
 pub(in crate::state) fn has_lists(p: &Plan) -> bool {
     (0..p.regions.len() as u32)
-        .any(|r| p.regions[r as usize].kind == RegionKind::Each && !in_row(p, r))
+        .any(|r| p.regions[r as usize].kind == RegionKind::Each && !pages(p, r) && !in_row(p, r))
 }
 
 /// Whether the root keeps any list now.
