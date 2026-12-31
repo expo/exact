@@ -1,6 +1,6 @@
 //! The fills and strokes of an `svg` element (SVG 2 §13).
 use crate::{
-    Item, Outlined, Scheme, Shape,
+    Page, Scheme, Shape,
     outline::{Matrix, Outline},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -9,7 +9,7 @@ use exact_vector::{
     record::{Align, Dynamic, Paint, Record},
     shapes::{Drawing, Element, ShapeValues},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 /// The drawings that an app's build made of its `svg` elements, each by the element's place in
 /// the app.
@@ -67,7 +67,7 @@ pub(crate) fn vector(
     scheme: Scheme,
     scale: f32,
     group: u32,
-    out: &mut Vec<Item>,
+    out: &mut Page,
 ) -> Result<(), &'static str> {
     let Some(drawing) = vectors.0.get(&vector.site) else {
         return Err("a vector that its host gave no drawing of");
@@ -164,19 +164,9 @@ pub(crate) fn vector(
         }
         let fill = fill.map(|colour| (colour, Outline::fill(shape, matrix, within)));
         let stroke = stroke.map(|colour| (colour, Outline::stroke(shape, matrix, within)));
-        out.extend(
-            [fill, stroke]
-                .into_iter()
-                .flatten()
-                .map(|(colour, outline)| {
-                    Item::Outlined(Outlined {
-                        outline: Arc::new(outline),
-                        origin: [whole[0], whole[1]],
-                        group,
-                        colour,
-                    })
-                }),
-        );
+        for (colour, outline) in [fill, stroke].into_iter().flatten() {
+            out.push_pieces(outline, [whole[0], whole[1]], group, colour);
+        }
     }
     Ok(())
 }

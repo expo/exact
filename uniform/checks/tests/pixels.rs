@@ -43,7 +43,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 19] = [
+const OWN: &[Own] = &[
     Own {
         name: "text",
         page: "text",
@@ -81,6 +81,13 @@ const OWN: [Own; 19] = [
     },
     cut("cut", &[]),
     cut("cut-end", &[[0; 2], [0; 2], [0; 2], [0; 2], [0, -48]]),
+    // More rounded clips than one uniform buffer holds.
+    Own {
+        name: "many",
+        page: "many",
+        size: [200, 150],
+        moved: &[],
+    },
     gradient("gradient", &[]),
     gradient("gradient-end", &[[0, -46]]),
     shadow("shadow", &[]),
@@ -89,6 +96,12 @@ const OWN: [Own; 19] = [
         name: "sides",
         page: "sides",
         size: [200, 150],
+        moved: &[],
+    },
+    Own {
+        name: "dashes",
+        page: "dashes",
+        size: [200, 192],
         moved: &[],
     },
     fade("fade", &[]),
@@ -337,7 +350,7 @@ fn each<'a>(
 }
 
 fn all() -> impl Iterator<Item = &'static str> {
-    BOXES.into_iter().chain(OWN.map(|own| own.name))
+    BOXES.into_iter().chain(OWN.iter().map(|own| own.name))
 }
 
 #[test]
@@ -888,7 +901,7 @@ fn tiles_in_the_colours_of_a_display_look_the_same_on_it() {
     // SAFETY: Core Graphics' name lives as long as the process.
     let p3 = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceDisplayP3 })).unwrap();
     let mut before = None;
-    for own in &OWN {
+    for own in OWN {
         let page = page(&list(own.name), 2);
         let size = own.size.map(|side| side * 2);
         let [ours, theirs] = [true, false].map(|converted| {

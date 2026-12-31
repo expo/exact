@@ -186,6 +186,10 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await separator.getAttribute('aria-valuenow'), '300', 'hover after capture loss leaves the split in place');
     await check(true);
     assert.equal((await page.locator('[data-route-split-empty]').boundingBox()).x, 300);
+    const contents = page.locator('[data-exact-visit] > *, [data-route-split-empty] > *');
+    const inherited = await contents.evaluateAll(nodes => nodes.map(node =>
+      ['--exact-col-offset', '--exact-col-width', '--exact-detail-offset'].map(name => getComputedStyle(node).getPropertyValue(name))));
+    assert.deepEqual(inherited, [['', '', ''], ['', '', '']], 'divider changes stop at the list and empty pane');
     await resizeAndPaint(page, 699);
     await check(false);
     await list.click();
@@ -1246,20 +1250,26 @@ export function declaredSplitTests({ test, afterAll }) {
   }, 45_000);
 
   declaredSplitWorkTests({
-    test, fixtures, serve, frames, resizeAndPaint, site: (...path) => join(root, ...path),
+    test, fixtures, serve, frames, resizeAndPaint, homeTest, site: (...path) => join(root, ...path),
   });
 
-  for (const cover of ['hidden', 'inert']) {
-    homeTest('panel-scroll', 900, `retries a saved scroller inside a ${cover} panel`, async page => {
+  for (const cover of ['hidden', 'inert', 'visibility']) {
+    homeTest('panel-scroll', 900, `captures a visible scroller and waits for interaction (${cover})`, async page => {
       await page.getByTestId('first-link').click();
       await frames(page);
       const pane = page.getByTestId('pane-first');
       const scroller = pane.getByTestId('detail-scroll');
       const panel = pane.getByTestId('disclosure');
       assert.equal(await scroller.evaluate(node => (node.scrollTop = 240, node.scrollTop)), 240);
+      if (cover !== 'hidden') {
+        await pane.getByTestId('rename').click();
+        assert.ok(await panel.evaluate(node => node.inert && node.checkVisibility()));
+        if (cover === 'visibility') await panel.evaluate(node => { node.style.visibility = 'hidden'; });
+      }
       await pane.getByTestId('more').click();
       assert.equal(new URL(page.url()).pathname, '/second');
       const saved = await page.evaluate(scrollRecord, 'previous');
+      if (cover === 'visibility') return assert.ok(!saved[1].includes(240));
       assert.ok(saved[1].includes(240), 'the previous entry saved the disclosure scroll');
       await scroller.evaluate(node => { node.scrollTop = 0; });
       await panel.evaluate((node, name) => { node[name] = true; }, cover);
@@ -1271,7 +1281,7 @@ export function declaredSplitTests({ test, afterAll }) {
       await frames(page);
       assert.equal(await scroller.evaluate(node => node.scrollTop), 240,
         'revealing the panel completes its saved restore in the current entry');
-    });
+    }, engines);
   }
 
   function waitingScroll(engine, profile, seed = false) {

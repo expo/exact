@@ -691,9 +691,12 @@ fn css_wide(raw: &str, also: &[&str]) -> bool {
             .any(|kw| raw.eq_ignore_ascii_case(kw))
 }
 
-/// A written family reset keeps the parent’s face across a native control boundary.
-pub fn inherits_family(b: &BindingsRow, raw: &str) -> bool {
-    b.written && css_wide(raw.trim(), &[])
+/// An authored reset inherits the face. A family supplied by lowering uses its literal keyword.
+pub fn family_keyword(b: &BindingsRow, raw: &str) -> Option<StyleValue> {
+    if b.written {
+        return css_wide(raw.trim(), &[]).then_some(StyleValue::Auto);
+    }
+    literal::value_in(P::FONT_FAMILY, literal::Literal::Str(raw), None)
 }
 
 /// Leave functions such as `light-dark(…)` intact when splitting shadow layers and tokens.
@@ -992,8 +995,8 @@ fn parse_scalar(
                 .then_some(n as u16)
         } else {
             let raw = value.as_str()?;
-            if inherits_family(b, raw) {
-                return Some(Set(StyleValue::Auto));
+            if let Some(face) = family_keyword(b, raw) {
+                return Some(Set(face));
             }
             if css_wide(raw.trim(), &["initial", "revert", "revert-layer"]) {
                 return Some(Clear);

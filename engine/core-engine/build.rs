@@ -208,6 +208,12 @@ fn main() {
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
+    println!("cargo:rustc-check-cfg=cfg(exact_lazy_keys)");
+    // Native key routes already classify the actions when the plan opens.
+    let routed = enabled("HOST_APPKIT") || enabled("KEY_ROUTES");
+    if !no_std && (!product || routed) && !(routed && enabled("NATIVE")) {
+        println!("cargo:rustc-cfg=exact_lazy_keys");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_world_motion)");
     if general || enabled("APPLE_WORLD") || enabled("ANDROID_WORLD") {
         println!("cargo:rustc-cfg=exact_world_motion");
