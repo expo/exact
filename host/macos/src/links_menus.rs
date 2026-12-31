@@ -352,6 +352,15 @@ private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
         "followAppNamedBoxes(_ host: SessionView, _ snapshot: Snapshot)" =>
             "(host.dialogHostStorage as? MacDialogHost)?.stack.forEach { $0.movePopover?(snapshot) }";
     }
+    if selected.archive_plan.platform_paint {
+        exact_apple_tool::build::emit_platform_paint(
+            true,
+            selected.archive_plan.backdrop_colour,
+            false,
+            selected.uniform,
+            swift,
+        );
+    }
     if selected.archive_plan.apple_backdrop {
         if selected.archive_plan.backdrop_colour {
             exact_apple_tool::build::emit_backdrop_colours(true, swift);

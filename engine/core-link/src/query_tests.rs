@@ -660,7 +660,14 @@ component Repro:
         crate::enable_plan_updates(&mut links);
         assert!(links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
     }
-    for bad in ["both paused", "both infinite", "both steps(2)"] {
+    for play in ["both steps(2)", "reverse both", "2 both"] {
+        let mixed = contract::compile(&source.replace("both", play)).unwrap();
+        for emit in [crate::emit_uikit, crate::emit_appkit] {
+            emit(&mixed, false, false, true, false).unwrap();
+        }
+        assert!(crate::emit_android(&mixed).is_err(), "{play}");
+    }
+    for bad in ["both paused", "both infinite", "both steps(2, start)"] {
         let refused = contract::compile(&source.replace("both", bad)).unwrap();
         for emit in [crate::emit_uikit, crate::emit_appkit] {
             assert!(emit(&refused, false, false, true, false).is_err());

@@ -112,6 +112,8 @@ pub(super) fn paint<const BORDERS: bool>(
         || (light | dark) & 255 != 0
         || (!native_button && corners != [[0.; 2]; 4]);
     let text_role = u8::from(text && style.text.colour()) * ink;
+    #[cfg(exact_platform_paint)]
+    let drawn = drawn || paint.is_some_and(|p| p.platform_background.is_some());
     let symbol_role = u8::from(symbol && style.text.colour()) * ink;
     if !drawn && text_role == 0 && symbol_role == 0 {
         return Ok(None);

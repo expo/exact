@@ -200,7 +200,8 @@ internal inline fun Window.keepBarIcons(update: () -> Unit) {
 
 @Suppress("DEPRECATION")
 internal fun Window.applySystemBarAppearance(dark: Boolean) {
-    // Seed both bars at launch. Once attached, the canvas owns the status icons.
+    // Seed both bars at launch. A styled activity then lets its canvas update both.
+    // An attached sheet still sets the buttons here and leaves status icons to its canvas.
     val navigationOnly = STATUS_BAR_STYLE && decorView.isAttachedToWindow
     if (Build.VERSION.SDK_INT >= 30) {
         val mask = if (navigationOnly) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else LIGHT_BARS

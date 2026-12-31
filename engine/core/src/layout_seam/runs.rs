@@ -240,12 +240,26 @@ impl crate::CoreSession {
     }
 }
 
-/// A light and a dark colour, and whether anything gives the text a colour. The two colours of a
-/// text that has none can be those of one that is always black.
-type Ink = (u32, u32, bool);
+/// An uncoloured run can have the same pair as a black one. Two platform colours
+/// can have the same fallback and resolve to different colours on the host.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Ink {
+    pair: [u32; 2],
+    coloured: bool,
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    platform: Option<u16>,
+}
 
 fn ink(style: &ComputedStyle) -> Ink {
-    (style.color, style.dark, style.text.colour())
+    Ink {
+        pair: [style.color, style.dark],
+        coloured: style.text.colour(),
+        #[cfg(any(not(exact_core_product), exact_platform_paint))]
+        platform: match style.extension(StylePropId::COLOR) {
+            Some(StyleValue::PlatformColor(key, _)) => Some(key),
+            _ => None,
+        },
+    }
 }
 
 impl LayoutSeam {

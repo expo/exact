@@ -435,6 +435,8 @@ impl Selected {
             super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
         self.config.backdrop_colour = self.links_every_reader(resident)
             || exact_core_plan::backdrops::names_colour(plan, "ios");
+        self.config.platform_paint =
+            self.links_every_reader(resident) || exact_core_plan::uses_platform_paint(plan, "ios");
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.modal_panels =

@@ -12,21 +12,22 @@ const interceptable = Object.fromEntries(['push', 'replace'].map(kind => {
 }));
 
 function overwriteRefusedEntry(source) {
-  return once(source, 'result.committed.catch(release)',
-    'result.committed.catch(()=>{release();stamp(routeTop()[2]);})');
+  return once(source, 'result?.committed?.catch(release)',
+    'result?.committed?.catch(()=>{release();stamp(routeTop()[2]);})');
 }
 
 // A release's route script reads the library from `$`. A development page has it in scope.
 const library = source => source.includes('(0,$.') ? '$.' : '';
 
-const restored = /(\(0,\$\.routeRestore\)|routeRestore)\((request)?\);\s*\}\);/;
+// The last step of a Back: a page that keeps a scroll offset restores it, another only its focus.
+const restored = /((?:\(0,\$\.route(?:Restore|Refocus)\)|route(?:Restore|Refocus))\((?:request|(?:\(0,\$\.current\)|current)\(\))?\);\s*\}?)(\s*\}\);)/;
 const mutations = {
   'forget-arrival-entry': {route: source => once(source, /if\(from===(\$\.)?entry\)(\$\.)?entry=(\(0,\$\.historyEntry\)|historyEntry)\(\);/, '')},
   'stamp-only-receipt': {
     library: withoutStampGuard,
     route: source => once(source, 'if(url&&!active){', `if(url&&!active){${library(source)}stamp(false);return;}if(url&&!active){`),
   },
-  'drop-forward-after-back': {route: source => once(source, restored, '$1($2);navigation.dropForward();});')},
+  'drop-forward-after-back': {route: source => once(source, restored, '$1navigation.dropForward();$2')},
   'push-from-wrong-entry': source => once(source, 'function stamp(url,push){',
     "function stamp(url,push){if(push&&url==='/x')navigation.stepBeforePush();"),
   'overwrite-refused-entry': overwriteRefusedEntry,
@@ -38,18 +39,18 @@ const mutations = {
     `${library(source)}keptLoad(${library(source)}routeTop()[0]);`)},
   'ignore-toolbar-back': {route: source => once(source, "if(navigationType!=='traverse'){",
     "if(navigationType==='traverse'&&navigation.personBack)return;if(navigationType!=='traverse'){")},
-  'push-at-toolbar-back': {route: source => once(source, restored, '$1($2);if(navigation.personBack&&' +
-    `navigation.canSeedPush()){${library(source)}stamp(${library(source)}routeTop()[2],true);history.go(-1);}});`)},
+  'push-at-toolbar-back': {route: source => once(source, restored, '$1if(navigation.personBack&&' +
+    `navigation.canSeedPush()){${library(source)}stamp(${library(source)}routeTop()[2],true);history.go(-1);}$2`)},
   'push-before-back-refusal': source => once(source, /const result=(?:\$c\.)?navigation\.traverseTo\(key\);/,
     '$&if(navigation.currentEntry.index+1<navigation.entries().length)stamp(routeTop()[2],true);'),
   'duplicate-accepted-push': source => once(source, 'function stamp(url,push){',
     "function stamp(url,push){originalStamp(url,push);if(push&&url==='/y')originalStamp(url,push);}function originalStamp(url,push){"),
-  'release-after-deadline': source => once(source, 'result.committed.catch(release)',
-    'result.committed.catch(()=>setTimeout(release,1000))'),
-  'cancel-release': source => once(source, 'result.committed.catch(release)',
-    'result.committed.catch(()=>{const timer=setTimeout(release,1000);clearTimeout(timer);})'),
-  'handled-committed-rejection': source => once(source, 'result.committed.catch(release)',
-    'result.committed.then(()=>{}).catch(release)'),
+  'release-after-deadline': source => once(source, 'result?.committed?.catch(release)',
+    'result?.committed?.catch(()=>setTimeout(release,1000))'),
+  'cancel-release': source => once(source, 'result?.committed?.catch(release)',
+    'result?.committed?.catch(()=>{const timer=setTimeout(release,1000);clearTimeout(timer);})'),
+  'handled-committed-rejection': source => once(source, 'result?.committed?.catch(release)',
+    'result?.committed?.then(()=>{}).catch(release)'),
   'already-current-traversal': source => once(source, /const result=(?:\$c\.)?navigation\.traverseTo\(key\);/, `
     const sameKey=navigation.currentEntry.key,same=navigation.traverseTo(sameKey),signals=[];
     const note=phase=>entry=>{

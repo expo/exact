@@ -469,7 +469,24 @@ impl Parser<'_> {
                 }
             }
             "resource" => c.resources.push(self.resource()?),
-            "mutation" => c.mutations.push(self.mutation(&mut c.actions)?),
+            "mutation" => {
+                let m = self.mutation(&mut c.actions)?;
+                if m.keep.is_some() {
+                    c.states.push(Binding {
+                        name: operation_slot(&m.name),
+                        expr: Expr::Typed(
+                            Box::new(Expr::None(m.span)),
+                            TypeExpr::Option(
+                                Box::new(TypeExpr::Named(OPERATION_SHAPE.into(), m.span)),
+                                m.span,
+                            ),
+                            m.span,
+                        ),
+                        span: m.span,
+                    });
+                }
+                c.mutations.push(m);
+            }
             "action" => c.actions.push(self.action(&c.name)?),
             "task" => c.tasks.push(self.task()?),
             "tool" => self.tool(c)?,

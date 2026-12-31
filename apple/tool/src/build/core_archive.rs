@@ -91,6 +91,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             "app-module-views",
         ),
         (actor, "data-actor"),
+        (plan.script_streams, "script-streams"),
         (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
         // The writer has the sanitizer too.
@@ -211,7 +212,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.canvas_capture, "exact_canvas_capture"),
         (
             // A stream of compiled app code stays open as an iterator of `app.ts` does.
-            !plan.data_actor.is_empty() || plan.app_services.streams,
+            !plan.data_actor.is_empty() || plan.app_services.streams || plan.script_streams,
             "exact_data_actor",
         ),
         (!plan.event_streams.is_empty(), "exact_event_streams"),
@@ -429,6 +430,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_apple_hint_size"),
         (true, "exact_apple_backdrop"),
         (true, "exact_backdrop_colour"),
+        (true, "exact_platform_paint"),
         (true, "exact_resource_usage"),
         (true, "exact_glass_availability"),
         (true, "exact_screen_turn"),
@@ -759,6 +761,7 @@ pub struct CoreArchivePlan {
     pub hint_size: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
+    pub platform_paint: bool,
     pub popover_side: bool,
     pub text_popover: bool,
     pub modal_panels: bool,
@@ -816,6 +819,7 @@ pub struct CoreArchivePlan {
     /// The rows of `event_streams`, from `Manifest::native_streams`.
     pub event_streams: String,
     pub app_modules: bool,
+    pub script_streams: bool,
     pub module_emissions: bool,
     pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
@@ -1156,6 +1160,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),
         (plan.backdrop_colour, "exact_backdrop_colour"),
+        (plan.platform_paint, "exact_platform_paint"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
         (plan.modal_panels, "exact_popovers"),

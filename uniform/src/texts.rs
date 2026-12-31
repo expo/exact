@@ -83,6 +83,27 @@ impl Texts {
         read
     }
 
+    /// The lines that a revision brings for a text, before it is applied. Reading the text then finds them.
+    /// `None` if they cannot be read.
+    pub fn coming(&mut self, node: u32, wire: &str) -> Option<Arc<ExglDocument>> {
+        let name = Quick::of(wire);
+        let known = self.known.get_mut();
+        if let Some(known) = known.get(&node).filter(|known| known.name == name) {
+            return Some(known.lines.clone());
+        }
+        let lines = Arc::new(decode_base64(wire).ok()?);
+        let kept = Known {
+            name,
+            // The scene does not have them yet.
+            is_same: false,
+            lines: lines.clone(),
+            marked: None,
+            read: self.reads,
+        };
+        known.insert(node, kept);
+        Some(lines)
+    }
+
     fn lines(&self, node: u32, wire: &str) -> Result<Arc<ExglDocument>, &'static str> {
         let mut known = self.known.borrow_mut();
         let mut known_name = None;
@@ -193,11 +214,23 @@ mod tests {
         write(&mut scene, 3, "three");
         let taken = Acknowledgement::new(1, whole.header.revision, 1);
         producer.acknowledge(&taken).unwrap();
-        let next = producer.next(scene).unwrap().unwrap();
+        let next = producer.next(scene.clone()).unwrap().unwrap();
         texts.apply(&mut held, &next).unwrap();
         let after = lines(&texts, &held);
         assert!(Arc::ptr_eq(&before[0], &after[0]));
         assert_eq!(after[1].source_text, "three");
+        // Lines that come are read once, and the scene has its own until then.
+        let coming = texts.coming(3, &wire("four")).unwrap();
+        assert_eq!(coming.source_text, "four");
+        assert_eq!(lines(&texts, &held)[1].source_text, "three");
+        let coming = texts.coming(3, &wire("four")).unwrap();
+        write(&mut scene, 3, "four");
+        let taken = Acknowledgement::new(1, next.header.revision, 1);
+        producer.acknowledge(&taken).unwrap();
+        let next = producer.next(scene).unwrap().unwrap();
+        texts.apply(&mut held, &next).unwrap();
+        assert!(Arc::ptr_eq(&coming, &lines(&texts, &held)[1]));
+        assert!(texts.coming(3, "?").is_none());
         // A scene that is given whole can have any other.
         let mut again = Producer::new(1, 2).unwrap();
         let whole = again.next(first).unwrap().unwrap();

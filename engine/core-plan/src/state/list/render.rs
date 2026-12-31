@@ -50,6 +50,9 @@ impl exact_core_regions::template::Sole for WindowReads<'_> {
     fn keeps_window(&self, _: u32) -> bool {
         false
     }
+    fn windows(&self) -> bool {
+        false
+    }
     fn selects_panels(&self) -> bool {
         false
     }

@@ -549,9 +549,8 @@ impl List {
         live: &mut Instances<Value>,
         limit: usize,
     ) -> Result<(Vec<Node<Value>>, Self), Trap> {
-        let parent = p.regions[site.region as usize]
-            .parent
-            .ok_or(Trap::Malformed { pc: 0 })?;
+        let region = &p.regions[site.region as usize];
+        let parent = crate::lists::loop_list(p, region).ok_or(Trap::Malformed { pc: 0 })?;
         let mut options = Options::read(
             p,
             parent,
@@ -559,6 +558,7 @@ impl List {
             crate::lists::Follow::Mount(program.bodies),
         )
         .map_err(|_| Trap::Malformed { pc: 0 })?;
+        options.read_rows(p, site.region);
         options.read_policy(&site, p, scope)?;
         if options.initial == 0 {
             options.initial =
