@@ -600,7 +600,10 @@ pub(super) fn parse(
     let resolved = v
         .as_str()
         .filter(|s| !allow_roles.keeps_name(p, s))
-        .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
+        .and_then(|s| {
+            exact_core_plan::theme_paint_value(p, k, s)
+                .or_else(|| super::platform_token(p, s).map(Value::str))
+        });
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
         if matches!(f, PaintField::Corner(_))

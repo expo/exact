@@ -240,7 +240,7 @@ pub fn surface_role(value: &str) -> Option<usize> {
 }
 
 /// The last argument of a `-exact-platform-color(…)`: hex, or a `light-dark()` pair of hex.
-fn platform_fallback(value: &str) -> Option<&str> {
+pub fn platform_fallback(value: &str) -> Option<&str> {
     let args = value
         .strip_prefix("-exact-platform-color(")?
         .strip_suffix(')')?;
@@ -285,7 +285,9 @@ pub fn colour_with<'p>(
         if crate::modes::follows(p, row) {
             return None;
         }
-        (row.slices.len == 0 && p.str(row.role).is_empty() && accepts(css)).then_some(css)
+        // A role takes a colour that is as fixed as hex.
+        let fits = p.str(row.role).is_empty() || css.starts_with("-exact-platform-color(");
+        (row.slices.len == 0 && fits && accepts(css)).then_some(css)
     })
 }
 

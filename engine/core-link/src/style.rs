@@ -22,8 +22,8 @@ mod accents;
 use accents::terminal_accent;
 pub use accents::{accent_follows_dial, app_accent};
 pub(crate) use accents::{
-    accent_pair, appkit_pair, fixed_role_pair, literal_pair, own_colour, resolve_role_pair,
-    terminal_pair, theme_colour_value, theme_pairs,
+    accent_pair, appkit_pair, fixed_role_pair, literal_pair, own_colour, platform_token,
+    resolve_role_pair, terminal_pair, theme_colour_value, theme_pairs,
 };
 use accents::{fixed_or_pair, palette_role};
 #[path = "box_values.rs"]
@@ -665,7 +665,7 @@ fn set(
             K::TextColor => !allow_roles.keeps_name(plan, name),
             _ => matches!(id, K::PlaceholderColor | K::TextDecorationColor),
         })
-        .and_then(|name| (super::THEME.colour)(plan, name))
+        .and_then(|name| (super::THEME.colour)(plan, name).or_else(|| platform_token(plan, name)))
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
     if let Some(text) = value.as_str() {
@@ -686,8 +686,13 @@ fn set(
                     && plan.str(r.role).is_empty()
                     && plan.str(r.name) == text.trim()
             });
+        // A mode of a token can be a platform colour. An attribute cannot.
+        #[cfg(exact_theme_modes)]
+        let mode = *binding == exact_core_plan::modes::INK;
+        #[cfg(not(exact_theme_modes))]
+        let mode = false;
         if lower.contains("color(--")
-            || text.contains("-exact-platform-color(")
+            || (!mode && text.contains("-exact-platform-color("))
             || (box_property.is_some_and(|p| {
                 let whole = lower.trim();
                 (p.border_width_side().is_none() || whole != "-exact-hairline")

@@ -71,6 +71,14 @@ pub(crate) fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
         .and_then(|r| literal_role(plan, plan.str(r.name)))
 }
 
+/// The fallback of a token that is a platform colour. The kernel's table has it too, except
+/// that of `AccentColor`.
+pub(crate) fn platform_token<'p>(plan: &'p Plan, name: &str) -> Option<&'p str> {
+    let mut rows = plan.theme.iter().filter(|r| r.slices.len == 0);
+    let row = rows.find(|r| plan.str(r.name) == name)?;
+    exact_core_plan::platform_fallback(plan.str(row.value))
+}
+
 fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
     colour_pair(plan, theme_colour_value(plan, name)?)
 }

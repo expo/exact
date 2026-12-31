@@ -509,7 +509,7 @@ component Pair:
 "##;
     const BLACK: u32 = 0x000000ff;
     const WHITE: u32 = 0xffffffff;
-    let own = "forma t\n\ntheme\n  AccentColor = light-dark(#ffffff, #0055cc)\n  AccentColorText = #fefefe\n";
+    let own = "forma t\n\ntheme\n  AccentColor = -exact-platform-color(ios systemTealColor, light-dark(#ffffff, #0055cc))\n  AccentColorText = #fefefe\n";
     let none = "forma t\n\ntheme\n  board = #fafafa\n";
     for (design, first, second) in [
         (own, [0x0055ccff, 0xfefefeff], None),
