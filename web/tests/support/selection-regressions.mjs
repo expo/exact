@@ -741,7 +741,12 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       document.head.append(sheet);
       const kept = {};
       // With an exact fit, rounding the content width down wraps each preceding row twice.
-      for (const [name, box] of [['content', 'box-sizing:content-box'], ['padded', 'box-sizing:border-box;width:calc(24ch + 10px);padding:4px']]) {
+      for (const [name, box] of [
+        ['content', 'box-sizing:content-box'],
+        ['padded', 'box-sizing:border-box;width:calc(24ch + 10px);padding:4px'],
+        ['track', 'box-sizing:border-box;width:calc(24ch + 17px);scrollbar-width:auto'],
+      ]) {
+        entry.className = name === 'track' ? 'bar' : '';
         entry.style.cssText = '${exactRow};border:1px solid;' + box;
         entry.setSelectionRange(${caret}, entry.value.length, 'backward');
         entry.scrollTop = 120;
@@ -770,13 +775,13 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       return kept;
     })()`), seed && {seed});
     test(`${mode} a resized textarea keeps the caret beside a border or a scrollbar`, async () => {
-      expect(await keepsEdges()).toEqual({content:['backward', true], padded:['backward', true],
+      expect(await keepsEdges()).toEqual({content:['backward', true], padded:['backward', true], track:['backward', true],
         hairline:[0, true], scrollbar:[15, true]});
     });
     for (const [name, part, change, lost] of [
-      ['fractional width beside a border', 'const sameBox=', 'const sameBox=!border&&', ['content', 'padded']],
-      ['border', 'sameBox&&border', 'false', ['hairline']],
-      ['scrollbar', 'Math.abs(n.offsetWidth-width-border)<1', 'true', ['scrollbar']],
+      ['fraction of the width', 'whole=parseFloat(style.width)', 'whole=parseInt(style.width)', ['content', 'padded', 'track']],
+      ['border', 'if(border)', 'if(false)', ['hairline']],
+      ['scrollbar', '(bar<1?0:Math.round(bar))', '0', ['scrollbar']],
     ]) test(`${mode} seed: a copy that ignores the ${name}`, async () => {
       const kept = await keepsEdges(patch(part, change));
       expect(Object.keys(kept).filter(key => !kept[key][1])).toEqual(lost);

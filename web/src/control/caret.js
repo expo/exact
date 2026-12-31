@@ -15,12 +15,13 @@ function watchCaret(n){
 function caretView(n){
   const mirror=document.createElement('div'),style=getComputedStyle(n),{clientWidth:width,clientHeight:height}=n;
   for(const name of ['fontFamily','fontSize','fontStyle','fontWeight','lineHeight','letterSpacing','wordSpacing','tabSize','direction','textAlign','textIndent','textTransform','whiteSpace','wordBreak','overflowWrap','padding'])mirror.style[name]=style[name];
-  // Only fall back to the rounded client width for a scrollbar. A fraction can wrap every row.
-  const border=parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth);
-  const sameBox=Math.abs(n.offsetWidth-width-border)<1;
+  // The client width is rounded, and a row that just fits the field would wrap in the copy. Use the
+  // computed width, without the scrollbar where the browser counts it in.
+  const border=parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth),whole=parseFloat(style.width);
+  const bar=whole+(style.boxSizing==='border-box'?-border:parseFloat(style.paddingLeft)+parseFloat(style.paddingRight))-width;
   Object.assign(mirror.style,{position:'fixed',visibility:'hidden',display:'block',border:0,margin:0,left:0,top:0,
-    boxSizing:sameBox?style.boxSizing:'border-box',width:sameBox?style.width:width+'px'});
-  if(sameBox&&border)Object.assign(mirror.style,{borderInlineStyle:'solid',borderInlineWidth:style.borderInlineWidth});
+    boxSizing:style.boxSizing,width:whole-(bar<1?0:Math.round(bar))+'px'});
+  if(border)Object.assign(mirror.style,{borderInlineStyle:'solid',borderInlineWidth:style.borderInlineWidth});
   return {mirror,width,height,top:n.scrollTop,extent:n.scrollHeight,value:n.value};
 }
 function caretLine(n,{mirror,height,extent,value}){
