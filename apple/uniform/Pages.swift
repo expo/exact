@@ -1,3 +1,4 @@
+import CoreText
 import ObjectiveC
 import QuartzCore
 
@@ -51,6 +52,8 @@ typealias UniformFont =
   /// Whether memory is to be given back soon.
   private var tidies = false
   private var given: [String: CGImage] = [:]
+  /// The renderer's own fonts that text views took, by the face and the bits of the size.
+  private var fonts: [UInt64: CTFont] = [:]
 
   private static let key = UnsafeRawPointer(bitPattern: 0x4341_4E4F)!
 
@@ -133,6 +136,18 @@ typealias UniformFont =
 
   private func takes(_ revision: UnsafeMutableRawPointer) -> Bool {
     exact_uniform_apply(view, exact_revision_header(revision), revision, exact_revision_rows)
+  }
+
+  /// The `CTFont` of a face and the bits of a size in the lines of glyphs, for a text view that lays
+  /// them out.
+  func font(_ face: UInt32, _ size: UInt32) -> UnsafeRawPointer? {
+    let key = UInt64(face) << 32 | UInt64(size)
+    if fonts[key] == nil {
+      let own = exact_uniform_own_font(face, size)
+      fonts[key] = own.map { Unmanaged<CTFont>.fromOpaque($0).takeRetainedValue() }
+    }
+    guard let own = fonts[key] else { return uniformFont(host?.session, face, size) }
+    return UnsafeRawPointer(Unmanaged.passUnretained(own).toOpaque())
   }
 
   /// Gives a picture to the images that name `source`.
