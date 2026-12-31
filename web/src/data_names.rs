@@ -10,6 +10,7 @@ const DATA_MARKERS: &[&str] = &[
     "exact-gesture",
     "exact-preview",
     "preview-origins",
+    "preview-paths",
     "exact-inst",
     "exact-world",
     "gesture-slot",

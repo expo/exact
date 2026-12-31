@@ -160,6 +160,8 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// `exact dev` serves the preview origin, or a check leaves the need for one to the build.
+    pub dev_previews: bool,
     pub jobs: crate::CheckJobs,
     /// The page around an embedded module owns the fit, also while the excluded arms are checked.
     pub outer_fit: bool,

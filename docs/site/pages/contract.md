@@ -979,6 +979,57 @@ component ToggleItem(value: string, label: string):
 
 The bindings reach only matching injects in the content drawn by `children`. Other names come from the caller as usual. A `provide:` in the group serves the group's own view. If the caller or another component's slot already supplies a name, rename the binding and the matching inject. Inside nested groups of the same component, items use the nearest group.
 
+To share a collection across screens, wrap `outlet` in a component that owns the read and the save. Render `children` directly so the screens stay directly under `main`. The owner stays mounted across visits. Keep each draft on its screen.
+
+The owner exposes the answer and the save action through `slot:`. Each screen injects only what it uses. An injected string carries the value of the answer. Declare `refreshes` on the owner’s mutation so either screen can request a save and the owner refreshes once when it succeeds.
+
+```contract
+routes nav:
+  home "/" Home
+  other "/other" Other
+
+source read() -> string:
+  url "https://notes.example/read"
+source write() -> string:
+  url "https://notes.example/save"
+  method "POST"
+
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      Collection():
+        outlet
+
+component Collection:
+  resource latest = read() as shape string
+  mutation saved as shape string refreshes latest
+  action save:
+    send saved = write()
+  slot:
+    latest = latest
+    save = save
+  view:
+    children
+
+component Home:
+  inject:
+    latest: string
+    save: action()
+  view:
+    column:
+      button latest press=save
+      link "Other" href="/other"
+
+component Other:
+  inject:
+    latest: string
+    save: action()
+  view:
+    button latest press=save
+```
+
 ### Copy components into an app
 
 A registry can supply source files, the design tokens they read and the data words they use. To keep the example in the app, move both child components to `ui/toggles.contract` and start `app.contract` with `use ToggleGroup, ToggleItem from "./ui/toggles.contract"`.
@@ -1026,7 +1077,7 @@ component Recipe(name: string):
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
 - To edit a draft on a second screen, indent its route under the editor. In the editor, [provide](#provide-and-inject) the draft and its edit action. In the second screen, inject them as `draft: string` and `change: action(string)`, then write `input value=draft input=change aria-label="Meaning"`. Open it with `nav = push(nav, path("meaning"))`. For a link, set `navigate=follow` on the navigation root and have `follow(url: string)` call `nav = push(nav, url)` to stay in the same session. Each edit reaches the editor immediately. Back keeps the draft until the editor itself closes.
 - The outlet uses the parent’s bindings when the child or a component inside it needs an input that has no default and no other provider. The parent must be able to open on its own. If a push or replacement opens the child without its parent immediately below it, the child gets a fresh draft. It uses the editor’s query defaults and cannot edit a card farther down the stack.
-- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep resources that read another resource in the root, and [tasks](#timers) there or [on the screen](#pause-while-a-page-is-covered) (`syntax-child-request-place`, `syntax-child-request-state`).
+- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, local or root state, or the value of an earlier resource on the same screen. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Run [tasks](#timers) in the root or [on the screen](#pause-while-a-page-is-covered).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound render=build` shows a "Page not found" screen for a path that no route matches. `notfound render=build MyNotFound` shows your own component. The web needs `render=build` on this line. Without the line, the app opens no screen for such a path, and the web answers with a plain "Not found".
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -1245,7 +1296,7 @@ A request that follows a form field, such as a search, can live in the root toge
 
 A component can also ask with its own state in three places:
 
-- On a [route's screen](#routes-and-overlays), unless the request also reads another resource.
+- On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can read the value of `item`, but it cannot use `current(item)`, `pending(item)`, `failed(item)` or `failure(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
@@ -2172,6 +2223,8 @@ component App:
 On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that the device sleeps. On iOS and Android, a timer that comes due during sleep runs once when the app returns to the front, and on macOS when the Mac wakes. On Linux and in most browsers, `performanceNow()` and the timers stand still during sleep. To measure across sleep on every host, for example to lock an app that was left for a minute, compare two readings of the [current time](#the-date).
 
 ### Pause while a page is covered
+
+A component with a `slot` can own a timer. For example, put a dialog frame inside the screen’s `column`. Declare the frame’s `state`, `action` and `task` together and render the caller’s content with `children`. If the frame is the screen’s only top-level call and Exact reports `syntax-child-request-place`, put the task on the screen itself or call the frame inside a layout element.
 
 A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 

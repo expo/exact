@@ -593,7 +593,7 @@ selection_flags! {
         block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
-        growing_textarea: true [hint] from selection::growing_textarea(plan),
+        growing_textarea: true [hint] from selection::editor_lines(plan),
         option_groups: true => "macosHasOptionGroups"
             from exact_core_plan::option_groups(plan).next().is_some(),
         option_lines: true => "macosHasOptionLines"
