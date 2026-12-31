@@ -46,6 +46,8 @@ host_product dex save
 host_product dex load
 profile=host-dev has_native_views=0 has_local_calls=0 has_frame_tabs=0 has_share_pictures=0 has_show_file=0 has_share_target=0 kotlin_compiler_jar=
 host_dex load
+# A drawn host can carry world-specific keep rules outside the shared DEX key.
+if drawn=1 host_dex load || drawn=1 host_dex save; then echo "cached a drawn host" >&2; exit 1; fi
 mkdir "$nv_stage/src"
 printf launcher > "$nv_stage/src/LauncherIcons.kt"
 printf '%s\0' "$nv_stage/src/LauncherIcons.kt" >> "$stage/kt-sources.list"
@@ -144,6 +146,18 @@ fn world_models_and_surface_editors_select_their_own_helpers() {
     let sources = &build[build
         .find("if [ -n \"$world_game\" ]; then\n    set --")
         .unwrap()..build.find("[ \"$has_quiet_push\" = 0 ]").unwrap()];
+    let r8 = &build[build.find("set -- --release --min-api").unwrap()..];
+    let r8 = &r8[..r8.find("if [ \"$app_code_kotlin\"").unwrap()];
+    let rules = include_str!("../../app/proguard-world-models.pro");
+    let active: Vec<_> = rules
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(str::split_whitespace)
+        .collect();
+    assert_eq!(
+        active.join(" "),
+        "-keep class dev.exact.shell.WorldModels { private static native <methods>; }"
+    );
     let providers = include_str!("../../provider-flags.sh");
     let probe = format!(
         r#"set -eu
@@ -155,6 +169,9 @@ set --
 {providers}
 {flags}
 {sources}
+api_level=29 android_jar=android.jar has_ibc=0 has_app_code=0 app_code_dev=0 app_code_kotlin=0
+app_code_kotlin_dev=0 has_hrefs=0 has_delivery=0 has_widgets=0
+{r8}
 printf '%s\0' "$has_keyboard" "$rustflags" "$surface_features" "$@"
 cat "$stage/java-sources.list"
 "#
@@ -201,6 +218,12 @@ cat "$stage/java-sources.list"
             "{out}"
         );
         let files: Vec<_> = parts.collect();
+        let rule = "/project/android/hybrid/app/proguard-world-models.pro";
+        assert_eq!(
+            files.windows(2).any(|pair| pair == ["--pg-conf", rule]),
+            models,
+            "{files:?}"
+        );
         for (file, expected) in [
             ("/host/world/SurfaceKeyboard.kt", editor),
             (
