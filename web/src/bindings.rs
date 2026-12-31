@@ -782,11 +782,23 @@ fn version_inputs(
         if let Some(fields) = fields {
             let narrow = fields.iter().map(|(key, child)| {
                 let field = format!("{slot}?.[{key}]");
-                match child {
-                    Some(child) if !matches!(kind, Version::Membership(view) if view.contains(&field)) => {
-                        format!("{field}?.[{child}]")
-                    }
-                    _ => field,
+                let Some(child) = child else {
+                    return field;
+                };
+                let nested = format!("{field}?.[{child}]");
+                // A parent whose readers differ already watches the whole field.
+                let covered = match kind {
+                    Version::Membership(view) => view.contains(&field),
+                    Version::Text => scope
+                        .enclosing_kept
+                        .as_deref()
+                        .is_some_and(|row| row.contains(&field) && !row.contains(&nested)),
+                    Version::Full | Version::Resource => false,
+                };
+                if covered {
+                    field
+                } else {
+                    nested
                 }
             });
             // Keep the covered inputs a suffix of the visible ones. A text

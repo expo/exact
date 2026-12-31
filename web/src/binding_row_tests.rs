@@ -212,3 +212,29 @@ assert.deepEqual([local, shared], [1, 1]);
 "#
     ));
 }
+
+#[test]
+fn labels_of_one_nested_record_share_their_row() {
+    let page = crate::expr_tests::build(
+        r#"type Settings = { mode: string, stamp: number }
+type Panel = { settings: Settings, caption: string }
+component App:
+  state panel = Panel(settings=Settings(mode="list", stamp=1), caption="One")
+  action rename:
+    panel = panel with { caption: panel.caption + "!" }
+  view:
+    column:
+      button "Rename" press=rename
+      text panel.caption
+      column:
+        for n in range(48) key=n:
+          row:
+            text `Mode ${panel.settings.mode} ${n}`
+            text `Stamp ${panel.settings.stamp} ${n}`
+"#,
+    )
+    .unwrap();
+    // One entry for each row reads the nested record. Its labels need no entries of their own.
+    assert_eq!(page.matches("k,[s0?.[0],v]").count(), 1);
+    assert!(!page.contains("k,[s0,v]"));
+}
