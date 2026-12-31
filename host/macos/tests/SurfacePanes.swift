@@ -62,6 +62,7 @@ final class SessionView: NSView {
   var views: [UInt32: NSView] = [:]
   var takesSurfaceEvents = true
   var takes = 0
+  var drained = false
   func take() { takes += 1 }
   var events: [String] = []
   func postSurfaceEvent(_ id: UInt32, _ value: String, failed: Bool = false) {
@@ -247,10 +248,9 @@ final class SessionView: NSView {
   heard.asks = [1, 3, 9]
   heard.loading = log.handle
   drainMacWorldCommands(host)
-  let limit = Date(timeIntervalSinceNow: 1)
-  while host.takes == 0, limit.timeIntervalSinceNow > 0 {
-    RunLoop.main.run(mode: .default, before: limit)
-  }
+  // The main queue runs in order, so the answer's turn is over once this one runs.
+  DispatchQueue.main.async { host.drained = true }
+  while !host.drained { RunLoop.main.run(mode: .default, before: .distantFuture) }
   _ = forwardMacWorldKey(host, event: NSEvent(), down: true)
 
   let (fourth, fifth) = (add(4), add(5))

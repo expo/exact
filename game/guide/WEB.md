@@ -263,8 +263,8 @@ show games. In an app for Windows as well, put the canvas and its buttons under
 one `if page.platform != "windows":`, where `page` is `exactPage()`. A Linux
 game cannot use that guard.
 
-The mutation fails if the game is not ready or its canvas leaves before the
-answer.
+Except on Linux, the mutation fails if the game is not ready or its canvas
+leaves before the answer. On Linux the answer does not wait for the game.
 
 If `app.ts` exports a function named `requestPermission`, rename it. A `send`
 with `"accelerometer"` first uses the built-in operation.
