@@ -30,10 +30,21 @@ const SLOTS: [Property; 6] = [
     Property::BackgroundColor,
 ];
 
+/// What a box shows in place of what the scene says while it, or an element around it, is in a state
+/// such as `:hover`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stated {
+    pub opacity: Option<f32>,
+    pub background: Option<u32>,
+    pub scale: Option<[f32; 2]>,
+}
+
 pub struct Motion {
     engine: Engine,
     /// Only for a page with visibility declarations or keyframes.
     hidden: Option<Box<BTreeSet<u32>>>,
+    /// By node. [`Self::follow`] plays the way there and back.
+    pub stated: HashMap<u32, Stated>,
     /// The transitions of each declaration that has some. `None` follows the state.
     declared: HashMap<u32, Option<Transitions>>,
     /// The declarations with a `transform` list, which can have no value at times.
@@ -97,7 +108,9 @@ impl Motion {
         check: impl Fn(&Transitions) -> Result<(), String>,
     ) -> Result<Option<Self>, String> {
         let moving = |b: exact_plan::BindingsRow| {
-            b.style_id().is_some_and(moves) || b.is_style(StyleId::Visibility)
+            b.style_id().is_some_and(|style| {
+                moves(style) || matches!(style, StyleId::PressScale | StyleId::Visibility)
+            })
         };
         let mut visibility = false;
         #[cfg(feature = "motion-ends")]
@@ -148,6 +161,7 @@ impl Motion {
         Ok(Some(Self {
             engine: Engine::new(),
             hidden: visibility.then(Box::default),
+            stated: HashMap::new(),
             declared,
             listed,
             authored,
@@ -286,28 +300,21 @@ impl Motion {
             if visible == Some(false) {
                 hidden.insert(id);
             }
-            // A literal transition has no paint row of its own. A label
-            // changing only visibility can therefore have no paint rows at all.
-            let timing;
-            let (paint, transitions, listed) = match host.engine.painted_motion(id, size) {
-                Some((declaration, paint)) => (
-                    paint,
-                    self.declared.get(&declaration),
-                    self.listed.contains(&declaration),
-                ),
-                None => {
-                    let Some(text) = style.and_then(|s| s.transition.as_deref()) else {
-                        continue;
-                    };
-                    timing = Some(
-                        Transitions::parse(text).map_err(|why| format!("transition: {why:?}"))?,
-                    );
-                    (Default::default(), Some(&timing), false)
-                }
+            let Some((declaration, paint)) = host.engine.painted_motion(id, size) else {
+                continue;
             };
+            let transitions = self.declared.get(&declaration);
+            let stated = self.stated.get(&id).copied();
+            let paint = match paint {
+                Some(paint) => paint,
+                // It has nothing of its own, but a state can give it something.
+                None if transitions.is_some() || stated.is_some() => Default::default(),
+                None => continue,
+            };
+            let stated = stated.unwrap_or_default();
             let [px, percent] =
                 [paint.translate, paint.translate_percent].map(Option::unwrap_or_default);
-            let scale = paint.scale.unwrap_or([1.; 2]);
+            let scale = stated.scale.or(paint.scale).unwrap_or([1.; 2]);
             let turn = paint.rotation.map(|r| r.transform());
             let degrees = turn.and_then(planar_degrees).unwrap_or_default();
             let [entering, _] = paint.animations;
@@ -315,7 +322,7 @@ impl Motion {
                 .then(|| host.engine.painted_style(id, StyleId::Animation))
                 .flatten();
             let authored = written.and_then(|v| self.authored.get(transition_text(&v)?).cloned());
-            let listed = listed || authored.is_some();
+            let listed = self.listed.contains(&declaration) || authored.is_some();
             let list = match paint.transform_list {
                 Some(list) => TransformList::parse(&list.text)
                     .ok_or_else(|| format!("motion: cannot read transform {:?}", list.text))
@@ -356,10 +363,11 @@ impl Motion {
             (self.engine.set_animations(key, &animations)).map_err(refused)?;
             let [width, height] = size.map(f64::from);
             self.engine.set_translate_box(key, Some((width, height)));
-            let opacity = host.companion.node(id).map_or(1., |meta| meta.opacity);
+            let own = || host.companion.node(id).map_or(1., |meta| meta.opacity);
+            let opacity = stated.opacity.unwrap_or_else(own);
             let fill = palette.box_paint(&host.snapshot, id);
             let fill = fill.map_or(0, |paint| paint.background_light);
-            let [r, g, b, a] = fill.to_be_bytes();
+            let [r, g, b, a] = stated.background.unwrap_or(fill).to_be_bytes();
             let [x, y, z, w] = [px[0], px[1], percent[0], percent[1]].map(f64::from);
             let visibility = self.hidden.as_ref().map(|_| {
                 (
@@ -448,7 +456,7 @@ impl Motion {
                 dx,
                 dy,
                 pose: whole.is_none().then(pose),
-                background: (shown != fill).then_some(shown),
+                background: (shown != fill || stated.background.is_some()).then_some(shown),
                 opacity: Some(sample(Property::Opacity).x as f32),
             };
             effects.insert(id, effect);
@@ -517,3 +525,7 @@ impl Motion {
         tracks(&self.engine, key, &SLOTS, self.lists.get(&key))
     }
 }
+
+#[cfg(test)]
+#[path = "motion/stated_tests.rs"]
+mod stated_tests;

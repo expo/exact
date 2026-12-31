@@ -50,10 +50,14 @@ public func monoNs() -> UInt64 {
   return runtime.monoSecs &* 1_000_000_000 &+ UInt64(runtime.monoNanos)
 }
 
-/// Draws `count` random bytes seeded from host/test turn entropy (`EXACT_CLOCK`).
+/// Draws `count` cryptographically secure random bytes. Inside a call they follow the test's seed
+/// in `exact test`; on any other thread they come from the system.
 public func randomBytes(_ count: Int) -> [UInt8] {
-  guard let runtime = currentRuntimeOnTurnThread(), count > 0 else { return [] }
-  return runtime.randomBytes(count)
+  if let runtime = currentRuntimeOnTurnThread(), runtime.random.seeded {
+    return runtime.random.bytes(count)
+  }
+  var system = SystemRandomNumberGenerator()
+  return (0..<max(count, 0)).map { _ in UInt8.random(in: .min ... .max, using: &system) }
 }
 
 /// Current app lifecycle state.

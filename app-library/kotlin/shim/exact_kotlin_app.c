@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -80,7 +81,7 @@ static JNIEnv *ensure_thread_attached(JavaVM *vm) {
 static JavaVM *get_default_vm(void) {
     JavaVM *vm = atomic_load_explicit(&g_loaded_vm, memory_order_acquire);
     if (vm != NULL) return vm;
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(EXACT_KOTLIN_HOSTLESS_DLOPEN)
     jsize count = 0;
     if (JNI_GetCreatedJavaVMs(&vm, 1, &count) == JNI_OK && count > 0 && vm != NULL) {
         return vm;
@@ -356,8 +357,34 @@ static uint32_t read_u32_le(const uint8_t *p) {
     return v;
 }
 
+/* Reference-counted 8-byte-aligned IBSL v1 slab allocated for `EXACT_ANSWER_VIEW` and direct
+ * `Table<R>` returns, allowing zero-copy passback and O(1) `drop_view`. */
+typedef struct {
+    _Atomic(size_t) refs;
+    size_t length;
+    _Alignas(8) uint8_t data[];
+} exact_kt_slab_t;
+
+static exact_kt_slab_t *exact_kt_slab_alloc(const uint8_t *src, size_t len) {
+    exact_kt_slab_t *s = NULL;
+    size_t total = offsetof(exact_kt_slab_t, data) + (len ? len : 1u);
+    if (posix_memalign((void **)&s, 8, total) != 0 || s == NULL) return NULL;
+    atomic_init(&s->refs, 1);
+    s->length = len;
+    if (len > 0 && src != NULL) memcpy(s->data, src, len);
+    return s;
+}
+
+static inline void exact_kt_slab_retain(exact_kt_slab_t *s) {
+    if (s != NULL) atomic_fetch_add_explicit(&s->refs, 1, memory_order_relaxed);
+}
+
 static void kotlin_drop_view(uint64_t handle) {
-    free((void *)(uintptr_t)handle);
+    exact_kt_slab_t *s = (exact_kt_slab_t *)(uintptr_t)handle;
+    if (s == NULL) return;
+    if (atomic_fetch_sub_explicit(&s->refs, 1, memory_order_acq_rel) == 1) {
+        free(s);
+    }
 }
 
 static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *work) {
@@ -466,16 +493,15 @@ static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *w
             goto fail;
         }
         if (vflags & 1u) {
-            void *owned = NULL;
-            if (posix_memalign(&owned, 8, vlen ? (size_t)vlen : 1u) != 0 || owned == NULL) {
+            exact_kt_slab_t *slab = exact_kt_slab_alloc(base + offset, (size_t)vlen);
+            if (slab == NULL) {
                 for (uint32_t j = 0; j < i; j++) {
                     if (app->out_views[j].handle != 0) kotlin_drop_view(app->out_views[j].handle);
                 }
                 goto fail;
             }
-            if (vlen > 0) memcpy(owned, base + offset, vlen);
-            app->out_views[i].handle = (uint64_t)(uintptr_t)owned;
-            app->out_views[i].bytes.data = (const uint8_t *)owned;
+            app->out_views[i].handle = (uint64_t)(uintptr_t)slab;
+            app->out_views[i].bytes.data = slab->data;
             app->out_views[i].bytes.length = vlen;
         } else {
             app->out_views[i].handle = 0;

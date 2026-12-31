@@ -236,6 +236,8 @@ pub(crate) struct TxnState {
     pub(crate) flushed_since_turn: bool,
     pub(crate) dirty: Chunked<NodeKey>,
     other_dirty: bool,
+    /// Whether a text with lines of its own changed, which has no source.
+    new_lines: bool,
     pub(crate) dirty_set: NodeMarks,
     pub(crate) undo: Chunked<TxnUndo>,
     pub(crate) observed_saved: NodeMarks,
@@ -427,6 +429,7 @@ impl TxnState {
         self.undo.settle();
         self.dirty.settle();
         self.other_dirty = false;
+        self.new_lines = false;
         self.removed_on_commit.clear();
         release_empty(&mut self.removed_on_commit);
         release_empty(&mut self.retired);
@@ -1097,10 +1100,24 @@ impl LayoutJob {
                 old_epoch: self.tree.epoch(key),
             });
         }
+        // Words in place of others, in a box of nothing else, are what another source is for a
+        // text that a host measures. Beside other boxes they can become an item or stop being one.
+        let words = |text: &str| !text.trim().is_empty();
+        let replaced = self.state.txn.active
+            && !self.state.txn.inserted(key)
+            && self.tree.children(key).is_empty()
+            && self.tree.style(key).display.child_solver() == Solver::Block
+            && words(&text)
+            && words(self.tree.text(key));
         let txn = &mut self.state.txn;
         self.tree
             .set_text_inner(key, text, Some(&mut |anc| txn.mark_dirty(anc)));
-        self.state.txn.mark_dirty(key);
+        if replaced {
+            txn.new_lines = true;
+            txn.queue(key);
+        } else {
+            txn.mark_dirty(key);
+        }
     }
 
     pub fn txn_reparent(&mut self, key: NodeKey, parent: NodeKey, index: usize) {
