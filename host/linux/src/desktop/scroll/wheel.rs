@@ -63,11 +63,7 @@ impl Router {
         let (port, gesture) = match held {
             Some((port, gesture)) => (port, gesture),
             None => {
-                for (wheel, phase) in self.off.drain(..) {
-                    if let Some(wheel) = wheel.upgrade() {
-                        wheel.set_propagation_phase(phase);
-                    }
-                }
+                self.end();
                 let Some((port, moves)) = choose(ports, step.across, step.forward) else {
                     return;
                 };
@@ -93,9 +89,14 @@ impl Router {
         }
     }
 
-    /// The fingers have left the touchpad.
+    /// The gesture is over. GTK then gives the end of a swipe to every scroller under it.
     pub fn end(&mut self) {
         self.gesture = None;
+        for (wheel, phase) in self.off.drain(..) {
+            if let Some(wheel) = wheel.upgrade() {
+                wheel.set_propagation_phase(phase);
+            }
+        }
     }
 
     fn turn_off(&mut self, port: &ScrolledWindow) {

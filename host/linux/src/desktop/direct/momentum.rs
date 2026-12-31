@@ -91,19 +91,19 @@ impl Model {
     pub fn wheel(&mut self, x: f32, y: f32, travel: Travel) {
         if travel.pixels != 0. || travel.notches != 0. {
             self.fling = None;
-        }
-        if travel.notches != 0. && !travel.finger {
-            let held = self.fingers.held(Some((travel.time, [x, y])));
-            let port = self.scroll_held(x, y, Amount::Notches(travel.notches), held);
-            self.fingers.port = port.or(held);
-        } else if travel.pixels != 0. {
             let pixels = travel.pixels * TOUCHPAD;
+            let by = if travel.notches != 0. && !travel.finger {
+                Amount::Notches(travel.notches)
+            } else {
+                Amount::Pixels(pixels)
+            };
+            let turn = (!travel.finger).then_some((travel.time, [x, y]));
+            let held = self.fingers.held(turn);
+            let port = self.scroll_held(x, y, by, held);
             if travel.finger {
-                let held = self.fingers.held(None);
-                let port = self.scroll_held(x, y, Amount::Pixels(pixels), held);
                 self.fingers.add(travel.time, pixels.into(), port);
             } else {
-                self.scroll_by(x, y, Amount::Pixels(pixels));
+                self.fingers.port = port.or(held);
             }
         }
         if travel.ended {

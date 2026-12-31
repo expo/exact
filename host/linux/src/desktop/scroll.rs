@@ -1158,8 +1158,8 @@ fn end_fling(window: &ScrolledWindow) {
     }
 }
 
-/// Move a port by signed distances. In a port that snaps, each axis goes on to a stop that way and
-/// never back to where it was.
+/// Move a port by signed distances. In a port that snaps, each axis goes on to a stop that way if
+/// there is one.
 pub(super) fn scroll_by(port: &ScrolledWindow, snap: &Snap, delta: [f32; 2]) {
     if let Some(view) = port.child().and_downcast::<Viewport>() {
         stop_kinetic(&view);

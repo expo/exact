@@ -159,6 +159,39 @@ fn seeded_a_sideways_strip_takes_only_sideways_turns() {
 }
 
 #[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_moved_pointer_or_a_modifier_ends_the_turns_of_a_wheel() {
+    // The strip stays under the pointer when the page moves by one turn.
+    let source = PAGE.replace("height=100 ", "height=200 ");
+    in_window(
+        "scroll::wheel_tests::seeded_a_moved_pointer_or_a_modifier_ends_the_turns_of_a_wheel",
+        contract::compile(&source).unwrap(),
+        async {
+            let all = Nested::opened().await;
+            let (page, strip) = (&all.page, all.strip.hadjustment());
+            all.notes.vadjustment().set_value(all.end_of_notes());
+            for (by, moves) in [("3", false), ("20", true)] {
+                // The notes take the turn back and those that follow. One command, so that no
+                // pause ends the gesture.
+                let end = ["click", "4", "click", "--repeat", "5", "5"];
+                let on = ["mousemove_relative", by, "0", "click", "5"];
+                let turns = [&end[..], &on].concat();
+                all.hand.over(all.notes.upcast_ref(), 0.5, &turns).await;
+                glib::timeout_future(REST).await;
+                assert_eq!(page.value() > 0., moves, "{by} pixels");
+            }
+            // Shift turns the wheel sideways, which is the strip's way.
+            let shifted = ["click", "5", "keydown", "shift", "click", "5"];
+            let turns = [&shifted[..], &["keyup", "shift"]].concat();
+            all.hand.over(all.strip.upcast_ref(), 0.5, &turns).await;
+            glib::timeout_future(REST).await;
+            assert!(strip.value() > 0.);
+            all.hand.0.close();
+        },
+    );
+}
+
+#[test]
 #[ignore = "requires an isolated X11 display"]
 fn seeded_a_short_scroll_by_reaches_the_next_stop() {
     let source = r#"component App
@@ -272,9 +305,12 @@ fn seeded_a_swipe_stays_with_the_scroller_where_it_began() {
                     }
                     deliver(&ports, "scroll", Some(by));
                 }
+                // The window hears of the end first. Then every scroller must, to begin the next.
+                router.end();
+                let mut wheels = ports.iter().flat_map(super::wheel::wheels);
+                assert!(wheels.all(|w| w.propagation_phase() != gtk4::PropagationPhase::None));
                 deliver(&ports, "scroll-end", None);
                 deliver(&ports, "decelerate", None);
-                router.end();
             };
             for rests in [false, true] {
                 notes.set_value(all.end_of_notes() - 20.);

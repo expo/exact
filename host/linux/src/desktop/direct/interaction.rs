@@ -1019,12 +1019,13 @@ impl Model {
         self.moved = true;
         self.show_bar(t);
     }
-    /// Scroll the innermost port under the pointer that can still move.
+    #[cfg(test)]
     pub fn scroll_by(&mut self, x: f32, y: f32, amount: Amount) -> Option<Target> {
         self.scroll_held(x, y, amount, None)
     }
 
-    /// As [`Self::scroll_by`], within a gesture that one port has.
+    /// Scroll the innermost port under the pointer that can still move, or only the port that has
+    /// the gesture.
     pub fn scroll_held(
         &mut self,
         x: f32,

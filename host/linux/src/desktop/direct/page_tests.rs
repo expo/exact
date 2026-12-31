@@ -371,8 +371,16 @@ fn seeded_a_gesture_stays_with_the_scroller_where_it_began() {
     let turned = moved("", &turns);
     assert_eq!(turned[..3], [(200., 0.); 3]);
     assert!(turned[3].0 == 200. && turned[3].1 > 0.);
+    // Some wheels report only pixels.
+    let roll = |pixels, time| Travel {
+        pixels,
+        time,
+        ..Travel::default()
+    };
+    let rolls = [roll(100., 0), roll(20., 400), roll(20., 1000)];
+    assert_eq!(moved("", &rolls), [(200., 0.), (200., 0.), (200., 50.)]);
     let contained = r#"overscroll-behavior-y="contain""#;
-    assert_eq!(moved(contained, &swipes)[3], (200., 0.));
+    assert_eq!(moved(contained, &swipes)[3..], [(200., 0.), (180., 0.)]);
     assert_eq!(moved(contained, &turns)[3], (200., 0.));
 }
 
