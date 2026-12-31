@@ -499,12 +499,10 @@ impl Program {
                     "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
                 );
             }
-            #[cfg(not(feature = "outside"))]
-            let links = Links {
+            Links {
                 native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
-            };
-            links
+            }
         } else {
             links
         };

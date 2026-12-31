@@ -40,11 +40,17 @@ pub(crate) const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTab
 
 #[cfg(any(
     feature = "range-text",
-    all(feature = "text-export", not(feature = "outside")),
+    feature = "text-export",
     feature = "before-unload"
 ))]
 pub(crate) const fn display_tables<C: Sources>() -> NativeTables {
-    let tables = window_tables::<C>(NativeTables::DYNAMIC);
+    #[cfg(any(feature = "artwork", feature = "surfaces"))]
+    let window = *exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+        .native
+        .unwrap();
+    #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
+    let window = NativeTables::DYNAMIC;
+    let tables = window_tables::<C>(window);
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]

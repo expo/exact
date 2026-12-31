@@ -10,6 +10,6 @@ exclusive = ["build-directory"]
 
 gate = false
 
-paths = ["session/tests/all.rs", "session/tests/build_why_standalone.rs", "session/host/src/build.rs", "cli/build.rs", "cli/src/build_why.rs", "cli/src/static_web.rs", "cli/tables/operations.toml", "web/src/build_record.rs", "web/src/lib.rs", "web/src/output.rs"]
+paths = ["session/tests/all.rs", "session/tests/build_why_standalone.rs", "session/host/src/build.rs", "cli/build.rs", "cli/src/build_why.rs", "cli/src/static_web.rs", "cli/tables/operations.toml", "web/src/build_record.rs", "web/src/build_inputs.rs", "web/src/lib.rs", "web/src/output.rs"]
 
 reason = "A real release and development publication each carry the accepted changes. The check refuses missing, truncated, foreign and wrong-step receipts without a browser."
