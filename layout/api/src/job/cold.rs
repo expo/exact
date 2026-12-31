@@ -74,8 +74,9 @@ pub enum ContentHeight {
     #[default]
     Unread,
     /// It measured the child with an unconstrained block axis, for a child without its own size.
-    /// The recorded layout also answers that for a leaf. For a box with children the pass notes
-    /// the layout that does (`ColdContext::note_measured`).
+    /// The recorded layout also answers that for a leaf that a host measures. For a box with
+    /// children the pass notes the layout that does (`ColdContext::note_measured`), and a text in
+    /// lines has it in its cache.
     Asked,
     /// As `Asked`, and the pass kept another layout of a box without children for that answer
     /// (`ColdContext::keep_layout`).
@@ -437,6 +438,14 @@ impl<'a> ColdContext<'a> {
     #[inline]
     pub fn asks_generally(&self) -> bool {
         self.general.is_some() && !self.general_held
+    }
+
+    /// Whether `child` holds a text that no host measures, which only the general solver breaks
+    /// into lines, and this run cannot ask it. Without the job's own shaper that solver waits for
+    /// lines, which a run on the fast paths does not.
+    #[inline(always)]
+    pub fn declines_text(&self, child: &NodeInfo<'_>) -> bool {
+        child.has_text && !(self.asks_generally() && self.state.shaper.is_some())
     }
 
     /// `solved`, or the general solver's layout of a child that this run's solvers decline,
@@ -1092,7 +1101,7 @@ impl<'a> ColdContext<'a> {
     /// per-job override.
     #[inline(always)]
     pub fn has_builtin_leaf(&self) -> bool {
-        self.registry.is_default() && self.registry.has_leaf_factory()
+        self.registry.is_default(self.state) && self.registry.has_leaf_factory()
     }
 
     /// Ask `solver` to answer `kind` synchronously via its cold inline fast path,
@@ -1155,7 +1164,7 @@ fn can_memo_decline(kind: &QuestionKind) -> bool {
 
 #[inline(always)]
 fn check_builtin(registry: &SolverRegistry, state: &mut JobState, solver: Solver) -> bool {
-    if !registry.is_default() {
+    if !registry.is_default(state) {
         return false;
     }
     let Some(slot) = Work::pool_slot(solver) else {
@@ -1412,7 +1421,8 @@ impl<T: LayoutTree> Asking<'_, T> {
         kind: QuestionKind,
         budget: &mut Budget,
     ) -> Option<Result<(), LayoutRefusal>> {
-        if !self.registry.is_default() || budget.remaining <= 1 {
+        if !self.registry.is_default(self.state) || budget.remaining <= 1 {
+            self.state.any_general = true;
             return None;
         }
         let top = w.stack.last()?;

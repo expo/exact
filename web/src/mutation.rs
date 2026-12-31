@@ -799,7 +799,13 @@ pub(crate) fn script(
         && (!delivery || plan.resource_pages.is_empty())
     {
         if flat && f.binding_graph.get() {
-            js.push_str("const cacheEqual=(a,b)=>Object.is(a,b)||(Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b));");
+            // Surface replies decode fresh arrays. Share each comparison across
+            // retained rows without keeping either immutable input alive.
+            js.push_script(&crate::control_emission::select_template(
+                include_str!("cache-lists.js"),
+                "lists",
+                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
+            ));
         } else {
             js.push_str(crate::bindings::EQUALITY);
         }
@@ -1004,7 +1010,7 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if routed && crate::routes::split::compact_sheets(plan) {
+    if routed && crate::routes::split::changes_pages(plan) {
         crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.
