@@ -165,7 +165,7 @@ impl Panels {
             let running = timing.is_some() && !self.reduced && !(still && values.contains_key(&id));
             #[cfg(exact_visibility_keyframes)]
             if let Some(Timing::Fade(track)) = timing {
-                if panel.mount.is_none() && crate::visibility::has_opacity(track) {
+                if panel.mount.is_none() && crate::visibility::needs_opacity_start(track) {
                     // Reuse the session start read by both layer players. A reveal
                     // can create a new layer long after the slot was mounted.
                     if let Some(start) = crate::paint::session_ms(now) {

@@ -1,5 +1,7 @@
 use super::{host, received, Engine, Event, Snapshot, Text, Verdict, VIEWPORT};
 use exact_engine_api::Deadlines;
+#[cfg(exact_native)]
+use exact_scene::{motion::anim_flag, KeyframeAnim};
 
 #[test]
 fn display_slot_toggle_reflows_the_sibling_on_each_press() {
@@ -594,6 +596,11 @@ component Repro:
         super::present(&mut engine, &mut scene);
         let label = super::find(&mut engine, "label").unwrap();
         assert_eq!(scene.row::<Text>(label).unwrap().1, "x");
+        #[cfg(exact_native)]
+        assert_eq!(
+            scene.row::<KeyframeAnim>(label).unwrap().0.flags,
+            anim_flag::HAS_ENTER
+        );
         assert_eq!(engine.deadline().unwrap().at_ms, 600.);
         engine.resize_preferences(1);
         super::present(&mut engine, &mut scene);
@@ -819,10 +826,11 @@ component App:
 
 #[test]
 fn apple_visibility_restarts_at_the_scheduled_iteration_boundary() {
-    let plan = contract::compile(
-        r#"keyframes show:
+    for (easing, jump) in [("ease", false), ("steps(2)", true)] {
+        let plan = contract::compile(&format!(
+            r#"keyframes show:
   from opacity=0 visibility="hidden"
-  50% opacity=0 visibility="hidden"
+  50% visibility="hidden"
   to opacity=1 visibility="visible"
 component App:
   state mounted = false
@@ -832,43 +840,54 @@ component App:
     column:
       button "Toggle" testId="toggle" press=toggle
       if mounted:
-        text "x" testId="label" animation="show 1s 2 both"
+        text "x" testId="label" animation="show 1s {easing} 2 both"
 "#,
-    )
-    .unwrap();
-    for mac in [false, true] {
-        let mut engine =
-            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
-                .unwrap();
-        engine.open("/").unwrap();
-        let mut scene = Snapshot::default();
-        super::present(&mut engine, &mut scene);
-        let node = super::find(&mut engine, "toggle").unwrap();
-        let tick = |ms| Event::Clock { by_ms: Some(ms) };
-        let mut send = |event| {
-            assert_eq!(engine.post(event), Verdict::Queued);
-            assert_eq!(engine.run(), Verdict::Accepted);
-            if let Some(revision) = engine.take_revision().unwrap() {
-                scene.apply(&revision).unwrap();
-                assert_eq!(
-                    engine.acknowledge(super::receipt(revision.header)),
-                    Verdict::Accepted
-                );
+        ))
+        .unwrap();
+        for mac in [false, true] {
+            let mut engine =
+                exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                    .unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            super::present(&mut engine, &mut scene);
+            let node = super::find(&mut engine, "toggle").unwrap();
+            let tick = |ms| Event::Clock { by_ms: Some(ms) };
+            let toggle = || Event::Press { node };
+            let reveal = |at: f64| if jump { at + 250. } else { at.next_up() };
+            for (event, due, start) in [
+                (tick(24.1), None, None),
+                (toggle(), Some(reveal(524.1)), None),
+                (tick(750.), Some(1024.1), Some(24_u32)),
+                (tick(250.), Some(reveal(1524.1)), None),
+                (tick(750.), Some(2024.1), Some(24)),
+                (toggle(), None, None),
+                (tick(0.5), None, None),
+                (toggle(), Some(reveal(2274.6)), None),
+                (tick(750.), Some(2774.6), Some(1775)),
+            ] {
+                assert_eq!(engine.post(event), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                if let Some(revision) = engine.take_revision().unwrap() {
+                    scene.apply(&revision).unwrap();
+                    assert_eq!(
+                        engine.acknowledge(super::receipt(revision.header)),
+                        Verdict::Accepted
+                    );
+                }
+                assert_eq!(engine.deadline().map(|d| d.at_ms), due);
+                let label = super::find(&mut engine, "label");
+                assert_eq!(label.is_some(), due.is_some());
+                if let Some(label) = label {
+                    assert_eq!(scene.row::<Text>(label).is_some(), start.is_some());
+                    #[cfg(exact_native)]
+                    if let Some(start) = start {
+                        let (row, _) = scene.row::<KeyframeAnim>(label).unwrap();
+                        assert_eq!(row.flags, anim_flag::HAS_ENTER | anim_flag::HAS_START);
+                        assert_eq!(row.start, start);
+                    }
+                }
             }
-            engine
-                .deadline()
-                .map(|d| d.at_ms)
-                .zip(super::find(&mut engine, "label"))
-                .map(|(due, label)| (due, scene.row::<Text>(label).is_some()))
-        };
-        let toggle = || Event::Press { node };
-        assert_eq!(send(tick(24.1)), None);
-        assert_eq!(send(toggle()), Some((524.1_f64.next_up(), false)));
-        assert_eq!(send(tick(600.)), Some((1024.1, true)));
-        assert_eq!(send(tick(400.)), Some((1524.1_f64.next_up(), false)));
-        assert_eq!(send(tick(600.)), Some((2024.1, true)));
-        assert_eq!(send(toggle()), None);
-        assert_eq!(send(toggle()), Some((2124.1_f64.next_up(), false)));
-        assert_eq!(send(tick(600.)), Some((2624.1, true)));
+        }
     }
 }

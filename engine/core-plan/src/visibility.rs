@@ -127,7 +127,7 @@ pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation
 }
 
 #[cfg(not(exact_core_no_std))]
-pub(crate) fn has_opacity(track: &exact_motion::Animation) -> bool {
+fn has_opacity(track: &exact_motion::Animation) -> bool {
     track.keyframes.0.iter().any(|frame| {
         frame
             .values
@@ -136,13 +136,44 @@ pub(crate) fn has_opacity(track: &exact_motion::Animation) -> bool {
     })
 }
 
+/// A reveal can attach the layer partway through playback. A fade that
+/// stays visible until it hides for good can use the layer's own clock.
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn needs_opacity_start(a: &exact_motion::Animation) -> bool {
+    use exact_motion::{Direction, FillMode};
+    if !has_opacity(a) {
+        return false;
+    }
+    let frames = &a.keyframes.0;
+    let reverse = matches!(
+        a.direction,
+        Direction::Reverse | Direction::AlternateReverse
+    );
+    let mut hidden = a.delay > 0. && !matches!(a.fill, FillMode::Both | FillMode::Backwards);
+    let mut visible = false;
+    for i in 0..frames.len() {
+        let frame = &frames[if reverse { frames.len() - 1 - i } else { i }];
+        if shows(frame) == Some(true) {
+            if hidden {
+                return true;
+            }
+            visible = true;
+        } else {
+            hidden = true;
+        }
+    }
+    // Another play or a return to the underlying style can reveal the box.
+    hidden
+        && (visible && a.iterations > 1. || !matches!(a.fill, FillMode::Both | FillMode::Forwards))
+}
+
 /// A layer created after a hidden interval needs the original session start.
 #[cfg(not(exact_core_no_std))]
 pub fn timed_opacity(p: &Plan) -> bool {
     !p.keyframes.is_empty()
         && p.bindings
             .unique_iter()
-            .any(|b| track(p, &b).as_ref().is_some_and(has_opacity))
+            .any(|b| track(p, &b).as_ref().is_some_and(needs_opacity_start))
 }
 
 #[cfg(not(exact_core_no_std))]
