@@ -26,10 +26,15 @@ import PushKit
 
 @MainActor public func bindCallRegistration(
   _ module: ExactModule, reader: ExactModule?, registration: String?,
-  current: @escaping @MainActor () -> String
+  current: @escaping @MainActor () -> String?
 ) {
   guard let receiver = (module as? ExactCallsModule)?.receiver else { return }
+  if let reader, receiver.account?.reader === reader, let registration {
+    receiver.verify(registration)
+    return
+  }
   receiver.account?.reader?.destroy()
+  receiver.account?.reader = nil
   receiver.bind(registration, current)
   if let registration, !registration.isEmpty, let reader = reader as? ExactCallsModule {
     receiver.account?.reader = reader
@@ -40,11 +45,13 @@ import PushKit
 @MainActor private final class CallAccount {
   weak var reader: ExactCallsModule?
   var registration: String?
-  var current: @MainActor () -> String = { "" }
+  var current: @MainActor () -> String? = { "" }
+  var busy = false
   var token: String?
   var reporting = Set<UUID>()
   var reports = [UUID: @MainActor (String) -> Void]()
   var audio: AVAudioSession?
+  var activated: AVAudioSession?
 }
 
 final class ExactCallsModule: ExactModule {
@@ -130,7 +137,7 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
   func next(_ reader: Reader) async throws -> CallEvent? {
     guard owner === reader else { throw CancellationError() }
     defer { if Task.isCancelled && owner === reader { owner = nil } }
-    while pending.isEmpty && live && owner === reader {
+    while (pending.isEmpty || account?.busy == true) && live && owner === reader {
       guard waiting == nil else { throw ModuleCallError.busy(resource: "callEvents") }
       try Task.checkCancellation()
       await withTaskCancellationHandler {
@@ -151,22 +158,54 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     32 - pending.count - 2 * calls.count + answered.count
   }
 
-  fileprivate func bind(_ registration: String?, _ current: @escaping @MainActor () -> String) {
+  fileprivate func bind(_ registration: String?, _ current: @escaping @MainActor () -> String?) {
     guard let account else { return }
     // Only the initial mount can inherit calls received during restoration.
     let restoring = account.registration == nil
     owner = nil
-    wake()
     account.registration = registration
     account.current = current
-    let restored = restoring && registration == current() ? registration ?? "" : ""
-    for decide in Array(account.reports.values) { decide(restored) }
-    // A user may have declined before the partition opened.
-    account.reports = account.reports.filter { calls[$0.key] != nil }
-    if !restoring { pending.removeAll() }
-    if restored.isEmpty || answered.isEmpty { account.audio = nil }
-    if let session = account.audio { audio?(session, true) }
+    if !restoring {
+      pending.removeAll()
+      account.audio = nil
+      account.activated = nil
+    }
+    resolve(account, restoring ? registration ?? "" : "")
     if let value = account.token { token(value) }
+  }
+
+  private func verify() {
+    guard let account, account.registration != nil, !account.busy else { return }
+    guard let login = account.current() else {
+      account.busy = true
+      return
+    }
+    verify(login)
+  }
+
+  fileprivate func verify(_ login: String) {
+    guard let account else { return }
+    guard !login.isEmpty, login == account.registration else {
+      bind("", { "" })
+      return
+    }
+    resolve(account, login)
+  }
+
+  private func resolve(_ account: CallAccount, _ login: String) {
+    account.busy = false
+    for decide in Array(account.reports.values) { decide(login) }
+    // A user may have declined while the credential lease was busy.
+    account.reports = account.reports.filter { calls[$0.key] != nil }
+    if answered.isEmpty && account.activated == nil { account.audio = nil }
+    if let session = account.audio, account.activated == nil {
+      account.activated = session
+      audio?(session, true)
+    } else if let session = account.activated, account.audio == nil {
+      account.activated = nil
+      audio?(session, false)
+    }
+    wake()
   }
 
   private func token(_ value: String) {
@@ -237,27 +276,19 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     @MainActor final class Report {
       var delivered = false
       var accepted = false
-      var matched = false
+      var revealed = false
     }
     let report = Report()
     if call != nil { account?.reporting.insert(id) }
-    let reveal: @MainActor () -> Void = { [weak self] in
-      guard let self, report.accepted, report.matched, let account, let call,
-        calls[id]?.registration == call.registration
-      else { return }
-      guard account.current() == call.registration else {
-        account.reports[id]?("")
-        return
-      }
-      let details = CXCallUpdate()
-      describe(details, call.displayName, call.video)
-      provider.reportCall(with: id, updated: details)
-    }
     let finish: @MainActor @Sendable (Bool) -> Void = { [self] rejected in
       account?.reporting.remove(id)
       report.accepted = !rejected
       if report.delivered {
-        if rejected { end(id) } else { reveal() }
+        if rejected {
+          end(id)
+        } else if account?.reports[id] != nil {
+          verify()
+        }
       } else if !rejected {
         provider.reportCall(with: id, endedAt: nil, reason: .failed)
       }
@@ -292,39 +323,38 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     report.delivered = true
     pending.append(call)
     if let account {
-      let decide: @MainActor (String) -> Void = { registration in
+      account.reports[id] = { [weak self] registration in
         guard !registration.isEmpty, registration == call.registration else { return failed() }
-        report.matched = true
-        reveal()
+        guard let self, report.accepted, !report.revealed, calls[id] != nil else { return }
+        report.revealed = true
+        let details = CXCallUpdate()
+        describe(details, call.displayName, call.video)
+        provider.reportCall(with: id, updated: details)
       }
-      account.reports[id] = decide
-      if let login = account.registration {
-        decide(account.current() == login ? login : "")
-      }
+      verify()
+      return
     }
     wake()
   }
 
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
-    if let account {
-      guard !answered.isEmpty else { return }
-      account.audio = audioSession
-      guard let login = account.registration, !login.isEmpty, login == account.current() else {
-        return
-      }
+    guard let account else {
+      audio?(audioSession, true)
+      return
     }
-    audio?(audioSession, true)
+    guard !answered.isEmpty else { return }
+    account.audio = audioSession
+    verify()
   }
 
   func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
-    if let account {
-      guard account.audio != nil else { return }
-      account.audio = nil
-      guard let login = account.registration, !login.isEmpty, login == account.current() else {
-        return
-      }
+    guard let account else {
+      audio?(audioSession, false)
+      return
     }
-    audio?(audioSession, false)
+    guard account.audio != nil else { return }
+    account.audio = nil
+    verify()
   }
 
   private func emit(_ kind: String, _ call: CallEvent) {
@@ -351,7 +381,7 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
 
   private func end(_ id: UUID, declined: Bool = false) {
     guard let call = calls.removeValue(forKey: id) else { return }
-    if account?.registration != nil { account?.reports[id] = nil }
+    if let account, account.registration != nil, !account.busy { account.reports[id] = nil }
     answered.remove(id)
     emit(declined ? "decline" : "end", call)
   }

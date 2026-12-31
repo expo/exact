@@ -78,7 +78,10 @@ Apps without an account partition leave it out.
 
 The host reports an unnamed call before reading the login. It shows the
 caller and delivers queued actions only after the registration matches
-the open account. A missing or stale registration, sign-out, inaccessible
+the open account. If a credential update is in progress, the host waits
+and rechecks the same login before forwarding events or audio changes.
+The first window opens any link, quick action or saved page on the
+existing session. A missing or stale registration, sign-out, inaccessible
 credentials or a failed database open ends the call. Unlocking or signing
 in later cannot replay it. Changing logins cancels the old reader and
 transport. Stop media and cancel any work your module started in

@@ -50,20 +50,22 @@ extension AppDelegate {
   return AppModuleHost.owned(by: view)
 }
 
+@MainActor func windowlessView(_ startup: AccountOriginStartup) -> SessionView? {
+  startup.mounted
+}
+
 @MainActor func mountCallReader(_ startup: AccountOriginStartup, _ view: SessionView?) {
   guard let app = UIApplication.shared.delegate as? AppDelegate, app.callStartup === startup,
     let launch = AppModuleHost.attached(to: app)?.module(ExactCallsProvider())
   else { return }
-  let current: @MainActor () -> String? = { [weak view] in
+  let current: @MainActor () -> String? = { [weak view, weak startup] in
     guard let raw = view?.session else { return "" }
     var size = 0
-    guard let bytes = exact_account_view_registration(raw, &size) else { return nil }
-    return String(decoding: UnsafeBufferPointer(start: bytes, count: size), as: UTF8.self)
-  }
-  guard let registration = current() else {
-    // The door withholds module starts while the lease is busy. Retry before
-    // draining them on the next pump, only for the same mounted view.
-    guard let host = startup.host else { return }
+    if let bytes = exact_account_view_registration(raw, &size) {
+      return String(decoding: UnsafeBufferPointer(start: bytes, count: size), as: UTF8.self)
+    }
+    // A busy door schedules a pump. Check the same view before dispatch resumes.
+    guard let host = startup?.host else { return "" }
     let update = host.onUpdate
     host.onUpdate = { [weak host, weak startup, weak view] in
       host?.onUpdate = update
@@ -72,11 +74,12 @@ extension AppDelegate {
       }
       update()
     }
-    return
+    return nil
   }
+  guard let registration = current() else { return }
   let reader = view.flatMap { AppModuleHost.owned(by: $0).module(ExactCallsProvider()) }
   bindCallRegistration(
-    launch, reader: reader, registration: registration, current: { current() ?? "" })
+    launch, reader: reader, registration: registration, current: current)
 }
 
 @MainActor func disconnectCalls(_ startup: AccountOriginStartup) {

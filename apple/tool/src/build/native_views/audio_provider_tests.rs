@@ -245,14 +245,47 @@ fn ios_calls_push_before_a_view_and_after_shutdown() {
         .collect::<Vec<_>>()
         .join("\n");
     run_provider(&fixture, &provider);
-    let fault = provider.replace(
-        "guard open?(failed) != false",
-        "guard open?(failed) != false || live",
-    );
-    let (_dir, mut seeded) = build_provider(&fixture, &fault);
-    let output = seeded.output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("without a session"));
+    for (from, to, caught) in [
+        (
+            "guard open?(failed) != false",
+            "guard open?(failed) != false || live",
+            "without a session",
+        ),
+        (
+            "if account == nil { describe(",
+            "if live { describe(",
+            "Caller shown before checking the login",
+        ),
+        (
+            "account?.reporting.contains(key) != true,",
+            "",
+            "A retry reused the UUID",
+        ),
+        (
+            "let login = account.current()",
+            "let login = account.current().flatMap({ _ in account.registration })",
+            "A delayed CallKit reply outlived the committed login",
+        ),
+        (
+            "account.busy = true",
+            "verify(\"\")",
+            "A busy lease decided a call",
+        ),
+        (
+            "pending.isEmpty || account?.busy == true",
+            "pending.isEmpty",
+            "A busy reader delivered another login's events",
+        ),
+    ] {
+        assert_eq!(provider.matches(from).count(), 1, "{from}");
+        let (_dir, mut seeded) = build_provider(&fixture, &provider.replace(from, to));
+        let output = seeded.output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{from}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains(caught),
+            "{output:?}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

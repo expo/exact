@@ -169,10 +169,10 @@ struct CallEvent: Sendable {
     let signedOut = await push("login")
     precondition(kit.ended.last == signedOut)
     let next = ExactCallsModule()
-    var committed = "new"
+    var committed: String? = "new"
     bindCallRegistration(module, reader: next, registration: "new", current: { committed })
-    var fresh = next.callEvents(context: CallContext()).makeAsyncIterator()
-    let token = try await fresh.next()
+    let fresh = next.receiver!.subscribe()!
+    let token = try await receiver.next(fresh)
     precondition(token?.token == "ff" && token?.registration == "new")
     await withCheckedContinuation { done in
       receiver.registry.send([
@@ -188,8 +188,32 @@ struct CallEvent: Sendable {
     }
     let stale = await push("login")
     precondition(kit.ended.last == stale)
+    committed = nil
+    let wrong = await push("login")
+    let right = await push("new")
+    guard !kit.ended.contains(wrong), !kit.ended.contains(right),
+      !kit.updates.contains(where: { $0.0 == right })
+    else {
+      print("A busy lease decided a call")
+      exit(1)
+    }
+    receiver.provider(kit, perform: CXEndCallAction(wrong))
+    receiver.provider(kit, perform: CXAnswerCallAction(right))
+    // The reader must suspend on this actor until the next pump verifies the login.
+    Task { @MainActor in
+      committed = "new"
+      bindCallRegistration(module, reader: next, registration: "new", current: { committed })
+      receiver.provider(kit, perform: CXEndCallAction(right))
+    }
+    for kind in ["incoming", "answer", "end"] {
+      let event = try await receiver.next(fresh)
+      guard event?.kind == kind && event?.id == right.uuidString else {
+        print("A busy reader delivered another login's events")
+        exit(1)
+      }
+    }
     let other = await push("new")
-    let event = try await fresh.next()
+    let event = try await receiver.next(fresh)
     precondition(event?.id == other.uuidString && event?.kind == "incoming")
     let delayed = UUID()
     await withCheckedContinuation { done in
@@ -199,7 +223,9 @@ struct CallEvent: Sendable {
       committed = ""
       kit.reports.last!.2(nil)
     }
-    guard !kit.updates.contains(where: { $0.0 == delayed }), kit.ended.last == delayed else {
+    guard !kit.updates.contains(where: { $0.0 == delayed }),
+      Set(kit.ended.suffix(2)) == [delayed, other]
+    else {
       print("A delayed CallKit reply outlived the committed login")
       exit(1)
     }

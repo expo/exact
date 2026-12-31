@@ -40,11 +40,12 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
         if let session { exact_session_free(session) }
         return
       }
+      // Discard any credential retry belonging to the previous mount.
+      self.host?.onUpdate = { [weak self] in
+        self?.mounted?.take()
+        pumpAccountModules(self?.mounted)
+      }
       self.mount(session, pictures: self.host?.entries.showPictures)
-    }
-    host.onUpdate = { [weak self] in
-      self?.mounted?.take()
-      pumpAccountModules(self?.mounted)
     }
     host.onRefusal = { [weak self] why in self?.show(why) }
     host.onAuthorize = { [weak self] url, callback, done in
@@ -183,9 +184,21 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
       options.urlContexts.first?.url.absoluteString
       ?? options.userActivities.first?.webpageURL?.absoluteString ?? launch
     location = target.flatMap { sceneLocation(self, $0, options.urlContexts.count) } ?? ""
-    if location.isEmpty {
-      keepOriginRecord(self, session, options)
-      connectShortcut(self, options)
+    // A push may already have opened the session before UIKit supplied the launch.
+    let view = windowlessView(self)
+    guard location.isEmpty else {
+      if view != nil { openLink(location) }
+      return
+    }
+    keepOriginRecord(self, session, options)
+    if view != nil, let item = options.shortcutItem, pressIconRow(self, item) { return }
+    connectShortcut(self, options)
+    guard let view, let raw = view.session else { return }
+    let shortcut = openingShortcut(self, "")
+    if !shortcut.isEmpty {
+      view.open(shortcut)
+    } else if !waitingForLogin(raw), let record = takeOriginRecord(self) {
+      _ = view.restoreWindowActivity(record)
     }
   }
 
@@ -295,9 +308,15 @@ private final class AccountLinks {
   }
 }
 
+@inline(__always)
+@MainActor private func windowlessView(_: some UIViewController) -> SessionView? { nil }
+@inline(__always)
 @MainActor private func connectingAccount<T>(_ scene: T) -> T { scene }
+@inline(__always)
 @MainActor private func disconnectCalls(_: some UIViewController) {}
+@inline(__always)
 @MainActor private func mountCallReader(_: some UIViewController, _: SessionView?) {}
+@inline(__always)
 @MainActor private func pumpAccountModules<T>(_: T?) {}
 
 @MainActor private func observeWallClock(_: some UIViewController) {}
@@ -315,6 +334,10 @@ private func keepOriginDelivery<T: NSObject>(_: T, from _: SessionView) {}
 @inline(__always)
 private func closeOriginDelivery<T: NSObject>(_: T) {}
 
+@MainActor private func pressIconRow(_: some UIViewController, _: UIApplicationShortcutItem) -> Bool
+{
+  false
+}
 @MainActor private func connectShortcut(_: some UIViewController, _: UIScene.ConnectionOptions) {}
 @MainActor private func openingShortcut(_: some UIViewController, _ fallback: String) -> String {
   fallback
