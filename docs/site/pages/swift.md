@@ -518,7 +518,7 @@ On iOS, `handles.windowScene`, `handles.window`, and `handles.viewController` pr
 
 ## Stream values to a screen and wake resources
 
-To push live updates to a Contract resource without polling, take a trailing `Stream<T>` (latest-value, coalesced to the display frame rate) or `EveryStream<T>` (every-value, lossless with bounded backpressure) parameter. Both handles are `Sendable` and can emit from any thread (`push` / `trySend` / `send` / `sendBlocking`), transfer `Table<R>` without copying, and transfer `Bytes` by borrowed handle into a `string` resource. Keep a `Stream` handle on `self` to leave the feed open after the method returns; dropping the last reference closes the stream cleanly.
+To push live updates to a Contract resource without polling, take a trailing `Stream<T>` (write `ExactApp.Stream<T>` in files that also `import Foundation` to disambiguate from `Foundation.Stream`) or `EveryStream<T>` (every-value, lossless with bounded backpressure) parameter. Both handles are `Sendable` and can emit from any thread (`push` / `trySend` / `send` / `sendBlocking`), transfer `Table<R>` without copying, and transfer `Bytes` by borrowed handle into a `string` resource. Keep a `Stream` handle on `self` to leave the feed open after the method returns; dropping the last reference closes the stream cleanly.
 
 Call `refresh("sourceName")`, `refreshMany([...])`, `refreshAll()`, or keep a `Sendable` `Refresher` from `try refresher()` to wake one or all Contract resources owned by this library from any thread:
 

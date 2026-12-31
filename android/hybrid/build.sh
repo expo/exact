@@ -320,22 +320,15 @@ host_tool exact-android-tool \
 # A `collection` compiles to a second asset, which names its records beside the plan.
 if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collection=0; fi
 
-has_app_code=0
-app_code_ts=0
-app_code_http=0
 app_code_dev=0
-app_code_kotlin=0
-app_code_timers=0
-app_code_life=0
-app_code_secrets=0
-app_code_files=0
-app_code_background=0
-app_code_packages=0
-app_code_platform=0
-app_code_streams=0
-app_code_refresh=0
-app_code_sockets=0
-app_code_transfers=0
+app_code_meta_vars="has_app_code:has_app_code needs_ts:app_code_ts sends_http:app_code_http \
+    is_kotlin:app_code_kotlin uses_timers:app_code_timers uses_life:app_code_life \
+    keeps_secrets:app_code_secrets uses_files:app_code_files has_background:app_code_background \
+    uses_packages:app_code_packages uses_platform:app_code_platform uses_streams:app_code_streams \
+    uses_refresh:app_code_refresh uses_sockets:app_code_sockets uses_transfers:app_code_transfers"
+for pair in $app_code_meta_vars; do
+    eval "${pair#*:}=0"
+done
 if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_pack=0
     if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
@@ -345,21 +338,13 @@ if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp
     fi
     host_tool exact-android-tool app-code-info \
         "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
-    has_app_code=$(awk -F= '$1=="has_app_code"{print $2}' "$stage/app-code.meta")
-    app_code_ts=$(awk -F= '$1=="needs_ts"{print $2}' "$stage/app-code.meta")
-    app_code_http=$(awk -F= '$1=="sends_http"{print $2}' "$stage/app-code.meta")
-    app_code_kotlin=$(awk -F= '$1=="is_kotlin"{print $2}' "$stage/app-code.meta")
-    app_code_timers=$(awk -F= '$1=="uses_timers"{print $2}' "$stage/app-code.meta")
-    app_code_life=$(awk -F= '$1=="uses_life"{print $2}' "$stage/app-code.meta")
-    app_code_secrets=$(awk -F= '$1=="keeps_secrets"{print $2}' "$stage/app-code.meta")
-    app_code_files=$(awk -F= '$1=="uses_files"{print $2}' "$stage/app-code.meta")
-    app_code_background=$(awk -F= '$1=="has_background"{print $2}' "$stage/app-code.meta")
-    app_code_packages=$(awk -F= '$1=="uses_packages"{print $2}' "$stage/app-code.meta")
-    app_code_platform=$(awk -F= '$1=="uses_platform"{print $2}' "$stage/app-code.meta")
-    app_code_streams=$(awk -F= '$1=="uses_streams"{print $2}' "$stage/app-code.meta")
-    app_code_refresh=$(awk -F= '$1=="uses_refresh"{print $2}' "$stage/app-code.meta")
-    app_code_sockets=$(awk -F= '$1=="uses_sockets"{print $2}' "$stage/app-code.meta")
-    app_code_transfers=$(awk -F= '$1=="uses_transfers"{print $2}' "$stage/app-code.meta")
+    while IFS='=' read -r meta_k meta_v; do
+        for pair in $app_code_meta_vars; do
+            [ "${pair%%:*}" = "$meta_k" ] || continue
+            eval "${pair#*:}=\$meta_v"
+            break
+        done
+    done < "$stage/app-code.meta"
 fi
 
 dex_kotlin_stdlib="$kotlin_stdlib"
@@ -1196,7 +1181,7 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
     fi
 done
 
-if [ "$app_code_kotlin" = 1 ] && { [ -f "$app_code_work/kotlin/kotlin-deps.json" ] || [ -f "$app_dir/AndroidManifest.xml" ]; }; then
+if [ "${app_code_kotlin:-0}" = 1 ] && { [ -f "$app_code_work/kotlin/kotlin-deps.json" ] || [ -f "$app_dir/AndroidManifest.xml" ]; }; then
     kotlin_base_manifest="$root/android/hybrid/app/src/main/AndroidManifest.xml"
     if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
         kotlin_base_manifest="$nv_stage/src/AndroidManifest.xml"

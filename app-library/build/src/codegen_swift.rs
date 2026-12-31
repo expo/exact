@@ -1023,8 +1023,8 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
             let ret_ty = if let Some(stream_info) = s.stream {
                 let elem_ty = swift_stream_elem_type(s, stream_info);
                 let stream_ty = match stream_info.mode {
-                    crate::ir::StreamMode::Latest => format!("Stream<{elem_ty}>"),
-                    crate::ir::StreamMode::Every => format!("EveryStream<{elem_ty}>"),
+                    crate::ir::StreamMode::Latest => format!("ExactApp.Stream<{elem_ty}>"),
+                    crate::ir::StreamMode::Every => format!("ExactApp.EveryStream<{elem_ty}>"),
                 };
                 param_tys.push(stream_ty);
                 "Void".into()
@@ -1179,8 +1179,8 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
     if let Some(stream_info) = s.stream {
         let elem_ty = swift_stream_elem_type(s, stream_info);
         let stream_ty = match stream_info.mode {
-            crate::ir::StreamMode::Latest => format!("Stream<{elem_ty}>"),
-            crate::ir::StreamMode::Every => format!("EveryStream<{elem_ty}>"),
+            crate::ir::StreamMode::Latest => format!("ExactApp.Stream<{elem_ty}>"),
+            crate::ir::StreamMode::Every => format!("ExactApp.EveryStream<{elem_ty}>"),
         };
         param_tys.push(stream_ty.clone());
         call_args.push("out".into());

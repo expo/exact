@@ -282,7 +282,10 @@ pub(super) fn emit_hooks(
     // For app.ts, only a task sends HTTP; a Live Activity press passes no script transport.
     // Compiled handlers receive the app's `net.fetch` grants and host services in both tasks and
     // Live Activity presses (LLP 1126.001 WP13, LLP 1279).
-    let transport = if ibex_http {
+    let has_script_tasks = tasks
+        .iter()
+        .any(|t| !compiled_handlers.contains(&t.handler));
+    let transport = if ibex_http && has_script_tasks {
         ", prepareHTTP: { WakeHTTP($0, context, name) }"
     } else {
         ""
