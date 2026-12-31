@@ -2030,6 +2030,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-engine-origin",
  "exact-engine-slice",
+ "exact-forma",
  "exact-grants",
  "exact-image-api",
  "exact-js-api",

@@ -16,6 +16,7 @@ macro_rules! declarations {
 
 /// Every declaration with operations. A view has no call to bind.
 pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
+    "age-range",
     "app-icon",
     "auth-session",
     "background",
@@ -165,6 +166,10 @@ mod tests {
                 "writeText",
                 "writeUrl"
             ]
+        );
+        assert_eq!(
+            names("@exact/age-range"),
+            ["isEligibleForAgeFeatures", "requiredRegulatoryFeatures"]
         );
         assert_eq!(names("@exact/dictionary"), ["hasDefinition"]);
         assert!(names("@exact/in-app-browser").is_empty());

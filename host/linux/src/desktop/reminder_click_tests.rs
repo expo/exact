@@ -303,7 +303,7 @@ fn run_with(
         contract::PortCompiled::Ordinary(plan, _) => plan,
         contract::PortCompiled::Collection(compiled) => {
             linked.collection = Some(compiled.envelope);
-            linked.envelope().unwrap().unwrap().plan().clone()
+            linked.envelope_for(false).unwrap().unwrap().into_plan()
         }
     };
     let app = linked.describe(root, &plan, false).unwrap();

@@ -1118,6 +1118,7 @@ fn transform_vocab_names_the_functions_and_the_individual_properties() {
             "`skewX`",
             "translate=\"0px 25px\"",
             "The web, iOS, macOS, Android canvas boxes and Linux draw",
+            "On the web and macOS, a `row`",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }

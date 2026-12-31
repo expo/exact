@@ -1002,7 +1002,7 @@ pub(crate) fn script(
         crate::bindings::index_rows(&mut dom, true, count_scans)?;
     }
     stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
-    dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
+    dom = crate::viewport_list::dom(plan, dom, &range_retire, row_hooks.after_patch)?;
     if !ordered {
         dom = crate::viewport_list::preserve(plan, dom, &row_hooks)?;
     }

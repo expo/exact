@@ -1334,24 +1334,22 @@ export async function visit(draft: string): Promise<number> {
 }"#,
     )
     .unwrap();
-    let bytes = crate::calls::compile_mapped(
-        &compiled.plan,
-        dir,
-        Some(&compiled.map),
-        &config,
-        true,
-        false,
-        None,
-    )
-    .unwrap()
-    .ibc;
-    assert!(exact_apple_tool::build::app_http(bytes.as_deref()));
-    let manifest = contract::Manifest::read(dir).unwrap();
-    assert!(
-        super::admit_manifest(manifest, &compiled.plan, false, true, true)
-            .unwrap_err()
-            .contains("dataActor")
-    );
+    for release in [false, true] {
+        let bytes = crate::calls::compile_mapped(
+            &compiled.plan,
+            dir,
+            Some(&compiled.map),
+            &config,
+            true,
+            release,
+            None,
+        )
+        .unwrap()
+        .ibc;
+        assert!(exact_apple_tool::build::app_http(bytes.as_deref()));
+        let manifest = contract::Manifest::read(dir).unwrap();
+        super::admit_manifest(manifest, &compiled.plan, false, true, release).unwrap();
+    }
     fs::write(
         path,
         source.replace(
@@ -1360,7 +1358,9 @@ export async function visit(draft: string): Promise<number> {
         ),
     )
     .unwrap();
-    compile_presented_app(dir, None, false).unwrap();
+    for release in [false, true] {
+        compile_presented_app(dir, None, release).unwrap();
+    }
 }
 
 #[test]

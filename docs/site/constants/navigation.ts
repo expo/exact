@@ -87,7 +87,7 @@ export const sections: NavSection[] = [
         route: 'packages',
         path: '/docs/packages',
         source: '@main/modules/PACKAGES.md',
-        description: 'Call standard packages from Contract and follow changes such as the angle of a folding screen.',
+        description: 'Call standard packages from Contract to check age requirements on iOS or follow the angle of a folding screen.',
       },
       {
         route: 'builtins',
