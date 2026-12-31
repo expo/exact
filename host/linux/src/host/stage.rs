@@ -1092,7 +1092,7 @@ impl<
         let node = self.snapshot.item(node)?.node;
         let size = [node.width, node.height];
         let (_, paint) = self.engine.painted_motion(node.node, size)?;
-        exact_core_engine::resting_pose(&paint, size).map(crate::paint::Pose)
+        exact_core_engine::resting_pose(&paint?, size).map(crate::paint::Pose)
     }
 
     pub fn stage_native_layers<const HARDWARE: bool>(

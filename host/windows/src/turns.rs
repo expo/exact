@@ -494,6 +494,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         #[cfg(feature = "motion")]
         if let Some(v) = view.as_deref_mut() {
             if let Some(motion) = &mut v.motion {
+                #[cfg(all(windows, feature = "uniform"))]
+                if let Some(uniform) = v.labels.as_mut().and_then(|labels| labels.uniform.as_mut())
+                {
+                    motion.turn(uniform.stated(host));
+                }
                 // A page that draws for longer than a frame must still hear its input.
                 let timed = std::mem::take(&mut timed);
                 due |= motion.follow(host, Grid::new(host.size(), dest).scale(), timed)?;

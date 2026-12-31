@@ -392,7 +392,7 @@ struct Report<'a> {
     scales: bool,
     /// Something plays a transition or an animation, or waits for the end of one.
     moves: bool,
-    /// The keyframes that require a painted subtree, including an exit that only fades.
+    /// The styles that require a painted subtree, including an exit that only fades.
     moved: BTreeMap<NodesId, StyleId>,
     uniform: bool,
     menus: Menus<'a>,
@@ -976,9 +976,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         .filter(|(_, node)| hint(plan, node, &hints))
         .map(|(index, _)| NodesId(index as u32));
     let nodes = plan.nodes.iter().enumerate();
-    let moved: BTreeMap<_, _> = nodes
+    let mut moved: BTreeMap<_, _> = nodes
         .filter_map(|(index, node)| Some((NodesId(index as u32), styles::moves(plan, &node)?)))
         .collect();
+    let scales = |look: &exact_plan::LooksRow| {
+        let mut rows = look.bindings.iter();
+        rows.any(|id| plan.binding(id).is_style(StyleId::Scale))
+    };
+    for look in plan.looks.iter().filter(|look| scales(look)) {
+        moved.entry(look.node).or_insert(StyleId::Scale);
+    }
     let mut report = Report {
         plan,
         tips: tips.collect(),

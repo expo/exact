@@ -226,7 +226,7 @@ impl Motion {
                 track.present(engine);
                 track.sample(engine, l.key).matrix()
             });
-            l.effect = sample_effect(engine, l.key, l.size, l.origin, l.fill, list, density);
+            l.effect = sample_effect(engine, l.key, l.size, l.origin, Some(l.fill), list, density);
         }
         Ok(redraw)
     }

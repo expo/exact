@@ -98,8 +98,12 @@ mod playlist;
 pub use playlist::PlaylistNames;
 #[cfg(feature = "dialog-blur")]
 mod backdrop;
+#[cfg(any(feature = "taskbar-badge", feature = "reminders"))]
+pub mod badge;
 #[cfg(feature = "canvas-capture")]
 mod canvas_capture;
+#[cfg(any(test, all(windows, feature = "taskbar-badge")))]
+mod overlay;
 #[cfg(feature = "reminders")]
 pub mod reminders;
 #[cfg(feature = "modules")]

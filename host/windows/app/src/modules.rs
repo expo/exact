@@ -2,6 +2,8 @@
 use crate::{App, Plan, Standard};
 #[cfg(feature = "queries")]
 pub use exact_linux::live::Queries;
+#[cfg(any(feature = "taskbar-badge", feature = "reminders"))]
+pub use exact_windows::badge;
 #[cfg(all(windows, feature = "clipboard-rgba"))]
 pub use exact_windows::clipboard::write_rgba;
 #[cfg(feature = "login-item")]

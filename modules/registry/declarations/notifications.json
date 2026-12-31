@@ -566,8 +566,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_badge",
       "targetRefusals": {
-        "android": "Android has no call that sets the number on an icon. A launcher counts the notifications.",
-        "windows": "Use iOS, macOS, Linux or the web to set the number on an icon."
+        "android": "Android has no call that sets the number on an icon. A launcher counts the notifications."
       }
     },
     "dismiss": {
