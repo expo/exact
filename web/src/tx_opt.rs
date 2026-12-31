@@ -116,22 +116,33 @@ pub(crate) fn cancellation_refreshes(plan: &Plan) -> bool {
     })
 }
 
-/// Slot writes invalidate pending work only when the plan declares mutations.
+/// Keep the smaller writer for pages without mutations. A mutation turn
+/// reads the live slots after its body, so immediate changes survive, then
+/// stages the edits in order and installs the result before guards run.
 pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
     if plan.mutations.is_empty() {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);}"
+    } else if !development
+        && plan.router.is_none()
+        && plan
+            .mutations
+            .iter()
+            .all(|m| !active::writable(plan).contains(&m.slot.0))
+    {
+        // Sending a mutation alone never queues a write to its result slot.
+        "function applyWrite(i,v,a){a[i]=v;}"
     } else if !plan.conditional_mutations().is_empty() && cancellation_refreshes(plan) {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
     } else if !plan.conditional_mutations().is_empty() {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
     } else if newest_only_no_resources(plan, development) {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
     } else if no_resources(plan, development)
         || !plan.mutation_failures.is_empty() && !cancellation_refreshes(plan)
     {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
     } else {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
     }
 }
 
@@ -428,6 +439,8 @@ pub(crate) fn defer_nav_eligible(
         && !startup
         && census.embed.is_none()
         && !crate::routes::split::active(plan, census)
+        // The first render and the router share the set of sheet presenters.
+        && !crate::routes::split::stacked_sheets(plan)
         && plan.resources.is_empty()
         // Window commands and reuse messages need the URL codec before the first link.
         && !crate::route_window::enabled(plan)

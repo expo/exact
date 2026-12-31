@@ -30,7 +30,7 @@ extension TextInputView {
   guard let field = siblings.lazy.compactMap({ host.views[$0] as? UISearchTextField }).first,
     !nativeSearchField(field)
   else { return }
-  _ = syncSearchTokens(host, field, scene, owner)
+  syncSearchTokens(host, field, scene, owner)
 }
 
 @MainActor func retireSearchTokens(_ input: UITextField) {
@@ -43,13 +43,17 @@ extension TextInputView {
   field.allowsDeletingTokens = true
 }
 
+func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  scene.hasSearchTokens(id)
+}
+
 @MainActor func syncSearchTokens(
   _ host: SessionView, _ field: UISearchTextField, _ scene: Snapshot, _ id: UInt32?
-) -> Bool {
+) {
   let previous = objc_getAssociatedObject(field, SearchTokens.key) as? SearchTokens
   guard let id, scene.hasSearchTokens(id), let node = scene.node(id) else {
     if previous != nil { retireSearchTokens(field) }
-    return false
+    return
   }
   let binding = (id, node.generation)
   let tokens: SearchTokens
@@ -60,7 +64,6 @@ extension TextInputView {
     objc_setAssociatedObject(field, SearchTokens.key, tokens, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   tokens.apply()
-  return true
 }
 
 @MainActor private final class SearchTokens: NSObject {

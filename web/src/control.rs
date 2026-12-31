@@ -795,8 +795,8 @@ impl Hooks {
         format!(
             "n.oninput=e=>{{{reader}{observed}\
              if(n.composing&&!e.isComposing)return finish(e);\
-             const end=n._ending;n._ending=null;if(end!=null&&n.value===end)return;\
-             return controlRun(n,e,n._input);}};"
+             const p=controlRead(n),end=n._ending;n._ending=null;if(end!=null&&p.value===end)return;\
+             return controlRun(n,e,n._input,p);}};"
         )
     }
 

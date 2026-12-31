@@ -258,6 +258,7 @@ selection_flags! {
         reader_selection: false [shown] from exact_core_link::reader::selection(plan),
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
+        mac_sidebar_list: false derived(base.sidebar_list),
         mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
         mac_sidebar_content: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_content(plan)),
         mac_table: false,
@@ -335,6 +336,7 @@ selection_flags! {
         markdown_runs: true [standard_library] from selection::markdown_labels(plan),
         geometry_observers: true [input] from handles(plan, &[Resize, Intersect, Truncationchange]),
         host_requires_std: true,
+        visibility: true from exact_core_link::canvas_visibility(plan),
         paint_order: true,
         ibex_carrier: true from exact_core_plan::has_app_sources(plan)
             && !crate::calls::store_owns_all(plan, config),
@@ -367,6 +369,10 @@ selection_flags! {
         bar_groups: true [hint] from toolbar_groups(plan),
         bar_placement: true [hint] from plan.bindings.iter().any(|b|
             b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
+        toolbar_changes: true [shown] derived(base.archive_plan.bar_placement
+            && plan.nodes.iter().any(|node| exact_core_plan::handles(plan, &node, Change)
+                && exact_core_plan::node_bindings(plan, &node).any(|b|
+                    b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")))),
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
@@ -519,6 +525,7 @@ selection_flags! {
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
         symbol_value: true from selection::symbol_value(plan),
+        symbol_modes: true from selection::symbol_modes(plan),
         symbol_scale: true from selection::symbol_scale(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
@@ -1069,7 +1076,8 @@ impl SelectedPlan {
     }
 
     pub(crate) fn reads_window_preferences(&self) -> bool {
-        self.screen_reader
+        self.sidebar_list
+            || self.screen_reader
             || self.fullscreen
             || self.color_scheme
             || self.display_preferences() != 0

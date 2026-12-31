@@ -125,7 +125,7 @@ component App:
     let plain = fonts::width("Square");
     assert_eq!(
         present_providers(embedded(&bundle, &release, root.path())).unwrap_err(),
-        "Linux module presenter lacks the required HTTP transport"
+        "This Linux presenter lacks the required HTTP transport"
     );
     assert_eq!(fonts::width("Square"), plain);
 }

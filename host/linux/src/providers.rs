@@ -39,7 +39,7 @@ pub struct Context {
     owner: Option<(Arc<Mutex<Session>>, u64)>,
     answers_later: AtomicBool,
     /// Whether the root hears a click on a reminder without a path.
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     clicks: bool,
     #[cfg(feature = "reminder-clicks")]
     opener: Option<Opener>,
@@ -153,7 +153,7 @@ pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
 #[cfg(feature = "reminders")]
-mod reminders;
+pub(crate) mod reminders;
 #[cfg(feature = "reminder-clicks")]
 pub use reminders::Opener;
 #[cfg(feature = "script-worker")]
@@ -340,7 +340,7 @@ impl Session {
                 output: None,
                 owner: None,
                 answers_later: AtomicBool::new(false),
-                #[cfg(feature = "notifications")]
+                #[cfg(feature = "reminders")]
                 clicks: false,
                 #[cfg(feature = "reminder-clicks")]
                 opener: None,
@@ -541,9 +541,7 @@ struct Gate {
     exports: BTreeMap<String, Export>,
     workers: Mutex<BTreeMap<String, Worker>>,
     #[cfg(feature = "reminders")]
-    destinations: Option<Box<Plan>>,
-    #[cfg(feature = "notifications")]
-    clicks: bool,
+    reminders: Option<Box<reminders::Delivery>>,
 }
 
 type Present = Box<dyn Fn(Notice) -> bool + Send>;
@@ -827,10 +825,7 @@ impl Services {
                 exports,
                 workers: Mutex::new(workers),
                 #[cfg(feature = "reminders")]
-                destinations: exact_module_schema::local::routed_reminders(plan)
-                    .then(|| Box::new(plan.clone())),
-                #[cfg(feature = "notifications")]
-                clicks: exact_module_schema::local::notification_clicks(plan),
+                reminders: reminders::Delivery::link(plan)?,
             }),
             #[cfg(feature = "reminders")]
             reminders: Vec::new(),
@@ -876,16 +871,23 @@ impl Gate {
         let key = answer.key();
         let prepare = || {
             let export = export.ok_or("unknown module operation")?;
+            #[cfg(feature = "reminders")]
+            let mut fields = if export.package == NOTIFICATIONS {
+                let delivery = self
+                    .reminders
+                    .as_deref()
+                    .ok_or("Missing reminder provider")?;
+                delivery.arguments(export, args)?
+            } else {
+                export.arguments(args)?
+            };
+            #[cfg(not(feature = "reminders"))]
             let mut fields = export.arguments(args)?;
             let bytes = if TAKES_BYTES {
                 export.take_bytes(&mut fields, given)?
             } else {
                 Bytes::new()
             };
-            #[cfg(feature = "reminders")]
-            if export.package == NOTIFICATIONS {
-                reminders::validate(&fields, self.destinations.as_deref())?;
-            }
             // The lock stays until the call is in `pending`: the end of the session on another
             // thread cancels only what it finds there.
             let mut session = self.shared.lock().unwrap();
@@ -901,16 +903,16 @@ impl Gate {
                 return None;
             }
         };
-        #[cfg(feature = "reminder-clicks")]
-        {
-            job.context.opener = Some(Opener(Arc::downgrade(answer.mailbox())));
-        }
         let line = export
             .stream
             .map(|policy| Arc::new(Line::new(policy, export.result.clone())));
-        #[cfg(feature = "notifications")]
-        {
-            job.context.clicks = self.clicks;
+        #[cfg(feature = "reminders")]
+        if export.package == NOTIFICATIONS {
+            job.context.clicks = self.reminders.as_ref().is_some_and(|d| d.clicks);
+            #[cfg(feature = "reminder-clicks")]
+            {
+                job.context.opener = Some(Opener(Arc::downgrade(answer.mailbox())));
+            }
         }
         job.context.output = line.clone().map(|line| {
             Arc::new(Output {
@@ -1055,15 +1057,7 @@ impl Calls for Services {
         };
         #[cfg(feature = "reminders")]
         if package == NOTIFICATIONS {
-            // The portal may acknowledge a post before the desktop assigns it
-            // an id. Send only the last valid post or cancellation per id this turn.
-            // The two calls for the number on the icon have no id, so the last one counts.
-            for prior in &mut self.reminders {
-                if prior.arguments.get("id") == job.arguments.get("id") {
-                    prior.superseded = true;
-                }
-            }
-            self.reminders.push(job);
+            reminders::queue(&mut self.reminders, job);
             return;
         }
         self.gate.dispatch(package, job);

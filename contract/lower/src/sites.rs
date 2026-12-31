@@ -240,8 +240,8 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Option<String>)>,
     /// A grip that offers both copy and move.
     pub reorder_copy: Option<Span>,
-    /// The `files=` of each `DataTransfer`, for a host that starts no drags.
-    pub drag_files: Vec<Span>,
+    /// Each file list and the optional public field offered with it.
+    pub drag_files: Vec<(Span, Option<&'static str>)>,
     /// What the source says about the paths in them.
     pub drag_paths: Vec<DragPath>,
     /// The rows that a press gives a named child, for the hosts that leave them out.
@@ -369,6 +369,8 @@ pub struct Sites {
     pub access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
+    /// First bottom bar that reserves room on a sibling scroller.
+    pub bottom_bar: Option<Span>,
     /// First `-exact-scroller-style`, for host admission.
     pub scroller_style: Option<Span>,
     /// First `-exact-scroll-clip-margin`, for host admission.
