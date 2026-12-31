@@ -120,7 +120,7 @@ impl Piece {
 }
 
 /// Changes those of rows of `width` values that a mask whose first texel is at `from` lies over.
-fn over_each(
+pub(crate) fn over_each(
     values: &mut [u8],
     width: usize,
     from: [i32; 2],
@@ -509,7 +509,11 @@ fn parts_of(page: &Page, item: &Item) -> Vec<Part> {
         }
         Item::Gradient(index) => {
             let gradient = &page.gradients[*index as usize];
-            vec![Part::of(&gradient.shape, &none, gradient.ramp.opacity())]
+            let opacity = gradient.ramp.opacity();
+            match gradient.outline() {
+                Some((it, at)) => mask(MaskKey::Outline(Arc::new(it)), at, opacity),
+                None => vec![Part::of(&gradient.shape, &none, opacity)],
+            }
         }
         Item::Shadow(index) => match &page.shadows[*index as usize] {
             shadow if shadow.inset => vec![],

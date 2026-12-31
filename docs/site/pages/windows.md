@@ -276,6 +276,10 @@ component Reader:
 
 Set the first Mac window's size with [`host.macos.window`](platforms/macos.md#window-and-system-version) in `app.json`. Its default content size is 900 by 640 points and its default minimum is 320 by 240. A new window normally starts at the size of the window that opened it.
 
+For **Window → Zoom**, set [`idealWidth` and `idealHeight`](../../@main/contract/reference/APP-JSON.md#macos-window-size) together. Zoom fits that content size on the current display. Choose Zoom again to return to the previous size and position. You can still resize the window beyond its ideal size.
+
+Named windows inherit the main window’s ideal size unless you override it in `named`. Unnamed windows use the system default. Settings disables Zoom, so omit both ideal dimensions from `named.settings`.
+
 To give Settings its own content size, add this object under `host.macos.window` and open it with `link href="/settings" target="settings"`.
 
 ```json
@@ -286,7 +290,7 @@ To give Settings its own content size, add this object under `host.macos.window`
 }
 ```
 
-Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
+Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any opening and minimum dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size and any ideal size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
 A Mac app normally relaunches with one window. In a standalone app with [`restore` state](data.md#keep-a-value-with-its-window), macOS can [reopen the main window and any unnamed windows](platforms/macos.md#what-a-relaunch-opens) that were open when the app quit. With [Exact's sign-in](sign-in.md#keep-records-per-account), each window gets its restored values back only if the same account is still signed in. An app with a local `collection` can restore its one window.
 

@@ -1189,7 +1189,7 @@ mod access;
 use access::names_role;
 pub(crate) use access::{
     access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
-    radio_segments, status_announcements,
+    radio_segments, scroll_status, status_announcements,
 };
 pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;
@@ -1387,8 +1387,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, context_menu_actions, large_titles, late_bar, leading_titles,
-    prominent_header_button, split_detail_bar, tab_targets, uikit_navigation_chrome,
+    back_title, context_menu_actions, large_titles, late_bar, leading_titles, prominent_bar_button,
+    split_detail_bar, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,

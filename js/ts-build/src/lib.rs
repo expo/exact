@@ -497,7 +497,8 @@ fn build_staged(
         == (BuildMode::Development {
             skip_typecheck: true,
         });
-    let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
+    let mut types =
+        public_env.declarations(req.app_dir, &snapshot.work.env_reads, req.contract_dts)?;
     if snapshot.work.reader {
         if !publication.actor() {
             return Err(BuildError::new(

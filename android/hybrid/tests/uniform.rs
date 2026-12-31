@@ -249,6 +249,33 @@ fn open<'a>(serial: &'a str, app: &Path) -> InstalledApk<'a> {
     installed
 }
 
+/// Apple's page without what Android's host does not take.
+fn page_for_android(mut page: String) -> String {
+    let refused = [
+        " filter=\"drop-shadow(-52px 0 0 #ff8000)\"",
+        " filter=\"blur(1px)\"",
+        " -exact-safe-area-extend=\"bottom\" testId=\"bar\"",
+    ];
+    for attribute in refused {
+        assert!(page.contains(attribute), "{attribute}");
+        page = page.replace(attribute, "");
+    }
+    // A gradient, a clip path and a colour that plays, each in a row with an `svg`.
+    for words in ["Painted", "Turning"] {
+        let from = page
+            .find(&format!(
+                "      row:\n        text \"{words}\"\n        svg "
+            ))
+            .unwrap_or_else(|| panic!("{words}"));
+        let row = &page[from..];
+        let inner = row.split_inclusive('\n').skip(1);
+        let inner = inner.take_while(|line| line.starts_with("        "));
+        let end = "      row:\n".len() + inner.map(str::len).sum::<usize>();
+        page.replace_range(from..from + end, "");
+    }
+    page
+}
+
 #[test]
 #[ignore = "builds an APK and drives it on an Android emulator"]
 fn the_drawing_is_where_the_host_says() {
@@ -262,11 +289,15 @@ fn the_drawing_is_where_the_host_says() {
     fs::write(tone.join("module.contract"), TONE[0]).unwrap();
     fs::write(tone.join("android/Tone.kt"), TONE[1]).unwrap();
     let shared = root.join("apple/tool/tests/uniform/app.contract");
-    // The page that opens is the last of the file. It has a web page and a native view too, beneath the canvas.
-    let page = fs::read_to_string(shared).unwrap() + BENEATH;
+    let page = fs::read_to_string(shared).unwrap();
+    // The page that opens has a web page and a native view too, beneath the canvas.
+    let back = "      button \"Back\" id=\"back\" press=goBack testId=\"back\"\n";
+    assert_eq!(page.matches(back).count(), 1);
+    let page = page.replace(back, &format!("{back}{BENEATH}"));
     let blue = "          text \"Blue\"\n";
     assert_eq!(page.matches(blue).count(), 1);
     let page = page.replace(blue, &format!("{blue}{FIELD}"));
+    let page = page_for_android(page);
     // One text is in a font of the app.
     let font = root.join("uniform/text/fonts/InterVariable.ttf");
     fs::copy(font, app.join("assets/fonts/Own.ttf")).unwrap();
@@ -280,7 +311,7 @@ fn the_drawing_is_where_the_host_says() {
     );
     fs::write(app.join("app.contract"), page).unwrap();
     let manifest = format!(
-        r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform","packages":["local/tone"]}}"#
+        r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform","data":["markdown-links"],"packages":["local/tone"]}}"#
     );
     fs::write(app.join("app.json"), manifest).unwrap();
     let opened = open(serial, &app);

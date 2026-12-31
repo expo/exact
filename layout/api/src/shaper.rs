@@ -422,6 +422,15 @@ pub trait Shaper {
         Lang::default()
     }
     fn capabilities(&self) -> ShaperCapabilities;
+    /// The height of a font's capitals.
+    fn cap_height(&mut self, font: FontId) -> f32 {
+        self.metrics(font).ascent
+    }
+    /// Whether the glyphs of this shaper show every text. Without them, the platform draws the
+    /// texts that only its own paragraph can lay out as it does.
+    fn shows_every_text(&self) -> bool {
+        false
+    }
 }
 #[derive(Clone, Debug)]
 pub struct DeterministicShaper {

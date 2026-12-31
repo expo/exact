@@ -17,8 +17,8 @@ pub(crate) use analysis::{effects, Effects};
 
 #[path = "derive_scalar.rs"]
 mod scalar;
-pub(crate) use scalar::pending_group;
-use scalar::state_test;
+pub(crate) use scalar::{fixed_lookup, pending_group};
+use scalar::{fixed_position, state_test};
 
 #[path = "derive_emit.rs"]
 mod emit;
@@ -28,7 +28,7 @@ pub(crate) use emit::{
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 #[path = "derive_direct.rs"]
 mod direct;
-use direct::{item_or_fallback, row_field, row_scalar, status_test};
+use direct::{item_or_fallback, optional_field, row_field, row_scalar, status_test};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -270,6 +270,7 @@ pub(crate) fn binding_inputs(
     value_binding: bool,
 ) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
+    let mut records = BTreeMap::new();
     let root = InputBody::new(plan, code);
     let can_forward =
         scope.flat && !scope.root_text && scope.uses_route_frames(plan) && !plan.facts.development;
@@ -279,6 +280,14 @@ pub(crate) fn binding_inputs(
         && crate::expr::indexed(plan)
         && scope.frame_region(0).is_some();
     let rows = project || scope.pending_derives.is_some() && scope.frame_region(0).is_some();
+    // Only a projected reader knows the declaring frame of a nested choice.
+    let guard_item = !plan.facts.development
+        && !plan.facts.test_hooks
+        && scope.component_def.is_none()
+        && (rows
+            || scope
+                .frame_region(0)
+                .is_some_and(|r| scope.only_item_frame(r)));
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
@@ -287,6 +296,21 @@ pub(crate) fn binding_inputs(
     let expand = root.conditional || scope.component_def.is_some();
     let mut first = Some((code, 0, &root));
     while let Some((code, offset, body)) = first.take().or_else(|| pending.pop()) {
+        if guard_item && body.conditional && body.reads.len() == 2 {
+            if let Some((depth, id)) = direct::fallback_resource(plan, code) {
+                if let Some(item) = scope.item(plan, depth + u64::from(offset)) {
+                    let fallback = resource_input(plan, id);
+                    inputs.insert(format!("{item}===null&&{fallback}"));
+                    // A flat standalone caller already adds its whole row.
+                    if scope.flat && !can_forward {
+                        lexical = true;
+                    } else {
+                        inputs.insert(item);
+                    }
+                    continue;
+                }
+            }
+        }
         let index = |depth| {
             scope
                 .index(plan, depth + u64::from(offset))
@@ -352,12 +376,34 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
+            if let Some(width) = projection.record_width(plan, scope, op, operand, offset) {
+                let (_, fields) = records
+                    .entry(value)
+                    .or_insert_with(|| (width, BTreeSet::new()));
+                fields.insert(projection.suffix.as_str());
+                continue;
+            }
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
             if let Some((depth, offset)) = projection.row_index.filter(|_| rows) {
                 value.push_str(&row_lookup(&index(depth)?, offset));
             }
             inputs.insert(value);
+        }
+    }
+    // A complete set of direct fields has the record's structural equality.
+    // Four projections pay for one call that selects just those fields.
+    for (value, (width, fields)) in records {
+        if inputs.contains(&value) {
+            continue;
+        }
+        if fields.len() == width {
+            inputs.insert(value);
+        } else if fields.len() >= 4 && value.ends_with("('')") {
+            let paths = fields.into_iter().collect::<Vec<_>>().join(",r");
+            inputs.insert(format!("(r=>[r{paths}])({value})"));
+        } else {
+            inputs.extend(fields.into_iter().map(|path| format!("{value}{path}")));
         }
     }
     // A direct reader outside a cached derive needs the whole frame.
@@ -599,20 +645,17 @@ fn projected(
         return view;
     }
     let stack = view.suffix == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
+    let lookup = fixed_position(&mut reads.clone());
     let field = if none_test(&mut reads.clone()) {
         "===null"
     } else if let Some(count) = count_input(plan, source, &mut reads) {
         &*count.field()
-    } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
-        "?.[0]"
+    } else if let Some(lookup) = &lookup {
+        lookup
     } else {
-        let Some(mut i) = reads.next() else {
+        let Some(i) = reads.next() else {
             return view;
         };
-        // A release can already have folded the negation into the number.
-        if i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some() {
-            i.number = -i.number;
-        }
         if i.op == Opcode::LoadIndex {
             view.row_index = row_offset(&mut reads).map(|offset| (i.args[0], offset));
             if view.row_index.is_none() {
@@ -622,10 +665,6 @@ fn projected(
             return view;
         }
         match i.op {
-            Opcode::Number if i.number == f64::from(i.number as u32) => {
-                &format!("?.[{}]", i.number as u32)
-            }
-            Opcode::Number => &format!("?.at({})", exact_plan::bytecode::js_number(i.number)),
             Opcode::LoadSlot if plan.slots[i.args[0] as usize].owner.is_none() => {
                 let Ok(index) = slots(plan).binary_search(&(i.args[0] as u32)) else {
                     return view;
@@ -878,7 +917,8 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             );
-        let field = joined && release_scalar && row_field(plan, d.body);
+        let field =
+            joined && release_scalar && (row_field(plan, d.body) || optional_field(plan, d.body));
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;
@@ -912,7 +952,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && (plan.facts.tx_split
                         || plan.facts.release_single_session
                         || crate::routes::joined(plan))
-                    && status_test(plan, d.body));
+                    && status_test(plan, d.body, false));
         let frames = d.owner.is_some() && needs_frames(plan, d.body);
         let params = optional(frames, || {
             crate::shapes::environment(plan, &declared).join(",")

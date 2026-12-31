@@ -102,8 +102,7 @@ fn a_count_does_not_retain_the_list_or_text() {
     };
     assert_eq!(read(&[0, 1]), ["s0?.length"]);
     assert_eq!(read(&[1]), ["s0?.length>0"]);
-    assert_eq!(read(&[0, 2]), ["s0"]);
-    assert_eq!(read(&[2, 0]), ["s0"]);
+    assert_eq!(read(&[2]), ["s0?.[0]"]);
     assert_eq!(read(&[4]), ["d3('')?.length"]);
     assert_eq!(read(&[4, 5]), ["d3('')"]);
     assert_eq!(read(&[5, 4]), ["d3('')"]);
@@ -113,7 +112,6 @@ fn a_count_does_not_retain_the_list_or_text() {
     assert_eq!(read(&[0, 7]), ["s0?.length"]);
     assert_eq!(read(&[20]), ["s0?.length"]);
     assert_eq!(read(&[19]), ["s1?.length"]);
-    assert_eq!(read(&[7, 2]), ["s0"]);
     assert_eq!(read(&[8]), ["d3('')?.length>0"]);
     assert_eq!(read(&[9]), ["s1?.length>0"]);
     assert_eq!(read(&[10, 9]), ["s1?.length"]);
@@ -1204,6 +1202,7 @@ fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
   state n = 0
   state mark = 0
   derive wide = n > 0
+  derive narrow = n == 0
   derive dark = mark > 0
   action grow:
     n = 1
@@ -1213,11 +1212,19 @@ fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
     column:
       button "Grow" press=grow
       button "Paint" press=paint
-      row height=(wide ? 36 : 28) width=(wide ? 88 : 70) color=(dark ? "#000000" : "#ff0000")
+      row(
+        height=(wide ? 36 : 28), width=(narrow ? 70 : 88),
+        min-width=(wide ? 5 : 9), color=(dark ? "#000000" : "#ff0000")
+      )
 "##,
     );
     let html = crate::tests::publish(&request.app, &request.out);
     let js = component_dom::extract_scripts(&html);
+    assert_eq!(
+        js.matches("d0('')?").count(),
+        1,
+        "read the shared condition once"
+    );
     let bindings = js
         .split("kept(")
         .skip(1)
@@ -1227,8 +1234,13 @@ fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
         &js,
         r#"
 const css=()=>root.firstElementChild.children[2].getAttribute('style');
+const check=(w,h,m)=>{
+  for(const rule of [`width:${w}px;`,`height:${h}px;`,`min-width:${m}px;`])
+    if(!css().includes(rule))throw Error(css());
+};
+check(70,28,9);
 buttons(root)[0].onclick(ev());
-if(!css().includes('width:88px;') || !css().includes('height:36px;'))throw Error(css());
+check(88,36,5);
 const before=css();
 buttons(root)[1].onclick(ev());
 if(css()===before || !css().includes('width:88px;'))throw Error(css());

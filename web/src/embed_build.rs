@@ -147,6 +147,7 @@ fn sanitize_embed_body(
     }
     match history {
         HistoryMode::Memory => rules.extend([
+            ("routeOnLeave(routeCapture);", ""),
             ("window.scrollTo(", "__noop("),
             ("scrollTo(", "__noop("),
             // Here the window is an argument or one of two receivers.
@@ -161,10 +162,11 @@ fn sanitize_embed_body(
             ("localStorage.setItem(routeAfKey,raw)", "void 0"),
             ("localStorage.getItem(routeAfKey)", "null"),
         ]),
-        HistoryMode::Hash => rules.push((
-            "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});",
-            "",
-        )),
+        // The hash adapter reports arrival. Only the browser can notify the departing entry.
+        HistoryMode::Hash => rules.extend([
+            ("addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});", ""),
+            ("routeOnLeave(routeCapture);", "__on(routeHashNav,'navigate',e=>{if(e.navigationType==='traverse')routeCapture(e)});"),
+        ]),
         // The browser cannot target a shadow child or a prefixed light DOM id.
         HistoryMode::Document => rules.extend([
             ("current()!==fresh", "current()!==fresh||location.hash"),

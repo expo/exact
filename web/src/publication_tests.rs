@@ -646,8 +646,7 @@ fn markdown_selects_only_the_requested_block_controls() {
             |error| error.contains(r#"Use format(id, "moveBlockUp") with a Markdown textarea"#)
         ));
     }
-    let editor = base64::engine::general_purpose::STANDARD
-        .encode(include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm")));
+    let editor = base64::engine::general_purpose::STANDARD.encode(exact_web_readers::editor());
     assert!(ordinary.contains(&editor));
     assert!(!ordinary.contains("move_block"));
     assert!(ordinary.contains("fieldCommand"));

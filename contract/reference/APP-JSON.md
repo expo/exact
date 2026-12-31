@@ -164,30 +164,28 @@ Signed updates also belong to one identity. The app reads `delivery.json`, and t
 
 ### Draw the app with Exact's renderer
 
-Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, except in an alert dialog and in a navigation bar or toolbar that iOS or macOS draws, and text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans. A text or a button with `text-fit` is in the platform’s font.
+Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, which is filled while `aria-pressed`, `aria-checked` or `aria-selected` is true. The buttons in an alert dialog and in a navigation bar or toolbar that iOS or macOS draws stay the platform's. Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans. A text or a button with `text-fit` is in the platform’s font.
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
-`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too. `exact check windows` refuses a canvas in an app with this setting, besides [what the Windows host refuses in every app](../../docs/site/pages/platforms/windows.md#check-an-app-for-windows).
+`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too.
 
-In an app with this setting, `exact check ios`, `exact check macos` and the Android build refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads) (`exact check android` does not report that build refusal). Both attributes work on iOS, macOS and Android with the default renderer.
+In an app with this setting, `exact check ios` and `exact check macos` refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads). Both attributes work there with the default renderer, and on Android with either.
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
-- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, and an `image` with `-exact-safe-area-extend`.
-- **On macOS and Android:** a symbol.
-- **On Android 10 and 11:** text in a font that the app brings.
-- **On Linux:** a box with a `backgroundMaterial`.
+- **On iOS and macOS:** a `text` with a vertical `writing-mode`. It is shown in the platform's font.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
-- **On Android:** what `:hover` sets.
-- **On iOS and macOS:** the course of a `transition` of a colour or an opacity that they set. These change at once.
+- **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
+- **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
+- **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
-- **On Windows:** the course of a `transition` of `color` or `border-color` that they set.
-- **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
+- **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.
 - **On Linux:** an `image`'s `placeholder` stand-in.
+- **On Android:** the blur of a `backgroundMaterial` other than `"progressive-blur"`. The box has the translucent colour that the default renderer gives it on most devices.
 
 ## System integration
 
@@ -958,7 +956,36 @@ The [workout example](../../host/trials/watchos/workout/) reads the same `routin
 build time in both entries. The phone computes the total in TypeScript and can add reps, which
 it sends. The watch advances through the rep targets on each Done press and keeps the targets that
 a workout started with. It returns the finished sets to the phone. Between two sets it counts down a 60-second rest and plays a haptic at the
-end. A watch call to an app source in a TypeScript project fails the build with the source name.
+end.
+
+To compute the completed fraction on the watch, add `watchos.ts` beside `app.ts`.
+
+```ts
+export function completed(step: number, sets: number): number {
+  return sets > 0 ? step / sets : 0;
+}
+```
+
+In the workout's `watch.contract`, add this resource after `derive current`.
+
+```contract
+  resource fraction = completed(step, current.length) as shape number
+```
+
+Change the view's `column gap=18 padding=6:` to `list gap=16 padding=6:` so it can scroll.
+Add `progress value=fraction max=1 height=10` just below `text title`. With the two built-in
+sets, the first Done press fills half the bar, even with the phone off.
+
+Export all the watch's app sources from `watchos.ts`. With that file, the watch entry takes none
+from compiled app code such as `app.rs`. Both entries can import shared helpers.
+Read a public build setting as `import.meta.env.NAME` and list the name in `app.json` under
+`env`. Its value ships in the binary.
+Keep state in Contract. Each resource or mutation call starts with fresh module state.
+The watch entry can use local functions without host grants. Keep requests, secrets and
+the session data actor on the phone. Use `watch.sync` to send ordinary values to the watch.
+The build ships bytecode and an interpreter only when the watch calls TypeScript.
+To run these calls on a worker, set
+`"typescript": {"platforms": {"watchos": {"placement": "worker"}}}` in `app.json`.
 
 Build from an Exact checkout on an Apple silicon Mac with Xcode and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools). In your app's directory, run
@@ -983,9 +1010,9 @@ Install the iPhone app on a simulator and its `Watch/<Name>.app` on the paired w
 
 From a checkout, `exact dev ios` also starts the watch app if the iPhone simulator is paired with a
 booted watch simulator. Pair them once with `xcrun simctl pair <watch udid> <iPhone udid>`, and
-start the watch with `xcrun simctl boot <watch udid>`. After an edit of the watch app, a save
-builds and starts it again. With `watch.sync`, the checkout builds the phone app with its
-own bundle ID so the two apps can exchange saved state. This takes longer on the first build.
+start the watch with `xcrun simctl boot <watch udid>`. Changing the watch plan, TypeScript
+bytecode or placement rebuilds and restarts the watch app. With `watch.sync`, the checkout builds
+the phone app with its own bundle ID so the two apps can exchange saved state. This takes longer on the first build.
 
 For a watch, run `rustup target add aarch64-apple-watchos` and
 `exact build ios --sdk device --unsigned`. The watch app's bundle ID needs a provisioning profile of its
@@ -1562,12 +1589,25 @@ Admission refuses the setting in an app without a Swift module. See [how to save
 
 ### macOS window size
 
-All four dimensions in `host.macos.window` measure the content area in points. A standard title bar takes additional space above it.
+The dimensions in `host.macos.window` measure the content area in points. A standard title bar takes additional space above it.
 
 - `width` and `height` set the main window's opening size. They default to 900 by 640.
 - `minWidth` and `minHeight` set the minimum size for the main window. They default to 320 by 240. A window opened by name, including Settings, uses the same values unless its entry in `named` sets its own `minWidth` or `minHeight`.
+- `idealWidth` and `idealHeight` set the size for **Window → Zoom** on the main window and named windows. Omit both to keep the system default. Unnamed windows always use the system default. Zoom fits the window inside the current display’s visible area. Choose Zoom again to return to the previous size and position.
 
-Each dimension must be positive. The minimum width and height cannot exceed the corresponding opening dimensions.
+Each dimension must be positive. The minimum must fit both the opening size and any ideal size.
+
+This window opens at 600 by 500 points and zooms to 900 by 700. You can still resize it wider.
+
+```json
+{
+  "host": {
+    "macos": {
+      "window": { "width": 600, "height": 500, "idealWidth": 900, "idealHeight": 700 }
+    }
+  }
+}
+```
 
 To give Settings its own content size, add this object under `host.macos.window` and open it with `link href="/settings" target="settings"`.
 
@@ -1579,7 +1619,9 @@ To give Settings its own content size, add this object under `host.macos.window`
 }
 ```
 
-Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
+Set the main window's dimensions directly on `host.macos.window`. Exact refuses `named.main`. A named window inherits the main window's minimum and ideal sizes. Each entry in `named` also inherits any opening dimensions you omit. After inheritance, a named window must have both ideal dimensions or neither. Settings disables Zoom, so it neither inherits nor accepts ideal dimensions.
+
+Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
 When you reopen a [named window](../../docs/site/pages/windows.md#window-size-and-relaunch), including Settings, Exact restores its position and size from when the window closed or the app quit. The minimum dimensions still apply. Exact skips saving a window in full screen, a window in a tab group or one that closes before its first page appears. It ignores a saved frame that lies entirely outside the visible area of every connected display.
 
@@ -1592,6 +1634,8 @@ Separately, macOS can [reopen windows at their last position and size](../../doc
 For an edge-to-edge picture, set `trafficLights` to `false` in `host.macos.window`. The window keeps its menu bar, resize edges and keyboard shortcuts. Set `app-region="drag"` on a strip so the person can move it. Put the strip in every window view, outside any conditional that could leave the window without one. Hiding the buttons also hides the title, so `hiddenTitle: true` adds nothing. The window buttons are visible by default.
 
 If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size. [`app-region="drag"`](../../docs/site/pages/windows.md#move-a-small-window-by-its-empty-space) lets a person move a window by the empty space below its title bar too.
+
+Set `autoHideToolbar` to `true` in `host.macos.window` to hide the toolbar in a full-screen Space until the pointer reaches the menu bar. Leaving full screen restores the toolbar’s previous visibility. A toolbar that was already hidden stays hidden. Omit the key or set it to `false` to keep the system’s usual behavior.
 
 For a `fullscreen` route that draws its own controls, set `navigationBar="none"` on the page’s outer element. In that window the empty toolbar goes away. The window buttons stay visible. With `viewport-fit="cover"`, use `env(safe-area-inset-top)` to keep controls below them. Back restores the previous toolbar and inset.
 

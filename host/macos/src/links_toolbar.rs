@@ -91,13 +91,38 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
     if (search || tokens) && selected.archive_plan.field_length {
         swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
     }
-    swift_sources!(swift; selected.nav_chrome && selected.native_hints || selected.tab_sidebar => [
-        include_str!("../swift/ToolbarFrame.swift")
+    if !selected.field || !selected.archive_plan.field_length {
+        swift.push_str(
+            "@inline(__always) func limitedText(_: NSView?, _ text: String) -> String { text }\n",
+        );
+    }
+    let navigation = selected.nav_chrome && selected.native_hints;
+    let toolbar = navigation || selected.tab_sidebar;
+    let fullscreen = navigation && selected.fullscreen_toolbar;
+    let hover = toolbar && selected.auto_hide_toolbar;
+    swift_sources!(swift; toolbar => [include_str!("../swift/ToolbarFrame.swift")]);
+    swift_sources!(swift; fullscreen || hover => [
+        optional(fullscreen, include_str!("../swift/FullscreenToolbar.swift")),
+        optional(hover, include_str!("../swift/AutoHideToolbar.swift")),
+        r#"extension MacWindowRegistry {
+  @MainActor func windowDidExitFullScreen(_ note: Notification) {
+    guard let window = note.object as? ExactWindow, window.sessionView?.retired == false else { return }
+    var visible: Bool?
+"#,
+        optional(hover, "    visible = takeToolbarVisibility(window)\n"),
+        optional(fullscreen, r#"    if window.reservesWindowButtons {
+      restoreWindowToolbar(window)
+      visible = visible ?? true
+    }
+"#),
+        r#"    if let visible, let bar = window.toolbar, bar.isVisible != visible { bar.isVisible = visible }
+  }
+}
+"#
     ]);
-    swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
+    swift_sources!(swift; navigation => [
         include_str!("../swift/NavigationCover.swift"),
         optional(selected.clear_bars, include_str!("../swift/ClearToolbar.swift")),
-        optional(selected.fullscreen_toolbar, include_str!("../swift/FullscreenToolbar.swift")),
         optional(selected.archive_plan.bar_placement, if selected.archive_plan.toolbar_changes {
             include_str!("../swift/ToolbarDisplay.swift")
         } else {
@@ -161,7 +186,6 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         r#"  let th = MacToolbarHost.of(host)
   syncNavigationScroll(host, snapshot, revision, th, whole: whole)
 "#,
-        optional(selected.fullscreen_toolbar, "  if whole && win.reservesWindowButtons { th.observeToolbar(win) }\n"),
         optional(header_select, "  defer { refreshToolbarSelects(win, snapshot, whole ? nil : changed) }\n"),
         optional(header_select && route_toolbars(selected), r#"  defer {
     for sheet in host.routeSheets.windows {

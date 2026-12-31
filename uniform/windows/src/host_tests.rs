@@ -4,9 +4,6 @@ use exact_uniform::{
     Bytes, Encoded, Group, Look, Other, Picture, Pose, Quad, Shape, Sheet, State, To,
 };
 
-#[path = "../../../gpu/measurements/readback.rs"]
-mod readback;
-
 const SIZE: Size = Size {
     width: 600,
     height: 300,
@@ -25,27 +22,14 @@ fn look_in(
     scrolled: &dyn Fn(u32) -> [i32; 2],
 ) -> (impl Fn(usize, usize) -> u32 + use<>, usize) {
     host.screens += 1;
-    let texture = Handle::new(host.screens, 1);
-    let desc = TextureDesc {
-        size: SIZE,
-        format: FORMAT,
-        usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
-        samples: SampleCount::One,
-        layers: 0,
-    };
-    let view = Command::CreateTextureView(Handle::new(host.screens, 1), texture);
-    let made = [Command::CreateTexture(texture, desc), view];
-    let drawn = host.draw((SIZE, 1.), stages, turned, scrolled, host.screens);
-    let (mut frame, lacks) = drawn.unwrap();
+    let into = host.screens;
+    let drawn = host.draw((SIZE, 1.), stages, turned, scrolled, into);
+    let (frame, lacks) = drawn.unwrap();
     assert!(lacks.iter().all(|(_, lacks)| lacks.is_empty()));
-    frame.commands.splice(0..0, made);
-    let read = Command::ReadTexture { texture, into: 1 };
-    frame.commands.push(read);
     let passes = frame.commands.iter();
     let passes = passes.filter(|it| matches!(it, Command::BeginRenderPass(_)));
     let passes = passes.count();
-    let id = SubmissionId(1 << 40 | u64::from(host.screens));
-    let pixels = readback::run(&mut host.device, id, &frame);
+    let pixels = host.read(SIZE, frame, into).unwrap();
     let shown = move |x, y| {
         let at = (y * SIZE.width as usize + x) * 4;
         u32::from_be_bytes([0, pixels[at], pixels[at + 1], pixels[at + 2]])
@@ -101,7 +85,7 @@ fn a_frame_has_the_pages_and_what_the_host_drew_in_their_order() {
     };
     let numbers = (0..20).flat_map(|y| (0..30).map(move |x| number(x, y)));
     let numbers: Vec<u32> = numbers.collect();
-    host.write(0, size, patch([240, 250, 270, 270], &numbers))
+    host.write(paper, size, patch([240, 250, 270, 270], &numbers))
         .unwrap();
     let white = Some([255; 3]);
     let mut stages = [
@@ -124,7 +108,7 @@ fn a_frame_has_the_pages_and_what_the_host_drew_in_their_order() {
     assert_eq!(shown(272, 269), 0xff_0000);
 
     // The next frame has what is written anew, and the rest as it was.
-    host.write(0, size, patch([250, 250, 260, 260], &[0; 100]))
+    host.write(paper, size, patch([250, 250, 260, 260], &[0; 100]))
         .unwrap();
     let shown = look(&mut host, &mut stages);
     assert_eq!(shown(255, 251), 0xff_0000);
@@ -138,9 +122,72 @@ fn a_frame_has_the_pages_and_what_the_host_drew_in_their_order() {
     // Another paper has none of these.
     host.keep(&[first]).unwrap();
     host.keep(&[first, paper]).unwrap();
-    host.write(0, size, [].into_iter()).unwrap();
+    host.write(paper, size, [].into_iter()).unwrap();
     let shown = look(&mut host, &mut stages[..2]);
     assert_eq!(shown(241, 250), 0xff_0000);
+}
+
+/// Gives each pixel the mean of its row and the next few, and counts how often it is asked.
+fn soften(pixels: Vec<u8>, [width, _]: [u32; 2], by: f32) -> Vec<u8> {
+    SOFTENED.with(|times| times.set(times.get() + 1));
+    let by = by as i32;
+    let row = width as usize * 4;
+    let mean = |(at, _): (usize, &u8)| {
+        let near = (-by..=by).filter_map(|x| {
+            let x = (at % row) as i32 + x * 4;
+            (0..row as i32).contains(&x).then_some(x as usize)
+        });
+        let near: Vec<u32> = near.map(|x| pixels[at / row * row + x].into()).collect();
+        (near.iter().sum::<u32>() / near.len() as u32) as u8
+    };
+    pixels.iter().enumerate().map(mean).collect()
+}
+
+std::thread_local!(static SOFTENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+#[test]
+fn a_level_shows_what_is_under_it_blurred_and_again_when_that_changes() {
+    let mut host = Host::new(HWND::default()).unwrap();
+    let size = [SIZE.width, SIZE.height];
+    let (under, paper) = (Level::Page(7), Level::Paper(0));
+    let (blurred, over) = (Level::Blurred(1), Level::Page(8));
+    host.keep(&[under, paper, blurred, over]).unwrap();
+    let red = page([0., 0., 100., 300.], [255, 0, 0]);
+    host.tiles(under).show(&red).unwrap();
+    let green = page([0., 0., 10., 10.], [0, 255, 0]);
+    host.tiles(over).show(&green).unwrap();
+    host.write(paper, size, patch([300, 0, 301, 1], &[0xff00_00ff]))
+        .unwrap();
+    let mut stages = [
+        stage(under, [0; 2], Some([255; 3])),
+        stage(paper, [0; 2], None),
+        stage(blurred, [0; 2], Some([0; 3])),
+        stage(over, [-95, 0], None),
+    ];
+    stages[2].blur = Some(crate::Blur {
+        by: 10.,
+        with: soften,
+    });
+    let times = || SOFTENED.with(std::cell::Cell::get);
+
+    let shown = look(&mut host, &mut stages);
+    // Half of what is near the edge is red and half is white. The page over it has a sharp edge.
+    assert_eq!([shown(80, 20), shown(120, 20)], [0xff_0000, 0xff_ffff]);
+    let [_, red, green, blue] = shown(100, 20).to_be_bytes();
+    assert!(red == 255 && green == blue && (100..155).contains(&green));
+    assert_eq!([shown(95, 5), shown(104, 5)], [0x00_ff00; 2]);
+    assert!(shown(300, 0) != 0xff_ffff && shown(300, 1) == 0xff_ffff);
+
+    // What is over it changes nothing of it, and what is under it does.
+    stages[3].corner = [-200, 0];
+    stages[3].version += 1;
+    assert_eq!(look(&mut host, &mut stages)(200, 5), 0x00_ff00);
+    assert_eq!(times(), 1);
+    host.write(paper, size, patch([300, 0, 301, 1], &[0]))
+        .unwrap();
+    stages[1].version += 1;
+    assert_eq!(look(&mut host, &mut stages)(300, 0), 0xff_ffff);
+    assert_eq!(times(), 2);
 }
 
 struct NoPicture;
@@ -168,8 +215,10 @@ fn a_page_shows_the_states_of_its_elements_until_they_end() {
         let update = Update {
             size: [SIZE.width, SIZE.height],
             storeys: vec![crate::Storey {
+                blur: None,
                 parts: vec![part],
                 over: vec![],
+                raised: vec![],
             }],
             turned: vec![],
             scale: 1.,
@@ -178,8 +227,10 @@ fn a_page_shows_the_states_of_its_elements_until_they_end() {
             played: played.to_vec(),
         };
         view.update(update).unwrap();
-        let (host, stages, _) = view.parts();
-        look(host, stages)(50, 50)
+        let (width, pixels) = view.picture().unwrap().unwrap();
+        assert_eq!((width, pixels.len()), (600, 600 * 300 * 4));
+        let at = (50 * 600 + 50) * 4;
+        u32::from_be_bytes([0, pixels[at], pixels[at + 1], pixels[at + 2]])
     };
     let red = || {
         let mut page = page([0., 0., 100., 100.], [255, 0, 0]);
@@ -231,8 +282,10 @@ impl Boxes {
             ground: Some([255; 3]),
         };
         let storey = crate::Storey {
+            blur: None,
             parts: vec![part],
             over: vec![],
+            raised: vec![],
         };
         let update = Update {
             size: [SIZE.width, SIZE.height],

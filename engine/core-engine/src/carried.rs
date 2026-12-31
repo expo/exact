@@ -888,6 +888,13 @@ pub(super) fn keyboard_hints(
     };
     let search = crate::native::search_control(Some(carried));
     let flags = explicit | (u32::from(search) << 5) | (u32::from(retain) << 1) | (activation << 2);
+    #[cfg(exact_mac_alert_quit)]
+    let flags = flags
+        | match get(PropId::PreventsAppTermination) {
+            Some(Value::Bool(false)) => 1 << 7,
+            Some(Value::Bool(true)) => 2 << 7,
+            _ => 0,
+        };
     #[cfg(exact_mac_first_click)]
     let flags = flags
         | (u32::from(matches!(

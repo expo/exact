@@ -2094,6 +2094,7 @@
     {"id": 366, "name": "writingSuggestions", "kind": "str"},
     {"id": 367, "name": "accessibilitySpeakAs", "kind": "str", "_comment": "CSS Speech's `speak-as` on a text."},
     {"id": 368, "name": "accessibilityDetails", "kind": "str"},
+    {"id": 409, "name": "preventsAppTermination", "kind": "bool"},
     {"id": 369, "name": "severity", "kind": "str", "_comment": "LLP 1258.001. `-exact-severity` on an alert: `critical`, which macOS shows with its caution symbol."},
     {"id": 370, "name": "scrollClipMargin", "kind": "float", "_comment": "LLP 1172.002 E7. -exact-scroll-clip-margin: the points past the edges beside the scroll axis where a `scroll` still draws its content."},
     {"id": 371, "name": "textAxis", "kind": "str", "_comment": "LLP 1245.001 D4. `-exact-text-axis=\"vertical\"` on an `input`: its one value wraps, and `field-sizing` measures the lines."},

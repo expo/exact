@@ -227,7 +227,7 @@ fn an_error_in_app_rs_is_the_compilers_own() {
 }
 
 #[test]
-fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
+fn check_ios_allows_combined_features_and_checks_source_ownership() {
     let dir = app(APP);
     let plan = notes_plan();
     let plain = contract::Manifest::default();
@@ -235,13 +235,14 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
         check_ios(dir.path(), &plan, &plain, false, false).unwrap(),
         ["notes", "addNote"]
     );
+    // Collections and canvases combine cleanly with compiled app code on iOS.
     assert_eq!(
-        check_ios(dir.path(), &plan, &plain, true, false).unwrap_err(),
-        no_collections("app.rs")
+        check_ios(dir.path(), &plan, &plain, true, false).unwrap(),
+        ["notes", "addNote"]
     );
     assert_eq!(
-        check_ios(dir.path(), &plan, &plain, false, true).unwrap_err(),
-        no_canvas("app.rs")
+        check_ios(dir.path(), &plan, &plain, false, true).unwrap(),
+        ["notes", "addNote"]
     );
 
     let with_manifest = |mut json: serde_json::Value| {
@@ -249,6 +250,7 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
         fs::write(dir.path().join("app.json"), json.to_string()).unwrap();
         contract::Manifest::read(dir.path()).unwrap()
     };
+    // rust.module.package (both drawing-only and live query crates) combines with app.rs.
     assert_eq!(
         check_ios(
             dir.path(),
@@ -257,47 +259,38 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
             false,
             false
         )
-        .unwrap_err(),
-        no_queries("app.rs")
-    );
-    // A drawing-only logic crate (`export_draw!` without `export!`) coexists with compiled app code.
-    fs::create_dir_all(dir.path().join("logic/src")).unwrap();
-    fs::write(
-        dir.path().join("logic/src/lib.rs"),
-        "exact_logic_abi::export_draw!(caltrain_data::Caltrain);\n",
-    )
-    .unwrap();
-    let drawing_manifest =
-        with_manifest(serde_json::json!({"rust": {"module": {"package": "data"}}}));
-    assert_eq!(
-        check_ios(dir.path(), &plan, &drawing_manifest, false, true).unwrap(),
+        .unwrap(),
         ["notes", "addNote"]
     );
-    // Adding `export!` alongside `export_draw!` is still refused.
-    fs::write(
-        dir.path().join("logic/src/lib.rs"),
-        "exact_logic_abi::export!(caltrain_data::Caltrain, caltrain_data::Caltrain);\n\
-         exact_logic_abi::export_draw!(caltrain_data::Caltrain);\n",
-    )
-    .unwrap();
-    assert_eq!(
-        check_ios(dir.path(), &plan, &drawing_manifest, false, true).unwrap_err(),
-        no_queries("app.rs")
-    );
-    fs::remove_dir_all(dir.path().join("logic")).unwrap();
+    // dataActor combines with app.rs for disjoint app.ts sources, and refuses overlapping sources.
     assert_eq!(
         check_ios(
             dir.path(),
             &plan,
             &with_manifest(
-                serde_json::json!({"dataActor": {"scope": "session-reset", "sources": ["notes"]}})
+                serde_json::json!({"dataActor": {"scope": "session-reset", "sources": ["tsOnly"]}})
             ),
             false,
             false
         )
-        .unwrap_err(),
-        no_data_actor("app.rs")
+        .unwrap(),
+        ["notes", "addNote"]
     );
+    let actor_overlap = check_ios(
+        dir.path(),
+        &plan,
+        &with_manifest(
+            serde_json::json!({"dataActor": {"scope": "session-reset", "sources": ["notes"]}}),
+        ),
+        false,
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        actor_overlap.contains("dataActor") && actor_overlap.contains("notes"),
+        "{actor_overlap}"
+    );
+    // Worlds, background_tasks, and delivery.json combine with compiled app code.
     assert_eq!(
         check_ios(
             dir.path(),
@@ -306,24 +299,27 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
             false,
             false
         )
-        .unwrap_err(),
-        no_canvas("app.rs")
+        .unwrap(),
+        ["notes", "addNote"]
     );
-    assert!(check_ios(
-        dir.path(),
-        &plan,
-        &with_manifest(serde_json::json!({
-            "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "notes"}]
-        })),
-        false,
-        false
-    )
-    .is_ok());
+    assert_eq!(
+        check_ios(
+            dir.path(),
+            &plan,
+            &with_manifest(serde_json::json!({
+                "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "notes"}]
+            })),
+            false,
+            false
+        )
+        .unwrap(),
+        ["notes", "addNote"]
+    );
 
     fs::write(dir.path().join("delivery.json"), "{}").unwrap();
     assert_eq!(
-        check_ios(dir.path(), &plan, &plain, false, false).unwrap_err(),
-        no_delivery("app.rs")
+        check_ios(dir.path(), &plan, &plain, false, false).unwrap(),
+        ["notes", "addNote"]
     );
     fs::remove_file(dir.path().join("delivery.json")).unwrap();
 
@@ -357,12 +353,12 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
     );
     fs::remove_file(dir.path().join("app.ts")).unwrap();
 
-    // Refusals for app.c name `app.c`, not `app.rs`.
+    // app.c combines with collections too.
     fs::remove_file(dir.path().join(FILE)).unwrap();
     fs::write(dir.path().join("app.c"), APP_C).unwrap();
     assert_eq!(
-        check_ios(dir.path(), &plan, &plain, true, false).unwrap_err(),
-        no_collections("app.c")
+        check_ios(dir.path(), &plan, &plain, true, false).unwrap(),
+        ["notes", "addNote"]
     );
 
     // Direct-only app.rs and unused-source + direct app.rs stay linked when app.ts imports
@@ -968,4 +964,57 @@ fn app_blood_links_and_bundles_on_macos_and_ios() {
     };
     let ios_bundle = ios.compile_bundle().unwrap();
     assert!(ios_bundle.library.is_file());
+}
+
+#[test]
+fn multi_language_compiled_apps_combine_and_name_owning_file_on_overlap() {
+    let plan = contract::compile(
+        "component App:\n  resource a = fromRust() as shape string\n  resource b = fromOther() as shape string\n  resource c = fromActor() as shape string\n  view:\n    column:\n      text a\n      text b\n      text c\n",
+    )
+    .unwrap();
+    let cases = [
+        ("app.cpp", "EXACT_EXPORT(App, fromOther);\n"),
+        ("app.zig", "pub const exact_sources = .{\"fromOther\"};\n"),
+        ("app.lsr", "const EXACT_SOURCES = \"fromOther\"\n"),
+        (
+            "app.blood",
+            "pub const EXACT_SOURCES: str = \"fromOther\"\n",
+        ),
+    ];
+    for (file, code) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(file), code).unwrap();
+        fs::write(
+            dir.path().join("app.rs"),
+            "exact_app::export!(RsApp: fromRust);\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("delivery.json"), "{}").unwrap();
+        let combined = contract::Manifest {
+            json: serde_json::json!({
+                "app": {"id": "dev.exact.ios.mix", "name": "IosMix"},
+                "worlds": {"world": "game"},
+                "dataActor": {"scope": "session-reset", "sources": ["fromActor"]}
+            }),
+            ..Default::default()
+        };
+        let owned = check_ios(dir.path(), &plan, &combined, true, true)
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(owned.iter().any(|s| s == "fromRust"), "{file}: {owned:?}");
+        assert!(owned.iter().any(|s| s == "fromOther"), "{file}: {owned:?}");
+
+        // dataActor overlap names the exact second compiled file, not `app.rs`.
+        let bad = contract::Manifest {
+            json: serde_json::json!({
+                "app": {"id": "dev.exact.ios.mix", "name": "IosMix"},
+                "dataActor": {"scope": "session-reset", "sources": ["fromOther"]}
+            }),
+            ..Default::default()
+        };
+        let err = check_ios(dir.path(), &plan, &bad, true, true).unwrap_err();
+        assert!(
+            err.contains(file) && err.contains("fromOther") && !err.contains("app.rs"),
+            "{file}: {err}"
+        );
+    }
 }

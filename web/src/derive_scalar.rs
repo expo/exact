@@ -51,12 +51,47 @@ pub(crate) fn pending_group(plan: &Plan, id: u32) -> bool {
                     }
                 })
     }
-    if plan.facts.development || plan.facts.test_hooks || plan.mutations.len() < 2 {
+    if plan.facts.development
+        || plan.facts.test_hooks
+        || plan.mutations.len() + plan.resources.len() < 2
+    {
         return false;
     }
     *checks(plan, id).pending_group.get_or_init(|| {
+        let d = &plan.derives[id as usize];
+        if settled_root(plan, id as usize)
+            && plan.type_(d.ty).kind == TypeKind::Bool
+            && status_test(plan, d.body, true)
+        {
+            return true;
+        }
         let mut reads = 0;
         // Count each occurrence, including repeated references to a shared child.
         flags(plan, id, &mut 128, &mut reads) && reads >= 2
+    })
+}
+
+/// A read of the first item or of a literal position. A negative position counts from the end.
+pub(crate) fn fixed_lookup(read: &[u8]) -> Option<String> {
+    fixed_position(&mut instructions(read).map(Result::unwrap).peekable())
+}
+
+pub(super) fn fixed_position(
+    ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,
+) -> Option<String> {
+    let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
+    if ops.next_if(|i| calls(i, Stdlib::First)).is_some() {
+        return Some("?.[0]".into());
+    }
+    let mut n = ops.next_if(|i| i.op == Opcode::Number)?.number;
+    // A release can already have folded the negation into the number.
+    if ops.next_if(|i| i.op == Opcode::Neg).is_some() {
+        n = -n;
+    }
+    ops.next_if(|i| calls(i, Stdlib::At))?;
+    Some(if n == f64::from(n as u32) {
+        format!("?.[{}]", n as u32)
+    } else {
+        format!("?.at({})", exact_plan::bytecode::js_number(n))
     })
 }

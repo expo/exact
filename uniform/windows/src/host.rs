@@ -8,7 +8,10 @@ use crate::{
 use exact_gpu_d3d11::{D3d11Device, LayerMemory};
 use exact_gpu_device::*;
 use exact_uniform::{Copier, PAGE_WGSL, POSE_WGSL, Page, Poser, RasterKey, Renderer, Tiles, Whole};
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::{Duration, Instant},
+};
 use windows::Win32::Foundation::HWND;
 
 const SHADERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.dxbc"));
@@ -18,6 +21,8 @@ const KIT: u32 = 1;
 const FIRST: u32 = 16;
 const RANGE: u32 = 1 << 20;
 const SCREENS: u32 = 0xe << 28;
+/// How long it may take to read a picture of the window.
+const READING: Duration = Duration::from_secs(10);
 /// The first handles of the textures for turned boxes.
 const CANVASES: u32 = 0xf << 28;
 pub(crate) const FORMAT: Format = Format::Rgba8Unorm;
@@ -33,9 +38,14 @@ pub enum Level {
     Page(u32),
     /// Pixels that the caller draws.
     Paper(u32),
+    /// What is under the storey of this number, blurred.
+    Blurred(u32),
     /// A box that a transform moves, by its node.
     Turned(u32),
 }
+
+/// The pictures that levels lack.
+pub(crate) type Lacks = Vec<(Level, Vec<RasterKey>)>;
 
 /// What draws a level.
 struct Artist {
@@ -152,16 +162,15 @@ impl Host {
         self.artists.get_mut(&level).map(|artist| &mut artist.tiles)
     }
 
-    /// Writes pixels, each `0xAARRGGBB` and premultiplied, to boxes of a paper of `size` device pixels. What
-    /// was never written shows nothing, and so does a new size of paper.
+    /// Writes pixels, each `0xAARRGGBB` and premultiplied, to boxes of a level of `size` device pixels that has
+    /// no page. What was never written shows nothing, and so does a new size.
     pub fn write<'a>(
         &mut self,
-        paper: u32,
+        level: Level,
         size: [u32; 2],
         patches: impl Iterator<Item = ([i32; 4], &'a [u32])>,
     ) -> Result<(), String> {
-        let artist = self.artists.get_mut(&Level::Paper(paper));
-        let Artist { tiles, paper } = artist.expect("a paper");
+        let Artist { tiles, paper } = self.artists.get_mut(&level).expect("a level");
         let mut end = None;
         if paper.size != size {
             paper.clear(size);
@@ -200,7 +209,7 @@ impl Host {
         stages: &mut [Stage],
         turned: &mut [Stage],
         scrolled: &dyn Fn(u32) -> [i32; 2],
-    ) -> Result<Vec<(Level, Vec<RasterKey>)>, String> {
+    ) -> Result<Lacks, String> {
         let made = self.fit(size)?;
         let into = self.screens;
         let (mut frame, lacks) = self.draw((size, scale), stages, turned, scrolled, into)?;
@@ -222,6 +231,54 @@ impl Host {
         Ok(lacks)
     }
 
+    /// The pixels of a frame of this size that [`Self::draw`] made for the texture of `into`, each `[r, g, b, a]`.
+    fn read(&mut self, size: Size, mut frame: Frame, into: u32) -> Result<Vec<u8>, String> {
+        let (texture, view) = (Handle::new(into, 1), Handle::new(into, 1));
+        let desc = TextureDesc {
+            size,
+            format: FORMAT,
+            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        let made = [
+            Command::CreateTexture(texture, desc),
+            Command::CreateTextureView(view, texture),
+        ];
+        frame.commands.splice(0..0, made);
+        frame.commands.extend([
+            Command::ReadTexture { texture, into: 1 },
+            Command::Destroy(Kind::TextureView, Handle::new(into, 1)),
+            Command::Destroy(Kind::Texture, Handle::new(into, 1)),
+        ]);
+        self.submissions.submit(&mut self.device, &frame);
+        let started = Instant::now();
+        while started.elapsed() < READING {
+            for reply in self.device.poll() {
+                match reply.body {
+                    ReplyBody::Readback { bytes, .. } => return Ok(bytes),
+                    body => done(body)?,
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err("The GPU gave no pixels.".into())
+    }
+
+    /// Draws them as [`Self::show`] does, and gives the pixels.
+    pub fn picture(
+        &mut self,
+        of: (Size, f32),
+        stages: &mut [Stage],
+        turned: &mut [Stage],
+        scrolled: &dyn Fn(u32) -> [i32; 2],
+    ) -> Result<(Vec<u8>, Lacks), String> {
+        self.canvases += 1;
+        let into = self.canvases;
+        let (frame, lacks) = self.draw(of, stages, turned, scrolled, into)?;
+        Ok((self.read(of.0, frame, into)?, lacks))
+    }
+
     /// The frame that draws them into a texture view.
     fn draw(
         &mut self,
@@ -230,7 +287,8 @@ impl Host {
         turned: &mut [Stage],
         scrolled: &dyn Fn(u32) -> [i32; 2],
         into: u32,
-    ) -> Result<(Frame, Vec<(Level, Vec<RasterKey>)>), String> {
+    ) -> Result<(Frame, Lacks), String> {
+        let mut lacks = self.blur((size, scale), stages, turned, scrolled)?;
         // A ground hides all that is under it.
         let from = stages.iter().rposition(|stage| stage.ground.is_some());
         let from = from.unwrap_or(0);
@@ -244,21 +302,10 @@ impl Host {
         let ground = stages[0].ground.unwrap_or_default();
         let screen = [0, 0, size.width as i32, size.height as i32];
         let mut whole = Whole::new(size, ground, self.tiles(stages[0].level));
-        let mut lacks = vec![];
-        if !turned.is_empty() || !self.turned.is_empty() {
-            let places = turned.iter().map(|stage| stage.level).zip(0..).collect();
-            let mut posing = Posing {
-                boxes: turned,
-                places,
-                size,
-                scale,
-                scrolled,
-                frame: std::mem::take(whole.frame()),
-                lacks: vec![],
-            };
-            self.pose(stages, &mut posing)?;
-            (*whole.frame(), lacks) = (posing.frame, posing.lacks);
-        }
+        let first = std::mem::take(whole.frame());
+        let (first, wanted) = self.posed((size, scale), stages, turned, scrolled, first)?;
+        *whole.frame() = first;
+        lacks.extend(wanted);
         for stage in stages {
             let at = stage.corner.map(|side| -side);
             let tiles = self.tiles(stage.level);
@@ -267,6 +314,32 @@ impl Host {
             lacks.push((stage.level, wanted));
         }
         Ok((whole.finish(Handle::new(into, 1), &mut self.copier), lacks))
+    }
+
+    /// The frame with what draws the turned boxes of these.
+    pub(crate) fn posed(
+        &mut self,
+        (size, scale): (Size, f32),
+        stages: &mut [Stage],
+        turned: &mut [Stage],
+        scrolled: &dyn Fn(u32) -> [i32; 2],
+        frame: Frame,
+    ) -> Result<(Frame, Lacks), String> {
+        if turned.is_empty() && self.turned.is_empty() {
+            return Ok((frame, vec![]));
+        }
+        let places = turned.iter().map(|stage| stage.level).zip(0..).collect();
+        let mut posing = Posing {
+            boxes: turned,
+            places,
+            size,
+            scale,
+            scrolled,
+            frame,
+            lacks: vec![],
+        };
+        self.pose(stages, &mut posing)?;
+        Ok((posing.frame, posing.lacks))
     }
 
     /// Gives the window a surface of this size. Gives what makes the texture that has its memory, if that is
@@ -314,13 +387,7 @@ impl Host {
     pub(crate) fn submit(&mut self, frame: &Frame) -> Result<(), String> {
         self.submissions.submit(&mut self.device, frame);
         for reply in self.device.poll() {
-            match reply.body {
-                ReplyBody::Committed
-                | ReplyBody::PassTime { .. }
-                | ReplyBody::PipelineReady(_)
-                | ReplyBody::Presentation(_) => {}
-                other => return Err(format!("{other:?}")),
-            }
+            done(reply.body)?;
         }
         Ok(())
     }
@@ -402,6 +469,17 @@ impl Paper {
 
 fn composition(error: windows::core::Error) -> String {
     format!("DirectComposition: {error}")
+}
+
+/// Whether the GPU did what it was asked for.
+fn done(reply: ReplyBody) -> Result<(), String> {
+    match reply {
+        ReplyBody::Committed
+        | ReplyBody::PassTime { .. }
+        | ReplyBody::PipelineReady(_)
+        | ReplyBody::Presentation(_) => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
 }
 
 fn frame(commands: Vec<Command>) -> Frame {

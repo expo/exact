@@ -609,6 +609,11 @@ pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
 }
 
+/// Whether an alert overrides AppKit's handling of Quit.
+pub fn alert_quit(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::PreventsAppTermination)
+}
+
 /// Whether an alert asks for the platform's caution symbol.
 pub fn critical_alert(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Severity)
@@ -741,6 +746,10 @@ impl Links {
     pub fn windows_display(self) -> bool {
         self.native
             .is_some_and(|tables| tables.windows_display.is_some())
+    }
+
+    pub(crate) fn uniform_renderer(self) -> bool {
+        self.native.is_some_and(|tables| tables.uniform_renderer)
     }
 
     pub fn windows_forms(self) -> bool {
@@ -895,7 +904,8 @@ impl Links {
             self.windows_display() && self.property_mask & links::SURFACE_ERRORS != 0;
         let capture = support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas)
             || windows_surfaces;
-        let canvas_styles = apple || preview || host == AdmissionHost::AndroidCanvas;
+        let uniform = self.uniform_renderer();
+        let canvas_styles = apple || preview || uniform || host == AdmissionHost::AndroidCanvas;
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
@@ -1072,7 +1082,7 @@ impl Links {
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
-                        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
+                        && (uniform || matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })

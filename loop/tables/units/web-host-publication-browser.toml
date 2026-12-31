@@ -116,6 +116,7 @@ paths = [
     "web/tests/route-loading/literal-browser.mjs",
     "web/tests/route-loading/publication-host.mjs",
     "web/tests/routes/captured-input-mutation.contract",
+    "web/tests/routes/split-widths.contract",
     "web/tests/routes/tab-outlet.contract",
     "web/tests/routes-publication.mjs",
     "web/tests/scroll-clip-browser.test.mjs",

@@ -214,7 +214,7 @@ component App:
 - iOS shows [UIKit's own spinner](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/showsactivityindicator) in the place of the symbol, and macOS a small `NSProgressIndicator`. The title stays, and the button is still one element with the system's disabled look.
 - VoiceOver reads the title and then the `aria-label`. Without an `aria-label`, the system says that the button is in progress. In a browser, the words become part of the button's name.
 - A native button holds one `progress` or one `image`. The `progress` takes only an `aria-label` and a `testId`, and a button without a title needs an `aria-label` of its own.
-- In a navigation bar or a toolbar, the spinner stands alone, as a symbol does there, and the title names the button.
+- In a navigation bar or a toolbar, the spinner stands alone and the title names the button.
 - Android, Linux and Windows refuse it. Put the `progress` beside the button there.
 
 A native button without a width is as wide as its title. In a narrower one, the title takes more lines or ends with an ellipsis:
@@ -289,7 +289,7 @@ A pair gives the smallest and largest sizes that fit. Here Save uses small. If t
 - **The web, Android and Linux** accept the attribute without effect on native controls.
 - **Windows** refuses the attribute. Leave it out there.
 
-Wheel pickers and date pickers ignore inherited sizes. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges.
+Wheel pickers and date pickers ignore inherited sizes. A button that the uniform renderer draws takes every size, also `extra-large`, on iOS, macOS, Android and Linux.
 
 Use a literal or choose between literals. On iOS, macOS, Android and Linux, `exact check` refuses a size from an editable text field. On every host it refuses the attribute directly on a `textarea`, a colour input, a date input or a button drawn as a plain box (`lower-button-style-attr`).
 

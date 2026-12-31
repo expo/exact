@@ -17,6 +17,7 @@ mod codegen_schema_c;
 pub mod codegen_swift;
 pub mod codegen_zig;
 mod cpp;
+pub mod delivery;
 pub mod desktop;
 pub mod direct;
 mod direct_blood;
@@ -66,6 +67,7 @@ pub use c::{c_headers, c_types_source};
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
 pub use cpp::{cpp_headers, cpp_types_source};
+pub use delivery::delivery_digest;
 pub use desktop::{
     build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
 };
@@ -1307,7 +1309,7 @@ impl Package<'_> {
         let release_profile = if self.target.starts_with("wasm32") {
             "opt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true"
         } else {
-            "opt-level = 3\nlto = true\ncodegen-units = 1"
+            "opt-level = 3\nlto = true\ncodegen-units = 1\ndebug = \"line-tables-only\""
         };
         let sdk_path = self.root.join("app-library/sdk");
         let plans = self

@@ -1094,6 +1094,14 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
             let _ = writeln!(w, "            if self.{0}.len() > 1 {{ return Err(PlanError::BadCount(self.{0}.len() as u32)); }}", t.name);
         }
         let rows = if t.name == "bindings" {
+            // Indexed bindings already visit each dictionary entry once.
+            w.push_str(
+                r#"            #[cfg(not(any(exact_flat_code, exact_text_root)))]
+            if self.bindings.cacheable_len() >= 65536 && code.len() >= crate::code_pool::PAGED_CODE_THRESHOLD {
+                scratch.wide.resize(self.bindings.len().min(1 << 18).next_power_of_two(), 0);
+            }
+"#,
+            );
             "unique_iter().enumerate()"
         } else {
             "iter().enumerate()"

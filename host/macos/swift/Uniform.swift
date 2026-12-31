@@ -6,6 +6,8 @@ import QuartzCore
 
 typealias PlatformView = NSView
 typealias PlatformColour = NSColor
+@available(macOS 26, *)
+typealias PlatformContinuation = NSBackgroundExtensionView
 /// Below every layer that has a `z-index`.
 let uniformDepth = -CGFloat(1 << 34)
 /// Whether a link that is not paused always fires. That of a covered window does not.
@@ -19,10 +21,20 @@ let uniformDisplayChanges = [
 
 extension UniformPages {
   /// A Mac app draws whether its windows are covered or not.
-  func watch() {}
+  func watch() {
+    #if UNIFORM_CARDS
+      bordersSetting = observeMacBorders { [weak self] in self?.settingsChanged() }
+    #endif
+  }
 
   /// Has the page drawn with the system's colours as they are now.
   func readColours() {
+    #if UNIFORM_SELECTION
+      for (top, part) in parts { exact_uniform_idle(view, top, uniformIsIdle(part.view?.window)) }
+    #endif
+    #if UNIFORM_CARDS
+      exact_uniform_bordered(view, macShowsBorders())
+    #endif
     #if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
       // Its name also says whether the contrast is raised.
       let appearance = NSApp.effectiveAppearance.name.rawValue
@@ -34,7 +46,8 @@ extension UniformPages {
 }
 
 #if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
-  private let uniformSystemColour: @convention(c) (UInt32, Bool) -> UInt32 = { role, dark in
+  private let uniformSystemColour: @convention(c) (UInt32, Bool, Bool) -> UInt32 = {
+    role, dark, idle in
     MainActor.assumeIsolated {
       var appearance = NSApp.effectiveAppearance
       if macAppearanceIsDark(appearance) != dark {
@@ -42,7 +55,12 @@ extension UniformPages {
       }
       var rgba: UInt32 = 0
       appearance.performAsCurrentDrawingAppearance {
-        guard let colour = systemColour(role)?.usingColorSpace(.sRGB) else { return }
+        #if UNIFORM_SELECTION
+          let own = idle ? uniformIdleColour(role) : nil
+        #else
+          let own: NSColor? = nil
+        #endif
+        guard let colour = (own ?? systemColour(role))?.usingColorSpace(.sRGB) else { return }
         let opaque = uniformColour(
           colour.redComponent, colour.greenComponent, colour.blueComponent)
         rgba = opaque & ~255 | UInt32((colour.alphaComponent * 255).rounded())
@@ -98,6 +116,26 @@ let uniformFont: UniformFont = { session, face, size in
 @MainActor func uniformOffer(_ host: SessionView) { host.views.values.forEach(offerMacPicture) }
 
 @MainActor func uniformLayer(_ view: NSView) -> CALayer? { view.layer }
+
+/// Holds the drawing over the effect of a material.
+private final class UniformFace: NSView {
+  override var isFlipped: Bool { true }
+}
+
+/// The view for a drawing over the material of another view.
+@MainActor func uniformMaterial(_ host: SessionView, _ view: NSView) -> NSView? {
+  guard macosHasMaterial, let box = view as? SceneBoxView,
+    let backdrop = box.paintSurface.subviews.first, isAppBackdropSubview(backdrop)
+  else { return nil }
+  // Glass in a group holds the content of its box. Any other effect is behind that.
+  if let content = box.childContainer, content.isDescendant(of: backdrop) { return content }
+  if let face = backdrop.subviews.last as? UniformFace { return face }
+  let face = UniformFace(frame: backdrop.bounds)
+  face.autoresizingMask = [.width, .height]
+  face.wantsLayer = true
+  backdrop.addSubview(face)
+  return face
+}
 
 /// How much farther than the scene says a scroller's view goes, or nil for any other view.
 @MainActor func uniformOverhang(_ host: SessionView, _ id: UInt32, _ view: NSView)

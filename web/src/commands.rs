@@ -1253,7 +1253,11 @@ pub(crate) fn wire(
     if selection.blur {
         script.push_str(&idref::field::read_authored(
             idref::field::authored(plan),
-            include_str!("blur-target.js"),
+            &select_template(
+                include_str!("blur-target.js"),
+                "late-field",
+                crate::resource_heading::late_field(plan),
+            ),
         ));
     }
     if selection.clear_selection {
