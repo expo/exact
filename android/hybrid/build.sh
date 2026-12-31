@@ -608,6 +608,7 @@ for option in \
     "$has_video_start:--cfg exact_video_start" \
     "$has_background_playback:--cfg exact_now_playing" \
     "$has_frame_forms:--cfg exact_android_frame_forms" \
+    "$has_status_bar:--cfg exact_android_bar_styles" \
     "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
     "$has_audio:--cfg exact_audio" \

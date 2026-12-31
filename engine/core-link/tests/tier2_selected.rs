@@ -1299,6 +1299,10 @@ fn android_selects_each_paint_record_independently() {
             r#"status-bar-style=(on ? "auto" : "light-content")"#,
             "1 0 0 0 0",
         ),
+        (
+            r#"-exact-navigation-bar-style="light-content""#,
+            "1 0 0 0 0",
+        ),
         (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1 0 0 0"),
         (
             r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,

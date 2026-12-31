@@ -141,6 +141,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot set a tab apart from the others. Remove `tabPlacement` outside iOS",
     },
     AppleOnly {
+        hosts: (&["android"], "an Android"),
+        used: exact_core_plan::navigation_icons,
+        site: |sites| sites.navigation_icons,
+        message: "cannot set Android navigation icons. Remove `-exact-navigation-bar-style`",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::gesture_edges,
         site: |sites| sites.gesture_edges,

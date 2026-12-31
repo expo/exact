@@ -58,6 +58,33 @@ internal fun CanvasProbe.checkStatusBars() {
             }
             onMain { check(darkIcons() != wasDark) { "Stale icons after $end" } }
         }
+        val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        fun bars() = activity.window.insetsController!!.systemBarsAppearance and (mask or navigation)
+        frame("dark header on light page") {
+            view.isDarkMode = false
+            activity.window.applySystemBarAppearance(false)
+            scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(0x41, 0x43)))
+            view.invalidate()
+        }
+        frame("page reaches the buttons") {
+            check(bars() == navigation) { "A header chose icons below its bounds" }
+            root.width = view.width / view.density
+            root.height = view.height / view.density
+            scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(0x40, 0x43)))
+            view.invalidate()
+        }
+        frame("remove navigation preference") {
+            check(bars() == mask) { "The two bars did not take opposite styles" }
+            scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(0x40)))
+            view.invalidate()
+        }
+        frame("navigation preference alone") {
+            check(bars() == (mask or navigation)) { "The buttons kept a stale preference" }
+            view.isDarkMode = true
+            scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(0x42)))
+            view.invalidate()
+        }
+        onMain { check(bars() == navigation) { "The buttons changed the status icons" } }
         var pageDark = false
         frame("open dialog") {
             pageDark = darkIcons()

@@ -558,8 +558,7 @@ open class ExactActivity : SourcePictureActivity() {
                     view.remove()
                     // Android 12 restores the appearance saved at attachment, before any theme change.
                     if (Build.VERSION.SDK_INT <= 32) {
-                        window.applySystemBarAppearance(darkMode)
-                        if (STATUS_BAR_STYLE) canvasView.invalidate()
+                        if (STATUS_BAR_STYLE) canvasView.invalidate() else window.applySystemBarAppearance(darkMode)
                     }
                 }
                 if (view.parent == null) return@setOnExitAnimationListener
@@ -965,7 +964,7 @@ open class ExactActivity : SourcePictureActivity() {
             dialogHost.onThemeChanged(nextDark, syncingDialogs)
         }
         if (NATIVE_SLOTS) scene.eachSlot { it.canvas.invalidate() }
-        if (darkChanged) window.applySystemBarAppearance(nextDark)
+        if (darkChanged && !STATUS_BAR_STYLE) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
     }
 

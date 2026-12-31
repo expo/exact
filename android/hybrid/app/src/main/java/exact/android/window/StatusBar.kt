@@ -16,19 +16,24 @@ internal const val STATUS_BAR_STYLE = true
 
 open class StatusHost : PlacementOwner() {
     internal val icons = HashMap<SceneNode, Boolean>()
+    internal var navigationIcons: MutableMap<SceneNode, Boolean>? = null
     /** Whether the status bar over a sheet that can reach the top of the screen needs light icons. */
     internal val sheets = WeakHashMap<ExactCanvasView, Boolean>()
     internal var projection: StatusProjection? = null
 
     internal fun removeStatus(node: SceneNode) {
         icons.remove(node)
+        navigationIcons?.remove(node)
     }
 
     internal fun readStatus(node: SceneNode, buf: ByteBuffer) {
-        when (buf.get(buf.position()).toInt()) {
-            0x40, 0x41 -> icons[node] = buf.get().toInt() == 0x41
-            else -> removeStatus(node)
-        }
+        if (buf.get(buf.position()).toInt() in 0x40..0x41) {
+            icons[node] = buf.get().toInt() == 0x41
+        } else icons.remove(node)
+        if (buf.hasRemaining() && buf.get(buf.position()).toInt() in 0x42..0x43) {
+            val requests = navigationIcons ?: HashMap<SceneNode, Boolean>().also { navigationIcons = it }
+            requests[node] = buf.get().toInt() == 0x43
+        } else navigationIcons?.remove(node)
     }
 }
 
@@ -39,20 +44,40 @@ internal fun SceneState.suitStatus(sheet: ExactCanvasView, light: Boolean?) {
 
 @Suppress("DEPRECATION")
 internal fun SceneState.applyStatus(view: ExactCanvasView, paint: CanvasPrimitives) {
-    val light = if (view.renderRootOverride != 0) {
-        // A dialog owns a separate window. Its card can sit below the status band.
-        icons[nodeById(view.renderRootOverride)] ?: sheets[view] ?: view.isDarkMode
-    } else if (icons.isEmpty()) view.isDarkMode else {
+    var status = view.isDarkMode
+    var navigation = view.isDarkMode
+    val page = view.renderRootOverride == 0
+    if (!page) {
+        // Dialogs own separate windows. The sheet chooses its buttons from the card and backdrop.
+        status = icons[nodeById(view.renderRootOverride)] ?: sheets[view] ?: status
+    } else if (icons.isNotEmpty() || !navigationIcons.isNullOrEmpty()) {
         val insets = view.rootWindowInsets ?: return
-        val top = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.statusBars()).top else insets.stableInsetTop
         val probe = projection ?: StatusProjection().also { projection = it }
-        probe.resolve(this, view, paint, top) ?: view.isDarkMode
+        if (icons.isNotEmpty()) {
+            val top = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.statusBars()).top else insets.stableInsetTop
+            status = probe.resolve(this, view, paint, top) ?: status
+        }
+        navigationIcons?.takeIf { it.isNotEmpty() }?.let {
+            navigation = probe.navigation(it, this, view, paint, insets) ?: navigation
+        }
     }
-    if (Build.VERSION.SDK_INT < 30) return view.rootView.showDarkIcons(!light, View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
-    val controller = view.windowInsetsController ?: return
-    val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-    val flags = if (light) 0 else mask
-    if (controller.systemBarsAppearance and mask != flags) controller.setSystemBarsAppearance(flags, mask)
+    val legacy = Build.VERSION.SDK_INT < 30
+    val top = if (legacy) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+    val buttons = when {
+        !page -> 0
+        legacy -> View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        else -> WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+    }
+    val mask = top or buttons
+    val flags = (if (status) 0 else top) or (if (navigation) 0 else buttons)
+    if (legacy) {
+        val decor = view.rootView
+        val current = decor.systemUiVisibility
+        if (current and mask != flags) decor.systemUiVisibility = (current and mask.inv()) or flags
+    } else {
+        val controller = view.windowInsetsController ?: return
+        if (controller.systemBarsAppearance and mask != flags) controller.setSystemBarsAppearance(flags, mask)
+    }
 }
 
 // Carry only declaring shapes up to the window. Reuse the painter's exact padding and
@@ -76,8 +101,27 @@ internal class StatusProjection : Canvas() {
 
     fun resolve(scene: SceneState, view: ExactCanvasView, paint: CanvasPrimitives, statusHeight: Int): Boolean? {
         band.set(0, 0, view.width, (statusHeight - view.top).coerceAtLeast(1))
+        return resolveBand(scene.icons, scene, view, paint)
+    }
+
+    @Suppress("DEPRECATION")
+    fun navigation(requests: Map<SceneNode, Boolean>, scene: SceneState, view: ExactCanvasView, paint: CanvasPrimitives, insets: WindowInsets): Boolean? {
+        if (view.width == 0 || view.height == 0) return null
+        val bars = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.navigationBars()) else insets.stableInsets
+        // A window that reserves the inset lets the adjacent content pixel choose the icons.
+        val root = view.rootView
+        when {
+            bars.bottom > 0 -> band.set(0, (root.height - bars.bottom - view.top).coerceIn(0, view.height - 1), view.width, view.height)
+            bars.left > 0 -> band.set(0, 0, (bars.left - view.left).coerceIn(1, view.width), view.height)
+            bars.right > 0 -> band.set((root.width - bars.right - view.left).coerceIn(0, view.width - 1), 0, view.width, view.height)
+            else -> return null
+        }
+        return resolveBand(requests, scene, view, paint)
+    }
+
+    private fun resolveBand(requests: Map<SceneNode, Boolean>, scene: SceneState, view: ExactCanvasView, paint: CanvasPrimitives): Boolean? {
         var light: Boolean? = null
-        for ((node, request) in scene.icons) {
+        for ((node, request) in requests) {
             chain.clear()
             if (intersects(node, scene, view, paint) && laterThanWinner(scene)) {
                 light = request

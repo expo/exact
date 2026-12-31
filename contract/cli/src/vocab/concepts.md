@@ -2001,16 +2001,17 @@ An action can also report an outcome with `"success"`, `"warning"` or `"error"`.
 Use `exact check web`, `exact check ios` or `exact check android` to check the app for its host.
 
 ## status-bar: the phone's status bar icons, and hiding the system bars
-names: status bar, statusbar, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
+names: status bar, statusbar, navigation bar icons, -exact-navigation-bar-style, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
 
 `status-bar-style="light-content"` requests light text on a dark surface.
 Use `"dark-content"` on a light surface or `"auto"` to follow the local
 colour scheme. Bind the value to state to change it with a header.
 
-On Android 11 and later, the last styled box painted at the status bar
-wins. On a page inside the safe area, the first row of content decides.
-The icons keep their contrast during predictive Back. Navigation icons
-follow the system theme, as do both bars on Android 10.
+On Android, use `-exact-navigation-bar-style="light-content"` for light
+navigation buttons. It takes the same values as `status-bar-style`.
+The last styled box painted at each bar wins. Inside the safe area,
+the nearest row or column of content decides. Each bar follows the system
+theme without a declaration and keeps its contrast during predictive Back.
 
 On iOS, the top page controls the icons. A fullscreen presentation
 takes over from the stack. A medium sheet leaves the presenter in

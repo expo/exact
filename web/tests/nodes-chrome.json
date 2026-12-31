@@ -666,6 +666,10 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
+   "property": "glassUnion",
+   "reason": "Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."
+  },
+  {
    "property": "preventsAppTermination",
    "reason": "Remove `-exact-prevents-app-termination` outside macOS."
   },
@@ -774,10 +778,6 @@
    "reason": "Remove `tabPlacement` outside iOS."
   },
   {
-   "property": "glassUnion",
-   "reason": "Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."
-  },
-  {
    "property": "listRotor",
    "reason": "Remove `-exact-rotor` outside iOS."
   },
@@ -816,6 +816,10 @@
   {
    "property": "frameNavigation",
    "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "navigationBarStyle",
+   "reason": "Remove `-exact-navigation-bar-style` outside Android."
   }
  ],
  "View": {

@@ -79,7 +79,10 @@ pub fn check_android_source_plan(plan: &Plan, streams: &str) -> Result<(), Strin
         {
             return b.direct_text(plan).is_some();
         }
-        if b.is_prop(PropId::TestId) || b.is_prop(PropId::StatusBarStyle) {
+        if b.is_prop(PropId::TestId)
+            || b.is_prop(PropId::StatusBarStyle)
+            || b.is_prop(PropId::NavigationBarStyle)
+        {
             return b.direct_text(plan).is_some();
         }
         if b.is_prop(PropId::ImageSource) {
