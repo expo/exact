@@ -666,13 +666,13 @@ pub(crate) fn paint_part(name: &str) -> bool {
 impl Lowerer<'_> {
     // Resolve fixed lengths before the dataset loses the distinction between
     // numbers and text. The browser can then use the same rules for every arm.
-    fn resolve_hint_size(&self, value: &mut Expr) -> Option<()> {
+    fn resolve_hint_size(&self, value: &mut Expr, from_class: bool) -> Option<()> {
         match value {
             // An absent class leaves the hint at the editor's size.
-            Expr::None(_) => {}
+            Expr::None(_) if from_class => {}
             Expr::Ternary(_, yes, no, _) => {
-                self.resolve_hint_size(yes)?;
-                self.resolve_hint_size(no)?;
+                self.resolve_hint_size(yes, from_class)?;
+                self.resolve_hint_size(no, from_class)?;
             }
             Expr::Str(text, _) => {
                 if let Some((kind, values)) = crate::theme::measure_values(&self.cx, text) {
@@ -691,12 +691,15 @@ impl Lowerer<'_> {
         Some(())
     }
 
-    pub(crate) fn check_hint_size(&mut self, attr: &Attr) -> Option<Attr> {
+    pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
         let (id, message) = if !self.cx.web_target || self.profile == crate::Profile::Terminal {
             ("lower-attr-tag", "`::placeholder font-size` requires the web. Remove it to use the field's font size.")
         } else {
             let mut resolved = attr.clone();
-            if self.resolve_hint_size(&mut resolved.value).is_some() {
+            if self
+                .resolve_hint_size(&mut resolved.value, from_class)
+                .is_some()
+            {
                 return Some(resolved);
             }
             (
@@ -744,6 +747,7 @@ impl Lowerer<'_> {
         &mut self,
         tag: &str,
         attrs: &[Attr],
+        class_len: usize,
         scope: &Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -815,7 +819,11 @@ impl Lowerer<'_> {
             sites.backdrops.extend(crate::sites::Backdrop::of(attrs));
         }
         let mut hint_size = None;
-        for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+        for (index, a) in attrs
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| paint_part(&a.name))
+        {
             if a.name == MAXLENGTH_BOUNDARY {
                 let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
                 let field = tag == "textarea"
@@ -965,7 +973,7 @@ impl Lowerer<'_> {
                         span: a.span,
                     });
                 } else {
-                    hint_size = self.check_hint_size(a);
+                    hint_size = self.check_hint_size(a, index < class_len);
                 }
                 continue;
             }

@@ -687,6 +687,7 @@ fn placeholder_size_checks_each_choice_and_resolves_length_tokens() {
     };
     for value in [
         r#""hint""#,
+        r#""var(--hint)""#,
         r#""space.md""#,
         "(on ? 14 : 16)",
         r#"(on ? "hint" : "1rem")"#,
@@ -702,6 +703,9 @@ fn placeholder_size_checks_each_choice_and_resolves_length_tokens() {
         "99999999",
         r#""99999999px""#,
         r#""bad""#,
+        "none",
+        "(on ? 12 : none)",
+        r#""var(--missing)""#,
         r#""varied""#,
         r#""n""#,
         r#"(on ? "hint" : "bad")"#,
@@ -728,6 +732,17 @@ fn hint_styles_check_conditions_and_allow_an_absent_class() {
         let errors = web_errors(&path, app(&style(r#""hint""#), body));
         assert!(errors.is_empty(), "{body}: {errors:?}");
     }
+    let errors = web_errors(
+        &path,
+        app(
+            &style("14"),
+            "input class=Hint\n  ::placeholder\n    font-size=(on ? 12 : none)",
+        ),
+    );
+    assert!(
+        errors.iter().any(|e| e.id == "lower-attr-value"),
+        "{errors:?}"
+    );
     let errors = web_errors(&path, app(&style(r#""space.md""#), "input"));
     assert!(
         errors
