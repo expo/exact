@@ -844,6 +844,32 @@ component App:
 
 #[cfg(exact_host_appkit)]
 #[test]
+fn window_toolbar_projects_the_initial_display_mode() {
+    for (attribute, expected) in [
+        ("", 0),
+        (r#"value="both""#, 1),
+        (r#"value="icons""#, 2),
+        (r#"value="labels""#, 3),
+    ] {
+        let mut host = presented(&format!(
+            r#"component App:
+  state count = 0
+  action archive:
+    count = count + 1
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail" {attribute}:
+        button "Archive" id="archive" press=archive testId="archive"
+"#
+        ));
+        let id = host.node("archive");
+        let flags = host.scene.row::<ChromeItem>(id).unwrap().0.flags;
+        assert_eq!(flags >> 26 & 3, expected, "{attribute}");
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
 fn hidden_window_commands_leave_the_native_toolbar() {
     let mut host = presented(
         r#"component App:

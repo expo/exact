@@ -985,6 +985,28 @@ test "The meter receives the tap":
 
 A tap waits for the window to present after pointer down and again after release. For a link that wraps, the tap lands on its first visible fragment. A Rust surface or an app call can reply later. If the next tap depends on that reply, put an `expect text` between the taps to wait for the update. Exact reads the visible text inside the named element and reports a mismatch after three seconds without a change. Each wait has a 15-second limit.
 
+Use `type` to replace a writable field’s text. Add `append` to write at the end. For a Rust canvas with `inputmode="text"`, omit `append`. The canvas receives one `Edit::Commit` at its cursor and decides how to insert the text. Exact taps the target first if it needs focus. It refuses read-only fields before tapping. Password fields stay out of the test.
+
+Keys go to the focused field or the app window. They cannot reach a page inside an `iframe`. For example, suppose an input updates an echo as you type. Its `submit` action removes the field and disables the Close button. Check both sides of Enter in the same window.
+
+```contract-test
+test "Enter closes the editor":
+  expect enabled "close"
+  tap "field"
+  type "field" "Ink"
+  expect focused "field"
+  expect text "echo" == "Ink"
+  type "field" key "Enter"
+  expect disabled "close"
+  expect text "status" == "Closed"
+```
+
+Hold a modifier across steps with `type "pad" key "Control" down`, `type "pad" key "z"` and `type "pad" key "Control" up`. If the press closes the field, use the same test ID for `up`. The other modifiers are `Shift`, `Alt` and `Meta` (the Windows key). Use `for 200` to hold a key for 200 milliseconds without repeating it.
+
+To move a crop handle, write `tap "pad" drag 24 -8 from 12 16 mouse`. The left button goes down 12 logical pixels right and 16 down from the top left of the canvas. It moves 24 right and 8 up, then lifts. Omit `from` to start in the center. Windows uses the mouse with or without `mouse`. With `tap "pad" drag to "bin" from 12 16`, Exact waits until the starting point and the destination are visible in the same frame. You can also use `then`, `press`, `over` and `hold`. Each key or drag time can be at most 20,000 milliseconds.
+
+Exact waits for the window to present after an edit, each key transition and each drag movement. Like `expect text`, `expect focused`, `expect enabled` and `expect disabled` wait for the named element in the presented frame. A visible control inside an `inert` container counts as disabled. While a modal dialog is open, only targets in the dialog are available.
+
 To check what a canvas or a control draws, compare a part of it before and after an action. In the meter app with `width=320` on its canvas, the bar ends at 128 pixels, left of this crop. A tap changes the counter and leaves the bar alone:
 
 ```contract-test
@@ -1301,8 +1323,8 @@ exact type macos search "Milk"
 `exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
-- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit, so an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
-- `urls`: each state the walk reached matches a cold open at its URL. When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
+- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit. The number of pages in `routes` is no limit either, because each `push` adds a visit, as when two pages open each other. So an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
+- `urls`: each state the walk reached matches a cold open at its URL. It compares the screens in the router, not what they show, so it does not find a screen that [reads its item from an ordinary state](contract.md#keep-the-item-in-the-route). When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
 - `reachability`: the walk or a passing test in `app.test.contract` reached every declared route. The walk types nothing and gets no answers, so it cannot sign in with a form. In an app with a [guard](sign-in.md#show-screens-only-to-signed-in-people), write a test that signs in and opens each page behind it. Until then the claim is `unknown` and names the pages that are left. One of them can be the not-found page: open an address that no route has.
 - `controls`: every control has a role and a name.
 - `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.

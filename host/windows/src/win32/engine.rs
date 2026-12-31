@@ -176,6 +176,7 @@ pub(super) fn engine<C: crate::Sources>(
         let playback = audio.map(|files| {
             let slot = targets.playback.clone();
             let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
+            let movies = C::VIDEO.then(|| files.clone());
             let playback = playback::Playback::start(
                 scope,
                 handle,
@@ -188,8 +189,18 @@ pub(super) fn engine<C: crate::Sources>(
             if C::MEDIA_SEEK {
                 display.host.on_media_seek(playback.seeker());
             }
-            if C::VIDEO {
-                display.host.pictures_with(playback.pictures());
+            if let Some(files) = movies {
+                display.host.video_pictures_with(
+                    move |key| match &files {
+                        crate::MediaFiles::Snapshots(map) => {
+                            map.get(key).is_some_and(|file| file.mime == "video/mp4")
+                        }
+                        crate::MediaFiles::Selected(map) => {
+                            map.get(key).is_some_and(|file| file.mime == "video/mp4")
+                        }
+                    },
+                    playback.pictures(),
+                );
             }
             playback
         });
@@ -234,7 +245,7 @@ pub(super) fn engine<C: crate::Sources>(
             done.recv().map_err(|_| "presenter stopped")?
         };
         #[cfg(feature = "authored-tests")]
-        let (mut buttons, mut hold) = (Some(0), None);
+        let (mut delivered, mut hold, mut dragging) = (Some(0), None, false);
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
@@ -257,8 +268,15 @@ pub(super) fn engine<C: crate::Sources>(
         };
         loop {
             #[cfg(feature = "authored-tests")]
-            {
-                hold = input.hold.take().or(hold);
+            if let Some(request) = input.request.take() {
+                match request {
+                    observations::Request::Hold(n) => hold = Some(n),
+                    request => {
+                        delivered = delivered
+                            .filter(|_| request.accepted(&mut display))
+                            .map(|n| n + 1);
+                    }
+                }
             }
             #[cfg(feature = "slider")]
             if let Some(drag) = input.drag.take() {
@@ -343,13 +361,8 @@ pub(super) fn engine<C: crate::Sources>(
                 player.expose();
             }
             #[cfg(feature = "authored-tests")]
-            if observations::button(&input.input) {
-                let accepted = display.view.accept_for::<C>(&input);
-                buttons = if accepted.as_ref().is_some_and(observations::button) {
-                    buttons.map(|n| n + 1)
-                } else {
-                    None
-                };
+            {
+                delivered = crate::authored::observe(&display, &input, delivered, &mut dragging);
             }
             #[cfg(feature = "surfaces")]
             if let Some(event) = input.composition.take() {
@@ -539,7 +552,7 @@ pub(super) fn engine<C: crate::Sources>(
             }
             // The window has its messages about fields and documents by now.
             #[cfg(feature = "authored-tests")]
-            if observations::publish(&display, handle, buttons, !elsewhere, hold)? {
+            if observations::publish(&display, handle, delivered, !elsewhere, hold)? {
                 observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();

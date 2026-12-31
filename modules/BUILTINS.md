@@ -918,7 +918,7 @@ send `writeHtml` to a string mutation and check `failed` on that mutation.
 Clipboard reads are unavailable on account pages.
 
 iOS refuses `copyText` with
-`surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
+`worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
 `local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
@@ -927,8 +927,7 @@ reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
 refuses `copyText` beside motion, `openWindow`, live activities,
-signed updates and games. Beside reminders it also refuses controls such as
-`select` or a checkbox, and beside reminders or a collection `exactPage()`.
+signed updates and games, and `exactPage()` in an app with a `collection`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -959,7 +958,7 @@ On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
 iOS and macOS apps with a `collection` refuse it, as do iOS apps with
-`surfaces`, `worlds` or a `canvas` drawer.
+`worlds` or a `canvas` drawer.
 
 ```contract
 component App:
@@ -1113,9 +1112,9 @@ app has focus. Hiding, fully covering or minimizing the window withdraws
 its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
-origin collection or has a nonempty `surfaces` or `worlds` object in
-`app.json`. On iOS, it also refuses `wakelock` if the app has both a `canvas`
-element and a `data/Cargo.toml` file.
+origin collection or has a nonempty `worlds` object in `app.json`. On macOS,
+it also refuses `wakelock` beside `surfaces`. On iOS, it refuses `wakelock` if
+the app has both a `canvas` element and a `data/Cargo.toml` file.
 
 ## Keep a screen out of screenshots
 

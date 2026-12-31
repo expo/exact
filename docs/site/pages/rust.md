@@ -402,14 +402,16 @@ WidgetKit enforces its own operating-system limits on every widget extension:
 
 ### Answers fixed at build time
 
-For web pages rendered at build time (`render=build` or `web.url_states`) and for first-frame baking, Exact compiles `app.rs` for the build machine and calls its pure sources natively during the build. A source that sends an HTTP request, reads the system clock, or keeps state between calls is never fixed silently: build-time web rendering refuses it with the reason, and native hosts leave it live at runtime.
+For web pages rendered at build time (`render=build` or `web.url_states`), Exact compiles `app.rs` for the build machine and calls its sources during the build. It refuses a source that sends an HTTP request, keeps state between calls, or names a clock such as `SystemTime::now()`. It cannot notice code that asks the system in another way, for example through a crate that reads a file or the time: the page would keep the build machine's answer. Render such a page on the client.
+
+Everywhere else, `app.rs` runs on the person's own device, also when its answers never change.
 
 ### Current limits
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
 - collections, signed updates, `dataActor`, and a data-query crate in `rust.module.package` (a drawing-only `export_draw!` crate for a 2D canvas is allowed beside `app.rs`)
-- on an iPhone, also `background_tasks`, a Rust 3D world, and a prebuilt host pack
+- on an iPhone, also `background_tasks`, a canvas under `surfaces` or `worlds`, a shader canvas, and a prebuilt host pack
 
 On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
 

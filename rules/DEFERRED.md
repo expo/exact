@@ -54,7 +54,7 @@ than the beta still needs that reason answered.
   ([LLP 1231 §5](../llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)).
   The owner waiver of 2026-12-23 for requested improvements covers GTK
   `keydown`, `keyup` and `keycapture` actions, explicit view stops with
-  `tabindex=0`, and one Tab stop, arrow keys and focus recovery in toolbars and grids.
+  `tabindex=0`, and one Tab stop, arrow keys and focus recovery in toolbars, grids and radio groups.
   LLP 1231.000 requires authoring and installation away from the build tree. The beta release criteria
   stay unchanged. Full desktop qualification still follows LLP 1209.010 D3.
 - **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit
@@ -260,7 +260,8 @@ than the beta still needs that reason answered.
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
   In single-window iOS and macOS account development apps, the owner
-  released shared in-memory state, grant-scoped `exact:http` fetch, timers,
+  released shared in-memory state, grant-scoped requests with `exact:http`
+  and incremental reads with `exact:fetch`, timers,
   WebSockets and async iterators under the same waiver. The account host
   retires the actor on a change of login and keeps it across a token refresh.
   The Apple worker retains its realm from first use until navigation
@@ -429,12 +430,12 @@ than the beta still needs that reason answered.
 - **Video recording on Android, iOS, macOS and the web** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
   Android, iOS, macOS or web app, with the camera, size, frame rate and length
-  the app chooses. The owner released muting on iOS, macOS and the web and still capture
+  the app chooses. The owner released muting on all four hosts and still capture
   from a live `Viewfinder` on iOS, Android and the web. This includes
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web, including an attached frame
   analyzer during Android recording. The owner released live preview settings
-  and recording capabilities on Android and the web. Muting on Android remains outside it.
+  and recording capabilities on Android and the web.
 
 - **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the
@@ -483,8 +484,9 @@ than the beta still needs that reason answered.
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks
   for Swift modules in standalone iOS apps with `notifications.push`
-  (LLP 1209.003 D2). The same waiver releases `pushmessage` for silent
-  pushes in standalone iOS apps with one window. Other hosts refuse it.
+  (LLP 1209.003 D2). Under the same waiver the owner released `pushmessage`
+  for silent pushes and replies to push buttons in standalone iOS apps
+  with one window, including HTTP sends from reply handlers. Other hosts refuse it.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
   The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
@@ -502,7 +504,7 @@ than the beta still needs that reason answered.
   the shared CPU painter. Keep the hardware measurements and W1–W4 qualification
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
   remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
-  stop, arrow keys and focus recovery in toolbars and grids (LLP 1271.002 D9).
+  stop, arrow keys and focus recovery in toolbars, grids and radio groups (LLP 1271.002 D9).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
@@ -713,6 +715,7 @@ than the beta still needs that reason answered.
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
   a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS,
   Android and Windows apps, and in Linux apps, whose windows play a `video` from the app's own files or an https address. The same waiver covers these times on standalone iOS `audio`.
+  The owner released `play`, `playing`, `pause` and `seeked` on Windows video under the same waiver.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` and a resolution limit

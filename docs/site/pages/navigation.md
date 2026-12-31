@@ -864,6 +864,19 @@ component Compose:
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
 - The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
 
+To draw attention to one count, import `use Count from "exact:content"` and put the count after the title in each link.
+
+```text
+link href="/due":
+  text "Due today"
+  Count(value=3, prominence="increased")
+link href="/archive":
+  text "Archived"
+  Count(value=128, prominence="decreased")
+```
+
+An increased count has a filled background. A decreased count uses plain secondary text, the usual look on iPad and Mac. Omit `prominence` for the platform default. Zero disappears. A narrow row shortens the title first. VoiceOver reads the title and number once unless the link supplies its own `aria-label`.
+
 If picking another row would throw away a draft, put `-exact-confirm-leave` on the root of the routed editor. On iOS, iPadOS and macOS the editor can keep the draft in its own state. For example, give the deck above a title field.
 
 ```text

@@ -422,7 +422,7 @@ fn known_arguments_that_decide_nothing_leave_a_function_shared() {
 component App:
   state text = ""
   derive one = label("north", text.length)
-  derive two = label("south", text.length + 1)
+  derive two = label("south", text.length + 1) + label("west", text.length + 2)
   derive three = label("east", text.length * 2)
   view:
     column:

@@ -14,6 +14,7 @@ name = "exact"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.23"
 exact-native-cache = { path = "../js/native-cache" }
 exact-trust = { path = "../trust" }
 ring = "0.17"

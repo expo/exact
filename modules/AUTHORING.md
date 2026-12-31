@@ -1913,6 +1913,34 @@ component App:
   For 東京に東京 with a span on each 東 and 京, choose 京 4 to send the
   second 京’s ID to `activated`.
 
+For writing practice, give `hiddenSpans` the span IDs to leave blank.
+Each blank keeps the width of its answer and sends the same ID to
+`activated`. Copy and VoiceOver use `placeholder` once per hidden span
+(default `□`). VoiceOver also gives the span’s position in the action
+name. Choose a placeholder in the learner’s language.
+
+```contract
+derive quiz = [
+  ReadingRun(id="today", base="今日", reading=some("きょう"), spans=[
+    ReadingSpan(id="first", start=0, end=1),
+    ReadingSpan(id="second", start=1, end=2),
+  ]),
+  ReadingRun(id="read", base="読む", reading=none, spans=[
+    ReadingSpan(id="verb", start=0, end=1),
+  ]),
+]
+state blanks: string[] = ["first", "second", "verb"]
+action showFirst:
+  blanks = ["second", "verb"]
+view:
+  column:
+    reading-text runs=quiz revealed=["today"] hiddenSpans=blanks placeholder="空欄" activated=openPart width="100%" min-height=1
+    button "Show first" press=showFirst
+```
+
+Here `きょう` stays over both positions when the first blank becomes 今.
+Only 読 has a span in 読む, so む stays visible.
+
 Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A valid change to `runs` replaces the
