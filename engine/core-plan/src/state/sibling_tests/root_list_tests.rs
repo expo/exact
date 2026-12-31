@@ -601,6 +601,13 @@ component Card:
   view:
     button press=more testId=`card-${{label}}`:
       text `${{label}} ${{count}}`
+component Screen(tab: Tab):
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    button press=more:
+      text `${{tab.name}} ${{count}}`
 component Frame:
   slot
   state open = true
@@ -636,6 +643,7 @@ fn a_stack_in_a_tab_changes_without_rendering_the_pages_that_stay() {
     for (row, page, each) in [
         ("text \"Tab\"", "text \"Page\"", 0),
         ("text tab.name", "text tab.name", 0),
+        ("Screen(tab=tab)", "Screen(tab=tab)", 0),
         (
             "text (tab.name == \"home\" ? title : tab.name)",
             "if tab.name == \"home\":\n  text title",
@@ -670,6 +678,9 @@ fn a_stack_in_a_tab_changes_without_rendering_the_pages_that_stay() {
         ),
     ] {
         let p = tabbed(row, page);
+        if page == "Screen(tab=tab)" {
+            assert_eq!(p.component_uses.len(), 2);
+        }
         let counts = [LONG, 2 * LONG].map(|size| {
             let mut sessions = linked(&p, FRAMES);
             let act = |sessions: &mut _, action, value: Option<Value>| {
@@ -685,6 +696,9 @@ fn a_stack_in_a_tab_changes_without_rendering_the_pages_that_stay() {
                     pushed < size + 24,
                     "{page}: a push renders its page: {pushed}"
                 );
+                if page == "Screen(tab=tab)" {
+                    assert_eq!(pushed, size + 7, "push {n}");
+                }
                 stood.push(pages(&sessions[0]));
             }
             let mut rendered = Vec::new();

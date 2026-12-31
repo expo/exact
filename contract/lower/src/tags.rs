@@ -718,6 +718,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "progressiveBlurRadius" => Prop(ProgressiveBlurRadius),
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
+        "-exact-glass-union" => Prop(GlassUnion),
         "buttonStyle" => Prop(ButtonStyle),
         "-exact-sizing-titles" => Prop(TextReservation),
         "listStyle" => Prop(ListStyle),

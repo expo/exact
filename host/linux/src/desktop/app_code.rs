@@ -13,7 +13,7 @@ fn library_path() -> Result<std::path::PathBuf, String> {
         .with_file_name(api::app_code::FILE))
 }
 
-fn verify_and_digest(app: &api::App) -> Result<([u8; 32], std::path::PathBuf), String> {
+pub(super) fn verify_and_digest(app: &api::App) -> Result<([u8; 32], std::path::PathBuf), String> {
     let code = app
         .app_code
         .as_ref()
@@ -208,7 +208,14 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
     let provider = if cfg!(feature = "script") {
         #[cfg(feature = "script")]
         {
-            if HTTP {
+            if cfg!(feature = "script-actor") {
+                #[cfg(feature = "script-actor")]
+                {
+                    api::Provider::OriginScriptActor
+                }
+                #[cfg(not(feature = "script-actor"))]
+                unreachable!()
+            } else if HTTP {
                 api::Provider::OriginScriptHttp
             } else {
                 api::Provider::OriginScript
@@ -253,15 +260,20 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
     {
         options.surfaces = surface::App::new(&app);
     }
-    #[cfg(feature = "app-code-direct")]
+    #[cfg(feature = "script-actor")]
+    let client = script::actor::Client::take(&mut app)?;
+    #[cfg(all(feature = "app-code-direct", not(feature = "script-actor")))]
     let module = match &mut app.payload {
         Some(api::Payload::DeviceScript(_, module)) => Some(std::mem::take(module)),
         _ => None,
     };
+    #[cfg(not(feature = "script-actor"))]
     let folder = data_dir(&app);
     let connect: script::Connect = Box::new(move |plan, input| {
         let app_code = AppCode::open_file(&path, Some(digest), plan, HTTP && code_http)?;
-        #[cfg(feature = "app-code-direct")]
+        #[cfg(feature = "script-actor")]
+        return client.collect_beside(app_code, plan, input);
+        #[cfg(all(feature = "app-code-direct", not(feature = "script-actor")))]
         if let Some(module) = module {
             #[cfg(feature = "app-http")]
             let calls: Box<dyn crate::Calls + Send> = if HTTP {
@@ -293,8 +305,11 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
             };
             return Ok(script::CollectionCalls::app_code(calls, input));
         }
-        let _ = folder;
-        Ok(script::CollectionCalls::app_code(Box::new(app_code), input))
+        #[cfg(not(feature = "script-actor"))]
+        {
+            let _ = folder;
+            Ok(script::CollectionCalls::app_code(Box::new(app_code), input))
+        }
     });
     window(app.name.clone(), options, move |font, channels| {
         origin::run::<MOTION>(

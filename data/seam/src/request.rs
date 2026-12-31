@@ -1133,6 +1133,7 @@ impl Outcome {
                 let more = if cut < message.len() { "…" } else { "" };
                 let kind = match kind {
                     FailureKind::Network => "network",
+                    FailureKind::Unsent => "unsent",
                     FailureKind::Refused => "refused",
                     FailureKind::Unsupported => "unsupported",
                     FailureKind::Aborted => "aborted",
@@ -1150,11 +1151,12 @@ impl Outcome {
     }
 }
 
-/// Why a request produced no response.
+/// Why an exchange produced no response. `Unsent` proves no server has the request:
+/// none received all of it, or the only server that did refused it with 401, without
+/// applying it (RFC 9110 §15.5.2). `Network` means a server may have the request.
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
-    /// No connection, TLS, a rejected fetch.
     Network,
     /// Outside the app's grant (LLP 1016 D6) or its limits: admission, or a
     /// response over its size limit, on every host (LLP 1109 D3).
@@ -1168,6 +1170,7 @@ pub enum FailureKind {
     /// What it names does not exist: a program a spawn could not find
     /// (`ENOENT`, LLP 1133.007 D2).
     NotFound,
+    Unsent,
 }
 
 /// Where a module instance runs (LLP 1027.002 D1): on the runner's thread,
@@ -1389,6 +1392,7 @@ mod summary_tests {
             FailureKind::Aborted,
             FailureKind::Timeout,
             FailureKind::NotFound,
+            FailureKind::Unsent,
         ] {
             // Every variant is listed: adding one breaks this match.
             match kind {
@@ -1397,7 +1401,8 @@ mod summary_tests {
                 | FailureKind::Unsupported
                 | FailureKind::Aborted
                 | FailureKind::Timeout
-                | FailureKind::NotFound => {}
+                | FailureKind::NotFound
+                | FailureKind::Unsent => {}
             }
             let name = format!("{kind:?}");
             assert!(name.is_ascii(), "{name}");

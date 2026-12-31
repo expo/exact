@@ -393,6 +393,28 @@ fn glass_pair_keeps_separate_actions() -> Result<()> {
 }
 
 #[test]
+#[ignore = "disables, removes and moves the buttons of one glass union in UIKit"]
+fn named_buttons_keep_one_glass() -> Result<()> {
+    let source = contract_source("glass-union", include_str!("glass-union.contract"))?;
+    check_products(
+        "glass-union",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(device, product, "union.json", &["--glass-union"], None)?;
+            if tree["unionSteps"] != 8 || !tree["unionFailure"].is_null() {
+                return Err(format!(
+                    "stopped after {} steps: {}",
+                    tree["unionSteps"], tree["unionFailure"]
+                )
+                .into());
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
 #[ignore = "compares glass and the child clip with UIKit on a rounded display"]
 fn glass_panel_follows_the_window_corners() -> Result<()> {
     let source = contract_source("window-corners", include_str!("window-corners.contract"))?;

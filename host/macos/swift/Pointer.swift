@@ -14,6 +14,8 @@ struct MacPointerTarget {
   /// down in.
   var takesDrag: Bool { listens || swipes || double }
   var hits: Bool { takesDrag || wheel || cursor != nil }
+  var stopsPan: Bool { touch.stopsPan }
+  var dragListener: Bool { down && motion && up }
 }
 
 func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
@@ -154,6 +156,28 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     return distance <= policy.panStartLength
   }
 
+  /// A button inside a panel can start a drag. A closer pointer handler keeps that drag
+  /// even when the button excludes the panel's pan. Outside a pan the button keeps its click.
+  fileprivate func dragTargets(_ path: [SceneBoxView], _ scene: Snapshot, _ event: NSEvent)
+    -> (pan: SceneBoxView?, drag: SceneBoxView?)
+  {
+    var stopped = false
+    var pastButton = false
+    var handler: SceneBoxView?
+    for box in path {
+      if box.pointerTarget.stopsPan { stopped = true }
+      if !box.isDisabled, !box.pointerEventsNone, !scene.inert(box.nodeId) {
+        if handler == nil, box.pointerTarget.dragListener || grip(box.nodeId) { handler = box }
+        if startsPan(box, event) {
+          let pan = stopped ? nil : box
+          return (pan, handler ?? pan)
+        }
+      }
+      if handler == nil, box.isPressable { pastButton = true }
+    }
+    return (nil, pastButton ? nil : handler)
+  }
+
   private func listeners(_ host: SessionView, _ hit: NSView?, up: Bool = false) -> [Listener] {
     guard let box = hit as? SceneBoxView, let scene = host.snapshot else { return [] }
     return sequence(first: box, next: \.enclosingBox).compactMap { view in
@@ -168,16 +192,11 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   fileprivate func contact(_ host: SessionView, _ hit: NSView?, _ event: NSEvent) -> Contact? {
     guard let snapshot = host.snapshot, let first = hit as? SceneBoxView else { return nil }
     if event.type == .leftMouseDown {
-      let path = sequence(first: first, next: \.enclosingBox)
+      let path = Array(sequence(first: first, next: \.enclosingBox))
       let eligible = path.lazy.filter {
         !$0.isDisabled && !$0.pointerEventsNone && !snapshot.inert($0.nodeId)
       }
-      // An enclosing listener can observe a button, but a layout pan stops at the button.
-      let drag = macPointerBox(hit) { box in
-        let t = box.pointerTarget
-        return !snapshot.inert(box.nodeId)
-          && (startsPan(box, event) || (t.motion && t.down && t.up) || grip(box.nodeId))
-      }
+      let (pan, drag) = dragTargets(path, snapshot, event)
       let box =
         drag
         ?? eligible.first {
@@ -187,7 +206,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       guard let box, let node = snapshot.node(box.nodeId) else { return nil }
       let c = Contact(box, node, event)
       c.canDrag = drag != nil
-      if !startsPan(box, event) { c.touch &= ~4 }
+      if box !== pan { c.touch &= ~4 }
       return c
     }
     guard let box = macPointerBox(hit, { $0.pointerTarget.motion && !snapshot.inert($0.nodeId) }),
@@ -536,9 +555,10 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       } else {
         c.record(event)
         if track(c, 1) { c.panning = false }
-        if !c.dragged, let button = c.button, let control = live(button, host) as? SceneControlView
+        if !c.dragged || c.touch & 4 != 0 || c.owner?.pointerTarget.dragListener == true,
+          let button = c.button, let control = live(button, host) as? SceneControlView
         {
-          let inside = control.acceptsPointerPress(at: event.locationInWindow)
+          let inside = !c.dragged && control.acceptsPointerPress(at: event.locationInWindow)
           if control.pressed != inside { control.setPressed(inside) }
         }
         if held === c, c.panning || c.owner?.pointerTarget.motion == true { schedule(host, c) }

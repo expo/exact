@@ -850,7 +850,7 @@ fn shared_ios_names_video_cuts_beside_background_audio() {
 }
 
 #[test]
-fn video_cuts_play_on_apple_and_linux() {
+fn video_cuts_play_on_apple_linux_and_web() {
     for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         let out = run(
             &format!("exact check {host} --strict"),
@@ -860,7 +860,7 @@ fn video_cuts_play_on_apple_and_linux() {
                 ("assets/character.mp4", include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4")),
             ],
         ).0;
-        if matches!(host, "ios" | "macos" | "linux") {
+        if matches!(host, "ios" | "macos" | "linux" | "web") {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         } else {
             assert_eq!(out.exit_code, 1);

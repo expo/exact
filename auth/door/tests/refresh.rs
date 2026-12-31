@@ -74,8 +74,8 @@ fn profiles(host: &mut Host<'_>, n: usize) -> Vec<String> {
         .collect()
 }
 
-/// What the door tells the engine of a request that did not reach its server.
-const UNREACHED: &str = "the request did not reach its server";
+/// What the door tells the engine when a connection fails.
+const CONNECTION_FAILED: &str = "the connection failed; the server may have the request";
 
 /// The resources the engine shows failed, and what each failure says.
 fn failed(host: &mut Host<'_>) -> Vec<(String, String)> {
@@ -393,7 +393,9 @@ fn seeded_a_request_refused_after_its_refresh_is_sent_again_and_again() {
     // The engine heard the second 401 itself, not a failure in the door's words.
     let failures = failed(&mut host);
     println!("the engine's failures after a second 401: {failures:?}");
-    assert!(matches!(&failures[..], [(name, why)] if name == "profile" && why != UNREACHED));
+    assert!(
+        matches!(&failures[..], [(name, why)] if name == "profile" && why != CONNECTION_FAILED)
+    );
 
     // The seed: a carrier that refreshes and sends again at every 401, stopped only by a cap
     // the test sets.
@@ -794,7 +796,9 @@ fn an_answer_the_store_refused_outlives_its_door_and_is_committed_next() {
 /// its stored token were kept.
 fn heard_retryable(failures: &[(String, String)], kept: bool) -> Result<(), String> {
     match (failures, kept) {
-        ([(name, why)], true) if name == "profile" && why == UNREACHED => Ok(()),
+        ([(name, why)], true) if name == "profile" && why == "the request was not applied" => {
+            Ok(())
+        }
         seen => Err(format!("a refresh that may be retried was not: {seen:?}")),
     }
 }
@@ -841,6 +845,8 @@ fn seeded_a_refresh_refused_by_its_endpoint_hands_the_engine_its_401() {
         assert_eq!((result, sends), (Err(AuthError::TokenHttp(status)), 1));
         heard_retryable(&failures, kept).unwrap();
     }
+
+    assert!(heard_retryable(&[("profile".into(), CONNECTION_FAILED.into())], true).is_err());
 
     // The seed: an answer no retry mends, a token reply that cannot be read: the engine
     // hears the 401 itself.
@@ -1218,4 +1224,72 @@ fn seeded_in_flight_401_after_account_switch_never_retries_with_new_accounts_bea
     let (mut host_same, same_work, same_401) = refused_once(&world_same);
     let verdict_same = host_same.door.deliver(same_work.capability(), same_401);
     assert_eq!(verdict_same, Verdict::Queued);
+}
+
+#[test]
+fn a_401_leaves_only_the_retry_able_to_apply_a_write() {
+    use exact_engine_api::{FailureKind, Reply};
+    for (refresh_fails, kind, expected) in [
+        (false, FailureKind::Unsent, "offline"),
+        (false, FailureKind::Network, "unknown"),
+        (true, FailureKind::Network, "offline"),
+    ] {
+        let world = World::with(|source| {
+            source
+                .replace(
+                    "  action signIn:",
+                    "  mutation probe as shape Profile\n  derive probeCode = match failure(probe) { case some(f) => f.code, case none => \"\" }\n  action probeWrite:\n    send probe = whoAmI()\n  action signIn:",
+                )
+                .replace(
+                    "      button \"Sign in\"",
+                    "      text probeCode\n      button \"Probe\" press=probeWrite testId=\"probe\"\n      button \"Sign in\"",
+                )
+        });
+        let mut host = signed_in(&world);
+        release(&mut host);
+        host.hold = true;
+        host.press("probe");
+        let [first]: [_; 1] = std::mem::take(&mut host.held).try_into().unwrap();
+        provider(&world).expire_access();
+        let refused = host
+            .door
+            .dispatch(&first, |out| send(&mut host.sent, out))
+            .unwrap()
+            .reply();
+        if refresh_fails {
+            provider(&world).set_faults(FaultConfig {
+                token_status: Some("503 Service Unavailable"),
+                ..FaultConfig::default()
+            });
+        }
+        assert_eq!(
+            host.door.deliver(first.capability(), refused),
+            Verdict::Queued
+        );
+        host.settle();
+        if refresh_fails {
+            assert!(host.held.is_empty());
+            assert_eq!(host.results, [Err(AuthError::TokenHttp(503))]);
+        } else {
+            let [retry]: [_; 1] = std::mem::take(&mut host.held).try_into().unwrap();
+            assert_eq!(
+                host.door.deliver(
+                    retry.capability(),
+                    Reply::Failed {
+                        kind,
+                        message: "carrier failure".into()
+                    }
+                ),
+                Verdict::Accepted
+            );
+            host.settle();
+        }
+        assert_eq!(
+            host.engine()
+                .engine()
+                .derive_by_name("probeCode")
+                .and_then(Value::as_str),
+            Some(expected)
+        );
+    }
 }

@@ -465,3 +465,31 @@ fn a_color_well_and_a_text_field_need_distinct_presenters() {
         }
     }
 }
+
+/// The setting links no reader for a marked list, so the first one needs a new binary.
+#[test]
+fn a_first_marked_list_is_a_missing_kind() {
+    let app = |mark: &str| {
+        contract::compile(&format!(
+            r#"source names() -> string[]{mark}:
+  url "https://a.test/names"
+component App:
+  resource names = names() as shape string[]
+  view:
+    text "{{names.length}}"
+"#
+        ))
+        .unwrap()
+    };
+    let (before, next) = (app(""), app(" skip invalid"));
+    for any in [true, false] {
+        let old = saved_record(&before, any);
+        assert_eq!(
+            old.missing_kinds(&next, None).unwrap(),
+            ["table.skipped_lists"]
+        );
+        let marked = saved_record(&next, any);
+        assert!(marked.missing_kinds(&next, None).unwrap().is_empty());
+        assert!(marked.missing_kinds(&before, None).unwrap().is_empty());
+    }
+}

@@ -75,7 +75,7 @@ Each shared case compares every match, exhaustion, pass and final hit count with
 The source ceiling is 800 lines; tests and the case data are excluded.
 
 A transport's `Reply::Failed { kind, message }` preserves the closed engine kind:
-`Network`, `Timeout`, `Refused`, `Status` or `Decode`. Unreachable and dropped connections
+`Network`, `Timeout`, `Refused`, `Status`, `Decode` or `Unsent`. Unreachable and dropped connections
 produce `Network`; the body ceiling and loader teardown produce `Refused`. Fault-table
 answers preserve the supplied kind. The fault fixtures compare app failure codes with
 the copied runner, including HTTP status and invalid JSON responses.
