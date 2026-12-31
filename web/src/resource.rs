@@ -902,7 +902,7 @@ impl<'a> NodeContext<'a> {
                     event
                 }
                 Ok(event) if node.node_type == NodeType::Video as u8 => {
-                    census.media.recorded.player_event(event)
+                    census.media.recorded.player_event(plan, event)
                 }
                 Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
                 Ok(event) if crate::projection::nodes::several(plan, node_site) => {

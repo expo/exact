@@ -133,6 +133,7 @@ paths = [
     "web/tests/support/media-apps.mjs",
     "web/tests/support/foreign-forms.mjs",
     "web/tests/support/published-pages.mjs",
+    "web/tests/support/tone.mjs",
     "web/tests/startup-modules-browser.test.mjs",
     "web/tests/tx-split-adoption-browser.test.mjs",
     "web/tests/tx_split_adoption.rs",

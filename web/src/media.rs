@@ -294,9 +294,10 @@ pub(crate) struct Recorded {
 }
 
 impl Recorded {
-    pub(crate) fn player_event(self, mut row: Lowered) -> Lowered {
+    pub(crate) fn player_event(self, plan: &Plan, mut row: Lowered) -> Lowered {
         row.carried = match row.dom {
-            "playing" | "timeupdate" if self.time => {
+            // At a join, the script tells the end of the cut in the event.
+            "playing" | "timeupdate" if self.time || plan.facts.media.cuts => {
                 Carried::Fixed(&["(v=>Number.isFinite(v)?v:0)((e._media??e.target)?.currentTime)"])
             }
             "durationchange" if self.duration => {

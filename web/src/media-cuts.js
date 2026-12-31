@@ -24,21 +24,22 @@ function mediaCut(st, at) {
 }
 
 function mediaCuts(el, st, props, srcChanged) {
-  const player = st.player ??= mediaTurns(el, st);
+  const { player } = st;
   player.dress(srcChanged);
   if (props.cuts === st.list && !srcChanged) return;
   st.list = props.cuts;
   const cuts = mediaCutList(st.list);
   if (!cuts) return mediaInvalid(el, 'cuts', st.list);
   const first = !st.cuts, fresh = first || srcChanged, time = fresh ? cuts[0][0] : el.currentTime;
-  // A new list keeps the place, also where the old one had ended.
-  const goesOn = st.over && !fresh && !props.paused && !st.paused && time < cuts.at(-1)[1];
   st.cuts = cuts;
+  player.fit();
+  // A new list keeps the place, also where the old one had ended.
+  const goesOn = st.over && !fresh && !props.paused && !st.paused && time < st.cuts.at(-1)[1];
   mediaCut(st, mediaCutAt(st, time));
   if (first && el.autoplay && props.paused === undefined) el.play().catch(() => {});
   if (fresh || st.over || time < st.part[0] || time >= st.part[1]) {
     st.over = 0;
-    st.seek = time;
+    st.seek = st.own = time;
     if (el.readyState) st.onMeta();
   }
   if (goesOn) mediaPlay(el, st);
@@ -47,11 +48,13 @@ function mediaCuts(el, st, props, srcChanged) {
 
 function mediaTurns(el, st) {
   const player = new EventTarget(), stage = document.createElement('div'), waiting = new Map();
-  const types = ['play', 'playing', 'pause', 'ended', 'timeupdate', 'durationchange', 'loadedmetadata', 'emptied', 'seeking', 'seeked', 'error', 'ratechange'];
+  const types = ['play', 'playing', 'pause', 'ended', 'timeupdate', 'durationchange', 'loadedmetadata', 'emptied', 'seeking', 'seeked', 'error', 'ratechange', 'canplay', 'waiting', 'volumechange'];
+  // What the box said since it last started, waited or moved.
+  const told = new Set();
   // The seconds that the next element runs before its cut.
   const lead = 0.5;
-  let now, look, timer, tick, quiet, joining, joins, alone;
-  let muted = el.hasAttribute('muted'), volume = 1, rate = 1, pitch = true;
+  let now, look, timer, tick, hushed, alone;
+  let muted = el.hasAttribute('muted'), volume = 1, rate = 1, pitch = true, heard = String([muted, volume]);
   stage.style.cssText = 'display:grid;isolation:isolate;width:100%;height:100%;object-fit:inherit;object-position:inherit';
   el.attachShadow({ mode: 'open' }).append(stage);
 
@@ -67,6 +70,7 @@ function mediaTurns(el, st) {
     const video = document.createElement('video');
     video.style.cssText = 'grid-area:1/1;width:100%;height:100%;min-width:0;min-height:0;object-fit:inherit;object-position:inherit';
     video.playsInline = video.disablePictureInPicture = true;
+    video.preservesPitch = pitch;
     video.preload = el.getAttribute('preload') ?? 'auto';
     for (const type of types) video.addEventListener(type, () => {
       if (video === now) player.dispatchEvent(new Event(type));
@@ -90,7 +94,8 @@ function mediaTurns(el, st) {
     video.style.opacity = video.style.zIndex = 1;
     video.ariaHidden = null;
     video.volume = volume;
-    video.playbackRate = rate;
+    // A new file starts at the default speed.
+    video.defaultPlaybackRate = video.playbackRate = rate;
   };
   const free = video => {
     video.pause();
@@ -135,7 +140,6 @@ function mediaTurns(el, st) {
         video.currentTime = video.aim = Math.max(0, start - Math.min(lead * rate, Math.max(0, ahead)));
         continue;
       }
-      video.preservesPitch = pitch;
       if (now.paused) video.pause();
       else if (video.paused && video.readyState > 2 && late > -0.03 * rate) {
         // It runs under the one that shows. Chromium draws a video that was transparent, or under an
@@ -174,6 +178,8 @@ function mediaTurns(el, st) {
   };
 
   show(make());
+  // The file comes before the settings, because a load cancels the events that wait.
+  dress(now);
   now.muted = muted;
   if (now.requestVideoFrameCallback) player.requestVideoFrameCallback = run => { look = run; };
   player.plan = plan;
@@ -188,13 +194,19 @@ function mediaTurns(el, st) {
     if (time >= st.part[1]) join();
     return !alone;
   };
-  player.joins = () => { joining = true; };
+  // A file can be shorter than the list says.
+  player.fit = () => {
+    if (!(st.cuts?.at(-1)[1] > now.duration + 0.1)) return;
+    mediaInvalid(el, 'cuts', st.list);
+    const cuts = st.cuts.filter(cut => cut[0] < now.duration);
+    if (cuts.length) st.cuts = cuts;
+  };
 
   const facade = {
     muted: { get: () => muted, set: value => { muted = now.muted = value; } },
     volume: { get: () => volume, set: value => { now.volume = volume = value; } },
-    playbackRate: { get: () => rate, set: value => { now.playbackRate = rate = value; } },
-    preservesPitch: { get: () => pitch, set: value => { now.preservesPitch = pitch = value; } },
+    playbackRate: { get: () => rate, set: value => { now.defaultPlaybackRate = now.playbackRate = rate = value; } },
+    preservesPitch: { get: () => pitch, set: value => { pitch = value; for (const video of stage.children) video.preservesPitch = value; } },
     autoplay: { get: () => el.hasAttribute('autoplay') },
     play: { value: () => now.play() },
     pause: { value: () => now.pause() },
@@ -213,8 +225,7 @@ function mediaTurns(el, st) {
   Object.defineProperties(el, facade);
   // Only a move that the app or a person asks for sends `seeking` and `seeked`.
   const move = (time, hush) => {
-    joins = hush;
-    clearTimeout(quiet);
+    hushed = hush;
     for (const video of waiting.values()) video.aim = undefined;
     now.currentTime = time;
   };
@@ -225,30 +236,31 @@ function mediaTurns(el, st) {
       return st.over ? end : Math.min(end, Math.max(start, time));
     },
     set: time => {
-      move(time, joining);
-      joining = false;
+      move(time, st.hush);
+      st.hush = false;
     },
   });
   mediaWatch(player, st);
   for (const type of types) player.addEventListener(type, () => {
-    if (type === 'loadedmetadata' && st.cuts?.at(-1)[1] > now.duration + 0.1) {
-      // The file is shorter than the list says.
-      mediaInvalid(el, 'cuts', st.list);
-      const cuts = st.cuts.filter(cut => cut[0] < now.duration);
-      if (cuts.length) st.cuts = cuts;
+    if (type === 'loadedmetadata' && st.cuts) {
+      player.fit();
       mediaCut(st, mediaCutAt(st, st.part[0]));
     }
-    const event = new Event(type);
     if (type === 'ended' && st.cuts) {
       const last = new Event('timeupdate');
       last._media = { currentTime: st.over || now.ended ? st.part[1] : st.cuts[st.at - 1][1] };
       el.dispatchEvent(last);
     }
-    if (joins && ['seeking', 'seeked', 'playing'].includes(type)) {
-      // `playing` follows `seeked`.
-      if (type === 'seeked') quiet = setTimeout(() => { joins = false; }, 100);
-    } else el.dispatchEvent(event);
-    if (['play', 'pause', 'seeked', 'timeupdate'].includes(type)) plan();
+    let quiet = hushed && ['seeking', 'seeked', 'waiting'].includes(type);
+    if (type === 'seeked' || type === 'emptied') hushed = false;
+    if (!quiet && ['play', 'seeking', 'waiting', 'emptied'].includes(type)) told.clear();
+    // The browser says these again after each move, and an element that takes over can still say them.
+    if (['playing', 'canplay'].includes(type)) quiet = told.has(type);
+    // A join gives an element its sound.
+    if (type === 'volumechange') quiet = heard === (heard = String([muted, volume]));
+    told.add(type);
+    if (!quiet) el.dispatchEvent(new Event(type));
+    if (['play', 'pause', 'seeked', 'timeupdate', 'ratechange'].includes(type)) plan();
   });
   return player;
 }

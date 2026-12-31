@@ -242,7 +242,7 @@ function mediaNext(el, st) {
   /*media.cuts{*/if (st.cuts) mediaCut(st, st.at + 1);
   else /*}else{*//*}media.cuts*/[st.part, st.next] = [st.next];
   if (Math.abs(st.part[0] - end) > 0.001) /*media.cuts{*/{
-    st.player?.joins();
+    st.own = st.part[0];
     mediaGo(el, st);
   }
   /*}else{*/mediaGo(el, st);/*}media.cuts*/
@@ -349,11 +349,15 @@ function mediaState(el) {
       if (st.retired || st.seek === undefined) return;
       const target = st.seek;
       st.seek = undefined;
+      /*media.cuts{*/
+      st.hush = target === st.own;
+      st.own = undefined;
+      /*}else{*//*}media.cuts*/
       mediaSet(el, 'currentTime', /*media.part{*/st.part ? mediaWithin(el, st, target) : /*}else{*//*}media.part*/target);
     };
     el.addEventListener('loadedmetadata', st.onMeta);
     mediaStates.set(el, st);
-    /*media.part{*/if (el.localName === 'video') mediaWatch(el, st);/*}else{*//*}media.part*/
+    /*media.part{*/if (el.localName === 'video') mediaWatch(el, st);/*media.cuts{*/else if (el.localName === 'exact-video') st.player = mediaTurns(el, st);/*}else{*//*}media.cuts*//*}else{*//*}media.part*/
     /*media.listed{*/
     // The browser tells each file that does not play, and not the player that none is left.
     el.addEventListener('error', e => {

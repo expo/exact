@@ -14,15 +14,23 @@ const engines = ['chromium', ...(process.platform === 'darwin' ? ['webkit', 'fir
 const LIST = '0:1,2:3,3.5:4';
 let work, site, server;
 
-beforeAll(() => {
-  work = mkdtempSync(join(tmpdir(), 'exact-video-cuts-'));
-  site = join(work, 'site');
-  const app = join(work, 'app');
+/** Publishes `source` as an app with the clip to the folder `name` of the site. */
+function publish(name, source) {
+  const app = join(work, `app${name}`);
   mkdirSync(join(app, 'assets'), {recursive: true});
   writeFileSync(join(app, 'app.json'), '{"app":{"id":"org.example.cuts","name":"Cuts"}}');
   const clip = readFileSync(join(import.meta.dir, 'fixtures/video-part/assets/numbers.mp4'));
+  writeFileSync(join(app, 'assets/other.mp4'), clip);
   writeFileSync(join(app, 'assets/clip.mp4'), withTone(clip, 4));
-  writeFileSync(join(app, 'app.contract'), `component App:
+  writeFileSync(join(app, 'app.contract'), source);
+  const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', join(site, name)]);
+  if (built.exitCode) throw Error(built.stdout.toString() + built.stderr);
+}
+
+beforeAll(() => {
+  work = mkdtempSync(join(tmpdir(), 'exact-video-cuts-'));
+  site = join(work, 'site');
+  publish('', `component App:
   state cuts = "${LIST}"
   state paused = true
   state here = true
@@ -71,12 +79,51 @@ beforeAll(() => {
       button "Hide" press=hide
       text log testId="log"
 `);
-  const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', site]);
-  if (built.exitCode) throw Error(built.stdout.toString() + built.stderr);
+  // This video is not in the published page, so nothing records its events before its script runs.
+  publish('late', `component App:
+  state here = false
+  state paused = true
+  state quiet = true
+  state speed = 2
+  state other = false
+  state log = ""
+  action show:
+    here = true
+  action play:
+    paused = false
+  action unmute:
+    quiet = false
+  action slow:
+    speed = 1
+  action change:
+    paused = true
+    other = true
+  action fast:
+    speed = 2
+  action say(word: string):
+    log = \`\${log} \${word}\`
+  action time(at: number):
+    if at == 2:
+      log = \`\${log} \${at}\`
+  view:
+    column gap=8:
+      if here:
+        video src=(other ? "assets/other.mp4" : "assets/clip.mp4") -exact-video-cuts="1:2,3:4" paused=paused muted=quiet volume=0.5 playbackRate=speed preservesPitch=false canplay=say("canplay") waiting=say("waiting") volumechange=say("volumechange") seeking=say("seeking") seeked=say("seeked") playing=say("playing") ended=say("ended") timeupdate=time width=128 height=32
+      button "Show" press=show
+      button "Play" press=play
+      button "Unmute" press=unmute
+      button "Slow" press=slow
+      button "Fast" press=fast
+      button "Other" press=change
+      text log testId="log"
+`);
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
-      const {pathname} = new URL(request.url), file = Bun.file(join(site, pathname === '/' ? 'index.html' : pathname));
+      const path = new URL(request.url).pathname.replace(/\/$/, '/index.html');
+      let file = Bun.file(join(site, path));
+      // Both apps ask the root for their files.
+      if (!await file.exists()) file = Bun.file(join(site, 'late', path));
       if (!await file.exists()) return new Response('', {status: 404});
       const headers = {'content-type': webContentType(file.name), 'accept-ranges': 'bytes'};
       const range = /bytes=(\d+)-(\d*)/.exec(request.headers.get('range') ?? '');
@@ -92,11 +139,13 @@ afterAll(() => {
   rmSync(work, {recursive: true, force: true});
 });
 
-async function open(engine, init) {
+async function open(engine, init, path = '') {
   const page = await (await suiteBrowser(engine)).newPage();
   page.setDefaultTimeout(20000);
   if (init) await page.addInitScript(init);
-  await page.goto(server.url.href, {waitUntil: 'domcontentloaded'});
+  await page.goto(server.url.href + path, {waitUntil: 'domcontentloaded'});
+  const press = name => page.getByRole('button', {name}).click();
+  if (path) await press('Show');
   await page.evaluate(async () => {
     const canvas = new OffscreenCanvas(8, 1), context = canvas.getContext('2d', {willReadFrequently: true});
     // What shows, the elements that make a sound, and the moves of the element that shows.
@@ -123,11 +172,11 @@ async function open(engine, init) {
     });
     while (!(shown()?.readyState > 2)) await new Promise(requestAnimationFrame);
   });
-  const press = name => page.getByRole('button', {name}).click();
   const log = async words => {
-    const read = () => page.evaluate(() => document.querySelector('[data-testid=log]').textContent.trim());
-    await page.waitForFunction(words => document.querySelector('[data-testid=log]').textContent.trim() === words, words, {timeout: 10000}).catch(() => {});
-    expect(await read()).toBe(words);
+    // A player at rest can tell its time more than once.
+    const read = () => document.querySelector('[data-testid=log]').textContent.trim().replace(/( \d)\1+/g, '$1');
+    await page.waitForFunction(`(${read})() === ${JSON.stringify(words)}`, null, {timeout: 10000}).catch(() => {});
+    expect(await page.evaluate(read)).toBe(words);
   };
   const shows = number => page.waitForFunction(number => frames.at(-1) === number, number, {polling: 5});
   const time = () => page.evaluate(() => document.querySelector('exact-video').currentTime);
@@ -222,19 +271,73 @@ for (const engine of engines) {
     const {page, press, log, shows} = await open(engine);
     await press('Wrong');
     await log('invalid-value');
+    await press('Long');
+    await log('invalid-value invalid-value');
     await press('Gap');
-    await shows(60);
+    // The file has no second cut in this list.
+    await shows(29);
     await press('Hide');
     await page.waitForFunction(() => !videos().length);
-    await press('Long');
     await press('Hide');
-    await log('invalid-value seeked invalid-value');
+    await log('invalid-value invalid-value 1 seeked invalid-value');
     // What the file has of the list plays.
     await press('Play');
     await page.waitForFunction(() => / playing .*pause .*ended/.test(document.querySelector('[data-testid=log]').textContent));
     await shows(29);
     await page.close();
   }, 60000);
+
+  test(`${engine}: a video that comes later has its settings, and its events are those of one player`, async () => {
+    const {page, press, log, shows} = await open(engine, undefined, 'late/');
+    const settings = () => page.evaluate(() => {
+      const {muted, volume, playbackRate, preservesPitch} = shown();
+      return [muted, volume, playbackRate, preservesPitch];
+    });
+    await shows(30);
+    expect(await settings()).toEqual([true, 0.5, 2, false]);
+    // The app asked for no move.
+    await log('volumechange canplay');
+    await press('Unmute');
+    await log('volumechange canplay volumechange');
+    await press('Play');
+    await log('volumechange canplay volumechange playing 2 ended ended');
+    expect(await settings()).toEqual([false, 0.5, 2, false]);
+    // Another file keeps them.
+    const file = await page.evaluate(() => shown().currentSrc);
+    await press('Other');
+    await page.waitForFunction(file => shown().currentSrc !== file && shown().readyState > 2, file);
+    await shows(30);
+    expect(await settings()).toEqual([false, 0.5, 2, false]);
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: a new speed starts the next element in time`, async () => {
+    // A browser tells the time only four times a second. This one never does.
+    const init = () => {
+      const add = EventTarget.prototype.addEventListener, {play} = HTMLMediaElement.prototype;
+      HTMLVideoElement.prototype.addEventListener = function (type) {
+        if (type !== 'timeupdate') add.apply(this, arguments);
+      };
+      globalThis.starts = [];
+      HTMLVideoElement.prototype.play = function () {
+        if (globalThis.shown && this !== shown()) starts.push(shown().currentTime);
+        return play.call(this);
+      };
+    };
+    const seen = [];
+    for (let passes = 0; ; passes++) {
+      expect(passes, JSON.stringify(seen)).toBeLessThan(6);
+      const {page, press, pressAt} = await open(engine, init, 'late/');
+      await press('Slow');
+      await press('Play');
+      await pressAt(32, 'Fast');
+      await page.waitForFunction(() => starts.length);
+      seen.push(await page.evaluate(() => starts[0]));
+      await page.close();
+      // At the old speed, its time comes at 1.8.
+      if (seen.at(-1) < 1.6) break;
+    }
+  }, 90000);
 
   test(`${engine}: where the next element gets no sound, the one that shows seeks`, async () => {
     const {page, press, log} = await open(engine, () => {
@@ -252,6 +355,9 @@ for (const engine of engines) {
     const frames = await page.evaluate(() => globalThis.frames);
     expect(await page.evaluate(() => seeks)).toBeGreaterThan(1);
     expect(frames.some(frame => frame >= 60 && frame < 90) && frames.some(frame => frame > 104), JSON.stringify(frames)).toBe(true);
+    // The moves of the player itself hide none that the app asks for.
+    await press('Late');
+    await log('playing 1 ended 3 ended pause ended seeked');
     await page.close();
   }, 60000);
 }
