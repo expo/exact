@@ -1238,3 +1238,77 @@ fn an_import_that_the_checker_names_is_left_out_of_buns_errors() {
         assert!(kept.contains("b.ts") && !kept.contains("app.ts"), "{kept}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn seeded_workspace_link_respects_mounts_and_member_boundaries() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = root.join("apps/demo");
+    let env = root.join("common/env");
+    let helpers = root.join("common/helpers");
+    let scope = root.join("node_modules/@workspace");
+    for dir in [&app, &helpers, &scope, &env.join(".generated")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(app.join("app.ts"), "import './helpers/price'").unwrap();
+    fs::write(
+        helpers.join("price.ts"),
+        "import { PRICE_TIERS } from '@workspace/env/.generated/pricing.generated'",
+    )
+    .unwrap();
+    let exports =
+        r#"{"exports":{"./.generated/pricing.generated":"./.generated/pricing.generated.ts"}}"#;
+    fs::write(env.join("package.json"), exports).unwrap();
+    symlink("../../common/env", scope.join("env")).unwrap();
+    let table = env.join(".generated/pricing.generated.ts");
+    fs::write(&table, "export const PRICE_TIERS = [19]").unwrap();
+    let mount = |extra: &str| {
+        fs::write(
+            app.join("app.json"),
+            format!(
+                r#"{{"typescript":{{"sources":{{"helpers":"../../common/helpers"{extra}}}}}}}"#
+            ),
+        )
+        .unwrap();
+    };
+    let stage = || snapshot::stage(&app, "app.ts", None, Some(&mut Default::default()), None);
+    let refused = || {
+        assert!(stage()
+            .unwrap_err()
+            .message
+            .contains("escapes its source root"))
+    };
+    mount("");
+    refused();
+    mount(r#","tables":"../../common/env/.generated""#);
+    let rel = "node_modules/@workspace/env/.generated/pricing.generated.ts";
+    let staged = stage().unwrap();
+    assert!(staged.path().join(rel).is_file());
+    let package = staged.path().join("node_modules/@workspace/env");
+    assert_eq!(
+        fs::read_to_string(package.join("package.json")).unwrap(),
+        exports
+    );
+
+    fs::write(helpers.join("other.ts"), "export {}").unwrap();
+    symlink("../helpers/other.ts", env.join("other.ts")).unwrap();
+    fs::write(&table, "import '../other'").unwrap();
+    refused();
+    fs::write(env.join("private.ts"), "export {}").unwrap();
+    fs::write(&table, "import '../private'").unwrap();
+    refused();
+
+    mount("");
+    let manifest = root.join("package.json");
+    fs::write(&manifest, r#"{"workspaces":["common/*","!common/env"]}"#).unwrap();
+    refused();
+    fs::write(&manifest, r#"{"workspaces":["common/*"]}"#).unwrap();
+    assert!(stage().unwrap().path().join(rel).is_file());
+    assert!(watch_hoisted_inputs(&app, "app.ts").contains(&manifest));
+    fs::write(root.join("outside.ts"), "export {}").unwrap();
+    symlink("../../outside.ts", env.join("outside.ts")).unwrap();
+    fs::write(&table, "import '../outside'").unwrap();
+    refused();
+}

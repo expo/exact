@@ -438,7 +438,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`");
         }
         if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
-            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID or `none`.\n  On iOS, Android and Linux, only text fields send these events. On macOS, buttons and other focusable controls send them too. Windows refuses these events.");
+            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID or `none`.\n  On iOS, Android, Linux and Windows, only text fields send these events. On macOS, buttons and other focusable controls send them too. Windows refuses `focusin` and `focusout`.");
         }
         if name == "accessibilityfocuschange" {
             println!("  On iOS, the action gets `true` when VoiceOver or Switch Control enters the element or a descendant and `false` when it leaves the group. Moving within the group sends nothing. Keyboard focus stays where it is.");
@@ -730,7 +730,7 @@ const NOTIFICATIONS: &str = "On the web, Linux and Windows, and in standalone iO
 fn command_text(name: &str) -> String {
     let what = match name {
         "cancelClose" => ". On macOS, `cancelClose()` declines a quit held by `beforeunload`. Use `close()` to approve it.",
-        "blur" => "; `blur()` or `blur(id)` removes focus. Windows takes `blur()` alone",
+        "blur" => "; `blur()` or `blur(id)` removes focus. On the web, Android and Windows, `blur(id)` does nothing while another element has the focus",
         "focus" => "; `focus(id)` focuses an element. In a native app `focus()` brings the window forward",
         "selectText" => "; `selectText(id)` focuses a field and selects its text on every host except Windows",
         "setSelectionRange" => r#"; `setSelectionRange(id, start, end[, direction])` selects a range in a field. Focus the field first on iOS, Android and Windows. iOS refuses the direction. For a textarea caret on iOS and macOS, use equal offsets and replace the direction with `affinity="upstream"` or `affinity="downstream"` to choose a line at a soft wrap"#,
