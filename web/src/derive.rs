@@ -242,6 +242,7 @@ impl InputBody {
             let nav = i.op == LoadSlot && plan.router.is_some_and(|r| r.0 == i.args[0] as u32);
             let projection = projected(
                 plan,
+                i,
                 &ops[at + 1..],
                 if nav { "nav".into() } else { String::new() },
                 collection,
@@ -359,9 +360,9 @@ pub(crate) fn binding_inputs(
     // list step accounting.
     if !plan.facts.development {
         values.dedup_by(|field, record| {
-            field.strip_prefix(record.as_str()).is_some_and(|suffix| {
-                suffix.starts_with("?.[") || matches!(suffix, "?.length" | "?.length>0")
-            })
+            field
+                .strip_prefix(record.as_str())
+                .is_some_and(|suffix| suffix.starts_with("?.[") || suffix.starts_with("?.length"))
         });
     }
     // Shorten paths after sorting and removing covered fields so each
@@ -448,35 +449,65 @@ fn check_read(plan: &Plan, id: u32) -> bool {
         })
 }
 
-// A direct length comparison with zero observes only whether the list is empty.
-// Consume only the count and an optional zero. Neither reads another input.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Count {
+    Length,
+    Above(u32),
+    Is(u32),
+}
+
+impl Count {
+    pub(crate) fn field(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Length => "?.length".into(),
+            Self::Above(0) => "?.length>0".into(),
+            Self::Above(n) => format!("?.length>{n}").into(),
+            Self::Is(n) => format!("?.length==={n}").into(),
+        }
+    }
+}
+
+// Complementary tests change together. Consume only the count and an
+// optional constant so the caller still visits every other input.
 pub(crate) fn count_input(
+    plan: &Plan,
+    source: &Instruction,
     ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,
-) -> Option<bool> {
+) -> Option<Count> {
+    use Count::*;
+    use Opcode::{Call, Eq, Ge, Gt, Le, Lt, Ne, Number};
     let call = ops.next_if(|i| {
-        i.op == Opcode::Call
+        i.op == Call
             && matches!(
                 Stdlib::from_wire(i.args[0] as u8),
                 Some(Stdlib::Length | Stdlib::IsEmpty)
             )
     })?;
-    Some(
-        call.args[0] == Stdlib::IsEmpty as u64
-            || ops
-                .next_if(|i| i.op == Opcode::Number && i.number == 0.0)
-                .is_some()
-                && ops.peek().is_some_and(|i| {
-                    matches!(i.op, Opcode::Gt | Opcode::Le | Opcode::Eq | Opcode::Ne)
-                }),
-    )
-}
-
-pub(crate) fn count_field(presence: bool) -> &'static str {
-    if presence {
-        "?.length>0"
-    } else {
-        "?.length"
+    if call.args[0] == Stdlib::IsEmpty as u64 {
+        return Some(Above(0));
     }
+    let Some(i) = ops.next_if(|i| i.op == Number && i.number == f64::from(i.number as u32)) else {
+        return Some(Length);
+    };
+    let n = i.number as u32;
+    // Keep the short length key for text inputs except for the existing empty test.
+    let id = source.args[0] as usize;
+    if n > 0
+        && match source.op {
+            Opcode::LoadSlot => plan.type_(plan.slots[id].ty).kind == TypeKind::String,
+            Opcode::LoadDerive => plan.type_(plan.derives[id].ty).kind == TypeKind::String,
+            _ => false,
+        }
+    {
+        return Some(Length);
+    }
+    Some(match ops.peek().map(|op| op.op) {
+        Some(Gt | Le) => Above(n),
+        Some(Ge | Lt) if n > 0 => Above(n - 1),
+        Some(Eq | Ne) if n == 0 => Above(0),
+        Some(Eq | Ne) => Is(n),
+        _ => Length,
+    })
 }
 
 fn none_test(ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>) -> bool {
@@ -519,6 +550,7 @@ pub(crate) fn row_lookup(index: &str, offset: i32) -> String {
 // same lookup as the expression. The slot remains an input in its own right.
 fn projected(
     plan: &Plan,
+    source: &Instruction,
     ops: &[Instruction],
     mut value: String,
     collection: bool,
@@ -544,8 +576,8 @@ fn projected(
     let stack = view.suffix == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
     let field = if none_test(&mut reads.clone()) {
         "===null"
-    } else if let Some(presence) = count_input(&mut reads) {
-        count_field(presence)
+    } else if let Some(count) = count_input(plan, source, &mut reads) {
+        &*count.field()
     } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
     } else {
