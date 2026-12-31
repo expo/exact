@@ -352,6 +352,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.combobox
         || hooks.glass_unions
         || hooks.route_motion
         || selected.keyboard_context

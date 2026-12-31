@@ -1,8 +1,48 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  // typeKey(.escape) inserts a character without sending the hardware press.
+  @MainActor private func escape() throws {
+    let device = XCUIDevice.shared
+    let cls: AnyClass = try XCTUnwrap(NSClassFromString("XCDeviceEvent"))
+    let create = NSSelectorFromString("deviceEventWithPage:usage:duration:")
+    let send = NSSelectorFromString("performDeviceEvent:error:")
+    typealias Make = @convention(c) (AnyClass, Selector, UInt32, UInt32, Double) -> AnyObject
+    typealias Send =
+      @convention(c) (XCUIDevice, Selector, AnyObject, UnsafeMutablePointer<NSError?>) -> Bool
+    let make = try XCTUnwrap(class_getClassMethod(cls, create))
+    let perform = try XCTUnwrap(class_getInstanceMethod(XCUIDevice.self, send))
+    let event = unsafeBitCast(method_getImplementation(make), to: Make.self)(
+      cls, create, 7, UInt32(UIKeyboardHIDUsage.keyboardEscape.rawValue), 0.09)
+    var error: NSError?
+    let sent = unsafeBitCast(method_getImplementation(perform), to: Send.self)(
+      device, send, event, &error)
+    XCTAssertTrue(sent, error?.localizedDescription ?? "Could not send Escape")
+  }
+
+  private func label(_ name: String, _ count: Int? = nil) -> String {
+    var label = name + ", suggestions"
+    if #unavailable(iOS 18) { label += count == nil ? ", collapsed" : ", expanded" }
+    if let count { label += count == 1 ? ", 1 result" : ", \(count) results" }
+    return label
+  }
+
+  @MainActor private func checkTapOnly() {
+    let app = XCUIApplication(bundleIdentifier: "TAP_ID")
+    app.launchArguments = ["--observe-status", "LOG_TOKEN"]
+    app.launch()
+    defer { app.terminate() }
+    let field = app.textFields[label("Fruit", 1)]
+    XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+    field.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    app.textFields["Other"].tap()
+    field.tap()
+  }
+
   @MainActor func testCombobox() throws {
-    let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
+    checkTapOnly()
+    let app = XCUIApplication(bundleIdentifier: "PALETTE_ID")
     app.launchArguments = ["--observe-status", "LOG_TOKEN"]
     app.launch()
     defer { app.terminate() }
@@ -10,8 +50,7 @@ final class Observe: XCTestCase {
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
     func check(_ results: Int, _ active: String?, _ text: String = "", line: UInt = #line) {
-      let label = results == 0 ? "Fruit, suggestions" : "Fruit, suggestions, \(results) results"
-      XCTAssertEqual(field.label, label, line: line)
+      XCTAssertEqual(field.label, label("Fruit", results == 0 ? nil : results), line: line)
       if !text.isEmpty { XCTAssertEqual(field.value as? String, text, line: line) }
       // The simulator hides the software keyboard while it delivers a hardware key.
       XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5), line: line)
@@ -22,7 +61,7 @@ final class Observe: XCTestCase {
       }
       print("Combo \(field.label) \(text) \(active ?? "closed")")
     }
-    XCTAssertEqual(field.label, "Fruit, suggestions")
+    XCTAssertEqual(field.label, label("Fruit"))
     field.tap()
     check(4, "Apricot")
     field.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
@@ -39,13 +78,19 @@ final class Observe: XCTestCase {
     check(0, nil, "Plum")
     XCTAssertTrue(app.staticTexts["Plum"].exists)
     app.buttons["Commands"].tap()
-    let palette = app.textFields["Command, suggestions, 2 results"]
+    let palette = app.textFields[label("Command", 2)]
     XCTAssertTrue(palette.waitForExistence(timeout: 5), app.debugDescription)
     palette.tap()
     app.buttons["Remove"].tap()
-    XCTAssertTrue(app.textFields["Command, suggestions, 1 result"].exists, app.debugDescription)
+    XCTAssertTrue(app.textFields[label("Command", 1)].exists, app.debugDescription)
     XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5))
-    app.buttons["Close"].tap()
-    XCTAssertTrue(app.textFields["Fruit, suggestions, 1 result"].waitForExistence(timeout: 5))
+    try escape()
+    XCTAssertTrue(
+      app.textFields[label("Command")].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5))
+    try escape()
+    XCTAssertTrue(app.textFields[label("Fruit", 1)].waitForExistence(timeout: 5))
+    XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "Plum")
   }
 }

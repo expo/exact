@@ -1,5 +1,7 @@
 import UIKit
 
+private func closeComboDialog(_: some UIView, _: UInt32, _: UIKey, _: UIView) -> Bool { false }
+
 struct HeldKey {
   let node: UInt32, generation: UInt32, key: UIKey
   var focus: HeldKeyFocus
@@ -64,6 +66,7 @@ final class KeyWindow: UIWindow {
           node.flags & SceneFlag.disabled == 0
         else { return }
         if field.isFirstResponder {
+          if closeComboDialog(host, id, key, field) { return }
           // An element that hears only a release has `keyCapture` alone.
           let captures = SceneFlag.keyCapture | SceneFlag.fieldKey
           let pressed =

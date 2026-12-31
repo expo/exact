@@ -246,6 +246,7 @@ mod tests;
 
 pub fn native_hints(plan: &Plan) -> bool {
     shared_native_hints(plan)
+        || combobox(plan)
         || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)

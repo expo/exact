@@ -1313,6 +1313,7 @@ fn embedded_combobox_links_the_option_reader() {
         "component App:\n  view:\n    input role=\"combobox\" aria-label=\"Command\"\n",
     )
     .unwrap();
+    assert!(crate::selection::native_hints(&plan));
     let app = crate::build::native_session::Host::default()
         .heading()
         .field()

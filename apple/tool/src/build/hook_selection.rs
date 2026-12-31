@@ -526,7 +526,7 @@ impl SwiftHooks {
             "tool/tests/accessibility/KeyboardFocus",
         );
         sources.swift(
-            simulator && app == "combobox-probe",
+            simulator && matches!(app, "combobox-palette" | "combobox-probe"),
             "tool/tests/accessibility/ComboWitness",
         );
         let accessibility_fixture = matches!(
