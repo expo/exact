@@ -237,7 +237,7 @@ internal class Runtime(val shared: SharedState) {
     internal var wallNanos: Long = 0L
     internal var monoSecs: Long = 0L
     internal var monoNanos: Long = 0L
-    private var rngState: Long = -7046029254386353131L
+    internal val random = ChaChaRandom()
     private var nextTimer: Long = 0L
     private val timers = LinkedHashMap<Long, Pair<Long, Waiter<Unit>>>()
     internal var lifeState: LifeState = LifeState.FOREGROUND
@@ -391,21 +391,7 @@ internal class Runtime(val shared: SharedState) {
         wallNanos = wn
         monoSecs = ms
         monoNanos = mn
-        for (w in entropy) {
-            rngState = rngState * 6364136223846793005L + w + 1L
-        }
-    }
-
-    internal fun randomBytes(count: Int): ByteArray {
-        val out = ByteArray(if (count < 0) 0 else count)
-        for (i in out.indices) {
-            rngState += -7046029254386353131L
-            var z = rngState
-            z = (z xor (z ushr 30)) * -4658895280553007687L
-            z = (z xor (z ushr 27)) * -7723592293110705685L
-            out[i] = (z xor (z ushr 31)).toByte()
-        }
-        return out
+        random.reseed(entropy)
     }
 
     internal suspend fun sleep(callId: Long, seconds: Long, nanos: Long) {

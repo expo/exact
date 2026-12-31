@@ -48,6 +48,8 @@ mod typed_c_tests;
 #[cfg(test)]
 mod typed_cpp_tests;
 #[cfg(test)]
+mod random_tests;
+#[cfg(test)]
 mod typed_kotlin_tests;
 #[cfg(test)]
 mod typed_laser_tests;

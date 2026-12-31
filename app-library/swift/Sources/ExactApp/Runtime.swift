@@ -253,7 +253,7 @@ internal final class Runtime: @unchecked Sendable {
   var wallNanos: UInt32 = 0
   var monoSecs: UInt64 = 0
   var monoNanos: UInt32 = 0
-  fileprivate var rngState: UInt64 = 0x9e37_79b9_7f4a_7c15
+  var random = ChaChaRandom()
   fileprivate var nextTimer: UInt64 = 0
   fileprivate var timers: [UInt64: (call: UInt64, waiter: Waiter<Void>)] = [:]
   var lifeState: LifeState = .foreground
@@ -355,21 +355,7 @@ internal final class Runtime: @unchecked Sendable {
     self.wallNanos = wallNanos
     self.monoSecs = monoSecs
     self.monoNanos = monoNanos
-    for word in entropy {
-      rngState = rngState &* 6_364_136_223_846_793_005 &+ UInt64(word) &+ 1
-    }
-  }
-
-  func randomBytes(_ count: Int) -> [UInt8] {
-    var out = [UInt8](repeating: 0, count: count)
-    for i in 0..<count {
-      rngState &+= 0x9e37_79b9_7f4a_7c15
-      var z = rngState
-      z = (z ^ (z >> 30)) &* 0xbf58_476d_1ce4_e5b9
-      z = (z ^ (z >> 27)) &* 0x94d0_49bb_1331_11eb
-      out[i] = UInt8(truncatingIfNeeded: z ^ (z >> 31))
-    }
-    return out
+    random.reseed(entropy)
   }
 
   func sleep(seconds: UInt64, nanos: UInt32) async throws {
