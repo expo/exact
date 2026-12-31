@@ -1,5 +1,73 @@
 // Runs one plain WebAssembly app library for one session, in turns (LLP 1279 D1, D2; LLP 1279.000 D3).
 import {
+  SESSION,
+  LIMIT_BYTES,
+  LIMIT_KEPT,
+  EVENT_LIFE_TASK_RESULT,
+  EVENT_SECRET_RESULT,
+  EVENT_FILE_RESULT,
+  EVENT_BG_RESULT,
+  EVENT_PACKAGE_RESULT,
+  EVENT_PLATFORM_MAIN_RESULT,
+  EVENT_HTTP_HEAD,
+  EVENT_HTTP_CHUNK,
+  EVENT_HTTP_BODY_WANT,
+  EVENT_HTTP_FAILED,
+  EVENT_HTTP_FILE_DONE,
+  EVENT_TRANSFER_RESULT,
+  EVENT_HTTP_PROGRESS,
+  EVENT_WS_OPENED,
+  EVENT_WS_MESSAGE,
+  EVENT_WS_SENT,
+  EVENT_WS_CLOSED,
+  EVENT_WS_FAILED,
+  WORK_ANSWER,
+  WORK_FAIL,
+  WORK_SEND,
+  WORK_KEEP,
+  WORK_RELEASE,
+  WORK_AGAIN,
+  WORK_REOPEN,
+  WORK_ANSWER_VIEW,
+  WORK_ANSWER_HANDLE,
+  WORK_TIMER_SET,
+  WORK_TIMER_CLEAR,
+  WORK_LIFE_BEGIN_TASK,
+  WORK_LIFE_END_TASK,
+  WORK_SECRET,
+  WORK_FILE,
+  WORK_BG,
+  WORK_PACKAGE_CALL,
+  WORK_PACKAGE_SUBSCRIBE,
+  WORK_PACKAGE_UNSUBSCRIBE,
+  WORK_PLATFORM_MAIN,
+  WORK_STREAM_OPEN,
+  WORK_STREAM_EMIT,
+  WORK_STREAM_EMIT_VIEW,
+  WORK_STREAM_EMIT_HANDLE,
+  WORK_STREAM_END,
+  WORK_REFRESH,
+  WORK_HTTP_OPEN,
+  WORK_HTTP_READ,
+  WORK_HTTP_BODY_CHUNK,
+  WORK_HTTP_CANCEL,
+  WORK_TRANSFER,
+  WORK_WS_CONNECT,
+  WORK_WS_SEND,
+  WORK_WS_READ,
+  WORK_WS_CLOSE,
+  LIFE_FOREGROUND,
+  LIFE_BACKGROUND,
+  FILE_ASSET,
+  BG_AVAILABILITY,
+  PKG_EVENT_ITEM,
+  PKG_EVENT_ERROR,
+  STREAM_LATEST,
+  HTTP_BODY_BYTES,
+  NET_ERR_OTHER,
+  NET_ERR_CANCELLED,
+} from './abi.mjs';
+import {
   Events,
   WEB_REFUSAL_BACKGROUND,
   WEB_REFUSAL_LIFE_BG_TASK,
@@ -24,278 +92,11 @@ import {
   writeNetEvent,
 } from './net.mjs';
 
-export { createWebNetService, reserve };
+export { LIMIT_BYTES, createWebNetService, reserve };
 
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
-
-// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)
-const VERSION = 1;
-const SESSION = 0;
-const LIMIT_RECORDS = 4096;
-export const LIMIT_BYTES = 16777216;
-const LIMIT_KEPT = 268435456;
-
-const EXPORT_SOURCE = 1;
-const EXPORT_FUNCTION = 2;
-
-const EVENT_OPENED = 1;
-const EVENT_CALL = 2;
-const EVENT_DROPPED = 3;
-const EVENT_REPLY = 4;
-const EVENT_REPLY_FAILED = 5;
-const EVENT_KEPT = 6;
-const EVENT_CLOCK = 20;
-const EVENT_TIMER_FIRED = 21;
-const EVENT_LIFE = 22;
-const EVENT_LIFE_TASK_RESULT = 23;
-const EVENT_SECRET_RESULT = 24;
-const EVENT_FILE_RESULT = 25;
-const EVENT_FILE_CHANGED = 26;
-const EVENT_BG_RESULT = 27;
-const EVENT_PACKAGE_RESULT = 60;
-const EVENT_PACKAGE_EVENT = 61;
-const EVENT_PLATFORM_MAIN_RESULT = 62;
-const EVENT_STREAM_DEMAND = 63;
-const EVENT_HTTP_HEAD = 30;
-const EVENT_HTTP_CHUNK = 31;
-const EVENT_HTTP_BODY_WANT = 32;
-const EVENT_HTTP_FAILED = 33;
-const EVENT_HTTP_FILE_DONE = 34;
-const EVENT_TRANSFER_RESULT = 35;
-const EVENT_TRANSFER_EVENT = 36;
-const EVENT_HTTP_PROGRESS = 37;
-const EVENT_WS_OPENED = 40;
-const EVENT_WS_MESSAGE = 41;
-const EVENT_WS_SENT = 42;
-const EVENT_WS_CLOSED = 43;
-const EVENT_WS_FAILED = 44;
-
-const WORK_ANSWER = 1;
-const WORK_FAIL = 2;
-const WORK_SEND = 3;
-const WORK_KEEP = 4;
-const WORK_RELEASE = 5;
-const WORK_AGAIN = 6;
-const WORK_REOPEN = 7;
-const WORK_ANSWER_VIEW = 8;
-const WORK_ANSWER_HANDLE = 9;
-const WORK_TIMER_SET = 20;
-const WORK_TIMER_CLEAR = 21;
-const WORK_LIFE_BEGIN_TASK = 22;
-const WORK_LIFE_END_TASK = 23;
-const WORK_SECRET = 24;
-const WORK_FILE = 25;
-const WORK_BG = 27;
-const WORK_PACKAGE_CALL = 60;
-const WORK_PACKAGE_SUBSCRIBE = 61;
-const WORK_PACKAGE_UNSUBSCRIBE = 62;
-const WORK_PLATFORM_MAIN = 63;
-const WORK_STREAM_OPEN = 64;
-const WORK_STREAM_EMIT = 65;
-const WORK_STREAM_EMIT_VIEW = 66;
-const WORK_STREAM_EMIT_HANDLE = 67;
-const WORK_STREAM_END = 68;
-const WORK_REFRESH = 69;
-const WORK_HTTP_OPEN = 30;
-const WORK_HTTP_READ = 31;
-const WORK_HTTP_BODY_CHUNK = 32;
-const WORK_HTTP_CANCEL = 33;
-const WORK_TRANSFER = 34;
-const WORK_WS_CONNECT = 40;
-const WORK_WS_SEND = 41;
-const WORK_WS_READ = 42;
-const WORK_WS_CLOSE = 43;
-
-const TAG_NUMBER = 0;
-const TAG_BOOL = 1;
-const TAG_TEXT = 2;
-const TAG_UNIT = 3;
-const TAG_NONE = 4;
-const TAG_SOME = 5;
-const TAG_LIST = 6;
-const TAG_RECORD = 7;
-
-const LIFE_FOREGROUND = 1;
-const LIFE_BACKGROUND = 2;
-const LIFE_MEMORY_WARNING = 3;
-const LIFE_TASK_EXPIRING = 4;
-
-const SECRET_READ = 1;
-const SECRET_WRITE = 2;
-const SECRET_DELETE = 3;
-const SECRET_KEY_MAKE = 4;
-const SECRET_KEY_PUBLIC = 5;
-const SECRET_KEY_SIGN = 6;
-const SECRET_KEY_DECRYPT = 7;
-const SECRET_KEY_AGREE = 8;
-const SECRET_KEY_DELETE = 9;
-
-const SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY = 0;
-const SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK = 1;
-const SECRET_ACCESSIBLE_WHEN_UNLOCKED_THIS_DEVICE_ONLY = 2;
-const SECRET_ACCESSIBLE_WHEN_UNLOCKED = 3;
-const SECRET_ACCESSIBLE_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY = 4;
-
-const SECRET_UNLOCK_NONE = 0;
-const SECRET_UNLOCK_USER_PRESENCE = 1;
-const SECRET_UNLOCK_BIOMETRY_ANY = 2;
-const SECRET_UNLOCK_BIOMETRY_CURRENT_SET = 3;
-const SECRET_UNLOCK_DEVICE_PASSCODE = 4;
-
-const FILE_DIRS = 1;
-const FILE_ASSET = 2;
-const FILE_PICK = 3;
-const FILE_OPEN_PICKED = 4;
-const FILE_CLOSE_PICKED = 5;
-const FILE_WATCH_START = 6;
-const FILE_WATCH_STOP = 7;
-const FILE_PRIVATE_READ = 8;
-const FILE_PRIVATE_WRITE = 9;
-const FILE_PRIVATE_REMOVE = 10;
-const FILE_PRIVATE_LIST = 11;
-
-const FILE_CHANGE_CREATED = 1;
-const FILE_CHANGE_MODIFIED = 2;
-const FILE_CHANGE_REMOVED = 3;
-const FILE_CHANGE_RENAMED = 4;
-const FILE_CHANGE_RESCAN = 5;
-
-const BG_AVAILABILITY = 1;
-const BG_REGISTER = 2;
-const BG_REQUEST = 3;
-const BG_UNREGISTER = 4;
-
-const PKG_EVENT_ITEM = 1;
-const PKG_EVENT_END = 2;
-const PKG_EVENT_ERROR = 3;
-
-const PLATFORM_HOSTLESS = 0;
-const PLATFORM_IOS = 1;
-const PLATFORM_MACOS = 2;
-const PLATFORM_ANDROID = 3;
-const PLATFORM_WINDOWS = 4;
-const PLATFORM_LINUX = 5;
-const PLATFORM_WEB = 6;
-const PLATFORM_WATCHOS = 7;
-
-const STREAM_LATEST = 1;
-const STREAM_EVERY = 2;
-
-const HTTP_BODY_NONE = 0;
-const HTTP_BODY_BYTES = 1;
-const HTTP_BODY_STREAM = 2;
-const HTTP_BODY_FILE = 3;
-
-const HTTP_RESPONSE_STREAM = 0;
-const HTTP_RESPONSE_FILE = 1;
-
-const TRANSFER_START_DOWNLOAD = 1;
-const TRANSFER_START_UPLOAD = 2;
-const TRANSFER_LIST = 3;
-const TRANSFER_CANCEL = 4;
-const TRANSFER_STATUS = 5;
-const TRANSFER_FORGET = 6;
-
-const NET_ERR_OTHER = 0;
-const NET_ERR_TIMEOUT = 1;
-const NET_ERR_NO_CONNECTION = 2;
-const NET_ERR_NAME_NOT_FOUND = 3;
-const NET_ERR_TLS = 4;
-const NET_ERR_REFUSED_BY_GRANT = 5;
-const NET_ERR_CANCELLED = 6;
-const NET_ERR_HTTP_STATUS = 7;
-const NET_ERR_INVALID_INPUT = 8;
-const NET_ERR_PROTOCOL = 9;
-
-const TRANSFER_EVENT_PROGRESS = 1;
-const TRANSFER_EVENT_COMPLETED = 2;
-const TRANSFER_EVENT_FAILED = 3;
-const TRANSFER_EVENT_CANCELLED = 4;
-
-const WS_TEXT = 1;
-const WS_BINARY = 2;
-const WS_PING = 3;
-const WS_PONG = 4;
-// END GENERATED
-
-const NET_IDS = {
-  EVENT_HTTP_HEAD,
-  EVENT_HTTP_CHUNK,
-  EVENT_HTTP_BODY_WANT,
-  EVENT_HTTP_PROGRESS,
-  EVENT_HTTP_FAILED,
-  EVENT_HTTP_FILE_DONE,
-  EVENT_TRANSFER_RESULT,
-  EVENT_TRANSFER_EVENT,
-  EVENT_WS_OPENED,
-  EVENT_WS_MESSAGE,
-  EVENT_WS_SENT,
-  EVENT_WS_CLOSED,
-  EVENT_WS_FAILED,
-  WORK_HTTP_OPEN,
-  WORK_HTTP_READ,
-  WORK_HTTP_BODY_CHUNK,
-  WORK_HTTP_CANCEL,
-  WORK_TRANSFER,
-  WORK_WS_CONNECT,
-  WORK_WS_SEND,
-  WORK_WS_READ,
-  WORK_WS_CLOSE,
-  HTTP_BODY_NONE,
-  HTTP_BODY_BYTES,
-  HTTP_BODY_STREAM,
-  HTTP_BODY_FILE,
-  HTTP_RESPONSE_STREAM,
-  HTTP_RESPONSE_FILE,
-};
-
-const CORE_IDS = {
-  EVENT_OPENED,
-  EVENT_CALL,
-  EVENT_DROPPED,
-  EVENT_REPLY,
-  EVENT_REPLY_FAILED,
-  EVENT_KEPT,
-  EVENT_CLOCK,
-  EVENT_TIMER_FIRED,
-  EVENT_LIFE,
-  EVENT_LIFE_TASK_RESULT,
-  EVENT_BG_RESULT,
-  EVENT_PACKAGE_RESULT,
-  EVENT_PACKAGE_EVENT,
-  EVENT_PLATFORM_MAIN_RESULT,
-  EVENT_STREAM_DEMAND,
-  WORK_ANSWER,
-  WORK_ANSWER_VIEW,
-  WORK_ANSWER_HANDLE,
-  WORK_FAIL,
-  WORK_SEND,
-  WORK_KEEP,
-  WORK_RELEASE,
-  WORK_AGAIN,
-  WORK_REOPEN,
-  WORK_TIMER_SET,
-  WORK_TIMER_CLEAR,
-  WORK_LIFE_BEGIN_TASK,
-  WORK_LIFE_END_TASK,
-  WORK_SECRET,
-  WORK_FILE,
-  WORK_BG,
-  WORK_PACKAGE_CALL,
-  WORK_PACKAGE_SUBSCRIBE,
-  WORK_PACKAGE_UNSUBSCRIBE,
-  WORK_PLATFORM_MAIN,
-  WORK_STREAM_OPEN,
-  WORK_STREAM_EMIT,
-  WORK_STREAM_EMIT_VIEW,
-  WORK_STREAM_EMIT_HANDLE,
-  WORK_STREAM_END,
-  WORK_REFRESH,
-  STREAM_LATEST,
-  STREAM_EVERY,
-};
 
 /** Why a call has no answer. `unknown` is true when a write may have happened. */
 export class LibraryFailure extends Error {
@@ -310,21 +111,10 @@ export class LibraryFailure extends Error {
 
 export const align8 = (n) => Math.ceil(n / 8) * 8;
 
-const newEvents = () => new Events(CORE_IDS, LIMIT_RECORDS);
-
-function decodeWork(records, views) {
-  return decodeWorkBatch(
-    records,
-    views,
-    CORE_IDS,
-    LIMIT_RECORDS,
-    (kind, fields, reader, v, expectWhole, expectText) =>
-      decodeNetWork(kind, fields, reader, v, expectWhole, expectText, NET_IDS),
-  );
-}
+const newEvents = () => new Events();
 
 export function inspectModule(module) {
-  return inspectWasmModule(module, VERSION, LIMIT_BYTES, EXPORT_SOURCE, EXPORT_FUNCTION);
+  return inspectWasmModule(module);
 }
 
 /**
@@ -532,24 +322,18 @@ export function start(module, services) {
                 opening.events,
                 EVENT_HTTP_HEAD,
                 { request: reqId, status: rep.status, headers: rep.headers ?? [] },
-                () => (opening.lastHandle += 1n),
-                NET_IDS,
-              );
+                () => (opening.lastHandle += 1n));
               writeNetEvent(
                 opening.events,
                 EVENT_HTTP_CHUNK,
                 { request: reqId, bytes: rep.body ? asBytes(rep.body) : null, done: true },
-                () => (opening.lastHandle += 1n),
-                NET_IDS,
-              );
+                () => (opening.lastHandle += 1n));
             } else {
               writeNetEvent(
                 opening.events,
                 EVENT_HTTP_FAILED,
                 { request: reqId, reason: rep.reason },
-                () => (opening.lastHandle += 1n),
-                NET_IDS,
-              );
+                () => (opening.lastHandle += 1n));
             }
           } else {
             opening.lastHandle += 1n;
@@ -581,9 +365,7 @@ export function start(module, services) {
               opening.events,
               eventKind,
               { ...ev, request: reqId },
-              () => (opening.lastHandle += 1n),
-              NET_IDS,
-            );
+              () => (opening.lastHandle += 1n));
           }
         }
         break;
@@ -611,9 +393,7 @@ export function start(module, services) {
               opening.events,
               eventKind,
               { ...ev, socket: sockId },
-              () => (opening.lastHandle += 1n),
-              NET_IDS,
-            );
+              () => (opening.lastHandle += 1n));
           }
         }
         break;
@@ -690,9 +470,7 @@ export function start(module, services) {
               opening.events,
               EVENT_TRANSFER_RESULT,
               { request: message.token.request, ...p },
-              () => (opening.lastHandle += 1n),
-              NET_IDS,
-            );
+              () => (opening.lastHandle += 1n));
           }
         }
         break;
@@ -923,15 +701,6 @@ export function start(module, services) {
     return null;
   }
 
-  const FILE_IDS = {
-    EVENT_FILE_RESULT,
-    FILE_ASSET,
-    FILE_PRIVATE_READ,
-    FILE_PRIVATE_WRITE,
-    FILE_PRIVATE_REMOVE,
-    FILE_PRIVATE_LIST,
-  };
-
   function armTimer(state, timerId, call, delayMs) {
     const openingNum = state.number;
     const entry = { call, handle: null };
@@ -1013,9 +782,7 @@ export function start(module, services) {
                 errorKind: NET_ERR_CANCELLED,
                 reason: 'nobody waits for this call any more',
               },
-              () => (state.lastHandle += 1n),
-              NET_IDS,
-            );
+              () => (state.lastHandle += 1n));
             return;
           }
           if (isWriteHttp(req.method, req.headers)) state.calls.get(item.call).wrote = true;
@@ -1077,9 +844,7 @@ export function start(module, services) {
               status: null,
               headers: [],
             },
-            () => (state.lastHandle += 1n),
-            NET_IDS,
-          );
+            () => (state.lastHandle += 1n));
           return;
         }
         state.sockets.add(item.socket);
@@ -1185,7 +950,7 @@ export function start(module, services) {
           state.assetAborts.set(item.request, ac);
           signal = ac.signal;
         }
-        handleWebFileWork(opfs, hostServices, replies, token, item, FILE_IDS, signal);
+        handleWebFileWork(opfs, hostServices, replies, token, item, signal);
         break;
       }
       case WORK_BG: {
@@ -1381,7 +1146,7 @@ export function start(module, services) {
     }
 
     // Re-read memory.buffer after exact_turn in case linear memory grew.
-    const copied = copyWorkOut(state.memory, workPtr, LIMIT_BYTES, LIMIT_RECORDS);
+    const copied = copyWorkOut(state.memory, workPtr);
     try {
       state.instance.exports.exact_release(state.app);
     } catch (err) {
@@ -1393,7 +1158,7 @@ export function start(module, services) {
     }
     let work;
     try {
-      work = decodeWork(copied.records, copied.views);
+      work = decodeWorkBatch(copied.records, copied.views, decodeNetWork);
     } catch (err) {
       return { error: `the library's work was refused: ${err.message}` };
     }

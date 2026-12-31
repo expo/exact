@@ -1,7 +1,13 @@
-//! Declared `bytes` field trees for compiled-code package argument decoding on Web (LLP 1279).
+//! Device packages for compiled app code on the web: the generated service, and the `bytes` fields
+//! that its arguments declare (LLP 1279).
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
+
+use super::{decode_value_with_bytes, encode_value};
+use crate::resource::quote;
+use exact_plan::Plan;
 
 pub(super) enum BytesShape {
     Bytes,
@@ -182,9 +188,97 @@ pub(super) fn pkg_op_requires_activation(app: Option<&Path>, pkg: &str, decl: &s
         .is_some_and(|o| o.requires_user_activation)
 }
 
+pub(super) fn emit_pkg_service(
+    app: Option<&Path>,
+    plan: &Plan,
+    pkg_rows: &[(&str, &str, &str, bool, &exact_plan::SourcesRow)],
+    js: &mut String,
+) -> Result<(), String> {
+    if pkg_rows.is_empty() {
+        js.push_str("const $pkgSvc=()=>({});\n");
+        return Ok(());
+    }
+    js.push_str("const $PKGS={");
+    for (idx, &(pkg, decl, ext, live, src)) in pkg_rows.iter().enumerate() {
+        if idx > 0 {
+            js.push(',');
+        }
+        let key = format!("{pkg}\0{decl}");
+        let shape = pkg_args_bytes_shape(app, pkg, decl);
+        let args_fn = if src.params.len == 0 {
+            "()=>[]".to_owned()
+        } else {
+            let mut decs = Vec::with_capacity(src.params.len as usize);
+            for pid in src.params.iter() {
+                let ty = plan.source_params[pid.0 as usize].ty;
+                decs.push(decode_value_with_bytes(plan, ty, shape.as_ref(), 0)?);
+            }
+            format!(
+                "$r=>{{$r.t(6);const $n=$r.k();if($n!=={})throw $bad('package args');const $a=[{}];$r.end();return $a;}}",
+                decs.len(),
+                decs.join(",")
+            )
+        };
+        let enc_ret = encode_value(plan, src.ty, "$v", 0)?;
+        let needs_activation = !live && pkg_op_requires_activation(app, pkg, decl);
+        write!(
+            js,
+            "{}:{{e:{},o:{},s:{},u:{},a:{args_fn},r:($w,$v)=>{{{enc_ret};}}}}",
+            quote(&key),
+            quote(ext),
+            quote(decl),
+            u8::from(live),
+            u8::from(needs_activation),
+        )
+        .unwrap();
+    }
+    js.push_str("};\n");
+    js.push_str(PKG_SVC_JS);
+    Ok(())
+}
+
+const PKG_SVC_JS: &str = "\
+function $pkgSvc(replies,pkgAborts,pkgSubs){\n\
+return {\n\
+packageCall(token,item){\n\
+const entry=$PKGS[item.pkg+'\\0'+item.operation];\n\
+if(!entry||typeof $h?.packageCall!=='function'){replies.givePackage(token,{ok:false,code:'E_UNAVAILABLE',message:'package '+item.pkg+'.'+item.operation+' is unavailable on this host'});return;}\n\
+if(entry.u&&!(globalThis.navigator?.userActivation?.isActive&&!globalThis.document?.hidden)){replies.givePackage(token,{ok:false,code:'USER_ACTIVATION_REQUIRED',message:item.pkg+'.'+item.operation+' requires a press on the web'});return;}\n\
+let args;try{args=entry.a(new $Rd(item.argsBytes,item.views));}catch(e){replies.givePackage(token,{ok:false,code:'E_INVALID',message:String(e?.message??e)});return;}\n\
+const k=token.opening+':'+token.request,ac=new AbortController();pkgAborts.set(k,ac);\n\
+$h.packageCall(entry.e,entry.o,args,ac.signal).then(val=>{\n\
+if(!pkgAborts.delete(k))return;\n\
+try{const w=new $Wr();entry.r(w,val);replies.givePackage(token,{ok:true,value:w.out(),views:[]});}\n\
+catch(e){replies.givePackage(token,{ok:false,code:'E_PROTOCOL',message:String(e?.message??e)});}\n\
+},e=>{\n\
+if(!pkgAborts.delete(k))return;\n\
+replies.givePackage(token,{ok:false,code:typeof e?.code==='string'?e.code:'E_UNAVAILABLE',message:String(e?.message??e)});\n\
+});\n\
+},\n\
+packageSubscribe(opening,subId,item){\n\
+const entry=$PKGS[item.pkg+'\\0'+item.event];\n\
+if(!entry||typeof $h?.packageSubscribe!=='function'){replies.pushPackageEvent(opening,{subId,kind:3,code:'E_UNAVAILABLE',message:'package event '+item.pkg+'.'+item.event+' is unavailable on this host'});return;}\n\
+let args;try{args=entry.a(new $Rd(item.argsBytes,item.views));}catch(e){replies.pushPackageEvent(opening,{subId,kind:3,code:'E_INVALID',message:String(e?.message??e)});return;}\n\
+const k=opening+':'+subId,ac=new AbortController();pkgSubs.set(k,ac);\n\
+$h.packageSubscribe(entry.e,entry.o,args,ac.signal,val=>{\n\
+if(!pkgSubs.has(k))return;\n\
+try{const w=new $Wr();entry.r(w,val);replies.pushPackageEvent(opening,{subId,kind:1,payload:w.out(),views:[]});}catch{}\n\
+}).then(()=>{\n\
+if(pkgSubs.delete(k))replies.pushPackageEvent(opening,{subId,kind:2});\n\
+},e=>{\n\
+if(pkgSubs.delete(k))replies.pushPackageEvent(opening,{subId,kind:3,code:typeof e?.code==='string'?e.code:'E_UNAVAILABLE',message:String(e?.message??e)});\n\
+});\n\
+},\n\
+packageUnsubscribe(opening,subId){\n\
+const k=opening+':'+subId,ac=pkgSubs.get(k);if(ac){pkgSubs.delete(k);ac.abort();}\n\
+},\n\
+};\n\
+}\n";
+
 #[cfg(test)]
 mod tests {
-    use super::super::{PKG_SVC_JS, READER_JS, WRITER_JS};
+    use super::super::{READER_JS, WRITER_JS};
+    use super::PKG_SVC_JS;
 
     #[test]
     fn web_pkg_service_gates_activation_ops_on_browser_user_activation() {

@@ -219,18 +219,15 @@ pub fn render_c_header_constants() -> String {
     out
 }
 
-/// Renders the delimited generated constants block for `app-library/web/carrier.mjs`.
-pub fn render_js_constants() -> String {
-    let mut out = String::new();
-    writeln!(out, "const VERSION = {ABI_VERSION};").unwrap();
-    writeln!(out, "const SESSION = {ABI_SESSION};").unwrap();
+/// Renders `app-library/web/abi.mjs`.
+pub fn render_js_abi() -> String {
+    let mut out = String::from(
+        "// Generated from app-library/tables/capabilities.toml (P15). Edit the table, never this file.\n",
+    );
+    writeln!(out, "export const VERSION = {ABI_VERSION};").unwrap();
+    writeln!(out, "export const SESSION = {ABI_SESSION};").unwrap();
     for lim in ABI_WASM_LIMITS {
-        let prefix = if lim.js_name == "LIMIT_BYTES" {
-            "export const "
-        } else {
-            "const "
-        };
-        writeln!(out, "{prefix}{} = {};", lim.js_name, lim.value).unwrap();
+        writeln!(out, "export const {} = {};", lim.js_name, lim.value).unwrap();
     }
     out.push('\n');
     for (prefix, rows) in [
@@ -243,7 +240,7 @@ pub fn render_js_constants() -> String {
     .chain(ABI_SUB_ENUMS.iter().map(|g| (g.js_prefix, g.items)))
     {
         for c in rows {
-            writeln!(out, "const {prefix}_{} = {};", c.name, c.value).unwrap();
+            writeln!(out, "export const {prefix}_{} = {};", c.name, c.value).unwrap();
         }
         out.push('\n');
     }

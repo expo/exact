@@ -3,7 +3,7 @@
 # Edit this table, never the files generated from it:
 #   - app-library/abi/src/constants.rs
 #   - app-library/abi/include/exact_library.h (generated block)
-#   - app-library/web/carrier.mjs (generated block)
+#   - app-library/web/abi.mjs
 #   - app-library/kotlin/src/common/Abi.kt
 #   - app-library/CAPABILITIES.md
 #   - exact-library-build Host, Language refusals, and capability checks ($OUT_DIR/capabilities.rs)

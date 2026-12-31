@@ -24,7 +24,8 @@ mod link;
 pub(crate) use link::{build_direct_module, combine_all_modules};
 
 const CARRIER_JS: &str = include_str!("../../app-library/web/carrier.mjs");
-const SERVICES_JS: &[u8] = include_bytes!("../../app-library/web/services.mjs");
+const ABI_JS: &[u8] = include_bytes!("../../app-library/web/abi.mjs");
+const SERVICES_JS: &str = include_str!("../../app-library/web/services.mjs");
 const NET_JS: &str = include_str!("../../app-library/web/net.mjs");
 const DIRECT_RUNTIME_JS: &str = include_str!("../../app-library/web/direct.mjs");
 const DIRECT_POOL_JS: &str = include_str!("../../app-library/web/direct_pool.mjs");
@@ -788,23 +789,22 @@ pub(super) fn add_carrier_assets(
     assets: &mut BTreeMap<String, Vec<u8>>,
     extra_modules: &mut Vec<String>,
 ) -> String {
-    let services_file = add_mjs_asset(
-        assets,
-        extra_modules,
-        "exact-services",
-        SERVICES_JS.to_vec(),
+    let mut add = |stem: &str, bytes: Vec<u8>| add_mjs_asset(assets, extra_modules, stem, bytes);
+    let link = |js: &str, from: &str, file: &str| {
+        js.replace(&format!("'./{from}.mjs'"), &quote(&format!("./{file}")))
+    };
+    let abi_file = add("exact-abi", ABI_JS.to_vec());
+    let services_src = link(SERVICES_JS, "abi", &abi_file);
+    let services_file = add("exact-services", services_src.into_bytes());
+    let net_src = link(&link(NET_JS, "abi", &abi_file), "services", &services_file);
+    let net_file = add("exact-net", net_src.into_bytes());
+    let carrier_src = link(
+        &link(CARRIER_JS, "abi", &abi_file),
+        "services",
+        &services_file,
     );
-    let net_src = NET_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
-    let net_file = add_mjs_asset(assets, extra_modules, "exact-net", net_src.into_bytes());
-    let carrier_src = CARRIER_JS
-        .replace("'./services.mjs'", &quote(&format!("./{services_file}")))
-        .replace("'./net.mjs'", &quote(&format!("./{net_file}")));
-    add_mjs_asset(
-        assets,
-        extra_modules,
-        "exact-library",
-        carrier_src.into_bytes(),
-    )
+    let carrier_src = link(&carrier_src, "net", &net_file);
+    add("exact-library", carrier_src.into_bytes())
 }
 
 pub(super) fn stage_kotlin_browser_assets(
@@ -1159,57 +1159,8 @@ fn generate_esm(
 }
 
 #[path = "app_data_code_pkg.rs"]
-mod pkg_bytes;
-use pkg_bytes::{pkg_args_bytes_shape, pkg_op_requires_activation, BytesShape};
-
-fn emit_pkg_service(
-    app: Option<&Path>,
-    plan: &Plan,
-    pkg_rows: &[(&str, &str, &str, bool, &exact_plan::SourcesRow)],
-    js: &mut String,
-) -> Result<(), String> {
-    if pkg_rows.is_empty() {
-        js.push_str("const $pkgSvc=()=>({});\n");
-        return Ok(());
-    }
-    js.push_str("const $PKGS={");
-    for (idx, &(pkg, decl, ext, live, src)) in pkg_rows.iter().enumerate() {
-        if idx > 0 {
-            js.push(',');
-        }
-        let key = format!("{pkg}\0{decl}");
-        let shape = pkg_args_bytes_shape(app, pkg, decl);
-        let args_fn = if src.params.len == 0 {
-            "()=>[]".to_owned()
-        } else {
-            let mut decs = Vec::with_capacity(src.params.len as usize);
-            for pid in src.params.iter() {
-                let ty = plan.source_params[pid.0 as usize].ty;
-                decs.push(decode_value_with_bytes(plan, ty, shape.as_ref(), 0)?);
-            }
-            format!(
-                "$r=>{{$r.t(6);const $n=$r.k();if($n!=={})throw $bad('package args');const $a=[{}];$r.end();return $a;}}",
-                decs.len(),
-                decs.join(",")
-            )
-        };
-        let enc_ret = encode_value(plan, src.ty, "$v", 0)?;
-        let needs_activation = !live && pkg_op_requires_activation(app, pkg, decl);
-        write!(
-            js,
-            "{}:{{e:{},o:{},s:{},u:{},a:{args_fn},r:($w,$v)=>{{{enc_ret};}}}}",
-            quote(&key),
-            quote(ext),
-            quote(decl),
-            u8::from(live),
-            u8::from(needs_activation),
-        )
-        .unwrap();
-    }
-    js.push_str("};\n");
-    js.push_str(PKG_SVC_JS);
-    Ok(())
-}
+mod pkg;
+use pkg::{emit_pkg_service, BytesShape};
 
 fn emit_net_service(js: &mut String, grants: &FetchGrants) {
     if grants.rules.is_empty() {
@@ -1469,44 +1420,6 @@ async function $ask(s,a,t){const g=$g,sig=$s,ns=$ns;if(sig?.aborted)throw $drop(
 const car=($car??=$check($open(m))),p=car.ask(s,a,t,ns?{stream:false}:undefined);\
 try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
 catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
-
-const PKG_SVC_JS: &str = "\
-function $pkgSvc(replies,pkgAborts,pkgSubs){\n\
-return {\n\
-packageCall(token,item){\n\
-const entry=$PKGS[item.pkg+'\\0'+item.operation];\n\
-if(!entry||typeof $h?.packageCall!=='function'){replies.givePackage(token,{ok:false,code:'E_UNAVAILABLE',message:'package '+item.pkg+'.'+item.operation+' is unavailable on this host'});return;}\n\
-if(entry.u&&!(globalThis.navigator?.userActivation?.isActive&&!globalThis.document?.hidden)){replies.givePackage(token,{ok:false,code:'USER_ACTIVATION_REQUIRED',message:item.pkg+'.'+item.operation+' requires a press on the web'});return;}\n\
-let args;try{args=entry.a(new $Rd(item.argsBytes,item.views));}catch(e){replies.givePackage(token,{ok:false,code:'E_INVALID',message:String(e?.message??e)});return;}\n\
-const k=token.opening+':'+token.request,ac=new AbortController();pkgAborts.set(k,ac);\n\
-$h.packageCall(entry.e,entry.o,args,ac.signal).then(val=>{\n\
-if(!pkgAborts.delete(k))return;\n\
-try{const w=new $Wr();entry.r(w,val);replies.givePackage(token,{ok:true,value:w.out(),views:[]});}\n\
-catch(e){replies.givePackage(token,{ok:false,code:'E_PROTOCOL',message:String(e?.message??e)});}\n\
-},e=>{\n\
-if(!pkgAborts.delete(k))return;\n\
-replies.givePackage(token,{ok:false,code:typeof e?.code==='string'?e.code:'E_UNAVAILABLE',message:String(e?.message??e)});\n\
-});\n\
-},\n\
-packageSubscribe(opening,subId,item){\n\
-const entry=$PKGS[item.pkg+'\\0'+item.event];\n\
-if(!entry||typeof $h?.packageSubscribe!=='function'){replies.pushPackageEvent(opening,{subId,kind:3,code:'E_UNAVAILABLE',message:'package event '+item.pkg+'.'+item.event+' is unavailable on this host'});return;}\n\
-let args;try{args=entry.a(new $Rd(item.argsBytes,item.views));}catch(e){replies.pushPackageEvent(opening,{subId,kind:3,code:'E_INVALID',message:String(e?.message??e)});return;}\n\
-const k=opening+':'+subId,ac=new AbortController();pkgSubs.set(k,ac);\n\
-$h.packageSubscribe(entry.e,entry.o,args,ac.signal,val=>{\n\
-if(!pkgSubs.has(k))return;\n\
-try{const w=new $Wr();entry.r(w,val);replies.pushPackageEvent(opening,{subId,kind:1,payload:w.out(),views:[]});}catch{}\n\
-}).then(()=>{\n\
-if(pkgSubs.delete(k))replies.pushPackageEvent(opening,{subId,kind:2});\n\
-},e=>{\n\
-if(pkgSubs.delete(k))replies.pushPackageEvent(opening,{subId,kind:3,code:typeof e?.code==='string'?e.code:'E_UNAVAILABLE',message:String(e?.message??e)});\n\
-});\n\
-},\n\
-packageUnsubscribe(opening,subId){\n\
-const k=opening+':'+subId,ac=pkgSubs.get(k);if(ac){pkgSubs.delete(k);ac.abort();}\n\
-},\n\
-};\n\
-}\n";
 
 const WRITER_JS: &str = "\
 class $Wr{\n\

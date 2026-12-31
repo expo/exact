@@ -19,6 +19,7 @@ beforeAll(async () => {
   );
   carelessPath = join(WASM_OUT, 'exact_library_careless.wasm');
   const carrierFile = join(ROOT, 'app-library/web/carrier.mjs');
+  const abiFile = join(ROOT, 'app-library/web/abi.mjs');
   const servicesFile = join(ROOT, 'app-library/web/services.mjs');
   const netFile = join(ROOT, 'app-library/web/net.mjs');
   const kotlinAdapterFile = join(ROOT, 'app-library/kotlin/web/adapter.mjs');
@@ -324,6 +325,9 @@ window.runLiveFetch = async (apiOrigin) => {
       if (path === '/') return new Response(html, { headers: { 'Content-Type': 'text/html' } });
       if (path === '/carrier.mjs') {
         return new Response(Bun.file(carrierFile), { headers: { 'Content-Type': 'text/javascript' } });
+      }
+      if (path === '/abi.mjs') {
+        return new Response(Bun.file(abiFile), { headers: { 'Content-Type': 'text/javascript' } });
       }
       if (path === '/services.mjs') {
         return new Response(Bun.file(servicesFile), { headers: { 'Content-Type': 'text/javascript' } });
