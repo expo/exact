@@ -192,7 +192,7 @@ pub fn encode_http_headers(headers: &[(String, String)]) -> Result<Vec<u8>, Stri
     Ok(buf)
 }
 
-/// Map JNI failure kind integer (`0 = Network`, `1 = Refused`, `2 = Timeout`, `3 = Decode`)
+/// Map JNI failure kind integer (`0 = Network`, `1 = Refused`, `2 = Timeout`, `3 = Decode`, `4 = Unsent`)
 /// matching Apple's `exact_carrier_failure` (`LLP 1240.001` D4).
 pub fn failure_kind_from_wire(kind: u32) -> FailureKind {
     match kind {
