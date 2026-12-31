@@ -1079,6 +1079,12 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }
         };
         let list_steps = crate::expr::Helper::ListSteps.needed(plan);
+        let guard =
+            if joined && release_scalar && plan.type_(d.ty).kind == TypeKind::Bool && !list_steps {
+                direct::row_guard(plan, &declared, d.body).unwrap_or_default()
+            } else {
+                String::new()
+            };
         let nested = mapped_groups(plan, d);
         let cap = callee_cap.borrow();
         // A lone derive shares neither a template nor its development counter.
@@ -1091,6 +1097,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
                 StructuredDerive {
                     params: params.into_boxed_str(),
+                    guard: guard.into_boxed_str(),
                     owned: d.owner.is_some(),
                     direct,
                     unsettled: d.unsettled,
@@ -1120,6 +1127,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 }
             }
             finite_writes::finish_derive(plan, id, &mut body);
+            definition.push_str(&guard);
             definition.push_str(emit::return_prefix(list_steps, d.unsettled));
             let end = emit::key_end(d.owner.is_some());
             definition.push_str(&format!("derived('d|{id}{end}{deps},()=>{body}"));

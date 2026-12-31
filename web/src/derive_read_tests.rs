@@ -1048,3 +1048,41 @@ if(read(1,4,0)!==8||read(0,4,1)!==5||read(1,5,1)!==11)throw Error('stale price')
         prelude(&plan),
     ));
 }
+
+#[test]
+fn a_false_row_field_skips_the_remaining_cache_inputs() {
+    let compiled = contract::compile(
+        r#"type Product = { active: bool, label: string, code: string }
+component App:
+  state enabled = true
+  state products = [Product(active=true, label="Apple", code="P")]
+  view:
+    column:
+      for p in products key=p.code:
+        let listed = p.active && p.label < p.code && enabled
+        text (listed ? "Listed" : "Hidden")
+"#,
+    )
+    .unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.derive_cache.set(true);
+        define(&plan, 0).unwrap();
+        crate::tests::run_js(&format!(
+            r#"{}{}
+const $work={{derives:{{}}}};
+let s0=false;
+const listed=active=>d0('p',[[active,"Apple","P"]]);
+if(listed(false)||deriveCache.size!=={})throw Error('inactive');
+if(listed(true)||deriveCache.size!==1)throw Error('enabled');
+s0=true;
+if(!listed(true)||listed(false))throw Error('stale');
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+            usize::from(development),
+        ));
+    }
+}
