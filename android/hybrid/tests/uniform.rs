@@ -35,6 +35,11 @@ const PLAIN: &str = "component App:
     background-color=\"transparent\" border=\"none\"
       button press=swap appearance=\"none\" testId=\"swap\":
         text \"Swap\"
+      row:
+        text \"Line\"
+        svg width=100 height=20 viewBox=\"0 0 100 20\":
+          line x1=0 y1=10 x2=100 y2=10 stroke=\"#ff0000\" stroke-width=20 stroke-dasharray=100 \
+    stroke-dashoffset=(away ? 0 : 100) transition=\"stroke-dashoffset 20s linear\"
       if away:
         text \"Away\"
       else:
@@ -417,7 +422,24 @@ fn the_drawing_is_where_the_host_says() {
     // At rest only the renderer has the pixels of a picture, until the picture leaves the page.
     check(serial, [("Tan", TAN)]);
     std::thread::sleep(Duration::from_secs(3));
+    // The dashes of a line go through all between.
+    let [[_, top, right, bottom]] = find(serial, ["text=\"Line\""]);
+    let reds = |screen: &Screen| {
+        let row = right + 1..screen.width as i32;
+        let red = |x: &i32| screen.at(*x, (top + bottom) / 2) == [255, 0, 0];
+        row.filter(red).count()
+    };
     tap(serial, "swap");
+    let (mut seen, end) = (vec![], Instant::now() + Duration::from_secs(90));
+    while Instant::now() < end && !matches!(seen[..], [.., last, now] if last == now && now > 0) {
+        seen.push(reds(&Screen::take(serial)));
+        // The line has grown by the next one, unless it is whole.
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let whole = *seen.last().unwrap();
+    assert!(seen.is_sorted() && whole > 100, "{seen:?}");
+    let is_between = |reds: &usize| (1..whole).contains(reds);
+    assert!(seen.iter().any(is_between), "{seen:?}");
     check(serial, [("Away", PURPLE)]);
     tap(serial, "swap");
     check(serial, [("Tan", TAN)]);

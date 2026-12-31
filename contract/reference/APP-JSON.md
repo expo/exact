@@ -180,7 +180,6 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
 - **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
-- **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
 - **On iOS:** the old picture of an `image` with a `fadeDuration` while the picture of its new `src` fades in. The new one fades in over the `placeholder` or the background.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.

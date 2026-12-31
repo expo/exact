@@ -76,6 +76,7 @@ internal object UniformNative {
     @JvmStatic external fun edges(view: Long, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
     @JvmStatic external fun place(view: Long, revision: Long, boxes: IntArray)
+    @JvmStatic external fun course(view: Long, now: Long, still: Boolean)
     @JvmStatic external fun refresh(
         view: Long, top: Int, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int,
         moves: IntArray,
@@ -346,6 +347,10 @@ internal class UniformPage {
         val moves = moves(host)
         if (HOVER_LOOK) giveLooks(host, top)
         controls.renew(host, view, ids)
+        if (BOUND_DASHES) {
+            val still = MOTION_TRANSACTION && scene.still || !ValueAnimator.areAnimatorsEnabled()
+            UniformNative.course(view, SystemClock.uptimeMillis(), still)
+        }
         if (whole(host, canvas, ground, density, moves)) return true
         val news = withControls(host) {
             UniformNative.refresh(view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves)

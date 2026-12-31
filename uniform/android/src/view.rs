@@ -131,6 +131,11 @@ pub struct View {
     /// The host's palette, if the app has a colour of it.
     palette: Option<colours::Words>,
     vectors: Vectors,
+    /// The time on the host's clock, in seconds, and whether a drawing that changes is at its end at once.
+    /// None in an app whose drawings have no transition.
+    clock: Option<(f64, bool)>,
+    /// Whether the last refresh showed a drawing on its way.
+    moves: bool,
     pictures: Pictures,
     texts: Texts,
     workers: Workers<Kept>,
@@ -193,6 +198,8 @@ impl View {
             ahead: None,
             palette: None,
             vectors: Vectors::default(),
+            clock: None,
+            moves: false,
             pictures: Pictures::default(),
             texts: Texts::default(),
             workers: Workers::start(|| ()),
@@ -341,6 +348,11 @@ impl View {
     pub fn apply(&mut self, revision: &Revision, first: Option<First>, letters: Vec<LetterKey>) {
         self.letters(letters);
         (self.first, self.ahead) = (None, None);
+        let course = self.vectors.course.get_mut();
+        let drawn: HashMap<_, _> = course
+            .nodes()
+            .map(|node| (node, element(&self.scene, node)))
+            .collect();
         if let Some(first) = first {
             (self.scene, self.texts) = (first.scene, first.texts);
             (self.first, self.ahead) = (Some(first.page), first.ahead);
@@ -351,6 +363,7 @@ impl View {
                 "The uniform renderer cannot read the scene: {why}"
             ));
         }
+        course.retain(|node| drawn[&node] == element(&self.scene, node));
         let items = (0..self.scene.node_count()).filter_map(|at| self.scene.item_at(at));
         let views = items.filter(|item| VIEWS.contains(&item.node.kind));
         self.views = views.map(|item| item.node.node).collect();
@@ -369,6 +382,12 @@ impl View {
             (self.first, self.ahead) = (None, None);
             self.changed();
         }
+    }
+
+    /// Says before a refresh what time it is on the host's clock, in seconds, in an app whose drawings can
+    /// have a transition. With `still`, one that changes is at its end at once.
+    pub fn course(&mut self, now: f64, still: bool) {
+        self.clock = Some((now, still));
     }
 
     /// Gives the palette that the platform's colours are from.
@@ -560,6 +579,7 @@ impl View {
         if self.scene.header.revision == 0 {
             return false;
         }
+        self.moves = false;
         if self.roots.insert(top, moves).is_none() {
             self.begin(top);
             self.changed();
@@ -589,7 +609,7 @@ impl View {
             let busy = self.show(top, [0; 2], size, ground, look);
             // Drawing can find a translucent box around one that moves.
             if !self.split() {
-                return busy || !self.wanted.is_empty();
+                return busy || self.moves || !self.wanted.is_empty();
             }
         }
     }
@@ -618,6 +638,7 @@ impl View {
         if due.from != 0 && self.gpu.is_behind() {
             return Some(true);
         }
+        self.moves = false;
         if self.roots.insert(PAGE, moves).is_none() {
             self.begin(PAGE);
             self.changed();
@@ -679,7 +700,7 @@ impl View {
         if self.wholes == SETTLED {
             self.drop_tiles();
         }
-        Some(busy || !self.wanted.is_empty())
+        Some(busy || self.moves || !self.wanted.is_empty())
     }
 
     /// What of the last whole frame is shown again by one that has the surfaces at `stands`.
@@ -1040,10 +1061,14 @@ impl View {
             let by = self.scrolled.get(&node).copied().unwrap_or_default();
             by.map(|by| -(by * look.scale).round() as i32)
         };
-        if surface.lowered != Some(look) || surface.tiles.lacks(size, at, &self.pictures, scrolled)
+        let is_past = surface.moved.is_some() && surface.moved != self.clock.map(|(now, _)| now);
+        if is_past
+            || surface.lowered != Some(look)
+            || surface.tiles.lacks(size, at, &self.pictures, scrolled)
         {
             self.lower(node, surface, look);
         }
+        self.moves |= surface.moved.is_some();
         self.controls.give(node, to(surface));
     }
 
@@ -1088,8 +1113,13 @@ impl View {
             }
         }
         let given = (self.palette.as_ref(), &self.looks);
+        if let Some((now, still)) = self.clock {
+            vectors.course.borrow_mut().seek(now, still);
+        }
         let (page, refused) =
             look.lower(&self.scene, given, &display, &clippers, pictures, vectors);
+        let moves = vectors.course.borrow().moves();
+        surface.moved = self.clock.map(|(now, _)| now).filter(|_| moves);
         refused.into_iter().for_each(|why| self.say(why));
         if look.fields {
             self.fields.place(node, &page.images);
@@ -1180,6 +1210,11 @@ fn around(extent: [i32; 4], [left, top, right, bottom]: [f32; 4]) -> [i32; 4] {
         }),
         false => edges,
     }
+}
+
+/// Which element has an id, which a new one can take over.
+fn element(scene: &Snapshot, node: u32) -> Option<u32> {
+    scene.item(node).map(|item| item.node.generation)
 }
 
 /// Whether a box that is moved by `at` has a pixel in `clip`.
