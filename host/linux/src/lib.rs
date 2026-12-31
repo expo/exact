@@ -141,16 +141,25 @@ fn end_at_once(animations: &mut exact_motion::Animations) {
     }
 }
 
+/// A state change can draw the same revision again with a new target.
+#[cfg(any(
+    test,
+    feature = "motion",
+    all(target_os = "linux", feature = "desktop")
+))]
+fn skip_transitions(companion: &exact_core_engine::TerminalCompanion, previous: u64) -> bool {
+    companion.revision != previous && companion.still_transitions()
+}
+
 /// The initial list keeps existing targets covered but starts no new transitions.
 #[cfg(any(test, all(target_os = "linux", feature = "desktop")))]
 fn desktop_transitions(
-    companion: &exact_core_engine::TerminalCompanion,
-    style: &exact_core_engine::MotionStyle,
-) -> Result<exact_motion::Transitions, String> {
-    use exact_motion::Transitions;
-    match style.transition.as_deref() {
-        None => Ok(Transitions::NONE),
-        Some(_) if companion.still_transitions() => Ok(Transitions::initial()),
-        Some(text) => Transitions::parse(text).map_err(|e| e.to_string()),
+    declared: &exact_motion::Transitions,
+    skip: bool,
+) -> exact_motion::Transitions {
+    if skip && !declared.0.is_empty() {
+        exact_motion::Transitions::initial()
+    } else {
+        declared.clone()
     }
 }

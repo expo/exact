@@ -1,12 +1,14 @@
 //! A removed subtree paints over the children of its surviving parent. Only the
 //! pixels join the live frame, so no input or accessibility target survives.
 use super::*;
+use crate::navigation::Navigation;
 use exact_core_engine::TerminalCompanion;
 use exact_scene::Snapshot;
 use std::sync::Arc;
 
 pub(crate) struct Picture {
     pub scene: Snapshot,
+    pub navigation: Navigation,
     pub companion: TerminalCompanion,
     pub effects: HashMap<u32, Effect>,
     pub pictures: HashMap<String, crate::Picture>,
@@ -57,6 +59,7 @@ impl Exits {
     pub(super) fn save(
         &mut self,
         view: &crate::paint::View<'_>,
+        navigation: &Navigation,
         effects: &HashMap<u32, Effect>,
         stale: bool,
     ) {
@@ -71,12 +74,14 @@ impl Exits {
         if let Some(picture) = same.and_then(Arc::get_mut) {
             picture.effects.clone_from(effects);
             if stale {
+                picture.navigation.clone_from(navigation);
                 picture.capture(view, &self.ready);
             }
             return;
         }
         let mut picture = Picture {
             scene: view.snapshot.clone(),
+            navigation: navigation.clone(),
             companion: view.companion.clone(),
             effects: effects.clone(),
             pictures: HashMap::new(),
@@ -152,6 +157,7 @@ impl Motion {
     pub(super) fn leave(
         &mut self,
         scene: &Snapshot,
+        visible: impl Fn(u32) -> bool,
         plan: &Plan,
         density: (f32, f32),
     ) -> Result<bool, String> {
@@ -163,9 +169,10 @@ impl Motion {
             let generation = |s: &Snapshot| s.item(id).map(|i| i.node.generation);
             generation(scene) == generation(&old.scene)
         };
+        let keeps = |old: &Picture, parent| stays(old, parent) && visible(parent);
         let mut redraw = !exits.leaving.is_empty();
         exits.leaving.retain(|l| {
-            if !engine.is_still() && l.end > engine.now() && stays(&l.picture, l.parent) {
+            if !engine.is_still() && l.end > engine.now() && keeps(&l.picture, l.parent) {
                 return true;
             }
             engine.remove(l.key);
@@ -184,7 +191,7 @@ impl Motion {
                 let Some(parent) = old.scene.parent(id) else {
                     continue;
                 };
-                if engine.is_still() || stays(old, id) || !stays(old, parent) {
+                if engine.is_still() || stays(old, id) || !keeps(old, parent) {
                     continue;
                 }
                 let animation = name(&old.companion, id)

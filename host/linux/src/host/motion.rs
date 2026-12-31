@@ -45,6 +45,7 @@ pub struct Motion {
     #[cfg(feature = "motion-ends")]
     exits: Option<Box<exits::Exits>>,
     engine: Engine,
+    revision: u64,
     /// By node. [`Self::follow`] plays the way there and back.
     pub stated: HashMap<u32, Stated>,
     /// The transitions of each declaration that has some. `None` follows the state.
@@ -161,6 +162,7 @@ impl Motion {
         }
         Ok(Some(Self {
             engine: Engine::new(),
+            revision: 0,
             #[cfg(feature = "motion-ends")]
             exits: plan
                 .bindings
@@ -285,9 +287,16 @@ impl Motion {
     ) -> Result<bool, String> {
         let refused = |why| format!("motion: {why:?}");
         #[cfg(feature = "motion-ends")]
-        let leaving = self.leave(&host.snapshot, host.engine.plan(), density)?;
+        let visible = |id| {
+            !std::iter::successors(Some(id), |&n| host.snapshot.parent(n)).any(|n| {
+                host.snapshot.display_none(n) || host.companion.closed_dialog(n) || host.hides(n)
+            }) && !host.menus.hidden(&host.snapshot, &host.companion, id)
+        };
+        #[cfg(feature = "motion-ends")]
+        let leaving = self.leave(&host.snapshot, visible, host.engine.plan(), density)?;
         #[cfg(not(feature = "motion-ends"))]
         let leaving = false;
+        let skip = crate::skip_transitions(&host.companion, self.revision);
         let mut effects = HashMap::with_capacity(self.effects.len());
         let mut nodes = HashMap::with_capacity(self.nodes.len());
         let mut rest = host.snapshot.roots().to_vec();
@@ -346,7 +355,7 @@ impl Motion {
             let same = before.is_some_and(|(_, held)| calculation.stays(*held));
             nodes.insert(id, (generation, calculation));
             let transitions = match transitions {
-                Some(_) if host.companion.still_transitions() => Transitions::initial(),
+                Some(_) if skip => Transitions::initial(),
                 Some(Some(fixed)) => fixed.clone(),
                 Some(None) => host
                     .engine
@@ -429,7 +438,7 @@ impl Motion {
             let base = stated.background.is_none().then_some(fill);
             let effect = sample_effect(&self.engine, key, size, origin, base, list, density);
             #[cfg(feature = "motion-ends")]
-            if let Some(exits) = self.exits.as_mut().filter(|_| has_exit) {
+            if let Some(exits) = self.exits.as_mut().filter(|_| has_exit && visible(id)) {
                 exits.remember(key, origin, size, fill);
             }
             effects.insert(id, effect);
@@ -455,10 +464,11 @@ impl Motion {
                 ends.commit(revision);
             }
         }
+        self.revision = host.companion.revision;
         self.nodes = nodes;
         #[cfg(feature = "motion-ends")]
         if let Some(exits) = &mut self.exits {
-            exits.save(&host.view(), &effects, host.stale());
+            exits.save(&host.view(), &host.navigation, &effects, host.stale());
         }
         let moved = leaving || effects != self.effects;
         self.effects = effects;

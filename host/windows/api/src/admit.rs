@@ -393,7 +393,7 @@ struct Report<'a> {
     /// Something plays a transition or an animation, or waits for the end of one.
     moves: bool,
     /// The styles that require a painted subtree, including an exit that only fades.
-    moved: BTreeMap<NodesId, StyleId>,
+    moved: BTreeMap<NodesId, styles::Moves>,
     uniform: bool,
     menus: Menus<'a>,
     /// The ids that `interestfor` names, and the elements that have them.
@@ -507,7 +507,7 @@ impl Report<'_> {
         let around = mounts.ancestors_until(Some(id), None, None, stop);
         if around
             .iter()
-            .any(|id| self.moved.get(id) == Some(&StyleId::ExitAnimation))
+            .any(|id| self.moved.get(id).is_some_and(|m| m.exit))
         {
             return Some(format!("Windows cannot keep {element} in an exit picture. Keep it outside the box with `-exact-exit-animation`, or remove that style."));
         }
@@ -984,7 +984,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         rows.any(|id| plan.binding(id).is_style(StyleId::Scale))
     };
     for look in plan.looks.iter().filter(|look| scales(look)) {
-        moved.entry(look.node).or_insert(StyleId::Scale);
+        moved.entry(look.node).or_default();
     }
     let mut report = Report {
         plan,

@@ -851,16 +851,19 @@ fn a_still_update_changes_the_desktop_transition_list_once() {
 "#;
     let plan = contract::compile(source).unwrap();
     let mut host = actions_host(plan);
-    for (action, expected) in [
-        ("jump", Transitions::initial()),
-        ("reset", Transitions::parse("opacity 1s").unwrap()),
-    ] {
+    let timed = Transitions::parse("opacity 1s").unwrap();
+    for (action, expected) in [("jump", Transitions::initial()), ("reset", timed.clone())] {
+        let previous = host.companion().revision;
         host.press(host.find(action).unwrap()).unwrap();
         let companion = host.companion();
         let card = companion.node(host.find("card").unwrap()).unwrap();
         let style = card.motion.as_ref().unwrap();
-        let list = crate::desktop_transitions(companion, style).unwrap();
-        assert_eq!(list, expected, "{action}");
+        let declared = Transitions::parse(style.transition.as_deref().unwrap()).unwrap();
+        let list = |previous| {
+            crate::desktop_transitions(&declared, crate::skip_transitions(companion, previous))
+        };
+        assert_eq!(list(previous), expected, "{action}");
+        assert_eq!(list(companion.revision), timed);
         host.frame().unwrap();
     }
 }

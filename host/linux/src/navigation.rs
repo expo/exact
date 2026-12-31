@@ -22,7 +22,7 @@ pub(crate) fn check_path(plan: &exact_plan::Plan, path: &str) -> Result<(), Stri
     Ok(())
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Navigation {
     pub hidden: BTreeSet<u32>,
     transparent: BTreeSet<u32>,

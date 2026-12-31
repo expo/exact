@@ -1030,3 +1030,79 @@ component App:
         assert_eq!(covered(&window), (false, false));
     }
 }
+
+#[test]
+fn hiding_an_ancestor_retires_a_departing_picture() {
+    let source = r#"keyframes leave:
+  to opacity=0
+component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    column width=400 height=400 background-color="white":
+      column display=(step == 2 ? "none" : "flex"):
+        column width=100 height=100:
+          if step == 0:
+            box width=40 height=40 background-color="red" -exact-exit-animation="leave 1s linear"
+      button "Next" testId="next" press=next position="absolute" top=300
+"#;
+    let mut window = Window::open(source);
+    window.click("next");
+    window.wait(250.);
+    assert_ne!(pixel(&window.display, 10, 10), 0xffffff);
+    window.click("next");
+    let due = window.due();
+    window.click("next");
+    assert_eq!((due, pixel(&window.display, 10, 10)), (None, 0xffffff));
+}
+
+#[test]
+fn closing_a_dialog_retires_exits_inside_it() {
+    let source = r#"keyframes leave:
+  to opacity=0
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column:
+      button "Open" testId="open" commandfor="d" command="show-modal"
+      dialog id="d" aria-label="Draft" width=200 height=200:
+        button "Hide" testId="hide" press=hide
+        button "Close" testId="close" commandfor="d" command="close"
+        if shown:
+          box width=40 height=40 background-color="red" -exact-exit-animation="leave 1s linear"
+"#;
+    let mut window = Window::open(source);
+    window.click("open");
+    window.click("hide");
+    window.wait(250.);
+    assert!(window.due().is_some());
+    window.click("close");
+    assert_eq!(window.due(), None);
+}
+
+#[test]
+fn a_departing_picture_keeps_covered_children_hidden() {
+    let source = r#"keyframes leave:
+  to translate="100px 0"
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column width=400 height=400 background-color="white":
+      if shown:
+        column width=40 height=40 -exact-exit-animation="leave 1s linear":
+          box width=80 height=40 background-color="red"
+          box position="absolute" inset=0 z-index=1 background-color="blue"
+      button "Hide" testId="hide" press=hide position="absolute" top=300
+"#;
+    let mut window = Window::open(source);
+    let colors = |w: &Window, x| [10, 60].map(|dx| pixel(&w.display, x + dx, 10));
+    assert_eq!(colors(&window, 0), [0xff, 0xffffff]);
+    window.click("hide");
+    window.wait(500.);
+    assert_eq!(colors(&window, 50), [0xff, 0xffffff]);
+}

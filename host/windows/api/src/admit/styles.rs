@@ -365,7 +365,18 @@ impl Report<'_> {
             if let AdmissionSite::NodeBinding(id, _) = site {
                 let node = self.plan.node(id);
                 let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
-                if self.moved.get(&id) == Some(&style) && self.run(on, &around) {
+                let moves = self.moved.get(&id).is_some_and(|m| match style {
+                    StyleId::ExitAnimation => m.exit,
+                    _ => m.animation,
+                });
+                if moves
+                    && style == StyleId::ExitAnimation
+                    && node_bindings(self.plan, &node)
+                        .any(|b| b.is_prop(exact_schema::PropId::Popover))
+                {
+                    return self.refuse(format!("Windows lifts a popover out of its container. Remove `{name}` from the popover or put it on a box inside it."), Some(site));
+                }
+                if moves && self.run(on, &around) {
                     return self.refuse(format!("Windows cannot move inline text. Put `{name}` on the box around the paragraph."), Some(site));
                 }
             }
@@ -513,32 +524,37 @@ pub(super) fn fades_card(plan: &Plan, dialog: &NodesRow) -> bool {
     plays && !(!colors.is_empty() && colors.iter().all(shown))
 }
 
-/// Which keyframes or press style need a picture of the entire subtree.
-pub(super) fn moves(plan: &Plan, node: &NodesRow) -> Option<StyleId> {
+/// A state alone can require a picture. Each animation also needs its own diagnostic.
+#[derive(Default)]
+pub(super) struct Moves {
+    pub exit: bool,
+    animation: bool,
+}
+
+pub(super) fn moves(plan: &Plan, node: &NodesRow) -> Option<Moves> {
     use Property::{Rotate, Scale, Translate};
-    let mut found = None;
+    let mut found = Moves::default();
     for b in node_bindings(plan, node)
         .filter(|b| b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
     {
         binding_closed_values(plan, &b, |value| {
             let list = named_animations(plan, transition_text(&value)?)?;
             if b.is_style(StyleId::ExitAnimation) && !list.0.is_empty() {
-                found = Some(StyleId::ExitAnimation);
+                found.exit = true;
             } else if list.0.iter().any(|a| {
                 a.keyframes.transforms().next().is_some()
                     || (a.keyframes.properties().iter())
                         .any(|p| matches!(p, Rotate | Scale | Translate))
             }) {
-                found.get_or_insert(StyleId::Animation);
+                found.animation = true;
             }
             Some(())
         });
     }
-    found.or_else(|| {
-        node_bindings(plan, node)
-            .any(|b| b.is_style(StyleId::PressScale))
-            .then_some(StyleId::PressScale)
-    })
+    (found.animation
+        || found.exit
+        || node_bindings(plan, node).any(|b| b.is_style(StyleId::PressScale)))
+    .then_some(found)
 }
 
 const FONT: &str =

@@ -541,7 +541,7 @@ pub(super) fn draw_exit<const HARDWARE: bool>(
         l.id,
         below,
         false,
-        &Navigation::default(),
+        &picture.navigation,
         native,
         batch,
         &Default::default(),

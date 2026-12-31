@@ -766,6 +766,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     interactions.routed,
                     &parts,
                     Pictures {
+                        previous: receipt.revision,
                         palette,
                         whole,
                         #[cfg(feature = "commands")]

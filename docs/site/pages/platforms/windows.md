@@ -627,7 +627,7 @@ component App:
 
 A change in the middle of a transition turns around from what the window shows. Write `transition` and `animation` as a literal or a choice of literals. With Animation effects off in the system's settings, the window shows the end at once. A window at rest draws no frames.
 
-With the default renderer, give a message `-exact-exit-animation` to fade it out. Its picture, including icons and images, stays over its siblings. The message leaves the layout and the accessibility tree at once and takes no more input. Press Toggle again during the fade and a new message appears while the old one finishes fading.
+With the default renderer, give a message `-exact-exit-animation` to fade it out. Its picture, including icons and images, stays over its siblings. The message leaves the layout and the accessibility tree at once and takes no more input. Press Toggle again during the fade and a new message appears while the old one finishes fading. Hiding the container or closing its dialog ends the fade. In a popover, put the exit on a message inside it. Windows draws the popover itself in a separate layer and refuses an exit on it.
 
 ```contract
 keyframes leave:

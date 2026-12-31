@@ -30,6 +30,7 @@ pub(super) struct Motion {
     /// From the center: pixels across and down, then percentages of the box.
     origin: [f32; 4],
     transitions: Transitions,
+    skip: bool,
     animations: Animations,
     exit: Animations,
     follows: Option<Follow>,
@@ -116,6 +117,7 @@ impl Motion {
             list: None,
             origin: [0.; 4],
             transitions: Transitions::NONE,
+            skip: false,
             animations: Animations::NONE,
             exit: Animations::NONE,
             follows: None,
@@ -164,12 +166,20 @@ impl Motion {
         scene: &exact_scene::Snapshot,
         companion: &TerminalCompanion,
         node: u32,
+        skip: bool,
     ) -> Result<Box<Self>, String> {
         let timeline = style.timeline.as_deref();
         let follows = timeline.and_then(|t| Follow::read(scene, companion, node, t));
         let [x, y, across, down] = style.translate.map(f64::from);
         let [wide, high] = style.scale.map(f64::from);
-        let transitions = crate::desktop_transitions(companion, &style)?;
+        // GTK also uses the declared timing for later hover and focus changes.
+        let transitions = style
+            .transition
+            .as_deref()
+            .map(Transitions::parse)
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(Transitions::NONE);
         let list = |text: Option<String>| {
             let Some(text) = text else {
                 return Ok(Animations::NONE);
@@ -194,6 +204,7 @@ impl Motion {
             visible: style.visible,
             nest: None,
             transitions,
+            skip,
             animations,
             around: None,
             exit,
@@ -1150,9 +1161,8 @@ impl Player {
                 kept: true,
             },
         );
-        let _ = state
-            .engine
-            .set_transitions(key, motion.transitions.clone());
+        let transitions = crate::desktop_transitions(&motion.transitions, motion.skip);
+        let _ = state.engine.set_transitions(key, transitions);
         let sides = (f64::from(size.0), f64::from(size.1));
         state.engine.set_translate_box(key, Some(sides));
         for (property, value) in SLOTS.into_iter().zip([

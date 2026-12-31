@@ -441,3 +441,39 @@ fn a_refused_exit_names_the_exit_and_its_remedy() {
         "{checks:#?}"
     );
 }
+
+#[test]
+fn both_animations_on_an_inline_run_get_a_remedy() {
+    let why = refused(&plan(
+        r#"keyframes slide:
+  to translate="20px 0"
+component App:
+  view:
+    text:
+      text "Link" animation="slide 1s" -exact-exit-animation="slide 1s"
+"#,
+    ));
+    assert!(
+        why.contains("`animation`") && why.contains("`-exact-exit-animation`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_lifted_panel_cannot_leave_in_its_parent() {
+    let why = refused(&plan(
+        r#"keyframes leave:
+  to opacity=0
+component App:
+  view:
+    column:
+      button "Open" popovertarget="p"
+      column id="p" popover="auto" -exact-exit-animation="leave 1s":
+        text "Panel"
+"#,
+    ));
+    assert!(
+        why.contains("popover") && why.contains("`-exact-exit-animation`"),
+        "{why:?}"
+    );
+}
