@@ -14,6 +14,7 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     let mut plan = SelectedPlan::default();
     (plan.worlds, plan.surfaces, plan.shaders) = (true, true, true);
     plan.surface_colours = true;
+    plan.surface_platform = true;
     plan.scene_admission = true;
     let links = emit_links(&plan).1;
     let (_, members) = links
@@ -43,12 +44,15 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     .concat();
     let start = links.find("extension SurfaceView {").unwrap();
     let appearance_hook = &links[start..][..links[start..].find("\n}\n").unwrap() + 3];
+    let (panes, platform) = include_str!("SurfacePanes.swift")
+        .split_once("// Platform colours")
+        .unwrap();
     let source = [
         appearance_hook,
         include_str!("../../../apple/surface/swift/SurfaceView.swift"),
         include_str!("../../../apple/surface/swift/MouseReader.swift"),
         &hooks.map(|name| hook(&links, name)).concat(),
-        include_str!("SurfacePanes.swift"),
+        panes,
         "extension SessionView {",
         between(
             "  func answerMotion",
@@ -172,6 +176,9 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     for (name, from, to) in variants {
         assert!(source.contains(from), "{from}");
         let mut seeded = source.replacen(from, to, 1);
+        if name == "Whole" {
+            seeded.push_str(platform);
+        }
         // UIKit relies on ancestor clipping alone. Exercise it without AppKit's visibleRect.
         if name == "DrawOutside" {
             seeded = seeded.replace("view.bounds.intersects(view.visibleRect)", "true");
@@ -197,7 +204,7 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         "SurfacePanesC",
         &format!("{}\n{appearance}", include_str!("SurfacePanesC.swift")),
     );
-    add("main", &(runs + "}\n"));
+    add("main", &(runs + "  platformInPane()\n}\n"));
     let binary = dir.path().join("panes");
     assert!(compiler.arg("-o").arg(&binary).status().unwrap().success());
     assert!(Command::new(binary).status().unwrap().success());

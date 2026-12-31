@@ -319,7 +319,7 @@ fn an_app_that_hears_only_its_surface_links_the_native_events() {
         "WorldView",
         false,
         false,
-        false,
+        (false, false),
         false,
         "true",
         "send(kind)",
@@ -379,7 +379,7 @@ fn surface_tint_and_appearance() {
     let dir = scratch("surface-colour");
     let sim = crate::simulator::Simulator::fresh_named("d2a-surface-colour-rest").unwrap();
     let source = include_str!("../../tests/SurfaceColour.swift")
-        .replace("// Palette", &surface_palette(false, true, true));
+        .replace("// Palette", &surface_palette(false, (true, true), true));
     let main = dir.path().join("main.swift");
     let probe = dir.path().join("probe");
     for (hook, expected) in [(TRAITS, 0xabcdef_ffu32), ("", 0x123456_ff)] {
@@ -424,5 +424,39 @@ fn only_a_surface_that_can_take_text_links_the_editor() {
             "component App:\n  state typing = false\n  view:\n    canvas {attributes} width=40 height=30\n"
         )).unwrap();
         assert_eq!(surface_editor(&plan), expected, "{attributes}");
+    }
+}
+
+#[test]
+fn only_a_canvas_with_a_name_for_this_host_links_platform_lookup() {
+    let dir = scratch("surface-platform");
+    let entry = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.forma"),
+        "forma board
+
+axes
+  palette = calm | vivid
+
+theme
+  ground = #123456
+    when palette=vivid: -exact-platform-color(web rgb(1, 2, 3), ios named:Blue Clay, #567890)
+  AccentColor = -exact-platform-color(macos controlAccentColor, #112233)
+",
+    )
+    .unwrap();
+    for (token, ios, mac) in [
+        ("ground", true, false),
+        ("AccentColor", false, true),
+        ("#112233", false, false),
+    ] {
+        fs::write(&entry, format!("component App:\n  view:\n    canvas surface=board(a=color(\"{token}\")) height=20\n")).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        for (host, expected) in [("ios", ios), ("macos", mac)] {
+            let enabled = surface_platform(&plan, host);
+            assert_eq!(enabled, expected, "{host} {token}");
+            let swift = surface_palette(host == "macos", (true, enabled), false);
+            assert_eq!(swift.contains("NSSelectorFromString"), expected);
+        }
     }
 }

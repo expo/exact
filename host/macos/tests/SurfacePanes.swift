@@ -270,3 +270,59 @@ final class SessionView: NSView {
         + "Remove one before showing \"terminal\".",
     ]
 }
+
+// Platform colours
+@MainActor func platformInPane() {
+  heard = Heard()
+  let host = SessionView()
+  let window = NSWindow()
+  let view = SurfaceView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+  view.attach(to: host, 1)
+  host.views[1] = view
+  window.contentView = view
+  view.mountIfNeeded()
+  func named(_ name: String) -> UInt64 {
+    Array(name.utf8).withUnsafeBufferPointer {
+      host.surfaceColour(view, 1, .max - 1, $0.baseAddress, $0.count)
+    }
+  }
+  for name in [
+    NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua,
+    .accessibilityHighContrastDarkAqua,
+  ] {
+    let drawing = NSAppearance(named: name)!
+    view.appearance = drawing
+    for (property, colour) in [
+      ("systemMintColor", NSColor.systemMint), ("secondaryLabelColor", .secondaryLabelColor),
+    ] {
+      var expected: UInt64 = 0
+      drawing.performAsCurrentDrawingAppearance {
+        let rgb = colour.usingColorSpace(.sRGB)!
+        for c in [rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent] {
+          expected = expected << 8 | UInt64((min(1, max(0, c)) * 255).rounded())
+        }
+      }
+      precondition(named(property) == expected, property)
+    }
+  }
+  precondition(named("named:Missing") == .max)
+  precondition(named("fixtureAccent") == .max)
+  // Drain pending appearance callbacks before isolating the system-colour notification.
+  var ready = false
+  DispatchQueue.main.async { ready = true }
+  let limit = Date(timeIntervalSinceNow: 2)
+  while !ready && Date() < limit { RunLoop.main.run(mode: .default, before: limit) }
+  precondition(ready)
+  view.turned()
+  precondition(heard.platform == named("controlAccentColor"))
+  let accent = class_getClassMethod(NSColor.self, #selector(getter: NSColor.controlAccentColor))!
+  let fixture = class_getClassMethod(NSColor.self, #selector(getter: NSColor.fixtureAccent))!
+  method_exchangeImplementations(accent, fixture)
+  defer { method_exchangeImplementations(accent, fixture) }
+  NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
+  let deadline = Date(timeIntervalSinceNow: 2)
+  while heard.platform != 0xff00_ffff && Date() < deadline {
+    RunLoop.main.run(mode: .default, before: deadline)
+  }
+  precondition(heard.platform == 0xff00_ffff)
+}

@@ -165,8 +165,50 @@ pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world_surface.h")
 }
 
+/// A role, a token or any of its mode variants can supply the native name.
+pub fn surface_platform(plan: &exact_plan::Plan, host: &str) -> bool {
+    use exact_core_plan::{platform_name, surface_colour, surface_colours};
+    plan.has_surface_colors()
+        && plan
+            .surfaces
+            .iter()
+            .flat_map(|s| s.args.iter())
+            .filter_map(|arg| surface_colour(plan, arg))
+            .flat_map(|text| surface_colours(plan, text))
+            .any(|c| platform_name(&c.own.unwrap_or(c.value), host).is_some())
+}
+
+pub const MAC_SURFACE_TRAITS: &str = r#"
+extension SurfaceView {
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    let center = NotificationCenter.default
+    let change = NSColor.systemColorsDidChangeNotification
+    center.removeObserver(self, name: change, object: nil)
+    if window != nil {
+      center.addObserver(self, selector: #selector(surfaceColoursChanged(_:)), name: change, object: nil)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    surfaceColoursChanged(nil)
+  }
+
+  @objc private func surfaceColoursChanged(_ note: Notification?) {
+    // A scheme command can follow the last scene of a turn. Read after the scope walk.
+    DispatchQueue.main.async { [weak self] in self?.turned() }
+  }
+}
+"#;
+
 pub(super) const TRAITS: &str = r#"
 extension SurfaceView {
+  override func tintColorDidChange() {
+    super.tintColorDidChange()
+    DispatchQueue.main.async { [weak self] in self?.turned() }
+  }
+
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     guard traitCollection.hasDifferentColorAppearance(comparedTo: previous) else { return }
@@ -178,7 +220,7 @@ extension SurfaceView {
 
 /// The callback reads the view synchronously while the session binds its arguments.
 pub fn surface_args_header(prefix: &str) -> String {
-    format!("const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *, void *, uint64_t (*)(void *, uint32_t));\n")
+    format!("const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *, void *, uint64_t (*)(void *, uint32_t, const uint8_t *, size_t));\n")
 }
 
 /// Members of `SessionView` that `SurfaceView.swift` needs. `ready` says when the session takes
@@ -187,7 +229,7 @@ pub fn swift_hooks(
     base: &str,
     shaders: bool,
     events: bool,
-    colours: bool,
+    colours: (bool, bool),
     scopes: bool,
     ready: &str,
     post: &str,
@@ -285,9 +327,9 @@ fn sources(record: &str) -> impl Iterator<Item = PathBuf> + '_ {
         .map(PathBuf::from)
 }
 
-fn surface_palette(mac: bool, enabled: bool, scopes: bool) -> String {
+fn surface_palette(mac: bool, (enabled, platform): (bool, bool), scopes: bool) -> String {
     let signature =
-        "func surfaceColour(_ view: SurfaceView, _ node: UInt32, _ role: UInt32) -> UInt64";
+        "func surfaceColour(_ view: SurfaceView, _ node: UInt32, _ role: UInt32, _ bytes: UnsafePointer<UInt8>? = nil, _ count: Int = 0) -> UInt64";
     if !enabled {
         return format!("{signature} {{ .max }}");
     }
@@ -322,7 +364,11 @@ fn surface_palette(mac: bool, enabled: bool, scopes: bool) -> String {
         (
             r#"var drawing = macViewAppearance(view)
     if let scheme, macAppearanceIsDark(drawing) != scheme {
-      drawing = NSAppearance(named: scheme ? .darkAqua : .aqua)!
+      let high = drawing.name == .accessibilityHighContrastAqua
+        || drawing.name == .accessibilityHighContrastDarkAqua
+      let light: NSAppearance.Name = high ? .accessibilityHighContrastAqua : .aqua
+      let dark: NSAppearance.Name = high ? .accessibilityHighContrastDarkAqua : .darkAqua
+      drawing = NSAppearance(named: scheme ? dark : light)!
     }
     let dark = macAppearanceIsDark(drawing)"#,
             "NSColor",
@@ -362,6 +408,41 @@ fn surface_palette(mac: bool, enabled: bool, scopes: bool) -> String {
     switch role {{
 "#
     );
+    if platform {
+        let classes = exact_forma::apple_class_colours(mac).collect::<Vec<_>>();
+        let asset = if mac {
+            "NSColor(named: NSColor.Name(asset))"
+        } else {
+            "UIColor(named: asset, in: nil, compatibleWith: traits)"
+        };
+        let tint = if mac {
+            ""
+        } else {
+            r#"} else if name == "tintColor" {
+        colour = view.tintColor
+      "#
+        };
+        write!(
+            out,
+            r#"    case .max - 1:
+      guard let bytes else {{ return .max }}
+      let name = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+      if name.hasPrefix("named:") {{
+        let asset = String(name.dropFirst(6))
+        guard let found = {asset} else {{ return .max }}
+        colour = found
+      {tint}}} else {{
+        guard {classes:?}.contains(name) else {{ return .max }}
+        let selector = NSSelectorFromString(name)
+        guard {native}.responds(to: selector),
+          let found = {native}.perform(selector)?.takeUnretainedValue() as? {native}
+        else {{ return .max }}
+        colour = found
+      }}
+"#
+        )
+        .unwrap();
+    }
     let mut tinted = String::from(".max");
     for (index, role) in exact_schema::COLOR_ROLES.iter().enumerate() {
         let property = if mac { role.macos } else { role.ios };
