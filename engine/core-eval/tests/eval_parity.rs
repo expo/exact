@@ -838,3 +838,45 @@ fn adjacent_bindings_charge_the_same_list_without_a_second_visit_table() {
     let large = Value::list(vec![page; 65]);
     assert_eq!(read(large).0, Err(Trap::ValueTooLarge { pc: 5 }));
 }
+
+#[test]
+fn a_measured_callback_preserves_retained_numbers_and_depth() {
+    let (plan, slot, _) = test_plan();
+    for op in [Opcode::Filter, Opcode::Map] {
+        let mut wire = Asm::new();
+        let end = wire.label();
+        wire.load_slot(slot)
+            .each_item(op, end)
+            .load_local(0)
+            .field(u16::from(op == Opcode::Filter))
+            .place(end);
+        let pc = wire.position() as usize;
+        wire.list(1);
+        let code = wire.finish();
+        for steps in [
+            lower(&code).unwrap(),
+            exact_core_eval::lower_linked(&code, |op, _| exact_core_eval::handler(op)).unwrap(),
+        ] {
+            let check = |value| {
+                let row = Value::record(vec![value, Value::Bool(true)]);
+                TestScope::new(vec![Value::list(vec![row; 64])])
+            };
+            let mut scope = check(Value::Number(f64::from_bits(0xfff8_0000_0000_0001)));
+            let raw = Scratch::default().run(&steps, &plan, &mut scope).unwrap();
+            let retained = Scratch::default()
+                .run_retained(&steps, &plan, &mut scope)
+                .unwrap();
+            assert!(!equivalent(&raw, &retained));
+            assert!(equivalent(&exact_core_eval::one_nan(raw), &retained));
+
+            let mut child = Value::Unit;
+            for _ in 0..(63 - usize::from(op == Opcode::Filter)) {
+                child = Value::some(child);
+            }
+            assert_eq!(
+                Scratch::default().run(&steps, &plan, &mut check(child)),
+                Err(Trap::ValueTooDeep { pc })
+            );
+        }
+    }
+}

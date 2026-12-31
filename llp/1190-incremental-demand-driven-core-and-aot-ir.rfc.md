@@ -1271,7 +1271,10 @@ Check short stacks before operand types, at the operator's wire position.
 Record and list instructions move operands directly from the stack into
 shared storage. A size check counts every occurrence against the value
 limit. It caches large nested containers when shared, including contents
-shared through an option. The row allocation test loads ten and then
+shared through an option. A map or filter that has charged at least 64
+nodes can leave its result and size in the same slot when no other reader
+holds the previous collection. Retention skips that result only if the
+measurement saw no NaN. The row allocation test loads ten and then
 100 records with 100 numbers apiece. Each extra row costs at most six
 allocations on average, with the row count and last cell checked after
 each load.
