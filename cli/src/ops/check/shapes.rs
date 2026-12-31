@@ -62,7 +62,8 @@ pub(in crate::ops) fn explain(
     shapes.report(cwd, entry, host, &signatures, findings)
 }
 
-/// Explain the refusals of `exact test`, which can run the tests of several apps.
+/// Explain the refusals of `exact test`, which can run the tests of several apps. Each app is
+/// explained by itself, because two of them can have an error in the same place.
 pub(in crate::ops) fn explain_tests(cwd: &Path, findings: &mut Vec<Diagnostic>) {
     let app = |d: &Diagnostic| {
         // The type checker names the file in full, and the contract compiler in a range.
@@ -74,11 +75,24 @@ pub(in crate::ops) fn explain_tests(cwd: &Path, findings: &mut Vec<Diagnostic>) 
         let mut entries = folder.ancestors().map(|folder| folder.join("app.contract"));
         entries.find(|entry| entry.is_file())
     };
-    let found = findings.iter().filter(|d| refused(d));
-    let apps: BTreeSet<_> = found.filter_map(app).collect();
-    for entry in apps {
-        explain(cwd, &entry, None, findings);
+    let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok() == b.canonicalize().ok();
+    let mut apps: Vec<(PathBuf, Vec<Diagnostic>)> = Vec::new();
+    let mut rest = Vec::new();
+    for d in std::mem::take(findings) {
+        let Some(entry) = app(&d) else {
+            rest.push(d);
+            continue;
+        };
+        match apps.iter_mut().find(|(known, _)| same(known, &entry)) {
+            Some((_, found)) => found.push(d),
+            None => apps.push((entry, vec![d])),
+        }
     }
+    for (entry, mut found) in apps {
+        explain(cwd, &entry, None, &mut found);
+        findings.append(&mut found);
+    }
+    findings.append(&mut rest);
 }
 
 /// Whether `d` can be about a shape. A build is also refused for its signing or a missing tool,
@@ -468,13 +482,16 @@ impl Shapes {
                 }
             }
             let texts: Vec<_> = apart.into_iter().map(|apart| apart.text).collect();
+            // The type checker compares every function with the declared shape.
+            let mut sources = names.clone();
+            sources.extend(uses.iter().map(|used| used.source.clone()));
             self.problems.push(Problem {
                 message: format!(
                     "One `{name}` cannot fit {}. {}. Give one of them a shape of its own.",
                     listed(&names),
                     texts.join(". ")
                 ),
-                sources: names,
+                sources,
                 missing,
                 range,
                 fixed: false,
@@ -719,7 +736,6 @@ impl Shapes {
                 .collect(),
         );
         let mut found = Vec::new();
-        let mut declared = Vec::new();
         for problem in problems {
             for source in &problem.sources {
                 for d in findings.iter_mut() {
@@ -742,22 +758,21 @@ impl Shapes {
                         own.range = error.range.clone();
                         findings.push(own);
                     }
-                    declared.extend(problem.fixed.then_some(error));
                 }
                 continue;
             }
             let mut own = Diagnostic::new(ids::CHECK_FINDING, problem.message);
             let function = signatures[&problem.sources[0]].at;
             own.range = problem.range.or_else(|| position(cwd, entry, function));
-            if problem.fixed {
+            if problem.fixed && repaired.is_some() {
                 own = own.fix(fix.clone());
             }
             found.push(own);
         }
         for d in findings.iter_mut() {
             let edits = |fix: &Fix| matches!(fix.action, exact_diag::Action::Edit { .. });
-            let fixed = repaired.as_ref().unwrap_or(&declared);
-            if !d.fixes.iter().any(edits) && fixed.iter().any(|error| reports(d, error)) {
+            let mut fixed = repaired.iter().flatten();
+            if !d.fixes.iter().any(edits) && fixed.any(|error| reports(d, error)) {
                 d.fixes.insert(0, fix.clone());
             }
         }

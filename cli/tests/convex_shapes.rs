@@ -895,6 +895,146 @@ fn a_missing_type_of_an_imported_shape_repairs_the_whole_app() {
     assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
 }
 
+#[test]
+fn an_argument_keeps_a_field_that_the_answer_lost() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let ts = guide("Let Exact write the shapes", "app.ts");
+    let (head, _) = ts.split_once("export const tasks").unwrap();
+    let ts = format!(
+        "{head}export const tasks = () => client.live(api.tasks.list, {{}})\n\
+         export const add = (task: {{ _id: string; note: string }}) => client.mutation(api.tasks.add, {{ task }})\n"
+    );
+    let contract = "type Task = { _id: string, note: string }\n\ncomponent App:\n  resource list = tasks() as shape Task[] else empty()\n  mutation added as shape string\n  action save(task: Task):\n    send added = add(task)\n  view:\n    column:\n      for task in list key=task._id:\n        button \"Save\" press=save(task)\n";
+    let api = r#"tasks: {
+  list: F<"query", "public", {}, { _id: string }[]>
+  add: F<"mutation", "public", { task: { _id: string; note: string } }, string>
+}"#;
+    let app = app(&ts, contract, r#""tasks","add""#, api);
+    let found = check(&app);
+    assert_eq!(
+        said(&found),
+        "One `Task` cannot fit `tasks` and `add`. `note` is in what `add` takes, but not in what `tasks` answers. Give one of them a shape of its own."
+    );
+    assert!(found.findings[0].fixes.is_empty());
+}
+
+#[test]
+fn a_disagreement_names_the_function_that_has_the_other_type() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let ts = guide("Let Exact write the shapes", "app.ts");
+    let (head, _) = ts.split_once("export const tasks").unwrap();
+    let ts = ["a", "b", "c"].iter().fold(head.to_owned(), |ts, name| {
+        ts + &format!("export const {name} = () => client.live(api.tasks.{name}, {{}})\n")
+    });
+    let contract = "type Task = { _id: string }\n\ncomponent App:\n  resource first = a() as shape Task[] else empty()\n  resource second = b() as shape Task[] else empty()\n  resource third = c() as shape Task[] else empty()\n  view:\n    column:\n      for task in first key=task._id:\n        text task._id\n";
+    let answer = |name: &str, more: &str| {
+        format!("  {name}: F<\"query\", \"public\", {{}}, {{ _id: string{more} }}[]>\n")
+    };
+    let api = format!(
+        "tasks: {{\n{}{}{}}}",
+        answer("a", ""),
+        answer("b", "; open?: boolean"),
+        answer("c", "; open: string")
+    );
+    let third = app(&ts, contract, r#""a","b","c""#, &api);
+    assert_eq!(
+        said(&check(&third)),
+        "One `Task` cannot fit `b` and `c`. `open` is `bool?` in what `b` answers and `string` in what `c` answers. Give one of them a shape of its own."
+    );
+    // The errors of all three are explained, also of the one that the message does not name.
+    let api = api
+        .replacen("_id: string }", "_id: string; open: boolean }", 1)
+        .replace("open?:", "open:");
+    let contract = contract.replacen("_id: string }", "_id: string, open: string }", 1);
+    let third = app(&ts, &contract, r#""a","b","c""#, &api);
+    assert_eq!(
+        said(&check(&third)),
+        "One `Task` cannot fit `a` and `c`. `open` is `bool` in what `a` answers and `string` in what `c` answers. Give one of them a shape of its own."
+    );
+}
+
+#[test]
+fn a_fix_that_would_leave_a_name_clash_is_not_offered() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let style = "style Task:\n  padding=12\n\n";
+    let body = component(guide("Let Exact write the shapes", "app.contract"));
+    let body = body
+        .replace("        button", "        Board()\n        button")
+        .replace("column:", "column class=Task:");
+    let app = tasks(&format!(
+        "use Board from \"./board.contract\"\n\n{style}{body}"
+    ));
+    let board = format!("{style}component Board:\n  resource other = tasks() as shape Task[] else empty()\n  view:\n    column class=Task:\n      for task in other key=task._id:\n        text task.text\n");
+    fs::write(app.path().join("board.contract"), board).unwrap();
+    let found = check(&app);
+    assert!(said(&found).contains("Declare `Task`"), "{}", said(&found));
+    assert!(
+        found.findings.iter().all(|d| d.fixes.is_empty()),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn verify_corrects_the_shapes_of_an_app_in_another_folder() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = tasks(guide("Let Exact write the shapes", "app.contract"));
+    backend(&app, &TASKS.replacen("text: string", "title: string", 1));
+    let above = app.path().parent().unwrap();
+    let folder = app.path().file_name().unwrap().to_str().unwrap();
+    let found = exact_cli::run(&["verify".into(), folder.into()], above);
+    let range = found.findings[0].range.as_ref().unwrap();
+    assert_eq!(range.file, format!("{folder}/app.contract"));
+    let records = serde_json::to_string(&found.findings).unwrap();
+    fs::write(app.path().join("verify.json"), records).unwrap();
+    let fixed = exact_cli::run(&["fix".into(), format!("{folder}/verify.json")], above);
+    assert_eq!(fixed.verdict, Verdict::Pass, "{}", fixed.text);
+    let written = fs::read_to_string(app.path().join("app.contract")).unwrap();
+    assert!(written.contains("title: string"), "{written}");
+}
+
+#[test]
+fn a_test_of_two_apps_keeps_the_errors_of_each() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let above = TempDir::new().unwrap();
+    let ts = guide("Let Exact write the shapes", "app.ts");
+    let line = ts
+        .lines()
+        .position(|line| line.starts_with("export const tasks"));
+    // The other app has an error of its own in the same place, and no backend that explains it.
+    let other = format!(
+        "{}export const tasks = () => 5\nexport const add = (task: {{ text: string }}) => task.text\n",
+        "\n".repeat(line.unwrap())
+    );
+    for (folder, ts) in [("one", ts), ("two", other.as_str())] {
+        let app = tasks(guide("Let Exact write the shapes", "app.contract"));
+        backend(&app, &TASKS.replacen("text: string", "title: string", 1));
+        fs::write(app.path().join("app.ts"), ts).unwrap();
+        if folder == "two" {
+            let json = fs::read_to_string(app.path().join("app.json")).unwrap();
+            let json = json.replace(r#""env":["CONVEX_URL"],"#, "");
+            fs::write(app.path().join("app.json"), json).unwrap();
+        }
+        let test = "test \"adds\":\n  tap \"Add\"\n";
+        fs::write(app.path().join("app.test.contract"), test).unwrap();
+        fs::rename(app.keep(), above.path().join(folder)).unwrap();
+    }
+    let args = ["test", "one/app.test.contract", "two/app.test.contract"].map(String::from);
+    let found = said(&exact_cli::run(&args, above.path()));
+    assert!(found.contains("`Task` is old."), "{found}");
+    assert!(!found.contains("one/app.ts("), "{found}");
+    assert!(found.contains("two/app.ts("), "{found}");
+}
+
 /// Ends the server also when the test fails.
 struct Server(std::process::Child);
 

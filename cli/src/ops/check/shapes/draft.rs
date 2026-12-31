@@ -46,9 +46,10 @@ pub(super) fn errors(entry: &Path, host: Option<&str>, files: &[Source]) -> Vec<
     places(&compile(entry, host, files, &texts), files, &texts)
 }
 
-/// Compile the app with `drafts` and return those of its errors that they repair, in any file, or
-/// none if the compiler does not get as far. A file that has to name a type of another file gets
-/// the compiler's own edit of its `use` lines, as a part of the fix.
+/// Compile the app with `drafts` and return those of its errors that they repair, in any file. It
+/// is none if they bring an error that hides the others, such as a `use` that cannot name a type.
+/// A file that has to name a type of another file gets the compiler's own edit of its `use` lines,
+/// as a part of the fix.
 pub(super) fn repaired<'a>(
     entry: &Path,
     host: Option<&str>,
@@ -63,7 +64,12 @@ pub(super) fn repaired<'a>(
         report = compile(entry, host, files, &texts);
     }
     let after = places(&report, files, &texts);
-    if after.iter().any(|error| error.early) {
+    let known = |new: &Place| {
+        errors
+            .iter()
+            .any(|e| (e.file, &e.id) == (new.file, &new.id))
+    };
+    if after.iter().any(|error| error.early && !known(error)) {
         return None;
     }
     let left = |error: &&Place| {

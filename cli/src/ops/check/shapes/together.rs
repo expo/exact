@@ -14,6 +14,9 @@ pub(super) struct Use {
 pub(super) struct Apart {
     pub(super) text: String,
     pub(super) sources: [String; 2],
+    path: String,
+    /// Whether both have the field, with types that no field holds.
+    types: bool,
 }
 
 /// What the declared shape has for a field, or none if it lacks the field.
@@ -155,19 +158,37 @@ impl Shapes {
                 shape: record,
             })
         };
-        let mut apart = Vec::new();
-        let mut fields = first.fields.clone();
-        for next in rest {
+        let compare = |first: &Use, next: &Use, fields: &[Field]| {
+            let mut apart = Vec::new();
             let mut pair = Pair {
                 first,
                 next,
                 apart: &mut apart,
             };
-            if next.argument == first.argument {
-                fields = pair.join(&fields, &next.fields, "", &declared);
+            let joined = if next.argument == first.argument {
+                Some(pair.join(fields, &next.fields, "", &declared))
             } else {
-                pair.passes(&fields, &declared);
+                pair.passes(fields, &declared);
+                None
+            };
+            (joined, apart)
+        };
+        let mut apart = Vec::new();
+        let mut fields = first.fields.clone();
+        for (i, next) in rest.iter().enumerate() {
+            let (joined, mut found) = compare(first, next, &fields);
+            fields = joined.unwrap_or(fields);
+            // The type in `fields` can be that of a later function than the first.
+            for found in found.iter_mut().filter(|found| found.types) {
+                let earlier = uses[..=i].iter();
+                let mut pairs = earlier
+                    .filter(|used| used.argument == first.argument)
+                    .flat_map(|used| compare(used, next, &used.fields).1);
+                if let Some(pair) = pairs.find(|pair| pair.types && pair.path == found.path) {
+                    *found = pair;
+                }
             }
+            apart.extend(found);
         }
         (Some(fields), apart)
     }
@@ -198,6 +219,8 @@ impl Pair<'_> {
         self.apart.push(Apart {
             text,
             sources: [self.first.source.clone(), self.next.source.clone()],
+            path: path.to_owned(),
+            types: first.is_some() && next.is_some(),
         });
     }
 
@@ -318,7 +341,7 @@ impl Pair<'_> {
                     let missing = (field.optional || field.undefined) && !wanted.optional;
                     !missing && passes(&field.ty, &wanted.ty)
                 }
-                None => wanted.optional || declared(&wanted.name).is_some(),
+                None => wanted.optional || declared(&wanted.name).is_some_and(|kept| kept.default),
             };
             if !fits {
                 self.differ(&wanted.name, field, Some(wanted));
