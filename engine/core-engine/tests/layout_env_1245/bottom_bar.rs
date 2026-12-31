@@ -99,3 +99,60 @@ component App:
     sync_snapshot(&mut engine, &mut scene);
     assert_eq!(margins(&scene), (3., 3., 5., 5.));
 }
+
+#[test]
+fn sheet_reserves_the_bar_inside_the_safe_area_and_above_the_keyboard() {
+    let plan = compile(
+        r##"
+routes nav:
+  home "/"
+    sheet "/sheet" modal
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" interactive-widget="resizes-content":
+      for e in stack(nav) key=e.id:
+        if e.name == "sheet":
+          column testId="sheet" navigationKey=`${e.id}` navigationScroll="list" position="absolute" inset=0:
+            scroll testId="list" id="list" flex=1 min-height=0:
+              column height=1200
+            row testId="bar" position="absolute" left=0 right=0 bottom=0 height=48 -exact-scroll-content-inset="bottom #list":
+              text "Done"
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0
+"##,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(951., 669.).viewport())).unwrap();
+    engine.open("/sheet").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let sheet = mounted(&mut engine, &scene, "sheet");
+    let list = node_id(&mut engine, "list");
+    let report = OwnerSample {
+        width: 402.,
+        height: 470.,
+        cover: 0,
+        safe_area: SafeAreaInsets {
+            bottom: 34.,
+            ..Default::default()
+        },
+    };
+    for (keyboard, edge) in [(None, 436.), (Some(190.), 280.), (None, 436.)] {
+        assert_eq!(
+            engine.update_controller(sheet, report, keyboard, [16., 16.]),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "list"),
+            (0., 0., 402., edge)
+        );
+        assert_eq!(
+            node_frame(&mut engine, &scene, "bar"),
+            (0., edge - 48., 402., 48.)
+        );
+        let (policy, _) = scene.row::<ScrollPolicy>(list).unwrap();
+        assert_eq!((policy.content_bottom, policy.vertical_bottom), (48., 48.));
+        let terms = engine.scroll_terms(scene.header.revision, list).unwrap();
+        assert_eq!(terms.keyboard.bottom, 0.);
+    }
+}
