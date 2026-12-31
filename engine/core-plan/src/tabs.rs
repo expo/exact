@@ -977,6 +977,14 @@ fn facts_of(
     let mut stack: Vec<(&Node<Value>, Option<u32>, bool)> =
         nodes.iter().rev().map(|n| (n, None, true)).collect();
     while let Some((n, up, direct)) = stack.pop() {
+        // The sites required to render cover the whole path to each
+        // selection input. Only the render knows the holes and row wrappers.
+        if holes.is_empty()
+            && n.declaration != crate::lists::VIEW
+            && !tabbed.read.contains(&Site::Node(n.declaration))
+        {
+            continue;
+        }
         let mut entry = Entry::default();
         for (field, value) in &n.fields {
             let read = match field {

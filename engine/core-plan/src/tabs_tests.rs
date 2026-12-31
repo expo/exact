@@ -98,7 +98,11 @@ fn a_panel_no_tab_names_opens_beside_the_one_its_root_chooses() {
         "        if true\n",
         "        if true\n          button height=24 aria-controls=\"panel-b\" aria-selected=true aria-label=\"Go\"\n",
     );
-    for source in [source, &shortcut] {
+    let nested = shortcut.replace(
+        "          button height=24 aria-controls",
+        "          column role=\"note\"\n            text \"Choices\"\n            button height=24 aria-controls",
+    );
+    for source in [source, &shortcut, &nested] {
         let s = panel_windows(&contract::compile(source).unwrap());
         let open = ["first", "a", "b", "last"].map(|n| s.target(&format!("body-{n}")).is_some());
         assert_eq!(open, [true, false, true, true], "{source}");

@@ -1570,9 +1570,12 @@ value can be any role. Selection reads `aria-controls` only on a tab or a
 node with `aria-selected`.
 If one call fills a shared component's slot with a tab, a list
 that calls the same component can render again even with a plain text fill.
-Unrelated sites can stand (`rows_stand_while_a_tab_waits`). A panel that
-starts to wait takes one complete pass first. Each selection pass reads the
-panel order once per navigation root. A panel outside that order opens even
+Unrelated sites can stand (`rows_stand_while_a_tab_waits`). When reading
+rendered rows, selection skips those same subtrees. It still visits
+synthetic row wrappers and walks the whole occurrence when a nested
+region fills a hole, since only the render identifies those sites.
+A panel that starts to wait takes one complete pass first. Each selection
+pass reads the panel order once per navigation root. A panel outside that order opens even
 after the root has made its choice. The selection tree can omit unrelated
 roles and IDs, preserving which children are direct. A selected control
 can name a panel regardless of its role. Window size invalidation and
