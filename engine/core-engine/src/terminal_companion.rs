@@ -14,6 +14,7 @@ use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
 mod details;
+pub use details::ActiveDescendant;
 mod facts;
 mod input;
 #[cfg(feature = "gtk-video")]
@@ -387,6 +388,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || text(columns, PropId::Title).is_some()
                 || text(columns, PropId::AccessibilityLive) != prev.live
                 || text(columns, PropId::AccessibilityControls) != prev.controls
+                || text(columns, PropId::AccessibilityActiveDescendant) != prev.active_descendant
                 || href(row) != prev.href
                 || string(row, StringProperty::ImageSource)
                     != prev.image_source

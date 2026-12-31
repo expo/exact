@@ -1,5 +1,5 @@
 //! Why Linux cannot run an app, and what in the plan each reason is about.
-use exact_core_plan::{binding_closed_values, AdmissionSite};
+use exact_core_plan::{binding_closed_values, vocab::NodeType, AdmissionSite};
 use exact_plan::{BindingsRow, Plan, Value};
 use std::collections::BTreeSet;
 
@@ -135,4 +135,12 @@ pub(super) fn plain_border(p: &Plan, b: &BindingsRow) -> bool {
 /// button. Another word names a shape that Linux would not show.
 pub(super) fn desktop_cursor(p: &Plan, b: &BindingsRow) -> bool {
     only(p, b, &["auto", "default", "pointer"])
+}
+
+/// Whether this is the `tabindex` of a button that Tab stops at or passes over, such as an option
+/// whose field keeps the focus.
+pub(super) fn button_stop(p: &Plan, on: NodeType, tab: &BindingsRow) -> bool {
+    let known = |v: &_| matches!(v, Value::Number(n) if *n <= 0.);
+    matches!(on, NodeType::Pressable | NodeType::Control)
+        && exact_core_plan::literal_values(p, tab).is_some_and(|all| all.iter().all(known))
 }

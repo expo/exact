@@ -842,13 +842,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             match PropId::from_wire(prop.id) {
                 Some(PropId::TabIndex) => {
-                    if kind != NodeType::View
-                        || literal(PropId::SemanticTag, "dialog")
-                        || has(PropId::Popover)
-                        || exact_core_plan::binding_literal_value(p, &prop)
-                            != Some(exact_plan::Value::Number(0.))
+                    if !refusal::button_stop(p, kind, &prop)
+                        && (kind != NodeType::View
+                            || literal(PropId::SemanticTag, "dialog")
+                            || has(PropId::Popover)
+                            || exact_core_plan::binding_literal_value(p, &prop)
+                                != Some(exact_plan::Value::Number(0.)))
                     {
-                        return Err("On Linux, put literal `tabindex=0` on an ordinary view or remove `tabindex`.".into());
+                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button, or remove `tabindex`.".into());
                     }
                     checked_bindings.insert(id.0);
                 }
@@ -1289,6 +1290,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
                         | AccessibilityActions
+                        | AccessibilityActiveDescendant
                         | AccessibilityDetails
                         | Interestfor
                         | AccessibilityHeadingLevel

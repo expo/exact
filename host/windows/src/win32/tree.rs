@@ -400,6 +400,28 @@ impl Node {
     }
 }
 
+impl Node {
+    fn elements<'a>(&self, all: impl Iterator<Item = &'a Element>) -> VARIANT {
+        let providers = all.map(|e| {
+            let node = Node {
+                root: self.root.clone(),
+                id: e.id,
+                closing: false,
+            };
+            ComObject::new(node).to_interface::<IRawElementProviderSimple>()
+        });
+        elements(&providers.collect::<Vec<_>>()).unwrap_or_default()
+    }
+
+    fn controls(&self, tree: &Tree) -> VARIANT {
+        let mut all = tree.controls(self.id).peekable();
+        match all.peek() {
+            Some(_) => self.elements(all),
+            None => VARIANT::default(),
+        }
+    }
+}
+
 impl Node_Impl {
     fn pattern<T: Interface>(&self) -> Result<IUnknown>
     where
@@ -422,7 +444,8 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
 
     #[allow(non_upper_case_globals)]
     fn GetPatternProvider(&self, id: UIA_PATTERN_ID) -> Result<IUnknown> {
-        let (kind, bits, ranged) = self.read(|e, _| (e.kind, e.state, e.range.is_some()))?;
+        let (kind, bits, ranged, combo) =
+            self.read(|e, _| (e.kind, e.state, e.range.is_some(), e.combo))?;
         let folds = bits & (state::EXPANDED | state::COLLAPSED) != 0;
         match (id, kind) {
             // The editor knows the caret, the selection and the composition.
@@ -435,10 +458,12 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 self.pattern::<IWindowProvider>()
             }
             (UIA_TogglePatternId, Kind::Toggle) => self.pattern::<IToggleProvider>(),
-            (UIA_SelectionItemPatternId, Kind::Tab | Kind::Radio) => {
+            (UIA_SelectionItemPatternId, Kind::Tab | Kind::Radio | Kind::Option) => {
                 self.pattern::<ISelectionItemProvider>()
             }
-            (UIA_ExpandCollapsePatternId, _) if kind == Kind::Choice || folds && kind.presses() => {
+            (UIA_ExpandCollapsePatternId, _)
+                if kind == Kind::Choice || folds && (combo || kind.presses()) =>
+            {
                 self.pattern::<IExpandCollapseProvider>()
             }
             (UIA_ValuePatternId, Kind::Field { secure: false } | Kind::Choice) => {
@@ -459,7 +484,9 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
     #[allow(non_upper_case_globals)]
     fn GetPropertyValue(&self, id: UIA_PROPERTY_ID) -> Result<VARIANT> {
         self.read(|e, tree| match id {
+            UIA_ControlTypePropertyId if e.combo => UIA_ComboBoxControlTypeId.0.into(),
             UIA_ControlTypePropertyId => control(e.kind).0.into(),
+            UIA_ControllerForPropertyId => self.controls(tree),
             #[cfg(feature = "web")]
             UIA_NamePropertyId if e.kind == Kind::Page => {
                 let says = super::frames::says(self.root.hwnd, self.id.node);
@@ -489,7 +516,7 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
             UIA_OrientationPropertyId => orientation(e).0.into(),
             UIA_LiveSettingPropertyId => live(e).0.into(),
             UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId => match (e.kind, e.parent) {
-                (Kind::Row, Some(list)) => {
+                (Kind::Row | Kind::Option, Some(list)) => {
                     let rows = &tree.items[list as usize].children;
                     let place = rows.iter().position(|&i| tree.items[i as usize].id == e.id);
                     let first = id == UIA_PositionInSetPropertyId;
@@ -507,15 +534,7 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 if offered.peek().is_none() || !self.root.names_actions(id) {
                     return VARIANT::default();
                 }
-                let buttons = offered.map(|button| {
-                    let button = Node {
-                        root: self.root.clone(),
-                        id: button.id,
-                        closing: false,
-                    };
-                    ComObject::new(button).to_interface::<IRawElementProviderSimple>()
-                });
-                elements(&buttons.collect::<Vec<_>>()).unwrap_or_default()
+                self.elements(offered)
             }
         })
     }
@@ -578,7 +597,7 @@ fn control(kind: Kind) -> UIA_CONTROLTYPE_ID {
         Kind::Spin => UIA_SpinnerControlTypeId,
         Kind::Choice => UIA_ComboBoxControlTypeId,
         Kind::List => UIA_ListControlTypeId,
-        Kind::Row => UIA_ListItemControlTypeId,
+        Kind::Row | Kind::Option => UIA_ListItemControlTypeId,
         Kind::Dialog => UIA_WindowControlTypeId,
         Kind::Scroller | Kind::Page => UIA_PaneControlTypeId,
         Kind::Group => UIA_GroupControlTypeId,
@@ -821,6 +840,7 @@ impl Node_Impl {
         }
         match expanded == open {
             true => Ok(()),
+            false if self.read(|e, _| e.combo)? => self.act(Action::Unfold(open)),
             false if open => self.act(Action::Press),
             false => self.act(Action::Collapse),
         }
@@ -1037,8 +1057,10 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
         if opened == Some(id) {
             event(UIA_Window_WindowOpenedEventId);
         }
-        // Windows reports the focus of the editor's own window.
-        if e.focused && node.editor().is_none() && root.active() {
+        // Windows reports the focus of the editor's own window, but not that it comes back from the
+        // option that the field named.
+        let reports = node.editor().is_none() || previous.defers(id);
+        if e.focused && reports && root.active() {
             if active || !last.is_some_and(|p| p.focused) {
                 event(UIA_AutomationFocusChangedEventId);
             }
@@ -1105,6 +1127,11 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
                 }
             }
         }
+        let controls = |tree: &Tree| tree.controls(id).map(|e| e.id).collect::<Vec<_>>();
+        if controls(&previous) != controls(&tree) {
+            let now = node.controls(&tree);
+            turned(UIA_ControllerForPropertyId, VARIANT::default(), now);
+        }
         if p.enabled != e.enabled {
             turned(UIA_IsEnabledPropertyId, p.enabled.into(), e.enabled.into());
         }
@@ -1117,6 +1144,11 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
             ),
             (
                 Kind::Tab,
+                state::SELECTED,
+                UIA_SelectionItemIsSelectedPropertyId,
+            ),
+            (
+                Kind::Option,
                 state::SELECTED,
                 UIA_SelectionItemIsSelectedPropertyId,
             ),

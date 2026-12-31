@@ -58,6 +58,8 @@ mod sets;
 #[path = "text_selection.rs"]
 mod text_selection;
 
+#[path = "active.rs"]
+mod active;
 #[path = "sizes.rs"]
 mod sizes;
 #[path = "spin.rs"]
