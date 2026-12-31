@@ -1,6 +1,6 @@
 # Focus and Select on tvOS
 
-This trial (LLP 1172.015 E13) runs one scorekeeper. It uses the Contract compiler, Apple session, generated scene records and Apple snapshot. UIKit owns directional focus, native button actions and the root Menu gesture. The session runs off the main thread and receives the acknowledgement after the display transaction completes.
+This trial (LLP 1172.015 E13) runs a standalone scorekeeper or a game with a live score. It uses the Contract compiler, Apple session, generated scene records and Apple snapshot. UIKit owns directional focus, native button actions and the root Menu gesture. The session runs off the main thread and receives the acknowledgement after the display transaction completes.
 
 The experiment covers one fixed viewport, single-line text and system buttons. It leaves device distribution, accessibility qualification, resizing, navigation and general app admission open. It adds no target to the beta CLI.
 
@@ -42,18 +42,22 @@ target/play-score target/score.plan
 
 ## Put the score over ChronoBounce
 
-Use an Apple silicon Mac with the Xcode Metal toolchain, XcodeGen and a tvOS simulator runtime. Boot an Apple TV simulator at 1080p and set `TV` to its identifier. Run the compile steps above first to define `scene_dir` and produce the score plan.
+Use an Apple silicon Mac with the Xcode Metal toolchain, XcodeGen and a tvOS simulator runtime. Boot an Apple TV simulator at 1080p and set `TV` to its identifier. Run the compile steps above first to define `scene_dir` and build the Contract compiler.
 
-The game uses the same Metal view and scene lifecycle as iOS. The scorekeeper owns its score. Its buttons update Contract state independently of the game. This example has no motion or haptic output and does not package a device app.
+The game uses the same Metal view and scene lifecycle as iOS. In [game.contract](game.contract), the HUD reads `exactSurface("world")`. Press Right to focus Rewind, then Select to send `postMessage("rewind", "world")`. ChronoBounce adds 50 points and publishes the score. Reset clears it. The host draws the game edge to edge and lays out the HUD inside the safe area.
+
+This simulator example has no motion or haptic output, device archive, layered icon or Top Shelf image.
 
 ```sh
 triple=aarch64-apple-tvos-sim
 rustup target add "$triple"
-RUSTFLAGS="--cfg exact_apple_world" cargo rustc --locked -p exact-apple-session --lib --crate-type staticlib --target "$triple" \
+target/debug/contract build "$trial/game.contract" --target tvos -o target/game.plan
+RUSTFLAGS="--cfg exact_apple_world --cfg exact_core_product --cfg exact_core_dynamic" cargo rustc --locked -p exact-apple-session --lib --crate-type staticlib --target "$triple" \
   --message-format=json-render-diagnostics > target/score-build.jsonl
 cargo run --locked -p exact-apple-tool --example tvos
 scene=$(scene_dir)
-cp "$scene/Scene.h" "$scene/Scene.swift" target/score.plan "$trial/project.yml" target/tvos/
+cp "$scene/Scene.h" "$scene/Scene.swift" "$trial/project.yml" target/tvos/
+cp target/game.plan target/tvos/score.plan
 xcodegen generate --spec target/tvos/project.yml
 xcodebuild -project target/tvos/Score.xcodeproj -scheme Score -destination "id=$TV" \
   -derivedDataPath target/tvos/build build
