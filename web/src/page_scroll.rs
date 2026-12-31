@@ -75,29 +75,44 @@ const DIALOG_FIXED: &str = concat!(
     page!(),
     ") dialog:modal{position:fixed!important}",
 );
-// The window belongs to the presenter while a modal visit is open. The modal is as high as the window
-// at most, wherever its app puts it, and scrolls what does not fit.
-const MODAL_LOCK: &str =
-    "html:has([data-route-modal]:not([inert],[navigationpresentation=fullscreen])){overflow:hidden}";
-const MODAL_CSS: &str = "[data-route-modal]:not([navigationpresentation=fullscreen]){position:fixed!important}\
-     @layer{[data-route-modal]:not([navigationpresentation=fullscreen]){max-height:100dvh;overflow:auto}}";
+// The window belongs to the presenter while a modal visit is open.
+const MODAL_LOCK: &str = concat!(
+    "html:has([data-route-presenter] ",
+    page!(),
+    "){overflow:hidden}"
+);
+/// A modal visit over a document scroller, or over one such modal. Over any other page it keeps the
+/// place that its app gives it.
+macro_rules! modal {
+    () => {
+        ":is(:has([data-exact-scroll-document]):not([data-route-modal]),:has([data-exact-scroll-document]):not([data-route-modal])+[data-route-modal]:not([navigationpresentation=fullscreen]))+[data-route-modal]:not([navigationpresentation=fullscreen])"
+    };
+}
+// The modal is as high as the window at most, wherever its app puts it, and scrolls what does not fit.
+const MODAL_CSS: &str = concat!(
+    modal!(),
+    "{position:fixed!important}@layer{",
+    modal!(),
+    "{max-height:100dvh;overflow:auto}}"
+);
 
 /// Modal visits without a vertical place would open under the whole presenter, so they fill the window.
 fn unplaced_modals(plan: &Plan) -> String {
+    use StyleId::{Bottom, InsetBlockEnd, InsetBlockStart, Top};
     let sites: Vec<_> = plan
         .nodes
         .iter()
         .enumerate()
         .filter(|(site, node)| {
             crate::routes::split::owns_modal_presentation(plan, *site)
-                && first_style(plan, node, StyleId::Top).is_none()
-                && first_style(plan, node, StyleId::Bottom).is_none()
+                && [Top, Bottom, InsetBlockStart, InsetBlockEnd]
+                    .into_iter()
+                    .all(|edge| first_style(plan, node, edge).is_none())
         })
         .map(|(id, _)| format!(r#"[data-k=n{id}],[data-k^="n{id}["],[data-k^="n{id}:"]"#))
         .collect();
     optional(!sites.is_empty(), || {
-        let modal = "[data-route-modal]:not([navigationpresentation=fullscreen])";
-        format!("@layer{{{modal}:is({}){{inset:0}}}}", sites.join(","))
+        format!("@layer{{{}:is({}){{inset:0}}}}", modal!(), sites.join(","))
     })
 }
 

@@ -7,6 +7,8 @@ export function modalPresenter(published) {
     viewer "/viewer" render=build ViewerScreen
   tab other "/other" render=build OtherScreen
   second "/second" render=build SecondScreen
+  docked "/docked" render=build DockedScreen
+  plain "/plain" render=build PlainScreen
   full "/full" render=build FullScreen
   notfound render=build FeedScreen
 
@@ -22,7 +24,7 @@ component App:
     close
   view:
     view navigationKey=\`\${top(nav).id}\` navigate=follow:
-      view position="relative" width="100%" min-height="100dvh":
+      view position="relative" width="100%" max-width=600 min-height="100dvh":
         outlet
       row role="tablist" position="fixed" display="none":
         for t in nav.tabs key=t.name:
@@ -38,6 +40,8 @@ component FeedScreen(entry: Entry):
         column width="100%":
           button "Open Viewer" press=open("/viewer")
           button "Open Second" press=open("/second")
+          button "Open Docked" press=open("/docked")
+          button "Open Plain" press=open("/plain")
           button "Open Full" press=open("/full")
           for i in range(60) key=i:
             row height=40 testId=\`row-\${i}\`:
@@ -71,6 +75,20 @@ component SecondScreen(entry: Entry):
       for i in range(50) key=i:
         row height=40 min-height=40:
           text \`Second \${i}\`
+
+component DockedScreen(entry: Entry):
+  inject:
+    close: action
+  view:
+    column navigationPresentation="modal" position="fixed" inset-block-end=0 width="100%" testId="docked-pane":
+      button "Close Docked" height=80 press=close
+
+component PlainScreen(entry: Entry):
+  inject:
+    open: action(string)
+  view:
+    column width="100%" min-height="100dvh":
+      button "View Over Plain" press=open("/viewer")
 
 component FullScreen(entry: Entry):
   inject:
@@ -159,7 +177,7 @@ component FullScreen(entry: Entry):
       const {top, width, height} = pane.getBoundingClientRect();
       pane.scrollTo(0, pane.scrollHeight);
       const last = pane.lastElementChild.getBoundingClientRect();
-      return [scrollY, top, width === document.documentElement.clientWidth, height === innerHeight, Math.round(last.bottom) === innerHeight];
+      return [scrollY, top, width === document.documentElement.getBoundingClientRect().width, height === innerHeight, Math.round(last.bottom) === innerHeight];
     })).toEqual([500, 0, true, true, true]);
     // At the end of the modal, a wheel does not go on to the page behind it.
     await page.mouse.move(300, 300);
@@ -169,6 +187,32 @@ component FullScreen(entry: Entry):
     await press('Close Second');
     await page.waitForFunction(() => location.pathname === '/feed');
     await frames();
+
+    // A modal that names a logical edge stays at that edge with its own height.
+    await press('Open Docked');
+    await page.waitForSelector('[data-testid=docked-pane]');
+    await frames();
+    expect(await page.evaluate(() => {
+      const {top, bottom} = document.querySelector('[data-testid=docked-pane]').getBoundingClientRect();
+      return [scrollY, bottom - top, bottom === innerHeight];
+    })).toEqual([500, 80, true]);
+    await press('Close Docked');
+    await page.waitForFunction(() => location.pathname === '/feed');
+    await frames();
+
+    // Over a page that is not the document's scroller, a modal keeps the place its app gives it.
+    await press('Open Plain');
+    await press('View Over Plain');
+    await page.waitForSelector('[data-testid=viewer-pane]');
+    await frames();
+    expect(await page.evaluate(() => [
+      document.querySelector('[data-testid=viewer-pane]').getBoundingClientRect().width,
+      getComputedStyle(document.documentElement).overflowY,
+    ])).toEqual([600, 'visible']);
+    await press('Close Viewer');
+    await page.waitForFunction(() => location.pathname === '/plain');
+    await page.goBack();
+    await page.waitForFunction(() => location.pathname === '/feed' && scrollY === 500);
 
     // A fullscreen replacement hides its presenter and resets document scroll.
     await press('Open Full');
