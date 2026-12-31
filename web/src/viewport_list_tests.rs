@@ -476,3 +476,40 @@ component App:
     plan.facts.flat_view.set(true);
     assert!(!enabled(&plan));
 }
+
+#[test]
+fn nested_lists_compare_their_own_counters() {
+    let compiled = contract::compile(
+        r#"type Window = { width: number }
+component App:
+  resource vp = exactViewport() as shape Window
+  view:
+    column:
+      text `${vp.width}`
+      for n in [1, 2] key=n:
+        Counter(start=n)
+
+component Counter(start: number):
+  state count = start
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      for part in ["a", "b"] key=part:
+        text `${part} ${count}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.instances = true;
+    let parent = inputs(&plan, 0, &scope).unwrap().unwrap();
+    let inner = scope.with(Some("v".into()), None, false).in_region(0);
+    let child = inputs(&plan, 1, &inner).unwrap().unwrap();
+    assert!(parent.contains("$bv["), "{parent}");
+    assert!(
+        child.contains("routeLocal(") && !child.contains("$bv["),
+        "{child}"
+    );
+}

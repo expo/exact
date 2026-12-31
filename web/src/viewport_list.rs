@@ -247,6 +247,12 @@ pub(crate) fn inputs(plan: &Plan, id: usize, scope: &Scope) -> Checked<Option<Rc
     }
     // A tab stack can change the pane even when the captured visit stays equal.
     let mut deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
+    // A list inside a repeated row runs after that row has initialized its state.
+    if let Some(arm) = r.arm.filter(|_| {
+        scope.instances && scope.visit.is_none() && !plan.facts.development && plan.repeated(r.arm)
+    }) {
+        crate::binding_elide::compare_own_state(plan, arm, scope, &mut deps);
+    }
     if navigation {
         deps.extend(crate::bindings::split_revision(plan));
         deps.extend(crate::bindings::presented(plan));

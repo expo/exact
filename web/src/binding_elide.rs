@@ -301,6 +301,26 @@ fn nested_text(plan: &Plan, site: exact_plan::NodesId) -> bool {
         && scalar_text_arm(plan, Some(arm))
 }
 
+/// Follow the scalar state that this instance of `arm` has initialized, in place of the version
+/// that all its instances share.
+pub(crate) fn compare_own_state(
+    plan: &Plan,
+    arm: exact_plan::ArmsId,
+    scope: &Scope,
+    deps: &mut [String],
+) {
+    for &(index, slot) in plan.local_slots(arm) {
+        let kind = plan.type_(plan.slots[slot as usize].ty).kind;
+        if !matches!(kind, TypeKind::Number | TypeKind::Bool | TypeKind::String) {
+            continue;
+        }
+        let version = crate::bindings::instance_version(index);
+        if let Some(input) = deps.iter_mut().find(|s| **s == version) {
+            *input = scope.slot(plan, slot, index);
+        }
+    }
+}
+
 pub(crate) fn enter_row(
     plan: &Plan,
     id: usize,
@@ -335,16 +355,7 @@ pub(crate) fn enter_row(
             && node.handlers.len > 0
             && plan.repeated(node.arm)
     }) {
-        for &(index, slot) in plan.local_slots(arm) {
-            let kind = plan.type_(plan.slots[slot as usize].ty).kind;
-            if !matches!(kind, TypeKind::Number | TypeKind::Bool | TypeKind::String) {
-                continue;
-            }
-            let version = crate::bindings::instance_version(index);
-            if let Some(input) = deps.iter_mut().find(|s| **s == version) {
-                *input = scope.slot(plan, slot, index);
-            }
-        }
+        compare_own_state(plan, arm, scope, &mut deps);
     }
     let keyed = (plan.facts.tx_split || plan.facts.release_single_session)
         && !development
