@@ -504,7 +504,7 @@ test('embedded routeArrive detects host top-layer dialog:modal blocking backgrou
       .replaceAll('/*native-pop{*/entry/*}else{*/const entry/*}native-pop*/', 'const entry')
       .replaceAll('/*native-pop{*/entry/*}else{*/entry/*}native-pop*/', 'entry')
       .replaceAll('/*embed{*/r.getRootNode()/*}else{*/document/*}embed*/', 'r.getRootNode()')
-      .replace(/\/\*page-parts\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}page-parts\*\//gs, '$1')
+      .replace(/\/\*(page-parts|split-editor|editor-only)\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}\1\*\//gs, '$2')
       .replace('/*arrival.cover*/', '')
       .replace('/*arrival.overlay*/', embedModalGuard)
       .replace('/*arrival.pane*/', 'targetPane');

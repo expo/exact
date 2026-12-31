@@ -539,3 +539,98 @@ if(!cacheEqual(x,y)||reads>2000)throw Error('nested');
 "#;
     crate::tests::run_js(&format!("{runtime}{check}"));
 }
+
+#[test]
+fn a_row_compares_only_the_positions_it_reads() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prices = [1, 2]
+  derive head = first(prices) ?? 0
+  derive same = prices.at(0) ?? 0
+  derive second = prices.at(1) ?? 0
+  derive last = prices.at(-1) ?? 0
+  derive count = prices.length
+  derive dynamic = prices.at(prices.length) ?? 0
+  derive nested = first([1].map(i => prices)) ?? []
+  derive sliced = first(prices.slice(1, 2)) ?? 0
+  derive picked = [1].map(i => prices.at(1) ?? 0)
+  derive many = prices.length > 1
+  action add:
+    prices = prices.concat([3])
+  view:
+    button `${prices.length}` press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope::default();
+    let codes = |ids: &[usize]| {
+        ids.iter()
+            .map(|&i| plan.derives[i].body)
+            .collect::<Vec<_>>()
+    };
+    let read = |ids: &[usize]| {
+        let view = inputs(&plan, codes(ids), &scope).unwrap();
+        // The first expression guards the rows while the view is covered.
+        let guard = codes(&ids[..1]);
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert!(members.values.iter().all(|input| view.contains(input)));
+        view
+    };
+    assert_eq!(read(&[0, 1]), ["s0?.[0]"]);
+    assert_eq!(read(&[2]), ["s0?.[1]"]);
+    assert_eq!(read(&[3]), ["s0?.at(-1)"]);
+    assert_eq!(read(&[0, 4]), ["s0?.[0]", "s0?.length"]);
+    assert_eq!(read(&[9, 0]), ["s0?.[0]", "s0?.length>1"]);
+    for whole in [5, 6, 7, 8] {
+        assert_eq!(read(&[whole]), ["s0"], "derive {whole}");
+        assert_eq!(read(&[0, whole]), ["s0"], "derive {whole}");
+    }
+}
+
+#[test]
+fn appending_a_price_keeps_the_rows_that_read_the_first() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state prices = [2, 3]
+  action add:
+    prices = prices.concat([prices.length])
+  action raise:
+    prices = [5].concat(prices.slice(1))
+  action clear:
+    prices = []
+  view:
+    column:
+      button "Add" press=add
+      button "Raise" press=raise
+      button "Clear" press=clear
+      text `${prices.length}`
+      for i in [1, 2] key=i:
+        button press=add:
+          text `${i * (first(prices) ?? 7)}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [add, raise, clear, ...rows] = buttons(root);
+const shown = () => walk(root).slice(3);
+let kept = rows.map(n => n._row);
+assert.ok(kept.every(Boolean));
+const same = () => rows.map((n, i) => n._row === kept[i]);
+add.onclick(ev());
+assert.deepEqual([shown(), same()], [['3', '2', '4'], [true, true]]);
+raise.onclick(ev());
+assert.deepEqual([shown(), same()], [['3', '5', '10'], [false, false]]);
+clear.onclick(ev());
+assert.deepEqual(shown(), ['0', '7', '14']);
+kept = rows.map(n => n._row);
+add.onclick(ev());
+assert.deepEqual([shown(), same()], [['1', '0', '0'], [false, false]]);
+"#,
+    );
+}

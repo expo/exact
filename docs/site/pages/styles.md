@@ -477,9 +477,9 @@ component App:
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-Use both attributes on the web and in the default renderer on iOS, macOS and Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
+Use both attributes on the web, on Android, and in the default renderer on iOS and macOS. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
-If you set `"renderer": "uniform"` in `app.json`, `exact check ios`, `exact check macos` and the Android build refuse both attributes. `exact check android` does not report this, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes.
+If you set `"renderer": "uniform"` in `app.json`, `exact check ios` and `exact check macos` refuse both attributes, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes there.
 
 ### Layer gradients behind a container
 
@@ -678,8 +678,6 @@ The table describes the default renderer and leaves out Windows:
 - **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
 - **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
 - **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, also under `#name:`. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows. A `transition` eases the background, the opacity and the scale.
-
-With the uniform renderer, Android leaves out `:hover`.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
 

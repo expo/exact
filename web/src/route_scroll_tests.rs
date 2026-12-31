@@ -196,10 +196,7 @@ component App:
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = plan::Plan::new(&compiled);
-    let kinds = route_scroll::scroll_kinds(&plan);
-    let emitted =
-        route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
-            .unwrap();
+    let emitted = route_scroll::scroll_session(&plan, true, false, false, (false, false)).unwrap();
     assert!(
         emitted.contains(
             "still=routePagesLeft?.has(page)&&page.closest('[inert]')&&nav.stack.some(([id])=>id===routePageVisit);\nif(saved||!restore&&!still)place(window,"
@@ -227,10 +224,8 @@ component App:
         );
         let compiled = contract::compile(&source).unwrap();
         let plan = plan::Plan::new(&compiled);
-        let kinds = route_scroll::scroll_kinds(&plan);
         let emitted =
-            route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
-                .unwrap();
+            route_scroll::scroll_session(&plan, true, false, false, (false, false)).unwrap();
         assert_eq!(emitted.contains("scrollIntoView"), reveals, "{attribute}");
     }
 }
@@ -304,9 +299,7 @@ component App:
         let compiled = contract::compile(&source).unwrap();
         assert_eq!(compiled.component_uses.len(), shared, "{source}");
         let plan = plan::Plan::new(&compiled);
-        let kinds = route_scroll::scroll_kinds(&plan);
-        route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
-            .unwrap()
+        route_scroll::scroll_session(&plan, true, false, false, (false, false)).unwrap()
     };
     let beside = "      One(id=\"a\")\n      Two(id=\"b\")\n";
     let dialog =

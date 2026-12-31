@@ -749,7 +749,9 @@ fn version_inputs(
                         let root = slot.owner.is_none();
                         if root && !callback && count.is_none() {
                             if let Some(lookup) = ops.peek().and_then(|next| {
-                                row_entry(plan, scope, arm, kind, &bytes[next.pc..])
+                                let rest = &bytes[next.pc..];
+                                row_entry(plan, scope, arm, kind, rest)
+                                    .or_else(|| crate::derive::fixed_lookup(rest))
                             }) {
                                 ops.find(|i| i.op == Opcode::Call);
                                 lookups.push((format!("s{index}"), lookup));
@@ -851,18 +853,16 @@ fn version_inputs(
             }));
         }
     }
-    // A full text or list read covers its count. Membership reuses that
-    // input to stay a suffix of the visible view.
-    for (value, count) in counts {
+    // A full text or list read covers its count and its items. Membership
+    // reuses that input to stay a suffix of the visible view.
+    let counts = counts
+        .into_iter()
+        .map(|(value, count)| (value, count.field().into_owned()));
+    for (value, read) in counts.chain(lookups) {
         if matches!(kind, Version::Membership(view) if view.contains(&value)) {
             values.insert(value);
         } else if !values.contains(&value) {
-            values.insert(format!("{value}{}", count.field()));
-        }
-    }
-    for (list, lookup) in lookups {
-        if !values.contains(&list) {
-            values.insert(format!("{list}{lookup}"));
+            values.insert(format!("{value}{read}"));
         }
     }
     // A direct read anywhere in the subtree already invalidates the row on every move.

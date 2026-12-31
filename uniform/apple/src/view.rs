@@ -14,15 +14,16 @@ use exact_scene::{
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
     Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes, lower_rest,
-    mark_links,
+    mark_links, outlined,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CACurrentMediaTime, CALayer};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    ffi::c_void,
     sync::{Arc, Mutex},
     thread::JoinHandle,
 };
@@ -33,6 +34,19 @@ const USER_INITIATED: u32 = 0x19;
 
 unsafe extern "C" {
     safe fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+}
+
+#[cfg(not(target_os = "macos"))]
+unsafe extern "C" {
+    /// Whether a person has asked for less motion (UIKit).
+    #[link_name = "UIAccessibilityIsReduceMotionEnabled"]
+    safe fn reduces_motion() -> bool;
+}
+
+/// AppKit's build has no drawing with a transition.
+#[cfg(target_os = "macos")]
+fn reduces_motion() -> bool {
+    false
 }
 
 /// Without it a thread is slower and nothing else changes.
@@ -65,7 +79,13 @@ struct Surface {
     /// has changed since.
     changed: bool,
     lowered: Option<(Scheme, f32)>,
-    /// The parts that views of their own show, in paint order.
+    /// The scheme of the last page, and whether a drawing in it was on its way to another look.
+    shown: Option<Scheme>,
+    moves: bool,
+    /// Whether another window than the part's has the keyboard.
+    idle: bool,
+    /// What views of their own show and what is in this part is over, in paint order: other parts, and
+    /// nodes that the host shows itself.
     apart: Vec<u32>,
     /// The pictures that it waits for.
     asked: HashSet<RasterKey>,
@@ -91,11 +111,26 @@ impl Scroller {
     }
 }
 
+/// The host's views. `layer` gives the layer of the view that shows a node, or null.
+pub struct Views {
+    pub context: *mut c_void,
+    pub layer: unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void,
+}
+
+impl Views {
+    fn layer(&self, node: u32) -> Option<Retained<CALayer>> {
+        // SAFETY: The host gives a layer that it holds.
+        unsafe { Retained::retain((self.layer)(self.context, node).cast()) }
+    }
+}
+
 /// When to refresh a part that nothing changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Again {
     No,
     Next,
+    /// At the next frame, because a drawing moves.
+    Moves,
     /// Only [`View::tidy`], a little later.
     Later,
 }
@@ -108,6 +143,7 @@ pub struct View {
     pictures: Pictures,
     texts: Texts,
     fonts: Option<Fonts>,
+    views: Option<Views>,
     workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
     /// What parts that ended drew with, for the next parts.
@@ -119,6 +155,8 @@ pub struct View {
     looks: Vec<Look>,
     /// Those between the rows of its grouped lists.
     lines: Vec<RowLine>,
+    /// Whether the person asks for visible borders, which the cards of grouped lists get.
+    bordered: bool,
     states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
@@ -136,6 +174,9 @@ impl Surface {
             corner: None,
             changed: true,
             lowered: None,
+            shown: None,
+            moves: false,
+            idle: false,
             apart: vec![],
             asked: HashSet::new(),
             placed: false,
@@ -152,36 +193,38 @@ impl Surface {
     }
 }
 
-/// Gives a colour of the system's, by its number in the scene, for a page that is dark or not.
-pub type SystemColour = extern "C" fn(u32, bool) -> u32;
+/// Gives a colour of the system's, by its number in the scene, for a page that is dark or not, in a window
+/// that is idle, so another has the keyboard, or not.
+pub type SystemColour = extern "C" fn(u32, bool, bool) -> u32;
 
 /// The system's colours, which are UIKit's if the host does not give them.
 #[derive(Default)]
 struct System {
     ask: Option<SystemColour>,
-    /// Both forms of those that the page has asked for.
-    known: RefCell<HashMap<u32, [u32; 2]>>,
+    /// Both forms of those that a page has asked for, in an idle window or not.
+    known: RefCell<HashMap<(u32, bool), [u32; 2]>>,
 }
 
 impl System {
-    fn colour(&self, role: u32) -> Option<[u32; 2]> {
+    fn colour(&self, role: u32, idle: bool) -> Option<[u32; 2]> {
         let nth = usize::try_from(role).ok()?.checked_sub(1)?;
         let own = exact_schema::COLOR_ROLES.get(nth)?;
         let Some(ask) = self.ask else {
             return Some([own.light, own.dark]);
         };
         let mut known = self.known.borrow_mut();
-        let both = known.entry(role);
-        Some(*both.or_insert_with(|| [false, true].map(|dark| ask(role, dark))))
+        let both = known.entry((role, idle));
+        Some(*both.or_insert_with(|| [false, true].map(|dark| ask(role, dark, idle))))
     }
 }
 
+fn grouped(scene: &Snapshot, node: u32) -> u32 {
+    let site = scene.row::<Site>(node);
+    site.map_or(0, |(row, _)| row.grouped_edges)
+}
+
 fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
-    let bits = |node| {
-        scene
-            .row::<Site>(node)
-            .map_or(0, |(row, _)| row.grouped_edges)
-    };
+    let bits = |node| grouped(scene, node);
     // Few scenes have a row in a grouped list.
     let mut sites = scene.rows::<Site>().values();
     if !sites.any(|(row, _)| row.grouped_edges & 1 != 0) {
@@ -192,7 +235,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
     let colours = match cfg!(target_os = "macos") {
         // AppKit's drawing has these in a card.
         true => Some([0x0000000c, 0xffffff0c]),
-        false => separator.and_then(|at| system.colour(at as u32 + 1)),
+        false => separator.and_then(|at| system.colour(at as u32 + 1, false)),
     };
     colours.map_or(vec![], |colours| RowLine::of_scene(scene, colours, bits))
 }
@@ -200,7 +243,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
 fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
-    let (of, all) = in_scene(scene, |_, role| system.colour(role));
+    let (of, all) = in_scene(scene, |_, role| system.colour(role, false));
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
     let mut looks = hovered(scene, colours);
@@ -301,6 +344,7 @@ impl View {
             pictures: Pictures::default(),
             texts: Texts::default(),
             fonts: None,
+            views: None,
             workers: Workers::start(wanted_soon),
             surfaces: HashMap::from([(PAGE, Surface::open(tiles, root.clone(), root))]),
             spare: vec![],
@@ -308,6 +352,7 @@ impl View {
             scrollers: HashMap::new(),
             looks: vec![],
             lines: vec![],
+            bordered: false,
             states: vec![],
             said: HashSet::new(),
             moved: false,
@@ -334,13 +379,24 @@ impl View {
         }
     }
 
-    /// The nodes to be drawn in their own views: those that the platform moves or animates, up to
-    /// [`MOVING`], and those with a `backgroundMaterial`, which their view has.
+    /// The nodes to be drawn in their own views: those that the platform moves, animates or continues into
+    /// the safe area, up to [`MOVING`], and those with a `backgroundMaterial`, which their view has.
     pub fn apart(&self) -> Vec<u32> {
         let moved = self.scene.rows::<Transform>().values();
         let animated = self.scene.rows::<KeyframeAnim>().values();
         let animated = animated.map(|(row, _)| row.node);
         let mut nodes: Vec<u32> = moved.map(|(row, _)| row.node).chain(animated).collect();
+        #[cfg(exact_canvas_images)]
+        {
+            let styles = self.scene.rows::<exact_scene::ImageStyle>().values();
+            let continued = styles.filter(|(row, _)| row.extend != 0);
+            nodes.extend(continued.map(|(row, _)| row.node));
+        }
+        #[cfg(exact_box_edges)]
+        {
+            let continued = self.scene.rows::<exact_scene::BoxEdges>().values();
+            nodes.extend(continued.map(|(row, _)| row.node));
+        }
         nodes.sort_unstable();
         nodes.dedup();
         nodes.truncate(MOVING);
@@ -362,6 +418,23 @@ impl View {
         }
     }
 
+    /// Says whether another window than a part's has the keyboard.
+    pub fn idle(&mut self, top: u32, idle: bool) {
+        if let Some(surface) = self.surfaces.get_mut(&top)
+            && surface.idle != idle
+        {
+            (surface.idle, surface.lowered) = (idle, None);
+        }
+    }
+
+    /// Says whether the person asks for visible borders.
+    pub fn bordered(&mut self, bordered: bool) {
+        if self.bordered != bordered {
+            self.bordered = bordered;
+            self.surfaces.values_mut().for_each(|it| it.lowered = None);
+        }
+    }
+
     /// Applies a revision of the scene. Fails when it is not based on the scene that is held, and
     /// then takes only a whole one.
     pub fn apply(&mut self, revision: &Revision) -> Result<(), String> {
@@ -370,6 +443,12 @@ impl View {
         }
         self.letters(revision);
         let elements: Vec<_> = self.states.iter().map(|it| self.element(it.1)).collect();
+        let course = self.vectors.course.borrow();
+        let drawn: HashMap<_, _> = course
+            .nodes()
+            .map(|node| (node, self.element(node)))
+            .collect();
+        drop(course);
         self.scene.apply(revision).inspect_err(|why| {
             self.scene = Snapshot::default();
             // The host answers any other failure with a whole scene.
@@ -383,6 +462,9 @@ impl View {
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
         self.states = states;
+        let mut course = self.vectors.course.borrow_mut();
+        course.retain(|node| drawn[&node] == self.element(node));
+        drop(course);
         Ok(())
     }
 
@@ -409,6 +491,10 @@ impl View {
 
     pub fn fonts(&mut self, fonts: Fonts) {
         self.fonts = Some(fonts);
+    }
+
+    pub fn views(&mut self, views: Views) {
+        self.views = Some(views);
     }
 
     /// Takes what the revision's new lines have in the platform's fonts.
@@ -637,6 +723,7 @@ impl View {
             };
             match self.texts.read(&self.scene, part) {
                 Ok(mut read) => {
+                    read.raise();
                     if links {
                         self.mark(&mut read, scheme);
                     }
@@ -651,11 +738,16 @@ impl View {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
         };
-        if surface.lowered != Some((scheme, scale))
+        if surface.moves
+            || surface.lowered != Some((scheme, scale))
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
+            // The colours of the other scheme are there at once.
+            let is_still = surface.shown != Some(scheme) || reduces_motion();
+            let course = self.vectors.course.get_mut();
+            course.seek(CACurrentMediaTime(), is_still);
             let read = surface.read.as_ref();
-            let page = read.map(|(read, _)| self.page(read, shift, scheme, scale));
+            let page = read.map(|(read, _)| self.page(read, shift, scheme, scale, surface.idle));
             if let Some((page, refused)) = page {
                 surface.apart = page.apart.iter().map(|part| part.node).collect();
                 let shown = surface.tiles.show(&page.while_in(&self.states));
@@ -665,7 +757,10 @@ impl View {
                 }
             }
             surface.lowered = Some((scheme, scale));
+            surface.shown = Some(scheme);
+            surface.moves = self.vectors.course.get_mut().moves();
         }
+        let moves = surface.moves;
         self.surfaces.insert(top, surface);
         let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
         self.workers.give(GIVEN, |key, pixels| {
@@ -690,6 +785,7 @@ impl View {
             None => [0, 0],
         };
         let later = |gpu: &Gpu| match gpu.waits() {
+            _ if moves => Again::Moves,
             true => Again::Later,
             false => Again::No,
         };
@@ -703,7 +799,11 @@ impl View {
             let (x, y, ..) = scene.window_frame(node)?;
             Some((layer, whole, [x + shift[0], y + shift[1]].map(f64::from)))
         };
-        let whole = |node| surfaces.get(node).map(|part| part.whole.clone());
+        let views = &self.views;
+        let whole = |node: &u32| match surfaces.get(node) {
+            Some(part) => Some(part.whole.clone()),
+            None => views.as_ref()?.layer(*node),
+        };
         let parts: Vec<_> = surfaces[&top].apart.iter().map(whole).collect();
         let surface = surfaces.get_mut(&top).expect("a part that is shown");
         surface.placed = false;
@@ -718,7 +818,7 @@ impl View {
         self.workers.ask(plan.wanted);
         match busy {
             true => Again::Next,
-            false if !self.closing.is_empty() => Again::Later,
+            false if !moves && !self.closing.is_empty() => Again::Later,
             false => later(&self.gpu),
         }
     }
@@ -735,7 +835,14 @@ impl View {
     }
 
     /// The page without what this renderer does not draw, and why.
-    fn page(&self, read: &Read, by: [f32; 2], scheme: Scheme, scale: f32) -> (Page, Vec<String>) {
+    fn page(
+        &self,
+        read: &Read,
+        by: [f32; 2],
+        scheme: Scheme,
+        scale: f32,
+        idle: bool,
+    ) -> (Page, Vec<String>) {
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         let mut clippers = read.clippers.clone();
         for clipper in &mut clippers {
@@ -749,9 +856,15 @@ impl View {
                 height + top + bottom,
             );
         }
-        let (of, all) = in_scene(&self.scene, |_, role| self.system.colour(role));
+        let (of, all) = in_scene(&self.scene, |_, role| self.system.colour(role, idle));
+        let outlined = self.bordered.then(|| {
+            let bits = |node| grouped(&self.scene, node);
+            // AppKit's drawing has these.
+            let ink = [0x00000080, 0xffffff8c];
+            outlined(&read.display, &self.scene, &self.looks, ink, bits)
+        });
         lower_rest(
-            &read.display,
+            outlined.as_ref().unwrap_or(&read.display),
             &clippers,
             pictures,
             vectors,

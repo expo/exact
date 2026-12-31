@@ -140,12 +140,16 @@ pub(crate) fn record_host(
     (plan, bytes): (&exact_plan::Plan, &[u8]),
     vectors: &[u8],
     update: bool,
+    app_code_digest: Option<&str>,
 ) -> Result<Option<Vec<u8>>, String> {
     let Some(json) = bootstrap else {
         return Ok(None);
     };
     let mut linked = host_features(selected, plan);
     linked.extend(evaluator_features(selected, plan, update)?);
+    if let Some(digest) = app_code_digest {
+        linked.push(format!("app-code#{digest}"));
+    }
     let names = linked.iter().map(String::as_str);
     delivery::record_mac_host(&json, names, bundle, (plan, bytes), vectors)
         .map(Some)
@@ -427,9 +431,109 @@ fn recorded_host(plan: &exact_plan::Plan, selected: &super::SelectedPlan, update
         (plan, &bytes),
         &delivery::NO_VECTORS,
         update,
+        None,
     );
     let json: serde_json::Value = serde_json::from_slice(&json.unwrap().unwrap()).unwrap();
     serde_json::from_value(json["linked_capabilities"].clone()).unwrap()
+}
+
+#[test]
+fn seeded_mac_updates_keep_compiled_app_code_digest() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
+    let manifest_text = r#"{"app":{"id":"com.example.macota","name":"MacOta"}}"#;
+    write("app.json", manifest_text);
+    write(
+        "app.rs",
+        "use exact_app::Error;\nexact_app::export!(App: greet);\n#[derive(Default)]\nstruct App;\nimpl App { async fn greet(&self) -> Result<String, Error> { Ok(\"v1\".into()) } }\n",
+    );
+    write(
+        "app.ts",
+        "export function subtitle(): string { return \"ts-v1\"; }\n",
+    );
+    let contract_v1 = r#"component App:
+  resource g = greet() as shape string
+  resource s = subtitle() as shape string
+  view:
+    column:
+      text g
+      text s
+      text "Label v1"
+"#;
+    write("app.contract", contract_v1);
+    let plan_v1 = contract::compile_path(&app.join("app.contract")).unwrap();
+    let manifest_v1: serde_json::Value = serde_json::from_str(manifest_text).unwrap();
+    let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v1, &manifest_v1)
+        .unwrap()
+        .expect("app.rs digest");
+    let record = |plan: &exact_plan::Plan, digest: Option<&str>| -> Names {
+        let mut fixture = signed::Fixture::new();
+        fixture.root.expires_at = u64::from(u32::MAX);
+        let root = String::from_utf8(fixture.bootstrap().root_bytes).unwrap();
+        let bootstrap = serde_json::json!({
+            "domain": fixture.root.domain, "channel": fixture.root.channel,
+            "origin": "https://example.com", "root_version": 1, "root_text": root,
+            "target": "macos-arm64", "runtime_abi": 1, "plan_format": 1, "schema_version": 1
+        });
+        let selected = crate::select::select_for_plan(
+            plan,
+            &crate::MacosAppConfig::defaults_for("MacOta"),
+            false,
+        );
+        let bytes = plan.encode();
+        let json = record_host(
+            Some(bootstrap.to_string().into_bytes()),
+            &selected,
+            fixture.dir.path(),
+            (plan, &bytes),
+            &delivery::NO_VECTORS,
+            false,
+            digest,
+        )
+        .unwrap()
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        serde_json::from_value(json["linked_capabilities"].clone()).unwrap()
+    };
+    let installed = record(&plan_v1, Some(&digest_v1));
+    assert!(
+        installed
+            .iter()
+            .any(|c| c == &format!("{}{digest_v1}", exact_delivery::MAC_APP_CODE)),
+        "{installed:?}"
+    );
+
+    // Updating only Contract UI and app.ts keeps the compiled app-code digest unchanged: accepted.
+    write(
+        "app.ts",
+        "export function subtitle(): string { return \"ts-v2\"; }\n",
+    );
+    write("app.contract", &contract_v1.replace("Label v1", "Label v2"));
+    let plan_v2 = contract::compile_path(&app.join("app.contract")).unwrap();
+    let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
+        .unwrap()
+        .expect("app.rs digest");
+    assert_eq!(digest_v1, digest_v2);
+    assert_eq!(
+        stage(&installed, record(&plan_v2, Some(&digest_v2))),
+        "staged"
+    );
+
+    // Changing app.rs changes the digest and is refused by exact-delivery (LLP 1172.014 E7).
+    write(
+        "app.rs",
+        "use exact_app::Error;\nexact_app::export!(App: greet);\n#[derive(Default)]\nstruct App;\nimpl App { async fn greet(&self) -> Result<String, Error> { Ok(\"v2\".into()) } }\n",
+    );
+    let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
+        .unwrap()
+        .expect("app.rs digest");
+    assert_ne!(digest_v1, digest_v3);
+    let refused = stage(&installed, record(&plan_v2, Some(&digest_v3)));
+    assert!(
+        refused.contains("compiled app code, which only a new binary can change"),
+        "{refused}"
+    );
 }
 
 /// What an app with the list `installed` says to an update with the list `listed`.

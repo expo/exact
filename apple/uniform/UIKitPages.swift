@@ -4,6 +4,8 @@ import UIKit
 
 typealias PlatformView = UIView
 typealias PlatformColour = UIColor
+@available(iOS 26, tvOS 26, visionOS 26, *)
+typealias PlatformContinuation = UIBackgroundExtensionView
 let uniformDepth = -CGFloat(1 << 20)
 /// Whether a link that is not paused always fires.
 let uniformLinkIsSteady = true
