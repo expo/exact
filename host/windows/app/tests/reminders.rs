@@ -119,12 +119,19 @@ impl Reminded {
     }
 
     fn with(source: &str) -> Self {
+        Self::with_provider(source, |toasts| toasts)
+    }
+
+    fn with_provider(
+        source: &str,
+        wrap: impl FnOnce(Box<dyn Service>) -> Box<dyn Service>,
+    ) -> Self {
         let (send, changed) = mpsc::channel();
         let screen = Screen {
             toasts: Arc::default(),
             changed: send,
         };
-        let mut page = open(Box::new(Reminders(screen.clone())), "/", source);
+        let mut page = open(wrap(Box::new(Reminders(screen.clone()))), "/", source);
         page.says("Start page");
         Self {
             page,
@@ -291,4 +298,59 @@ fn seeded_a_click_for_a_removed_page_opens_the_apps_start_url() {
     click(&mut page.display, "clear");
     page.says("Inbox");
     assert_eq!(page.display.host.take_window(), Some(true));
+}
+
+#[test]
+fn badge_calls_reach_the_provider() {
+    let source = r#"use setAppBadge, clearAppBadge from "PACKAGE"
+component App:
+  action unread:
+    setAppBadge(count=12)
+  action read:
+    clearAppBadge()
+  action reset:
+    setAppBadge(count=0)
+  view:
+    column:
+      text "Inbox"
+      button "Unread" id="unread" press=unread
+      button "Read" id="read" press=read
+      button "Reset" id="reset" press=reset
+"#;
+    let (send, calls) = mpsc::channel();
+    let service = badge::Badges(
+        move |count| send.send(count).map_err(|e| e.to_string()),
+        None,
+    );
+    let mut page = open(Box::new(service), "/", source);
+    page.says("Inbox");
+    for (button, expected) in [("unread", 12), ("read", 0), ("unread", 12), ("reset", 0)] {
+        click(&mut page.display, button);
+        assert_eq!(
+            calls.recv_timeout(Duration::from_secs(20)).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn badges_forward_posts_and_cancellations_to_the_toast_provider() {
+    let source = APP
+        .replace(
+            "use scheduleLocal",
+            "use setAppBadge, clearAppBadge, scheduleLocal",
+        )
+        .replace("action remind:", "action remind:\n    setAppBadge(count=1)")
+        .replace("action clear:", "action clear:\n    clearAppBadge()");
+    let (send, counts) = mpsc::channel();
+    let mut app = Reminded::with_provider(&source, |toasts| {
+        Box::new(badge::Badges(
+            move |count| send.send(count).map_err(|e| e.to_string()),
+            Some(toasts),
+        ))
+    });
+    assert_eq!(app.press("remind").len(), 1);
+    assert_eq!(counts.recv_timeout(Duration::from_secs(20)).unwrap(), 1);
+    assert!(app.press("clear").is_empty());
+    assert_eq!(counts.recv_timeout(Duration::from_secs(20)).unwrap(), 0);
 }

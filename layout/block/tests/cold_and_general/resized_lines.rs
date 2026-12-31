@@ -161,6 +161,86 @@ fn a_child_as_high_as_a_column_with_words_of_its_own_is_stretched_with_it() {
     assert_eq!(resized, general);
 }
 
+/// A row of buttons in a column, which another box makes wider than the row. The page asks the
+/// column's width. Words in place of others in a button leave it, so that the edit does not ask it
+/// again. Words that go or come do. After each edit every box is where it is on a new page.
+#[test]
+fn words_in_place_of_others_leave_the_widths_around_their_button() {
+    let mut button = style(Display::Flex);
+    button.flex_grow = 1.;
+    button.flex_basis = px(0.);
+    button.size[1] = px(44.);
+    let button = || {
+        let text = Node(style(Display::Block), Source::Lines, vec![]);
+        node(
+            button.clone(),
+            vec![node(style(Display::Block), vec![text])],
+        )
+    };
+    let mut wide = style(Display::Block);
+    wide.size = [px(4000.), px(9.)];
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.flex_grow = 1.;
+    let new_job = |words: &str| {
+        let row = node(style(Display::Flex), (0..30).map(|_| button()).collect());
+        let column = node(column.clone(), vec![row, node(wide.clone(), vec![])]);
+        let page = node(style(Display::Flex), vec![column]);
+        let mut tree = SimpleTree::default();
+        let root = insert(&mut tree, None, &page);
+        let mut text = root;
+        for at in [0, 0, 1, 0, 0] {
+            text = tree.children(text)[at];
+        }
+        tree.set_text(text, words.into());
+        let registry = registry().with_factory_beside_fast_paths(lines);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        job.set_shaper(Some(Box::new(DeterministicShaper::default())));
+        job.begin_txn();
+        (job, root, text)
+    };
+    // The boxes and what the turn was charged.
+    let turn = |job: &mut LayoutSession, root| {
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, window(Some(5000)), Solver::Flex)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let done = slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let mut boxes = vec![];
+        let page = job.accepted_fragment(root).unwrap();
+        let mut next = vec![(page, LayoutPoint::default())];
+        while let Some((layout, at)) = next.pop() {
+            job.arena().with(job.published_child(layout), |f| {
+                boxes.push((f.node, at, f.size, f.baselines));
+                next.extend(f.children.iter().map(|c| (c.fragment, c.offset)));
+            });
+        }
+        (boxes, done.spent)
+    };
+    let (mut job, root, text) = new_job("ab cde f");
+    turn(&mut job, root);
+    let mut edit = |words: &str| {
+        job.begin_txn();
+        job.txn_set_text(text, words.into());
+        let (edited, spent) = turn(&mut job, root);
+        let (mut new, root, _) = new_job(words);
+        assert_eq!(edited, turn(&mut new, root).0, "{words:?}");
+        spent
+    };
+    // The first edit makes the records that the later ones read.
+    edit("ab");
+    let replaced = ["cde f", "ab", "cde f"].map(&mut edit);
+    let taken = ["  ", "ab", "", "f"].map(&mut edit);
+    let most = taken.into_iter().min().unwrap() * 3 / 4;
+    assert!(
+        replaced.iter().all(|&spent| spent < most),
+        "{replaced:?} {taken:?}"
+    );
+}
+
 /// A turn can lay its page out more than once before its host takes a layout. A box that the fast
 /// path handed over the first time can be in the lines around it by then, which hold its words. Then
 /// it has no record, and the pass that settles the page has reached all boxes without one.

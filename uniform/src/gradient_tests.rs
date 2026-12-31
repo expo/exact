@@ -91,7 +91,6 @@ fn a_gradient_is_drawn_over_the_background_and_under_the_border() {
     let colour = 0x000000ff;
     let drawing = Drawing {
         decor: Some(Box::new(Decor {
-            shadows: vec![],
             gradient: Some(exact_painted::Gradient {
                 line: [0.5, 0., 0.5, 1.],
                 stops: [
@@ -99,6 +98,7 @@ fn a_gradient_is_drawn_over_the_background_and_under_the_border() {
                     vec![(0., 0x0000ffff), (1., 0xffffffff)],
                 ],
             }),
+            ..Decor::default()
         })),
         ..boxed(Paint {
             background_light: 0x112233ff,
