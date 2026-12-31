@@ -13,6 +13,7 @@ use super::check_admit::{self as admit, rel_display};
 #[path = "check_overlays.rs"]
 pub(super) mod overlays;
 mod report;
+mod shapes;
 use report::check_report;
 
 #[path = "check_stdin.rs"]
@@ -238,12 +239,19 @@ pub fn run(request: &Request) -> Outcome {
         let mut out = configured.unwrap_or_else(|| {
             check_source(request, target, request.flag("stdin"), overlays.as_mut()).0
         });
+        if !request.flag("stdin") {
+            shapes::explain(request, &request.cwd.join(target), &mut out);
+        }
         if out.result["ok"] == true && !request.flag("stdin") {
             out.next.extend(unchecked(&request.cwd.join(target)));
         }
         return out;
     }
-    check_source(request, target, request.flag("stdin"), overlays.as_mut()).0
+    let mut out = check_source(request, target, request.flag("stdin"), overlays.as_mut()).0;
+    if !request.flag("stdin") && overlays.is_none() {
+        shapes::explain(request, &request.cwd.join(target), &mut out);
+    }
+    out
 }
 
 /// The hosts that a check of the app at `path` without a host left out, and the command for one.
@@ -567,6 +575,7 @@ fn test_steps(
     let host_step = host.is_some()
         && (text.contains("burst")
             || text.contains("fail")
+            || text.contains("capture")
             || (text.contains("drag") && text.contains("release")));
     if !host_step && !text.contains("stored") {
         return (false, vec![]);

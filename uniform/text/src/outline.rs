@@ -251,7 +251,8 @@ pub fn fill(lines: &[Line], rule: Rule, within: [f64; 4]) -> Option<Mask> {
         let mut all = 0.;
         coverage.extend(row.area.iter().zip(&row.onward).map(|(area, onward)| {
             all += onward;
-            ((area + all) * 255. + 0.5) as u8
+            // Half a step goes up, however the sum was rounded.
+            ((area + all) * 255. + 0.500_001) as u8
         }));
     }
     Some(Mask {

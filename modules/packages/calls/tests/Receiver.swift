@@ -75,16 +75,19 @@ struct CallEvent: Sendable {
       await failed(invalid)
     }
     await failed([:])
-    await report(valid, rejected: true)
-    await report(valid)
-    await failed(valid)
-    precondition(kit.ended.last != a)
-    receiver.providerDidReset(kit)
-    receiver.pushRegistry(push, didInvalidatePushTokenFor: .voIP)
-    for kind in ["incoming", "end", "incoming", "end"] {
-      let event = try await stream.next()
-      precondition(event?.id == id && event?.kind == kind)
+    for rejected in [true, false] {
+      await report(valid, rejected: rejected)
+      if !rejected {
+        await failed(valid)
+        precondition(kit.ended.last != a)
+        receiver.providerDidReset(kit)
+      }
+      for kind in ["incoming", "end"] {
+        let event = try await stream.next()
+        precondition(event?.id == id && event?.kind == kind)
+      }
     }
+    receiver.pushRegistry(push, didInvalidatePushTokenFor: .voIP)
 
     let revoked = try await stream.next()
     precondition(revoked?.kind == "token" && revoked?.token == "")
@@ -127,6 +130,22 @@ struct CallEvent: Sendable {
         if !rejected { precondition(kit.ended.last == id) }
       }
     }
+    // A retry can arrive after End while Answer still awaits the first read.
+    let id = UUID()
+    func send(_ spelling: String) async {
+      await withCheckedContinuation { done in
+        receiver.registry.send(["id": spelling, "displayName": "Office", "video": false]) {
+          done.resume()
+        }
+        kit.reports.last!.2(nil)
+      }
+    }
+    await send(id.uuidString)
+    receiver.provider(kit, perform: CXAnswerCallAction(id))
+    receiver.provider(kit, perform: CXEndCallAction(id))
+    await send(id.uuidString.lowercased())
+    precondition(kit.ended.last == kit.reports.last!.0 && kit.ended.last != id)
+    refuse!()
     receiver.pushRegistry(receiver.registry, didInvalidatePushTokenFor: .voIP)
     var stream = module.callEvents(context: CallContext()).makeAsyncIterator()
     let token = try await stream.next()

@@ -60,6 +60,11 @@ pub(crate) fn runtime(scoped: bool, journal: bool, root_only: bool) -> String {
     cache_runtime(scoped, journal, root_only, false, false)
 }
 
+pub(crate) fn needed(plan: &Plan) -> bool {
+    !plan.facts.derive_functions.borrow().is_empty()
+        || (plan.facts.tx_split && !plan.derives.is_empty())
+}
+
 pub(crate) fn for_page(plan: &Plan, scoped: bool, journal: bool, root_only: bool) -> String {
     cache_runtime(
         scoped,
@@ -84,7 +89,6 @@ fn cache_runtime(
             ("group_arg", groups || steps),
             ("steps", steps),
             // The unscoped range runtime has no owner path or retirement journal.
-            ("root", root_only),
             ("journal", journal && !root_only),
             ("scoped", scoped && !root_only),
         ],
@@ -178,7 +182,21 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
 }
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
-    Ok(binding_inputs(plan, code, scope)?.values)
+    Ok(printed_inputs(plan, code, scope, false)?.values)
+}
+
+/// The page prints these inputs, so it also defines the field reader they call.
+pub(crate) fn printed_inputs(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+    value_binding: bool,
+) -> Result<BindingInputs, String> {
+    let inputs = binding_inputs(plan, code, scope, value_binding)?;
+    if inputs.values.iter().any(|s| s.starts_with("$rf(")) {
+        crate::expr::Helper::ResourceField.require(plan);
+    }
+    Ok(inputs)
 }
 
 #[derive(PartialEq)]
@@ -235,10 +253,18 @@ pub(crate) fn binding_inputs(
     plan: &Plan,
     code: Code,
     scope: &Scope,
+    value_binding: bool,
 ) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
     let root = InputBody::new(plan, code);
-    let rows = scope.pending_derives.is_some() && scope.frame_region(0).is_some();
+    let can_forward =
+        scope.flat && !scope.root_text && scope.uses_route_frames(plan) && !plan.facts.development;
+    // A flat indexed reader receives the joined frame on a miss.
+    let project = value_binding
+        && can_forward
+        && crate::expr::indexed(plan)
+        && scope.frame_region(0).is_some();
+    let rows = project || scope.pending_derives.is_some() && scope.frame_region(0).is_some();
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
@@ -287,7 +313,7 @@ pub(crate) fn binding_inputs(
                     if !expand && !effects(plan, body).nonliteral {
                         continue;
                     }
-                    if expand || page_derive(plan, id as usize).is_some() || lazy_input(plan, id) {
+                    if expand || !eager_input(plan, id) {
                         // Each derive has one declaring arm, so every path to it
                         // from this caller uses the same offset.
                         if !seen.insert(id) {
@@ -334,14 +360,36 @@ pub(crate) fn binding_inputs(
                 .is_some_and(|suffix| suffix.starts_with("?.["))
         });
     }
+    // Shorten paths after sorting and removing covered fields so each
+    // remaining read stays in place and the calls pay for the helper.
+    if values.len() >= 4
+        && values
+            .iter()
+            .filter_map(|s| resource_field(s))
+            .nth(3)
+            .is_some()
+    {
+        for input in &mut values {
+            if let Some((id, field, rest)) = resource_field(input) {
+                *input = format!("$rf({id},{field}){rest}");
+            }
+        }
+    }
     Ok(BindingInputs {
         values,
-        separate_frame: !lexical
-            && scope.flat
-            && !scope.root_text
-            && scope.uses_route_frames(plan)
-            && !plan.facts.development,
+        separate_frame: project || !lexical && can_forward,
     })
+}
+
+// Only the first field is shared. Nested fields keep their optional access.
+fn resource_field(input: &str) -> Option<(&str, &str, &str)> {
+    let (id, path) = input.strip_prefix("resources[")?.split_once("].value?.[")?;
+    let (field, rest) = path.split_once(']')?;
+    Some((id, field, rest))
+}
+
+pub(crate) fn eager_input(plan: &Plan, id: u32) -> bool {
+    page_derive(plan, id as usize).is_none() && !lazy_input(plan, id)
 }
 
 // A refusing input stays at the body read. Its declared dependencies still
@@ -486,9 +534,7 @@ fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bo
             Opcode::Number if i.number == f64::from(i.number as u32) => {
                 &format!("?.[{}]", i.number as u32)
             }
-            Opcode::Number if i.number < 0.0 && i.number.fract() == 0.0 => {
-                &format!("?.at({})", i.number)
-            }
+            Opcode::Number => &format!("?.at({})", exact_plan::bytecode::js_number(i.number)),
             Opcode::LoadSlot if plan.slots[i.args[0] as usize].owner.is_none() => {
                 let Ok(index) = slots(plan).binary_search(&(i.args[0] as u32)) else {
                     return view;
@@ -825,10 +871,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             && !thunk
             && ops.next().is_some_and(|op| match op.op {
                 Opcode::LoadItem | Opcode::LoadIndex => true,
-                Opcode::LoadDerive => {
-                    page_derive(plan, op.args[0] as usize).is_none()
-                        && !lazy_input(plan, op.args[0] as u32)
-                }
+                Opcode::LoadDerive => eager_input(plan, op.args[0] as u32),
                 _ => false,
             })
             && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
@@ -848,7 +891,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 && !thunk
                 && frames
                 && !crate::expr::Helper::ListSteps.needed(plan)
-                && item_or_derive(plan, d.body);
+                && item_or_derive(plan, d.body)
+            || release_scalar
+                && frames
+                && plan.type_(d.ty).kind == TypeKind::String
+                && !declared.ordered
+                && plan.facts.derive_cache.get()
+                && crate::plan::decode(plan, d.body)
+                    .is_ok_and(|ops| crate::binding_elide::literal_choice(&ops));
         let checked = !uncached
             && !plan.facts.development
             && !plan.facts.test_hooks
@@ -916,6 +966,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 StructuredDerive {
                     params: params.into_boxed_str(),
                     joined_frames: joined && frames && !direct,
+                    owned: d.owner.is_some(),
                     direct,
                     unsettled: d.unsettled,
                     list_steps,
@@ -946,7 +997,8 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }
             finite_writes::finish_derive(plan, id, &mut body);
             definition.push_str(emit::return_prefix(list_steps, d.unsettled));
-            definition.push_str(&format!("derived({id},k,{deps},()=>{body}"));
+            let end = emit::key_end(d.owner.is_some());
+            definition.push_str(&format!("derived('d|{id}{end}{deps},()=>{body}"));
             definition.push_str(emit::call_end(nested, list_steps));
             entry.insert(DeriveEntry::Raw(definition.into()));
         }

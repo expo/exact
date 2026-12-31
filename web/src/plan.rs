@@ -308,6 +308,7 @@ pub(crate) struct Facts {
     pub(crate) command_key: Cell<bool>,
     pub(crate) modules: crate::modules::Modules,
     pub(crate) app_module: crate::app_data::esm::AppModule,
+    pub(crate) app_mutations: OnceCell<BTreeSet<usize>>,
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) web_tools: OnceCell<Result<crate::webmcp::Offered, String>>,
@@ -438,6 +439,7 @@ pub(crate) struct Facts {
     pub(crate) color_literals: RefCell<BTreeMap<u32, crate::option_color::Literals>>,
     pub(crate) fixed_values: RefCell<BTreeMap<(u32, u32), Option<exact_plan::Value>>>,
     pub(crate) bodies: Cell<crate::active::Bodies>,
+    pub(crate) scalar_derives: [Cell<crate::lowering::Memo>; 2],
     pub(crate) slot_reads: RefCell<BTreeMap<(u32, u32), BTreeSet<u32>>>,
     pub(crate) derive_checks: OnceCell<Vec<crate::derive::BodyChecks>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
@@ -782,6 +784,28 @@ impl<'p> Plan<'p> {
     pub(crate) fn field_type(&self, ty: TypesId, position: usize) -> Option<TypesId> {
         let row = self.types.get(ty.0 as usize)?;
         row.fields.iter().nth(position).map(|id| self.field(id).ty)
+    }
+
+    /// The type of a loop's items, if its subject starts with a typed list and passes the items on.
+    pub(crate) fn item_type(&self, id: RegionsId) -> Option<TypesId> {
+        let region = self.region(id);
+        let mut ops = decode(self, region.subject).ok()?.into_iter().peekable();
+        let load = ops.next()?;
+        let at = load.args[0] as usize;
+        let mut ty = match load.op {
+            Opcode::LoadDerive => self.derives[at].ty,
+            Opcode::LoadSlot => self.slots[at].ty,
+            Opcode::LoadResource => self.resources[at].ty,
+            Opcode::LoadItem => self.item_type(self.arm_path(region.arm).nth(at)?.1)?,
+            _ => return None,
+        };
+        while let Some(field) = ops.next_if(|op| op.op == Opcode::Field) {
+            ty = self.field_type(ty, field.args[0] as usize)?;
+        }
+        if ops.any(|op| op.op == Opcode::Map) {
+            return None;
+        }
+        self.type_(ty).elem
     }
 
     pub(crate) fn stack_effect(

@@ -386,6 +386,27 @@ extension SessionView {
     return toWorld && forwardMacWorldKey(self, event: event, down: true)
   }
 
+  /// A key of a script or the control socket. The field with the focus takes a character as it takes
+  /// a press. AppKit types nothing into a hidden window, so the text goes to the editor here.
+  func pressScriptKey(_ characters: String, _ code: UInt16) -> Bool {
+    let input = macInputWindow(self)
+    guard
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: (input ?? window)?.windowNumber ?? 0, context: nil, characters: characters,
+        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+    else { return false }
+    guard let input, let editor = input.firstResponder as? NSTextView, editor.isEditable,
+      characters.count == 1, event.specialKey == nil,
+      characters.rangeOfCharacter(from: .controlCharacters) == nil
+    else { return dispatchMacKeyEvent(event) }
+    if !routeAppEditorKey(self, input, event) {
+      editor.insertText(characters, replacementRange: editor.selectedRange())
+    }
+    return true
+  }
+
   // Hidden commands have no layout. AppKit sizes native toolbar items separately, and a menu item
   // can take the place of its button.
   func hasCommandLayout(_ node: ExactSceneNode, in snapshot: Snapshot) -> Bool {

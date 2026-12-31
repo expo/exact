@@ -383,12 +383,17 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
     let message = if local::push_messages(plan) && target != "ios" {
         local::PUSH_MESSAGE_REFUSAL.into()
-    } else if actions && !matches!(target, "ios" | "macos") {
-        format!("Remove actions from scheduleLocal on {target}. Only iOS and macOS support local reminder buttons.")
+    } else if actions && !matches!(target, "ios" | "macos" | "windows") {
+        format!("Remove actions from scheduleLocal on {target}. iOS, macOS and Windows support local reminder buttons.")
     } else if actions && !clicks {
         "Bind notificationclick on the root to receive scheduleLocal actions.".into()
-    } else if clicks && !matches!(target, "ios" | "macos" | "android" | "linux" | "web") {
-        format!("Remove notificationclick on {target}. Use tapUrl on Windows. iOS, macOS, Android, Linux and the web deliver reminder clicks.")
+    } else if clicks
+        && !matches!(
+            target,
+            "ios" | "macos" | "android" | "linux" | "windows" | "web"
+        )
+    {
+        format!("Remove notificationclick on {target}. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.")
     } else if (clicks
         || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
         && !plan.modules.iter().any(|m| {
@@ -448,8 +453,10 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
-        "android" | "web" => "always show the button that pastes, and call `readText` from it",
-        "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
+        "web" => "always show the button that pastes, and call `readText` from it",
+        "android" | "linux" => {
+            "follow `clipboardKinds`, which tells whether there is text to paste"
+        }
         // iOS and macOS answer every call.
         _ => return None,
     };
@@ -458,13 +465,13 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML, "android" | "linux" | "web") => return None,
-        (WRITE_URL, "linux" | "web") | (CHANGES, "linux") => return None,
+        (WRITE_HTML | WRITE_URL, "android" | "linux" | "web") | (CHANGES, "android" | "linux") => {
+            return None
+        }
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML, _) => ("iOS, macOS, Android, Linux and the web", copy),
-        (WRITE_URL, _) => ("iOS, macOS, Linux and the web", copy),
-        (CHANGES, _) => ("iOS, macOS and Linux", paste),
+        (WRITE_HTML | WRITE_URL, _) => ("iOS, macOS, Android, Linux and the web", copy),
+        (CHANGES, _) => ("iOS, macOS, Android and Linux", paste),
         _ => return None,
     };
     let yet = match target {
@@ -549,15 +556,22 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         }
         .into()
     };
-    if target == "android" {
-        let message = "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.";
-        // A component that the app uses twice has two lists in one place.
+    let mut errors = Vec::new();
+    if !matches!(target, "ios" | "macos") {
+        // A component used twice has two lists at one source location.
         let lists = BTreeSet::from_iter(&sites.drag_files);
-        let lists = lists.into_iter();
-        return lists.map(|&span| refusal(span, message.into())).collect();
-    }
-    if !matches!(target, "ios" | "macos" | "linux") {
-        return Vec::new();
+        errors.extend(lists.into_iter().filter_map(|&(span, field)| {
+            let message = match (target, field) {
+                ("linux", Some(key)) => format!("`linux` cannot drag `files` with `{key}`. Remove `{key}` from the Linux entry."),
+                (_, Some(key)) => format!("`{target}` cannot drag `files` with `{key}`. Use this drag only in the iOS and macOS entries."),
+                ("android", None) => "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.".into(),
+                _ => return None,
+            };
+            Some(refusal(span, message))
+        }));
+        if target != "linux" {
+            return errors;
+        }
     }
     let dragged = |path: &contract_lower::DragPath| {
         let text = path.text.as_str();
@@ -595,16 +609,14 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     };
     let refused = sites.drag_paths.iter().filter(|path| !dragged(path));
     let refused: BTreeMap<_, _> = refused.map(|path| (path.span, path)).collect();
-    refused
-        .into_values()
-        .map(|path| {
-            let rest = if path.whole { "" } else { "…" };
-            refusal(
-                path.span,
-                format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
-            )
-        })
-        .collect()
+    errors.extend(refused.into_values().map(|path| {
+        let rest = if path.whole { "" } else { "…" };
+        refusal(
+            path.span,
+            format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
+        )
+    }));
+    errors
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {

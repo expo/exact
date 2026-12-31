@@ -56,7 +56,12 @@ component Library:
             link id=`deck-${i}` height=(i == 22 ? 52 : "auto") box-sizing="border-box" color-scheme=(dark ? "dark" : "light") href=(remote ? "https://example.org/" : path("deck", `${duplicate && i == 1 ? 2 : i}`)) testId=`deck-${i}`:
               image "symbol:sf/folder" aria-hidden=true testId=`icon-${i}`
               text (i == 0 ? "Birds" : i == 22 ? "Travel" : i == 23 ? "Trees" : `Deck ${i}`) testId=`title-${i}`
-              Count(value=42)
+              if i == 2:
+                Count(value=42, prominence="increased")
+              elif i == 3:
+                Count(value=42, prominence="decreased")
+              else:
+                Count(value=42)
               image "symbol:forward-chevron" aria-hidden=true testId=`chevron-${i}`
         section:
           header:
