@@ -90,6 +90,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         return named("suggestions");
     }
     [
+        "mac_combobox",
         "text_language",
         "scroll_clip",
         "hover_look",
@@ -117,6 +118,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "audio");
     #[cfg(not(exact_inset_clip))]
     omit(&mut selected, &["tables"], "inset_clip");
+    omit(&mut selected, &["tables"], "mac_combobox");
     omit(&mut selected, &["tables"], "focus_look");
     omit(&mut selected, &["tables"], "backdrop_colour");
     omit(&mut selected, &["tables"], "shared_labels");

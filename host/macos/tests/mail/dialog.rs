@@ -425,3 +425,92 @@ component App:
     );
     server.join().unwrap();
 }
+
+#[test]
+#[ignore = "reads the active suggestion through AppKit while the field keeps focus"]
+fn combobox() {
+    exercise_list_fixture(
+        false,
+        "Combobox",
+        combobox_recipe(),
+        include_str!("ComboboxWindow.swift"),
+    );
+}
+
+fn combobox_recipe() -> &'static str {
+    include_str!("../../../../contract/reference/docs/recipes/combobox.md")
+        .split_once("```contract\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0
+}
+
+#[test]
+#[ignore = "checks a command palette in a dialog after a reply drops the active option"]
+fn combobox_palette() {
+    let (actions, view) = combobox_recipe().split_once("  view:\n").unwrap();
+    let body = view
+        .replace(
+            "for name, i in hits key=name:",
+            "for name, i in hits.filter(n => !removed || n != \"Apple\") key=name:",
+        )
+        .lines()
+        .map(|line| format!("    {line}\n"))
+        .collect::<String>();
+    let palette = format!(
+        r#"{actions}  state removed = false
+  action reply:
+    removed = true
+  view:
+    column:
+      button "Open" commandfor="palette" command="show-modal" testId="open"
+      dialog id="palette" aria-label="Commands":
+{body}          button "Reply" testId="reply" retainFocus=true press=reply
+"#
+    );
+    exercise_list_fixture(
+        true,
+        "ComboboxPalette",
+        &palette,
+        include_str!("ComboboxWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "checks mounted comboboxes across dialog presentation without editing the fields"]
+fn combobox_references() {
+    exercise_list_fixture(
+        false,
+        "ComboboxReferences",
+        r#"component App:
+  state label = "Save"
+  action rename:
+    label = "Save as"
+  view:
+    column:
+      select aria-label="Folder" testId="folder":
+        option "Inbox" value="in"
+        option "Sent" value="out"
+      input role="combobox" aria-label="Fruit" aria-expanded=true aria-controls="options" aria-activedescendant="apple" testId="fruit"
+      column role="listbox" id="options" testId="options":
+        button "Apple" role="option" id="apple" testId="apple"
+      button "Search" commandfor="search" command="show-modal"
+      dialog id="search" aria-label="Search":
+        input role="combobox" aria-label="Search" aria-expanded=false aria-controls="options" testId="hidden"
+      input role="combobox" aria-label="Colour" aria-expanded=true aria-controls="  status   colours " aria-activedescendant="blue" testId="colour"
+      text "Results" id="status"
+      column role="listbox" id="colours" testId="colours":
+        button "Blue" role="option" id="blue" testId="blue"
+      button "Open" commandfor="palette" command="show-modal" testId="open"
+      dialog id="palette" aria-label="Commands":
+        column:
+          input role="combobox" aria-label="Command" aria-expanded=true aria-controls="commands" aria-activedescendant="save" testId="command"
+          column role="listbox" id="commands" testId="commands":
+            button label role="option" id="save" testId="save" press=rename
+          button "Close" commandfor="palette" command="close" testId="close"
+"#,
+        include_str!("ComboboxReferences.swift"),
+    );
+}

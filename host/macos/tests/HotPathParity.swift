@@ -211,6 +211,7 @@ final class SessionView: NSView {
   var snapshot: Snapshot?
   var textMounts = MacTextMounts()
   let accessActions = AccessProjection()
+  let comboboxes = AccessProjection()
   let accessDetails = AccessProjection()
   let spokenText = AccessProjection()
   var views: [UInt32: NSView] = [:]

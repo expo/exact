@@ -42,6 +42,7 @@
 -keep class exact.android.PlaybackService { public <init>(); }
 -keep class exact.android.ExactDocumentActivity { public <init>(); }
 -keep class exact.modules.exact_app_icon.LauncherActivity { public <init>(); }
+-keep class exact.android.IconActivity
 -keep class exact.android.ReminderClicks {
     private static native <methods>;
 }
