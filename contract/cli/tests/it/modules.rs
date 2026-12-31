@@ -46,6 +46,19 @@ fn bell_app() -> crate::diagnostics::App {
     app
 }
 
+/// `ring` also takes an optional `apple.sound`.
+pub(crate) fn bell_app_with_sound() -> crate::diagnostics::App {
+    let app = bell_app();
+    app.write(
+        "node_modules/@fixture/bell/apple/exact.json",
+        &include_str!("../bell/apple/exact.json").replace(
+            r#""options": {}"#,
+            r#""options": {"ring": {"sound": "string"}}"#,
+        ),
+    );
+    app
+}
+
 #[test]
 fn only_a_used_module_name_consumes_the_fetch_grant() {
     let app = bell_app();
@@ -1356,4 +1369,21 @@ module:
             }
         }
     }
+}
+
+#[test]
+fn optional_platform_word_keeps_the_type_of_its_value() {
+    let app = bell_app_with_sound();
+    let src = r#"use ring from "@fixture/bell"
+component App:
+  state tone: string? = none
+  action notify:
+    ring(tag="door", apple.sound=tone)
+  view:
+    button "Ring" press=notify
+"#;
+    let compile = |src: &str| contract::compile_path(&app.write("app.contract", src));
+    compile(src).unwrap();
+    let error = compile(&src.replace("string?", "number?")).unwrap_err();
+    assert!(error.message.contains("sound"), "{error:?}");
 }

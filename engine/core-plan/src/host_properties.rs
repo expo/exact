@@ -187,6 +187,16 @@ pub fn activation_point(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
 }
 
+/// A bottom bar is a literal declaration. Computed margins belong to the port.
+pub fn has_bottom_bar(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(crate::vocab::PropId::ScrollContentInset)
+            && b.direct_text(plan)
+                .and_then(exact_schema::safe_area::bottom_bar)
+                .is_some()
+    })
+}
+
 pub fn scroller_style(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollerStyle)
 }

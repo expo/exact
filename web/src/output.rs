@@ -254,7 +254,11 @@ pub(crate) const COVERED_UNDER_MODALS: &str = r#"[data-route-pane=""][inert]:not
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
         let overlay = has_overlay(plan);
-        let covered = if overlay {
+        let stacked;
+        let covered = if overlay && crate::routes::split::stacked_sheets(plan) {
+            stacked = format!("{COVERED_UNDER_MODALS}:not(:has(+dialog[data-route-sheet]:modal))");
+            &stacked
+        } else if overlay {
             COVERED_UNDER_MODALS
         } else {
             r#"[data-route-pane=""][inert]"#

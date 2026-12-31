@@ -280,7 +280,7 @@ pub(super) fn project<const MOTION: bool>(
         // coordinate space, so no widget in it can attach above the aside.
         let pane = sidebar_root.filter(|_| in_sidebar.get());
         let pane_root = Some(node) == pane;
-        if meta.semantic_tag.as_deref() == Some("dialog") {
+        if companion.modal_box(node) {
             in_dialog = true;
             if top == Some(node) {
                 let motion = meta.motion.take().filter(|_| MOTION);

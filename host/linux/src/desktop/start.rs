@@ -69,12 +69,15 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
     result
 }
 
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+const QUERY_MOTION: bool = cfg!(feature = "query-motion");
+
 /// Opens the windows of an app with Rust queries that needs commands. Each window has a session of
 /// its own, and so a worker.
 #[cfg(all(feature = "query-clock", feature = "commands"))]
 pub fn run_query_windows() -> Result<(), String> {
     let provider = api::Provider::QueryCommands;
-    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
+    let Some((bundle, dev, entry)) = package_for::<QUERY_MOTION>(provider)? else {
         return Ok(());
     };
     let file = std::env::current_exe()
@@ -99,26 +102,59 @@ pub(super) fn query_windows(
     dev: bool,
     file: std::path::PathBuf,
 ) -> Result<(), String> {
+    let transport = linked_transport(&app, &plan)?;
     let supervisors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let started = supervisors.clone();
     // What a worker may ask for does not depend on the pictures, which can be large.
     let images = std::mem::take(&mut app.images);
     let asks = app.clone();
     app.images = images;
-    let result = windows::run::<false, _>(app, plan, entry, dev, move |_| {
+    let open = move || {
         let needs = query_needs(&asks)?;
         let (calls, supervisor) = crate::live::Queries::start(file.clone(), needs)?;
         let mut started = started.lock().unwrap();
         started.retain(|s: &std::thread::JoinHandle<()>| !s.is_finished());
         started.push(supervisor);
         Ok(calls)
-    });
+    };
+    let result = match transport {
+        api::Transport::Offline => {
+            windows::run::<QUERY_MOTION, _>(app, plan, entry, dev, move |_| open())
+        }
+        #[cfg(feature = "reads")]
+        api::Transport::Reads => data::read_windows::<QUERY_MOTION, _>(app, plan, entry, dev, open),
+        #[cfg(feature = "sends")]
+        api::Transport::Sends => data::send_windows::<QUERY_MOTION, _>(app, plan, entry, dev, open),
+        #[cfg(not(feature = "sends"))]
+        _ => unreachable!("refused above"),
+    };
     for supervisor in supervisors.lock().unwrap().drain(..) {
         supervisor
             .join()
             .map_err(|_| "Linux query supervisor failed")?;
     }
     result
+}
+
+/// How the app reaches the network, if this build links the client for it.
+#[cfg(any(
+    feature = "providers",
+    all(feature = "query-clock", feature = "commands")
+))]
+pub(super) fn linked_transport(
+    app: &api::App,
+    plan: &exact_plan::Plan,
+) -> Result<api::Transport, String> {
+    let transport = api::transport(app, plan);
+    let linked = match transport {
+        api::Transport::Offline => true,
+        api::Transport::Reads => cfg!(feature = "reads"),
+        api::Transport::Sends => cfg!(feature = "sends"),
+    };
+    if !linked {
+        return Err("This Linux presenter lacks the required HTTP transport".into());
+    }
+    Ok(transport)
 }
 
 /// What the live queries of `app` may ask for.
@@ -494,16 +530,8 @@ pub(super) fn show_providers(
                 .into(),
         );
     }
-    use api::providers::Transport;
-    let transport = api::providers::transport(&app, &plan);
-    let linked = match transport {
-        Transport::Offline => true,
-        Transport::Reads => cfg!(feature = "reads"),
-        Transport::Sends => cfg!(feature = "sends"),
-    };
-    if !linked {
-        return Err("Linux module presenter lacks the required HTTP transport".into());
-    }
+    use api::Transport;
+    let transport = linked_transport(&app, &plan)?;
     fonts()?;
     let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
