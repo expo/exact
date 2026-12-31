@@ -1123,7 +1123,11 @@ Add `--json` for each test's file, inputs, failures, injected replies and checkp
 
 On Windows, run `exact test windows` in the app folder. Each test without `on` or with `windows` in its list opens a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md#install-the-tools) and the matching Windows host source. Exact builds a test program for the app.
 
-If a step cannot find its target, the failure lists up to 12 painted test IDs in order and counts any others. It also tells you if the target is mounted without a visible box and gives the last failed app call’s message, if any. Password fields stay out of the list.
+If a step cannot find its target, the failure lists up to 12 painted test IDs and counts any others. It gives the last failed app call’s message, if any. Password fields stay out of the list.
+
+For example, if `type "words" "Ink"` fails after a drag, look for `The page has no element with this testId.` That means the field was absent at the last presentation. If it was mounted, the message explains why it had no visible box.
+
+Check the route, window visibility, minimized state and content size in logical and physical pixels. The message lists each resize or DPI change since the previous step. Even a page without test IDs can show text. Exact quotes up to three short samples, skipping fields and protected regions. If no element has a painted box, it reports an empty page and counts the mounted elements.
 
 For an overlay that calls [`captureScreens()`](platforms/windows.md#take-a-picture-of-every-display), put a PNG beside the test file. Give the answer first so the app can capture at startup. Use the installed `local/screen-capture` interface. The test can name `captureScreens` or the alias the app uses for it. The PNG can be up to 32 MiB, with at most 8192 pixels per side and 16,777,216 pixels in total.
 

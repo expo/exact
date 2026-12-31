@@ -486,7 +486,7 @@ fn valid_asset_path(rel: &str, extensions: &[&str]) -> bool {
 #[cfg(any(windows, test))]
 pub(crate) mod package;
 
-/// Sign a plain hybrid stage with a fresh test key and publish only after verification.
+/// Sign a plain hybrid stage with the user's test key and publish only after verification.
 #[cfg(windows)]
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 

@@ -14,12 +14,6 @@ private func trackLinkPress(_: some UIControl, _: Bool) {}
 @inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 
-@inline(__always)
-private func drawDisplayedExit<T: UIView>(
-  _: T, over _: CALayer?, from _: CALayer?, bounds _: CGRect, in _: CGContext,
-  motion _: MotionHost, session _: SessionView
-) -> Bool { false }
-
 /// Opt-in native iOS tactile press feedback (`Table::PressFeedback`, `LLP 1061` D1/D7) and
 /// Core Animation CSS keyframe / exit animation presenter (`Table::KeyframeAnim`, `LLP 1055` D5,
 /// `LLP 1063`). Session-scoped via associated object on `SessionView` (`P12`), `0 B` on apps
@@ -90,26 +84,9 @@ final class MotionHost: NSObject {
   let timelines = ScrollTimelines()
   private let animationClock = AnimationClock()
   private var animStates: [UInt32: AnimState] = [:]
-  private struct ExitLayer {
-    let layer: CALayer
-    weak var predecessor: CALayer?
-
-    // UIKit may reinsert a surviving view above the snapshot during the same apply.
-    // Repair only that inversion so newly presented overlays stay in front.
-    func restoreOrder() {
-      guard let parent = layer.superlayer, let predecessor, predecessor.superlayer === parent,
-        predecessor.zPosition == layer.zPosition, let children = parent.sublayers,
-        let index = children.firstIndex(of: layer), children[index...].contains(predecessor)
-      else { return }
-      parent.insertSublayer(layer, above: predecessor)
-    }
-  }
-  private var activeGhosts: [UInt64: ExitLayer] = [:]
-  private var nextGhostId: UInt64 = 1
+  let exits = ExitLayers()
   private var nextRunToken: UInt64 = 1
   var reduceMotionOverride: Bool?
-
-  var activeGhostCount: Int { activeGhosts.count }
 
   var isReduceMotionEnabled: Bool {
     reduceMotionOverride ?? UIAccessibility.isReduceMotionEnabled
@@ -140,14 +117,10 @@ final class MotionHost: NSObject {
     withoutMotionActions {
       for id in Array(host.pressStates.keys) { host.retirePress(id, departing: false, on: view) }
       for id in Array(host.animStates.keys) { host.retireKeyframes(id, departing: false, on: view) }
-      for ghost in host.activeGhosts.values {
-        ghost.layer.removeAllAnimations()
-        ghost.layer.removeFromSuperlayer()
-      }
+      host.exits.clear()
     }
     host.timelines.detach()
     host.animationClock.detach()
-    host.activeGhosts.removeAll()
     host.pressStates.removeAll()
     host.animStates.removeAll()
     host.session = nil
@@ -157,9 +130,7 @@ final class MotionHost: NSObject {
   // MARK: - Sync Lifecycle
 
   func restoreExitOrder() {
-    for ghost in activeGhosts.values {
-      ghost.restoreOrder()
-    }
+    exits.restoreOrder()
   }
 
   func syncTouched(_ touched: Set<UInt32>, on session: SessionView) {
@@ -169,6 +140,7 @@ final class MotionHost: NSObject {
       syncKeyframes(id, on: session)
       syncPress(id, on: session)
     }
+    exits.endMount()
     // A control can get another view while the children that it names stay as they are.
     for (id, state) in pressStates
     where state.owner != id && touched.contains(state.owner) && !touched.contains(id) {
@@ -267,196 +239,8 @@ final class MotionHost: NSObject {
       return
     }
     if isReduceMotionEnabled { return }
-    let view = session.views[id]
-    let paintLayer = paintLayerFor(id, on: session)
-    if let view {
-      guard view.window != nil else { return }
-    } else {
-      guard session.window != nil else { return }
-    }
-    if let snapshot = session.snapshot {
-      var ancestor = state.parentId
-      while ancestor >= 0 {
-        let aid = UInt32(ancestor)
-        if snapshot.node(aid) == nil { return }
-        ancestor = snapshot.parent(aid)
-      }
-      if let superview = view?.superview, superview !== session, superview.tag > 0 {
-        let svId = UInt32(bitPattern: Int32(truncatingIfNeeded: superview.tag))
-        if snapshot.node(svId) == nil { return }
-      }
-    }
-    guard let parentLayer = view?.layer.superlayer ?? paintLayer?.superlayer else { return }
-    let sourceLayer = view?.layer ?? paintLayer!
-    let styleLayer = paintLayer ?? sourceLayer
-    let backing = independentLayer(paintLayer, beside: view)
-
-    guard
-      state.exitSpecs.contains(where: { spec in
-        guard !spec.paused, !spec.infinite || spec.durationMs == 0 else { return false }
-        return Double(spec.delayMs) + Double(spec.durationMs) * Double(spec.iterations) > 0
-      })
-    else { return }
-
-    let bounds = sourceLayer.bounds
-    let presented = sourceLayer.presentation()
-    let liveTransform = presented?.transform ?? sourceLayer.transform
-    let liveOpacity = presented?.opacity ?? sourceLayer.opacity
-    let exitHasBg = state.exitSpecs.contains { spec in
-      spec.stops.contains { $0.background != nil }
-    }
-
-    let ghost = CALayer()
-    suppressLayerActions(ghost)
-    ghost.bounds = bounds
-    ghost.position = sourceLayer.position
-    ghost.anchorPoint = sourceLayer.anchorPoint
-    ghost.zPosition = sourceLayer.zPosition
-    ghost.transform = liveTransform
-    ghost.opacity = liveOpacity
-    ghost.cornerRadius = styleLayer.cornerRadius
-    ghost.cornerCurve = styleLayer.cornerCurve
-    ghost.maskedCorners = styleLayer.maskedCorners
-    ghost.masksToBounds = styleLayer.masksToBounds || styleLayer.cornerRadius > 0
-
-    let renderScale = Self.exitScale(
-      bounds.size, in: (view?.window ?? session.window)?.bounds.size ?? .zero,
-      displayScale: displayScale(for: view, on: session))
-    ghost.contentsScale = max(renderScale, 0.001)
-    let savedBg = styleLayer.backgroundColor
-
-    if bounds.width > 0 && bounds.height > 0 && bounds.width * renderScale >= 1
-      && bounds.height * renderScale >= 1
-    {
-      let savedViewOp = view?.layer.opacity
-      let savedPaintOp = paintLayer?.opacity
-      withoutMotionActions {
-        view?.layer.opacity = 1
-        paintLayer?.opacity = 1
-        if exitHasBg { styleLayer.backgroundColor = nil }
-      }
-
-      let format = UIGraphicsImageRendererFormat()
-      format.scale = renderScale
-      format.opaque = false
-      let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { ctx in
-        if let view, liveOpacity == 1, savedViewOp == 1, !exitHasBg,
-          drawDisplayedExit(
-            view, over: backing, from: presented, bounds: bounds, in: ctx.cgContext,
-            motion: self, session: session)
-        {
-          return
-        }
-        backing?.render(in: ctx.cgContext)
-        view?.layer.render(in: ctx.cgContext)
-      }
-      ghost.contents = image.cgImage
-
-      withoutMotionActions {
-        if let savedViewOp { view?.layer.opacity = savedViewOp }
-        if let savedPaintOp { paintLayer?.opacity = savedPaintOp }
-        if exitHasBg { styleLayer.backgroundColor = savedBg }
-      }
-    }
-    if exitHasBg {
-      ghost.backgroundColor = savedBg
-    }
-    parentLayer.insertSublayer(ghost, above: sourceLayer)
-
-    let ghostId = nextGhostId
-    nextGhostId &+= 1
-    let predecessor = parentLayer.sublayers?.prefix(while: { $0 !== sourceLayer })
-      .last(where: { $0 !== paintLayer })
-    activeGhosts[ghostId] = ExitLayer(layer: ghost, predecessor: predecessor)
-    let isDark = isDarkScheme(for: view, on: session)
-    let restAlpha = CGFloat(liveOpacity)
-    var exitRestTransform = restingTransform(for: id, size: bounds.size, on: session)
-    exitRestTransform.offset = CGPoint(x: liveTransform.m41, y: liveTransform.m42)
-    exitRestTransform.depth = liveTransform.m43
-    // A uniform scale track also scales the depth, which a flat box does not show.
-    var plane = liveTransform
-    (plane.m33, plane.m43) = (1, 0)
-    if CATransform3DIsAffine(plane) {
-      exitRestTransform.adoptShown(liveTransform)
-    }
-    // Core Animation splits a mirrored matrix into a half turn in space and negative factors.
-    // Scale tracks replace only the factors, so give them a ghost that is not mirrored.
-    let shown = exitRestTransform.scale
-    if shown.x * shown.y < 0,
-      state.exitSpecs.contains(where: { $0.stops.contains { $0.scale != nil } })
-    {
-      let factors = CGPoint(x: abs(shown.x), y: abs(shown.y))
-      ghost.transform = makeTransform(
-        for: MotionPose(scale: factors), restTransform: exitRestTransform)
-    }
-    let basis = KeyframeBasis(
-      size: bounds.size, alpha: restAlpha, transform: exitRestTransform,
-      background: restingBackgroundPair(for: id, on: session))
-
-    CATransaction.begin()
-    let finishExit = exitMotionResult(session, id)
-    CATransaction.setCompletionBlock { [weak self, weak ghost] in
-      finishMotionOnMain {
-        self?.activeGhosts.removeValue(forKey: ghostId)
-        ghost?.removeAllAnimations()
-        ghost?.removeFromSuperlayer()
-        finishExit()
-      }
-    }
-    var initialExitPose = MotionPose()
-    for (idx, spec) in state.exitSpecs.enumerated()
-    where !spec.paused && !(spec.infinite && spec.durationMs > 0) {
-      let delegate = makeExitDelayDelegate(
-        spec, index: idx, ghost: ghost, basis: basis, restingTransform: liveTransform,
-        restingBg: savedBg, isDark: isDark)
-      let outcome = attachSingleKeyframeSpec(
-        spec, index: idx, initialLocalTime: 0, nodeId: id, runToken: 0, layers: [ghost],
-        bgLayer: ghost, basis: basis, restingBg: savedBg, isDark: isDark, isExit: true,
-        exitDelayDelegate: delegate)
-      let progress: Double
-      let before: Bool
-      switch outcome {
-      case .delayedZeroActive where spec.fillsBefore:
-        before = spec.initialProgress == 0
-        progress = spec.initialProgress
-      case .completedImmediately where spec.fillsAfter:
-        Self.pruneGhostKeys(ghost, before: idx, keyPaths: Self.animatedKeyPaths(of: spec))
-        before = spec.finalBefore
-        progress = Self.finalDirectedProgress(spec)
-      default:
-        continue
-      }
-      initialExitPose.merge(sampleSpec(spec, atProgress: progress, before: before, basis: basis))
-    }
-    if !initialExitPose.isEmpty {
-      if let op = initialExitPose.opacity {
-        ghost.opacity = Float(min(max(CGFloat(op), 0), 1))
-      }
-      if initialExitPose.hasTransform {
-        ghost.transform = makeTransform(for: initialExitPose, restTransform: exitRestTransform)
-      }
-      if let bg = initialExitPose.background {
-        ghost.backgroundColor = packedCGColor(isDark ? bg.1 : bg.0)
-      }
-    }
-    CATransaction.commit()
-  }
-
-  private func pruneGhosts(attachedTo viewLayer: CALayer?, paintLayer: CALayer?) {
-    guard !activeGhosts.isEmpty else { return }
-    var removed: [UInt64] = []
-    for (key, exit) in activeGhosts {
-      let ghost = exit.layer
-      let sup = ghost.superlayer
-      if (viewLayer != nil && sup === viewLayer) || (paintLayer != nil && sup === paintLayer) {
-        ghost.removeAllAnimations()
-        ghost.removeFromSuperlayer()
-        removed.append(key)
-      }
-    }
-    for key in removed {
-      activeGhosts.removeValue(forKey: key)
-    }
+    captureExit(
+      id, on: session, parent: state.parentId, wire: state.lastWire, specs: state.exitSpecs)
   }
 
   func retire(_ id: UInt32, on session: SessionView) {
@@ -467,18 +251,19 @@ final class MotionHost: NSObject {
       let view = session.views[id]
       let paintLayer = paintLayerFor(id, on: session)
       clearPaintAnimations(paintLayer)
-      pruneGhosts(attachedTo: view?.layer, paintLayer: paintLayer)
+      exits.prune(attachedTo: view?.layer, paintLayer: paintLayer)
     }
   }
 
   func resetPooledLayer(_ layer: CALayer) {
     clearPaintAnimations(layer)
-    pruneGhosts(attachedTo: nil, paintLayer: layer)
+    exits.prune(attachedTo: nil, paintLayer: layer)
   }
 
   func resetRecycled(_ id: UInt32, _ view: UIView, on session: SessionView) {
     self.session = session
     timelines.remove(id)
+    exits.forget(id)
     retirePress(id, departing: false, on: session)
     if let control = view as? UIControl {
       trackLinkPress(control, false)
@@ -494,7 +279,7 @@ final class MotionHost: NSObject {
       keyframeShadows(session, id).forEach { $0.opacity = 1 }
     }
     clearPaintAnimations(paintLayer)
-    pruneGhosts(attachedTo: view.layer, paintLayer: paintLayer)
+    exits.prune(attachedTo: view.layer, paintLayer: paintLayer)
     withoutMotionActions {
       view.layer.transform = CATransform3DIdentity
       view.alpha = 1
@@ -1104,7 +889,9 @@ final class MotionHost: NSObject {
       }
       if timelines.drives(id) { retireKeyframes(id, departing: false, on: session) }
       let driven = timelines.update(id, decoded.timeline, decoded.enter)
-      enterSpecs = driven ? [] : decoded.enter
+      enterSpecs = exits.enter(
+        driven ? [] : decoded.enter, address: decoded.exitAddress, id: id, session: session,
+        host: self, mounting: animStates[id] == nil && !driven)
       exitSpecs = decoded.exit
       hasPct = enterSpecs.contains { spec in
         spec.stops.contains { s in
@@ -1432,6 +1219,7 @@ final class MotionHost: NSObject {
 
   private func retireKeyframes(_ id: UInt32, departing: Bool, on session: SessionView) {
     timelines.remove(id)
+    exits.forget(id)
     guard let old = animStates.removeValue(forKey: id) else { return }
     if departing { return }
     clearEnterAnimations(old, id: id, on: session)
@@ -1466,7 +1254,5 @@ extension SessionView {
     MotionHost.attached(to: self)?.refreshAppearance(on: self)
   }
 }
-
-@inline(__always) private func exitMotionResult(_: some UIView, _: UInt32) -> () -> Void { {} }
 
 @MainActor private func hoverPress<T>(_: T, _: UIView, _: UInt32) {}

@@ -30,7 +30,14 @@ abstract class StopCanvas(context: Context) : PointerCanvas(context) {
     /** Adds a view without a layout pass of the window. */
     internal fun holdStop(stop: View) = addViewInLayout(stop, -1, LayoutParams(0, 0), true)
 
-    override fun focusSearch(direction: Int): View? = parent?.focusSearch(stops.current() ?: this, direction)
+    override fun focusSearch(direction: Int): View? {
+        val current = stops.current()
+        parent?.focusSearch(current ?: this, direction)?.let { return it }
+        // Android has nowhere to move with one candidate. The canvas can still
+        // hold focus without a stop, including after the previous stop hid.
+        if (!isFocused || current != null || direction != FOCUS_FORWARD && direction != FOCUS_BACKWARD) return null
+        return getFocusables(direction).singleOrNull()
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent) =
         FOCUS_GROUPS && (this as ExactCanvasView).groupKey(event) ||
