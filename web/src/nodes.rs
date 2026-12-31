@@ -722,6 +722,10 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
             if b.kind == exact_plan::BindingKind::Prop {
                 muted |= b.id == PropId::Muted as u16;
                 presence = presence || removes_attribute(site, b);
+            } else if b.kind == exact_plan::BindingKind::Style
+                && b.id == StyleId::AnimationStartTime as u16
+            {
+                presence = true;
             }
         }
         if presence && muted {

@@ -7708,6 +7708,7 @@ component Composer:
 A `ListActionEvent` in a menu needs string keys. Use a string key and bind the list to its string selection.
 A `ListActionEvent` in the menu of a list takes its keys when the menu opens. Remove `contextmenu`, and write `contextPopover` on the list alone.
 A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
+A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a virtualized list to its string selection.
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.
 Use a `ListActionEvent` on a button in a keyed list row, or in the `role="menu"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.

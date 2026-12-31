@@ -2,8 +2,10 @@
 //! sources, cancels dropped calls, maps failures and checks grants identically (P11).
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply, SharedBytes};
 pub use exact_library_carrier::{
-    abi, Answer, AnswerValue, Carrier, Failure, Library, Replies, Reply, Request, Services, Table,
-    Timeout, Token,
+    abi, refuse_unsupported_service, Answer, AnswerValue, BgReply, BgRequest, Carrier, ClockSample,
+    Failure, FileChangeEvent, FileReply, FileRequest, Library, LifeEvent, LifeTaskReply, Replies,
+    Reply, Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
+    ServiceReply, Services, Table, Timeout, Token,
 };
 use std::{
     any::Any,
@@ -11,10 +13,28 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(any(
+    test,
+    feature = "timers",
+    feature = "life",
+    feature = "secrets",
+    feature = "files",
+    feature = "background"
+))]
+pub mod background;
 #[cfg(feature = "host-load")]
 pub mod bake;
 #[cfg(feature = "http")]
 pub mod network;
+#[cfg(any(
+    test,
+    feature = "timers",
+    feature = "life",
+    feature = "secrets",
+    feature = "files",
+    feature = "background"
+))]
+pub mod services;
 mod tables;
 
 /// What the build links or packs for an app: each library's entry, `grants` from `app.json`, and
@@ -71,6 +91,31 @@ impl AppLibraries {
         };
         std::str::from_utf8(sources).map_err(|e| e.to_string())
     }
+
+    /// Opens the library in `self` that exports `source`, returning it alongside the app's grants.
+    ///
+    /// # Safety
+    /// `self` was created by the build's `entry.c` or [`Self::linked`].
+    pub unsafe fn open_source(
+        &self,
+        platform: &abi::Platform,
+        source: &str,
+    ) -> Result<(Library, String), String> {
+        if self.entries.is_null() || self.count == 0 {
+            return Err("no compiled app libraries are linked".into());
+        }
+        let grants = self.grants_str()?.to_owned();
+        let entries = std::slice::from_raw_parts(self.entries, self.count);
+        for &entry in entries {
+            let lib = Library::new(entry(platform))?;
+            if lib.sources().any(|name| name == source) {
+                return Ok((lib, grants));
+            }
+        }
+        Err(format!(
+            "background handler `{source}` is not exported by any compiled library"
+        ))
+    }
 }
 
 #[cfg(feature = "host-load")]
@@ -78,6 +123,15 @@ impl AppLibraries {
 /// for the lifetime of the process so its static ABI table remains valid (LLP 1279 D2).
 #[derive(Clone, Copy)]
 pub struct DynamicEntry(abi::Entry);
+
+#[cfg(feature = "host-load")]
+impl DynamicEntry {
+    /// Opens this dynamically loaded entry point into a [`Library`].
+    pub fn open(self) -> Result<Library, String> {
+        // SAFETY: `self.0` was loaded by `load_dynamic_entry_named` and stays mapped for process lifetime.
+        unsafe { Library::new((self.0)(&abi::Platform::NONE)) }
+    }
+}
 
 #[cfg(feature = "host-load")]
 /// Loads `symbol` (e.g. `exact_library_rust`, `exact_library_c`) from a freshly built host shared
@@ -411,11 +465,19 @@ impl<Cap> Libraries<Cap> {
         }
     }
 
-    /// Looks up the capability of an active call by its carrier call id.
-    pub fn cap_for_call(&self, call_id: u64) -> Option<&Cap> {
+    /// Broadcasts a host lifecycle event (foreground, background, memory warning, or expiring task)
+    /// to every installed compiled library in this session.
+    pub fn push_life(&self, event: LifeEvent) {
+        for (_, carrier) in &self.open {
+            carrier.push_life(event);
+        }
+    }
+
+    /// Looks up the capability of an active call by its owning library index and carrier call id.
+    pub fn cap_for_call(&self, owner: usize, call_id: u64) -> Option<&Cap> {
         self.asked
             .values()
-            .find_map(|(_, id, cap)| (*id == call_id).then_some(cap))
+            .find_map(|(lib, id, cap)| (*lib == owner && *id == call_id).then_some(cap))
     }
 
     pub fn idle(&self) -> bool {
@@ -446,6 +508,12 @@ impl Services for NoNetwork {
 
     fn stop(&mut self, _: Token) {}
     fn close_opening(&mut self, _: u64) {}
+    fn clock(&mut self) -> Option<ClockSample> {
+        None
+    }
+    fn service(&mut self, op: ServiceOp) {
+        refuse_unsupported_service(&self.0, op, "this host has no service backend attached");
+    }
 }
 
 #[cfg(test)]

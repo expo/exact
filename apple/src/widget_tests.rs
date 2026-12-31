@@ -213,9 +213,9 @@ fn standalone_refresh_uses_the_declared_source_and_only_the_supplied_clock() {
 
 #[test]
 fn signed_standalone_refresh_reads_only_declared_secrets_and_cannot_change_them() {
-    use exact_js_ibex::capsec_secrets::SecretStore;
     use exact_js_ibex::JsHttpTransport;
     use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+    use exact_service_secrets::SecretStore;
     use std::net::IpAddr;
     use std::sync::Arc;
 
@@ -338,13 +338,14 @@ fn compiled_library_refresh_answers_timeline_without_size_cap() {
                     return Err(exact_app::Error::code("E_ARGS", "expected now"));
                 };
                 if now == 0.0 {
-                    return Ok(AppValue::List(Vec::new()));
+                    return Ok(AppValue::List(Vec::new()).into());
                 }
                 if now == 1.0 {
                     return Ok(AppValue::List(vec![AppValue::Record(vec![
                         AppValue::Number(now),
                         AppValue::Record(vec![AppValue::Number(1.0)]),
-                    ])]));
+                    ])])
+                    .into());
                 }
                 if now == 2.0 {
                     panic!("seeded widget refresh panic");
@@ -360,7 +361,7 @@ fn compiled_library_refresh_answers_timeline_without_size_cap() {
                             ])
                         })
                         .collect();
-                    return Ok(AppValue::List(entries));
+                    return Ok(AppValue::List(entries).into());
                 }
                 Ok(AppValue::List(vec![
                     AppValue::Record(vec![
@@ -371,7 +372,8 @@ fn compiled_library_refresh_answers_timeline_without_size_cap() {
                         AppValue::Number(now),
                         AppValue::Record(vec![AppValue::Text("Now".into())]),
                     ]),
-                ]))
+                ])
+                .into())
             })
         }
     }
@@ -488,7 +490,8 @@ fn compiled_library_refresh_http_sends_concurrent_requests_and_enforces_grants()
                     AppValue::Record(vec![AppValue::Text(format!(
                         "{north}+{south}:{denied_code}"
                     ))]),
-                ])]))
+                ])])
+                .into())
             })
         }
     }

@@ -1,7 +1,9 @@
 use crate::{
     __private::{Answer, Answering, App},
-    abi,
+    abi, files,
     http::Reply,
+    life,
+    random::ChaChaRng,
     table::{bytes, drop_view, AnswerTable, ExactHold, RawTable, SlabBuf},
     timeout::Timeout,
     value::Value,
@@ -15,10 +17,12 @@ use std::{
     ffi::c_void,
     future::{poll_fn, Future},
     panic::{catch_unwind, AssertUnwindSafe},
+    path::PathBuf,
     pin::Pin,
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard},
     task::{Context, Poll, Wake, Waker},
+    time::Duration,
 };
 
 /// Maximum poll waves per turn so a task that yields forever cannot prevent the turn ending.
@@ -40,6 +44,11 @@ thread_local! {
 pub(crate) fn current<T>(with: impl FnOnce(&Runtime) -> T) -> T {
     let runtime = CURRENT.with_borrow(Clone::clone);
     with(&runtime.expect("only the code of a source can do this, on the library's thread"))
+}
+
+pub(crate) fn try_current<T>(with: impl FnOnce(&Runtime) -> T) -> Option<T> {
+    let runtime = CURRENT.with_borrow(Clone::clone)?;
+    Some(with(&runtime))
 }
 
 /// What other threads can reach.
@@ -138,7 +147,7 @@ impl Wake for Ready {
 }
 
 /// A result that a later turn brings.
-struct Slot<T>(Rc<RefCell<(Option<T>, Option<Waker>)>>);
+pub(crate) struct Slot<T>(Rc<RefCell<(Option<T>, Option<Waker>)>>);
 
 impl<T> Clone for Slot<T> {
     fn clone(&self) -> Self {
@@ -147,11 +156,15 @@ impl<T> Clone for Slot<T> {
 }
 
 impl<T> Slot<T> {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Rc::new(RefCell::new((None, None))))
     }
 
-    fn give(self, value: T) {
+    pub(crate) fn is_waiting(&self) -> bool {
+        Rc::strong_count(&self.0) > 1
+    }
+
+    pub(crate) fn give(self, value: T) {
         let mut slot = self.0.borrow_mut();
         slot.0 = Some(value);
         let waker = slot.1.take();
@@ -161,31 +174,58 @@ impl<T> Slot<T> {
         }
     }
 
-    async fn wait(self) -> T {
-        poll_fn(|context| {
-            let mut slot = self.0.borrow_mut();
-            match slot.0.take() {
-                Some(value) => Poll::Ready(value),
-                None => {
-                    slot.1 = Some(context.waker().clone());
-                    Poll::Pending
-                }
+    pub(crate) fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<T> {
+        let mut slot = self.0.borrow_mut();
+        match slot.0.take() {
+            Some(value) => Poll::Ready(value),
+            None => {
+                slot.1 = Some(cx.waker().clone());
+                Poll::Pending
             }
-        })
-        .await
+        }
+    }
+
+    async fn wait(self) -> T {
+        poll_fn(|context| self.poll_ready(context)).await
     }
 }
 
 type ReplySlot = Slot<Result<Reply, String>>;
+type LifeTaskSlot = Slot<Result<(u64, Option<u64>), Error>>;
+type DataMetaSlot = Slot<Result<(Option<Vec<u8>>, Value), Error>>;
+type ValueSlot = Slot<Result<Value, Error>>;
+
+enum ServiceSlot {
+    LifeTask(LifeTaskSlot),
+    Secret(DataMetaSlot),
+    File(DataMetaSlot),
+    FileOpenPicked(DataMetaSlot),
+    FileWatchStart(DataMetaSlot),
+    Bg(ValueSlot),
+}
+
+impl ServiceSlot {
+    fn fail(self, err: Error) {
+        match self {
+            Self::LifeTask(s) => s.give(Err(err)),
+            Self::Secret(s) | Self::File(s) | Self::FileOpenPicked(s) | Self::FileWatchStart(s) => {
+                s.give(Err(err))
+            }
+            Self::Bg(s) => s.give(Err(err)),
+        }
+    }
+}
 
 enum WorkPayload {
-    /// Plan-encoded answer or failure (`fields` already complete).
+    /// Plan-encoded answer, failure, or control work without a view.
     Record,
     /// HTTP `EXACT_SEND` request with optional body view and timeout.
     Send {
         body: Option<Vec<u8>>,
         timeout: Timeout,
     },
+    /// Service work whose optional view place is written at `fields[index]`.
+    ViewAt { index: usize, bytes: Vec<u8> },
     /// Zero-copy owned table answer (`EXACT_ANSWER_VIEW`).
     AnswerOwned(Arc<SlabBuf>),
     /// Zero-copy Exact-owned table answer (`EXACT_ANSWER_HANDLE`).
@@ -195,12 +235,17 @@ enum WorkPayload {
 /// An answer, a failure, or a request waiting to leave on a turn batch.
 struct Work {
     call: u64,
-    /// The number of a request (used on wasm32 when refusing oversized work).
+    /// The number of a request (`SEND`, `LIFE_BEGIN_TASK`, `SECRET`, `FILE`, `BG`; used on wasm32
+    /// when refusing oversized work).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     request: Option<u64>,
     fields: Vec<Value>,
     payload: WorkPayload,
 }
+
+#[path = "runtime_services.rs"]
+mod services;
+use services::ClockState;
 
 pub(crate) struct Runtime {
     shared: Arc<Shared>,
@@ -212,13 +257,28 @@ pub(crate) struct Runtime {
     turn: Cell<u64>,
     call: Cell<u64>,
     requests: Cell<u64>,
+    next_timer: Cell<u64>,
     next_spawned: Cell<u64>,
     new_spawned: RefCell<Vec<(u64, SpawnedFuture)>>,
-    /// The call of each request (or `abi::SESSION`), and where its reply goes.
+    /// The call of each HTTP request (or `abi::SESSION`), and where its reply goes.
     replies: RefCell<BTreeMap<u64, (u64, ReplySlot)>>,
+    /// Pending Step 5a service replies keyed by request id.
+    service_replies: RefCell<BTreeMap<u64, (u64, ServiceSlot)>>,
+    /// Active timers keyed by timer id.
+    timers: RefCell<BTreeMap<u64, (u64, Slot<()>)>>,
+    /// Turn clock + CSPRNG state updated by `EXACT_CLOCK`.
+    clock: RefCell<ClockState>,
+    /// Lifecycle state and broadcast subscribers.
+    life_state: Cell<u8>,
+    next_life_sub: Cell<u64>,
+    life_subs: RefCell<BTreeMap<u64, (VecDeque<life::Event>, Option<Waker>)>>,
+    /// Active file watchers keyed by host watch id.
+    watchers: RefCell<BTreeMap<u64, (VecDeque<files::Change>, Option<Waker>)>>,
     keeping: RefCell<BTreeMap<u64, Vec<Slot<Option<Hold>>>>>,
     #[cfg(not(target_arch = "wasm32"))]
     threads: RefCell<Vec<JoinHandle<()>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    blocking_pool: RefCell<Option<crate::blocking::Pool>>,
 }
 
 impl Runtime {
@@ -278,6 +338,13 @@ impl Runtime {
         }
     }
 
+    fn next_request(&self) -> (u64, u64) {
+        let call = self.call.get();
+        let number = self.requests.get() + 1;
+        self.requests.set(number);
+        (call, number)
+    }
+
     /// Sends a request for the call whose code runs now (or the session for spawned work).
     pub fn send(
         &self,
@@ -287,8 +354,7 @@ impl Runtime {
         body: Option<Vec<u8>>,
         timeout: Timeout,
     ) -> impl Future<Output = Result<Reply, String>> {
-        let (call, number) = (self.call.get(), self.requests.get() + 1);
-        self.requests.set(number);
+        let (call, number) = self.next_request();
         let slot = Slot::new();
         let mut replies = self.replies.borrow_mut();
         replies.insert(number, (call, slot.clone()));
@@ -319,7 +385,13 @@ impl Runtime {
     fn refuse_wasm(&self, call: u64, request: Option<u64>) {
         let why = "WebAssembly memory limit: payload exceeds 16 MiB batch limit";
         match request {
-            Some(request) => self.reply(request, Err(why.into())),
+            Some(request) => {
+                if self.replies.borrow().contains_key(&request) {
+                    self.reply(request, Err(why.into()));
+                } else if let Some((_, slot)) = self.service_replies.borrow_mut().remove(&request) {
+                    slot.fail(Error::code("E_TOO_LARGE", why));
+                }
+            }
             None => {
                 let fields = ["E_TOO_LARGE".into(), why.into()];
                 let failure = self.work(call, abi::work::FAIL, fields, WorkPayload::Record);
@@ -482,12 +554,22 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
         turn: Cell::default(),
         call: Cell::default(),
         requests: Cell::default(),
+        next_timer: Cell::default(),
         next_spawned: Cell::default(),
         new_spawned: RefCell::default(),
         replies: RefCell::default(),
+        service_replies: RefCell::default(),
+        timers: RefCell::default(),
+        clock: RefCell::default(),
+        life_state: Cell::new(abi::life_kind::FOREGROUND),
+        next_life_sub: Cell::default(),
+        life_subs: RefCell::default(),
+        watchers: RefCell::default(),
         keeping: RefCell::default(),
         #[cfg(not(target_arch = "wasm32"))]
         threads: RefCell::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        blocking_pool: RefCell::default(),
     };
     let open: Open<A> = Open {
         app: None,
@@ -555,8 +637,15 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     runtime.work.take();
     runtime.replies.take();
     runtime.keeping.take();
+    runtime.service_replies.take();
+    runtime.timers.take();
+    runtime.life_subs.take();
+    runtime.watchers.take();
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if let Some(pool) = runtime.blocking_pool.take() {
+            pool.shutdown();
+        }
         for thread in runtime.threads.take() {
             let _ = thread.join();
         }
@@ -749,6 +838,16 @@ impl<A: App> Open<A> {
                 for (_, (_, slot)) in stopped {
                     slot.give(Err("the call that sent it was dropped".into()));
                 }
+                let mut svc = runtime.service_replies.borrow_mut();
+                let stopped_svc: Vec<_> = svc.extract_if(.., |_, (call, _)| *call == id).collect();
+                drop(svc);
+                for (_, (_, slot)) in stopped_svc {
+                    slot.fail(Error::code("E_CANCELLED", "the call was dropped"));
+                }
+                runtime
+                    .timers
+                    .borrow_mut()
+                    .retain(|_, (call, _)| *call != id);
             }
             abi::event::REPLY => {
                 let (request, status) = (next()?.whole()?, next()?.whole()?);
@@ -814,6 +913,234 @@ impl<A: App> Open<A> {
                     let mut state = runtime.shared.state();
                     if let Some(entry) = state.held.get_mut(&handle) {
                         entry.kept_sent = false;
+                    }
+                }
+            }
+            abi::event::CLOCK => {
+                let wall_secs = next()?.whole()?;
+                let wall_nanos = u32::try_from(next()?.whole()?).ok()?;
+                let mono_secs = next()?.whole()?;
+                let mono_nanos = u32::try_from(next()?.whole()?).ok()?;
+                let Value::List(words) = next()? else {
+                    return None;
+                };
+                if words.len() != 8 {
+                    return None;
+                }
+                let mut entropy = [0u32; 8];
+                for (i, w) in words.iter().enumerate() {
+                    entropy[i] = u32::try_from(w.whole()?).ok()?;
+                }
+                let mut clock = runtime.clock.borrow_mut();
+                clock.has_clock = true;
+                clock.wall_secs = wall_secs;
+                clock.wall_nanos = wall_nanos;
+                clock.mono_secs = mono_secs;
+                clock.mono_nanos = mono_nanos;
+                clock.rng.reseed(entropy);
+            }
+            abi::event::TIMER_FIRED => {
+                let timer_id = next()?.whole()?;
+                if let Some((_, slot)) = runtime.timers.borrow_mut().remove(&timer_id) {
+                    slot.give(());
+                }
+            }
+            abi::event::LIFE => {
+                let kind_code = u8::try_from(next()?.whole()?).ok()?;
+                let task_id = next()?.whole()?;
+                if matches!(
+                    kind_code,
+                    abi::life_kind::FOREGROUND | abi::life_kind::BACKGROUND
+                ) {
+                    runtime.life_state.set(kind_code);
+                }
+                if let Some(ev) = life::Event::from_wire(kind_code, task_id) {
+                    let mut wakers = Vec::new();
+                    for (queue, waker) in runtime.life_subs.borrow_mut().values_mut() {
+                        queue.push_back(ev);
+                        if let Some(w) = waker.take() {
+                            wakers.push(w);
+                        }
+                    }
+                    for w in wakers {
+                        w.wake();
+                    }
+                }
+            }
+            abi::event::LIFE_TASK_RESULT => {
+                let request = next()?.whole()?;
+                let ok = next()? == Value::Bool(true);
+                let task_id = next()?.whole()?;
+                let remaining_ms = match next()? {
+                    Value::Option(Some(inner)) => Some(inner.whole()?),
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
+                let code = next()?.text()?.to_owned();
+                let message = next()?.text()?.to_owned();
+                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
+                    match slot {
+                        ServiceSlot::LifeTask(slot) => {
+                            if ok {
+                                if slot.is_waiting() {
+                                    slot.give(Ok((task_id, remaining_ms)));
+                                } else if task_id != 0 {
+                                    // The caller dropped `begin_background_task` before the host
+                                    // reply arrived; release the OS task immediately.
+                                    runtime.end_life_task(task_id);
+                                }
+                            } else {
+                                slot.give(Err(Error::code(&code, message)));
+                            }
+                        }
+                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
+                    }
+                }
+            }
+            abi::event::SECRET_RESULT => {
+                let request = next()?.whole()?;
+                let ok = next()? == Value::Bool(true);
+                let data = match next()? {
+                    Value::Option(Some(inner)) => {
+                        let view = views.get(inner.whole()? as usize)?;
+                        Some(read_view(view)?)
+                    }
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
+                let meta = next()?;
+                let code = next()?.text()?.to_owned();
+                let message = next()?.text()?.to_owned();
+                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
+                    let res = if ok {
+                        Ok((data, meta))
+                    } else {
+                        Err(Error::code(&code, message))
+                    };
+                    match slot {
+                        ServiceSlot::Secret(s) => s.give(res),
+                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
+                    }
+                }
+            }
+            abi::event::FILE_RESULT => {
+                let request = next()?.whole()?;
+                let ok = next()? == Value::Bool(true);
+                let data = match next()? {
+                    Value::Option(Some(inner)) => {
+                        let view = views.get(inner.whole()? as usize)?;
+                        Some(read_view(view)?)
+                    }
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
+                let meta = next()?;
+                let code = next()?.text()?.to_owned();
+                let message = next()?.text()?.to_owned();
+                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
+                    match slot {
+                        ServiceSlot::File(s) => {
+                            let res = if ok {
+                                Ok((data, meta))
+                            } else {
+                                Err(Error::code(&code, message))
+                            };
+                            s.give(res);
+                        }
+                        ServiceSlot::FileOpenPicked(s) => {
+                            if ok && !s.is_waiting() {
+                                // Caller dropped `open_picked` before the reply arrived: release
+                                // the host lease and any detached unix fd immediately.
+                                if let Value::List(fields) = &meta {
+                                    if let Some(Value::Number(n)) = fields.first() {
+                                        if *n > 0.0 {
+                                            runtime.close_picked_lease(*n as u64);
+                                        }
+                                    }
+                                    #[cfg(all(unix, not(target_arch = "wasm32")))]
+                                    if let Some(Value::Option(Some(inner))) = fields.get(2) {
+                                        if let Value::Number(fd_num) = inner.as_ref() {
+                                            let fd = *fd_num as i32;
+                                            if fd >= 0 {
+                                                use std::os::fd::{FromRawFd, OwnedFd};
+                                                // SAFETY: detached fd owned exclusively by this dropped reply.
+                                                unsafe { drop(OwnedFd::from_raw_fd(fd)) };
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                let res = if ok {
+                                    Ok((data, meta))
+                                } else {
+                                    Err(Error::code(&code, message))
+                                };
+                                s.give(res);
+                            }
+                        }
+                        ServiceSlot::FileWatchStart(s) => {
+                            if ok {
+                                let watch_id = match &meta {
+                                    Value::Number(n) if *n > 0.0 => *n as u64,
+                                    _ => 0,
+                                };
+                                if !s.is_waiting() {
+                                    if watch_id != 0 {
+                                        runtime.stop_watch(watch_id);
+                                    }
+                                } else {
+                                    // Register before any later `FILE_CHANGED` record in this batch.
+                                    if watch_id != 0 {
+                                        runtime.register_watch(watch_id);
+                                    }
+                                    s.give(Ok((data, meta)));
+                                }
+                            } else {
+                                s.give(Err(Error::code(&code, message)));
+                            }
+                        }
+                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
+                    }
+                }
+            }
+            abi::event::FILE_CHANGED => {
+                let watch_id = next()?.whole()?;
+                let change_code = u8::try_from(next()?.whole()?).ok()?;
+                let path = next()?.text()?.to_owned();
+                if let Some(kind) = files::ChangeKind::from_wire(change_code) {
+                    let waker = {
+                        let mut watchers = runtime.watchers.borrow_mut();
+                        if let Some((queue, waker)) = watchers.get_mut(&watch_id) {
+                            queue.push_back(files::Change {
+                                kind,
+                                path: PathBuf::from(path),
+                            });
+                            waker.take()
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(w) = waker {
+                        w.wake();
+                    }
+                }
+            }
+            abi::event::BG_RESULT => {
+                let request = next()?.whole()?;
+                let ok = next()? == Value::Bool(true);
+                let val = next()?;
+                let code = next()?.text()?.to_owned();
+                let message = next()?.text()?.to_owned();
+                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
+                    match slot {
+                        ServiceSlot::Bg(slot) => {
+                            if ok {
+                                slot.give(Ok(val));
+                            } else {
+                                slot.give(Err(Error::code(&code, message)));
+                            }
+                        }
+                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
                     }
                 }
             }
@@ -923,7 +1250,6 @@ impl<A: App> Open<A> {
             let next = runtime.work.borrow_mut().pop_front();
             let Some(mut work) = next else { break };
             let start = out.records.len();
-
             match &work.payload {
                 WorkPayload::Record | WorkPayload::AnswerHandle(_) => {}
                 WorkPayload::Send { body, timeout } => {
@@ -931,6 +1257,10 @@ impl<A: App> Open<A> {
                     work.fields
                         .push(Value::Option(place.map(|p| Box::new(Value::Number(p)))));
                     work.fields.push(timeout.encode());
+                }
+                WorkPayload::ViewAt { index, .. } => {
+                    work.fields[*index] =
+                        Value::Option(Some(Box::new(Value::Number(out.views.len() as f64))));
                 }
                 WorkPayload::AnswerOwned(_) => {
                     work.fields.push(Value::Number(out.views.len() as f64));
@@ -944,6 +1274,7 @@ impl<A: App> Open<A> {
             {
                 let payload_bytes = match &work.payload {
                     WorkPayload::Send { body, .. } => body.as_ref().map_or(0, Vec::len),
+                    WorkPayload::ViewAt { bytes, .. } => bytes.len(),
                     WorkPayload::AnswerOwned(buf) => buf.len(),
                     WorkPayload::Record | WorkPayload::AnswerHandle(_) => 0,
                 };
@@ -965,6 +1296,9 @@ impl<A: App> Open<A> {
                         WorkPayload::Send { .. } => {
                             fields.pop();
                             fields.pop();
+                        }
+                        WorkPayload::ViewAt { index, .. } => {
+                            fields[*index] = Value::Option(None);
                         }
                         WorkPayload::AnswerOwned(_) => {
                             fields.pop();
@@ -991,6 +1325,9 @@ impl<A: App> Open<A> {
                         fields.pop();
                         fields.pop();
                     }
+                    WorkPayload::ViewAt { index, .. } => {
+                        fields[*index] = Value::Option(None);
+                    }
                     WorkPayload::AnswerOwned(_) => {
                         fields.pop();
                     }
@@ -1014,7 +1351,8 @@ impl<A: App> Open<A> {
                 }
                 WorkPayload::Send {
                     body: Some(body), ..
-                } => {
+                }
+                | WorkPayload::ViewAt { bytes: body, .. } => {
                     let view = abi::View {
                         handle: 0,
                         bytes: abi::Bytes {

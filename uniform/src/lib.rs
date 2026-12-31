@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 mod again;
 mod atlas;
+mod border;
 mod bytes;
 mod copy;
 mod cover;
@@ -32,6 +33,7 @@ mod workers;
 
 pub use again::{Again, Stand, Stood, again};
 pub use atlas::forget_letters;
+pub use border::{Border, Covering, Part as BorderPart};
 pub use bytes::Bytes;
 pub use copy::{COPY_WGSL, Copier, Pull};
 pub use cover::uncover;

@@ -158,7 +158,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-popovers", |plan| {
         plan.bindings.iter().any(|b| b.is_prop(PropId::Popover))
     }),
-    ("--has-press-detail", |plan| plan.reads_mouse_record()),
+    ("--has-press-detail", |plan| plan.needs_press_detail()),
     ("--has-press-feedback", link::plan_uses_press_feedback),
     ("--has-progress", link::plan_uses_android_progress),
     ("--has-pull-refresh", link::plan_uses_refresh),
