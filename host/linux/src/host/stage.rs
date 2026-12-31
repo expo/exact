@@ -874,6 +874,9 @@ impl<
         engine.attach_app(app.clone(), id == 1, wake);
         let mut host = Self::opened(engine, url, backends, size)?;
         host.windowed = true;
+        #[cfg(feature = "reminder-clicks")]
+        host.calls
+            .connect_reminders(crate::providers::Opener(Arc::downgrade(&host.mailbox)));
         #[cfg(feature = "event-streams")]
         if let Some(declared) = host.calls.event_streams() {
             host.read_streams(declared);

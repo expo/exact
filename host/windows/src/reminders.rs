@@ -1,20 +1,39 @@
 //! Local reminders as Windows toasts (LLP 1271.008 D14).
-use crate::modules::{Context, Fields, Json, Service};
+use crate::modules::{Context, Fields, Json, Opener, Service};
 use sha2::{Digest, Sha256};
 
+mod activation;
+pub use activation::Activation;
+mod registration;
+pub use registration::{manifest, LAUNCH};
+#[cfg(windows)]
+mod server;
+#[cfg(windows)]
+pub use server::listen;
 #[cfg(windows)]
 mod toasts;
 #[cfg(windows)]
-pub use toasts::{allowed, Toasts};
+pub use toasts::{allowed, unregister, Toasts};
+
+const KEPT: usize = 128;
 
 /// The button argument and its input. Both are empty for a click on the body.
 pub type Click = Box<dyn FnOnce(&str, &str) + Send>;
 
 /// The part of the system that shows toasts. A tag names one toast of the app.
 pub trait Notifier: Send {
+    /// Development sessions have no executable that Windows can reopen.
+    fn activation(&self) -> Option<Activation> {
+        None
+    }
     /// Show the toast in place of the one with the same tag.
-    fn show(&mut self, context: &Context, tag: &str, xml: &str, click: Click)
-        -> Result<(), String>;
+    fn show(
+        &mut self,
+        context: &Context,
+        tag: &str,
+        xml: &str,
+        click: Option<Click>,
+    ) -> Result<(), String>;
     fn remove(&mut self, tag: &str) -> Result<(), String>;
 }
 
@@ -34,6 +53,36 @@ fn shows(setting: Result<i32, i32>) -> Option<bool> {
 /// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: Windows has no sender or toast of this app.
 const NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Post {
+    path: Option<String>,
+    event: Option<Json>,
+    actions: Vec<(String, Json)>,
+}
+
+impl Post {
+    fn pressed(mut self, argument: &str, reply: &str) -> Option<Self> {
+        if !argument.is_empty() {
+            let (_, action) = self.actions.iter().find(|(key, _)| key == argument)?;
+            if let Some(event) = &mut self.event {
+                event["action"] = action.clone();
+                if argument.starts_with("reply-") {
+                    event["reply"] = reply.into();
+                }
+            }
+        }
+        Some(self)
+    }
+
+    fn deliver(self, opener: &Opener) {
+        if let Some(event) = self.event {
+            opener.activate(event);
+        } else {
+            opener.open(self.path);
+        }
+    }
+}
+
 /// Answers `scheduleLocal` and `cancelLocal`. The host has checked their arguments.
 pub struct Reminders<N>(pub N);
 
@@ -48,7 +97,12 @@ impl<N: Notifier> Service for Reminders<N> {
         let id = text("id").ok_or("Missing reminder id")?;
         let tag = tag(id);
         if operation == "cancelLocal" {
-            return self.0.remove(&tag).map(|()| Json::Null);
+            if let Some(active) = self.0.activation() {
+                active.change(&tag, None, |_| self.0.remove(&tag))?;
+            } else {
+                self.0.remove(&tag)?;
+            }
+            return Ok(Json::Null);
         }
         let title = text("title").ok_or("Missing reminder title")?;
         let body = text("body");
@@ -56,7 +110,6 @@ impl<N: Notifier> Service for Reminders<N> {
             .get("actions")
             .and_then(Json::as_array)
             .map_or(&[][..], Vec::as_slice);
-        let xml = xml(title, body, buttons);
         let opener = context.opener()?;
         let path = text("tapUrl").map(str::to_owned);
         let event = if path.is_none() {
@@ -73,25 +126,25 @@ impl<N: Notifier> Service for Reminders<N> {
         if context.cancelled() {
             return Err("Cancelled".into());
         }
-        let click: Click = Box::new(move |argument, reply| {
-            let Some(mut event) = event else {
-                if argument.is_empty() {
-                    opener.open(path);
+        let post = Post {
+            path,
+            event,
+            actions,
+        };
+        if let Some(active) = self.0.activation() {
+            active.change(&tag, Some(post), |key| {
+                let xml = xml(title, body, buttons, key);
+                self.0.show(context, &tag, &xml, None)
+            })?;
+        } else {
+            let click: Click = Box::new(move |argument, reply| {
+                if let Some(click) = post.pressed(argument, reply) {
+                    click.deliver(&opener);
                 }
-                return;
-            };
-            if !argument.is_empty() {
-                let Some((_, action)) = actions.into_iter().find(|(key, _)| key == argument) else {
-                    return;
-                };
-                event["action"] = action;
-                if argument.starts_with("reply-") {
-                    event["reply"] = reply.into();
-                }
-            }
-            opener.activate(event);
-        });
-        self.0.show(context, &tag, &xml, click)?;
+            });
+            let xml = xml(title, body, buttons, "");
+            self.0.show(context, &tag, &xml, Some(click))?;
+        }
         Ok(Json::Null)
     }
 }
@@ -131,9 +184,15 @@ fn argument(index: usize, button: &Json) -> String {
     }
 }
 
-fn xml(title: &str, body: Option<&str>, buttons: &[Json]) -> String {
+fn xml(title: &str, body: Option<&str>, buttons: &[Json], ticket: &str) -> String {
     use std::fmt::Write;
-    let mut out = String::from("<toast><visual><binding template=\"ToastGeneric\">");
+    let mut out = String::from("<toast");
+    let mut prefix = String::new();
+    if !ticket.is_empty() {
+        write!(out, r#" launch="{ticket}""#).unwrap();
+        prefix = format!("{ticket}:");
+    }
+    out.push_str(r#"><visual><binding template="ToastGeneric">"#);
     for text in [Some(title), body].into_iter().flatten() {
         write!(out, "<text>{}</text>", escaped(text)).unwrap();
     }
@@ -161,7 +220,7 @@ fn xml(title: &str, body: Option<&str>, buttons: &[Json]) -> String {
                 .unwrap();
             write!(
                 out,
-                r#"<action content="{}" arguments="{key}""#,
+                r#"<action content="{}" arguments="{prefix}{key}""#,
                 escaped(title)
             )
             .unwrap();
@@ -177,14 +236,14 @@ fn xml(title: &str, body: Option<&str>, buttons: &[Json]) -> String {
 
 #[test]
 fn seeded_text_of_a_reminder_stays_text() {
-    let shown = xml("Tea & <b>milk</b>\u{1}", Some("at 5\nor 6"), &[]);
+    let shown = xml("Tea & <b>milk</b>\u{1}", Some("at 5\nor 6"), &[], "");
     assert!(
         shown.contains(
             "<text>Tea &amp; &lt;b&gt;milk&lt;/b&gt; </text><text>at 5\nor 6</text></binding>"
         ),
         "{shown}"
     );
-    assert_eq!(xml("Tea", None, &[]).matches("<text>").count(), 1);
+    assert_eq!(xml("Tea", None, &[], "").matches("<text>").count(), 1);
 }
 
 #[test]

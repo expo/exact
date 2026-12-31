@@ -47,12 +47,22 @@ component App:
 /// Holds one toast per tag, as Windows does.
 #[derive(Clone)]
 struct Screen {
-    toasts: Arc<Mutex<BTreeMap<String, (String, Click)>>>,
+    activation: Option<Activation>,
+    toasts: Arc<Mutex<BTreeMap<String, (String, Option<Click>)>>>,
     changed: mpsc::Sender<()>,
 }
 
 impl Notifier for Screen {
-    fn show(&mut self, _: &Context, tag: &str, xml: &str, click: Click) -> Result<(), String> {
+    fn activation(&self) -> Option<Activation> {
+        self.activation.clone()
+    }
+    fn show(
+        &mut self,
+        _: &Context,
+        tag: &str,
+        xml: &str,
+        click: Option<Click>,
+    ) -> Result<(), String> {
         let mut toasts = self.toasts.lock().unwrap();
         toasts.insert(tag.into(), (xml.into(), click));
         self.changed.send(()).map_err(|e| e.to_string())
@@ -70,13 +80,14 @@ thread_local! {
 }
 
 fn open(service: Box<dyn Service>, start: &str, source: &str) -> Page {
-    open_with(service, start, source, |package| package)
+    open_with(service, start, source, None, |package| package)
 }
 
 fn open_with(
     service: Box<dyn Service>,
     start: &str,
     source: &str,
+    activation: Option<Activation>,
     wrap: impl FnOnce(Package) -> Package,
 ) -> Page {
     let app = tempfile::tempdir().unwrap();
@@ -111,7 +122,8 @@ fn open_with(
         Ok(vec![wrap(Package::linked(&schema, || service)?)])
     };
     let linked = check_linked(&bytes, runner, link("this build", packages, |_| None));
-    let (app, plan, page) = linked.unwrap();
+    let (app, plan, mut page) = linked.unwrap();
+    page.activation = activation;
     let program = Program::admit_with(plan, &app.start, &page).unwrap();
     Page::open(|wake| Display::start(&program, page, SIZE, 96, Targets::default(), wake).unwrap())
 }
@@ -135,13 +147,29 @@ impl Reminded {
         source: &str,
         wrap: impl FnOnce(Box<dyn Service>) -> Box<dyn Service>,
     ) -> Self {
+        let mut app = Self::launch(source, None, wrap);
+        app.page.says("Start page");
+        app
+    }
+
+    fn launch(
+        source: &str,
+        activation: Option<Activation>,
+        wrap: impl FnOnce(Box<dyn Service>) -> Box<dyn Service>,
+    ) -> Self {
         let (send, changed) = mpsc::channel();
         let screen = Screen {
+            activation: activation.clone(),
             toasts: Arc::default(),
             changed: send,
         };
-        let mut page = open(wrap(Box::new(Reminders(screen.clone()))), "/", source);
-        page.says("Start page");
+        let page = open_with(
+            wrap(Box::new(Reminders(screen.clone()))),
+            "/",
+            source,
+            activation,
+            |p| p,
+        );
         Self {
             page,
             screen,
@@ -154,6 +182,11 @@ impl Reminded {
         click(&mut self.page.display, button);
         let limit = Duration::from_secs(20);
         self.changed.recv_timeout(limit).expect("no call");
+        // The screen sees Show before the provider commits its ticket.
+        while self.page.display.host.unanswered() != 0 {
+            self.page.woken.recv_timeout(limit).expect("no answer");
+            send(&mut self.page.display, exact_windows::Input::Tick);
+        }
         let toasts = self.screen.toasts.lock().unwrap();
         toasts.values().map(|(xml, _)| xml.clone()).collect()
     }
@@ -167,7 +200,7 @@ impl Reminded {
         let toast = self.screen.toasts.lock().unwrap().remove(tag);
         let (_, click) = toast.unwrap();
         self.page.display.host.take_window();
-        std::thread::spawn(move || click(argument, reply))
+        std::thread::spawn(move || click.unwrap()(argument, reply))
             .join()
             .unwrap();
     }
@@ -392,7 +425,7 @@ fn seeded_an_app_reads_the_choice_again_when_its_window_is_in_front() {
         move |count| put.send(count).map_err(|e| e.to_string()),
         None,
     );
-    let mut page = open_with(Box::new(badges), "/", ASKING, |package| {
+    let mut page = open_with(Box::new(badges), "/", ASKING, None, |package| {
         package.with_permission(move |_| *read.lock().unwrap())
     });
     page.says("Reminders granted");
@@ -432,8 +465,106 @@ component App:
     text `Reminders ${permission.state}`
 "#;
     let unused = badge::Badges(|_: u32| Ok(()), None);
-    let mut page = open_with(Box::new(unused), "/", source, |package| {
+    let mut page = open_with(Box::new(unused), "/", source, None, |package| {
         package.with_permission(|_| Some(false))
     });
     page.says("Reminders denied");
+}
+
+fn listening(dir: &std::path::Path) -> Activation {
+    let active = Activation::default();
+    active.start(dir);
+    active
+}
+
+fn launch(xml: &str) -> &str {
+    xml.split_once("launch=\"")
+        .expect("a click must survive exit")
+        .1
+        .split('"')
+        .next()
+        .unwrap()
+}
+
+#[test]
+fn seeded_a_reply_after_exit_reaches_the_first_frame_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let activator = || listening(dir.path());
+    let app = |active| Reminded::launch(BUTTONS, Some(active), |s| s);
+    let mut first = app(activator());
+    let old = first.press("plain").pop().unwrap();
+    let xml = first.press("remind").pop().unwrap();
+    drop(first);
+    let key = launch(&xml);
+    let argument = format!("{key}:reply-1");
+    assert!(xml.contains(&format!("arguments=\"{argument}\"")));
+    let active = activator();
+    assert!(!active.press(launch(&old), "").unwrap());
+    assert!(!active.press(&format!("{key}:reply-0"), "wrong").unwrap());
+    assert!(!active.wait(Duration::ZERO));
+    assert!(active.press(&argument, "Café").unwrap());
+    assert!(active.wait(Duration::ZERO));
+    let mut second = app(active.clone());
+    let tree = second.page.display.targets().watch().tree();
+    assert!(
+        tree.items
+            .iter()
+            .any(|e| e.name == "42|Note|Due|reply|Café|{}"),
+        "{:?}",
+        tree.items
+    );
+    assert!(!active.press(&argument, "again").unwrap());
+    let route = second.press("route").pop().unwrap();
+    assert!(active.press(launch(&route), "").unwrap());
+    second.page.says("Note 42");
+    drop(second);
+    assert!(!activator().press(&argument, "again").unwrap());
+}
+
+#[test]
+fn seeded_two_clicks_share_one_launch_and_a_cancel_retires_the_ticket() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = APP
+        .replace(
+            "use scheduleLocal",
+            "use notificationclick, NotificationEvent, scheduleLocal",
+        )
+        .replace(
+            "  action remind:",
+            r#"  state heard = ""
+  action receive(e: NotificationEvent):
+    heard = `${heard}${e.id}`
+  action remind:"#,
+        )
+        .replace(
+            "    column:",
+            "    column notificationclick=receive:\n      text heard",
+        );
+    let app = |active| Reminded::launch(&source, Some(active), |s| s);
+    let mut first = app(listening(dir.path()));
+    let cancelled = first.press("remind").pop().unwrap();
+    first.press("clear");
+    let route = first.press("remind").pop().unwrap();
+    let plain = first
+        .press("plain")
+        .into_iter()
+        .find(|x| x.contains("<text>Plain"))
+        .unwrap();
+    drop(first);
+    let claim = || exact_windows_app::saved::Folder::open(dir.path().join("state")).unwrap();
+    let _owner = claim().unwrap();
+    let active = listening(dir.path());
+    assert!(!active.press(launch(&cancelled), "").unwrap());
+    assert!(active.press(launch(&route), "").unwrap());
+    assert!(claim().is_none());
+    assert!(active.press(launch(&plain), "").unwrap());
+    let second = app(active);
+    let tree = second.page.display.targets().watch().tree();
+    for label in ["Note 42", "plain"] {
+        assert!(
+            tree.items.iter().any(|e| e.name == label),
+            "{:?}",
+            tree.items
+        );
+    }
 }

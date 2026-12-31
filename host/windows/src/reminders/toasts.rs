@@ -1,5 +1,5 @@
-//! The toasts of an app that has no installer.
-use super::{Click, Context, Notifier, NOT_FOUND};
+//! Windows supplies the identity of an MSIX. A portable app registers its own.
+use super::{registration::Registration, Activation, Click, Context, Notifier, KEPT, NOT_FOUND};
 use std::{collections::VecDeque, fs, path::Path, ptr::null_mut, sync::Mutex};
 use windows::{
     core::{Error, Interface, HSTRING},
@@ -13,8 +13,6 @@ use windows_sys::Win32::{
 };
 
 const GROUP: &str = "exact";
-/// How many toasts can still hear their click. Older ones stay on screen without one.
-const KEPT: usize = 128;
 
 pub struct Toasts {
     /// The app's AppUserModelID.
@@ -22,6 +20,7 @@ pub struct Toasts {
     name: &'static str,
     icon: Option<&'static [u8]>,
     registered: bool,
+    activation: Option<Activation>,
     /// A toast reports its click only while the program holds it.
     shown: VecDeque<(String, ToastNotification)>,
 }
@@ -44,26 +43,100 @@ fn check(code: u32) -> Result<(), String> {
 
 /// Name the sender of the toasts for this user, in place of what an earlier version wrote.
 fn register(key: &str, name: &str, icon: Option<&Path>) -> Result<(), String> {
-    let key = wide(key);
+    set(key, "DisplayName", Some(name))?;
     let icon = icon.map(Path::to_string_lossy);
-    for (field, value) in [("DisplayName", Some(name)), ("IconUri", icon.as_deref())] {
-        let field = wide(field);
-        // SAFETY: The strings are terminated and live through each call.
-        let code = unsafe {
-            match value.map(wide) {
-                Some(value) => RegSetKeyValueW(
-                    HKEY_CURRENT_USER,
-                    key.as_ptr(),
-                    field.as_ptr(),
-                    REG_SZ,
-                    value.as_ptr().cast(),
-                    size_of_val(&value[..]) as u32,
-                ),
-                None => RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), field.as_ptr()),
+    set(key, "IconUri", icon.as_deref())
+}
+
+fn set(key: &str, field: &str, value: Option<&str>) -> Result<(), String> {
+    let key = wide(key);
+    let field = wide(field);
+    // SAFETY: The strings are terminated and live through each call.
+    let code = unsafe {
+        match value.map(wide) {
+            Some(value) => RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                field.as_ptr(),
+                REG_SZ,
+                value.as_ptr().cast(),
+                size_of_val(&value[..]) as u32,
+            ),
+            None => RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), field.as_ptr()),
+        }
+    };
+    if value.is_some() || code != ERROR_FILE_NOT_FOUND {
+        check(code)?;
+    }
+    Ok(())
+}
+
+pub(super) fn package_id() -> Result<Option<String>, String> {
+    use windows_sys::Win32::{
+        Foundation::{APPMODEL_ERROR_NO_APPLICATION, APPMODEL_ERROR_NO_PACKAGE},
+        Storage::Packaging::Appx::GetCurrentApplicationUserModelId,
+    };
+    let mut buf = [0u16; 130];
+    let mut len = buf.len() as u32;
+    // SAFETY: len gives the capacity in UTF-16 units, including the terminator.
+    match unsafe { GetCurrentApplicationUserModelId(&mut len, buf.as_mut_ptr()) } {
+        APPMODEL_ERROR_NO_APPLICATION | APPMODEL_ERROR_NO_PACKAGE => Ok(None),
+        ERROR_SUCCESS => Ok(Some(String::from_utf16_lossy(&buf[..len as usize - 1]))),
+        code => Err(std::io::Error::from_raw_os_error(code as i32).to_string()),
+    }
+}
+
+fn registration(id: &str) -> Result<Registration, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let program = exe.to_str().ok_or("Move the app to a Unicode path.")?;
+    Ok(Registration::new(id, program))
+}
+
+fn value(key: &str, field: &str) -> Result<Option<String>, String> {
+    let mut buf = vec![0u16; 32768];
+    let mut bytes = size_of_val(&buf[..]) as u32;
+    // SAFETY: the byte count covers the writeable buffer.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(field).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    check(code)?;
+    Ok(Some(String::from_utf16_lossy(
+        &buf[..(bytes as usize / 2).saturating_sub(1)],
+    )))
+}
+
+fn install(keys: &Registration) -> Result<(), String> {
+    keys.install(|key, field, text| set(key, field, Some(text)))
+}
+
+fn remove(keys: &Registration) -> Result<bool, String> {
+    keys.remove(value, |key| {
+        // SAFETY: Each terminated subkey belongs to the registered executable.
+        check(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) })
+    })
+}
+
+pub fn unregister(id: &str, data: &Path) -> Result<(), String> {
+    if package_id()?.is_some() {
+        return Err("Uninstall this package through Windows Settings.".into());
+    }
+    if remove(&registration(id)?)? {
+        for name in ["clicks.json", "toast.png"] {
+            match fs::remove_file(data.join("modules/notifications").join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => {}
             }
-        };
-        if value.is_some() || code != ERROR_FILE_NOT_FOUND {
-            check(code)?;
         }
     }
     Ok(())
@@ -92,7 +165,11 @@ pub fn allowed(id: &str) -> Option<bool> {
     if cfg!(feature = "authored-tests") {
         return Some(true);
     }
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id.into());
+    let notifier = if package_id().ok()?.is_some() {
+        ToastNotificationManager::CreateToastNotifier()
+    } else {
+        ToastNotificationManager::CreateToastNotifierWithId(&id.into())
+    };
     let setting = notifier.and_then(|notifier| notifier.Setting());
     super::shows(setting.map(|s| s.0).map_err(|e| e.code().0))
 }
@@ -104,8 +181,14 @@ impl Toasts {
             name,
             icon,
             registered: false,
+            activation: None,
             shown: VecDeque::new(),
         }
+    }
+
+    pub fn with_activation(mut self, activation: Activation) -> Self {
+        self.activation = Some(activation);
+        self
     }
 
     fn key(&self) -> String {
@@ -132,17 +215,21 @@ impl Toasts {
             self.name,
             icon.as_ref().map(|(file, _)| &**file),
         )?;
+        if self.activation.is_some() {
+            install(&registration(self.id)?)?;
+        }
         self.registered = true;
         Ok(())
     }
 }
 
-fn toast(tag: &str, xml: &str, click: Click) -> windows::core::Result<ToastNotification> {
+fn toast(tag: &str, xml: &str, click: Option<Click>) -> windows::core::Result<ToastNotification> {
     let document = XmlDocument::new()?;
     document.LoadXml(&HSTRING::from(xml))?;
     let toast = ToastNotification::CreateToastNotification(&document)?;
     toast.SetTag(&HSTRING::from(tag))?;
     toast.SetGroup(&HSTRING::from(GROUP))?;
+    let Some(click) = click else { return Ok(toast) };
     let click = Mutex::new(Some(click));
     toast.Activated(&TypedEventHandler::<
         ToastNotification,
@@ -172,22 +259,32 @@ fn toast(tag: &str, xml: &str, click: Click) -> windows::core::Result<ToastNotif
 }
 
 impl Notifier for Toasts {
+    fn activation(&self) -> Option<Activation> {
+        self.activation.clone()
+    }
     fn show(
         &mut self,
         context: &Context,
         tag: &str,
         xml: &str,
-        click: Click,
+        click: Option<Click>,
     ) -> Result<(), String> {
         let toast = toast(tag, xml, click).map_err(failed)?;
         // `exact test` keeps its windows off the person's desktop, and its reminders too.
         if cfg!(feature = "authored-tests") {
             return Ok(());
         }
-        self.register(context)?;
-        let id = HSTRING::from(self.id);
-        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id).map_err(failed)?;
+        let notifier = if package_id()?.is_some() {
+            ToastNotificationManager::CreateToastNotifier()
+        } else {
+            self.register(context)?;
+            ToastNotificationManager::CreateToastNotifierWithId(&self.id.into())
+        }
+        .map_err(failed)?;
         notifier.Show(&toast).map_err(failed)?;
+        if self.activation.is_some() {
+            return Ok(());
+        }
         self.shown.retain(|(shown, _)| shown != tag);
         self.shown.truncate(KEPT - 1);
         self.shown.push_front((tag.to_owned(), toast));
@@ -197,12 +294,21 @@ impl Notifier for Toasts {
     /// The toast can be from an earlier run of the app.
     fn remove(&mut self, tag: &str) -> Result<(), String> {
         self.shown.retain(|(shown, _)| shown != tag);
-        if cfg!(feature = "authored-tests") || !known(&self.key()) {
+        if cfg!(feature = "authored-tests") {
+            return Ok(());
+        }
+        let packaged = package_id()?.is_some();
+        if !packaged && !known(&self.key()) {
             return Ok(());
         }
         let [tag, group, id] = [tag, GROUP, self.id].map(HSTRING::from);
-        let removed = ToastNotificationManager::History()
-            .and_then(|history| history.RemoveGroupedTagWithId(&tag, &group, &id));
+        let removed = ToastNotificationManager::History().and_then(|history| {
+            if packaged {
+                history.RemoveGroupedTag(&tag, &group)
+            } else {
+                history.RemoveGroupedTagWithId(&tag, &group, &id)
+            }
+        });
         match removed {
             Err(error) if error.code().0 != NOT_FOUND => Err(format!(
                 "Unavailable: Windows could not remove the reminder. {error}"
@@ -217,20 +323,7 @@ mod tests {
     use super::*;
 
     fn read(key: &str, field: &str) -> Option<String> {
-        let mut value = [0u16; 261];
-        let mut bytes = size_of_val(&value) as u32;
-        let code = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                wide(key).as_ptr(),
-                wide(field).as_ptr(),
-                RRF_RT_REG_SZ,
-                null_mut(),
-                value.as_mut_ptr().cast(),
-                &mut bytes,
-            )
-        };
-        (code == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&value[..bytes as usize / 2 - 1]))
+        value(key, field).unwrap()
     }
 
     struct Cleanup(String);
@@ -260,6 +353,24 @@ mod tests {
     }
 
     #[test]
+    fn only_the_registered_copy_can_remove_the_sender_and_server() {
+        let id = format!("org.exact.ToastTest.Remove.{}", std::process::id());
+        let first = Registration::new(&id, r"C:\first\Notes.exe");
+        let second = Registration::new(&id, r"C:\My Tools\Notes.exe");
+        assert!(!remove(&first).unwrap());
+        install(&first).unwrap();
+        assert_eq!(read(&first.sender, "CustomActivator").unwrap(), first.clsid);
+        assert_eq!(read(&first.server, "").unwrap(), first.command);
+        install(&second).unwrap();
+        assert!(remove(&first).is_err());
+        assert_eq!(read(&second.server, "").unwrap(), second.command);
+        assert!(remove(&second).unwrap());
+        assert_eq!(read(&first.sender, "CustomActivator"), None);
+        assert_eq!(read(&first.server, ""), None);
+        assert!(!remove(&second).unwrap());
+    }
+
+    #[test]
     fn a_sender_without_a_toast_may_show_one_and_stays_unregistered() {
         let id = format!("org.exact.ToastTest.Ask.{}", std::process::id());
         assert_eq!(allowed(&id), Some(true));
@@ -269,8 +380,8 @@ mod tests {
     /// The system parses the document. Nothing is shown.
     #[test]
     fn windows_reads_the_document_and_the_tag() {
-        let xml = crate::reminders::xml("Tea & <b>milk</b>\u{1}", Some("at 5\nor 6"), &[]);
-        let toast = toast("review", &xml, Box::new(|_, _| ())).unwrap();
+        let xml = crate::reminders::xml("Tea & <b>milk</b>\u{1}", Some("at 5\nor 6"), &[], "");
+        let toast = toast("review", &xml, Some(Box::new(|_, _| ()))).unwrap();
         assert_eq!(toast.Tag().unwrap(), "review");
         let text = toast.Content().unwrap().InnerText().unwrap().to_string();
         assert_eq!(text, "Tea & <b>milk</b> at 5\nor 6");
@@ -288,12 +399,12 @@ mod tests {
         let button = serde_json::json!({
             "title":"Reply", "placeholder":"Type 42", "textInputButtonTitle":"Send"
         });
-        let xml = super::super::xml("Type 42 and press Send", None, &[button]);
+        let xml = super::super::xml("Type 42 and press Send", None, &[button], "");
         let (send, recv) = std::sync::mpsc::channel();
         let click: Click = Box::new(move |argument, reply| {
             let _ = send.send((argument.to_owned(), reply.to_owned()));
         });
-        let toast = toast("test", &xml, click)?;
+        let toast = toast("test", &xml, Some(click))?;
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id.into())?;
         notifier.Show(&toast)?;
         let answer = recv.recv_timeout(std::time::Duration::from_secs(60));

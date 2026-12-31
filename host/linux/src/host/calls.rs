@@ -66,6 +66,10 @@ pub trait Calls {
         None
     }
 
+    /// Attach the session before settling its first frame, including a launch from a click.
+    #[cfg(feature = "reminder-clicks")]
+    fn connect_reminders(&mut self, _window: crate::providers::Opener) {}
+
     #[cfg(feature = "reminders")]
     fn flush_reminders(&mut self) {}
 

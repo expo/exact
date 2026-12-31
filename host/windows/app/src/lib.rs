@@ -21,6 +21,12 @@ pub const PACKAGE: &str = "app.exact";
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Request {
     Protocol,
+    #[cfg(feature = "toast-activation")]
+    Toast,
+    #[cfg(feature = "toast-activation")]
+    ToastManifest,
+    #[cfg(feature = "toast-activation")]
+    UnregisterToasts,
     /// Check the package without opening a window.
     Verify,
     /// Report the first frame to the parent, and close when it does.
@@ -38,6 +44,21 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
         None => Request::Open,
         #[cfg(feature = "login-item")]
         Some(arg) if arg == exact_windows::LOGIN_ARGUMENT => Request::Open,
+        #[cfg(feature = "toast-activation")]
+        Some(arg) if arg == exact_windows::reminders::LAUNCH => {
+            if package
+                .as_deref()
+                .is_some_and(|arg| arg.as_os_str() == "-Embedding")
+                && args.next().is_none()
+            {
+                return Ok((Request::Toast, None));
+            }
+            Request::Toast
+        }
+        #[cfg(feature = "toast-activation")]
+        Some(arg) if arg == "--toast-manifest" => Request::ToastManifest,
+        #[cfg(feature = "toast-activation")]
+        Some(arg) if arg == "--unregister-toasts" => Request::UnregisterToasts,
         Some(arg) if arg == "--protocol" => Request::Protocol,
         Some(arg) if arg == "--verify" => Request::Verify,
         Some(arg) if arg == "--dev" => Request::Dev,
@@ -99,6 +120,8 @@ pub struct Standard {
     pub app_code: Option<exact_windows::AppCode>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
+    #[cfg(feature = "reminders")]
+    pub activation: Option<exact_windows::reminders::Activation>,
     #[cfg(feature = "queries")]
     queries: Option<Box<modules::Provider>>,
     #[cfg(feature = "web-only")]
@@ -197,6 +220,13 @@ impl Calls for Standard {
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             script.cancel(key);
+        }
+    }
+
+    #[cfg(feature = "reminders")]
+    fn connect_reminders(&mut self, window: exact_windows::modules::Opener) {
+        if let Some(active) = &self.activation {
+            active.connect(window);
         }
     }
 
@@ -635,6 +665,8 @@ fn check_linked_for(
         app_code: None,
         #[cfg(feature = "modules")]
         modules: None,
+        #[cfg(feature = "reminders")]
+        activation: None,
         #[cfg(feature = "queries")]
         queries: None,
         #[cfg(feature = "web-only")]

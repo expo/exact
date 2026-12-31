@@ -330,8 +330,7 @@ before moving the executable. Windows can also block a registered app in
 {
   "app": { "id": "com.example.notes", "name": "Notes" },
   "packages": ["@exact/notifications"],
-  "grants": ["notifications.deliver"],
-  "host": { "windows": { "window": { "keepRunning": true } } }
+  "grants": ["notifications.deliver"]
 }
 ```
 
@@ -366,9 +365,11 @@ The toast appears when the call runs. A second call with the same `id` replaces 
 
 **Ask for edits** posts a toast with a text field. Type `Shorten the title` and press **Send** to see `note-42 edit Shorten the title` in the app. Clicking the toast body leaves `e.action` and `e.reply` empty. For a button without a field, set both `placeholder` and `textInputButtonTitle` to `none`. Write up to four buttons in Contract and omit `tapUrl` when using them.
 
-Windows keeps a toast in the notification center after the app ends. A click on it does nothing then. The next run can still remove it with `cancelLocal`. The check refuses `at` and `daily`, so choose the moment with a timer while the app runs.
+To try a click after exit, run `exact build windows` and open the built `Notes.exe`. Press **Ask for edits**, close the app, then press **Win+N** and send the reply from Notification Center. Windows starts Notes and the first frame shows the reply. Try **Remind me** the same way to open Note 42. Replacing or cancelling a reminder retires the old click. The check refuses `at` and `daily`, so choose the moment with a timer while the app runs.
 
-The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
+**Portable apps.** The first post registers the sender's name, icon and click handler under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`. Windows finds the program through the corresponding `CLSID` key. If you move the folder or single executable, post again from the new location. Before deleting this example, close it and run `Start-Process .\Notes.exe -ArgumentList '--unregister-toasts' -Wait` in PowerShell to remove both registrations. Deleting a file alone leaves them in place. Development uses `<app.id>-dev` and hears clicks only while the app runs.
+
+**MSIX packages.** If you package the build yourself, put the executable at the package root. Run `.\Notes.exe --toast-manifest | Out-String` in PowerShell and add the resulting `Extensions` element to the app's `Application` in `AppxManifest.xml`. If it already has an `Extensions` element, merge the two children and their namespace declarations. Windows registers the [toast activator and COM server](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/migrate-to-windows-app-sdk/guides/toast-notifications) on install and removes them on uninstall.
 
 Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears. To tell them, read the choice and read it again when they come back to the window:
 
