@@ -132,6 +132,8 @@ struct Held {
 
 /// What it registered.
 struct Drawn {
+    /// Keep world groups across the overlay pass and the overlay across passes of one view.
+    prefixes: [std::cell::RefCell<exact_game_render_core::SortKeyPrefixes>; 2],
     /// Pipelines by kind: opaque, opaque double-sided, cut-out, cut-out
     /// double-sided, a pane, a pane double-sided; depth's the first four.
     pipelines: Vec<PipelineId>,

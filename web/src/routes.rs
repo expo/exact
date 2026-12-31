@@ -76,7 +76,44 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
 
 pub(crate) use exact_plan_analysis::arguments::forward;
 
-/// The attributes of a link with a computed address, and whether the browser can have to open it.
+pub(crate) fn may_refuse_href(plan: &Plan, code: exact_plan::Code, value: &str) -> bool {
+    crate::active::walk(plan, vec![code])
+        .iter()
+        .any(|op| match op.op {
+            // Only the checked lowering throws. Other bindings can import the same helper.
+            Opcode::Concat => value.contains("$concat("),
+            _ => crate::expr::can_refuse(plan, op),
+        })
+}
+
+pub(crate) fn guard_href(
+    plan: &Plan,
+    site: usize,
+    code: exact_plan::Code,
+    routed: bool,
+    attrs: String,
+) -> String {
+    let report = if plan.facts.development {
+        format!("console.warn('Unset href on node {site}',String(e));")
+    } else {
+        String::new()
+    };
+    let mut clear = String::from("href:null");
+    if routed {
+        if opens_unmatched(plan) && unmatched_link(plan, code) {
+            clear.push_str(",'data-exact-away':null");
+        }
+        if !plan.facts.route_options.external_paths.is_empty() {
+            clear.push_str(",'data-exact-local':null");
+        }
+    }
+    // Mirror Trap::refused. URL validation and other traps still cancel the turn.
+    let refusal =
+        "/^(PathParameter:|StringTooLong$|ValueToo(Large|Deep)$|RangeCount$|IterationLimit$)/";
+    format!("...(()=>{{try{{return {{{attrs}}}}}catch(e){{if(!{refusal}.test(e.message))throw e;{report}return {{{clear}}}}}}})()")
+}
+
+/// The attributes of a link with a computed address, and whether the browser may have to open it.
 pub(crate) fn link(plan: &Plan, code: exact_plan::Code, value: &str) -> (String, bool) {
     let away = opens_unmatched(plan) && unmatched_link(plan, code);
     let (helper, marks, href) = if away {

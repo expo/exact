@@ -9,6 +9,7 @@
 # Notes' route document sends its launch rows from a script before its route script; the route script keeps its limit.
 # A selection over the text that a write replaces becomes a caret (3 to 40 bytes in five release scripts).
 # A page that leaves waits for its last scroll report and keeps a draft of a refused turn (6 to 49 bytes in eleven).
+# A link whose address is refused leaves its row without a link (1 byte in five).
 [route_redo_scripts.base]
 "member-deep-second-test-dev" = [19094]
 "member-deep-second-test-release" = [11309]
@@ -135,9 +136,9 @@
 "member-window-dev" = [294, 21319] # The script checks arguments in bytecode order and settles cancelled edits.
 "members-dev" = [19377] # The script checks arguments in bytecode order and settles cancelled edits.
 # The note editor settles cancelled composition and keeps ordered argument checks.
-"notes/404.html-dev" = [20456] # Back returns the note list, which scrolls by itself, to its place.
+"notes/404.html-dev" = [20505] # A failed write says whether the page was offline before it was sent.
 # The note editor settles cancelled composition and keeps ordered argument checks.
-"notes/routes/1.html-dev" = [2310, 19756] # Back returns the note list, which scrolls by itself, to its place.
+"notes/routes/1.html-dev" = [2310, 19870] # A failed write says whether the page was offline before it was sent.
 # The measured window spends its opening mark on the first route verb.
 # The start-up fixture publishes the full list with no window helper.
 # Reusing the authored router input changes the compressed development script by +45 bytes.
@@ -235,12 +236,12 @@
 "notes/routes/1.html-release" = [2075, 238, 496]
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/404.html-release" = [645, 101, 13061]
+"web-fixture/turn-startup/8/404.html-release" = [645, 101, 13062]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/cart/index.html-release" = [633, 101, 13061]
+"web-fixture/turn-startup/8/cart/index.html-release" = [633, 101, 13062]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/collection/index.html-release" = [634, 101, 13061]
+"web-fixture/turn-startup/8/collection/index.html-release" = [634, 101, 13062]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/index.html-release" = [632, 101, 13061]
+"web-fixture/turn-startup/8/index.html-release" = [632, 101, 13062]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/search/index.html-release" = [635, 101, 13061]
+"web-fixture/turn-startup/8/search/index.html-release" = [635, 101, 13062]

@@ -1200,3 +1200,56 @@ mod search_tab_tests;
 mod split_tests;
 #[cfg(all(exact_native, exact_visible_visits))]
 mod visible_tests;
+
+#[cfg(exact_native)]
+#[test]
+fn a_refused_href_clears_only_its_row_and_can_recover() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+  item "/item/:id"
+component App:
+  state id = ""
+  action change(value: string):
+    id = value
+  view:
+    column:
+      for key in ["one", "two"] key=key:
+        link href=path("item", key == "one" ? id : key) testId=key:
+          text key
+      button "Restore" press=change("next") testId="restore"
+      button "Clear" press=change("") testId="clear"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    for (button, enabled) in [
+        (None, false),
+        (Some("restore"), true),
+        (Some("clear"), false),
+    ] {
+        if let Some(button) = button {
+            h.apply(&Op::Press(button));
+            h.apply(&Op::Take);
+            h.apply(&Op::Present);
+        }
+        for (name, linked) in [("one", enabled), ("two", true)] {
+            let node = h.node(name);
+            assert_eq!(h.scene.row::<exact_scene::Href>(node).is_some(), linked);
+            if !linked {
+                let mask = exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
+                let flags = h.scene.item(node).unwrap().node.flags;
+                let role = h.scene.role(node);
+                let press = h.apply(&Op::Press(name));
+                assert_eq!(
+                    (role, flags & mask),
+                    (Some(exact_scene::Role::None), 0),
+                    "{press}"
+                );
+                assert!(press.contains("Dropped"), "{press}");
+            }
+            assert_eq!(h.scene.role(node) == Some(exact_scene::Role::Link), linked);
+        }
+    }
+}

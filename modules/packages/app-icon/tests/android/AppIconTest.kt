@@ -3,6 +3,7 @@ package exact.android
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
+import android.window.SystemOnBackInvokedCallbacks
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
@@ -41,6 +42,38 @@ private fun choose(activity: Activity, icon: String?) =
 
 private fun same(actual: Any?, expected: Any?) = check(actual == expected) { "expected $expected, got $actual" }
 
+@Suppress("DEPRECATION")
+private fun checkBack(launch: Intent) {
+    for (sdk in 30..36) {
+        android.os.Build.VERSION.SDK_INT = sdk
+        val direct = Intent("link").putExtra("exact.android.fromIcon", true)
+        val main = Intent(Intent.ACTION_MAIN).putExtra("exact.android.fromIcon", true)
+        val unmarked = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        for (start in listOf(launch, direct, main, unmarked)) for (root in listOf(true, false)) {
+            val app = IconActivity()
+            app.intent = start
+            app.isTaskRoot = root
+            app.onCreate(null)
+            app.intent = Intent("later")
+            val keep = root && start === launch && sdk >= 31
+            val back = app.onBackInvokedDispatcher
+            app.syncIconBack(true)
+            app.syncIconBack(true)
+            val callback = back.active
+            same(callback != null, keep && sdk >= 33)
+            same(callback is SystemOnBackInvokedCallbacks.MoveTaskToBack, keep && sdk >= 36)
+            app.syncIconBack(false)
+            same(back.active, null)
+            app.syncIconBack(true)
+            check(back.active === callback)
+            if (callback == null) app.onBackPressed() else callback.onBackInvoked()
+            same(app.behind to app.finished, keep to !keep)
+            app.onDestroy()
+            same(back.active, null)
+        }
+    }
+}
+
 fun main() {
     same(calls.presentation(ID, "setAppIcon"), emptySet<String>())
     val names = listOf("paper", "Night")
@@ -58,18 +91,21 @@ fun main() {
     same(launcher.shown, setOf("$OWN.paper"))
 
     // A tap of the launcher icon keeps what Firebase adds, and does not change a chosen icon.
-    fun start(prepare: LauncherActivity.() -> Unit) = LauncherActivity().apply {
-        intent = Intent("main").setPackage("dev.exact.appicon").addFlags(0x200000)
+    fun start(category: String = Intent.CATEGORY_LAUNCHER, prepare: LauncherActivity.() -> Unit) = LauncherActivity().apply {
+        intent = Intent(Intent.ACTION_MAIN).addCategory(category)
+            .setPackage("dev.exact.appicon").addFlags(0x200000)
         intent.extras["navigate"] = "/orders/7"
         prepare()
         onCreate(null)
         check(finished) { "an activity without a window stays open" }
         val app = started.single()
+        checkBack(app)
         same(app.target, "exact.android.ExactActivity")
-        same(app.action to app.extras.toMap(), "main" to mapOf("navigate" to "/orders/7"))
+        same(app.action to app.extras.toMap(), Intent.ACTION_MAIN to mapOf("navigate" to "/orders/7", "exact.android.fromIcon" to true))
         same(app.flags to app.only, 0x10200000 to null)
     }.packageManager.shown
     same(start {}, setOf(OWN))
+    same(start(Intent.CATEGORY_LEANBACK_LAUNCHER) {}, setOf(OWN))
     same(start { choose(this, "paper").getOrThrow() }, setOf("$OWN.paper"))
     // The person chose an icon that this release retires.
     val retired = start {
