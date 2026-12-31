@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Canvas;
 import android.graphics.RenderNode;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -344,6 +346,67 @@ public final class PixelGridTest {
         same(initial, page.draw(false), "jump to zero");
     }
 
+    private static void scrollOrigin(boolean clamp) {
+        var page = photo(2.625f, 174.984375f);
+        var port = page.scene.getNodes().get(PAGE);
+        page.scene.getNodes().get(OUTER).setY(100);
+        port.setScrollY(5);
+        var expected = page.draw(false);
+        CanvasTouchMathKt.moveScroll(port, 0, 5.25f);
+        if (clamp) port.setContentHeight(port.getHeight() + 5);
+        var request = clamp ? null : new ScrollRequest(0, null, 5f, 1, false, null);
+        applyScrollBounds(port, null, request, false, () -> Unit.INSTANCE);
+        same(expected, page.draw(true), clamp ? "clamp" : "authored jump");
+        if (clamp) return;
+        CanvasTouchMathKt.moveScroll(port, 0, 5.25f);
+        port.reset(PAGE);
+        port.setFlags(SceneKt.FLAG_SCROLLS);
+        port.setWidth(700);
+        port.setHeight(700);
+        port.setContentHeight(34000);
+        port.setChildren(new int[]{OUTER});
+        port.setScrollY(5);
+        same(expected, page.draw(true), "new mount");
+    }
+
+    private static void touch(Page page, int action, float y) {
+        var event = MotionEvent.obtain(1, 20 + action, action, 80, y, 0);
+        event.setPointerIdForTest(7);
+        if (!page.view.onTouchEvent(event)) throw new AssertionError("unhandled drag");
+        event.recycle();
+    }
+
+    private static void flingRecording() {
+        var page = photo(2.625f, 174.984375f);
+        var port = page.scene.getNodes().get(PAGE);
+        var row = page.scene.getNodes().get(OUTER);
+        row.setY(110);
+        port.setFlags(0);
+        var token = port.inputIdentity$main();
+        port.setFlags(SceneKt.FLAG_SCROLLS);
+        port.setKind(SceneKt.KIND_SCROLL);
+        port.setScrollY(5);
+        page.view.syncGesturesFromScene$main();
+        var initial = only(page.draw(true), "drawBitmap");
+        var recording = row.getRenderNode().recorded.ops;
+        recording.add(new Canvas.DrawOp("kept", 0, 0, 0, 0, 0, 0, false, false));
+        VelocityTracker.yForTest.put(7, -400f);
+        touch(page, MotionEvent.ACTION_DOWN, 316);
+        touch(page, MotionEvent.ACTION_MOVE, 259.75f);
+        var dragged = only(page.draw(true), "drawBitmap");
+        touch(page, MotionEvent.ACTION_UP, 259.75f);
+        VelocityTracker.yForTest.remove(7);
+        same(List.of(dragged), List.of(only(page.draw(true), "drawBitmap")), "release");
+        page.view.frameForTest.run();
+        var flung = only(page.draw(true), "drawBitmap");
+        if (dragged.t >= initial.t || flung.t >= dragged.t) throw new AssertionError("drag or fling stalled");
+        if (token != port.inputIdentity$main() || !recording.get(recording.size() - 1).op.equals("kept"))
+            throw new AssertionError("lost mount or recording during fling");
+        row.setY(110.125f);
+        port.setScrollY(port.getScrollY() + 0.125f);
+        same(List.of(flung), List.of(only(page.draw(true), "drawBitmap")), "fractional prepend");
+    }
+
     private static void nestedScroll(boolean cached) {
         var page = photo(2.625f, 174.984375f);
         var nodes = page.scene.getNodes();
@@ -362,6 +425,10 @@ public final class PixelGridTest {
         inner.setY(11);
         nodes.get(PAGE).setScrollY(6);
         same(List.of(before), List.of(only(page.draw(cached), "drawBitmap")), "nested scrollers");
+        inner.setContentHeight(500);
+        inner.setScrollY(2.5f);
+        nodes.get(GROUP).setY(2.5f);
+        same(List.of(before), List.of(only(page.draw(cached), "drawBitmap")), "two vertical scrollers");
     }
 
     private static void heldPlacement() {
@@ -375,6 +442,13 @@ public final class PixelGridTest {
         var mounts = ByteBuffer.allocate(36).putInt(0x504c5845).putInt(1).putInt(PAGE).putInt(0).putInt(0);
         placement.read(page.scene, mounts.flip(), new int[0]);
         placement.commit(page.scene);
+        var original = page.draw(false);
+        CanvasTouchMathKt.moveScroll(port, 0, 5.25f);
+        port.setContentHeight(port.getHeight() + 5);
+        placement.read(page.scene, mounts.rewind(), new int[0]);
+        placement.commit(page.scene);
+        same(original, page.draw(true), "list placement clamp");
+        port.setContentHeight(34000);
         placement.begin(page.scene, PAGE, new Object());
         var before = only(page.draw(true), "drawBitmap");
         nodes.get(OUTER).setY(11);
@@ -387,6 +461,9 @@ public final class PixelGridTest {
     }
 
     public static void main(String[] args) {
+        flingRecording();
+        scrollOrigin(false);
+        scrollOrigin(true);
         heldPlacement();
         for (boolean cached : new boolean[]{false, true}) {
             nestedScroll(cached);
