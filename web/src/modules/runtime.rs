@@ -155,10 +155,11 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         urls[&name] = crate::assets::url_for(plan, &name).as_ref().into();
     }
     if copies_pictures(plan) && !plan.facts.asset_urls.is_empty() {
+        let root = crate::embed_build::root(plan);
         let urls = plan.facts.asset_urls.iter();
         let urls: Value = urls
             .filter(|(name, _)| crate::assets::picture(name).is_some())
-            .map(|(name, url)| (name.clone(), format!("/{url}")))
+            .map(|(name, url)| (name.clone(), format!("{root}{url}")))
             .collect();
         configs.entry("clipboard".into()).or_default()["images"] = urls;
     }

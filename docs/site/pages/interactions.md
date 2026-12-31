@@ -1678,12 +1678,12 @@ Press **Wider** partway along the strip. The first visible card stays in place a
 
 `scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the edge where the strip starts. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
-On iOS, macOS, Android, Linux and Windows, use `estimated-item-width="fit(3)"` to fit three equal cards across the list. Give each card `width="100%"` to fill its share. Each key reserves a slot even if its content is narrower or has `display="none"`. Remove the key from the collection to close the space. The list subtracts its padding and the two gaps before dividing the remaining width. With a 10-point gap, a content width of 320 gives each card 100 points. At 380 each card gets 120 points. The list updates the widths of offscreen cards too, keeping the first visible key in view.
+On iOS, macOS, Android, Linux and Windows, use `estimated-item-width="fit(3)"` to fit three equal cards across the list. Give each card `width="100%"` to fill its share. Each key reserves a slot even if its content is narrower or has `display="none"`. Remove the key from the collection to close the space. The list subtracts its padding and the two gaps before dividing the remaining width. With a 10-point gap, a content width of 320 gives each card 100 points. At 380 each card gets 120 points. The list updates the widths of offscreen cards too, keeping the first visible key in view. On macOS, use `overflow-y="hidden"` to keep scrolling horizontal. A scrollbar that takes up space below the cards reduces their available height and leaves their width unchanged.
 
 ```contract
 component Shelf:
   view:
-    list virtualized=true display="flex" direction="ltr" width="100%" height=96 scrollbar-width="none" gap=10 estimated-item-width="fit(3)":
+    list virtualized=true display="flex" direction="ltr" width="100%" height=96 overflow-y="hidden" gap=10 estimated-item-width="fit(3)":
       for i in range(500) key=i:
         view width="100%" height="100%" background-color="-exact-fill"
 ```
@@ -1731,7 +1731,7 @@ The page still holds every item of a list that snaps in these cases:
 - The items are `section`s.
 - The list is vertical and its items have a margin both above and below. The page overlaps the two margins between items, which a list with only some of its items can't do. Use a margin on one side.
 - The list is vertical, its items are `view`s in a block layout, and an element inside one has a margin above or below. That margin can move the whole item. Make the item a `column`, or give it padding above and below.
-- The list is a strip of items that differ in width, and the app is built with `--embed` or `--fragment`. The page around it can run from right to left.
+- The list is a strip of items that differ in width, and it can [run from right to left](#run-a-strip-from-right-to-left). In an app built with `--embed` or `--fragment`, that is every strip without a written direction. Write `direction="ltr"` on a list that always runs from left to right.
 - The item is `100%` as long as the list and has a margin, a minimum or a maximum along the list, or padding or a border without `box-sizing="border-box"`.
 
 It also holds every item of a list whose items have another percentage as their size, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
@@ -2043,6 +2043,8 @@ component App:
 ```
 
 `start` and `end` mean the edges where the strip starts and ends, in `scrollIntoView`, `scroll-start`, `reachstart` and `reachend`. If the direction changes while the app runs, the first visible card stays first. As in CSS, `scrollLeft` is 0 at the right edge and counts down to the left, and `scrollBy("shelf", -456, 0)` moves towards the end.
+
+In an app built with `--embed` or `--fragment`, a strip without a written `direction` follows the page that shows the app. On a right-to-left page it starts at the right edge.
 
 To keep a strip running from left to right in every language, such as a timeline, write `direction="ltr"` on the list.
 

@@ -870,6 +870,7 @@ fn discard(gone: Vec<Moved>) {
 
 pub(super) struct Player {
     window: glib::WeakRef<Window>,
+    groups: Rc<groups::Groups>,
     state: RefCell<State>,
     tick: Cell<Option<gtk4::TickCallbackId>>,
     wake: Cell<Option<glib::SourceId>>,
@@ -880,13 +881,21 @@ pub(super) struct Player {
 }
 
 /// With a sender, the player tells the app when a motion that an action awaits has ended.
-pub(super) type Install = fn(&Window, Option<Sender<Action>>) -> Box<dyn Play>;
+pub(super) type Install = fn(&Window, Rc<groups::Groups>, Option<Sender<Action>>) -> Box<dyn Play>;
 
-pub(super) fn install(window: &Window, ends: Option<Sender<Action>>) -> Box<dyn Play> {
-    Box::new(player(window, ends))
+pub(super) fn install(
+    window: &Window,
+    groups: Rc<groups::Groups>,
+    ends: Option<Sender<Action>>,
+) -> Box<dyn Play> {
+    Box::new(player(window, groups, ends))
 }
 
-pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player> {
+pub(super) fn player(
+    window: &Window,
+    groups: Rc<groups::Groups>,
+    ends: Option<Sender<Action>>,
+) -> Rc<Player> {
     let settings = window.settings();
     let mut engine = Engine::new();
     engine
@@ -896,6 +905,7 @@ pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player
     engine.set_still(still);
     let player = Rc::new(Player {
         window: window.downgrade(),
+        groups,
         state: RefCell::new(State {
             engine,
             boxes: HashMap::new(),
@@ -977,6 +987,7 @@ impl Player {
         let next = ends.chain(changes).reduce(f64::min);
         drop(borrowed);
         discard(gone);
+        self.let_go();
         next
     }
 
@@ -993,6 +1004,15 @@ impl Player {
         }
         let now = state.engine.now();
         state.inherit(Some(now));
+        drop(state);
+        self.let_go();
+    }
+
+    /// What hides between two frames of the page cannot keep the focus.
+    fn let_go(&self) {
+        if let Some(window) = self.window.upgrade() {
+            self.groups.let_go(&window, window.is_active());
+        }
     }
 
     #[cfg(test)]
@@ -1107,6 +1127,7 @@ impl Player {
         state.report();
         drop(state);
         discard(gone);
+        self.let_go();
         self.commit_poses();
     }
 

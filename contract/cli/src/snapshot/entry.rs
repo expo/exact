@@ -393,7 +393,7 @@ pub(crate) fn inspect_entries<T>(
     if widgets.is_empty() && activities.is_empty() && watch.is_none() {
         return Ok(BTreeMap::new());
     }
-    let manifest = &manifest.without_renderer();
+    let manifest = &manifest.outside_window();
     let root = app
         .canonicalize()
         .map_err(|e| refusal("snapshot-app", e.to_string(), Span::default()))?;
