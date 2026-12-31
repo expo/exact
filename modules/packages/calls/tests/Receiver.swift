@@ -163,15 +163,16 @@ struct CallEvent: Sendable {
       _ = try await events.next()
       fatalError("The retired reader received an answer")
     } catch is CancellationError {}
+    precondition(audio == [true, false])
     receiver.provider(kit, didDeactivate: AVAudioSession())
-    precondition(audio == [true])
+    precondition(audio == [true, false])
     first.destroy()
     let signedOut = await push("login")
     precondition(kit.ended.last == signedOut)
     let next = ExactCallsModule()
     var committed: String? = "new"
     bindCallRegistration(module, reader: next, registration: "new", current: { committed })
-    let fresh = next.receiver!.subscribe()!
+    var fresh: CallReceiver.Reader! = next.receiver!.subscribe()!
     let token = try await receiver.next(fresh)
     precondition(token?.token == "ff" && token?.registration == "new")
     await withCheckedContinuation { done in
@@ -215,6 +216,8 @@ struct CallEvent: Sendable {
     let other = await push("new")
     let event = try await receiver.next(fresh)
     precondition(event?.id == other.uuidString && event?.kind == "incoming")
+    receiver.provider(kit, perform: CXAnswerCallAction(other))
+    receiver.provider(kit, didActivate: AVAudioSession())
     let delayed = UUID()
     await withCheckedContinuation { done in
       receiver.registry.send([
@@ -229,6 +232,25 @@ struct CallEvent: Sendable {
       print("A delayed CallKit reply outlived the committed login")
       exit(1)
     }
+    precondition(audio == [true, false, true, false])
+    receiver.provider(kit, didDeactivate: AVAudioSession())
+    precondition(audio == [true, false, true, false])
+    fresh = nil
+    committed = "new"
+    let recovered = await push("new")
+    precondition(kit.updates.last?.0 == recovered)
+    var resumed = next.callEvents(context: CallContext()).makeAsyncIterator()
+    let incomingAgain = try await resumed.next()
+    precondition(incomingAgain?.id == recovered.uuidString && incomingAgain?.kind == "incoming")
+    committed = ""
+    let failed = await push("new")
+    precondition(kit.ended.contains(failed))
+    committed = "new"
+    receiver.pushRegistry(
+      receiver.registry, didUpdate: PKPushCredentials(token: Data([1])), for: .voIP)
+    _ = await push("new")
+    let rotated = try await resumed.next()
+    precondition(rotated?.token == "01" && rotated?.registration == "new")
     bindCallRegistration(module, reader: nil, registration: nil, current: { "" })
     let cold = await push("restored")
     precondition(kit.ended.last != cold)
