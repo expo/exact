@@ -75,8 +75,14 @@ pub fn keeps_transform(p: &Plan, declaration: u32) -> bool {
     cfg!(exact_visibility_motion) && timed_list(p, &p.node(NodesId(declaration))).is_some()
 }
 
+#[cfg(exact_core_no_std)]
+fn awaited(_: &Plan, _: &NodesRow) -> bool {
+    false
+}
+
 // Apple completion groups watch layer animations. A scene deadline cannot
 // complete a ticket, so allow only waits known to name a different element.
+#[cfg(not(exact_core_no_std))]
 fn awaited(p: &Plan, node: &NodesRow) -> bool {
     let Some(id) = node_bindings(p, node).rfind(|b| b.is_prop(PropId::Id)) else {
         return false;
