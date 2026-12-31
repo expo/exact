@@ -1177,5 +1177,5 @@ pub fn plan_uses_reduced_motion(p: &Plan) -> bool {
     p.resources.iter().any(|row| {
         p.str(row.source) == "exactViewport"
             && p.field_index(row.ty, "prefersReducedMotion").is_some()
-    })
+    }) || exact_core_plan::visibility::has_changing_panel(p)
 }

@@ -279,6 +279,14 @@ The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
 
+### Preview the release build
+
+`exact dev web --release` serves the pages of a release build and reloads them
+after each save. Use it to watch which files a route loads. If a route in
+[`web_routes.separate`](../contract/reference/APP-JSON.md#routes-that-load-separately)
+does not load separately, the browser shows the reason. Tests and `exact open`
+need the ordinary development pages, and offline storage stays off.
+
 ### Preview through a reverse proxy
 
 By default, `exact dev web` prints and opens a `http://127.0.0.1:<port>/`

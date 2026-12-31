@@ -425,6 +425,8 @@ pub struct CoreEngine<
     tests: TestState,
 }
 
+#[cfg(exact_world_models)]
+pub use data::ModelSend;
 pub use data::SurfaceMessage;
 
 /// Opt-in virtualized list row-pair matcher callback (`LLP 1251.000`, P9).

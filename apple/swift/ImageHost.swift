@@ -264,7 +264,8 @@ extension SessionView {
         notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view, size)
       }
     }
-    // The view keeps its last picture until the new source has loaded.
+    // Its placeholder, which can be there before its view is on a page, or its last picture, which it
+    // keeps until the new source has loaded.
     view.lendPicture(to: self, standsIn: true)
   }
   #if RESIDENT

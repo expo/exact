@@ -587,9 +587,7 @@ use crossing::watch_hover;
 pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
-#[cfg(feature = "uniform")]
-pub(super) use hollow::hollowed;
-pub(super) use hollow::{concealed, hollow, hollows, take_name};
+pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;
@@ -615,6 +613,13 @@ impl Native {
     /// Whether other controls can be inside this one.
     pub fn holds(&self) -> bool {
         self.content.is_some() || self.scroll.is_some() || self.widget.is::<Fixed>()
+    }
+
+    /// Whether it is a list that paints its rows without a widget for each.
+    pub fn paints_rows(&self) -> bool {
+        self.scroll
+            .as_ref()
+            .is_some_and(|scroll| scroll.paints_rows())
     }
 
     pub fn container(&self) -> &Fixed {

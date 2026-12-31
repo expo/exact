@@ -247,7 +247,7 @@ beforeAll(() => {
 }, 120000);
 afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
 
-const documentOf = (out, path = '/') => readFileSync(join(out, path, 'index.html'), 'utf8');
+const documentOf = out => readFileSync(join(out, 'index.html'), 'utf8');
 const pauses = out => documentOf(out).includes('later=run');
 
 test('only a large document can pause in its start', () => {
@@ -309,13 +309,15 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   async function visit(site, check, {init = holdTasks, parts, ...options} = {}) {
     const browser = await suiteBrowser(engine);
     let send;
-    const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
+    const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
       const {pathname, origin} = new URL(request.url), headers = {'content-type': 'text/html; charset=utf-8'};
       if (pathname === '/favicon.ico') return new Response(null, {status: 204});
       if (pathname === '/me') return Response.json({signedIn: true});
       const {out, edit = html => html} = sites[site];
       if (pathname.endsWith('.js') || pathname.endsWith('.mjs')) return new Response(Bun.file(join(out, pathname)));
-      const html = edit(documentOf(out, pathname), origin);
+      const file = Bun.file(join(out, pathname, 'index.html'));
+      if (!await file.exists()) return new Response(null, {status: 404});
+      const html = edit(await file.text(), origin);
       if (!parts) return new Response(html, {headers});
       const [first, ...rest] = parts(html).map(part => new TextEncoder().encode(part));
       return new Response(new ReadableStream({start(stream) {
