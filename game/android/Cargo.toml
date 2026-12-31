@@ -42,10 +42,14 @@ exact-game-hosted = { workspace = true, features = ["dev-observer"] }
 
 [dev-dependencies]
 exact-game-2d = { path = "../2d" }
+exact-game-asset-bake.workspace = true
 exact-game-audio = { path = "../audio" }
 exact-game-audio-player = { path = "../player" }
+exact-game-glb.workspace = true
+exact-game-model-preview = { path = "../fixtures/model-preview" }
 exact-game-render-core.workspace = true
 exact-game-sound = { path = "../sound" }
+exact-game-web.workspace = true
 
 # Either build machine: the JVM checks, and the games' Vulkan bundles (`examples/bake_shaders.rs`).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
