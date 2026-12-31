@@ -8,8 +8,8 @@ use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{
-    Effect, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision, Site, Snapshot,
-    Transform, exgl, motion::press_flag,
+    Effect, Gesture, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision, Site,
+    Snapshot, Transform, exgl, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
@@ -382,25 +382,35 @@ impl View {
     /// The nodes to be drawn in their own views: those that the platform moves, animates or continues into
     /// the safe area, up to [`MOVING`], and those with a `backgroundMaterial`, which their view has.
     pub fn apart(&self) -> Vec<u32> {
-        let moved = self.scene.rows::<Transform>().values();
-        let animated = self.scene.rows::<KeyframeAnim>().values();
-        let animated = animated.map(|(row, _)| row.node);
-        let mut nodes: Vec<u32> = moved.map(|(row, _)| row.node).chain(animated).collect();
+        let scene = &self.scene;
+        let moved = scene.rows::<Transform>().values().map(|(row, _)| row);
+        let moved = moved.filter(|row| !exact_painted::stays(row));
+        let animated = scene.rows::<KeyframeAnim>().values();
+        // The handle of a drag names the box that it moves by its depth above it.
+        let handles = scene.rows::<Gesture>().values().map(|(row, _)| row);
+        let dragged = handles
+            .filter(|row| row.target_depth != 0)
+            .filter_map(|row| {
+                let mut around = std::iter::successors(Some(row.node), |&node| scene.parent(node));
+                around.nth(row.target_depth as usize)
+            });
+        let mut nodes: Vec<u32> = moved.map(|row| row.node).chain(dragged).collect();
+        nodes.extend(animated.map(|(row, _)| row.node));
         #[cfg(exact_canvas_images)]
         {
-            let styles = self.scene.rows::<exact_scene::ImageStyle>().values();
+            let styles = scene.rows::<exact_scene::ImageStyle>().values();
             let continued = styles.filter(|(row, _)| row.extend != 0);
             nodes.extend(continued.map(|(row, _)| row.node));
         }
         #[cfg(exact_box_edges)]
         {
-            let continued = self.scene.rows::<exact_scene::BoxEdges>().values();
+            let continued = scene.rows::<exact_scene::BoxEdges>().values();
             nodes.extend(continued.map(|(row, _)| row.node));
         }
         nodes.sort_unstable();
         nodes.dedup();
         nodes.truncate(MOVING);
-        let materials = self.scene.rows::<Material>().values();
+        let materials = scene.rows::<Material>().values();
         nodes.extend(materials.map(|(row, _)| row.node));
         nodes.sort_unstable();
         nodes.dedup();
@@ -717,6 +727,7 @@ impl View {
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                pages_under: cfg!(target_os = "ios"),
                 varied: &varied,
                 materials: Some(&materials),
                 ..Part::default()
@@ -1089,6 +1100,43 @@ fn a_link_in_a_text_has_its_colour_for_the_scheme() {
         let shown = runs.iter().map(|run| (run.glyphs.len(), run.color_rgba));
         assert_eq!(shown.collect::<Vec<_>>(), [(1, 0), (2, ink)]);
     }
+}
+
+#[test]
+fn a_box_that_only_curves_its_corners_is_no_part() {
+    use exact_scene::{Item, Node, Producer, Side, Tables};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    for node in 1..=4 {
+        let children = (node < 4).then_some(node + 1).into_iter().collect();
+        let node = Node {
+            node,
+            generation: 1,
+            ..Default::default()
+        };
+        scene.items.push(Item { node, children });
+        let transitions = u32::from(node.node == 3);
+        let row = Transform {
+            node: node.node,
+            scale: 1.,
+            scale_y: 1.,
+            continuous: 1,
+            transitions,
+            ..Default::default()
+        };
+        Transform::of_mut(&mut scene.sides).insert(node.node.into(), (row, Default::default()));
+    }
+    // The handle in box 2 drags that.
+    let handle = Gesture {
+        node: 4,
+        target_depth: 2,
+        ..Default::default()
+    };
+    Gesture::of_mut(&mut scene.sides).insert(4, (handle, String::new()));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    assert_eq!(view.apart(), [2, 3]);
 }
 
 #[test]

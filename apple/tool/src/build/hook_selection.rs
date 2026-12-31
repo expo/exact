@@ -276,6 +276,8 @@ impl SwiftHooks {
         config.header_default = self.header_default;
         config.bar_priority = self.bar_priority;
         config.bar_groups = self.bar_groups;
+        config.uikit.bar_customization =
+            chrome && (reloadable || exact_core_plan::customizable_bar(plan));
         config.bar_placement = self.bar_placement;
         config.bar_axis = self.bar_axis;
         config.back_display = self.back_display;
@@ -298,6 +300,7 @@ impl SwiftHooks {
         let rows = menus && contexts && (reloadable || selection::row_menus(plan));
         sources.swift(rows, "swift/RowPreview");
         swift_sources! { out;
+            config.uikit.bar_customization => [include_str!("../../../bar-customization/Customization.swift")];
             self.accessibility_actions && chrome => [include_str!("../../../accessibility/BarActions.swift")];
             rows && !self.appearance => ["extension SessionView { func independentPaint(_ id: UInt32) -> CALayer? { nil } }\n"];
         }
@@ -361,6 +364,7 @@ impl SwiftHooks {
         sources.swift(focus, "accessibility/AccessFocus");
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
+            sources.swift(true, "accessibility/FlatAccessibility");
             sources.group(
                 "tool/tests/accessibility",
                 &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],

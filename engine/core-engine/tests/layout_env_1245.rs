@@ -1199,6 +1199,8 @@ mod floating;
 mod owners;
 #[path = "layout_env_1245/scroll_padding.rs"]
 mod scroll_padding;
+#[path = "layout_env_1245/settling.rs"]
+mod settling;
 
 #[path = "layout_env_1245/keyboard_geometry.rs"]
 mod keyboard_geometry;

@@ -911,6 +911,23 @@ For example, to preview a converted Fox file on the worker, open it with `let fi
 
 Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
 
+**A Swift host with a canvas handle.** Compile [WorldModels.swift](../../apple/world/swift/WorldModels.swift) with the models header in your bridging header. On the main actor, keep one instance for the lifetime of each canvas. Give it an HTTPS URL for the file returned by `Converted::bundle()`. For example, after the canvas is ready, load a preview and clear it after the first frame that shows it.
+
+```swift
+let models = WorldModels()
+let url = URL(string: "https://example.org/triangle.model")!
+models.send(canvas, place: "stage", url: url) { shown, error in
+  if let error { print(error) }
+  if shown {
+    models.send(canvas, place: "stage", url: nil) { _, error in
+      if let error { print(error) }
+    }
+  }
+}
+```
+
+Call `models.close()` before releasing the canvas. Closing or replacing a request cancels its download and answers with an error. A load already drawing can finish before its replacement. You can have requests for two places at once. Each download has 30 seconds and 96 MiB. Serve the bundle directly with HTTP status 200. The host declines redirects. This interface is for Swift hosts. Apple Contract apps still cannot send `loadModel` or `unloadModel`.
+
 The [preview game](../fixtures/model-preview/src/hosted.rs) exports `exact_game_model_preview::apple_world` for an Apple world table. It reserves the same `stage` as the web preview. The example draws static models. For a skinned model such as Fox, use an animated producer and reserve space for its joints.
 
 On macOS, bake the preview’s shaders and check that the worker can fill the place. The [Metal check](../../apple/world/tests/metal_hosted.rs) waits for the first picture, loads a triangle with an embedded red PNG and checks the pixels in the picture that answers the load.

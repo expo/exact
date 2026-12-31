@@ -703,6 +703,7 @@ fn inspect(
         classify::unlinked_inspector_width(plan),
         classify::unlinked_sidebar(plan),
         classify::unlinked_reader(plan),
+        classify::unlinked_editor_find(plan).filter(|_| canvas.drawers.is_empty()),
     ];
     for (_, message) in checks.into_iter().flatten() {
         admission.push(message.into(), message.into());

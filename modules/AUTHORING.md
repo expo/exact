@@ -291,8 +291,12 @@ call fails or the user declines.
   ```
 
   Copy the 64 floats before returning. Jaw opening is at 24. The head turns
-  relative to the camera. Eye rotations stay at identity and tongue weight
-  stays zero. The provider opens the front camera, drops stale frames and
+  relative to the camera. Use slots 56–59 and 60–63 for the left and right
+  eye joints relative to the head. Android estimates these turns from iris
+  positions. A narrow or missing eye returns to identity. Tongue weight
+  stays zero. To update an existing install, copy `AvatarFrames.kt` and
+  `AvatarVideo.kt` from a fresh install into the module’s Android folder.
+  The provider opens the front camera, drops stale frames and
   releases it when the activity stops. Start again from a press on return.
   If your app already owns the camera, [feed the adapter directly](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#feed-the-renderer).
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
@@ -765,6 +769,30 @@ underruns. At 48 kHz with 192 frames per burst, two bursts hold 8 ms
 of sound. The delay to the speaker also depends on the route. A device
 change can interrupt a note while the mixer reopens the stream.
 The app's `audio_session` still controls audio focus.
+
+**Try a shorter path on Android.** Some phones apply an effect to the
+whole mix that keeps declared sounds off the fast mixer. To try the pad
+above with that effect out of the way, add this setting to `app.json`
+and rebuild the Android app.
+
+```json
+{ "host": { "android": { "fastSound": true } } }
+```
+
+Leave it off unless the delay matters. Two silent tracks use power and
+the person's chosen effect, such as an equalizer, may no longer reach
+your sounds. The setting applies to `playSound` and `playSounds`.
+It leaves `scheduleSounds` and `loopSounds` alone.
+
+Press Hit and keep the app in front. If Android refuses low latency,
+the player starts a low-latency track, waits 60 ms, starts a power-saving
+track and reopens the output. This can interrupt a note. Run
+`adb logcat -s Exact:I` and look for `fastSound`. Compare `beforeUs` and
+`afterUs`, the median of three estimates in microseconds from AAudio
+presentation timestamps on each stream. These exclude acoustic delay.
+The player keeps the tracks only for a smaller result. They stop on
+pause, a disconnected output or when the player closes the stream
+after five seconds of silence.
 
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)

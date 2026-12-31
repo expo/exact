@@ -903,6 +903,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.session.as_ref()?.live_time(slot)
     }
 
+    /// The endpoints in Unix milliseconds and direction of a published interval progress control.
+    pub fn live_progress(&self, node: u32) -> Option<(f64, f64, bool)> {
+        let slot = self.view.numbers.id(node)?;
+        self.session.as_ref()?.live_progress(slot)
+    }
+
     /// Pair a revision with the mounted nodes whose test identifiers the host needs
     /// to replace. An identifier can change without changing any scene table.
     /// Pass the host's previous names for dynamic bindings. Literal names

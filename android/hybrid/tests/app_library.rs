@@ -303,9 +303,22 @@ export { fromTs };"#;
 #[cfg(exact_app_http)]
 mod network {
     use super::*;
-    use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, OnHopDone};
+    use exact_service_http::{AsyncHttpClient, HopBody, HopEvent, HopRequest, OnHopEvent};
     use std::collections::BTreeMap;
     use std::sync::{Condvar, Mutex};
+
+    fn emit_reply(
+        on_event: &OnHopEvent,
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    ) {
+        on_event(HopEvent::Head { status, headers });
+        on_event(HopEvent::Chunk {
+            bytes: body,
+            done: true,
+        });
+    }
 
     fn boot_http(
         source: &str,
@@ -352,12 +365,14 @@ mod network {
         }
     }
 
-    struct FnClient<F: Fn(u64, HopRequest, OnHopDone) + Send + Sync>(F);
+    struct FnClient<F: Fn(u64, HopRequest, OnHopEvent) + Send + Sync>(F);
 
-    impl<F: Fn(u64, HopRequest, OnHopDone) + Send + Sync> AsyncHttpClient for FnClient<F> {
-        fn start(&self, id: u64, req: HopRequest, done: OnHopDone) {
-            (self.0)(id, req, done);
+    impl<F: Fn(u64, HopRequest, OnHopEvent) + Send + Sync> AsyncHttpClient for FnClient<F> {
+        fn start(&self, id: u64, req: HopRequest, on_event: OnHopEvent) {
+            (self.0)(id, req, on_event);
         }
+        fn read_next(&self, _: u64) {}
+        fn push_body(&self, _: u64, _: Vec<u8>, _: bool) {}
         fn cancel(&self, _: u64) {}
     }
 
@@ -378,14 +393,12 @@ mod network {
             "net.fetch http://127.0.0.1:4799",
             move || {
                 let sink = sink.clone();
-                Ok(Arc::new(FnClient(move |_, req, done| {
+                Ok(Arc::new(FnClient(move |_, req, on_event| {
                     assert!(req.writes);
-                    sink.lock().unwrap().extend_from_slice(&req.body);
-                    done(Ok(HopReply {
-                        status: 201,
-                        headers: Vec::new(),
-                        body: b"saved".to_vec(),
-                    }));
+                    if let HopBody::Bytes(b) = &req.body {
+                        sink.lock().unwrap().extend_from_slice(b);
+                    }
+                    emit_reply(&on_event, 201, Vec::new(), b"saved".to_vec());
                 })))
             },
         );
@@ -400,7 +413,7 @@ mod network {
         struct Pool {
             created: AtomicUsize,
             dropped: AtomicUsize,
-            in_flight: Mutex<BTreeMap<u64, OnHopDone>>,
+            in_flight: Mutex<BTreeMap<u64, OnHopEvent>>,
         }
         struct Client(Arc<Pool>);
         impl Drop for Client {
@@ -409,9 +422,11 @@ mod network {
             }
         }
         impl AsyncHttpClient for Client {
-            fn start(&self, id: u64, _: HopRequest, done: OnHopDone) {
-                self.0.in_flight.lock().unwrap().insert(id, done);
+            fn start(&self, id: u64, _: HopRequest, on_event: OnHopEvent) {
+                self.0.in_flight.lock().unwrap().insert(id, on_event);
             }
+            fn read_next(&self, _: u64) {}
+            fn push_body(&self, _: u64, _: Vec<u8>, _: bool) {}
             fn cancel(&self, id: u64) {
                 self.0.in_flight.lock().unwrap().remove(&id);
             }
@@ -442,12 +457,8 @@ mod network {
         }
         assert_eq!(pool.created.load(Ordering::SeqCst), 1);
         let pending = std::mem::take(&mut *pool.in_flight.lock().unwrap());
-        for (_, done) in pending {
-            done(Ok(HopReply {
-                status: 200,
-                headers: Vec::new(),
-                body: b"ok".to_vec(),
-            }));
+        for (_, on_event) in pending {
+            emit_reply(&on_event, 200, Vec::new(), b"ok".to_vec());
         }
         window.wait_text("ok=200");
         drop(window);
@@ -472,9 +483,9 @@ mod network {
             "net.fetch https://example.com",
             move || {
                 let seen = seen.clone();
-                Ok(Arc::new(FnClient(move |_, _, done| {
+                Ok(Arc::new(FnClient(move |_, _, on_event| {
                     seen.fetch_add(1, Ordering::SeqCst);
-                    done(Err("unexpected".into()));
+                    on_event(HopEvent::Failed("unexpected".into()));
                 })))
             },
         );
@@ -496,13 +507,15 @@ mod network {
                 !waited.unwrap().1.timed_out()
             }
         }
-        struct Hanging(Arc<Server>, Mutex<BTreeMap<u64, OnHopDone>>);
+        struct Hanging(Arc<Server>, Mutex<BTreeMap<u64, OnHopEvent>>);
         impl AsyncHttpClient for Hanging {
-            fn start(&self, id: u64, _: HopRequest, done: OnHopDone) {
-                self.1.lock().unwrap().insert(id, done);
+            fn start(&self, id: u64, _: HopRequest, on_event: OnHopEvent) {
+                self.1.lock().unwrap().insert(id, on_event);
                 self.0.seen.lock().unwrap().0 += 1;
                 self.0.changed.notify_all();
             }
+            fn read_next(&self, _: u64) {}
+            fn push_body(&self, _: u64, _: Vec<u8>, _: bool) {}
             fn cancel(&self, id: u64) {
                 if self.1.lock().unwrap().remove(&id).is_some() {
                     self.0.seen.lock().unwrap().1 += 1;
@@ -552,13 +565,15 @@ mod network {
                 !waited.unwrap().1.timed_out()
             }
         }
-        struct Hanging(Arc<Server>, Mutex<BTreeMap<u64, OnHopDone>>);
+        struct Hanging(Arc<Server>, Mutex<BTreeMap<u64, OnHopEvent>>);
         impl AsyncHttpClient for Hanging {
-            fn start(&self, id: u64, _: HopRequest, done: OnHopDone) {
-                self.1.lock().unwrap().insert(id, done);
+            fn start(&self, id: u64, _: HopRequest, on_event: OnHopEvent) {
+                self.1.lock().unwrap().insert(id, on_event);
                 self.0.seen.lock().unwrap().0 += 1;
                 self.0.changed.notify_all();
             }
+            fn read_next(&self, _: u64) {}
+            fn push_body(&self, _: u64, _: Vec<u8>, _: bool) {}
             fn cancel(&self, id: u64) {
                 if self.1.lock().unwrap().remove(&id).is_some() {
                     self.0.seen.lock().unwrap().1 += 1;
@@ -731,13 +746,9 @@ component Login
             "net.fetch http://127.0.0.1:4799",
             move || {
                 let w = w.clone();
-                Ok(Arc::new(FnClient(move |_, _, done| {
+                Ok(Arc::new(FnClient(move |_, _, on_event| {
                     w.fetch_add(1, Ordering::SeqCst);
-                    done(Ok(HopReply {
-                        status: 201,
-                        headers: Vec::new(),
-                        body: b"ok".to_vec(),
-                    }));
+                    emit_reply(&on_event, 201, Vec::new(), b"ok".to_vec());
                 })))
             },
         );

@@ -362,8 +362,10 @@ internal class UniformPage {
         return true
     }
 
-    /** Takes the canvas of the page, and puts the view that shows whole frames beneath it. */
+    /** Takes the canvas of the page, and puts the view that shows whole frames beneath it, unless a game is there. */
     fun beneath(host: ExactCanvasView, parent: ViewGroup) {
+        page = host
+        if (host.passThroughUnclaimedTouches) return
         val made = UniformScreen(host)
         made.take = { surface ->
             window = surface
@@ -372,7 +374,6 @@ internal class UniformPage {
         }
         made.open(parent)
         screen = made
-        page = host
     }
 
     /** Whether whole frames show the page, with the text fields in its scrollers. */
@@ -389,8 +390,7 @@ internal class UniformPage {
     private fun whole(host: ExactCanvasView, canvas: Canvas, ground: Int, density: Float, moves: IntArray): Boolean {
         val screen = screen?.takeIf { host === page && it.takes(canvas) } ?: return false
         // While the splash screen goes, the window has a background of its own, which this is beneath.
-        val behind = host.passThroughUnclaimedTouches
-        val colour = if (ground == 0 && !behind) host.themeState.surfaceArgb(host.isDarkMode) else ground
+        val colour = if (ground == 0) host.themeState.surfaceArgb(host.isDarkMode) else ground
         if (!windowed) UniformNative.window(view, window?.surface)
         windowed = true
         screen.fields.give(view)
@@ -472,6 +472,8 @@ internal class UniformPage {
         if (IMAGE_FADES && host.scene.showsStandIn(node, known::shows)) return false
         // The host cuts a hole for these, and draws the poster of a video.
         if (node.kind == KIND_VIDEO || node.kind == KIND_FRAME || node.kind == KIND_NATIVE_VIEW) return false
+        // The host draws an app's canvas, and this what is [inside] it.
+        if (APP_SURFACES && node.kind == KIND_SURFACE) return false
         if (node.isDrawnControl) return false
         val leaves = EXIT_MOTION && host.scene.exits.records(node)
         if (leaves && view != 0L && find(node.id) == null) {
@@ -487,14 +489,27 @@ internal class UniformPage {
         if (opacity <= 0f) return true
         val save = canvas.save()
         if (opacity < 0.999f) canvas.saveLayerAlpha(null, (opacity * 255f).roundToInt())
+        content(host, canvas, node, shown)
+        canvas.restoreToCount(save)
+        return true
+    }
+
+    /** Draws what is in an app's canvas, over what the host has drawn of it. */
+    fun inside(host: ExactCanvasView, canvas: Canvas, node: SceneNode): Boolean {
+        if (node.kind != KIND_SURFACE) return false
+        val save = canvas.save()
+        content(host, canvas, node, find(node.id) ?: return false)
+        canvas.restoreToCount(save)
+        return true
+    }
+
+    private fun content(host: ExactCanvasView, canvas: Canvas, node: SceneNode, shown: Shown) {
         // The host puts a box on a whole pixel, but not a text.
         val whole = node.kind != KIND_TEXT
         val left = if (whole) shown.left - pastPixel(shown.left) else shown.left
         val top = if (whole) shown.top - pastPixel(shown.top) else shown.top
         canvas.translate(-left, -top)
         paint(host, canvas, shown)
-        canvas.restoreToCount(save)
-        return true
     }
 
     private fun find(node: Int) = shows.values.firstNotNullOfOrNull { it[node] }
