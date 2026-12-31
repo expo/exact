@@ -1388,3 +1388,49 @@ fn routed_lists_keep_only_observed_positions() {
     assert_eq!(page.matches("(v,key,[parentKey,a],x)").count(), 2);
     assert!(page.contains("const items=[v,0,...a]"));
 }
+
+#[test]
+fn shared_mutation_handlers_read_their_own_result() {
+    let page = crate::expr_tests::build(
+        r#"source keep(id: number) -> string:
+  method "POST"
+  url "https://example.test/keep/{id}"
+component App:
+  state label = ""
+  mutation first as shape string then one
+  mutation last as shape string queue then two
+  mutation other as shape string then three
+  action one:
+    label = match first { case some(v) => v, case none => "The station did not report a reading. Check the sensor and try again." }
+  action two:
+    label = match last { case some(v) => v, case none => "The station did not report a reading. Check the sensor and try again." }
+  action three:
+    label = match other { case some(v) => v, case none => "closed" }
+  action send:
+    send first = keep(1)
+    send last = keep(2)
+    send other = keep(3)
+  view:
+    column:
+      button "Send" press=send
+      text label
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        page.matches("The station did not report a reading").count(),
+        1
+    );
+    let start = page.find("let s0=").unwrap();
+    let (tables, _) = page[start..].split_once("];const k=").unwrap();
+    crate::tests::run_js(&format!(
+        r#"let label;
+const write=(_,value)=>label=value;
+{tables}];
+for(const [i,v] of [[1,"B"],[0,"A"],[1,"C"],[2,null]]){{
+  mutations[i].value=v;
+  mutations[i].then();
+  if(label!==(v??"closed"))throw Error(label);
+}}"#
+    ));
+}

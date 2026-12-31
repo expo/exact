@@ -10,9 +10,19 @@ use exact_motion::{
 };
 use exact_plan::NodesId;
 
+/// Whether the app's window has a runner for motion. A program linked for an app has it with the uniform
+/// renderer.
+pub(super) fn plays(app: &App, presenter: Provider) -> bool {
+    match &app.payload {
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(data)) => app.uniform && data.collection.is_none(),
+        _ => presenter.supports_motion(),
+    }
+}
+
 /// Refuse what the app's window has no runner for, by the part of the app that chose the window.
 pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Result<(), String> {
-    if presenter.supports_motion() || !drags && !used(p) {
+    if plays(app, presenter) || !drags && !used(p) {
         return Ok(());
     }
     let part = match &app.payload {

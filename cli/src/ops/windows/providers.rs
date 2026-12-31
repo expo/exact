@@ -45,13 +45,6 @@ pub fn package() -> Result<Package, String> {
 
 const IMAGE: &str = "src/clipboard.json";
 
-const REMINDERS: &str = r#"
-use exact_windows_app::modules::{reminders::{Reminders, Toasts}, Package};
-pub fn package() -> Result<Package, String> {
-    Package::linked(include_bytes!("schema.json"), || Box::new(Reminders(Toasts::new(ID, NAME, ICON))))
-}
-"#;
-
 const MANIFEST: &str = r#"
 [workspace]
 resolver = "2"
@@ -124,12 +117,7 @@ pub(super) fn stage(
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 stage.app_icon(&schema, "exact_windows_app::modules")?;
             } else if local::provider_interface(id) == local::login_item::PACKAGE_ID {
-                let mut schema = local::login_item::provider(plan, id)?;
-                // A press in a tray menu belongs to the person even with the main window hidden.
-                for op in &mut schema.operations {
-                    op.affinity = exact_module_schema::ExecutionAffinity::Pool;
-                    op.requires_foreground = false;
-                }
+                let schema = local::login_item::desktop_provider(plan, id)?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 let mut bindings = schema.clone();
                 bindings.streams = local::login_item::schema().streams;
@@ -266,7 +254,7 @@ pub(super) fn stage(
     Ok(Some(stage))
 }
 
-/// Link the toasts of `scheduleLocal`, under the name and the icon of the app.
+/// Link only the parts of the notification package the app calls.
 fn reminders(
     stage: &mut Stage,
     (root, plan, id): (&Path, &Plan, &str),
@@ -274,6 +262,36 @@ fn reminders(
 ) -> Result<(), String> {
     let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
     local::finish_selection(id, &mut schema)?;
+    stage.taskbar_badge = schema.slices.iter().any(|s| s.name == "badge");
+    stage.toasts = schema.slices.iter().any(|s| s.name != "badge");
+    let mut source = String::from("use exact_windows_app::modules::Package;\n");
+    let mut provider = "None".to_owned();
+    if stage.toasts {
+        source.push_str(&toast_sender(stage, root, app)?);
+        provider = "Box::new(Reminders(Toasts::new(ID, NAME, ICON)))".into();
+        if stage.taskbar_badge {
+            provider = format!("Some({provider})");
+        }
+    }
+    if stage.taskbar_badge {
+        source.push_str("use exact_windows_app::modules::badge;\n");
+        provider = format!("Box::new(badge::Badges(badge::set, {provider}))");
+    }
+    source.push_str(&format!(
+        r#"pub fn package() -> Result<Package, String> {{
+    Package::linked(include_bytes!("schema.json"), || {provider})
+}}
+"#
+    ));
+    let schema = serde_json::to_vec(&schema).map_err(|e| e.to_string())?;
+    for (file, bytes) in [("mod.rs", source.into_bytes()), ("schema.json", schema)] {
+        stage.files.insert(format!("src/reminders/{file}"), bytes);
+    }
+    stage.packages.push("reminders".into());
+    Ok(())
+}
+
+fn toast_sender(stage: &mut Stage, root: &Path, app: &api::App) -> Result<String, String> {
     // Development sends its toasts apart from the built app's. An AppUserModelID has at most
     // 128 characters, as an app.id has.
     let sender = match app.dev {
@@ -288,16 +306,10 @@ fn reminders(
         }
         None => "None",
     };
-    let source = format!(
-        "{REMINDERS}const ID: &str = {sender:?};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
+    Ok(format!(
+        "use exact_windows_app::modules::reminders::{{Reminders, Toasts}};\nconst ID: &str = {sender:?};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
         app.name
-    );
-    let schema = serde_json::to_vec(&schema).map_err(|e| e.to_string())?;
-    for (file, bytes) in [("mod.rs", source.into_bytes()), ("schema.json", schema)] {
-        stage.files.insert(format!("src/reminders/{file}"), bytes);
-    }
-    stage.packages.push("reminders".into());
-    Ok(())
+    ))
 }
 
 fn queries(
@@ -755,7 +767,10 @@ fn program_for(
     if stage.files.contains_key("src/login_item/mod.rs") {
         feature.push_str(r#", "login-item""#);
     }
-    if stage.files.contains_key("src/reminders/mod.rs") {
+    if stage.taskbar_badge {
+        feature.push_str(r#", "taskbar-badge""#);
+    }
+    if stage.toasts {
         feature.push_str(r#", "reminders""#);
     }
     if stage.clipboard_rgba {

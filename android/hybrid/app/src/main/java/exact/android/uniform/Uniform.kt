@@ -647,10 +647,11 @@ internal class UniformPage {
      * The boxes that move now, or whose picture the host may take at any time: for each its node, how far it is moved
      * and its colour, which a press can change.
      */
-    private fun moves(host: ExactCanvasView): IntArray {
+    internal fun moves(host: ExactCanvasView): IntArray {
         val scene = host.scene
         ids.clear()
         still.clear()
+        scene.transforms.addStickyTo(ids)
         host.gestures.forEachMoved { ids.add(it) }
         if (PRESS_FEEDBACK) host.press?.forEachPressed { ids.add(it) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
@@ -673,7 +674,7 @@ internal class UniformPage {
             val moved = host.gestureTransform(id)
             moves[at++] = id
             moves[at++] = ((node.shownX - node.x + scene.transforms.dx(node) + (moved?.tx ?: 0f)) * density).roundToInt()
-            moves[at++] = ((node.shownY - node.y + scene.transforms.dy(node) + (moved?.ty ?: 0f)) * density).roundToInt()
+            moves[at++] = ((node.shownY - node.y + scene.transforms.dy(node, density) + (moved?.ty ?: 0f)) * density).roundToInt()
             moves[at++] = node.bgColor
         }
         return moves

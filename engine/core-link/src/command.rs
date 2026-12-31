@@ -11,6 +11,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-accent-color", link::plan_uses_accent_color),
     ("--has-access-actions", features::swipes::android_actions),
     ("--has-access-sets", features::access_sets),
+    ("--has-animation-start", link::plan_uses_animation_start),
     ("--has-app-sources", features::has_app_sources),
     ("--has-atom-faces", features::atom_faces),
     ("--has-atom-press", features::atom_press),
@@ -145,6 +146,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-point-reads", exact_core_plan::reads_points),
     ("--has-pointer-events", link::android_pointer_events),
+    ("--has-pointer-facts", link::android_pointer_facts),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();
         resources.any(|row| features::reads_pointers(plan, &row))

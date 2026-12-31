@@ -155,7 +155,7 @@ class Set extends globalThis.Set {
                 "new Set()",
                 "new Set(rows.map(r=>r.key))",
             ),
-            ("wrong survivors", "viewportFlatten(item.children)", "[]"),
+            ("wrong survivors", "rowLeaves(item.children)", "[]"),
         ],
     );
 }
@@ -400,9 +400,15 @@ if(removed.length!==2||removed[0]!==stale||removed[1]!==duplicate)throw Error('w
 
 #[test]
 fn navigation_lists_compare_a_shared_version_only_at_the_outer_list() {
-    for (key, extra) in [
-        ("t.name", false),
-        (r#"(shown ? t.name : "alternate")"#, true),
+    let changed_key = r#"(shown ? t.name : "alternate")"#;
+    let single = "[t.stack.at(0) ?? top(nav)]";
+    let selected = "(shown ? t.stack : [top(nav)])";
+    for (key, visits, extra) in [
+        ("t.name", "t.stack", false),
+        (changed_key, "t.stack", true),
+        ("t.name", single, false),
+        (changed_key, single, true),
+        ("t.name", selected, false),
     ] {
         let source = r#"type Screen = { width: number }
 type Group = { rows: number[] }
@@ -417,14 +423,19 @@ component App:
     shown = !shown
   action open:
     nav = push(nav, "/next")
+  action close:
+    nav = back(nav)
   view:
     main navigationKey=top(nav).url:
       button "Open" press=open
       button "Toggle" press=toggle
       for t in nav.tabs key=KEY:
-        for visit in t.stack key=visit.id:
+        for visit in VISITS key=visit.id:
           column navigationKey=visit.url:
             text `${visit.id} ${screen.width}`
+        if screen.width > 0:
+          for other in t.stack key=other.id:
+            text `${top(nav).url} ${other.id} ${screen.width}`
       for i in range(48) key=INDEX:
         button press=toggle:
           text `${i} of ${screen.width}`
@@ -434,8 +445,24 @@ component App:
           for i in group.rows key=i:
             button press=toggle:
               text `${i} of ${screen.width}`
+      column:
+        for j in range(2) key=j:
+          column:
+            text LABEL
+            for i in range(64) key=i:
+              button `City ${i}` press=toggle
+      button "Close" press=close
 "#
         .replace("KEY", key)
+        .replace("VISITS", visits)
+        .replace(
+            "LABEL",
+            if extra {
+                "`Cities at ${screen.width}`"
+            } else {
+                r#""Cities""#
+            },
+        )
         .replace("INDEX", if extra { "(shown ? i : i + 1)" } else { "i" });
         let (_dir, mut request) = crate::regressions_tests::fixture(&source);
         request.development = false;
@@ -446,14 +473,22 @@ component App:
             .filter_map(|b| std::str::from_utf8(b).ok())
             .find(|s| s.contains("function viewportList("))
             .unwrap();
-        assert!(scripts.contains("viewport-list:1"));
+        assert_eq!(scripts.contains("viewport-list:1"), visits != single);
         assert!(scripts.contains("viewportList(0,"));
         assert_eq!(scripts.contains("viewportList(1,"), extra);
+        assert!(scripts.contains("viewport-list:3"));
+        // Only the first inner list reads the selection flag.
+        assert_eq!(
+            scripts.contains("viewportList(3,"),
+            extra || visits == selected
+        );
         // A change to the key alone can leave each button unchanged.
-        assert!(scripts.contains("viewportList(2,"));
-        assert_eq!(scripts.contains("kept('n7',"), extra);
+        assert!(scripts.contains("viewportList(4,"));
+        assert_eq!(scripts.contains("kept('n8',"), extra);
         // A group can change size while a surviving button keeps the same inputs.
-        assert!(scripts.contains("kept('n11',"));
+        assert!(scripts.contains("kept('n12',"));
+        assert!(scripts.contains("viewport-list:8"));
+        assert_eq!(scripts.contains("viewportList(8,"), extra);
     }
 }
 
@@ -506,4 +541,17 @@ component Counter(start: number):
     assert!(page.contains("viewportList(1,k,[(routeLocal(1,k).value),items]"));
     // The inner list already checks the count for both labels.
     assert!(!page.contains("kept('n5',"));
+}
+
+#[test]
+fn nested_adoption_collects_present_rows_in_one_array() {
+    let check = r#"
+const a={key:"a"},b={key:"b"},group=children=>({group:true,children});
+const rows=[a,,group([group([]),group([,b,a])])];
+const out=[];
+if(rowLeaves(rows,out)!==out)throw Error("replaced output");
+if(out.length!==3||out[0]!==a||out[1]!==b||out[2]!==a)throw Error("wrong order");
+if(rowLeaves([]).length)throw Error("shared output");
+"#;
+    check_script(&format!("{RUNTIME}{check}"), "");
 }

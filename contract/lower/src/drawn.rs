@@ -117,11 +117,82 @@ const INK: &str = "light-dark(#1b1b1f, #f4f4f6)";
 const FAINT: &str = "light-dark(#1b1b1f66, #f4f4f666)";
 const WASH: &str = "light-dark(#1b1b1f12, #f4f4f61f)";
 
-/// What an author can say of a platform's button that is one of the rows here.
-pub(crate) const FACE: [&str; 3] = ["buttonStyle", "-exact-control-size", "-exact-corner-style"];
+/// What an author can say of a platform's button that a box does not take: the look it chooses, and
+/// how its caption fits.
+pub(crate) const FACE: [&str; 5] = [
+    "buttonStyle",
+    "-exact-control-size",
+    "-exact-corner-style",
+    "text-fit",
+    "line-clamp",
+];
 
-/// The rows of a button whose look is not the author's own.
-pub(crate) fn button(attrs: &[&Attr], span: Span) -> Vec<Attr> {
+/// What the texts directly in a button take from [`caption`].
+pub(crate) const CAPTION: [&str; 6] = [
+    "text-fit",
+    "line-clamp",
+    "white-space",
+    "min-width",
+    "overflow",
+    "text-overflow",
+];
+
+/// The rows that the texts of a button take where they have none of their own: how it wants its
+/// caption to fit. A box does not pass them on. Such a text is as narrow as its room, and ends with
+/// an ellipsis where it is too long for that.
+pub(crate) fn caption(attrs: &[&Attr], span: Span) -> Vec<Attr> {
+    let said = |name| attrs.iter().rfind(|a| a.name == name).copied().cloned();
+    let fits = ["text-fit", "line-clamp", "white-space"].into_iter();
+    let mut rows: Vec<_> = fits.filter_map(said).collect();
+    if !rows.is_empty() {
+        rows.extend(CUT.iter().map(|(name, value)| fixed_row(name, value, span)));
+    }
+    rows
+}
+
+const CUT: Rows = &[
+    ("min-width", "0"),
+    ("overflow", "hidden"),
+    ("text-overflow", "ellipsis"),
+];
+
+fn fixed_row(name: &str, value: &str, span: Span) -> Attr {
+    Attr {
+        name: name.into(),
+        value: match value.parse() {
+            Ok(number) => Expr::Number(number, span),
+            Err(_) => Expr::Str(value.into(), span),
+        },
+        span,
+        written: crate::IMPLIED,
+    }
+}
+
+impl crate::Lowerer<'_> {
+    /// Whether the platform presents what stands here, and so draws the buttons in it: an alert, or
+    /// a bar of UIKit or AppKit.
+    pub(crate) fn platform_presents(&self) -> bool {
+        use crate::routes::NavPlace;
+        let route = matches!(self.nav_place, NavPlace::InRoute { .. });
+        let header = matches!(
+            self.nav_place,
+            NavPlace::InRoute {
+                in_toolbar: true,
+                ..
+            }
+        );
+        let bar = match self.cx.shortcut_platform {
+            Some("ios") => header || route && self.in_bottom_toolbar,
+            Some("macos") => header || self.in_window_toolbar,
+            _ => false,
+        };
+        bar || self.menu_parent == Some(crate::menu_rows::Parent::Alert)
+    }
+}
+
+/// The rows of a button whose look is not the author's own. A list's row keeps its look under a
+/// pointer: that state is the cell's.
+pub(crate) fn button(attrs: &[&Attr], list_row: bool, span: Span) -> Vec<Attr> {
     let said = |name| {
         let mut said = attrs.iter().rev().filter(|a| a.name == name);
         said.find_map(|a| match &a.value {
@@ -151,15 +222,8 @@ pub(crate) fn button(attrs: &[&Attr], span: Span) -> Vec<Attr> {
         .chain(rows(&SIZES, said("-exact-control-size")))
         .chain(rows(&LOOKS, Some(look)))
         .copied()
+        .filter(|(name, _)| !(list_row && name.starts_with(":hover")))
         .chain(corner.map(|radius| ("border-radius", radius)))
-        .map(|(name, value)| Attr {
-            name: name.into(),
-            value: match value.parse() {
-                Ok(number) => Expr::Number(number, span),
-                Err(_) => Expr::Str(value.into(), span),
-            },
-            span,
-            written: crate::IMPLIED,
-        })
+        .map(|(name, value)| fixed_row(name, value, span))
         .collect()
 }

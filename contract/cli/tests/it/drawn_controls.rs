@@ -4,7 +4,9 @@
 use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
 use crate::folder::Folder;
 use exact_core_plan::BindingKey;
-use exact_kernel_style::{generated::PropId, Dimension, NodeType, StyleId, StyleProps};
+use exact_kernel_style::{
+    generated::PropId, Dimension, NodeType, StyleId, StyleProps, TextOverflow,
+};
 use exact_plan::BindingsRow;
 use std::path::PathBuf;
 
@@ -190,4 +192,93 @@ fn apple_image_arrivals_need_the_platform_renderer() {
             );
         }
     }
+}
+
+/// A list with one row, a button.
+fn row(attrs: &str, inside: &str) -> String {
+    format!(
+        "      list height=200:\n        for i in [1] key=i:\n          button testId=\"at\" {attrs}:\n{inside}            text \"Row\"\n"
+    )
+}
+
+#[test]
+fn a_lists_row_has_the_look_but_for_the_states_of_its_cell() {
+    let row_color = |attrs| App::new("uniform", &row(attrs, "")).at().1.text_color;
+    assert_ne!(row_color("disabled=true"), row_color(""));
+    let hovered = "            :hover:\n              opacity=0.5\n";
+    let app = App::new("uniform", &row("", hovered));
+    let refused = contract::compile_path(&app.page()).err().unwrap();
+    assert!(refused.message.contains("a list's row"), "{refused:?}");
+}
+
+#[test]
+fn how_a_caption_fits_is_a_style_of_its_text() {
+    let fit = "appearance=\"auto\" text-fit=\"shrink 60%\" white-space=\"nowrap\"";
+    let page = format!("      button {fit}:\n        text \"Save\" testId=\"at\"\n");
+    let app = App::new("uniform", &page);
+    let (kind, style) = app.at();
+    assert_eq!(kind, NodeType::Text);
+    assert_eq!(style.min_width, Dimension::Points(0.));
+    assert_eq!(style.text_overflow, TextOverflow::Ellipsis);
+    let plan = contract::compile_path(&app.page()).unwrap();
+    let fits = |node: &exact_plan::NodesRow| {
+        let mut rows = node.bindings.iter().map(|id| plan.binding(id));
+        rows.any(|b| b.is_style(StyleId::Fit))
+    };
+    let kinds = plan.nodes.iter().filter(|n| fits(n)).map(|n| n.node_type);
+    assert_eq!(kinds.collect::<Vec<_>>(), [NodeType::Text as u8]);
+}
+
+#[test]
+fn a_button_in_the_platforms_bar_stays_the_platforms() {
+    let app = App::new("uniform", "");
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Edit"
+            button "Bar" press=add
+          button "Page" press=add
+"#;
+    std::fs::write(app.page(), source).unwrap();
+    let buttons = |host| {
+        let compiled = contract::compile_path_ported_for_target(&app.page(), host);
+        let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+            panic!("{host}");
+        };
+        let is_button = |node: &exact_plan::NodesRow| {
+            let mut rows = node.bindings.iter().map(|id| plan.binding(id));
+            rows.any(|b| {
+                b.is_prop(PropId::AccessibilityRole) && b.direct_text(&plan) == Some("button")
+            })
+        };
+        let buttons = plan.nodes.iter().filter(|node| is_button(node));
+        buttons.map(|node| node.node_type).collect::<Vec<_>>()
+    };
+    let [control, pressable] = [NodeType::Control, NodeType::Pressable].map(|kind| kind as u8);
+    for host in ["ios", "macos"] {
+        assert_eq!(buttons(host), [control, pressable], "{host}");
+    }
+    assert_eq!(buttons("android"), [pressable, pressable]);
+}
+
+#[test]
+fn a_menus_button_shows_that_it_opens_one() {
+    let menu = r#"
+      button "Sort" popovertarget="ways" -exact-menu-indicator="visible"
+      column id="ways" popover="auto" role="menu":
+        button "By name" popovertarget="ways" popovertargetaction="hide"
+"#;
+    let app = App::new("uniform", menu);
+    let plan = contract::compile_path(&app.page()).unwrap();
+    let mut rows = plan.nodes.iter().flat_map(|node| node.bindings.iter());
+    let arrow = Some("symbol:sf/chevron.down");
+    assert!(rows.any(|id| plan.binding(id).direct_text(&plan) == arrow));
 }

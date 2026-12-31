@@ -149,8 +149,14 @@ private final class ParagraphContainer: NSTextContainer {
 {
   let text: ExactSceneText? = host.snapshot?.row(id, .text)
   guard (text?.selectable ?? 0) != 0 else { return type }
+  #if UNIFORM
+    // The glyph view selects by the glyphs that the renderer draws, but follows no links.
+    guard let scene = host.snapshot, !ParagraphLinks(scene, id).isEmpty else { return type }
+  #endif
   return columnReader(host, paragraphType(host, id, type))
 }
+
+@MainActor func isParagraph(_ view: UIView) -> Bool { view is SelectableParagraph }
 
 @MainActor func applySelectableParagraph(_ host: SessionView, _ id: UInt32, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph, let snapshot = host.snapshot else { return }
