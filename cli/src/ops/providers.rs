@@ -36,6 +36,8 @@ pub(super) struct Stage {
     pub decoder_for: Option<String>,
     pub taskbar_badge: bool,
     pub toasts: bool,
+    pub toast_identity: bool,
+    pub toast_activation: bool,
     pub clipboard_rgba: bool,
     pub clipboard_read_text: bool,
     pub clipboard_rich: bool,

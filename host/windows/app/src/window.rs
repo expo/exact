@@ -82,6 +82,24 @@ fn run(
         package,
         |app, plan, page| link(request, app, plan, page),
     )?;
+    #[cfg(feature = "toast-activation")]
+    match request {
+        Request::ToastManifest => {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let name = exe
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("Missing program name")?;
+            println!("{}", exact_windows::reminders::manifest(&app.id, name));
+            return Ok(());
+        }
+        Request::UnregisterToasts => {
+            let dir = folder(&app)?;
+            let _owner = crate::lock_for_removal(&dir)?;
+            return exact_windows::reminders::unregister(&app.id, &dir);
+        }
+        _ => {}
+    }
     let dev = request == Request::Dev;
     match (request, runner) {
         (Request::Verify, _) => Ok(()),
@@ -97,6 +115,21 @@ fn run(
             if exact_windows_api::keeps(&app, &plan) && !claim(&app, &mut page)? {
                 return Ok(());
             }
+            #[cfg(feature = "toast-activation")]
+            let _listener = if let Some(active) = &page.activation {
+                active.start(&folder(&app)?);
+                let listen = || exact_windows::reminders::listen(&app.id, active.clone());
+                if request == Request::Toast {
+                    let Some(listener) = active.launch(listen)? else {
+                        return Ok(());
+                    };
+                    Some(listener)
+                } else {
+                    Some(listen()?)
+                }
+            } else {
+                None
+            };
             open(plan, app, page, dev)
         }
         #[cfg(not(feature = "standard"))]

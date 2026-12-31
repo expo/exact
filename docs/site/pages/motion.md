@@ -299,6 +299,21 @@ component Ring:
 - On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
 - On iOS a shape with both dashes and `pathLength` changes its geometry at once. `exact check ios` refuses a transition of it, because the length of a dash would change in every frame.
 
+To animate a colour on iOS, put the transition on the shape that binds `fill`. This also works with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Press Turn once. After three seconds the left rectangle matches the blue one on the right. Press again to turn it back to red.
+
+```contract
+component App:
+  state blue = false
+  action turn:
+    blue = !blue
+  view:
+    column padding=24 gap=16:
+      svg width=300 height=100 viewBox="0 0 300 100":
+        rect width=140 height=100 fill=(blue ? "#0000ff" : "#ff0000") transition="fill 3s linear"
+        rect x=160 width=140 height=100 fill="#0000ff"
+      button "Turn" press=turn
+```
+
 `pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS, macOS, Android, Linux and Windows:
 
 ```contract
