@@ -190,7 +190,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 &self.plan,
                 Site::with_styles::<SELECT>(&self.plan, declared, None, self.clips, self.stacking),
                 None,
-                self.hidden_text,
+                self.hidden_text(),
             )
             .ok()
         };

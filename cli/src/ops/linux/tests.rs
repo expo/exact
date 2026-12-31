@@ -213,6 +213,8 @@ fn a_key_listener_or_tab_stop_requires_presenter_verification() {
     };
     assert!(!verified(""));
     assert!(verified("keydown=key"));
+    assert!(verified("keyup=key"));
+    assert!(verified("keycapture=key"));
     assert!(verified("tabindex=0"));
 }
 
@@ -1284,6 +1286,8 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-queries", "context menu"),
         ("exact-linux-queries", "sidebar"),
         ("exact-linux-query-commands", "context menu"),
+        ("exact-linux-query-commands", "fade"),
+        ("exact-linux-query-commands", "swipe"),
         ("exact-linux-query-commands", "text command"),
         ("exact-linux-reads", "sidebar"),
         ("exact-linux-reads", "translation"),

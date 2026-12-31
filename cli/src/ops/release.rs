@@ -1064,15 +1064,15 @@ fn build_mobile(
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
         if exact_android_tool::app_code::present(&request.cwd) {
-            let message = match exact_android_tool::app_code::detect_for(
+            let message = match exact_android_tool::app_code::detect_all_for(
                 &request.cwd,
                 exact_android_tool::app_code::Host::Android,
             ) {
-                Ok(Some((lang, _))) => format!(
+                Ok(langs) if !langs.is_empty() => format!(
                     "Android cannot use {} with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
-                    lang.file_name()
+                    langs[0].0.file_name()
                 ),
-                Ok(None) => unreachable!(),
+                Ok(_) => unreachable!(),
                 Err(why) => why,
             };
             return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, message)]);

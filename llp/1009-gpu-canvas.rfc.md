@@ -127,16 +127,19 @@ keeps the scrollback. Contract passes settings in and hears events.
   `color-scheme` and `setScheme` count, and a changed result is a changed argument. On iOS and macOS the
   surface view supplies its appearance and system colours when the session reads the arguments.
   The host compares the resolved bytes before waking the drawer. On Android the
-  engine's scene gives the scheme and the palette gives the roles. On Linux both come from the
-  palette that paints a box in the canvas's place. On the web each colour is a
+  engine's scene gives the scheme and the palette gives the roles. On Linux and Windows both come from the
+  palette that paints a box in the canvas's place. In a Windows contrast theme each visible colour
+  takes the window background and a transparent colour stays transparent (LLP 1271.005 D4).
+  On the web each colour is a
   registered custom property in the style of the canvas. The browser resolves it, and its transition
   tells the page of a new value. `AccentColor` is the nearest `accent-color`, else the design's colour
   for it, else the system's. On Linux a surface and a box take the
-  desktop's accent only inside `accent-color: auto`, and elsewhere show the fallback blue. An Android or Linux box whose design sets `AccentColor` does not follow the
-  nearest `accent-color` yet, so there the canvas can differ from it. A colour is no value of Contract, so it cannot travel through state as
+  desktop's accent only inside `accent-color: auto`, and elsewhere show the fallback blue. On Android, Linux and
+  Windows a box keeps the design’s `AccentColor` inside an explicit `accent-color`. The surface
+  takes the explicit colour until an inner `accent-color: auto` restores the design’s colour. A colour is no value of Contract, so it cannot travel through state as
   text. A token that follows a mode or a dial has its value in the modes of the canvas: the engine reads
-  what a text there takes from the token, and the web page the variable of a box. Every colour is
-  refused on Windows, and a token with a `-exact-platform-color()` on every native host.
+  what a text there takes from the token, and the web page the variable of a box. Every native host
+  refuses a token with a `-exact-platform-color()`.
 - **Out:** `cx.send(text)` runs the action of `message=` for each text, in order. The queue holds 64
   messages and 64 KiB; a full one answers `Err(Full)`, since a frame thread that waited for the app
   would hold up its own drawing. `cx.publish(json)` keeps only the newest object, which
