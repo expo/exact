@@ -504,7 +504,7 @@ final class ProbeDelegate: ExactWatchServicesDelegate, @unchecked Sendable { var
     Task {{ try? await Task.sleep(nanoseconds: 150_000_000); probeDel.host?.deliverLifeEvent(2, taskId: 0); try? await Task.sleep(nanoseconds: 50_000_000); probeDel.host?.deliverLifeEvent(1, taskId: 0); try? await Task.sleep(nanoseconds: 30_000_000); probeDel.host?.deliverLifeEvent(1, taskId: 0); try? await Task.sleep(nanoseconds: 50_000_000); probeDel.host?.deliverLifeEvent(2, taskId: 0) }}"#,
         rs_bundle.join("watch.plan").display().to_string()
     );
-    let rs_check = r#"if texts.contains({ $0.hasPrefix("TIMERS:true:true:true:true") }) && texts.contains("LIFE:fg:true:Some(Background):Some(Foreground):Some(Background)") && texts.contains("SECRETS:big=73728:gone=true:denied=true:pub=65:sig=true:ecdh=true:kgone=true") && texts.contains("FILES:asset=watch-asset-ok:rd=watch-files:list=hello.txt:watch=true:pick_unsup=true") && texts.contains("BG:system-relaunch") {
+    let rs_check = r#"if texts.contains(where: { $0.hasPrefix("TIMERS:true:true:true:true") }) && texts.contains("LIFE:fg:true:Some(Background):Some(Foreground):Some(Background)") && texts.contains("SECRETS:big=73728:gone=true:denied=true:pub=65:sig=true:ecdh=true:kgone=true") && texts.contains("FILES:asset=watch-asset-ok:rd=watch-files:list=hello.txt:watch=true:pick_unsup=true") && texts.contains("BG:system-relaunch") {
         print("WATCH_RS_OK:" + texts.joined(separator: "|"))
         guard exactWatchRunBackground(source: "bgTick", cancel: ExactBgCancel()) else { exit(2) }; print("WATCH_RS_BG_WAKE_OK")
         let (dT, dS, dF, dL, dB) = directBench()
