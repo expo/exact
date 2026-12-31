@@ -677,3 +677,48 @@ fn dependent_reads_follow_their_own_visit() {
     assert_text(&mut engine, "hits-0", "First");
     assert!(engine.take_work().is_empty());
 }
+
+#[test]
+fn dependent_read_waits_for_the_visit_to_replace_its_placeholder() {
+    let mut engine = visit_engine(
+        r#"
+routes nav:
+  home "/" Home
+
+type Item = { id: string }
+source load() -> Item:
+  url "https://notes.example/search?q=first"
+source details(id: string) -> string:
+  url "https://notes.example/search?q={id}"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource item = load() as shape Item else empty(id="loading")
+  resource detail = details(item.id) when item.id != "loading" as shape string
+  view:
+    column:
+      text item.id testId="id"
+      text detail testId="detail"
+"#,
+    );
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let first = lookup(&mut engine, "first");
+    assert_text(&mut engine, "id", "loading");
+    let answer = Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: br#"{"id":"A"}"#.to_vec(),
+    };
+    assert_eq!(engine.deliver(&first, answer), Verdict::Accepted);
+    present(&mut engine);
+    let detail = lookup(&mut engine, "A");
+    assert_eq!(engine.deliver(&detail, reply("Ready")), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "detail", "Ready");
+    assert!(engine.take_work().is_empty());
+}

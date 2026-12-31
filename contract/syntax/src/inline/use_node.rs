@@ -845,7 +845,11 @@ fn prepare_use<'a>(
                 gate: r_gate,
                 tests_idle: r.tests_idle,
                 shape: r.shape.clone(),
-                placeholder: None,
+                placeholder: r
+                    .placeholder
+                    .as_ref()
+                    .filter(|p| p.source == "empty" && !p.args.is_empty())
+                    .cloned(),
                 transient: r.transient,
                 keep: false,
                 span: r.span,
