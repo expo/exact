@@ -1,0 +1,56 @@
+//! An element that comes back while its exit plays goes on from what it shows (LLP 1063 D4).
+use super::*;
+
+/// Where an element with an exit stands. A new mount in the same place is the same element.
+#[derive(Clone, PartialEq)]
+pub(super) struct Place {
+    /// The element around it, also one without a widget. The exit does not outlive it.
+    pub around: Element,
+    /// Its declaration and the keys around it. A node's number can go to another element.
+    pub address: Option<Vec<u8>>,
+}
+
+impl Moved {
+    fn stands_with(&self, other: &Self) -> bool {
+        let addressed = |place: &Place| place.address.is_some();
+        self.place.as_deref().is_some_and(addressed) && self.place == other.place
+    }
+}
+
+impl State {
+    /// Start a new box from what its last mount shows in its exit. Returns what has gone.
+    pub(super) fn come_back(&mut self, key: u64) -> Vec<Moved> {
+        let new = &self.boxes[&key];
+        let mut boxes = self.boxes.iter();
+        let gone = boxes.find(|(_, m)| m.leaving.is_some() && m.stands_with(new));
+        gone.map(|(gone, _)| *gone)
+            .map_or_else(Vec::new, |gone| self.turn(gone, key))
+    }
+
+    /// As [`Self::come_back`], for a box that went and came back in one frame. The frame has
+    /// placed its new mount before this exit starts.
+    pub(super) fn replaced(&mut self, gone: u64) -> Vec<Moved> {
+        let old = &self.boxes[&gone];
+        let mut boxes = self.boxes.iter();
+        let new = boxes.find(|(_, m)| m.new && m.leaving.is_none() && m.stands_with(old));
+        let Some(key) = new.map(|(key, _)| *key).filter(|key| *key != gone) else {
+            return Vec::new();
+        };
+        let played = self.tracks(key);
+        let gone = self.turn(gone, key);
+        self.changed(key, played);
+        self.show(key);
+        gone
+    }
+
+    fn turn(&mut self, gone: u64, key: u64) -> Vec<Moved> {
+        let old = &self.boxes[&gone];
+        let list = old.list.as_ref().map(|l| l.sample(&self.engine, gone));
+        let count = old.exit.0.len();
+        self.engine.turn_exit(gone, count, key, list.as_ref());
+        if let Some(ends) = &mut self.ends {
+            ends.1.cut(gone);
+        }
+        self.release(|_, key, _| key == gone)
+    }
+}

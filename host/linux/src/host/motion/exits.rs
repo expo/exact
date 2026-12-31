@@ -23,6 +23,9 @@ pub struct Leaving {
     pub parent: u32,
     pub effect: Effect,
     pub key: u64,
+    address: Option<Arc<[u8]>>,
+    /// How many animations the exit has.
+    count: usize,
     end: f64,
     origin: [f64; 2],
     size: [f32; 2],
@@ -30,6 +33,8 @@ pub struct Leaving {
 }
 
 struct Ready {
+    /// Another mount has taken its place, so its exit does not play.
+    returned: bool,
     origin: [f64; 2],
     size: [f32; 2],
     fill: u32,
@@ -39,6 +44,8 @@ struct Ready {
 pub(super) struct Exits {
     picture: Option<Arc<Picture>>,
     ready: Vec<(u64, Ready)>,
+    /// Where each box of the last revision stands in the page's code (LLP 1063 D4).
+    pub addresses: HashMap<u64, Arc<[u8]>>,
     pub leaving: Vec<Leaving>,
 }
 
@@ -58,7 +65,59 @@ impl Exits {
     }
 
     pub(super) fn remember(&mut self, key: u64, origin: [f64; 2], size: [f32; 2], fill: u32) {
-        self.ready.push((key, Ready { origin, size, fill }));
+        let returned = false;
+        let ready = Ready {
+            returned,
+            origin,
+            size,
+            fill,
+        };
+        self.ready.push((key, ready));
+    }
+
+    /// Take the exit that the mount `key` with this address and parent interrupts: the box, and
+    /// how many animations it plays. `previous` counts the boxes of the last frame.
+    fn turn(
+        &mut self,
+        scene: &Snapshot,
+        address: &[u8],
+        parent: u32,
+        previous: usize,
+    ) -> Option<Turned> {
+        let generation = |s: &Snapshot, id| s.item(id).map(|i| i.node.generation);
+        let same = |old: &Snapshot, id| generation(scene, id) == generation(old, id);
+        let found = self.leaving.iter().position(|l| {
+            l.parent == parent
+                && l.address.as_deref() == Some(address)
+                && same(&l.picture.scene, parent)
+        });
+        if let Some(at) = found {
+            let l = self.leaving.remove(at);
+            return Some(Turned::Leaving(l.key, l.count));
+        }
+        // It went and came back between two frames.
+        let old = &self.picture.as_ref()?.scene;
+        let addresses = &self.addresses;
+        let (key, ready) = self.ready[..previous].iter_mut().find(|(key, _)| {
+            let id = *key as u32;
+            addresses.get(key).is_some_and(|a| **a == *address)
+                && old.parent(id) == Some(parent)
+                && same(old, parent)
+                && !same(old, id)
+        })?;
+        ready.returned = true;
+        Some(Turned::Shown(*key))
+    }
+
+    /// Where the box stands. Only a new revision can change that.
+    pub(super) fn address(
+        &self,
+        key: u64,
+        same: bool,
+        read: impl FnOnce() -> Option<Vec<u8>>,
+    ) -> Option<Arc<[u8]>> {
+        let known = self.addresses.get(&key).filter(|_| same).cloned();
+        known.or_else(|| read().map(Into::into))
     }
 
     pub(super) fn save(
@@ -100,6 +159,13 @@ impl Exits {
     pub(super) fn next(&self) -> Option<f64> {
         self.leaving.iter().map(|l| l.end).reduce(f64::min)
     }
+}
+
+enum Turned {
+    /// It plays its exit.
+    Leaving(u64, usize),
+    /// The last frame showed it at its place.
+    Shown(u64),
 }
 
 impl Picture {
@@ -165,6 +231,44 @@ impl Motion {
         self.exits.as_ref().map_or(&[], |e| &e.leaving)
     }
 
+    /// Start a new mount from what its last one shows in its exit, and end that exit.
+    pub(super) fn turn(
+        &mut self,
+        scene: &Snapshot,
+        plan: &Plan,
+        key: u64,
+        address: &[u8],
+        previous: usize,
+    ) {
+        let parent = scene.parent(key as u32);
+        let exits = self.exits.as_mut();
+        let Some(turned) = parent.and_then(|parent| exits?.turn(scene, address, parent, previous))
+        else {
+            return;
+        };
+        let (gone, count) = match turned {
+            Turned::Leaving(gone, count) => (gone, count),
+            Turned::Shown(gone) => {
+                let picture = self.exits.as_ref().and_then(|e| e.picture.as_ref());
+                let animation = picture
+                    .and_then(|old| name(&old.companion, gone as u32))
+                    .and_then(|text| exact_core_plan::named_animations(plan, text));
+                let Some(animation) = animation else { return };
+                if self.engine.play_exit(gone, &animation).is_err() {
+                    return;
+                }
+                (gone, animation.0.len())
+            }
+        };
+        let list = self.lists.get(&gone).map(|l| l.sample(&self.engine, gone));
+        self.engine.turn_exit(gone, count, key, list.as_ref());
+        self.engine.remove(gone);
+        self.lists.remove(&gone);
+        if let Some(ends) = &mut self.ends {
+            ends.cut(gone);
+        }
+    }
+
     pub(super) fn leave(
         &mut self,
         scene: &Snapshot,
@@ -203,7 +307,7 @@ impl Motion {
                 let Some(parent) = old.scene.parent(id) else {
                     continue;
                 };
-                if engine.is_still() || stays(old, id) || !keeps(old, parent) {
+                if ready.returned || engine.is_still() || stays(old, id) || !keeps(old, parent) {
                     continue;
                 }
                 let animation = name(&old.companion, id)
@@ -227,6 +331,8 @@ impl Motion {
                     );
                 }
                 exits.leaving.push(Leaving {
+                    address: exits.addresses.get(&key).cloned(),
+                    count: animation.0.len(),
                     picture: old.clone(),
                     id,
                     parent,

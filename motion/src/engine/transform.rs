@@ -8,7 +8,8 @@
 //! `transition` and `animation` rows and the clock from that engine, so both
 //! start and end together.
 
-use super::Engine;
+use super::turn::topmost;
+use super::{AnimationPlay, Engine};
 use crate::property::Property;
 use crate::transition::{Curve, Running, Transition, TransitionProperty};
 use exact_svg_parse::TransformList;
@@ -123,11 +124,11 @@ impl TransformTrack {
         if self.running.is_some() {
             return own;
         }
-        let plays = engine.animation_plays(node).iter().rev();
-        plays
-            .filter_map(|play| play.animation.transform(play.local(now), &own))
-            .next()
-            .unwrap_or(own)
+        let plays = engine.animation_plays(node);
+        let sample = |play: &AnimationPlay, own: &TransformList| {
+            play.animation.transform(play.local(now), own)
+        };
+        topmost(plays, &own, &sample).unwrap_or(own)
     }
 
     /// When the list can change next, as [`Engine::next_change`] says for the

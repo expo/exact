@@ -13,6 +13,7 @@
 //! compositor runs the animation, and the web, whose browser does) reads the
 //! plays and never samples them per frame.
 
+use super::turn::{topmost, Turn};
 use super::{Engine, EngineError};
 use crate::animation::{properties_in_mask, Animation, Animations, MAX_ANIMATIONS};
 use crate::property::{Property, Value};
@@ -39,7 +40,8 @@ pub struct AnimationPlay {
     /// D8), not a start of its own.
     pub(crate) clock_wait: bool,
     /// Show the end while motion is off, keeping even a negative paused time for its return.
-    at_end: bool,
+    pub(super) at_end: bool,
+    pub(super) turn: Turn,
 }
 
 impl AnimationPlay {
@@ -88,7 +90,7 @@ impl Engine {
         node: u64,
         animations: &Animations,
     ) -> Result<(), EngineError> {
-        self.install_animations::<false>(node, animations, 0., false)
+        self.take_row::<false>(node, animations, 0., false)
     }
 
     /// Join a session clock. Only a play held in the same take keeps its pose.
@@ -99,10 +101,10 @@ impl Engine {
         elapsed: f64,
         restart: bool,
     ) -> Result<(), EngineError> {
-        self.install_animations::<true>(node, animations, elapsed, restart)
+        self.take_row::<true>(node, animations, elapsed, restart)
     }
 
-    fn install_animations<const TIMED: bool>(
+    fn take_row<const TIMED: bool>(
         &mut self,
         node: u64,
         animations: &Animations,
@@ -112,6 +114,19 @@ impl Engine {
         animations
             .validate()
             .map_err(|_| EngineError::InvalidAnimation)?;
+        self.keep_turned(node, animations, |engine, row| {
+            engine.install_animations::<TIMED>(node, row, elapsed, restart);
+        });
+        Ok(())
+    }
+
+    fn install_animations<const TIMED: bool>(
+        &mut self,
+        node: u64,
+        animations: &Animations,
+        elapsed: f64,
+        restart: bool,
+    ) {
         let now = self.sample_time();
         let pend = self.start_on_frame.then_some(now);
         // A timeline-bound play keeps its held time: the timeline, not the
@@ -122,7 +137,7 @@ impl Engine {
                 self.dirty_mask(node, plays_mask(&old, false));
                 self.animating.remove(&node);
             }
-            return Ok(());
+            return;
         }
         let on_clock = self.animation_clock(node).is_some();
         let start = if TIMED { now - elapsed } else { now };
@@ -220,6 +235,7 @@ impl Engine {
                             start,
                             hold,
                             dark: prior.dark,
+                            turn: prior.turn,
                             clock_wait: prior.clock_wait && pending.is_some(),
                             pending,
                         }
@@ -235,6 +251,7 @@ impl Engine {
                             start,
                             hold: a.paused.then_some(if TIMED { elapsed } else { 0. }),
                             dark: self.dark_of(node),
+                            turn: Turn::No,
                             pending: pend.filter(|_| !TIMED && !a.paused && !bound && !on_clock),
                             clock_wait: false,
                         }
@@ -259,10 +276,9 @@ impl Engine {
                 &resumed_ids[..resumed_len],
             );
         }
-        Ok(())
     }
 
-    fn dirty_mask(&mut self, node: u64, mask: u32) {
+    pub(super) fn dirty_mask(&mut self, node: u64, mask: u32) {
         for property in properties_in_mask(mask) {
             self.dirty.insert((node, property));
         }
@@ -394,9 +410,9 @@ impl Engine {
         underlying: Value,
     ) -> Option<Value> {
         let now = self.sample_time();
-        self.animations.get(&node)?.iter().rev().find_map(|play| {
+        topmost(self.animations.get(&node)?, &underlying, &|play, own| {
             play.animation
-                .sample_in(play.local(now), property, underlying, play.dark)
+                .sample_in(play.local(now), property, *own, play.dark)
         })
     }
 
@@ -425,6 +441,7 @@ impl Engine {
             .fold(0u32, |m, a| m | a.keyframes.property_mask());
         self.dirty_mask(node, mask);
         let plays = self.animations.entry(node).or_default();
+        Self::hold_shown(plays, exit, now);
         plays.extend(exit.0.iter().map(|animation| AnimationPlay {
             animation: animation.clone(),
             at_end: false,
@@ -433,6 +450,7 @@ impl Engine {
             dark,
             pending,
             clock_wait: false,
+            turn: Turn::No,
         }));
         self.animating.insert(node);
         Ok(now + exit.end_time())
