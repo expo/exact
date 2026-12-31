@@ -51,6 +51,19 @@ func strutted(_ text: NSAttributedString, _ strut: UIFont, _ white: UInt32) -> N
 }
 
 #if TYPOGRAPHY
+  // Changing UILabel.font leaves the paragraph's fixed line height at the editor's size.
+  @MainActor func setHintFont(_ label: UILabel, _ font: UIFont) {
+    guard let height = normalLineHeight(font), let text = label.attributedText, text.length > 0
+    else {
+      label.font = font
+      return
+    }
+    let spacing = text.attribute(.kern, at: 0, effectiveRange: nil) as? CGFloat ?? 0
+    label.attributedText = NSAttributedString(
+      string: text.string,
+      attributes: editorLineAttributes(font, height, label.textAlignment, spacing))
+  }
+
   extension PlainTypographyLabel: NSLayoutManagerDelegate {
     /// Gives each line of a text with a strut the box of its own fonts. `SelectionLayout` asks too.
     func layoutManager(

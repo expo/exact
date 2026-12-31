@@ -5802,7 +5802,6 @@ failed to decode `pages=` bytecode on route `…`: …
 ### `route-pages-invalid-segment`
 
 ```text
-`pages=` on route `…` item … (…) is not a valid URL segment
 `pages=` on route `…` item … (…): …
 ```
 

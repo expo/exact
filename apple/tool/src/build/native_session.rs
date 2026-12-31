@@ -536,6 +536,7 @@ impl Host {
             sources.push(crate::root().join("apple/image-pipeline/ExactAppFiles.swift"));
         }
         let number = hooks.field && selection::number_field(plan);
+        let hint_size = hooks.field && exact_core_plan::native_tables::hint_size(plan);
         let editor_find = hooks.textarea && exact_core_plan::native_tables::editor_find(plan);
         let open_editor_find = editor_find && exact_core_plan::opens_find(plan);
         let language = exact_core_plan::text_language(plan);
@@ -596,6 +597,7 @@ impl Host {
                 (hooks.control_focus, "exact_control_focus"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
+                (hint_size, "exact_apple_hint_size"),
                 (open_editor_find, "exact_document_commands"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
@@ -815,6 +817,7 @@ impl Host {
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             files.swift(editor_find, "keyboard/TextAreaFind");
+            files.swift(hint_size, "controls/HintSize");
             if open_editor_find {
                 files.focus(true);
                 files.swift(true, "keyboard/OpenEditorFind");
