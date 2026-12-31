@@ -78,7 +78,8 @@ fn only_a_bare_field_or_a_password_links_its_editor_repair() {
         let source = format!("component App:\n  state hidden = true\n  view:\n    {node}\n");
         let plan = contract::compile(&source).unwrap();
         let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
-        assert_eq!(swift.contains("clip.contentInsets"), bare, "{node}");
+        let clears = swift.contains("clip.contentInsets = NSEdgeInsets()");
+        assert_eq!(clears, bare, "{node}");
         assert_eq!(swift.contains("cell?.wraps"), password, "{node}");
     }
 }

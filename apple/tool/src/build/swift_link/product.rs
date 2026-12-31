@@ -326,6 +326,7 @@ pub(super) fn link_and_finalize(
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.widget_back, "a native bar with navigationBack and widget history", "WidgetBack.swift" => ["WidgetBack"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
+        hooks.glass_unions, "-exact-glass-union", "GlassUnions.swift" => ["GlassUnions", "exact_snapshot_glass_union"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];

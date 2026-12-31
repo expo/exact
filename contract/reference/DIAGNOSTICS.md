@@ -7647,6 +7647,18 @@ component App:
 4:11 [lower-glass-group] Move `glassGroup` from `image` to an enclosing `box`, `row` or `column`.
 ```
 
+### `lower-glass-union`
+
+```contract
+component App:
+  view:
+    row -exact-glass-union="pages"
+```
+
+```text
+3:9 [lower-glass-union] `-exact-glass-union` joins the glass of sibling buttons: write it on a `button` with `buttonStyle="glass"` or `"clear-glass"`
+```
+
 ### `lower-grid-columns`
 
 ```contract

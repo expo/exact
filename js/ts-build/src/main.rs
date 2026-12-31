@@ -25,6 +25,8 @@ struct Request {
     source_map: bool,
     #[serde(default)]
     stateless_native: bool,
+    #[serde(default)]
+    system_locale: bool,
     /// The sources share the retained realm of a `dataActor`.
     #[serde(default)]
     actor: bool,
@@ -97,6 +99,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
     };
     let env = PublicEnv::for_app(request.settings, request.contract_reads);
+    let env = if request.system_locale {
+        env.with_system_locale()
+    } else {
+        env
+    };
     let reserved = request.reserved.as_ref().map(|r| Reservations {
         auth: r.auth.clone(),
         headers: r.headers.iter().cloned().collect(),

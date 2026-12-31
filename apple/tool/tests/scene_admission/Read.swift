@@ -36,6 +36,9 @@ final class SceneAdmissionObserver {
   private var materialViews: [UInt32: UIView] = [:]
   private var materialChanges = 0
   private var pairSteps = 0
+  #if BUTTON
+    private var glassUnion: AnyObject?
+  #endif
   private var windowCorners = [[CGFloat]]()
   private var cornerRescheduled: Bool?
   private var groupReads = 0
@@ -170,6 +173,16 @@ final class SceneAdmissionObserver {
       return true
     }
     #if BUTTON
+      if CommandLine.arguments.contains("--glass-union"),
+        let session = controller.sessions.first
+      {
+        let probe = (glassUnion as? GlassUnionProbe) ?? GlassUnionProbe()
+        glassUnion = probe
+        guard probe.advance(session, window, { self.control($0, in: session) }) else { return true }
+        observer.write(name, controller)
+        observer.link?.invalidate()
+        return true
+      }
       if #available(iOS 26, *), CommandLine.arguments.contains("--glass-pair"),
         let session = controller.sessions.first, let prev = control("Previous", in: session),
         let next = control("Next", in: session), let more = control("More", in: session)
@@ -538,6 +551,12 @@ final class SceneAdmissionObserver {
       row["innerHits"] = innerHits
       row["detached"] = (session.views[13] as? MaterialSibling)?.detached
     }
+    #if BUTTON
+      if let probe = glassUnion as? GlassUnionProbe {
+        row["unionSteps"] = probe.step
+        row["unionFailure"] = probe.failure
+      }
+    #endif
     if CommandLine.arguments.contains("--safe-area-check"),
       let scroll = session.views.values.first(where: { $0 is UIScrollView }) as? UIScrollView,
       let marker = session.views.first(where: { $0.value.accessibilityLabel == "Scroll content" })?

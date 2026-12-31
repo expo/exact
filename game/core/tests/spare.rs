@@ -188,3 +188,58 @@ fn measure() {
         );
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn one_global_edit_replays_only_the_changed_key() {
+    struct Globals<const S: u32, const A: u32, const F: bool>;
+    impl<const SLEEPING: u32, const ACTIVE: u32, const FIRST: bool> Game
+        for Globals<SLEEPING, ACTIVE, FIRST>
+    {
+        type Args = ();
+        fn registration() -> Registration {
+            Registration::new().list(list())
+        }
+        fn setup(_: &mut World, _: &Self::Args) {}
+        fn tick(_: &mut World, _: &Input, _: &()) {}
+        fn present(w: &Read, p: &mut Present, _: &Settings) {
+            p.global(|out| {
+                for i in 0..SLEEPING {
+                    out.instance(&[0u32, i]).look(Shade(i));
+                }
+            });
+            p.global(|out| {
+                let add = w.tick().0.is_multiple_of(2);
+                if add && FIRST {
+                    out.instance(&[1u32, ACTIVE]).look(Shade(ACTIVE));
+                }
+                for i in 0..ACTIVE {
+                    out.instance(&[1u32, i]).look(Shade(i));
+                }
+                if add && !FIRST {
+                    out.instance(&[1u32, ACTIVE]).look(Shade(ACTIVE));
+                }
+            });
+        }
+    }
+
+    fn check<const S: u32, const A: u32, const F: bool>() {
+        let mut sim = Sim::new::<Globals<S, A, F>>((), 1, Identity::default()).unwrap();
+        for tick in 1..=5 {
+            sim.step(1);
+            sim.reset_counters();
+            let r = sim.present(&Settings::default());
+            if tick > 1 {
+                assert_eq!((r.kept, r.changed), (u64::from(A), 0));
+                assert_eq!((r.added, r.removed), (1 - tick % 2, tick % 2));
+                assert_eq!(sim.present_work().replayed, 1);
+            }
+        }
+    }
+
+    check::<1_250, 600, true>();
+    check::<10_000, 526, true>();
+    check::<10_000, 527, true>();
+    check::<10_000, 600, true>();
+    check::<10_000, 600, false>();
+}

@@ -769,10 +769,10 @@ pub use exact_core_plan::native_tables::uses_text_popover as text_popover;
 pub use exact_engine_origin::plan_reads_wall_clock as reads_wall_clock;
 pub use exact_origin_state::time::reads_region;
 pub use fields::{
-    alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
-    field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
-    markdown_format, password_field, prompt_fields, search_field, spaced_field, textarea,
-    textarea_input,
+    alert_default, bare_field, block_handles, block_moves, date_picker, editor_lines,
+    field_graphemes, field_submit, field_without_value, growing_textarea, header_default,
+    markdown_editor, markdown_format, password_field, prompt_fields, search_field, spaced_field,
+    textarea, textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,

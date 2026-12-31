@@ -338,9 +338,20 @@ pub(crate) fn blend_camera(
         .normalize()
     };
     let lens = match (a.lens, b.lens) {
-        (Orthographic { height: x, .. }, Orthographic { height: y, .. }) => {
-            Lens::orthographic(x.lerp(y, w)).with_shift(a.lens.shift().lerp(b.lens.shift(), w))
-        }
+        (
+            Orthographic {
+                height: x,
+                half_depth: from,
+                ..
+            },
+            Orthographic {
+                height: y,
+                half_depth: to,
+                ..
+            },
+        ) => Lens::orthographic(x.lerp(y, w))
+            .with_half_depth(from.lerp(to, w))
+            .with_shift(a.lens.shift().lerp(b.lens.shift(), w)),
         (
             Perspective {
                 fov_y: fa,
@@ -368,6 +379,17 @@ pub(crate) fn blend_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blends_half_depth() {
+        let lens = Lens::orthographic(10.);
+        let a = Camera::new(Pose::IDENTITY, lens);
+        let b = Camera::new(Pose::IDENTITY, lens.with_half_depth(5000.));
+        assert_eq!(
+            blend_camera(a, b, Curve::Linear, (1, 4), true).lens,
+            lens.with_half_depth(2000.)
+        );
+    }
 
     /// A step blend's count past 2^24, where `elapsed / duration` rounds to one a
     /// tick early: it holds its first camera until its last tick.

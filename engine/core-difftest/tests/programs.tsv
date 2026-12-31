@@ -20,7 +20,7 @@ corpus/persist	0	0	6	0	0
 corpus/properties	21	0	0	0	0
 corpus/records	12	0	0	0	0
 corpus/resources	14	0	2	0	0
-corpus/routes	23	0	2	2	5
+corpus/routes	25	0	0	2	5
 corpus/rows	17	0	1	0	0
 corpus/shell	2	0	2	0	0
 corpus/text	36	0	0	0	0
@@ -357,8 +357,8 @@ case	corpus/resources	"corpus/resources/primitive.contract: requery on change"	e
 case	corpus/resources	"corpus/resources/record-args.contract: args"	equal
 case	corpus/resources	"corpus/resources/resource-in-rows.contract: renders"	equal
 case	corpus/resources	"corpus/resources/select-outside.contract: a missing reply after an unsupported select is outside"	differs	line 12: core Some("outcome ok"), reference Some("outcome refused")
-case	corpus/routes	"corpus/routes/binding-trap.contract: a handler can unset a bad href and recover"	differs	line 15: core Some("outcome refused"), reference Some("outcome ok")
-case	corpus/routes	"corpus/routes/binding-trap.contract: a timer can unset a bad href and keep firing"	differs	line 15: core Some("outcome refused"), reference Some("outcome ok")
+case	corpus/routes	"corpus/routes/binding-trap.contract: a handler can unset a bad href and recover"	equal
+case	corpus/routes	"corpus/routes/binding-trap.contract: a timer can unset a bad href and keep firing"	equal
 case	corpus/routes	"corpus/routes/entry-fragment-negative-id.contract: a forged entry cannot supply a fragment"	refused	resources.entry
 case	corpus/routes	"corpus/routes/entry-negative-id.contract: an entry with a negative id refuses at boot"	refused	resources.entry
 case	corpus/routes	"corpus/routes/entry-shared-files-negative-id.contract: a forged entry cannot supply shared files"	refused	resources.entry

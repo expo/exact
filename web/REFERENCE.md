@@ -363,6 +363,19 @@ the same computer and configure it for the server's request checks:
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
 
+An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+has a second port, the next free one after `--port`. Forward another public
+origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
+
+```sh
+EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
+EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
+```
+
+Give the two origins the same parent domain, as here. This port also accepts a
+frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
+`cross-site`.
+
 ### Open without a connection
 
 Set `host.web.offline` in `app.json` for an app that people open where there is no signal:
@@ -671,6 +684,22 @@ route. A guard is asked before its page's view loads, so the browser requests
 no view that a guard refuses. The file of that view stays public. The first
 page of a tab loads when the tab first shows. A list that shows every tab at
 once needs all of them at the start.
+
+A route's file also holds the derives that only its view reads, with the
+derives that only those read. Here both leave the first script:
+
+```text
+derive visible = items.filter(e => e.score >= minScore)
+derive count = visible.length
+# in the view
+if page == "scores":
+  text `${count} matching`
+```
+
+A derive stays in the first script when something else reads it, such as an
+action, another route's view or a derive that stays. One that computes a
+number, such as `count * 2`, also stays, because every update checks that its
+result is finite. State always stays.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The

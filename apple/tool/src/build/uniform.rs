@@ -21,6 +21,7 @@ const SCENE: &[&str] = &[
     "field_length",
     "focus_look",
     "geometry_observers",
+    "glass_unions",
     "hatches",
     "host_appkit",
     "hover_look",

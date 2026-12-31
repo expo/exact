@@ -315,7 +315,7 @@
   },
   {
    "property": "canStartPictureInPictureAutomaticallyFromInline",
-   "reason": "platform video player hints have no HTML attribute equivalent on the web"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "entersFullScreenWhenPlaybackBegins",
@@ -772,6 +772,10 @@
   {
    "property": "tabPlacement",
    "reason": "Remove `tabPlacement` outside iOS."
+  },
+  {
+   "property": "glassUnion",
+   "reason": "Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."
   },
   {
    "property": "listRotor",

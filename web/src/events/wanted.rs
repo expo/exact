@@ -219,6 +219,7 @@ pub(crate) fn heard(plan: &Plan) -> BTreeSet<&'static str> {
                 Attachment::Listener
                     | Attachment::Frame
                     | Attachment::Clipboard
+                    | Attachment::DownCapture
                     | Attachment::Pointer
                     | Attachment::EveryPointer
             )
@@ -245,4 +246,35 @@ pub(crate) fn hears_window(plan: &Plan) -> bool {
 
 pub(crate) fn hover(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Hover)
+}
+
+pub(crate) fn extended_events(
+    mut nodes: impl Iterator<Item = NodesRow>,
+    mut events: impl Iterator<Item = EventKind>,
+) -> bool {
+    const EXTENDED: &[EventKind] = &[
+        EventKind::Dblclick,
+        EventKind::Submit,
+        EventKind::Select,
+        EventKind::Selectionchange,
+        EventKind::Compositionstart,
+        EventKind::Compositionend,
+        EventKind::Beforeinput,
+        EventKind::Copy,
+        EventKind::Cut,
+        EventKind::Paste,
+        EventKind::Dragenter,
+        EventKind::Dragleave,
+        EventKind::Fullscreenchange,
+        EventKind::Wheel,
+        EventKind::Resize,
+        EventKind::Truncationchange,
+        EventKind::Intersect,
+        EventKind::Pointerdowncapture,
+        EventKind::Pointerdown,
+        EventKind::Pointermove,
+        EventKind::Pointerup,
+        EventKind::Pointercancel,
+    ];
+    nodes.any(|n| n.handlers.len > 1) || events.any(|event| EXTENDED.contains(&event))
 }

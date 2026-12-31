@@ -304,6 +304,24 @@ fn every_line_has_the_height_that_its_fonts_give() {
 
     for (at, find, replace, expected) in [
         (
+            MEASURE,
+            "if minimum { metrics.width = width }",
+            "",
+            "FAIL: editor width",
+        ),
+        (
+            LABELS,
+            "if font.leading > 0 { editor.textLayoutManager?",
+            "if true { editor.textLayoutManager?",
+            "FAIL: editor fit",
+        ),
+        (
+            LABELS,
+            "ceil(ink.maxY) + headroom",
+            "box.above",
+            "FAIL: editor ink",
+        ),
+        (
             LABELS,
             "box.above + box.below <= available",
             "true",
@@ -341,14 +359,14 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "guard box != own else { continue }",
-            "guard box != own, row.length == text.length else { continue }",
+            "guard box != own else { return }",
+            "guard box != own, row.length == text.length else { return }",
             "FAIL: text area wrapped",
         ),
         (
             LABELS,
-            "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
-            "text.length : text.length",
+            "CTTypesetterSuggestLineBreak(typesetter, start, limit)",
+            "text.length - start",
             "FAIL: text area wrapped",
         ),
         (MEASURE, " && p.field < 2", "", "FAIL: text area breaks"),
@@ -414,8 +432,8 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "height == 0 || font.leading <= 0",
-            "true",
+            "usesFontLeading = height == 0",
+            "usesFontLeading = true",
             "FAIL: text area",
         ),
         (
