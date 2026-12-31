@@ -613,25 +613,25 @@ component App:
         text (tab.name == "home" ? title : "Other") testId=`title-${tab.name}`
         for visit in tab.stack key=visit.id:
           column navigationKey=`${visit.id}`:
-            Day(tab=tab.name, day=visit.params.n)
+            Day(tab=tab, day=visit.params.n)
 
 component Day:
   props:
-    tab: string
+    tab: Tab
     day: string
   state note = ""
   action edit(value: string):
     note = value
   view:
     column:
-      text `${tab} ${day}`
+      text `${tab.name} ${day}`
       input input=edit value=note aria-label="Note" placeholder="Note"
       scroll height=200:
         for hour in range(24) key=hour:
           text `${hour}:00`
 ```
 
-Pass a screen `tab.name` and not `tab`. A screen that reads `tab.stack` updates each time a screen of that tab opens or closes.
+Here `Day` takes the whole `Tab` but reads only `tab.name`, so opening or closing another day leaves its content alone. A screen that reads `tab.stack.length` updates when the depth changes. If a child needs only the name, you can also pass it `tab.name` as a string.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
