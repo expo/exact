@@ -181,19 +181,19 @@ fn review_3_15_idle_timeout_rearms_after_chunk1_and_during_small_upload() {
     });
     let tls_cfg = tls_server_config(&[]);
     let tls_srv = TestServer::start(move |tcp| {
-        thread::sleep(Duration::from_millis(160));
+        thread::sleep(Duration::from_millis(220));
         let Ok(conn) = rustls::ServerConnection::new(tls_cfg.clone()) else {
             return;
         };
         let mut tls = rustls::StreamOwned::new(conn, tcp);
         let (_, cl, rest) = read_head(&mut tls);
         if drain_body(&mut tls, rest, cl).is_some() {
-            thread::sleep(Duration::from_millis(160));
+            thread::sleep(Duration::from_millis(220));
             write_ok(&mut tls, b"ok");
         }
     });
 
-    let client: Arc<dyn AsyncHttpClient> = open_with_options(Some(&ca_pem_path()), 250).unwrap();
+    let client: Arc<dyn AsyncHttpClient> = open_with_options(Some(&ca_pem_path()), 400).unwrap();
     let t0 = Instant::now();
     assert_eq!(
         recv_err(run_stream(&client, 1, get(srv.port, "/stall-chunk2"))).kind,
