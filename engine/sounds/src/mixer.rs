@@ -83,7 +83,19 @@ struct Voice {
 #[derive(Default)]
 struct Counts {
     voices: AtomicU32,
-    dropped: AtomicU32,
+    late: AtomicU32,
+    empty: AtomicU32,
+    full: AtomicU32,
+}
+
+/// How many hits and loops did not sound, by the reason.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Dropped {
+    pub late: u32,
+    /// Those of a clip without a frame, as one that could not be read.
+    pub empty: u32,
+    /// Those that came while the mixer held all the voices it can.
+    pub full: u32,
 }
 
 pub struct Mixer {
@@ -139,9 +151,14 @@ impl Remote {
         !self.operations.is_empty() || self.counts.voices.load(Ordering::Acquire) > 0
     }
 
-    /// The hits dropped since the last call.
-    pub fn take_dropped(&self) -> u32 {
-        self.counts.dropped.swap(0, Ordering::Relaxed)
+    /// What was dropped since the last call.
+    pub fn take_dropped(&self) -> Dropped {
+        let take = |count: &AtomicU32| count.swap(0, Ordering::Relaxed);
+        Dropped {
+            late: take(&self.counts.late),
+            empty: take(&self.counts.empty),
+            full: take(&self.counts.full),
+        }
     }
 }
 
@@ -174,7 +191,7 @@ impl Mixer {
             // Infinite for a hit without a time, which is never late.
             let waits = !voice.started && !voice.looped;
             if waits && voice.start.is_finite() && voice.start + LATE_MS < now {
-                counts.dropped.fetch_add(1, Ordering::Relaxed);
+                counts.late.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
             let first = if voice.started { 0 } else { frame(voice.start) };
@@ -199,9 +216,13 @@ impl Mixer {
         let [at, gain, rate, pan, ramp] = std::array::from_fn(|i| f64::from_bits(record[i + 2]));
         if matches!(kind & 0xFF, PLAY | LOOP) {
             let clip = (kind >> 8) as usize;
+            if self.clips.get(clip).map_or(0, Clip::frames) == 0 {
+                self.counts.empty.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
             // The push stays within the capacity, so it does not allocate.
-            if self.voices.len() == VOICES || self.clips.get(clip).map_or(0, Clip::frames) == 0 {
-                self.counts.dropped.fetch_add(1, Ordering::Relaxed);
+            if self.voices.len() == VOICES {
+                self.counts.full.fetch_add(1, Ordering::Relaxed);
                 return;
             }
             self.voices.push(Voice {
@@ -307,5 +328,30 @@ mod tests {
         // The bits above the kind name the clip.
         assert!(starts(&records(&[END, PLAY | 3 << 8])));
         assert!(starts(&records(&[LOOP])));
+    }
+
+    #[test]
+    fn seeded_each_dropped_hit_is_counted_under_its_reason() {
+        let clip = Clip {
+            samples: vec![1.; 480],
+            channels: 1,
+            rate: 48_000.,
+        };
+        let (mut remote, mut mixer) = mixer(vec![clip, Clip::default()]);
+        let mut render = |clip: u64, start: f64, count: usize| {
+            let values = [start, 1., 1., 0., 0.].map(f64::to_bits);
+            let record = [PLAY | clip << 8, 1].into_iter().chain(values);
+            let record: Vec<_> = record.flat_map(u64::to_ne_bytes).collect();
+            for _ in 0..count {
+                assert!(remote.send(&record));
+            }
+            mixer.render(&mut [0.; 2], 48_000, 1000., 1000.);
+            remote.take_dropped()
+        };
+        let dropped = |late, empty, full| Dropped { late, empty, full };
+        assert_eq!(render(0, 1000. - LATE_MS - 1., 1), dropped(1, 0, 0));
+        assert_eq!(render(1, 1000., 2), dropped(0, 2, 0));
+        assert_eq!(render(0, 5000., VOICES), dropped(0, 0, 0));
+        assert_eq!(render(0, 5000., 3), dropped(0, 0, 3));
     }
 }

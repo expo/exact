@@ -136,9 +136,11 @@ sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,sounds,wayland-desktop --bins
 ```
 
+Every app that you build with these presenters then needs the GStreamer libraries, also one without a sound, and its `.deb` installs them.
+
 If your apps also play videos, name both `sounds` and `videos`. For an app with [a collection](../data.md) or an account, add the features that [a video needs](#play-a-video) there.
 
-- To hear an app from `exact dev linux` or `exact build linux`, install `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`. The `.deb` of the app installs them. `exact build linux` copies the sounds beside `app`, so keep them together.
+- To hear an app from `exact dev linux` or `exact build linux`, install `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`. The `.deb` of an app with a sound installs them too. `exact build linux` copies the sounds beside `app`, so keep them together.
 - The output holds 40 ms of sound, so a press is heard a little more than 40 ms after it. To play on a beat, set `at` further ahead than that.
 - The first sound opens the output, which closes 5 seconds after the last one. Without an output the sound is lost, and the next press looks for one again.
 - In an app with an account, signing in, signing out and locking end every sound.

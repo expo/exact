@@ -5,7 +5,7 @@ use super::motion;
 use crate::sounds::Turn;
 use exact_plan::Plan;
 use exact_sounds::{
-    mixer::{mixer, starts, Mixer, Remote},
+    mixer::{mixer, starts, Dropped, Mixer, Remote},
     wav::{self, Clip},
 };
 use gstreamer::{self as gst, glib, prelude::*, ClockTime};
@@ -142,6 +142,8 @@ struct Output {
     base: ClockTime,
     /// From the time of a period until it is heard. None before the loudspeaker runs.
     latency: Option<ClockTime>,
+    /// Whether the loudspeaker has yet to say its latency, for the first time or again.
+    ask: bool,
 }
 
 impl Drop for Output {
@@ -195,6 +197,7 @@ impl Output {
             clock,
             base,
             latency: None,
+            ask: true,
         };
         match output.pipe.set_state(gst::State::Playing) {
             Ok(_) => Ok(output),
@@ -216,19 +219,26 @@ impl Output {
 
     /// Follows the loudspeaker: whether it runs, and how long it takes.
     fn follow(&mut self) -> Result<(), String> {
-        if let Some(why) = self.error() {
-            return Err(why);
+        // `pop_filtered` throws away every other message that it passes, so both kinds are asked
+        // for at once.
+        let kinds = [gst::MessageType::Error, gst::MessageType::Latency];
+        let bus = self.pipe.bus().ok_or("the output has no bus")?;
+        let mut changed = false;
+        while let Some(message) = bus.pop_filtered(&kinds) {
+            if let gst::MessageView::Error(e) = message.view() {
+                return Err(e.error().to_string());
+            }
+            changed = true;
         }
-        let kinds = [gst::MessageType::Latency];
-        let bus = self.pipe.bus();
-        if bus.is_some_and(|bus| bus.pop_filtered(&kinds).is_some()) {
+        if changed {
             let _ = self.pipe.recalculate_latency();
-            self.latency = None;
+            self.ask = true;
         }
-        if self.latency.is_none() && self.pipe.current_state() == gst::State::Playing {
+        if self.ask && self.pipe.current_state() == gst::State::Playing {
             let mut query = gst::query::Latency::new();
             if self.pipe.query(&mut query) {
                 self.latency = Some(query.result().1);
+                self.ask = false;
             }
         }
         Ok(())
@@ -264,8 +274,15 @@ impl Output {
             if let Some(latency) = self.latency {
                 let session = |time: ClockTime| (self.base + time).nseconds() as f64 / 1e6 - zero;
                 mixer.render(&mut out, RATE, session(at + latency), session(now));
-                for _ in 0..remote.take_dropped() {
-                    eprintln!("exact: a sound was dropped: it was too late");
+                let Dropped { late, empty, full } = remote.take_dropped();
+                for (count, why) in [
+                    (late, "it was too late"),
+                    (empty, "its file has no sound that can be read"),
+                    (full, "too many at once"),
+                ] {
+                    for _ in 0..count {
+                        eprintln!("exact: a sound was dropped: {why}");
+                    }
                 }
             } else if opened.elapsed() > START {
                 return Err("the output did not start".into());

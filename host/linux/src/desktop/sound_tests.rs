@@ -371,6 +371,40 @@ fn seeded_a_period_that_is_due_has_what_was_asked_before_it() {
     assert!((level - LOW).abs() < 0.001, "{level}");
 }
 
+/// Headphones, for example, take longer than the loudspeaker they replace. The player keeps the
+/// time it knows until the output can say the new one.
+#[test]
+fn seeded_an_output_that_changes_its_latency_plays_on_and_is_asked_again() {
+    let (speaker, _heard) = stand_in(Path::new(""), || false);
+    let mut output = Output::open(&speaker).unwrap();
+    let silence = || gst::Buffer::from_slice(vec![0u8; PERIOD * 8]);
+    let limit = Instant::now() + Duration::from_secs(20);
+    while output.latency.is_none() {
+        assert!(Instant::now() < limit, "the output did not start");
+        let mut buffer = silence();
+        buffer.make_mut().set_pts(output.time());
+        output.source.push_buffer(buffer).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        output.follow().unwrap();
+    }
+    let before = output.latency.unwrap();
+    let more = ClockTime::from_mseconds(30);
+    let sink = output.pipe.iterate_sinks().next().unwrap().unwrap();
+    output.pipe.set_state(gst::State::Paused).unwrap();
+    sink.set_property("render-delay", more.nseconds());
+    let changed = gst::message::Latency::builder().src(&sink).build();
+    output.pipe.bus().unwrap().post(changed).unwrap();
+    output.follow().unwrap();
+    assert_eq!(output.latency, Some(before));
+    output.pipe.set_state(gst::State::Playing).unwrap();
+    while output.latency == Some(before) {
+        assert!(Instant::now() < limit, "the latency was not asked again");
+        std::thread::sleep(Duration::from_millis(5));
+        output.follow().unwrap();
+    }
+    assert_eq!(output.latency, Some(before + more));
+}
+
 #[cfg(feature = "signed-updates")]
 #[test]
 fn seeded_an_update_brings_no_sounds() {
