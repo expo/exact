@@ -7,10 +7,14 @@ import java.io.File
 import java.util.Optional
 import kotlin.math.abs
 
-private class Frame(val time: Long, val weights: List<Category>, val pose: FloatArray) :
-    FaceLandmarkerResult() {
+private class Frame(
+    val time: Long,
+    val weights: List<Category>,
+    val pose: FloatArray,
+    val points: List<NormalizedLandmark> = emptyList(),
+) : FaceLandmarkerResult() {
     override fun timestampMs() = time
-    override fun faceLandmarks() = emptyList<List<NormalizedLandmark>>()
+    override fun faceLandmarks() = listOf(points)
     override fun faceBlendshapes(): Optional<List<List<Category>>> = when {
         weights.isNotEmpty() -> Optional.of(listOf(weights))
         time % 2L == 0L -> Optional.empty()
@@ -51,6 +55,65 @@ private fun checkTurns(scores: List<Category>) {
     frames.close()
 }
 
+private fun checkEyes(scores: List<Category>) {
+    val points = MutableList(478) { NormalizedLandmark.create(0f, 0f, 0f) }
+    fun point(index: Int, x: Float, y: Float) {
+        points[index] = NormalizedLandmark.create(x / 480, y / 640, 0f)
+    }
+    var sample = FloatArray(0)
+    val frames = AvatarFrames { _, v -> if (v != null) sample = v.copyOf() }
+    // Two unmirrored video frames in pixel coordinates. The face turns
+    // left then right in the picture while the eyes turn back toward the lens.
+    val indices = intArrayOf(362, 263, 386, 374, 473, 33, 133, 159, 145, 468)
+    fun replay(time: Long, pose: FloatArray, pixels: FloatArray) {
+        for ((i, index) in indices.withIndex()) point(index, pixels[i*2], pixels[i*2+1])
+        frames.accept(time, 480f / 640) { Frame(time, scores, pose, points) }
+        for (start in 52..60 step 4) {
+            val norm = (start..start+3).sumOf { sample[it].toDouble() * sample[it] }
+            check(abs(norm - 1) < 0.00001)
+        }
+    }
+    replay(1, floatArrayOf(
+        .88328f, .06078f, .46489f, 0f, .0628f, .96729f, -.24578f, 0f,
+        -.46463f, .24629f, .85057f, 0f, 0f, 0f, 0f, 1f,
+    ), floatArrayOf(
+        209.3f, 267.9f, 242.8f, 266.4f, 225.2f, 258.5f, 224.2f, 271.2f, 230.7f, 264.4f,
+        151.2f, 273f, 172.2f, 270f, 158.9f, 263.8f, 159.8f, 274.8f, 163.6f, 268.7f,
+    ))
+    check(sample[53] < 0 && sample[57] > 0 && sample[61] > 0)
+    replay(2, floatArrayOf(
+        .93777f, .0792f, -.33809f, 0f, -.05153f, .9946f, .09006f, 0f,
+        .3434f, -.06704f, .93679f, 0f, 0f, 0f, 0f, 1f,
+    ), floatArrayOf(
+        284.5f, 294.7f, 314.4f, 288.8f, 303.1f, 282.2f, 301.7f, 296.4f, 297f, 289.9f,
+        209.2f, 295.5f, 248.7f, 296.4f, 225.3f, 286.1f, 230.6f, 300f, 223.9f, 293.5f,
+    ))
+    check(sample[53] > 0 && sample[57] < 0 && sample[61] < 0)
+    // Move only the subject's left iris down, then up.
+    point(473, 300f, 295f)
+    frames.accept(Frame(3, scores, FloatArray(0), points))
+    check(sample[56] > 0)
+    point(473, 300f, 284f)
+    point(468, Float.NaN, 0f)
+    frames.accept(Frame(4, scores, FloatArray(0), points))
+    val identity = listOf(0f, 0f, 0f, 1f)
+    check(sample[56] < 0 && sample.slice(60..63) == identity)
+
+    // A rolled eye spans 30 by 40 pixels. Move along it by one fifth
+    // of the span. Changing the frame aspect must not add pitch.
+    point(362, 100f, 100f)
+    point(263, 130f, 140f)
+    point(386, 123f, 114f)
+    point(374, 107f, 126f)
+    point(473, 121f, 128f)
+    frames.accept(5, 480f / 640) { Frame(5, scores, FloatArray(0), points) }
+    check(abs(sample[56]) < 0.00001f && abs(sample[57] - 0.196116f) < 0.00001f)
+    points[374] = points[386]
+    frames.accept(Frame(6, scores, FloatArray(0), points))
+    check(sample.slice(56..59) == identity)
+    frames.close()
+}
+
 fun main(args: Array<String>) {
     val swift = File(args.single()).readText()
         .substringAfter("locations:").substringAfter("= [").substringBefore("]")
@@ -58,6 +121,7 @@ fun main(args: Array<String>) {
     check(names.size == 52 && names.last() == "tongueOut")
     val scores = names.dropLast(1).mapIndexed { i, name -> Category.create(i / 64f, i, name, "") }
     checkTurns(scores)
+    checkEyes(scores)
     val neutral = Category.create(1f, 0, "_neutral", "")
     val yaw = floatArrayOf(
         0f, 0f, -1f, 0f,
