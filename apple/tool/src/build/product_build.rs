@@ -761,6 +761,7 @@ pub(super) fn link(
         own.config.uikit.sheet_stops = hooks.sheet_stops;
         own.config.uikit.activities &= declares_activities;
         let worker_engine = !embedded
+            && !saves
             && hooks.worker_engine_enabled(
                 app_dir,
                 own.is_core() && !own.has_companions(),
@@ -1209,7 +1210,7 @@ pub(super) fn link(
         );
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
-        own.config.uikit.simulator_saves = saves && !worker_engine && piece == "inputs";
+        own.config.uikit.simulator_saves = saves;
         if own.phone || own.config.uikit.simulator_saves {
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
             sources.swift(true, "phone/SessionSaves");

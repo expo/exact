@@ -15,25 +15,23 @@ private final class SimulatorSaves {
     listener.newConnectionHandler = { [weak self] connection in
       MainActor.assumeIsolated {
         guard let self else { return connection.cancel() }
-        self.request?.cancel()
+        let previous = self.request
+        previous?.cancel()
         connection.start(queue: .main)
         self.request = Task {
+          await previous?.value
           defer { connection.cancel() }
+          guard !Task.isCancelled else { return }
           do {
-            let count = try await connection.read(4).integer
-            guard count < 1 << 24 else { return }
-            var reply: Data
-            if count == 0 {
-              guard let session = saves.host?.session else { return }
-              let url = stringBytes { exact_session_url(session, $0) }
-              reply = try JSONSerialization.data(withJSONObject: ["url": url])
-            } else {
-              reply = try await saves.reply(connection.read(count))
+            try await withTaskCancellationHandler {
+              try await saves.exchange(connection)
+            } onCancel: {
+              connection.cancel()
             }
-            reply.append(10)
-            try await connection.write(reply)
           } catch {
-            NSLog("Cannot exchange a Contract save: %@", String(describing: error))
+            if !Task.isCancelled {
+              NSLog("Cannot exchange a Contract save: %@", String(describing: error))
+            }
           }
         }
       }
@@ -44,6 +42,23 @@ private final class SimulatorSaves {
   deinit {
     listener.cancel()
     request?.cancel()
+  }
+}
+
+extension SessionSaves {
+  fileprivate func exchange(_ connection: NWConnection) async throws {
+    let count = try await connection.read(4).integer
+    guard count < 1 << 24 else { return }
+    var reply: Data
+    if count == 0 {
+      guard let session = host?.session else { return }
+      let url = stringBytes { exact_session_url(session, $0) }
+      reply = try JSONSerialization.data(withJSONObject: ["url": url])
+    } else {
+      reply = try await self.reply(connection.read(count))
+    }
+    reply.append(10)
+    try await connection.write(reply)
   }
 }
 

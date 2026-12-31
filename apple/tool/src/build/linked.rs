@@ -88,13 +88,6 @@ pub(super) fn compile_and_link(
     let before = inputs(ctx, &sources, &packages);
     let (product, read) = if let Some(reason) = slot.restore(&before)? {
         eprintln!("exact (iOS): linking the app: {reason}");
-        // A restored link copies the token along with the executable. Signing changes
-        // the executable's bytes even when the link is unchanged.
-        if ctx.own.config.uikit.simulator_saves {
-            let mut token = [0; 16];
-            getrandom::fill(&mut token).map_err(|e| format!("read a link identifier: {e}"))?;
-            fs::write(ctx.bundle.join(actor::EDIT_LINK), token)?;
-        }
         let product = swift_link::compile_and_link(ctx, sources.clone(), action)?;
         // A file saved during the link can be in the executable and not in `before`.
         (product, unchanged(before, inputs(ctx, &sources, &packages)))
