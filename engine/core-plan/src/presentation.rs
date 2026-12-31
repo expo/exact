@@ -586,7 +586,7 @@ pub(crate) fn android_motion_refusal(
 
 /// AppKit plays box geometry, height, planar transforms, opacity and background color on native
 /// layers.
-pub(crate) fn transition_supported(
+pub fn transition_supported(
     plan: &Plan,
     binding: &BindingsRow,
     host: AdmissionHost,

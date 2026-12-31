@@ -145,6 +145,16 @@ pub fn timed(p: &Plan) -> bool {
     fades(p) || p.nodes.iter().any(|n| timed_list(p, &n).is_some())
 }
 
+pub(crate) fn changing_panel(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
+    node_bindings(p, node)
+        .any(|b| declaration(&b) && crate::literal_value(p, &b).is_none())
+        .then(|| timed_list(p, node))?
+}
+
+pub fn has_changing_panel(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| changing_panel(p, &n).is_some())
+}
+
 /// A hidden layer keeps the transform from which its next transition starts.
 pub fn keeps_transform(p: &Plan, declaration: u32) -> bool {
     cfg!(exact_visibility_motion) && timed_list(p, &p.node(NodesId(declaration))).is_some()
