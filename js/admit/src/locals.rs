@@ -22,6 +22,7 @@ pub(crate) struct Locals {
     data_properties: HashSet<usize>,
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
+    pub locale: Option<super::Finding>,
     pub view_comparisons: HashSet<usize>,
     pub crypto_probes: HashSet<usize>,
     pub crypto_calls: HashSet<usize>,
@@ -872,15 +873,12 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
             }
         };
         let start = node.span().start as usize;
-        let reason = match symbol.as_str() {
-            "Intl.Locale" | "Intl.DisplayNames" => {
-                "Native app.ts cannot infer regions or look up localized names with Intl. \
-                 Import a direct function from exact:app. On iOS and macOS, see the language \
-                 picker in the Swift guide."
-            }
-            _ => super::INTL_UNAVAILABLE,
-        };
-        locals.native_intl = Some(super::Finding {
+        let reason = super::intl_remedy(&symbol);
+        let locale = symbol == "Intl.Locale";
+        if locale && locals.locale.is_some() {
+            continue;
+        }
+        let finding = super::Finding {
             symbol,
             line: 1 + src.as_bytes()[..start]
                 .iter()
@@ -894,8 +892,13 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
             shorthand_key: false,
             disposition: super::Disposition::Refused,
             reason,
-        });
-        break;
+        };
+        if locale {
+            locals.locale = Some(finding);
+        } else {
+            locals.native_intl = Some(finding);
+            break;
+        }
     }
 }
 

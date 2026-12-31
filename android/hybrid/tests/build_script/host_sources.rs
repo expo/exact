@@ -1,5 +1,5 @@
 #[test]
-fn gesture_keyboard_disclosure_and_tap_position_sources_follow_their_own_flags() {
+fn optional_host_sources_follow_their_own_inputs() {
     let script = include_str!("../../host-sources.sh");
     let (_, choices) = script.split_once("case \"$base\" in").unwrap();
     let choices = choices.split_once("esac").unwrap().0;
@@ -11,6 +11,25 @@ case "$base" in {choices} esac
 echo "$f"
 "#
     );
+    let stage = tempfile::tempdir().unwrap();
+    let src = stage.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    for (aliases, expected) in [(false, "IconBackStub.kt"), (true, "icons/IconBack.kt")] {
+        if aliases {
+            std::fs::write(src.join("LauncherIcons.kt"), "").unwrap();
+        }
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &select])
+            .env("base", "IconBackStub.kt")
+            .env("nv_stage", stage.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            format!("host/{expected}")
+        );
+    }
     for (base, flag, alternate) in [
         (
             "TapPositionsStub.kt",
@@ -204,4 +223,28 @@ fn reminder_taps_are_queued_after_boot_and_omitted_from_plain_hosts() {
     let (_, reused) = activity.split_once("override fun onNewIntent").unwrap();
     let (_, updated) = reused.split_once("setIntent(intent)").unwrap();
     assert!(updated.contains("queueReminder(intent, false)"));
+}
+
+#[test]
+fn navigation_takes_back_before_the_launcher() {
+    let activity = include_str!("../../app/src/main/java/exact/android/ExactActivity.kt");
+    let sync = activity
+        .split_once("private fun syncBackCallback()")
+        .unwrap()
+        .1
+        .split_once("\n    }")
+        .unwrap()
+        .0;
+    assert!(sync.contains("val shouldIntercept = !activityPaused && scene.predictiveBackEnabled()"));
+    assert!(
+        sync.contains("if (ICON_BACK) syncIconBack(first = !activityPaused && !shouldIntercept)")
+    );
+    let legacy = activity
+        .split_once("override fun onBackPressed()")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(legacy.contains("if (!shouldInterceptBack(scene.predictiveBackEnabled())) { super.onBackPressed() return } dispatchInvokedBack()"));
 }

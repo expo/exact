@@ -31,6 +31,7 @@ import {
   heldInside, ranInside, actedMeanwhile, keptAct, failedView, failedAsStated, adoptedAgain,
   typedKept, savedInOrder, stayedCleared, stayedReplaced, stayedBack, landedOnce, readsWhileOpening, wentAway,
 } from './data-split-acts.mjs';
+import {derivedCountsTests} from './derived-counts.mjs';
 import {listedBesideGuardTests} from './listed-beside-guard.mjs';
 import {listedRouteTests} from './listed-route.mjs';
 import {foreignForms} from '../support/foreign-forms.mjs';
@@ -249,7 +250,7 @@ component Other(id: string):
 }, 300000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
-for (const tests of [listedRouteTests, listedBesideGuardTests, clientShellTests])
+for (const tests of [listedRouteTests, listedBesideGuardTests, clientShellTests, derivedCountsTests])
   tests(engines, () => work, (name, app) => publish(name, relative(root, app)));
 
 // Two pages share one activation, and more pages split by view.

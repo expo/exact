@@ -1254,3 +1254,30 @@ if (typeof navigator !== "undefined") { kind = typeof navigator.userAgent; }"#;
     );
     admit_and_rewrite_traps(block, ModuleOrigin::AppAuthored, Default::default()).unwrap_err();
 }
+
+#[test]
+fn locale_provider_does_not_admit_other_intl_uses() {
+    let picker = "const l = new Intl.Locale(tag).maximize();";
+    assert_eq!(Bundle::new(picker).intl_for_host(true), (true, None));
+    for (call, expected) in [
+        (
+            "new Intl.DisplayNames(['en'], {type:'language'})",
+            "Intl.DisplayNames",
+        ),
+        ("n.toLocaleString()", "toLocaleString"),
+        ("new Intl.NumberFormat()", "Intl.NumberFormat"),
+    ] {
+        let src = format!("{picker}\n{call}");
+        let bundle = Bundle::new(&src);
+        assert_eq!(bundle.intl().1.unwrap().symbol, "Intl.Locale");
+        let refusal = bundle.intl_for_host(true).1.unwrap();
+        assert_eq!((refusal.symbol.as_str(), refusal.line), (expected, 2));
+
+        let src = format!("{call}\n{picker}");
+        let bundle = Bundle::new(&src);
+        for has_locale in [true, false] {
+            let refusal = bundle.intl_for_host(has_locale).1.unwrap();
+            assert_eq!((refusal.symbol.as_str(), refusal.line), (expected, 1));
+        }
+    }
+}
