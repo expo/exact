@@ -566,13 +566,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     );
 
     w.push_str(
-        r#"    /// Borrow the pools and node bytes from a permanent mapping. Bindings
-    /// keep the same dictionary and validation order as in an owned plan.
-    pub(crate) fn decode_admitted_mapped<const ADMITTED: u128>(bytes: &'static [u8]) -> Result<Plan, PlanError> {
-        Self::decode_from_admitted::<ADMITTED, false>(bytes, Some(crate::input::Lending::Pools(bytes)), None, false)
-    }
-
-    const SCHEMA_TABLES: u128 = (1 << table_id::TYPES) | (1 << table_id::FIELDS)
+        r#"    const SCHEMA_TABLES: u128 = (1 << table_id::TYPES) | (1 << table_id::FIELDS)
         | table_id::DEFAULT_MASK | (1 << table_id::SOURCES) | (1 << table_id::SOURCE_PARAMS);
 
     /// Read a GUI plan's strings, type graph and source signatures for a store codec.
@@ -594,12 +588,19 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     }
 
     fn decode_from_admitted<const ADMITTED: u128, const PAGED: bool>(bytes: &[u8], lent: Option<crate::input::Lending>, snapshot: Option<&str>, terminal: bool) -> Result<Plan, PlanError> {
+        Self::decode_tables::<ADMITTED, PAGED>(bytes, lent, snapshot, terminal, false)
+    }
+
+    pub(crate) fn decode_tables<const ADMITTED: u128, const PAGED: bool>(bytes: &[u8], lent: Option<crate::input::Lending>, snapshot: Option<&str>, terminal: bool, defer_catalogs: bool) -> Result<Plan, PlanError> {
         let (mut plan, deferred_code) = Self::read_tables::<ADMITTED, false>(bytes, lent, snapshot, terminal, PAGED)?;
         if let Some(raw) = deferred_code.filter(|_| PAGED) {
-            plan.validate_admitted_in::<ADMITTED>(&mut crate::code_pool::CodeReader::Flat(raw))?;
+            plan.validate_admitted_in::<ADMITTED>(&mut crate::code_pool::CodeReader::Flat(raw), defer_catalogs)?;
             plan.code = crate::code_pool::CodePool::compact(raw);
         } else {
-            plan.validate_admitted::<ADMITTED>()?;
+            plan.validate_admitted_in::<ADMITTED>(&mut plan.code.reader(), defer_catalogs)?;
+        }
+        if defer_catalogs && !plan.locales.is_empty() {
+            plan.strings.catalogs = Some(crate::strings::CatalogChecks::new(plan.locales.len()));
         }
         Ok(plan)
     }
@@ -994,18 +995,21 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     let _ = writeln!(w, "    /// Validate admitting ONLY the tables set in `ADMITTED` (`LLP 1248` D4): any non-empty unadmitted table fails with [`PlanError::UnadmittedTable`].");
     let _ = writeln!(
         w,
-        "    pub fn validate_admitted<const ADMITTED: u128>(&self) -> Result<(), PlanError> {{ self.validate_admitted_in::<ADMITTED>(&mut self.code.reader()) }}"
+        "    pub fn validate_admitted<const ADMITTED: u128>(&self) -> Result<(), PlanError> {{ self.validate_admitted_in::<ADMITTED>(&mut self.code.reader(), false) }}"
     );
     let _ = writeln!(
         w,
-        "    #[inline(never)]\n    fn validate_admitted_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>) -> Result<(), PlanError> {{"
+        "    #[inline(never)]\n    fn validate_admitted_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, defer_catalogs: bool) -> Result<(), PlanError> {{"
     );
     let _ = writeln!(
         w,
         "        self.validate_header_refs::<{{ table_id::ALL_MASK }}>()?;"
     );
     let _ = writeln!(w, "        self.validate_rows_in::<ADMITTED>(code)?;");
-    let _ = writeln!(w, "        self.validate_base_semantics_in(code)?;");
+    let _ = writeln!(
+        w,
+        "        self.validate_base_semantics_in(code, defer_catalogs)?;"
+    );
     let _ = writeln!(
         w,
         "        if (ADMITTED & table_id::REFUSAL_MASK) != 0 {{ self.validate_refusals()?; }}"

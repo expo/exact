@@ -527,7 +527,7 @@ impl Plan {
     /// plan has passed it.
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
         let mut code = self.code.reader();
-        self.validate_base_semantics_in(&mut code)?;
+        self.validate_base_semantics_in(&mut code, false)?;
         #[cfg(exact_send_keys)]
         self.validate_send_keys_in(&mut code)?;
         #[cfg(exact_skipped_lists)]
@@ -600,6 +600,7 @@ impl Plan {
     fn validate_base_semantics_in(
         &self,
         code: &mut code_pool::CodeReader<'_>,
+        defer_catalogs: bool,
     ) -> Result<(), PlanError> {
         self.validate_unsettled_in(code)?;
         self.validate_list_maxima()?;
@@ -943,7 +944,7 @@ impl Plan {
                 field: "state",
             });
         }
-        self.validate_texts()?;
+        self.validate_texts(defer_catalogs)?;
         self.validate_site_depth()?;
         self.validate_acyclic_types()
     }
