@@ -214,10 +214,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         (session, target, resource, source): (u64, Target, u32, &str),
         event: exact_plan::EventKind,
         state: [bool; 3],
-        texts: [&str; 5],
+        mut texts: [&str; 5],
     ) -> Result<(), String> {
         if self.webview_current(session, target, resource, source) {
-            let record = crate::input::frames::navigation(state, texts);
+            let mut kind = "";
+            if event == exact_plan::EventKind::Navigate && texts[0] == "about:blank" {
+                (kind, texts[1]) = crate::input::frames::followed(texts[1]);
+            }
+            let record = crate::input::frames::navigation(0, kind, state, texts);
             let done = self.companion_event(target.node, event, Some(record));
             // The host has already decided where the page goes, so no later event hears this.
             if let Some(session) = self.session.as_mut() {

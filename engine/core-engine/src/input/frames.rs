@@ -4,19 +4,24 @@ use exact_plan::Value;
 #[cfg(all(exact_native, exact_android_frames))]
 use exact_scene::NativeEvent;
 
-/// A `FrameNavigation`. `state` says whether the page can go back, can go forward and is loading.
-#[cfg(any(exact_reader_lost, feature = "document-reader"))]
-pub(crate) fn navigation(state: [bool; 3], texts: [&str; 5]) -> Value {
-    navigation_record(state, texts, "")
+/// The `navigationType` and `destination` of what a person followed. The host puts `form` on a line
+/// before the address of a form. A link starts with its scheme.
+#[cfg(any(exact_reader_links, exact_reader_lost, feature = "document-reader"))]
+pub(crate) fn followed(to: &str) -> (&'static str, &str) {
+    match to.strip_prefix("form\n") {
+        Some(action) => ("form", action),
+        None => ("push", to),
+    }
 }
 
-fn navigation_record(state: [bool; 3], texts: [&str; 5], kind: &str) -> Value {
+/// A `FrameNavigation`. `state` says whether the page can go back, can go forward and is loading.
+pub(crate) fn navigation(request: u64, kind: &str, state: [bool; 3], texts: [&str; 5]) -> Value {
     let [url, destination, title, error, message] = texts.map(Value::str);
     let [back, forward, loading] = state.map(Value::Bool);
     Value::record(vec![
         url,
         destination,
-        Value::Number(0.),
+        Value::Number(request as f64),
         Value::str(kind),
         title,
         Value::list(vec![]),
@@ -128,6 +133,6 @@ fn report(value: &str) -> Option<(EventKind, &str, Value)> {
         ""
     };
     let state = [1, 2, 4].map(|bit| state & bit != 0);
-    let record = navigation_record(state, [url, destination, title, error, message], kind);
+    let record = navigation(0, kind, state, [url, destination, title, error, message]);
     Some((event, source, record))
 }

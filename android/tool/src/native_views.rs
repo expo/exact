@@ -599,14 +599,21 @@ pub(crate) fn stage_or_check_with_cleartext(
             }
             media_linked = true;
             let (schema, asked) = granted(plan, id, &root)?;
-            let reports = if let Some(view) = schema.views.first() {
+            let (reports, rate) = if let Some(view) = schema.views.first() {
                 let tag = local::view_tag(id, &view.name);
                 views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
-                exact_core_plan::native_tables::handles_view_event(plan, &tag, "settingschange")
+                (
+                    exact_core_plan::native_tables::handles_view_event(
+                        plan,
+                        &tag,
+                        "settingschange",
+                    ),
+                    contract::uses_view_prop(plan, &tag, "frameRate"),
+                )
             } else {
-                false
+                (false, false)
             };
-            let staged = media::stage(id, &schema, &asked, dir, reports)?;
+            let staged = media::stage(id, &schema, &asked, dir, reports, rate)?;
             shared_take = staged.shared_take;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);

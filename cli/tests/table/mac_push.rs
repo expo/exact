@@ -70,7 +70,7 @@ component App:
         }
         out
     };
-    run("keys config.json --out private", true);
+    run("keys config.json --out private --signed-head", true);
     fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
     edit("Before", 1, "");
     run("build macos --release --out installed", true);
@@ -100,6 +100,13 @@ component App:
         );
         let published = fs::read(&head).unwrap();
         let update: Value = serde_json::from_slice(&published).unwrap();
+        assert!(update["timestamp"].is_null());
+        let (_, targets) =
+            exact_trust::parse_targets(update["targets"].as_str().unwrap().as_bytes()).unwrap();
+        assert_eq!(
+            targets.expires_at - targets.issued_at,
+            exact_trust::DEFAULT_SIGNED_HEAD_MAX_AGE
+        );
         let release: exact_delivery::BundleManifest =
             serde_json::from_str(update["manifest"].as_str().unwrap()).unwrap();
         let mut files = BTreeMap::from([("/update.json".to_owned(), published)]);

@@ -732,7 +732,12 @@ pub(super) fn project<const MOTION: bool>(
                     rows: list.and_then(|_| {
                         reserve_list(&mut controls, item.children.len());
                         Some(Box::new(scroll::MountedRows {
-                            bounds: scroll::mounted_rows(scene, &item.children, across)?,
+                            bounds: scroll::mounted_rows(
+                                scene,
+                                &item.children,
+                                host.engine.port_rows(node),
+                                across,
+                            )?,
                             shift: host.engine.display_list_shift(node)?,
                         }))
                     }),
