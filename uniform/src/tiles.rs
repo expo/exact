@@ -953,6 +953,9 @@ impl Tiles {
         let [mut offset, mut from] = [[0; 2]; 2];
         let mut clip = self.screen();
         let mut round = None;
+        if M::TILES == 1 {
+            from = self.corner;
+        }
         if let Some(scroller) = plane.scroller {
             let Placed {
                 offset: by,
@@ -1028,7 +1031,7 @@ impl Tiles {
             .max(SHORTEST.min(long));
             // A view that the keyboard makes shorter or longer at each refresh keeps the length of its
             // tiles, so that they are not all drawn again.
-            let before = moved.sides[axis].filter(|_| divided);
+            let before = moved.sides[axis].filter(|_| divided && M::TILES > 1);
             let side = before
                 .filter(|&side| side <= 2 * fits && fits <= 2 * side)
                 .unwrap_or(fits);

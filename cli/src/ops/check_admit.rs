@@ -429,7 +429,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.toggle" => "Remove `toggle` here. On a row with `delete=`, only iOS, Android and macOS report it, and on a `scroll` with `SwipeActions` iOS, macOS and the web. For a popover, change your state in the action that shows or hides it.",
         "handlers.event.-exact-detent-change" => "Only iOS reports the selected sheet stop. Remove -exact-detent-change and display the requested stop.",
         "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
-        "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
+        "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS, Android, Linux and Windows tell whether a text is cut.",
         "handlers.event.select" => "Remove `select` here. The web reports the selection of any text field with it, and Linux the formats in a `textarea` with `markup=\"markdown\"`.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",

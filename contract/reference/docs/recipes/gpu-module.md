@@ -416,7 +416,7 @@ once with the new values and the surface draws once. It stays mounted.
 A colour outside sRGB is clipped to it. `AccentColor` is the nearest `accent-color`, else the
 design's colour for it, else the system's. On macOS a surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
 blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
-desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android,
+desktop's accent, and change with it. On Windows both show the fallback blue. On Android,
 Linux and Windows, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`.
 The surface takes the nearest `accent-color`. An inner `accent-color="auto"` restores the design’s
 colour for the surface.
@@ -454,7 +454,18 @@ On Windows a contrast theme gives each visible colour the window background, jus
 for a box. Transparent colours stay transparent. Two different inputs can therefore give the
 same colour. Use a shape or a label as well as colour to distinguish them.
 
-On every native host `exact check` refuses a token with a `-exact-platform-color()`.
+A token can name a colour of iOS, macOS or the web, and ends with the colours for every other host:
+
+```text
+theme
+  board.line = -exact-platform-color(web CanvasText, light-dark(#30b0c7, #40c8e0))
+```
+
+`color("board.line")` gives a surface on the web `CanvasText`. On every native host the surface and a
+box take the last argument, here `light-dark(#30b0c7, #40c8e0)`. That includes iOS and macOS, also
+when the token names one of their colours, such as `ios systemTealColor`. For a colour that follows
+the person's device, pass a role: `color("-exact-label")` is the system's label colour on iOS and
+macOS, and comes from the wallpaper's palette on Android.
 
 ## Hear fingers, the mouse and keys
 

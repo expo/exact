@@ -240,6 +240,18 @@ impl Shadow {
         }
     }
 
+    /// A whole box blurred, and not a shadow of it.
+    pub(crate) fn blurred(of: Shape, deviation: f64, group: u32, colour: [u8; 4]) -> Self {
+        let mut out = Self::new(of, 2. * deviation as f32, of, group, colour);
+        // It is cut out of a pixel of the first cell, where nothing shows.
+        let [x, y] = out.origin.map(|at| at as f32);
+        out.of = Shape {
+            edges: [x, y, x + 1., y + 1.],
+            ..Shape::default()
+        };
+        out
+    }
+
     /// The deviation of its blur, in device pixels.
     pub(crate) fn deviation(&self) -> f64 {
         f64::from_bits(self.mask.deviation) * f64::from(self.cell)
