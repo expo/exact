@@ -84,6 +84,7 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
     }
     let smooth = contract::compile(include_str!("mail/smooth.contract")).unwrap();
     let selected = select_for_plan(&smooth, &MacosAppConfig::defaults_for("smooth"), true);
+    assert!(selected.worker_engine);
     assert!(emit_links(&selected).1.contains("extension MacLineWheel"));
     for axis in ["scrollLeft", "scrollTop"] {
         let plan = contract::compile(&format!(
