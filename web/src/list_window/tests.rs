@@ -262,15 +262,18 @@ fn a_snapping_strip_of_mixed_widths_is_windowed_where_the_app_sets_its_direction
         let compiled = contract::compile(&source).unwrap();
         let mut plan = Plan::new(&compiled);
         plan.facts.route_options.hosted = hosted;
-        let windowed = !windows(&plan).is_empty();
-        windowed
+        let leftward = windows(&plan).values().next().map(|window| window.leftward);
+        leftward
     };
-    let mixed = "width=(90 + i % 5 * 30)";
-    assert!(window(false, "", mixed));
-    assert!(!window(false, r#"direction="rtl""#, mixed));
-    // The page around an embedded app sets the direction.
-    assert!(!window(true, "", mixed));
-    assert!(window(true, "", "width=120"));
+    let (mixed, equal) = ("width=(90 + i % 5 * 30)", "width=120");
+    assert_eq!(window(false, "", mixed), Some(false));
+    assert_eq!(window(false, r#"direction="rtl""#, mixed), None);
+    // The page around an embedded app sets the direction that the app does not write.
+    assert_eq!(window(true, "", mixed), None);
+    assert_eq!(window(true, "", equal), Some(true));
+    for item in [mixed, equal] {
+        assert_eq!(window(true, r#"direction="ltr""#, item), Some(false));
+    }
 }
 
 #[test]

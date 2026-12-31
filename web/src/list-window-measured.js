@@ -200,13 +200,13 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }/*}else{*//*}window-kept*/
     /*window-element{*/
     /*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
-      if(rows!==next||invalid||anchor||state.pressed||travel.event.defaultPrevented)travel=null;
+      if(rows!==next||invalid||anchor||state.pressed)travel=null;
       else travel.y=actual;
     }
     // Preserve a jump to the old end only for the tail's first measurement.
     // A change of rows, geometry or scroll position cancels the landing.
     if(state.jump||pending.size){
-      const atEnd=actual>0&&Math.abs(state.total-actual-state.height)<1;
+      const atEnd=actual>0&&Math.abs(state.total+foot()-actual-state.height)<1;
       // A browser that snaps has moved to an item by the time the tail is measured.
       if(travel||port!==node||rows!==next||invalid||anchor||state.pressed||!atEnd/*loose{*/&&!(state.jump&&state.marks)/*}else{*//*}loose*/)state.jump=0;
       else{
@@ -295,13 +295,12 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       if(placing||!travel.done)return travel.y;
       const end=travel.event.key==='End';
       travel=null;
-      return /*loose{*/state.jump=/*}else{*//*}loose*/end?Math.max(0,Math.ceil(state.offsetAt(rows.length)-state.height)):0;
+      return /*loose{*/state.jump=/*}else{*//*}loose*/end?Math.max(0,Math.ceil(state.offsetAt(rows.length)+foot()-state.height)):/*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
     }
     if(state.jump){
       // Placement moves the slots. Only the frame can extend the rail.
-      const y=state.jump;
-      if(!placing/*loose{*/&&!(state.marks&&windowTail(state,y))/*}else{*//*}loose*/)state.jump=0;
-      const end=state.offsetAt(rows.length)-state.height;
+      const y=state.jump,end=state.offsetAt(rows.length)+foot()-state.height;
+      if(!placing/*loose{*/&&!(state.marks&&windowTail(state,y,end))/*}else{*//*}loose*/)state.jump=0;
       // Round toward the end. The scroller clamps to its actual limit.
       if(end>y)return placing?y:Math.ceil(end);
     }
@@ -325,18 +324,26 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   state.empty=i=>/*across{*/{const h=heights.get(rows[i].key);return h===null||h===0&&!state.gap;}/*}else{*/heights.get(rows[i].key)===0/*}across*/;
   /*measured-end{*/state.near=(h,m,c)=>{/*work{*/const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;/*}else{*//*}work*/const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;};/*}else{*//*}measured-end*/state.observer=observer;
   const options={passive:true,signal};
-  /*window-element{*/
-  let travel;
+  /*scroll-keys{*/// A key that would scroll the list does something else in these.
+  const fields='input:not([type=checkbox]),select,textarea,audio,video,[contenteditable]:not([contenteditable=false])';
+  /*}else{*//*}scroll-keys*//*window-element{*/
+  let travel,typed;
+  const foot=()=>parseFloat(getComputedStyle(node).paddingBottom)||0;
   if(port===node&&'onscrollend' in node){
-    const cancel=()=>{travel=null;/*loose{*/if(state.marks)state.jump=0;/*}else{*//*}loose*/};
-    node.addEventListener('keydown',event=>{
-      if(!event.isTrusted)return;
+    const cancel=()=>{travel=typed=null;/*loose{*/if(state.marks)state.jump=0;/*}else{*//*}loose*/};
+    addEventListener('keydown',event=>{
+      if(!event.isTrusted||travel?.event.key===event.key)return;
       cancel();
-      if(event.target!==node||event.isComposing||event.defaultPrevented||
-        event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
-      const forward=event.key==='End'&&node.scrollTop+state.height+1<state.total;
-      if(forward||(event.key==='Home'&&node.scrollTop>0))travel={event};
-    },options);
+      if(/^(Home|End)$/.test(event.key)&&!event.composedPath()[0].closest(fields))typed={event,from:node.scrollTop};
+    },{...options,capture:true});
+    // Only the scroll tells which scroller the key moves: one in a row, this one or one around it.
+    // One that starts much later has another cause.
+    node.addEventListener('scroll',({target,timeStamp})=>{
+      if(!typed)return;
+      const {event,from}=typed,by=node.scrollTop-from;
+      if(target===node&&!event.defaultPrevented&&timeStamp-event.timeStamp<500&&(event.key==='End'?by>0:by<0))travel=typed;
+      typed=null;
+    },{...options,capture:true});
     for(const name of ['blur','wheel','pointerdown','touchstart'])node.addEventListener(name,cancel,options);
   }
   /*}else{*//*}window-element*/
@@ -359,8 +366,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     const {key,target}=event;
     if(event.defaultPrevented||event.metaKey||event.ctrlKey||event.altKey||
       !/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(key)||port===node&&!node.contains(target)||
-      target.closest('input:not([type=checkbox]),select,textarea,audio,video,[contenteditable]:not([contenteditable=false])'+
-        (key===' '?',input,button,summary':'')))return;
+      target.closest(fields+(key===' '?',input,button,summary':'')))return;
     stop();
   },options);
   /*}else{*//*}glides*/scrollTarget.addEventListener('pointerdown',()=>{anchor=undefined;state.pressed=true;},options);

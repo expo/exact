@@ -71,6 +71,14 @@ component App:
 `;
 // Row 52 is the one above a reader who is 30 pixels from the end.
 const growing = measured.slice(0, -1) + ' + (i + first == 52 ? tall : 0))';
+const uneven = 'height=(60 + i * 37 % 7 * 40)';
+/** 1,000 rows, each with a button, a field and a scroller of its own. */
+const controls = (row, list = '') => thread('', row, 1000, list).replace(/^( *)text `Message.*$/m, `$&
+$1button "Reply" height=20 testId=\`reply-\${i}\`
+$1input aria-label="Note" height=20 testId=\`note-\${i}\`
+$1scroll height=20 overflow-y="scroll":
+$1  view height=60:
+$1    button "More" height=20 testId=\`more-\${i}\``);
 const apps = {
   born: thread(both, measured, 60).replace('          else:', '          elif hidden:'),
   growing: thread(both, growing, 60),
@@ -83,6 +91,8 @@ const apps = {
   start: thread('scroll-start="end"', measured, 60),
   follow: thread('scrollFollowEnd=true', measured, 60),
   'follow-short': thread('scrollFollowEnd=true', measured, 3),
+  tall: controls(uneven),
+  'tall-padded': controls(uneven, 'padding-top=12 padding-bottom=20'),
   // A column gives this list its height, and a reply gives it its rows.
   late: thread('scroll-start="end"', measured, 0).replace('height=port', 'flex=1 min-height=0'),
 };
@@ -342,6 +352,58 @@ test('Back restores the reader’s place, and a new visit opens at the end', () 
   expect(Math.abs(place(await read(page), key) - top)).toBeLessThanOrEqual(1);
   await visitAgain(page);
   atEnd(await read(page), 59);
+}));
+
+/** Runs `move` and waits until the list has left its place and rests, for at most 300 frames. */
+const moves = async (page, move) => {
+  const { y } = await read(page);
+  await move();
+  await page.getByTestId('list').evaluate(async (node, from) => {
+    for (let last, still = 0, n = 0; still < 20 && n < 300; n++) {
+      await new Promise(requestAnimationFrame);
+      still = node.scrollTop === last && last !== from ? still + 1 : 0;
+      last = node.scrollTop;
+    }
+  }, y);
+};
+const go = (page, key) => moves(page, () => page.keyboard.press(key));
+for (const mode of ['release', 'development']) for (const name of ['tall', 'tall-padded'])
+  test(`the End key reaches the last of 1,000 rows taller than their estimate: ${name} ${mode}`, () => open(name, mode, async page => {
+    const gap = name === 'tall-padded' ? 20 : 0;
+    const focus = () => page.getByTestId('list').evaluate(node => { node.tabIndex = -1; node.focus({ preventScroll: true }); });
+    for (const aim of [
+      // A click in a row that takes no focus leaves the key to the page.
+      () => page.getByText('Message 1', { exact: true }).click(),
+      () => page.getByTestId('reply-2').focus(),
+      focus,
+    ]) {
+      await aim();
+      await go(page, 'End');
+      atEnd(await read(page), 999, gap);
+      // WebKit sends the next key to the row that was clicked, which has left the page.
+      await focus();
+      await go(page, 'Home');
+      const { y, rows } = await read(page);
+      expect([y, rows[0].key]).toEqual([0, 0]);
+    }
+    await go(page, 'End');
+    // A list without `scrollFollowEnd` leaves the reader where they are.
+    const { y } = await read(page);
+    await press(page, 'send');
+    expect((await read(page)).y).toBe(y);
+  }));
+
+test('a field and a scroller in a row keep the End key', () => open('tall', 'release', async page => {
+  for (const [control, y] of [['note-2', 3000], ['more-2', 6000]]) {
+    await scrollTo(page, 0);
+    await page.getByTestId(control).focus();
+    await page.keyboard.press('End');
+    await frames(page);
+    expect((await read(page)).y, control).toBe(0);
+    // The end of a later scroll does not send the list to its last row.
+    await moves(page, () => scrollTo(page, y));
+    expect((await read(page)).rows.at(-1).key, control).toBeLessThan(200);
+  }
 }));
 
 test('a list that cannot hold its end is refused, and others carry none of its code', () => {
