@@ -11,14 +11,15 @@ use std::{
     time::Duration,
 };
 use uniform::{
-    hovered, Colours, Layer, LayerMemory, Lines, Memory, Picture, RowLine, Scheme, Shape, Shows,
-    Sight, Size, State, Use,
+    hovered, Colours, Layer, LayerMemory, Lines, Memory, RowLine, Scheme, Shape, Shows, Sight,
+    Size, State, Use,
 };
 pub(super) use uniform::{Look, Other};
 
 mod eased;
 mod fonts;
 mod moving;
+mod pictures;
 #[cfg(all(test, feature = "context-menus"))]
 mod tests;
 mod views;
@@ -26,6 +27,7 @@ mod words;
 use eased::Eased;
 pub(super) use eased::{End, Plays, SIDES};
 use moving::{Brush, Moves, Moving, Parts};
+pub(super) use pictures::File;
 #[cfg(any(feature = "videos", feature = "surfaces"))]
 pub(super) use views::redraw;
 use views::{View, Views};
@@ -33,27 +35,6 @@ pub(super) use words::Words;
 
 /// How long nothing is drawn before the memory for the next scroll goes.
 const REST: Duration = Duration::from_secs(1);
-
-/// A picture's file. The renderer decodes it for each size that a box shows it in.
-pub(super) struct File(Arc<Vec<u8>>);
-
-impl uniform::Encoded for File {
-    fn decode(&self) -> Picture {
-        match api::own_still(&self.0, (u32::MAX, u32::MAX)) {
-            Ok(still) => Picture {
-                size: [still.raster.width, still.raster.height],
-                pixels: still.raster.rgba.into(),
-            },
-            Err(why) => {
-                eprintln!("Linux cannot show a picture: {why}");
-                Picture {
-                    size: [1; 2],
-                    pixels: vec![0; 4].into(),
-                }
-            }
-        }
-    }
-}
 
 /// What a frame shows, and what a transition eases in it.
 #[derive(Default)]
@@ -94,7 +75,7 @@ impl Part {
 pub(super) struct Painter {
     reader: uniform::Reader<File>,
     /// The file that the reader has of each source.
-    files: HashMap<String, Arc<Vec<u8>>>,
+    files: HashMap<String, File>,
     scale: f32,
     /// The boxes with a motion that had tiles of their own, each with its generation.
     moved: HashSet<(u32, u32)>,
@@ -138,13 +119,22 @@ impl Painter {
             named
         });
         for row in rows.iter().filter(|row| row.kind != 2) {
-            let Some((file, (width, height))) = cache.file(&row.source) else {
+            let Some((file, size)) = cache.file(&row.source, palette.dark) else {
                 continue;
             };
-            let same = |known: &Arc<Vec<u8>>| Arc::ptr_eq(known, file);
-            if !self.files.get(&row.source).is_some_and(same) {
-                self.files.insert(row.source.clone(), file.clone());
-                reader.picture(&row.source, [width, height], File(file.clone()));
+            if self
+                .files
+                .get(&row.source)
+                .is_some_and(|known| known.is(&file))
+            {
+                continue;
+            }
+            self.files.insert(row.source.clone(), file.clone());
+            match file {
+                File::Still(_) => reader.picture(&row.source, size, file),
+                File::Drawing(..) => {
+                    reader.reduced_picture(&row.source, size, [i32::MAX as u32; 2], file)
+                }
             }
         }
         let scheme = match palette.dark {

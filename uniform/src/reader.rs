@@ -121,7 +121,8 @@ impl<P> Reader<P> {
         self.new.push((number, Kept::Page(picture)));
     }
 
-    /// Fit the original in the box, but enlarge from the pixels the host supplied.
+    /// Fit the original in the box, but enlarge from the pixels the host supplied. [`i32::MAX`] is for one
+    /// that the host draws at any size.
     #[cfg(feature = "reduced-pictures")]
     pub fn reduced_picture(
         &mut self,
