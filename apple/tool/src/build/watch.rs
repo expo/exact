@@ -164,7 +164,7 @@ pub(super) fn package(
     let_or_return!(Some(entry) = &ctx.own.watch => Ok(()));
     let watch = Watch {
         entry,
-        product: &plan(ctx.app_dir, entry)?,
+        product: &plan(ctx.app_dir, entry, ctx.options.development)?,
         phone,
         entitlements: Some(entitlements),
         simulator: ctx.options.simulator,
@@ -187,16 +187,20 @@ fn script(
     app: &Path,
     plan: &exact_plan::Plan,
     manifest: &contract::Manifest,
+    development: bool,
 ) -> std::result::Result<Script, String> {
-    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest};
+    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest, PublicEnv};
     let worker = manifest.placement("typescript", "watchos")? == "worker";
-    let env = if manifest.json.get("env").is_some() {
-        // The phone plan records public settings used as Contract API bases.
-        let (_, map) = contract::compile_path_mapped(&app.join("app.contract"))
-            .map_err(|error| error.message)?;
-        app_bytecode::public_env(app, &map, "watchos.ts")?
+    let settings = manifest.app_settings(app)?;
+    // The phone's entries can read the settings that this one does not.
+    let names: Vec<_> = settings.keys().cloned().collect();
+    let env = PublicEnv::for_app(settings, names);
+    let mode = if development {
+        BuildMode::Development {
+            skip_typecheck: false,
+        }
     } else {
-        Default::default()
+        BuildMode::Release
     };
     let built = build_app(
         &BuildRequest {
@@ -206,7 +210,7 @@ fn script(
             expected_sources: &exact_core_plan::app_sources(plan),
             dep_root: None,
             grants: Default::default(),
-            mode: BuildMode::Release,
+            mode,
         },
         &env,
     )
@@ -249,6 +253,24 @@ impl Product {
         push_rustflags(args, &flags);
     }
 
+    /// The C header of the driver, and the conditions that select its calls.
+    fn declarations(&self, args: &mut Vec<String>) -> Result<String> {
+        let mut header = fs::read_to_string(root().join("apple/include/Session.h"))?;
+        header.push_str(native_views::calls::HEADER);
+        if self.app_code || self.script.as_ref().is_some_and(|s| s.worker) {
+            header.push_str(swift_hooks::row_raster::APP_WORKER_HEADER);
+            args.extend(strings(&["-D", "WATCH_APP_CODE"]));
+        }
+        if let Some(script) = &self.script {
+            args.extend(strings(&["-D", "WATCH_IBEX"]));
+            if !script.worker {
+                header.push_str(swift_hooks::row_raster::IBEX_CARRIER_C_HEADER);
+                header.push_str("bool exact_ibex_carrier_pump_session(void *, void *);\n");
+            }
+        }
+        Ok(header)
+    }
+
     pub fn uses_purpose(&self, key: &str) -> bool {
         self.modules.purposes.contains_key(key)
     }
@@ -287,6 +309,7 @@ impl Product {
 pub fn compile(
     app: &Path,
     entry: &contract::WatchEntry,
+    development: bool,
 ) -> std::result::Result<Product, Vec<contract::CompileError>> {
     let mut modules = modules::Modules::default();
     let mut script_module = None;
@@ -298,7 +321,16 @@ pub fn compile(
         |plan| {
             let manifest = contract::Manifest::read(app).map_err(|why| why.to_string())?;
             if app.join("watchos.ts").is_file() {
-                script_module = Some(script(app, plan, &manifest)?);
+                let built = script(app, plan, &manifest, development).map_err(|why| {
+                    match app_code::detect_all_for(app, app_code::Host::Watchos).as_deref() {
+                        Ok([(lang, _), ..]) => format!(
+                            "{why}\nWith a watchos.ts, the watch entry takes all its sources from it and none from {}.",
+                            lang.file_name()
+                        ),
+                        _ => why,
+                    }
+                })?;
+                script_module = Some(built);
                 return Ok(());
             }
             let langs = app_code::detect_all_for(app, app_code::Host::Watchos)?;
@@ -342,8 +374,9 @@ pub fn compile(
     })
 }
 
-pub(crate) fn plan(app: &Path, entry: &contract::WatchEntry) -> Result<Product> {
-    compile(app, entry).map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))
+pub(crate) fn plan(app: &Path, entry: &contract::WatchEntry, development: bool) -> Result<Product> {
+    compile(app, entry, development)
+        .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))
 }
 
 /// Build the watch app of an iPhone app on a simulator that does not carry it.
@@ -483,19 +516,7 @@ impl Watch<'_> {
         ));
         modules.link(work, swift_cache_root, &sdk, &triple, &mut args)?;
         let header = work.join("Watch.h");
-        let mut declarations = fs::read_to_string(root().join("apple/include/Session.h"))?;
-        declarations.push_str(native_views::calls::HEADER);
-        if product.app_code || product.script.as_ref().is_some_and(|s| s.worker) {
-            declarations.push_str(swift_hooks::row_raster::APP_WORKER_HEADER);
-            args.extend(strings(&["-D", "WATCH_APP_CODE"]));
-        }
-        if let Some(script) = &product.script {
-            args.extend(strings(&["-D", "WATCH_IBEX"]));
-            if !script.worker {
-                declarations.push_str(swift_hooks::row_raster::IBEX_CARRIER_C_HEADER);
-                declarations.push_str("bool exact_ibex_carrier_pump_session(void *, void *);\n");
-            }
-        }
+        let mut declarations = product.declarations(&mut args)?;
         if product.app_code {
             declarations.push_str(app_code::HEADER);
             if product.app_http {

@@ -978,7 +978,8 @@ Change the view's `column gap=18 padding=6:` to `list gap=16 padding=6:` so it c
 Add `progress value=fraction max=1 height=10` just below `text title`. With the two built-in
 sets, the first Done press fills half the bar, even with the phone off.
 
-Export all the watch's app sources from `watchos.ts`. Both entries can import shared helpers.
+Export all the watch's app sources from `watchos.ts`. With that file, the watch entry takes none
+from compiled app code such as `app.rs`. Both entries can import shared helpers.
 Read a public build setting as `import.meta.env.NAME` and list the name in `app.json` under
 `env`. Its value ships in the binary.
 Keep state in Contract. Each resource or mutation call starts with fresh module state.

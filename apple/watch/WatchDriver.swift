@@ -449,21 +449,36 @@ private final class Session {
     }
   #endif
 
+  #if WATCH_APP_CODE
+    private func pump() throws {
+      guard let worker, exact_mac_calls_pump(worker, raw) else {
+        let error = string { exact_session_error(raw, $0) }
+        throw WatchRefusal(error.isEmpty ? "Watch app code pump failed." : error)
+      }
+    }
+  #endif
+
   func take(activated: Bool = false) throws -> WatchFrame? {
     #if WATCH_MODULES
       requests += watchRequests(raw, activated: activated)
     #endif
     #if WATCH_APP_CODE
-      guard let worker, exact_mac_calls_pump(worker, raw) else {
-        let error = string { exact_session_error(raw, $0) }
-        throw WatchRefusal(error.isEmpty ? "Watch app code pump failed." : error)
-      }
-    #elseif WATCH_IBEX
-      _ = exact_ibex_carrier_pump_session(raw, carrier)
-    #endif
-    #if WATCH_APP_CODE || WATCH_IBEX
+      try pump()
       #if WATCH_MODULES
+        // A reply can issue another call, which the next pump sends only after it is collected.
         requests += watchRequests(raw, activated: false)
+        try pump()
+      #endif
+    #elseif WATCH_IBEX
+      #if WATCH_MODULES
+        // A reply can issue another call, which the next pump answers only after it is collected.
+        var turns = 0
+        while turns < 64, exact_ibex_carrier_pump_session(raw, carrier) {
+          requests += watchRequests(raw, activated: false)
+          turns += 1
+        }
+      #else
+        _ = exact_ibex_carrier_pump_session(raw, carrier)
       #endif
     #endif
     guard let revision = exact_session_take(raw) else { return nil }

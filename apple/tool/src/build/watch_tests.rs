@@ -1,5 +1,16 @@
 use super::*;
 
+fn compile(
+    app: &Path,
+    entry: &contract::WatchEntry,
+) -> std::result::Result<Product, Vec<contract::CompileError>> {
+    super::compile(app, entry, true)
+}
+
+fn plan(app: &Path, entry: &contract::WatchEntry) -> Result<Product> {
+    super::plan(app, entry, true)
+}
+
 #[test]
 fn the_watch_app_names_its_iphone_app() {
     let mut phone = PlistOptions::minimal("dev.exact.workout", "Workout");
@@ -291,22 +302,8 @@ fn watch_swift_product() {
 fn watch_replies_and_retirement() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    let dir = app.join("modules/probe");
-    fs::create_dir_all(dir.join("watchos")).unwrap();
     fs::write(app.join("app.json"), r#"{"packages":["local/probe"]}"#).unwrap();
-    fs::write(
-        dir.join("module.contract"),
-        "type Reading = { id: int }
-module:
-  read readID() -> int
-  async save() -> Reading
-  stream readings: Reading latest-value
-  stream numbers: int lossless(2)
-",
-    )
-    .unwrap();
-    let tests = root().join("apple/tool/tests/watch");
-    fs::copy(tests.join("Probe.swift"), dir.join("watchos/Probe.swift")).unwrap();
+    probe_module(app);
     let mut modules = modules::Modules::default();
     let plan = contract::compile("component Test:\n  view:\n    text \"Test\"\n").unwrap();
     modules.select(app, &plan, "local/probe").unwrap();
@@ -320,12 +317,118 @@ module:
         "-o",
         app.join("exercise").to_str().unwrap(),
     ]));
+    let tests = root().join("apple/tool/tests/watch");
     args.push(tests.join("Replies.swift").display().to_string());
     run_swift(&args, app).unwrap();
     assert_eq!(
         crate::run_in(app, "./exercise", &[]).unwrap(),
         "destroy\nclosed"
     );
+}
+
+/// A native watch package beside `watchos.ts`.
+fn probe_module(app: &Path) {
+    let dir = app.join("modules/probe");
+    fs::create_dir_all(dir.join("watchos")).unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "type Reading = { id: int }
+module:
+  read readID() -> int
+  async save() -> Reading
+  stream readings: Reading latest-value
+  stream numbers: int lossless(2)
+",
+    )
+    .unwrap();
+    let source = root().join("apple/tool/tests/watch/Probe.swift");
+    fs::copy(source, dir.join("watchos/Probe.swift")).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links the watch driver, a native package and watchos.ts for the Mac"]
+fn a_call_that_follows_a_typescript_reply_runs_beside_a_native_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    probe_module(app);
+    fs::write(
+        app.join("watch.contract"),
+        r#"use readID from "local/probe"
+component Wrist:
+  resource first = next(0) as shape number
+  resource second = next(first) as shape number
+  resource third = next(second) as shape number
+  resource id = readID() as shape number
+  view:
+    text `last ${third}`
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("watchos.ts"),
+        "export function next(n: number): number { return n + 1; }",
+    )
+    .unwrap();
+    let sdk = sdk_tool("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
+    let triple = "arm64-apple-macos26";
+    let mac = Platform {
+        target: "aarch64-apple-darwin",
+        ..platform(true)
+    };
+    let (header, scene) = scene_headers(false, false, false, false, false, false);
+    fs::write(app.join("Scene.h"), header).unwrap();
+    fs::write(app.join("Scene.swift"), scene).unwrap();
+    for placement in ["main", "worker"] {
+        let manifest = json!({
+            "app": {"id": "org.example.follow", "name": "Follow"},
+            "packages": ["local/probe"],
+            "typescript": {"platforms": {"watchos": {"placement": placement}}},
+            "watch": {"source": "watch.contract", "component": "Wrist"},
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let entry = contract::Manifest::read(app).unwrap().watch().unwrap();
+        let product = plan(app, &entry.unwrap()).unwrap();
+        fs::write(app.join("watch.plan"), product.plan.encode()).unwrap();
+        fs::write(
+            app.join("watch.ibc"),
+            &product.script.as_ref().unwrap().bytes,
+        )
+        .unwrap();
+        let mut args = swift_link::optimized_module("FollowUps", "5", &sdk, triple);
+        product
+            .modules
+            .link(app, app, &sdk, triple, &mut args)
+            .unwrap();
+        fs::write(
+            app.join("Watch.h"),
+            product.declarations(&mut args).unwrap(),
+        )
+        .unwrap();
+        for path in [
+            app.join("Scene.swift"),
+            root().join("apple/watch/WatchDriver.swift"),
+            root().join("apple/tool/tests/watch/FollowUps.swift"),
+            std::path::absolute(session(&mac, &product).unwrap()).unwrap(),
+        ] {
+            args.push(path.display().to_string());
+        }
+        let program = app.join("follow");
+        args.extend(strings(&[
+            "-I",
+            app.to_str().unwrap(),
+            "-import-objc-header",
+            app.join("Watch.h").to_str().unwrap(),
+            "-o",
+            program.to_str().unwrap(),
+        ]));
+        run_swift(&args, app).unwrap();
+        let shown = crate::run_in(app, "./follow", &[]).unwrap();
+        assert_eq!(shown, "last 3", "{placement}");
+        fs::write(app.join("watch.ibc"), b"invalid bytecode").unwrap();
+        let shown = crate::run_in(app, "./follow", &[]).unwrap();
+        assert!(shown.starts_with("refused: "), "{placement}: {shown}");
+    }
 }
 
 #[test]
@@ -1110,8 +1213,10 @@ fn watch_typescript_workout() {
 }
 
 #[test]
-#[ignore = "checks the phone and watch entries with the TypeScript tools"]
-fn watch_public_setting_counts_in_both_entries() {
+fn watch_typescript_reads_settings_and_the_build_mode_and_refuses_what_it_cannot_run() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path();
     fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.workout","name":"Workout"},"env":["WORKOUT_LABEL"],"watch":{"source":"watch.contract","component":"Wrist"}}"#).unwrap();
@@ -1147,4 +1252,38 @@ fn watch_public_setting_counts_in_both_entries() {
         initial.bytes,
         plan(app, &entry).unwrap().script.unwrap().bytes
     );
+
+    let ts = app.join("watchos.ts");
+    fs::write(
+        &ts,
+        "declare const process: { env: { NODE_ENV?: string } };\nexport function title() { return process.env.NODE_ENV ?? ''; }",
+    )
+    .unwrap();
+    // The watch entry compiles while the phone's does not, so each reports its own errors.
+    fs::write(app.join("app.contract"), "component").unwrap();
+    for (development, mode) in [(true, "development"), (false, "production")] {
+        let product = super::plan(app, &entry, development).unwrap();
+        let bytes = product.script.unwrap().bytes;
+        assert!(
+            bytes.windows(mode.len()).any(|s| s == mode.as_bytes()),
+            "{mode}"
+        );
+    }
+
+    let refusal = || compile(app, &entry).err().unwrap()[0].message.clone();
+    fs::write(
+        app.join("app.rs"),
+        "exact_app::export!(App: title);\n#[derive(Default)]\nstruct App;\n",
+    )
+    .unwrap();
+    fs::write(&ts, "export function other() { return ''; }").unwrap();
+    let message = refusal();
+    assert!(message.contains("none from app.rs"), "{message}");
+    fs::write(
+        &ts,
+        "import { read } from 'exact:secrets';\nexport function title() { void read('token'); return ''; }",
+    )
+    .unwrap();
+    let message = refusal();
+    assert!(message.contains("local calls only"), "{message}");
 }

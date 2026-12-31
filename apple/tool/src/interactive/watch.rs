@@ -130,7 +130,7 @@ impl WatchApp {
             }
         };
         self.missing = None;
-        let plan = watch::plan(app, &entry)?;
+        let plan = watch::plan(app, &entry, true)?;
         let given = watch::given(phone)?;
         let binary = carried
             .as_ref()
