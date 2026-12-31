@@ -225,7 +225,7 @@ macro_rules! structs {
 }
 structs! {
     FetchAssertion { prefix, method, check }
-    NameSpans { extents, names, sources, margin_values, expressions, collections, vnext }
+    NameSpans { authored_root, extents, names, sources, margin_values, expressions, collections, vnext }
     CollectionSyntax { declarations, writes, reads }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }
@@ -291,7 +291,9 @@ structs! {
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
-    MutationDecl { name, shape, mode, refreshes, then, failed, span }
+    MutationDecl { name, shape, mode, keep, closes, refreshes, then, failed, span }
+    MutationKeep { ms, owner, span }
+    MutationClose { source, ms, span }
     Param { name, ty, span }
     Action { name, params, requires, body, span }
     Task { name, kind, gate, key, timer, options, span }

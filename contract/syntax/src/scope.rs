@@ -633,6 +633,12 @@ impl<'a> Rewriter<'a> {
         }
         for m in mutations {
             self.ty(&mut m.shape)?;
+            if let Some(owner) = m.keep.as_mut().and_then(|k| k.owner.as_mut()) {
+                self.expr(owner)?;
+            }
+            if let Some(close) = &m.closes {
+                self.source(&close.source, close.span);
+            }
         }
         for a in &mut *actions {
             self.params(&mut a.params)?;

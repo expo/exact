@@ -1067,6 +1067,10 @@ impl Links {
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_kept_mutations)]
+            if key == "table.kept_mutations" {
+                return Some(Lower::Metadata);
+            }
             #[cfg(exact_restoration_state)]
             if key == "table.restoration_state" {
                 return Some(Lower::Metadata);
