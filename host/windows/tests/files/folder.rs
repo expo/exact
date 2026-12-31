@@ -8,6 +8,12 @@ mod names;
 #[path = "selection.rs"]
 mod selection;
 
+/// The mouse, or the menu key, asks for a context menu.
+fn asked(at: Option<(i32, i32)>) -> exact_windows::Input {
+    use exact_windows::{Held, Input, PointerType};
+    Input::Context(at, Held::NONE, PointerType::Mouse)
+}
+
 #[test]
 fn seeded_paired_arrows_need_one_root_and_the_same_focus() {
     use exact_windows::{Display, Held, Input};
@@ -1244,7 +1250,7 @@ fn hourly_seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     click(&mut display, "selection");
     assert_eq!(display.host.text("detail"), None);
     let row = point(&display, "open-1");
-    display.dispatch(Input::Context(Some(row)), show).unwrap();
+    display.dispatch(asked(Some(row)), show).unwrap();
     assert_eq!(
         display.host.text("detail").as_deref(),
         Some("Morning    /    Enter to open")
@@ -1267,14 +1273,14 @@ fn hourly_seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     display.host.invoke_shortcut(&menu, 0).unwrap();
     assert_eq!(display.host.text("entry-0").as_deref(), Some("Breakfast"));
     key(&mut display, "Home", plain, false);
-    display.dispatch(Input::Context(None), show).unwrap();
+    display.dispatch(asked(None), show).unwrap();
     let file = display.host.shortcut().unwrap();
     assert_eq!(file.actions[0], ("Preview".into(), true));
     display.host.invoke_shortcut(&file, 0).unwrap();
     display.dispatch(Input::Tick, show).unwrap();
     settle(&mut display);
     assert_eq!(display.host.text("content").as_deref(), Some("tea"));
-    display.dispatch(Input::Context(None), show).unwrap();
+    display.dispatch(asked(None), show).unwrap();
     let hide = display.host.shortcut().unwrap();
     assert_eq!(hide.actions[0], ("Hide preview".into(), true));
     display.host.invoke_shortcut(&hide, 0).unwrap();
@@ -1282,7 +1288,7 @@ fn hourly_seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     assert_eq!(display.host.text("content"), None);
     filter(&mut display, "Morn");
     key(&mut display, "ArrowDown", plain, false);
-    display.dispatch(Input::Context(None), show).unwrap();
+    display.dispatch(asked(None), show).unwrap();
     let folder = display.host.shortcut().unwrap();
     display.host.invoke_shortcut(&folder, 0).unwrap();
     display.dispatch(Input::Tick, show).unwrap();

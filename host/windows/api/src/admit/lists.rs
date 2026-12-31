@@ -175,6 +175,7 @@ pub(super) const EVENTS: &[EventKind] = {
         Pointermove,
         Pointerup,
         Pointercancel,
+        Contextmenu,
         Pan,
         Panrelease,
         Pancancel,
@@ -199,6 +200,7 @@ pub(super) const POINTER: &[EventKind] = &[
     EventKind::Pointermove,
     EventKind::Pointerup,
     EventKind::Pointercancel,
+    EventKind::Contextmenu,
 ];
 
 /// The `scrollIntoView` that names a row by its key.

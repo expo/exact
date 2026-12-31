@@ -1,7 +1,7 @@
 //! `pointerdown`, `pointermove` and `pointerup` without a window (LLP 1271.005 D12).
 #![cfg(feature = "standard")]
 mod support;
-use exact_windows::{Button, Held, Input, Input::*};
+use exact_windows::{Button, Held, Input, Input::*, PointerType};
 use exact_windows_app::Standard;
 
 type Display = exact_windows::Display<Standard>;
@@ -402,7 +402,7 @@ fn seeded_a_wheel_or_a_second_button_leaves_a_drag_alone() {
     );
     let second = [
         ("wheel", Wheel(20, 30, 20.)),
-        ("button", Context(Some((20, 30)))),
+        ("button", Context(Some((20, 30)), NONE, PointerType::Mouse)),
     ];
     for (name, late) in second {
         let mut display = open(&source);
@@ -1011,4 +1011,161 @@ fn targets_follow_horizontal_scroll_without_a_scroll_handler() {
         targets.push(display.host.text("log").unwrap_or_default());
     }
     assert_eq!(targets, ["first;second;", "first;second;"]);
+}
+
+#[test]
+fn seeded_a_context_menu_says_where_and_how_it_was_asked() {
+    // The card is a box from (20, 10) with a border of 2.
+    let source = r#"component App:
+  state log = ""
+  action ask(e: PointerEvent):
+    log = `${e.target} ${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY} ${e.button} ${e.buttons} ${e.pressure} ${e.pointerType}${e.isPrimary ? " primary" : ""}${e.shiftKey ? " shift" : ""}${e.getModifierState("ScrollLock") ? " scroll" : ""}`
+  action go:
+    log = "press"
+  view:
+    column align-items="start" width=200 height=200:
+      scroll width=200 height=120:
+        column id="card" margin-left=20 margin-top=10 width=120 height=300 border-width=2 border-style="solid" border-color="black" contextmenu=ask:
+          button "Open" id="open" width=60 height=20 press=go
+          button "Off" id="off" width=60 height=20 disabled=true press=go
+          box id="space" width=60 height=20
+      text log testId="log"
+"#;
+    let held = Held {
+        shift: true,
+        locks: exact_core_plan::POINTER_SCROLL_LOCK,
+        ..NONE
+    };
+    for (scale, dpi) in [(1, 96), (2, 192)] {
+        let mut display = open_at(source, dpi);
+        let mut asks = |at: Option<(i32, i32)>, held, pointer| {
+            let at = at.map(|(x, y)| (x * scale, y * scale));
+            send(&mut display, [Context(at, held, pointer)]);
+            display.host.text("log").unwrap()
+        };
+        assert_eq!(
+            asks(Some((30, 20)), held, PointerType::Mouse),
+            "open 8,8 30,20 2 0 0 mouse shift scroll"
+        );
+        assert_eq!(
+            asks(Some((30, 40)), NONE, PointerType::Pen),
+            "off 8,28 30,40 2 0 0 pen"
+        );
+        assert_eq!(
+            asks(Some((40, 60)), NONE, PointerType::Touch),
+            "space 18,48 40,60 -1 0 0 touch"
+        );
+        // A key asks at the middle of the focused control.
+        let open = display.host.find("open").unwrap();
+        display.host.set_focus(Some(open));
+        send(
+            &mut display,
+            [Expose, Context(None, held, PointerType::Mouse)],
+        );
+        assert_eq!(
+            display.host.text("log").unwrap(),
+            "open 30,10 52,22 -1 0 0 mouse scroll"
+        );
+        send(&mut display, [Wheel(30 * scale, 60 * scale, 15.)]);
+        send(
+            &mut display,
+            [Context(
+                Some((30 * scale, 20 * scale)),
+                NONE,
+                PointerType::Mouse,
+            )],
+        );
+        assert_eq!(
+            display.host.text("log").unwrap(),
+            "off 8,23 30,20 2 0 0 mouse",
+            "after a scroll"
+        );
+        // The button lies from -3 to 17, and a key asks in the part that shows.
+        send(&mut display, [Context(None, NONE, PointerType::Mouse)]);
+        assert_eq!(
+            display.host.text("log").unwrap(),
+            "open 30,11.5 52,8.5 -1 0 0 mouse"
+        );
+        // A control that is wholly scrolled away asks for nothing.
+        send(
+            &mut display,
+            [
+                Wheel(30 * scale, 60 * scale, 30.),
+                Context(None, NONE, PointerType::Pen),
+            ],
+        );
+        assert_eq!(
+            display.host.text("log").unwrap(),
+            "open 30,11.5 52,8.5 -1 0 0 mouse"
+        );
+    }
+}
+
+#[test]
+fn seeded_a_waiting_context_menu_does_not_reach_a_replacement() {
+    let source = |after: &str| {
+        format!(
+            r#"component App:
+  state log = "none"
+  state old = true
+  action ask(what: string):
+    log = what
+  action change:
+    old = false
+  view:
+    column align-items="start" width=200 height=200:
+      if old:
+        box width=100 height=40 contextmenu=ask("old")
+      if !old:
+        {after}
+      text log testId="log" position="absolute" top=140 left=0
+      button press=change testId="change" position="absolute" top=180 left=0 width=40 height=20:
+        text "x"
+"#
+        )
+    };
+    let bodies = [
+        r#"box width=100 height=40 contextmenu=ask("new")"#,
+        r#"box width=60 height=30 contextmenu=ask("new")"#,
+    ];
+    for body in bodies {
+        let mut display = open(&source(body));
+        let waiting = Context(Some((20, 20)), NONE, PointerType::Mouse);
+        let late = display.targets().capture(waiting);
+        let change = display.host.find("change").unwrap();
+        display.host.set_focus(Some(change));
+        send(&mut display, [Stroke("Enter", NONE, false)]);
+        assert!(display.deliver(late, |frame, _| Ok(frame)).unwrap());
+        assert_eq!(display.host.text("log").unwrap(), "none", "{body}");
+        send(&mut display, [waiting]);
+        assert_eq!(display.host.text("log").unwrap(), "new", "{body}");
+    }
+}
+
+#[test]
+fn seeded_a_field_keeps_the_context_menu_from_the_element_around_it() {
+    let source = r#"component App:
+  state log = "none"
+  action ask(what: string):
+    log = what
+  view:
+    column align-items="start" width=200 height=200 contextmenu=ask("page"):
+      input value="Note" aria-label="Note" testId="note" width=100 height=30
+      textarea value="More" aria-label="More" testId="more" width=100 height=40
+      box width=100 height=30
+      text log testId="log"
+"#;
+    let mut display = open(source);
+    let press = |y| Context(Some((20, y)), NONE, PointerType::Mouse);
+    let key = Context(None, NONE, PointerType::Mouse);
+    for (y, field) in [(15, "note"), (50, "more")] {
+        send(&mut display, [press(y)]);
+        assert_eq!(display.host.text("log").unwrap(), "none", "{field}");
+        let node = display.host.find(field).unwrap();
+        display.host.set_focus(Some(node));
+        send(&mut display, [Expose, press(y), key]);
+        assert_eq!(display.host.text("log").unwrap(), "none", "{field} focused");
+    }
+    send(&mut display, [press(85)]);
+    assert_eq!(display.host.text("log").unwrap(), "page");
 }

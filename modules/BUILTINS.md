@@ -16,7 +16,7 @@ nothing.
 | Built-in | Web | iOS | Android | macOS | Linux | Windows |
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
-| `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
+| `exactDelivery` | Build fields | Yes | Build fields | Yes | Yes | No |
 | [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
 | `canOpenURL` | No | Standalone only | No | Standalone only | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
@@ -501,7 +501,7 @@ including a preview installed on a phone, returns `false`. The flag works
 without `delivery.json` and stays the same across updates. Android, macOS
 and Linux refuse a shape that names `production`.
 
-On iOS, add a signed [`delivery.json`](../toolchain/guides/app.md) beside
+On iOS and macOS, add a signed [`delivery.json`](../toolchain/guides/app.md) beside
 `app.contract` to use `deliveryCheck()` or read `checkStatus`. The app
 checks automatically after its first frame. Check Now uses the same
 origin and joins any check in progress. A verified update runs on the
@@ -519,7 +519,7 @@ component App:
       button "Check Now" press=check
       text release.checkStatus
       if release.staged:
-        text "Update ready on next launch"
+        text "Restart to update"
 ```
 
 `checkStatus` starts at `"idle"`, becomes `"checking"`, then reports
@@ -530,7 +530,7 @@ leaves any earlier selection in place. `staged` tells you whether a
 different release is selected. `seq` identifies the running release,
 with zero for the embedded app.
 
-Android and macOS refuse `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
+Android refuses `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
 
 ```contract
 type Delivery = {
@@ -619,9 +619,9 @@ release reaches the app.
 |---|---|---|---|
 | `version`, `buildNumber` | `string` | The installed app or web publication | |
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
-| `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
-| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with the refusal reader. Otherwise `false`, including on the web | |
-| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS without the refusal reader | Web |
+| `checkStatus` | `string` | Progress of automatic and manual checks on iOS and macOS, `"idle"` on Linux. Built Android apps refuse it at launch even though `exact check` accepts it | Web, and iOS or macOS without `delivery.json` |
+| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS. Otherwise `false`, including on the web | |
+| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS unless the app also reads `staged`, `checkStatus`, `refusedReason` or `refusedSeq`, or calls `deliveryCheck()` | Web |
 | `refusedReason` | `string` | Why the device last refused an update | Web |
 | `refusedSeq` | `number` | Sequence of the refused update, or 0 if unknown | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |

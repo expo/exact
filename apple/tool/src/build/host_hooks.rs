@@ -119,6 +119,15 @@ impl SwiftHooks {
 
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
+        if self.platform_paint {
+            crate::build::emit_platform_paint(
+                false,
+                self.backdrop_colour,
+                self.colour_scopes,
+                self.uniform,
+                out,
+            );
+        }
         if self.press_detail {
             let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);
             let _ = writeln!(out, "let sendsPressCaps = {}", self.press_caps);

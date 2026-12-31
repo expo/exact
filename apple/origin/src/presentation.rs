@@ -27,7 +27,7 @@ pub(super) struct Presentation {
     #[cfg(exact_native)]
     identity: ShownIdentity,
     #[cfg(feature = "app-modules")]
-    modules: Box<ModuleCalls>,
+    modules: Box<Modules>,
     error: String,
     output: Vec<u8>,
     #[cfg(any(test, feature = "timer"))]
@@ -366,6 +366,8 @@ impl Presentation {
 
     fn prune(&mut self) {
         let engine = &mut self.started.engine.0;
+        #[cfg(all(feature = "app-modules", exact_host_appkit))]
+        self.modules.input_tickets.record(engine.engine());
         engine.forget_turns(engine.next_turn_index());
     }
 
@@ -405,6 +407,14 @@ type ModuleCalls = exact_apple_session::app_modules::Pending<
 >;
 
 #[cfg(feature = "app-modules")]
+#[derive(Default)]
+struct Modules {
+    pending: ModuleCalls,
+    #[cfg(exact_host_appkit)]
+    input_tickets: exact_apple_session::app_modules::InputTickets,
+}
+
+#[cfg(feature = "app-modules")]
 mod modules {
     use super::*;
     use exact_apple_session::app_modules::{provider_reply, Cancel, Receive};
@@ -418,7 +428,7 @@ mod modules {
         ) -> (T, bool) {
             let engine = &mut self.started.engine.0;
             let before = engine.next_turn_index();
-            let result = run(&mut self.modules, engine.engine_mut());
+            let result = run(&mut self.modules.pending, engine.engine_mut());
             engine.settle(before);
             let changed = before != engine.next_turn_index();
             self.post_released();
@@ -428,25 +438,34 @@ mod modules {
     }
 
     entry!(exact_origin_modules_take(s, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
-        if s.started.engine.0.collection_opening() {
+        let opening = s.started.engine.0.collection_opening();
+        #[cfg(exact_host_appkit)]
+        let tickets = s.modules.input_tickets.take(activated, opening);
+        if opening {
             return;
         }
-        let (notices, _) = s.module_turn(|calls, engine| calls.collect(engine, activated));
+        let (notices, _) = s.module_turn(|calls, engine| {
+            #[cfg(exact_host_appkit)]
+            return calls.collect_input(engine, &tickets);
+            #[cfg(not(exact_host_appkit))]
+            calls.collect(engine, activated)
+        });
         for notice in notices {
             notice.send(owner, receive, cancel);
         }
     });
 
     entry!(exact_origin_modules_live(s, ticket: u64) -> bool {
-        s.modules.accepts(s.started.engine.0.engine(), ticket)
+        s.modules.pending.accepts(s.started.engine.0.engine(), ticket)
     });
 
     entry!(exact_origin_modules_issuer(s, ticket: u64, len: &mut usize) -> *const u8 {
-        let name = s.modules.issuer(s.started.engine.0.engine(), ticket);
+        let name = s.modules.pending.issuer(s.started.engine.0.engine(), ticket);
         *len = name.map_or(0, str::len);
         name.map_or(ptr::null(), str::as_ptr)
     });
 
+    #[cfg(not(exact_host_appkit))]
     entry!(exact_origin_modules_retire(s, ticket: u64) -> bool {
         s.module_turn(|calls, engine| calls.retire(engine, ticket)).0
     });
@@ -494,7 +513,7 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
                 if s.started.engine.0.collection_opening() {
                     return Ok(Vec::new());
                 }
-                Ok(std::mem::take(&mut s.modules.ordinary))
+                Ok(std::mem::take(&mut s.modules.pending.ordinary))
             }
             #[cfg(not(feature = "app-modules"))]
             {
