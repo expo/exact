@@ -1101,8 +1101,15 @@ fn prepare_use<'a>(
                     &[],
                     &mut callbacks,
                 );
-            } else if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+            } else if let Some(Expr::Call(action, held, _)) = child.map().get(&t.timer.1) {
                 task.timer.1.clone_from(action);
+                ctx.framed_task_calls.push((
+                    action.clone(),
+                    held.iter()
+                        .map(|e| with_lets(e.clone(), &ctx.lets))
+                        .collect(),
+                    owner,
+                ));
             }
             ctx.framed_tasks.push(task);
         }
@@ -1147,11 +1154,8 @@ fn prepare_use<'a>(
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),
-            resources: subst
-                .resources
-                .filter(|r| r.row_operation.is_some())
-                .cloned()
-                .unwrap_or_default(),
+            // A screen reads a value by visit, but status calls still name the lifted resource.
+            resources: subst.resources.cloned().unwrap_or_default(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
             exposes: c

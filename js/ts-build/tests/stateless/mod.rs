@@ -116,8 +116,11 @@ fn seeded_only_confined_bytecode_admits_computed_keys() {
         assert_eq!(manifest["runtime_keys"]["node_modules/lookup"], 3);
     }
     fs::copy(package.join("index.ts"), app.path().join("app.ts")).unwrap();
-    let refusal = device(false, req.expected_sources).unwrap_err();
-    assert!(refusal.contains("[<dynamic>]"), "{refusal}");
+    assert!(device(false, req.expected_sources)
+        .unwrap()
+        .starts_with(b"XAC1"));
+    assert!(device(true, &[]).unwrap().starts_with(b"XSC1"));
+    assert!(native_product(&req, &env, true).is_err());
 
     fs::write(
         app.path().join("app.ts"),
@@ -463,4 +466,95 @@ export async function run(): Promise<number> {
         .unwrap_err()
         .to_string();
     assert!(refusal.contains("net.websocket"), "{refusal}");
+}
+
+#[test]
+fn seeded_lazy_app_dispatch_checks_the_loaded_module_in_confined_bytecode() {
+    if resolve_tools_or_skip("app dispatcher").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("logic.ts"),
+        r#"
+        const labels: Record<string, string> = {fr: "Bonjour"};
+        export function label(code: string) {
+            if (typeof window === "undefined") return labels[code] ?? code;
+            return window.location.origin + globalThis.document.cookie.split(";")[0];
+        }
+    "#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        r#"
+        const call = <M extends Record<string, (...args: string[]) => string>, K extends keyof M>(
+            load: () => Promise<M>, key: K
+        ) => async (...args: Parameters<M[K]>) => (await load())[key](...args);
+        export const run = call(() => import("./logic"), "label");
+    "#,
+    )
+    .unwrap();
+    let [esm, manifest, hex] = driver_output(serde_json::json!({
+        "app_dir": app.path(), "sources": ["run"],
+        "contract_dts": "export interface TypeScriptSources { run(code: string): Promise<string> }",
+        "dev": false, "skip_typecheck": false, "stateless_native": true
+    }))
+    .unwrap();
+    assert!(esm.is_none());
+    assert!(hex.unwrap().starts_with("58534331"));
+    let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+    assert!(manifest["runtime_keys"]["app"].as_u64().unwrap() >= 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn seeded_mounted_package_keeps_its_exports() {
+    use std::{fs, os::unix::fs::symlink};
+    if resolve_tools_or_skip("mounted package exports").is_none() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    let package = root.path().join("env");
+    fs::create_dir_all(package.join(".generated")).unwrap();
+    fs::create_dir_all(app.join("node_modules")).unwrap();
+    symlink("../../env", app.join("node_modules/env")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"typescript":{"sources":{"tables":"../env/.generated"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"exports":{"./prices":"./.generated/table.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join(".generated/table.ts"),
+        "export const price = 19",
+    )
+    .unwrap();
+    let build = |path: &str| {
+        fs::write(
+            app.join("app.ts"),
+            format!("import {{price}} from '{path}'; export function run() {{ return price }}"),
+        )
+        .unwrap();
+        run_driver(serde_json::json!({
+            "app_dir": app, "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): number }",
+            "dev": true, "skip_typecheck": true, "stateless_native": true
+        }))
+    };
+    let hidden = build("env/.generated/table").unwrap_err();
+    assert_eq!(hidden["code"], "contract-ts-bundle", "{hidden}");
+    assert!(
+        hidden["message"]
+            .as_str()
+            .unwrap()
+            .contains("env/.generated/table"),
+        "{hidden}"
+    );
+    build("env/prices").unwrap();
 }

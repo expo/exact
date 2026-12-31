@@ -495,7 +495,7 @@ impl SourceMap {
                 matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
                     || self.shares_files_on(plan, host)
             })
-            .map_or_else(Default::default, |m| crate::grants::share(m))
+            .map_or_else(Default::default, |m| crate::grants::share(m, host))
     }
 
     /// The manifest selected for this compilation and its input bytes.

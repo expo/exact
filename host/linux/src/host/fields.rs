@@ -21,6 +21,21 @@ impl<
         Ok(())
     }
 
+    /// Whether the field hears `paste`, and then whether its action reads the HTML.
+    pub fn pastes(&self, node: u32) -> Option<bool> {
+        self.engine.terminal_pastes(node)
+    }
+
+    /// Tell the field's action about a paste. True means that the action keeps the text out.
+    pub fn paste(&mut self, node: u32, text: &str, html: Option<&str>) -> Result<bool, String> {
+        self.prevented = false;
+        if self.accepts_text(node) {
+            self.engine.terminal_paste(node, text, html)?;
+            self.settle()?;
+        }
+        Ok(std::mem::take(&mut self.prevented))
+    }
+
     pub fn enter_marked(&mut self, node: u32, text: String) -> Result<(), String> {
         if self.record_text(node, &text) {
             self.engine.terminal_marked(node, &text)?;
