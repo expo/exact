@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// Events of one socket come one after another. Event 6 frees the context, last.
 type Event = unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize);
 
-/// The first two lines are the original URL and the numeric peer. Subprotocols follow.
+/// The first two lines are the original URL and the comma-separated numeric peers. Subprotocols follow.
 /// Only the account door can append a NUL and the Authorization header value.
 pub type Open = unsafe extern "C" fn(*const u8, usize, *const c_void, Event) -> *mut c_void;
 
@@ -62,10 +62,10 @@ pub struct Socket {
 // The handle takes commands from any thread.
 unsafe impl Send for Socket {}
 
-/// The name identifies the server to TLS and HTTP. Only the peer may be dialed.
+/// The name identifies the server to TLS and HTTP. Only the checked peers may be dialed.
 pub struct Destination {
     url: String,
-    peer: SocketAddr,
+    peers: Vec<SocketAddr>,
 }
 
 impl Destination {
@@ -95,8 +95,8 @@ impl Route {
         let lines = exact_js_ibex::socket_grants(module).map_err(|e| e.to_string())?;
         let grants = SocketGrants::parse(&lines)?;
         Ok(Self(Arc::new(move |url| {
-            let peer = grants.peer(&url, &resolve)?;
-            Ok(Destination { url, peer })
+            let peers = grants.addresses(&url, &resolve)?;
+            Ok(Destination { url, peers })
         })))
     }
 
@@ -129,7 +129,12 @@ impl Transport {
             ));
             return None;
         }
-        let mut head = format!("{}\n{}", destination.url, destination.peer);
+        use std::fmt::Write;
+        let mut head = destination.url.clone();
+        for (i, peer) in destination.peers.iter().enumerate() {
+            head.push(if i == 0 { '\n' } else { ',' });
+            write!(head, "{peer}").unwrap();
+        }
         for protocol in protocols {
             head.push('\n');
             head.push_str(protocol);

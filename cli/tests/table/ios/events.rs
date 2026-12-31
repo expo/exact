@@ -399,6 +399,80 @@ fn a_pan_that_starts_at_one_side() {
 }
 
 #[test]
+fn an_element_that_stops_the_pan_around_it() {
+    let check = |host: &str, part: &str| {
+        let source = format!(
+            r#"component App:
+  state x = 0
+  action drag(dx: number, dy: number):
+    x = x + dx
+  action reset:
+    x = 0
+  view:
+    column pan=drag:
+      {part}
+"#
+        );
+        let manifest = br#"{"app":{"id":"dev.exact.panel","name":"Panel"}}"#;
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0.findings
+    };
+    for host in ["web", "ios", "macos", "android"] {
+        for part in [
+            r#"button "Reset" press=reset -exact-pan-start="none""#,
+            r#"link "Help" href="https://example.org/help" -exact-pan-start="none""#,
+            r#"row -exact-pan-start="none" height=20"#,
+            r#"column -exact-pan-start="none" height=20"#,
+            r#"box -exact-pan-start=(x > 0 ? "none" : "auto") height=20"#,
+        ] {
+            let findings = check(host, part);
+            assert!(findings.is_empty(), "{host} {part} {findings:?}");
+        }
+    }
+    for (host, part, remedy) in [
+        (
+            "web",
+            r#"scroll -exact-pan-start="none" height=40"#,
+            "button or link",
+        ),
+        (
+            "web",
+            r#"text "A" -exact-pan-start="none""#,
+            "Put this element in a `box`",
+        ),
+        (
+            "web",
+            r#"box gesture="tap(taps=2)" dblclick=reset -exact-pan-start="none""#,
+            "Put this element in a `box`",
+        ),
+        (
+            "web",
+            r#"box pan=drag -exact-pan-start="none""#,
+            "write `pan=(off ? none : action)`",
+        ),
+        (
+            "web",
+            r#"box -exact-pan-start=(x > 0 ? "none" : "left 9px")"#,
+            "needs a layout `pan` handler",
+        ),
+        (
+            "linux",
+            r#"box -exact-pan-start="none""#,
+            "Remove `-exact-pan-start`, or target web",
+        ),
+    ] {
+        let findings = check(host, part);
+        assert!(
+            findings.iter().any(|f| f.message.contains(remedy)),
+            "{host} {part} {findings:?}"
+        );
+    }
+}
+
+#[test]
 fn keyboard_context_and_accessory_need_uikit() {
     for (attribute, role) in [
         ("-exact-keyboard-context", "definition"),

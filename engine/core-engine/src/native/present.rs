@@ -223,7 +223,8 @@ pub(in super::super) fn transform(
                 tr.touch_action &= !4;
             }
             #[cfg(any(exact_layout_pan, exact_canvas_pans))]
-            if tr.touch_action & 4 != 0 {
+            if tr.touch_action & (4 | exact_core_plan::presentation::PAN_STOP) != 0 {
+                tr.touch_action &= !exact_core_plan::presentation::PAN_STOP;
                 if let Some(data) = row.properties.carried() {
                     if let Some(data) = crate::carried::column_text(data.as_ref(), PropId::Dataset)
                     {

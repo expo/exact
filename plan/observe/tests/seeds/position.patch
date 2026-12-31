@@ -1,0 +1,11 @@
+--- a/plan/observe/src/persist.rs
++++ b/plan/observe/src/persist.rs
+@@ -157,7 +157,7 @@
+                 let mut out = Vec::new();
+                 for id in row.fields.iter() {
+                     let field = plan.field(id);
+-                    let value = match fields.iter().position(|(n, _)| n == plan.str(field.name)) {
++                    let value = match row.fields.iter().position(|f| f == id) {
+                         Some(i) => fields[i].1.convert(plan, field.ty, &values[i])?,
+                         None => missing(plan, id)?,
+                     };

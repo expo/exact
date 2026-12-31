@@ -1,11 +1,12 @@
 use super::*;
 
 impl TextNode {
-    fn members(&self) -> [bool; 3] {
+    fn members(&self) -> [bool; 4] {
         [
             self.layout.is_some_and(|l| l.parent.is_some()),
             self.properties.navigates(),
             self.properties.has_string(StringProperty::Id),
+            self.properties.has_string(StringProperty::TestId),
         ]
     }
 }
@@ -37,6 +38,14 @@ impl ReaderProjection {
     /// Visit the nodes with an `id`.
     pub fn for_each_named(&self, f: impl FnMut(&TextNode)) {
         self.for_each_in(Members::Named, f);
+    }
+    /// Visit the nodes with a `testId` in slot order, each with its number and that name.
+    pub fn for_each_tested(&self, mut f: impl FnMut(SlotId, u32, &str)) {
+        self.for_each_in(Members::Tested, |node| {
+            if let Some(name) = node.properties.string(StringProperty::TestId) {
+                name.with_str(|name| f(node.id, node.number, name));
+            }
+        });
     }
     fn for_each_in(&self, set: Members, mut f: impl FnMut(&TextNode)) {
         self.visit_in(set, |node| {
@@ -71,7 +80,7 @@ impl ReaderProjection {
         &self,
         id: SlotId,
         compare: impl FnOnce(&TextNode) -> bool,
-    ) -> (Option<bool>, Option<(u32, [bool; 3])>) {
+    ) -> (Option<bool>, Option<(u32, [bool; 4])>) {
         self.nodes
             .at(id.slot, |h| {
                 let row = self.nodes.read_row(h);
@@ -148,6 +157,10 @@ impl ReaderProjection {
 
     pub fn epoch(&self) -> u64 {
         self.epoch
+    }
+    /// Moves with each node that comes, goes or changes with a test identifier, and with no other.
+    pub fn names(&self) -> u64 {
+        self.names
     }
     pub fn len(&self) -> u32 {
         self.nodes.len()
@@ -298,18 +311,32 @@ impl ReaderProjection {
     pub(crate) fn set(
         &mut self,
         slot: u32,
-        prior: Option<(u32, [bool; 3])>,
+        prior: Option<(u32, [bool; 4])>,
         node: Option<TextNode>,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
     ) -> Result<Option<Handle<TextNode>>, CoreFault> {
         if slot >= SLOT_LIMIT {
             return Err(CoreFault::OutOfBounds);
         }
+        let name = |node: &TextNode| {
+            let name = node.properties.string(StringProperty::TestId)?;
+            Some((node.id, node.number, name))
+        };
+        let tested = prior.is_some_and(|(_, sets)| sets[Members::Tested as usize]);
+        let named = tested.then(|| self.nodes.at(slot, |h| name(&self.nodes.read_row(h))));
+        if named.flatten().flatten() != node.as_ref().and_then(name) {
+            self.names += 1;
+        }
         let old_number = prior.map(|(number, _)| number);
         let new_entry = node.as_ref().map(|n| (n.number, n.id));
-        let before = prior.map_or([false; 3], |(_, sets)| sets);
-        let after = node.as_ref().map_or([false; 3], TextNode::members);
-        let sets = [Members::Directed, Members::Pane, Members::Named];
+        let before = prior.map_or([false; 4], |(_, sets)| sets);
+        let after = node.as_ref().map_or([false; 4], TextNode::members);
+        let sets = [
+            Members::Directed,
+            Members::Pane,
+            Members::Named,
+            Members::Tested,
+        ];
         for (set, (old, present)) in sets.into_iter().zip(before.into_iter().zip(after)) {
             if old != present {
                 self.sets
