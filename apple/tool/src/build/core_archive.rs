@@ -125,16 +125,18 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if streams {
         force(&mut args, "EXACT_EVENT_STREAMS", &plan.event_streams);
     }
-    if plan.worker_haptics {
-        features.push(
-            if query {
-                "exact-apple-inputs/worker-haptics"
-            } else {
-                "worker-haptics"
-            }
-            .to_owned(),
-        );
-    }
+    // The worker is in these archives.
+    let worker = [
+        (plan.worker_haptics, "worker-haptics"),
+        (
+            plan.uniform && matches!(piece, "inputs" | "shown"),
+            "uniform",
+        ),
+    ];
+    features.extend(selected(worker).map(|name| match query {
+        true => format!("exact-apple-{piece}/{name}"),
+        false => name.to_owned(),
+    }));
     if !features.is_empty() {
         args.extend(["--features".into(), features.join(",")]);
     }
@@ -424,6 +426,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_graphemes"),
         (true, "exact_editor_find"),
         (true, "exact_apple_backdrop"),
+        (true, "exact_backdrop_colour"),
         (true, "exact_resource_usage"),
         (true, "exact_glass_availability"),
         (true, "exact_screen_turn"),
@@ -493,6 +496,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_pointer_titles"),
         (true, "exact_access_options"),
         (true, "exact_list_rotors"),
+        (true, "exact_glass_unions"),
         (true, "exact_window_rotors"),
         (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
@@ -717,6 +721,7 @@ pub struct CoreArchivePlan {
     pub mac_table: bool,
     pub mac_save: bool,
     pub mac_meter: bool,
+    pub mac_combobox: bool,
     pub mac_access_sets: bool,
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
@@ -747,6 +752,7 @@ pub struct CoreArchivePlan {
     pub field_graphemes: bool,
     pub editor_find: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub popover_side: bool,
     pub text_popover: bool,
     pub modal_panels: bool,
@@ -849,6 +855,7 @@ pub struct CoreArchivePlan {
     pub slider_neutral: bool,
     pub select_push: bool,
     pub list_rotors: bool,
+    pub glass_unions: bool,
     pub window_rotors: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
@@ -1117,6 +1124,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.pointer_titles, "exact_pointer_titles"),
         (plan.access_options, "exact_access_options"),
         (plan.list_rotors, "exact_list_rotors"),
+        (plan.glass_unions, "exact_glass_unions"),
         (plan.window_rotors, "exact_window_rotors"),
         (plan.uikit.route_motion, "exact_route_motion"),
         (plan.accessibility_actions, "exact_accessibility_actions"),
@@ -1141,6 +1149,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.frame_counts, "exact_zero_frames"),
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),
+        (plan.backdrop_colour, "exact_backdrop_colour"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
         (plan.modal_panels, "exact_popovers"),
@@ -1161,6 +1170,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
+        (mac && plan.mac_combobox, "exact_mac_combobox"),
         (mac && plan.mac_access_sets, "exact_access_sets"),
         (
             mac && plan.mac_sidebar_sections,

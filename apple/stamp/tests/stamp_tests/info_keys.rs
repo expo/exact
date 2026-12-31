@@ -163,3 +163,134 @@ fn only_an_accent_that_follows_a_dial_has_its_plist_key() {
         );
     }
 }
+
+#[test]
+fn swift_code_info_plist_and_entitlements_merge_without_duplicates_and_resolve_env() {
+    std::env::set_var("EXACT_TEST_APPLE_GMS_KEY", "AIza-secret-test-key");
+    let manifest = contract::Manifest {
+        json: serde_json::json!({
+            "app": { "id": "dev.exact.apple5", "name": "Apple5" },
+            "open_url": { "schemes": ["maps"] },
+            "host": {
+                "ios": {
+                    "localNetworking": "Base local net",
+                    "associatedDomains": ["applinks:example.com"],
+                    "appGroups": ["group.dev.exact.base"],
+                    "appTransportSecurity": { "allowsLocalNetworking": true }
+                }
+            },
+            "code": {
+                "swift": {
+                    "infoPlist": {
+                        "GMSApiKey": { "env": "EXACT_TEST_APPLE_GMS_KEY" },
+                        "UIBackgroundModes": ["bluetooth-central"],
+                        "LSApplicationQueriesSchemes": ["tel", "maps"],
+                        "NSLocalNetworkUsageDescription": "Custom Swift local net",
+                        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true }
+                    },
+                    "entitlements": {
+                        "com.apple.security.application-groups": ["group.dev.exact.extra"],
+                        "com.apple.developer.associated-domains": ["webcredentials:example.com"],
+                        "com.apple.developer.nfc.readersession.formats": ["NDEF"]
+                    },
+                    "watchos": {
+                        "entitlements": {
+                            "com.apple.developer.healthkit": true
+                        }
+                    }
+                }
+            }
+        }),
+        ..contract::Manifest::default()
+    };
+
+    let mut opts = PlistOptions::minimal("dev.exact.apple5", "Apple5")
+        .with_manifest(&manifest)
+        .unwrap();
+    opts.add_background_modes(["fetch".to_owned()]);
+    let xml = render_info_plist(&opts);
+    assert!(xml.contains("AIza-secret-test-key"), "{xml}");
+    assert!(xml.contains("<string>fetch</string>"), "{xml}");
+    assert!(xml.contains("<string>bluetooth-central</string>"), "{xml}");
+    assert!(xml.contains("<string>maps</string>"), "{xml}");
+    assert!(xml.contains("<string>tel</string>"), "{xml}");
+    assert!(xml.contains("Custom Swift local net"), "{xml}");
+    assert!(!xml.contains("Base local net"), "{xml}");
+
+    // Every top-level <key> in Info.plist MUST be unique.
+    let keys = top_level_keys(&xml);
+    let unique: std::collections::BTreeSet<&String> = keys.iter().collect();
+    assert_eq!(
+        keys.len(),
+        unique.len(),
+        "duplicate top-level keys in Info.plist: {keys:?}\n{xml}"
+    );
+
+    // Entitlements must union array entitlements without duplicate <key>s.
+    let ents = exact_apple_stamp::plist::Entitlements::new(
+        &manifest,
+        "dev.exact.apple5",
+        SdkTarget::Device,
+        false,
+        false,
+        false,
+    );
+    let ent_xml = ents.plist(false);
+    let ent_keys = top_level_keys(&ent_xml);
+    let ent_unique: std::collections::BTreeSet<&String> = ent_keys.iter().collect();
+    assert_eq!(
+        ent_keys.len(),
+        ent_unique.len(),
+        "duplicate top-level keys in entitlements.plist: {ent_keys:?}\n{ent_xml}"
+    );
+    assert!(ent_xml.contains("group.dev.exact.base"), "{ent_xml}");
+    assert!(ent_xml.contains("group.dev.exact.extra"), "{ent_xml}");
+    assert!(ent_xml.contains("applinks:example.com"), "{ent_xml}");
+    assert!(ent_xml.contains("webcredentials:example.com"), "{ent_xml}");
+    assert!(
+        ent_xml.contains("com.apple.developer.nfc.readersession.formats"),
+        "{ent_xml}"
+    );
+
+    // watchOS entitlements must inherit `code.swift.watchos.entitlements`.
+    let watch_ents = ents.watch_app(&manifest);
+    let watch_xml = watch_ents.plist(false);
+    assert!(
+        watch_xml.contains("<key>com.apple.developer.healthkit</key><true/>"),
+        "watch_app missing code.swift.watchos.entitlements:\n{watch_xml}"
+    );
+
+    // Missing env var and invalid XML 1.0 characters must fail loudly.
+    let missing_env = serde_json::json!({
+        "code": { "swift": { "infoPlist": { "ApiKey": { "env": "EXACT_TEST_DEFINITELY_UNSET_ENV" } } } }
+    });
+    let err = exact_apple_stamp::plist::swift_code_dict(&missing_env, "ios", "infoPlist")
+        .err()
+        .expect("missing env var in code.swift.infoPlist must fail");
+    assert!(err.contains("EXACT_TEST_DEFINITELY_UNSET_ENV"), "{err}");
+
+    let bad_xml = serde_json::json!({
+        "code": { "swift": { "infoPlist": { "Bad": "has\u{0007}bell" } } }
+    });
+    let err_xml = exact_apple_stamp::plist::swift_code_dict(&bad_xml, "ios", "infoPlist")
+        .err()
+        .expect("XML 1.0 forbidden control character in code.swift.infoPlist must fail");
+    assert!(err_xml.contains("U+0007"), "{err_xml}");
+    #[cfg(target_os = "macos")]
+    for (label, doc) in [
+        ("Info.plist", &xml),
+        ("entitlements.plist", &ent_xml),
+        ("watch.entitlements", &watch_xml),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join(label);
+        fs::write(&path, doc).unwrap();
+        let lint = std::process::Command::new("/usr/bin/plutil")
+            .args(["-lint", "-s"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(lint.success(), "plutil -lint failed for {label}:\n{doc}");
+    }
+    std::env::remove_var("EXACT_TEST_APPLE_GMS_KEY");
+}

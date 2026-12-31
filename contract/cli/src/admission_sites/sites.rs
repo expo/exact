@@ -91,7 +91,7 @@ impl SourceMap {
         {
             errors.push(Self::return_default_error(target, span));
         }
-        errors.extend(crate::module_targets::detent_change_refusal(
+        errors.extend(crate::module_targets::event_target_refusal(
             full,
             target,
             Some(map),
@@ -254,7 +254,21 @@ impl SourceMap {
         if target == "web" {
             return self.resolve_refusals(errors);
         }
-        if matches!(target, "ios" | "macos" | "android") {
+        if target == "windows" {
+            for (&call, &span) in &sites.share_pictures {
+                if !skips_share(full, call, target, !reads.is_empty()) {
+                    errors.push(refusal(
+                        "share-file-target",
+                        span,
+                        "`windows` cannot share a picture of an element yet. Share it only where \
+                         the `canSharePictures` field of `exactPage()` is true, or share an app \
+                         file or text."
+                            .into(),
+                    ));
+                }
+            }
+        }
+        if matches!(target, "ios" | "macos" | "android" | "windows") {
             let mut unavailable = BTreeSet::new();
             let mut denied = BTreeSet::new();
             for (&call, paths) in &sites.share_files {
@@ -265,7 +279,9 @@ impl SourceMap {
                     unavailable.extend(paths.iter().map(|(span, _)| *span));
                 } else {
                     for (span, path) in paths {
-                        if !crate::grants::share_permitted(&reads, path) {
+                        if !crate::grants::share_permitted(&reads, path)
+                            || target == "windows" && !path.starts_with("app:/data/")
+                        {
                             denied.insert(*span);
                         }
                     }
@@ -282,12 +298,16 @@ impl SourceMap {
                     ),
                 ));
             }
+            let roots = match target {
+                "windows" => "`app:/data`",
+                _ => "`app:/data`, `app:/cache` or `app:/tmp`",
+            };
             for span in denied {
                 errors.push(refusal(
                     "share-file-target",
                     span,
                     format!(
-                        "`{target}` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` \
+                        "`{target}` needs an app file under {roots} \
                          with a matching `fs.read` grant in app.json. Add a line such as \
                          `fs.read app:/data` to `grants`, or share the contents with `text=`."
                     ),

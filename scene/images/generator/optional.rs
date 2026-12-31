@@ -90,6 +90,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         return named("suggestions");
     }
     [
+        "mac_combobox",
         "text_language",
         "scroll_clip",
         "hover_look",
@@ -98,8 +99,10 @@ pub(super) fn keeps(row: &Value) -> bool {
         "text_size_limit",
         "text_line_ink",
         "inset_clip",
+        "backdrop_colour",
         "shared_labels",
         "route_motion",
+        "glass_unions",
         "box_edges",
         "mac_meter",
         "image_fade",
@@ -115,9 +118,12 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "audio");
     #[cfg(not(exact_inset_clip))]
     omit(&mut selected, &["tables"], "inset_clip");
+    omit(&mut selected, &["tables"], "mac_combobox");
     omit(&mut selected, &["tables"], "focus_look");
+    omit(&mut selected, &["tables"], "backdrop_colour");
     omit(&mut selected, &["tables"], "shared_labels");
     omit(&mut selected, &["tables"], "route_motion");
+    omit(&mut selected, &["tables"], "glass_unions");
     #[cfg(not(exact_box_edges))]
     omit(&mut selected, &["tables"], "box_edges");
     omit(&mut selected, &["tables", "records"], "field_decorations");

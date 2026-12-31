@@ -463,6 +463,66 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
         ent_xml.contains("<key>com.apple.security.device.bluetooth</key><true/>"),
         "{ent_xml}"
     );
+
+    // Overlapping `code.swift.{infoPlist, entitlements}` must never emit duplicate `<key>`s.
+    write(
+        "app.json",
+        r#"{
+            "app":{"id":"dev.exact.macswift","name":"MacSwift"},
+            "host":{"macos":{"appTransportSecurity":{"allowsLocalNetworking":true}}},
+            "code":{
+                "swift":{
+                    "infoPlist":{
+                        "NSAppTransportSecurity":{"NSAllowsArbitraryLoads":true}
+                    },
+                    "entitlements":{
+                        "com.apple.security.application-groups":["group.dev.exact.extra"],
+                        "keychain-access-groups":["$(AppIdentifierPrefix)dev.exact.shared"]
+                    }
+                }
+            }
+        }"#,
+    );
+    let overlap_cfg = MacosAppConfig::load(dir.path()).unwrap();
+    let overlap_plist = crate::plist::render_info_plist(&overlap_cfg).unwrap();
+    assert_eq!(
+        overlap_plist
+            .matches("<key>NSAppTransportSecurity</key>")
+            .count(),
+        1,
+        "duplicate NSAppTransportSecurity key:\n{overlap_plist}"
+    );
+    let overlap_ent = crate::plist::bundle_entitlements_with_extra(
+        &Default::default(),
+        &overlap_cfg.bundle_id,
+        false,
+        &["group.dev.exact.base"],
+        Some(&overlap_cfg.bundle_id),
+        &overlap_cfg.swift_entitlements,
+    );
+    assert_eq!(
+        overlap_ent
+            .matches("<key>com.apple.security.application-groups</key>")
+            .count(),
+        1,
+        "duplicate application-groups key:\n{overlap_ent}"
+    );
+    assert_eq!(
+        overlap_ent
+            .matches("<key>keychain-access-groups</key>")
+            .count(),
+        1,
+        "duplicate keychain-access-groups key:\n{overlap_ent}"
+    );
+    assert!(
+        overlap_ent.contains("group.dev.exact.base"),
+        "{overlap_ent}"
+    );
+    assert!(
+        overlap_ent.contains("group.dev.exact.extra"),
+        "{overlap_ent}"
+    );
+    assert!(overlap_ent.contains("dev.exact.shared"), "{overlap_ent}");
 }
 
 #[test]

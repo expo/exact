@@ -805,3 +805,190 @@ fn an_element_offers_the_buttons_that_it_names() {
         "a button that left"
     );
 }
+
+#[test]
+fn an_own_spinbutton_has_a_value_that_a_client_can_set() {
+    let mut display = open(
+        r##"component App:
+  state boxes = 2
+  state most = 9
+  action adjust(key: string):
+    if key == "ArrowUp":
+      boxes = min(most, boxes + 1)
+    elif key == "ArrowDown":
+      boxes = max(0, boxes - 1)
+  action cut:
+    most = 5
+  view:
+    column:
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=boxes aria-valuemin=0 aria-valuemax=most aria-valuetext=(boxes == 1 ? "1 box" : `${boxes} boxes`):
+        text `${boxes}`
+      row role="spinbutton" tabindex=0 keydown=adjust aria-label="Bare" aria-valuenow=boxes:
+        text "Plain"
+      button press=cut:
+        text "Cut"
+"##,
+    );
+    let watch = read(&mut display);
+    let shown = |watch: &Watch, name: &str| {
+        let tree = watch.tree();
+        let e = named(&tree, name);
+        assert_eq!(e.kind, Kind::Spin);
+        (e.value.clone().unwrap(), e.range.unwrap())
+    };
+    let boxes = |now: f64, most: f64, text: &str| (text.to_string(), [now, 0., most, 1., 1.]);
+    assert_eq!(shown(&watch, "Boxes"), boxes(2., 9., "2 boxes"));
+    let endless = [2., f64::NEG_INFINITY, f64::INFINITY, 1., 1.];
+    assert_eq!(shown(&watch, "Bare"), ("2".into(), endless));
+
+    act(&mut display, &watch, "Boxes", Action::Spin(4.));
+    assert_eq!(shown(&watch, "Boxes"), boxes(4., 9., "4 boxes"));
+    act(&mut display, &watch, "Cut", Action::Press);
+    assert_eq!(shown(&watch, "Boxes"), boxes(4., 5., "4 boxes"));
+    // Past the end, the app stops at its own limit.
+    act(&mut display, &watch, "Bare", Action::Spin(8.));
+    assert_eq!(shown(&watch, "Boxes"), boxes(5., 5., "5 boxes"));
+    act(&mut display, &watch, "Boxes", Action::Spin(1.));
+    assert_eq!(shown(&watch, "Boxes"), boxes(1., 5., "1 box"));
+}
+
+#[test]
+fn an_own_spinbutton_that_the_app_takes_away_gets_no_more_keys() {
+    const APP: &str = r##"component App:
+  state boxes = 2
+  state heard = 0
+  state locked = false
+  action adjust(key: string):
+    if boxes == 3:
+      STOP
+    boxes = boxes + 1
+  action hear(key: string):
+    heard = heard + 1
+  view:
+    column keydown=hear:
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=boxes testId="boxes" STATE:
+        text "Plain"
+      text `${boxes} after ${heard}` testId="seen"
+      dialog id="full" aria-label="Full":
+        text `${boxes} after ${heard}`
+"##;
+    for (stop, state) in [
+        ("locked = true", "inert=locked"),
+        ("locked = true", "disabled=locked"),
+        ("locked = true", "display=(locked ? \"none\" : \"flex\")"),
+        (
+            "locked = true",
+            "visibility=(locked ? \"hidden\" : \"visible\")",
+        ),
+        ("showModal(\"full\")", ""),
+    ] {
+        let source = APP
+            .replace("STOP", stop)
+            .replace(" STATE", &format!(" {state}"));
+        let mut display = open(&source);
+        let watch = read(&mut display);
+        act(&mut display, &watch, "Boxes", Action::Spin(8.));
+        let tree = watch.tree();
+        let tree = outline(&tree);
+        let seen = tree.iter().any(|(_, name)| *name == "4 after 0");
+        assert!(seen, "{stop} {state}: {tree:?}");
+    }
+}
+
+const COMBOBOX: &str = include_str!("../../../../contract/reference/docs/recipes/combobox.md");
+
+/// The recipe of the guide, read by a client after each step.
+#[test]
+fn a_combobox_gives_the_focus_to_its_active_option() {
+    let source = COMBOBOX.split_once("```contract\n").unwrap().1;
+    let mut display = open(source.split_once("```").unwrap().0);
+    let watch = read(&mut display);
+    let shown = |watch: &Watch| {
+        let tree = watch.tree();
+        let focused: Vec<_> = tree.items.iter().filter(|e| e.focused).collect();
+        let [focused] = focused[..] else {
+            panic!("{focused:?}")
+        };
+        let field = tree.items.iter().find(|e| e.combo).unwrap();
+        assert_eq!(tree.defers(field.id), focused.id != field.id, "{focused:?}");
+        let lists = tree.controls(field.id);
+        let options = lists.flat_map(|list| {
+            assert_eq!(list.kind, Kind::List);
+            list.children.iter().map(|&at| &tree.items[at as usize])
+        });
+        let options = options.map(|e| {
+            assert_eq!(e.kind, Kind::Option);
+            assert_eq!(e.focused, e.state & exact_scene::state::SELECTED != 0);
+            e.name.clone()
+        });
+        let open = field.state & exact_scene::state::EXPANDED != 0;
+        (focused.name.clone(), open, options.collect::<Vec<_>>())
+    };
+    let is = |name: &str, options: &[&str]| {
+        let options: Vec<_> = options.iter().map(|o| o.to_string()).collect();
+        (name.to_owned(), !options.is_empty(), options)
+    };
+    let id = |watch: &Watch| {
+        let tree = watch.tree();
+        tree.items.iter().find(|e| e.combo).unwrap().id
+    };
+    let ask = |display: &mut _, action| {
+        let display: &mut Display<Standard> = display;
+        let message = display.targets().act(id(&watch), action);
+        display.deliver(message, |frame, _| Ok(frame)).unwrap();
+        shown(&watch)
+    };
+    let all = ["Apricot", "Apple", "Pear", "Plum"];
+    assert_eq!(ask(&mut display, Action::Unfold(true)), is("Apricot", &all));
+    assert_eq!(
+        ask(&mut display, Action::Write("ap".into())),
+        is("Apricot", &all[..2])
+    );
+    let mut key = |name| {
+        send(
+            &mut display,
+            Input::Stroke(name, exact_windows::Held::default(), false),
+        );
+        shown(&watch)
+    };
+    assert_eq!(key("ArrowDown"), is("Apple", &all[..2]));
+    assert_eq!(key("Home"), is("Apricot", &all[..2]));
+    assert_eq!(key("Escape"), is("Fruit", &[]));
+    assert_eq!(key("ArrowDown"), is("Apple", &all[..2]));
+    assert_eq!(key("Enter"), is("Fruit", &[]));
+    assert_eq!(
+        ask(&mut display, Action::Unfold(true)),
+        is("Apple", &["Apple"])
+    );
+    assert_eq!(ask(&mut display, Action::Unfold(false)), is("Fruit", &[]));
+}
+
+/// A field that stays as it is can control another list.
+#[test]
+fn a_list_that_opens_changes_the_field_that_controls_it() {
+    let mut display = open(
+        r#"component App:
+  state shown = false
+  action show:
+    shown = !shown
+  view:
+    column width=240 height=300:
+      input role="combobox" aria-label="Find" aria-expanded=true aria-controls="all" aria-activedescendant="" height=40
+      button "Show" press=show
+      if shown:
+        column id="all" role="listbox" aria-label="Found":
+          text "Plum"
+"#,
+    );
+    let watch = read(&mut display);
+    let before = watch.tree();
+    let id = |name: &str| before.items.iter().find(|e| e.name == name).unwrap().id;
+    let field = id("Find");
+    let message = display.targets().act(id("Show"), Action::Press);
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    let after = watch.tree();
+    assert_eq!(before.at(field), after.at(field));
+    assert_eq!(after.controls(field).count(), 1);
+    assert!(after.changed(&before, field));
+    assert!(!after.changed(&before, id("Show")));
+}

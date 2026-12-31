@@ -346,7 +346,10 @@ pub fn library(name: &str, digest: [u8; 32], bytes: &[u8]) -> Result<PathBuf, St
 pub fn main(
     runner: Runner,
     identity: &'static str,
-    packages: fn() -> Result<Vec<Package>, String>,
+    #[cfg(not(feature = "toast-activation"))] packages: fn() -> Result<Vec<Package>, String>,
+    #[cfg(feature = "toast-activation")] packages: fn(
+        reminders::Activation,
+    ) -> Result<Vec<Package>, String>,
     libraries: &[(&str, [u8; 32])],
     #[cfg(feature = "portable")] embedded: &[u8],
     #[cfg(all(feature = "portable", feature = "app-code"))] app_code: &[u8],
@@ -364,6 +367,13 @@ pub fn main(
     #[cfg(feature = "queries")] names: &'static [&'static str],
     #[cfg(feature = "queries")] queries: fn(&App) -> Result<Queries, String>,
 ) {
+    #[cfg(feature = "toast-activation")]
+    let activation = reminders::Activation::default();
+    #[cfg(feature = "toast-activation")]
+    let packages = {
+        let active = activation.clone();
+        move || packages(active)
+    };
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
@@ -438,6 +448,10 @@ pub fn main(
                 page.surface = Some(library.into());
             }
             load(app, plan, page)?;
+            #[cfg(feature = "toast-activation")]
+            {
+                page.activation = Some(activation);
+            }
             #[cfg(feature = "provider-images")]
             install_decoders(page, decoders);
             #[cfg(feature = "queries")]

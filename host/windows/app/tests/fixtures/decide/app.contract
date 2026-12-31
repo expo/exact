@@ -1,0 +1,34 @@
+component App:
+  state asked = 0
+  state last = "none"
+  state arrivals = 0
+  state shows = true
+  action decide(e: FrameNavigation):
+    preventDefault()
+    asked = asked + 1
+    last = `${e.navigationType} ${e.destination} from ${e.url}`
+    if e.destination == "https://pages.test/two?allow"
+      navigate("page", e.destination)
+    if e.destination == "https://pages.test/two?leave"
+      shows = false
+      navigate("page", e.destination)
+    if e.destination == "https://pages.test/open"
+      openURL(e.destination)
+  action arrived(e: FrameNavigation):
+    arrivals = arrivals + 1
+  action start:
+    navigate("page", "https://pages.test/ways")
+  action turn:
+    navigate("page", "https://pages.test/turn")
+  action back:
+    traverseHistory("page", -1)
+  view:
+    column gap=8:
+      text `Asked ${asked} ${last}`
+      text `${arrivals} arrived`
+      row gap=8:
+        button "Start" press=start testId="start"
+        button "Turn" press=turn testId="turn"
+        button "Return" press=back testId="back"
+      if shows
+        iframe "https://pages.test/ways" id="page" sandbox="allow-scripts" navigate=decide navigatesuccess=arrived width=300 height=200 aria-label="Page" testId="page"

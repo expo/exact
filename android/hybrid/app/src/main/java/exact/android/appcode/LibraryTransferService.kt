@@ -134,7 +134,7 @@ internal class LibraryTransferManager(
             if (reconciled || pruned) persistLocked()
         }
         if (mgrCtx != 0L) {
-            activeManagers[storeFile.absolutePath] = this
+            registerActiveManager(storeFile.absolutePath, this)
         }
     }
 
@@ -268,7 +268,7 @@ internal class LibraryTransferManager(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         if (mgrCtx != 0L) {
-            activeManagers.remove(storeFile.absolutePath, this)
+            unregisterActiveManager(storeFile.absolutePath, this)
         }
         executor.shutdown()
         releaseRef()
@@ -734,6 +734,15 @@ internal class LibraryTransferManager(
         emitUpdate(id, "failed", 0L, null, status, message, emptyList(), null)
     }
 
+    private fun emitUpdateToSelf(payload: ByteArray) {
+        if (mgrCtx == 0L || !acquireRef()) return
+        try {
+            onUpdate(mgrCtx, payload)
+        } finally {
+            releaseRef()
+        }
+    }
+
     private fun emitUpdate(
         id: String,
         kind: String,
@@ -744,39 +753,44 @@ internal class LibraryTransferManager(
         responseHeaders: List<Pair<String, String>>,
         responseBodyBase64: String?,
     ) {
-        if (mgrCtx == 0L || !acquireRef()) return
-        try {
-            val sb = StringBuilder("{")
-            sb.append("\"id\":").append(jsonStr(id))
-            sb.append(",\"kind\":").append(jsonStr(kind))
-            sb.append(",\"bytesDone\":").append(bytesDone)
-            if (bytesTotal != null) sb.append(",\"bytesTotal\":").append(bytesTotal)
-            if (status != null) sb.append(",\"status\":").append(status)
-            if (error != null) sb.append(",\"error\":").append(jsonStr(error))
-            if (responseHeaders.isNotEmpty()) {
-                sb.append(",\"responseHeaders\":").append(encodeHeadersJson(responseHeaders))
-            }
-            if (responseBodyBase64 != null) {
-                sb.append(",\"responseBodyBase64\":").append(jsonStr(responseBodyBase64))
-            }
-            sb.append('}')
-            onUpdate(mgrCtx, sb.toString().toByteArray(StandardCharsets.UTF_8))
-        } finally {
-            releaseRef()
+        val live = activeManagersFor(storeFile.absolutePath)
+        if (live.isEmpty() && mgrCtx == 0L) return
+        val sb = StringBuilder("{")
+        sb.append("\"id\":").append(jsonStr(id))
+        sb.append(",\"kind\":").append(jsonStr(kind))
+        sb.append(",\"bytesDone\":").append(bytesDone)
+        if (bytesTotal != null) sb.append(",\"bytesTotal\":").append(bytesTotal)
+        if (status != null) sb.append(",\"status\":").append(status)
+        if (error != null) sb.append(",\"error\":").append(jsonStr(error))
+        if (responseHeaders.isNotEmpty()) {
+            sb.append(",\"responseHeaders\":").append(encodeHeadersJson(responseHeaders))
+        }
+        if (responseBodyBase64 != null) {
+            sb.append(",\"responseBodyBase64\":").append(jsonStr(responseBodyBase64))
+        }
+        sb.append('}')
+        val payload = sb.toString().toByteArray(StandardCharsets.UTF_8)
+        var deliveredSelf = false
+        for (mgr in live) {
+            if (mgr === this) deliveredSelf = true
+            mgr.emitUpdateToSelf(payload)
+        }
+        if (!deliveredSelf && mgrCtx != 0L) {
+            emitUpdateToSelf(payload)
         }
     }
 
     private fun isActiveState(state: String): Boolean = state == "queued" || state == "running"
 
     private fun reconcileOrphansLocked(): Boolean {
-        val liveManager = activeManagers[storeFile.absolutePath]
+        val liveManagers = activeManagersFor(storeFile.absolutePath)
         val scheduler = runCatching { appContext?.getSystemService(JobScheduler::class.java) }.getOrNull()
         var changed = false
         val now = System.currentTimeMillis()
         for (rec in records.values) {
             if (!isActiveState(rec.state)) continue
             if (running.containsKey(rec.id)) continue
-            if (liveManager != null && liveManager !== this && liveManager.running.containsKey(rec.id)) continue
+            if (liveManagers.any { it !== this && it.running.containsKey(rec.id) }) continue
             val pendingInScheduler = if (scheduler != null && rec.jobId != 0) {
                 runCatching { scheduler.getPendingJob(rec.jobId) != null }.getOrDefault(false)
             } else {
@@ -1047,7 +1061,29 @@ internal class LibraryTransferManager(
     }
 
     companion object {
-        internal val activeManagers = ConcurrentHashMap<String, LibraryTransferManager>()
+        private val activeManagers = ConcurrentHashMap<String, MutableSet<LibraryTransferManager>>()
+
+        internal fun registerActiveManager(storePath: String, mgr: LibraryTransferManager) {
+            activeManagers.compute(storePath) { _, existing ->
+                val set = existing ?: ConcurrentHashMap.newKeySet()
+                set.add(mgr)
+                set
+            }
+        }
+
+        internal fun unregisterActiveManager(storePath: String, mgr: LibraryTransferManager) {
+            activeManagers.compute(storePath) { _, existing ->
+                if (existing == null) return@compute null
+                existing.remove(mgr)
+                if (existing.isEmpty()) null else existing
+            }
+        }
+
+        internal fun activeManagersFor(storePath: String): List<LibraryTransferManager> =
+            activeManagers[storePath]?.toList().orEmpty()
+
+        internal fun firstActiveManager(storePath: String): LibraryTransferManager? =
+            activeManagers[storePath]?.firstOrNull()
     }
 }
 
@@ -1259,7 +1295,7 @@ class LibraryTransferService : JobService() {
             attachUidtNotification(params, notifTitle, notifBody)
         }
         val storeDir = File(storePath)
-        val existingMgr = LibraryTransferManager.activeManagers[File(storeDir, "exact-bg-transfers.json").absolutePath]
+        val existingMgr = LibraryTransferManager.firstActiveManager(File(storeDir, "exact-bg-transfers.json").absolutePath)
         val createdHeadless = existingMgr == null
         val mgr = existingMgr ?: LibraryTransferManager(storeDir, applicationContext)
         val task = LibraryTransferManager.RunningTask(id)

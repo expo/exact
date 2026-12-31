@@ -929,7 +929,7 @@ export async function reportContractFailure(
     throw new Error('Expected a Contract request name');
   }
   // a source can put arbitrary text in its domain code. keep only the infrastructure vocabulary.
-  const known = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
+  const known = ['offline', 'unknown', 'timeout', 'refused', 'shape', 'storage', 'error'];
   const code = known.includes(raw) ? raw : 'domain';
   return captureFailure(recorder, {
     name: 'ContractFailure', message: kind + ' ' + subject + ' failed (' + code + ')',

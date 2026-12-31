@@ -9,8 +9,18 @@ type AgeRequirements = {
 }
 type AgeRangeResult = { status: AgeRangeStatus, lowerBound: int?, upperBound: int? }
 
+enum PlayAgeStatus = "shared" | "notRequired" | "unknown" | "notShared" | "verificationRequired" | "playServicesMissing" | "playServicesOutdated" | "playStoreMissing" | "playStoreOutdated" | "networkError" | "unavailable" | "failed"
+enum SignificantChangeStatus = "approved" | "pending" | "declined"
+type PlayAgeSignals = {
+  status: PlayAgeStatus,
+  lowerBound: int?,
+  upperBound: int?,
+  significantChangeStatus: SignificantChangeStatus?
+}
+
 module:
   requires device.age-range
   read isEligibleForAgeFeatures() -> AgeEligibility
   read requiredRegulatoryFeatures() -> AgeRequirements
   present requestAgeRange(ageGates: int[3]) -> AgeRangeResult
+  present requestPlayAgeSignals(mandatoryOnly: bool) -> PlayAgeSignals

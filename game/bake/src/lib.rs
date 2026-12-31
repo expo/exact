@@ -43,12 +43,14 @@ pub enum TargetKind {
     MetalMacOs,
     MetalIos,
     MetalIosSimulator,
+    MetalTvos,
+    MetalTvosSimulator,
     /// A target whose compiler and validator a platform package supplies.
     Platform(&'static dyn ShaderPlatform),
 }
 
 impl TargetKind {
-    /// Parse a built-in CLI target name (`vulkan`, `gles`, `macos`, `ios`, `ios-sim`).
+    /// Parse a built-in CLI target name.
     pub fn parse(name: &str) -> Result<Self, String> {
         match name {
             "vulkan" => Ok(Self::Vulkan),
@@ -56,8 +58,10 @@ impl TargetKind {
             "macos" => Ok(Self::MetalMacOs),
             "ios" => Ok(Self::MetalIos),
             "ios-sim" => Ok(Self::MetalIosSimulator),
+            "tvos" => Ok(Self::MetalTvos),
+            "tvos-sim" => Ok(Self::MetalTvosSimulator),
             other => Err(format!(
-                "unsupported shader bake target `{other}`; use vulkan, gles, macos, ios, or ios-sim, or bake with a platform package's own command, which passes TargetKind::Platform"
+                "unsupported shader bake target `{other}`; use vulkan, gles, macos, ios, ios-sim, tvos, or tvos-sim, or bake with a platform package's own command, which passes TargetKind::Platform"
             )),
         }
     }
@@ -69,6 +73,8 @@ impl TargetKind {
             Self::MetalMacOs => "macos",
             Self::MetalIos => "ios",
             Self::MetalIosSimulator => "ios-sim",
+            Self::MetalTvos => "tvos",
+            Self::MetalTvosSimulator => "tvos-sim",
             Self::Platform(platform) => platform.name(),
         }
     }
@@ -76,21 +82,30 @@ impl TargetKind {
     /// Target capability set used identically for selection-table derivation and capture.
     pub fn capabilities(self) -> Capabilities {
         match self {
-            Self::MetalIosSimulator => Capabilities(0),
-            Self::Vulkan | Self::MetalMacOs | Self::MetalIos => Capabilities::BASE_INSTANCE,
+            Self::MetalIosSimulator | Self::MetalTvosSimulator => Capabilities(0),
+            Self::Vulkan | Self::MetalMacOs | Self::MetalIos | Self::MetalTvos => {
+                Capabilities::BASE_INSTANCE
+            }
             Self::Platform(platform) => platform.capabilities(),
         }
     }
 
     fn half_variants(self) -> bool {
-        matches!(self, Self::Vulkan | Self::MetalMacOs | Self::MetalIos)
+        matches!(
+            self,
+            Self::Vulkan | Self::MetalMacOs | Self::MetalIos | Self::MetalTvos
+        )
     }
 
     /// Target swapchain/drawable pixel format for this backend.
     pub fn target_format(self) -> Format {
         match self {
             Self::Vulkan => Format::Rgba8Unorm,
-            Self::MetalMacOs | Self::MetalIos | Self::MetalIosSimulator => Format::Bgra8Unorm,
+            Self::MetalMacOs
+            | Self::MetalIos
+            | Self::MetalIosSimulator
+            | Self::MetalTvos
+            | Self::MetalTvosSimulator => Format::Bgra8Unorm,
             Self::Platform(platform) => platform.target_format(),
         }
     }
@@ -102,6 +117,8 @@ impl TargetKind {
             Self::MetalMacOs => Some(MetalTarget::MacOs),
             Self::MetalIos => Some(MetalTarget::Ios),
             Self::MetalIosSimulator => Some(MetalTarget::IosSimulator),
+            Self::MetalTvos => Some(MetalTarget::Tvos),
+            Self::MetalTvosSimulator => Some(MetalTarget::TvosSimulator),
         }
     }
 }
@@ -896,13 +913,13 @@ fn bake_for_target(
     captured: CapturedShaders,
     target: TargetKind,
 ) -> Result<BakeReport, String> {
-    let metal = |target| GameTarget::Metal(target, MetalMathMode::DefaultFast);
     let game_target = match target {
         TargetKind::Vulkan => GameTarget::Vulkan(open_pinned_spirv_validator()?),
-        TargetKind::MetalMacOs => metal(MetalTarget::MacOs),
-        TargetKind::MetalIos => metal(MetalTarget::Ios),
-        TargetKind::MetalIosSimulator => metal(MetalTarget::IosSimulator),
         TargetKind::Platform(platform) => GameTarget::Platform(platform),
+        metal => GameTarget::Metal(
+            metal.metal_target().expect("metal target"),
+            MetalMathMode::DefaultFast,
+        ),
     };
     bake_captured(world, &captured, target, &game_target)
 }
@@ -992,6 +1009,8 @@ pub fn verify_asset_bundle(
         TargetKind::MetalMacOs
         | TargetKind::MetalIos
         | TargetKind::MetalIosSimulator
+        | TargetKind::MetalTvos
+        | TargetKind::MetalTvosSimulator
         | TargetKind::Platform(_) => None,
     };
     verify_bundle_with_captured(spec.name, bundle, &expected, target, validator.as_ref())
@@ -1105,7 +1124,11 @@ fn verify_manifest_for_keys(
             }
             "Vulkan"
         }
-        TargetKind::MetalMacOs | TargetKind::MetalIos | TargetKind::MetalIosSimulator => {
+        TargetKind::MetalMacOs
+        | TargetKind::MetalIos
+        | TargetKind::MetalIosSimulator
+        | TargetKind::MetalTvos
+        | TargetKind::MetalTvosSimulator => {
             let expected_metal = target.metal_target().expect("metal target");
             let variants = decode_metal_manifest(manifest)
                 .map_err(|e| format!("{world}: decode Metal manifest failed: {e}"))?;

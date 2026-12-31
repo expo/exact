@@ -134,6 +134,48 @@ fn an_answer_carries_its_headers_and_a_redirect_reaches_the_door() {
     }
 }
 
+#[test]
+fn carrier_failure_codes_keep_their_meanings() {
+    for (status, expected) in [
+        (-1, FailureKind::Network),
+        (-2, FailureKind::Timeout),
+        (-3, FailureKind::Refused),
+        (-4, FailureKind::Decode),
+        (-5, FailureKind::Unsent),
+        (-6, FailureKind::Network),
+    ] {
+        let (answered, heard) = std::sync::mpsc::channel();
+        let done = Box::new(CarrierRequest(
+            None,
+            Pending {
+                done: Some(Box::new(move |answer| answered.send(answer).unwrap())),
+                #[cfg(feature = "account-actor")]
+                proxy: 0,
+                #[cfg(feature = "account-actor")]
+                stream: None,
+            },
+        ));
+        // SAFETY: the completion transfers once, as in Host::send.
+        unsafe {
+            exact_account_origin_answered(
+                Box::into_raw(done).cast(),
+                status,
+                std::ptr::null(),
+                0,
+                b"failed".as_ptr(),
+                6,
+            );
+        }
+        match heard.recv().unwrap() {
+            Answer::Failed { kind, message } => {
+                assert_eq!(kind, expected, "status {status}");
+                assert_eq!(message, "failed");
+            }
+            answer => panic!("{answer:?}"),
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_macos_account_lease_follows_the_rows_even_with_a_different_home() {
@@ -317,6 +359,7 @@ fn call_events_follow_the_committed_login() {
     let first = host.origin.registration().unwrap();
     world.keychain.fail("copy", -50);
     assert_eq!(host.origin.registration(), Err(Unheld::Unreadable));
+    assert_eq!(host.origin.registration(), Ok(first.clone()));
     drop(host);
     world.let_go();
     world.keychain.locked.store(true, SeqCst);
@@ -358,6 +401,13 @@ fn call_events_follow_the_committed_login() {
     else {
         panic!("missing reader")
     };
+    // The host can retry the start itself before draining the queued retry.
+    let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
+    assert!(!host.origin.perform(*id, Operation::Live));
+    drop(lease);
+    host.settle();
+    assert!(host.origin.perform(*id, Operation::Live));
+    assert!(host.origin.take().is_empty());
     let sample = |kind: &str| {
         let (id, token) = if kind == "token" {
             ("", "ff")
@@ -385,22 +435,31 @@ fn call_events_follow_the_committed_login() {
     assert!(host.origin.perform(*id, Operation::Live));
     assert!(host.origin.take().is_empty());
     drop(lease);
+    // The lease is free, but no pump has delivered Incoming yet.
+    assert!(host
+        .origin
+        .perform(*id, Operation::Sample(&sample("answer"))));
     host.settle();
     let sent = host.origin.take();
     let [Notice::Start {
         id: signal, args, ..
-    }] = sent.as_slice()
+    }, Notice::Start { args: answer, .. }] = sent.as_slice()
     else {
         panic!("missing transport call")
     };
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(answer).unwrap()["kind"],
+        "answer"
+    );
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(args).unwrap()["kind"],
         "incoming"
     );
     assert!(
-        matches!(host.engine().slot("history"), Some(exact_plan::Value::List(rows)) if rows.len()==1)
+        matches!(host.engine().slot("history"), Some(exact_plan::Value::List(rows)) if rows.len()==2)
     );
     let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
+    assert!(!host.origin.perform(*signal, Operation::Live));
     assert!(!host.origin.perform(*signal, Operation::Live));
     assert!(host.origin.take().is_empty());
     drop(lease);
@@ -409,9 +468,7 @@ fn call_events_follow_the_committed_login() {
     assert!(host.origin.perform(*signal, Operation::Live));
     world.sign_out_elsewhere();
     assert!(host.origin.perform(*id, Operation::Live));
-    assert!(!host
-        .origin
-        .perform(*id, Operation::Sample(&sample("answer"))));
+    assert!(!host.origin.perform(*id, Operation::Sample(&sample("end"))));
     host.settle();
     assert_eq!(host.origin.registration(), Err(Unheld::Moved));
     host.sign_in("acct-a");
@@ -419,12 +476,10 @@ fn call_events_follow_the_committed_login() {
     assert!(!host
         .origin
         .perform(*signal, Operation::Reply(true, b"null")));
-    assert!(!host
-        .origin
-        .perform(*id, Operation::Sample(&sample("answer"))));
+    assert!(!host.origin.perform(*id, Operation::Sample(&sample("end"))));
     host.settle();
     assert!(
-        matches!(host.engine().slot("history"), Some(exact_plan::Value::List(rows)) if rows.len()==1)
+        matches!(host.engine().slot("history"), Some(exact_plan::Value::List(rows)) if rows.len()==2)
     );
     host.press("sign-out");
     host.sign_in("acct-b");

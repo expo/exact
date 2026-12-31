@@ -177,6 +177,7 @@ pub const NET_ERR_CANCELLED: u8 = 6;
 pub const NET_ERR_HTTP_STATUS: u8 = 7;
 pub const NET_ERR_INVALID_INPUT: u8 = 8;
 pub const NET_ERR_PROTOCOL: u8 = 9;
+pub const NET_ERR_UNSENT: u8 = 10;
 
 pub const TRANSFER_EVENT_PROGRESS: u8 = 1;
 pub const TRANSFER_EVENT_COMPLETED: u8 = 2;

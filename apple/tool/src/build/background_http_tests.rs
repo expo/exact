@@ -1210,6 +1210,7 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
         .arg(root().join("apple/activities/Press.swift"));
         if library_http {
             cmd.arg(root().join("apple/native-views/LibraryHttp.swift"));
+            cmd.arg(root().join("apple/transport/RequestProof.swift"));
         }
         if library_transfers {
             cmd.arg(root().join("apple/native-views/LibraryHttpTransfers.swift"));

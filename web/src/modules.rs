@@ -1,5 +1,6 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
+mod bundler;
 pub(crate) mod local;
 mod runtime;
 mod rust;
@@ -76,7 +77,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("webview"),
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Modules {
     browser: bool,
     /// The published script that loads the others.

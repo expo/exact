@@ -466,43 +466,6 @@ fn the_titles_a_button_names_select_their_layout_and_are_captured_with_its_own()
 }
 
 #[test]
-fn a_sized_glass_button_needs_ios_26_whatever_titles_it_names() {
-    let dir = tempfile::tempdir().unwrap();
-    let error = |title: &str, attributes: &str| {
-        let source = format!(
-            r#"component App:
-  state count = 0
-  state labels = ["Go"]
-  action rename:
-    count = count + 1
-    labels = ["Stop"]
-  view:
-    button {title} press=rename {attributes} -exact-control-size="regular"
-"#
-        );
-        let manifest = contract::Manifest::read(dir.path()).unwrap();
-        button_metrics::target_error(&contract::compile(&source).unwrap(), &manifest)
-    };
-    let glass = r#"buttonStyle="glass""#;
-    for titles in [
-        "",
-        r#"-exact-sizing-titles=["Stop"]"#,
-        "-exact-sizing-titles=labels",
-    ] {
-        assert!(
-            error("\"Go\"", &format!("{glass} {titles}")).is_some(),
-            "{titles}"
-        );
-        assert!(error("\"Go\"", titles).is_none(), "{titles}");
-        // A button with a computed title is never captured.
-        assert!(
-            error("`Go ${count}`", &format!("{glass} {titles}")).is_none(),
-            "{titles}"
-        );
-    }
-}
-
-#[test]
 fn file_picker_links_only_its_own_listeners_or_reload() {
     let dir = tempfile::tempdir().unwrap();
     for listener in [
@@ -552,7 +515,7 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
             own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-            let photos = reload || listener.contains(r#"? "image/*""#);
+            let photos = reload || listener.contains(r#""image/*""#);
             let folders = reload || listener.contains("webkitdirectory");
             for (flag, source, expected) in [
                 ("exact_file_photos", "FilePhotos.swift", photos),
@@ -579,66 +542,6 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
                     expected
                 );
             }
-        }
-    }
-}
-
-#[test]
-fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
-    let dir = tempfile::tempdir().unwrap();
-    // No text can use a bundled font that the plan does not name.
-    let fonts = dir.path().join("assets/fonts");
-    std::fs::create_dir_all(&fonts).unwrap();
-    std::fs::write(fonts.join("Unnamed.ttf"), "").unwrap();
-    let area = r#"textarea aria-label="Note" field-sizing="content" font-family="Poppins""#;
-    let reader = r#"text "Title" font-family="Poppins" user-select="text""#;
-    let both = format!("column:\n      {area}\n      {reader}");
-    let generic = r#"text "Title" font-family="ui-serif""#;
-    let generic_reader = format!(r#"{generic} user-select="text""#);
-    let generic_area = area.replace("Poppins", "ui-serif");
-    let named_label = r#"text "Title" font-family="Georgia, serif""#;
-    for (view, named, editor, selection) in [
-        (area, true, true, false),
-        (reader, true, false, true),
-        (both.as_str(), true, true, true),
-        (named_label, true, false, false),
-        (generic, false, false, false),
-        (generic_reader.as_str(), false, false, false),
-        (generic_area.as_str(), false, false, false),
-        (r#"text "Title" font-style="italic""#, false, false, false),
-    ] {
-        let source = format!("component App:\n  view:\n    {view}\n");
-        let app = contract::compile(&source).unwrap();
-        for reload in [false, true] {
-            let mut sources = Vec::new();
-            let mut hooks = swift_link::select_opt_in_hosts(
-                &app,
-                dir.path(),
-                false,
-                reload,
-                false,
-                &mut sources,
-                &Selected::of(&BuildAction::Link),
-            )
-            .unwrap();
-            hooks.growing_textarea = reload || crate::selection::growing_textarea(&app);
-            hooks.select_editors(false, false, &mut sources);
-            for (file, expected) in [
-                ("fonts/FontsHost.swift", true),
-                ("fonts/NormalBox.swift", named),
-                ("fonts/NormalLine.swift", named),
-                ("fonts/EditorLines.swift", editor),
-                ("fonts/ReaderLayout.swift", selection),
-                ("fonts/LayoutLines.swift", editor || selection),
-            ] {
-                let linked = sources.iter().any(|path| path.ends_with(file));
-                assert_eq!(linked, reload || expected, "{view} {file}");
-            }
-            (hooks.worker_engine, hooks.typography) = (true, true);
-            let mut swift = String::new();
-            hooks.emit(&mut swift);
-            let worker = swift.contains("func workerNormalLine");
-            assert_eq!(worker, reload || named, "{view}");
         }
     }
 }
@@ -678,105 +581,6 @@ fn only_a_computed_delay_selects_the_delay_reader() {
             args.iter().any(|s| s.contains("exact_literal_timers")),
             !computed
         );
-    }
-}
-
-#[test]
-fn only_a_fixed_literal_uses_the_text_session() {
-    use exact_plan::input::TEXT_ROOT_TABLES;
-    use exact_plan::{table_id, Plan, PlanError};
-    let literal = contract::compile("component App:\n  view:\n    text \"Other text\"\n").unwrap();
-    assert!(Plan::decode_admitted::<TEXT_ROOT_TABLES>(&literal.encode()).is_ok());
-    let mut extra = literal.clone();
-    extra.add_hatch("badge", Plan::hatch_platform_bit("web"));
-    assert!(matches!(
-        Plan::decode_admitted::<TEXT_ROOT_TABLES>(&extra.encode()),
-        Err(PlanError::UnadmittedTable {
-            id: table_id::HATCHES,
-            ..
-        })
-    ));
-    let boxes = contract::compile("component App:\n  view:\n    box:\n      text \"Other text\"\n")
-        .unwrap();
-    for (plan, development, updates, expected) in [
-        (&literal, false, false, "session"),
-        (&extra, false, false, "transport"),
-        (&literal, true, false, "transport"),
-        (&literal, false, true, "transport"),
-        (&boxes, false, false, "transport"),
-    ] {
-        let mut selected = Selected::for_build(&BuildAction::Link, development);
-        selected.config.uikit.delivery_check = updates;
-        let piece = selected.base_session(plan);
-        let (_, registry) = register(
-            &mut selected,
-            plan,
-            false,
-            false,
-            false,
-            ("header", "registry"),
-        );
-        let archive = selected
-            .archive(
-                Path::new("/out"),
-                Options {
-                    development,
-                    ..Options::release(false)
-                },
-                Path::new("/catalogue"),
-                ("rust", "aarch64-apple-ios", piece),
-                false,
-            )
-            .unwrap();
-        assert!(archive.ends_with(format!("libexact_apple_{expected}.a")));
-        assert_eq!(registry.contains(OPENS), expected == "session");
-        assert_eq!(registry.contains("fixedTextRoot"), expected == "session");
-        assert_eq!(
-            registry.contains("FixedTextPublication"),
-            expected == "session"
-        );
-    }
-}
-
-#[test]
-fn a_store_build_of_a_fixed_text_compiles_the_text_session() {
-    let literal = "component App:\n  view:\n    text \"Other text\"\n";
-    let boxes = "component App:\n  view:\n    box:\n      text \"Other text\"\n";
-    // Every feature beside the text needs links that the text session does not hold.
-    let selections: [(&str, &str, fn(&mut Selected)); 8] = [
-        ("text", literal, |_| {}),
-        ("box", boxes, |_| {}),
-        ("updates", literal, |s| s.config.uikit.delivery_check = true),
-        ("world", literal, |s| s.set_worlds(true)),
-        ("watch", literal, |s| s.config.uikit.watch_state = true),
-        ("widget", literal, |s| s.config.uikit.widget_values = true),
-        ("background", literal, |s| s.background_tasks = true),
-        ("observed", literal, |s| s.observed = true),
-    ];
-    for (name, source, select) in selections {
-        let fixed = name == "text";
-        let plan = contract::compile(source).unwrap();
-        let action = BuildAction::LinkPath {
-            core: true,
-            out: None,
-        };
-        let mut selected = Selected::for_build(&action, false);
-        select(&mut selected);
-        assert_eq!(selected.base_session(&plan), "session");
-        let (_, registry) = register(&mut selected, &plan, false, false, false, ("", ""));
-        let out = tempfile::tempdir().unwrap();
-        let options = Options::release(false);
-        let (_, args) = command(out.path(), options, ("rust", "session"), &selected).unwrap();
-        let has = |word: &str| args.iter().any(|arg| arg.contains(word));
-        assert!(
-            !has("exact_watch_state") || (has("exact_root_settings") && !has("exact_core_no_std")),
-            "{name}"
-        );
-        assert_eq!(has("exact_text_root"), fixed, "{name}");
-        assert_eq!(has("EXACT_CORE_LINKS"), !fixed, "{name}");
-        assert!(has("exact_core_product"), "{name}");
-        assert_eq!(registry.contains("fixedTextRoot"), fixed, "{name}");
-        assert!(!fixed || selected.delivery.is_none(), "{name}");
     }
 }
 
@@ -1151,7 +955,7 @@ fn stream_delivery_flags_follow_the_live_stream_kind() {
 }
 
 #[test]
-fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
+fn rust_queries_keep_the_features_of_the_captured_archive() {
     for (piece, package) in [
         ("session", "exact-apple-session"),
         ("inputs", "exact-apple-inputs"),
@@ -1161,6 +965,22 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
         let mut core =
             Selected::of(&BuildAction::LinkOwn(Own::Core)).ios_plan(false, target, false);
         core.clipboard_writer = true;
+        // The worker is in the other two, and draws ahead with the uniform renderer.
+        let has_worker = piece != "session";
+        core.worker_haptics = has_worker;
+        core.uniform = true;
+        let features = |core: &CoreArchivePlan| {
+            let args = core_archive_recipe("rust-core", core, Some("links.rs")).unwrap();
+            let at = args.iter().position(|arg| arg == "--features").unwrap();
+            args[at + 1]
+                .split(',')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let own = features(&core);
+        for name in ["worker-haptics", "uniform"] {
+            assert_eq!(own.iter().any(|it| it == name), has_worker, "{own:?}");
+        }
         core.queries = Some(Box::new(queries::Selection {
             sdk: "sdk".into(),
             data: "data".into(),
@@ -1172,11 +992,17 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
             supply: exact_engine_carrier::Supply::Sdk,
             grants: String::new(),
         }));
-        let args = core_archive_recipe("rust-core", &core, Some("links.rs")).unwrap();
-        assert!(
-            args.contains(&format!("{package}/clipboard-writer")),
-            "{args:?}"
-        );
+        let with_queries = features(&core);
+        for (name, is_in) in [
+            ("clipboard-writer", true),
+            ("worker-haptics", has_worker),
+            ("uniform", has_worker),
+        ] {
+            let name = format!("{package}/{name}");
+            assert_eq!(with_queries.contains(&name), is_in, "{with_queries:?}");
+        }
+        core.uniform = false;
+        assert!(!features(&core).contains(&format!("{package}/uniform")));
     }
 }
 
@@ -1349,34 +1175,8 @@ fn popovers_link_text_layout_and_modal_state_independently() {
     }
 }
 
-#[test]
-fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
-    let flag = "exact_button_subtitles";
-    for (direction, stacks) in [("row", false), ("column", true)] {
-        let app = contract::compile(&format!(
-            "component App:\n  view:\n    button flex-direction=\"{direction}\":\n      text \"Good\"\n      text \"10 minutes\"\n"
-        ))
-        .unwrap();
-        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        own.config.button_subtitles = exact_core_plan::button_subtitles(&app);
-        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        let session = SessionArchive::for_plan(&app, false, None).unwrap_or_default();
-        let (_, _, ordinary) = session.recipe("out", "aarch64-apple-ios", "rust-native", "session");
-        let mut sources = Vec::new();
-        button_metrics::link_faces(&app, false, &mut sources);
-        assert_eq!(
-            sources
-                .iter()
-                .any(|s| s.ends_with("glass/ButtonSubtitle.swift")),
-            stacks
-        );
-        assert_eq!(args.iter().any(|a| a.contains(flag)), stacks);
-        assert_eq!(ordinary.iter().any(|a| a.contains(flag)), stacks, "session");
-    }
-    let resident = prebuilt::Recipe::new(ResidentKind::Core);
-    assert!(resident.rust_flags(true, None).contains(flag));
-}
+#[path = "text_recipe_tests.rs"]
+mod text;
 
 #[path = "viewport_recipe_tests.rs"]
 mod viewport;

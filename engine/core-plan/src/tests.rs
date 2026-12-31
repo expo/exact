@@ -640,6 +640,7 @@ component App:
     positive.insert("table.time_zones".into());
     positive.insert("table.scalar_counts".into());
     positive.insert("table.send_keys".into());
+    positive.insert("table.skipped_lists".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -765,6 +766,10 @@ component App:
         }
         if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
+                if host == AdmissionHost::AppKit && key == "style.scroll_behavior" {
+                    assert_eq!(lookup(key), Some(Lower::Metadata));
+                    continue;
+                }
                 // The Android canvas blurs images and shades the text of a label.
                 if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior"
                     || host == AdmissionHost::AppKit && key == "style.text_shadow"
@@ -831,8 +836,9 @@ component App:
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), apple_canvas);
-        assert!(apple_canvas || expected.remove(start));
+        let starts = apple_canvas || host == AdmissionHost::Gtk;
+        assert_eq!(lookup(start).is_some(), starts);
+        assert!(starts || expected.remove(start));
         for key in [
             "style.max_text_size",
             "style.content_transition",
@@ -894,8 +900,13 @@ component App:
             } else {
                 assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
             }
-            assert!(expected.remove("style.overscroll_behavior_y"));
-            assert!(lookup("style.overscroll_behavior_y").is_none());
+            let contains = "style.overscroll_behavior_y";
+            if host == AdmissionHost::Gtk {
+                assert!(lookup(contains).is_some());
+            } else {
+                assert!(expected.remove(contains));
+                assert!(lookup(contains).is_none());
+            }
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));

@@ -42,6 +42,7 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
   private static let netErrCancelled: UInt16 = 6
   private static let netErrInvalidInput: UInt16 = 8
   private static let netErrProtocol: UInt16 = 9
+  private static let netErrUnsent: UInt16 = 10
 
   private static let bodyNone: UInt8 = 0
   private static let bodyBytes: UInt8 = 1
@@ -67,6 +68,7 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
     var task: URLSessionTask?
     var redirectResponse: HTTPURLResponse?
     var headSent = false
+    var proof = RequestProof()
     var expectedLength: Int64 = -1
     var bytesReceived: Int64 = 0
     var credit: Int = 1
@@ -911,6 +913,12 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
     }
   }
 
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
+  ) {
+    lock.withLock { byTaskID[task.taskIdentifier]?.proof.collect(metrics) }
+  }
+
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     lock.lock()
     let entry = byTaskID[task.taskIdentifier]
@@ -947,7 +955,10 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
     } else if let fileErr {
       errPair = (Self.netErrOther, fileErr)
     } else if let error {
-      errPair = (Self.classifyError(error), error.localizedDescription)
+      errPair = (
+        entry.proof.isUnsent(error) ? Self.netErrUnsent : Self.classifyError(error),
+        error.localizedDescription
+      )
     } else {
       errPair = nil
     }

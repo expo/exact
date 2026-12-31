@@ -5,6 +5,8 @@ use super::{admit, plan, refused, view, App, Runner};
 fn motion_brings_the_player_that_none_does_not_need() {
     let runner = |body: &str| admit(&view(body), &App::default()).unwrap();
     for body in [
+        "column -exact-animation-start-time=500",
+        r#"column animation="none" -exact-animation-start-time=500"#,
         "column transition=\"none\"",
         "button \"a\" transition=\"none\"",
     ] {
@@ -533,4 +535,37 @@ component App:
       text "x" animation="fadeAway 600ms both"
 "#;
     admit(&plan(source), &App::default()).unwrap();
+}
+
+/// Pages change at once here, so a route may say how it moves elsewhere. The rest of a dataset is
+/// refused.
+#[test]
+fn a_route_may_say_how_it_enters_and_leaves() {
+    let page = |class: &str, more: &str| {
+        plan(&format!(
+            r#"routes nav:
+  home "/":
+    more "/more"
+keyframes appear:
+  from opacity=0
+style Fades:
+  ::view-transition-new:
+    animation="appear 180ms both"
+  ::view-transition-old:
+    animation="none"
+component App:
+  view:
+    column navigationKey=`${{top(nav).id}}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` class={class}{more}:
+          text e.name
+"#
+        ))
+    };
+    let chosen = r#"(e.name == "more" ? Fades : none)"#;
+    for class in ["Fades", chosen] {
+        assert_eq!(refused(&page(class, "")), "");
+        let more = refused(&page(class, r#" data-kind="page""#));
+        assert!(more.contains("Dataset"), "{more}");
+    }
 }

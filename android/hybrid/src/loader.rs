@@ -58,8 +58,8 @@ impl Session {
             let asker = exchange.and_then(|x| self.loader.asker(x));
             request.picture = asker.is_some_and(|cap| cap.picture.is_some());
             let owner = asker.and_then(|cap| self.engine.http_owner(cap));
-            request.write =
-                request.method != "GET" && !matches!(owner, Some(HttpOwner::Resource(_)));
+            request.write = exact_service_http::is_write_request(&request.method, &request.headers)
+                && !matches!(owner, Some(HttpOwner::Resource(_)));
             let limit = asker.and_then(|cap| self.engine.request_limit(cap));
             request.limit = limit.unwrap_or(0);
             #[cfg(exact_local_calls)]

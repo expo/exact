@@ -79,9 +79,11 @@ pub(crate) struct InlineState {
     // Only drivers with a shaper link the glyph encoder and width search (P9).
     pub(crate) glyph_lines: fn(&CoreLayoutDriver, SlotId, u8) -> Option<String>,
     pub(crate) run_fragments:
-        fn(&CoreLayoutDriver, SlotId, &[(SlotId, Range<usize>)]) -> Option<PlacedRuns>,
+        Option<fn(&CoreLayoutDriver, SlotId, &[(SlotId, Range<usize>)]) -> Option<PlacedRuns>>,
     pub(crate) tight_width: fn(&CoreLayoutDriver, SlotId, i32, i32) -> Option<i32>,
     pub(crate) env_revision: u64,
+    /// The revision whose letters `follow_letters` read.
+    pub(crate) letters: u64,
     inline_box: Rc<BoxStyle>,
     pub(crate) lines: BTreeMap<SlotId, LinesId>,
     pub(crate) run_children: BTreeMap<SlotId, Vec<NodeKey>>,
@@ -97,9 +99,10 @@ impl InlineState {
             shows_every_text,
             label_breaks,
             glyph_lines: CoreLayoutDriver::encode_slot_glyph_lines,
-            run_fragments: CoreLayoutDriver::fragments_of_runs,
+            run_fragments: None,
             tight_width: CoreLayoutDriver::compute_tight_text_width,
             env_revision: 0,
+            letters: 0,
             inline_box: Rc::new(BoxStyle {
                 display: Display::Inline,
                 ..BoxStyle::default()
@@ -108,6 +111,27 @@ impl InlineState {
             run_children: BTreeMap::new(),
         }
     }
+}
+
+/// The box of a run. The room beside its text is its padding, before the text at the start side of
+/// the paragraph and after it at the end side (CSS 2.2 §8.6).
+#[cfg(exact_run_room)]
+fn run_box(
+    plain: &Rc<BoxStyle>,
+    room: [f32; 2],
+    direction: exact_core::style_ir::Direction,
+) -> Rc<BoxStyle> {
+    if room == [0.; 2] {
+        return plain.clone();
+    }
+    let mut style = BoxStyle::clone(plain);
+    let [mut left, mut right] = room.map(LengthValue::Px);
+    if direction == exact_core::style_ir::Direction::Rtl {
+        style.writing.direction = Direction::Rtl;
+        (left, right) = (right, left);
+    }
+    (style.padding[3], style.padding[1]) = (left, right);
+    Rc::new(style)
 }
 
 fn default_balance_policy() -> exact_text::lines::BalancePolicy {
@@ -179,10 +203,25 @@ pub fn attach_shaper_with_label_breaks(
     Ok(driver)
 }
 
+/// Lets a driver answer `run_fragments`, after `attach_shaper`. Only a host that calls this links
+/// the code.
+pub fn with_run_fragments(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    let mut driver = (driver as Box<dyn core::any::Any>)
+        .downcast::<CoreLayoutDriver>()
+        .map_err(|_| String::from("run fragments require the core layout driver"))?;
+    if let Some(inline) = driver.inline.as_mut() {
+        inline.run_fragments = Some(CoreLayoutDriver::fragments_of_runs);
+    }
+    Ok(driver)
+}
+
 /// Full Tier-2 solver set (block + inline + flex + grid + measured leaves for
-/// controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`).
+/// controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`). It answers
+/// `run_fragments`.
 pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn LayoutDriver> {
-    attach_shaper(driver_all_tier2(), shaper).expect("driver_all_tier2 accepts attach_shaper")
+    attach_shaper(driver_all_tier2(), shaper)
+        .and_then(with_run_fragments)
+        .expect("driver_all_tier2 accepts attach_shaper")
 }
 
 /// Map a core `TextFace` (`family`, `slant`) onto a portable `FontId`:
@@ -500,6 +539,59 @@ fn tightened(line: &LineRecord, width: i32, rtl: bool) -> LineRecord {
     line
 }
 
+/// The lines where they are drawn, if that is not where the paragraph has them.
+fn moved_lines(
+    style: &ComputedStyle,
+    lines: &[LineRecord],
+    end: usize,
+    width: i32,
+) -> Option<Vec<LineRecord>> {
+    let shift = item_shift(style, lines, end, width);
+    if shift != 0 {
+        return Some(lines.iter().map(|line| shifted(line, shift)).collect());
+    }
+    let [line] = lines else { return None };
+    let wide = cuts_one_line(style) && width > 0 && line.used.raw() > width;
+    let rtl = style.direction == exact_core::style_ir::Direction::Rtl;
+    (wide && tightens(style, line, width)).then(|| vec![tightened(line, width, rtl)])
+}
+
+/// The letters of a line that its ellipsis leaves, how wide they are, and how far they move to make
+/// room for it. Only a line with a content edge moves.
+fn beside_ellipsis<'a>(
+    line: &'a LineRecord,
+    marker: &ClampedEllipsis,
+    rtl: bool,
+) -> (&'a [LineGlyph], f32, f32) {
+    let origin = line.origin.x.raw() as f32 / 64.;
+    let (mut visible, mut used) = (&line.glyphs[..], line.used.raw() as f32 / 64.);
+    if let Some(hyphen) = visible.last().filter(|it| it.source.is_empty()) {
+        // What follows it is cut off, and no part of a word.
+        used = (hyphen.position.x - line.origin.x).raw() as f32 / 64.;
+        visible = &visible[..visible.len() - 1];
+    }
+    let Some(left) = marker.content_left else {
+        return (visible, used, 0.);
+    };
+    // Keep the glyph at the start edge even when it and the marker need clipping.
+    // Positions, unlike advances, include the spacing between glyphs.
+    let start = if rtl { origin + used } else { origin };
+    while visible.len() > 1 && used + marker.advance > marker.width {
+        used = if rtl {
+            visible = &visible[1..];
+            start - visible[0].position.x.raw() as f32 / 64.
+        } else {
+            let edge = visible.split_off_last().unwrap();
+            edge.position.x.raw() as f32 / 64. - start
+        }
+        .max(0.);
+    }
+    let width = used + marker.advance;
+    let x = if rtl { start - width } else { start };
+    let end = left + (marker.width - width).max(if rtl { f32::MIN } else { 0. });
+    (visible, used, x.clamp(end.min(left), end) - x)
+}
+
 /// A line without the letters around its middle that have to give way to the ellipsis there. A letter
 /// stays with its marks.
 fn cut_middle(line: &LineRecord, marker: &ClampedEllipsis, rtl: bool) -> LineRecord {
@@ -599,32 +691,17 @@ pub(crate) fn encode_glyph_lines(
         let mut visible = line.glyphs.as_slice();
         let mut shift = 0.;
         let marker = ellipsis.filter(|_| line_idx == last_line_index);
-        let hyphen = visible.last().filter(|it| it.source.is_empty());
-        if let Some(hyphen) = marker.and(hyphen) {
-            // What follows it is cut off, and no part of a word.
-            used = (hyphen.position.x - line.origin.x).raw() as f32 / 64.0;
-            visible = &visible[..visible.len() - 1];
-        }
-        let content_left = marker.and_then(|el| el.content_left);
-        if let (Some(el), Some(left)) = (marker, content_left) {
-            // Keep the glyph at the start edge even when it and the marker need clipping.
-            // Positions, unlike advances, include the spacing between glyphs.
+        if let Some(el) = marker {
             let start = if rtl { origin_x + used } else { origin_x };
-            while visible.len() > 1 && used + el.advance > el.width {
-                used = if rtl {
-                    visible = &visible[1..];
-                    start - visible[0].position.x.raw() as f32 / 64.0
-                } else {
-                    let edge = visible.split_off_last().unwrap();
-                    edge.position.x.raw() as f32 / 64.0 - start
-                }
-                .max(0.);
+            (visible, used, shift) = beside_ellipsis(line, el, rtl);
+            if el.content_left.is_some() {
+                origin_x = shift
+                    + if rtl {
+                        start - used - el.advance
+                    } else {
+                        start
+                    };
             }
-            let width = used + el.advance;
-            let x = if rtl { start - width } else { start };
-            let end = left + (el.width - width).max(if rtl { f32::MIN } else { 0. });
-            origin_x = x.clamp(end.min(left), end);
-            shift = origin_x - x;
         }
         let mut exgl_runs = Vec::with_capacity(usize::from(!visible.is_empty()));
         let mut i = 0;
@@ -665,7 +742,7 @@ pub(crate) fn encode_glyph_lines(
             i = end;
         }
         if let Some(el) = marker {
-            if content_left.is_none() && el.width > 0. && used + el.advance > el.width {
+            if el.content_left.is_none() && el.width > 0. && used + el.advance > el.width {
                 'trim: while let Some(run) = exgl_runs.last_mut() {
                     while run.glyphs.pop().is_some() {
                         let edge = visible.split_off_last().unwrap();
@@ -754,6 +831,42 @@ pub(super) fn clamped(lines: &[LineRecord], limit: usize, end: impl FnOnce() -> 
 }
 
 impl CoreLayoutDriver {
+    /// The ellipsis after the last of these lines of a text, if the text goes on for `end` bytes or
+    /// its one line is too wide.
+    fn ellipsis_of(
+        &self,
+        meta: &NodeMeta,
+        lines: &[LineRecord],
+        end: usize,
+    ) -> Option<ClampedEllipsis> {
+        let inline = self.inline.as_ref()?;
+        let ([left, right], width) = line_box(meta);
+        let wide = matches!(lines, [line] if width > 0 && line.used.raw() > width);
+        let limit = meta.style.typography().clamp as usize;
+        if !(clamped(lines, limit, || end) || wide && cuts_one_line(&meta.style)) {
+            return None;
+        }
+        let lang = self.language(meta.style.typography().language);
+        let style = text_style(meta.kind, &meta.style, lang);
+        let revision = inline.env_revision;
+        let mut input = exact_text::shaping::block_ellipsis(&style, revision);
+        let mut shaper = inline.shaper.borrow_mut();
+        // The style can name a family and a weight that only the shaper knows the face of.
+        input.font = shaper.primary(&style.font);
+        let run = shaper.shape(&input.request());
+        let edge = meta.style.direction == exact_core::style_ir::Direction::Rtl
+            || left.saturating_add(right) > 0;
+        run.glyphs.first().map(|g| ClampedEllipsis {
+            face: run.font.0,
+            gid: u16::try_from(g.id).unwrap_or(0),
+            advance: g.advance,
+            x_offset: g.x_offset,
+            y_offset: g.y_offset,
+            content_left: edge.then_some(left as f32 / 64.),
+            width: width as f32 / 64.,
+        })
+    }
+
     fn language(&self, language: exact_core::style_ir::Language) -> Lang {
         let shaper = self
             .inline
@@ -921,6 +1034,12 @@ impl CoreLayoutDriver {
                 let lang = self.language(run.language);
                 self.job
                     .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
+                #[cfg(exact_run_room)]
+                if let Some(inline) = &self.inline {
+                    // The sides of its padding follow the direction of the paragraph.
+                    let shown = run_box(&inline.inline_box, run.room, style.direction);
+                    self.job.txn_set_shared_style(child, shown);
+                }
             }
         }
         self.job.txn_set_text_style(key, base_ts);
@@ -981,6 +1100,11 @@ impl CoreLayoutDriver {
         for ((&child, run), lang) in children.iter().zip(runs.iter()).zip(langs) {
             self.job
                 .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
+            #[cfg(exact_run_room)]
+            self.job.txn_set_shared_style(
+                child,
+                run_box(&inline.inline_box, run.room, style.direction),
+            );
             let divided = divided.as_mut().and_then(Iterator::next);
             if self.job.tree().text(child) != divided.as_ref().unwrap_or(&run.text) {
                 let wanted = divided.unwrap_or_else(|| run.text.clone());
@@ -1049,6 +1173,16 @@ impl CoreLayoutDriver {
                 if !self.job.tree().text(key).is_empty() {
                     self.job.txn_set_text(key, String::new());
                 }
+                // A measured leaf refuses what only a paragraph has, such as a trim.
+                let own = self.job.tree().text_style(key);
+                if own.properties.is_some() {
+                    let properties = None;
+                    let own = TextStyle {
+                        properties,
+                        ..own.clone()
+                    };
+                    self.job.txn_set_text_style(key, own);
+                }
             }
         }
     }
@@ -1064,6 +1198,43 @@ impl CoreLayoutDriver {
             // Boxes can keep sizes of earlier environments, which an edit does not correct.
             debug_assert!(rev >= inline.env_revision, "an environment comes back");
             inline.env_revision = rev;
+        }
+    }
+
+    /// The leaf of a text that shrinks keeps the sizes of its letters, and the style of a trimmed
+    /// one their edges, so new letters need both anew. A turn that is refused takes them away
+    /// again, and then the next layout reads the letters.
+    pub(crate) fn follow_letters(&mut self) {
+        let Some(inline) = self.inline.as_mut().filter(|it| it.shows_every_text) else {
+            return;
+        };
+        let now = inline.env_revision;
+        let old = core::mem::replace(&mut inline.letters, now);
+        if old == now {
+            return;
+        }
+        self.undo.push(DriverUndo::Letters(old));
+        let keeps = |meta: &NodeMeta| {
+            matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText)
+                && !meta.is_caption
+                && (meta.style.text_fit().is_some() || meta.style.typography().text_box_trim() != 0)
+        };
+        let all = self.nodes.iter().map(|(_, meta)| meta);
+        let texts = all.filter(|meta| keeps(meta)).filter_map(|meta| {
+            let key = meta.key?;
+            Some((
+                *self.key_to_slot.find(&key)?,
+                key,
+                meta.kind,
+                meta.style.clone(),
+            ))
+        });
+        for (id, key, kind, style) in texts.collect::<Vec<_>>() {
+            if self.is_tier2_text(kind, &style) {
+                self.sync_inline_style(id, key, kind, &style);
+            } else {
+                self.refresh_leaf(id, key);
+            }
         }
     }
 
@@ -1165,51 +1336,11 @@ impl CoreLayoutDriver {
         if middle && !inline.shows_every_text {
             return None;
         }
-        let clamp_limit = typo.clamp as usize;
-        let ([left, right], width) = line_box(meta);
-        let insets = left.saturating_add(right);
-        let width = width as f32 / 64.;
-        let env_rev = inline.env_revision;
-        let shaper_rc = &inline.shaper;
+        let units = line_box(meta).1;
         let encode = |records: &[LineRecord]| {
-            let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
-            let single_line_overflow = cuts_one_line(&meta.style)
-                && width > 0.
-                && records.len() == 1
-                && records[0].used.raw() as f32 / 64. > width;
-            let units = (width * 64.) as i32;
-            let shift = item_shift(&meta.style, records, source_text.len(), units);
-            let moved: Vec<_>;
-            let records = if shift == 0 {
-                records
-            } else {
-                moved = records.iter().map(|line| shifted(line, shift)).collect();
-                &moved
-            };
-            if single_line_overflow && tightens(&meta.style, &records[0], units) {
-                let line = [tightened(&records[0], units, rtl)];
-                let marks = default_decorations;
-                return encode_glyph_lines(&line, size, marks, source_text, rtl, &run_styles, None);
-            }
-            let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
-                let lang = self.language(meta.style.typography().language);
-                let style = text_style(meta.kind, &meta.style, lang);
-                let mut input = exact_text::shaping::block_ellipsis(&style, env_rev);
-                let mut shaper = shaper_rc.borrow_mut();
-                // The style can name a family and a weight that only the shaper knows the face of.
-                input.font = shaper.primary(&style.font);
-                let run = shaper.shape(&input.request());
-                run.glyphs.first().map(|g| ClampedEllipsis {
-                    face: run.font.0,
-                    gid: u16::try_from(g.id).unwrap_or(0),
-                    advance: g.advance,
-                    x_offset: g.x_offset,
-                    y_offset: g.y_offset,
-                    content_left: (rtl || insets > 0).then_some(left as f32 / 64.),
-                    width,
-                })
-            });
-            let mut ellipsis = ellipsis.flatten();
+            let moved = moved_lines(&meta.style, records, source_text.len(), units);
+            let records = moved.as_deref().unwrap_or(records);
+            let mut ellipsis = self.ellipsis_of(meta, records, source_text.len());
             let cut = match (records, &ellipsis) {
                 ([line], Some(marker)) if middle && !line.glyphs.is_empty() => {
                     Some([cut_middle(line, marker, rtl)])

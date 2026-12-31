@@ -1,5 +1,10 @@
 use super::*;
 
+pub(crate) const COLLECTION_CALL_WINDOW: (&str, &str) = (
+    "A collection with callEvents requires one iOS window.",
+    "Remove openWindow and links that open new windows, or remove callEvents.",
+);
+
 pub(crate) const CONFIRM_LEAVE_REFUSAL: (&str, &str) = (
     "`-exact-confirm-leave` needs a standalone UIKit session.",
     "Keep the pending move in root state and apply it on Discard.",
@@ -232,14 +237,14 @@ pub fn check_ios_bundles(
         check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));
     }
-    if account
+    if is_origin
         && links_incoming_calls(plan)
         && exact_apple_stamp::plist::supports_multiple_scenes(plan)
     {
         refusals.push(app_error(
             Some("modules.send".into()),
-            "Account callEvents requires one iOS window.".into(),
-            Some("Remove openWindow or remove callEvents.".into()),
+            COLLECTION_CALL_WINDOW.0.into(),
+            Some(COLLECTION_CALL_WINDOW.1.into()),
         ));
     }
     if is_origin {
@@ -415,10 +420,27 @@ pub fn check_ios_bundles(
     }
     .filter(is_new);
     let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
+    let swift_entitlements =
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "ios", "entitlements");
+    let has_watch = manifest.watch().ok().flatten().is_some()
+        || manifest.json["code"]["swift"].get("watchos").is_some();
+    let watch_info_err = if has_watch {
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "watchos", "infoPlist").err()
+    } else {
+        None
+    };
+    let watch_entitlements_err = if has_watch {
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "watchos", "entitlements").err()
+    } else {
+        None
+    };
     let mut transport = None;
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
+        ("code.swift.entitlements", swift_entitlements.err()),
+        ("code.swift.watchos.infoPlist", watch_info_err),
+        ("code.swift.watchos.entitlements", watch_entitlements_err),
     ];
     if invalid.iter().any(|(_, message)| message.is_some()) {
         for (key, message) in invalid {

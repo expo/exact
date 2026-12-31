@@ -53,6 +53,8 @@ impl Inner {
 #[cfg_attr(test, derive(Default))]
 pub(super) struct Pictures<'a> {
     pub previous: u64,
+    /// Where the session clock reads zero.
+    pub zero: motion::Clock,
     pub palette: paint::Palette,
     /// The presenter composes every box itself, so none is painted into the ground.
     pub whole: bool,
@@ -116,7 +118,8 @@ fn number_from_row(
     }
 }
 
-/// The elements in a dialog in reading order, those with `autofocus` before the others.
+/// The elements in a dialog in reading order, those with `autofocus` before the others. One with
+/// `tabindex=-1` counts only with `autofocus`, as in a browser.
 pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
     let (scene, companion) = (host.view.snapshot, host.view.companion);
     let mut inside = Vec::new();
@@ -129,10 +132,16 @@ pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
         });
         next.extend(item.children.iter().rev());
     }
-    inside.sort_by_key(|t| {
+    let asks = |t: &Target| {
         let asks = companion.node(t.node).and_then(|m| m.preferences.as_ref());
-        !asks.is_some_and(|p| p.autofocus)
-    });
+        asks.is_some_and(|p| p.autofocus)
+    };
+    let passed = |t: &Target| {
+        let meta = companion.node(t.node);
+        meta.is_some_and(|m| m.negative_tab_index())
+    };
+    inside.retain(|t| asks(t) || !passed(t));
+    inside.sort_by_key(|t| !asks(t));
     inside
 }
 
@@ -145,6 +154,7 @@ pub(super) fn project<const MOTION: bool>(
     parts: &HashMap<u32, exact_core_engine::ReorderPart>,
     Pictures {
         previous,
+        zero,
         palette,
         whole,
         #[cfg(feature = "commands")]
@@ -306,7 +316,8 @@ pub(super) fn project<const MOTION: bool>(
             if top == Some(node) {
                 let motion = meta.motion.take().filter(|_| MOTION);
                 let motion = motion.map(|m| {
-                    motion::Motion::read(*m, host.engine.plan(), scene, companion, node, skip)
+                    let plan = host.engine.plan();
+                    motion::Motion::read(*m, plan, scene, companion, node, skip, zero)
                 });
                 dialog = Some(Modal {
                     target: Target {
@@ -736,6 +747,7 @@ pub(super) fn project<const MOTION: bool>(
                     end: End {
                         opens,
                         follows: list.is_some_and(|list| list.end_slack > 0.),
+                        contains: host.engine.contains_scroll(node),
                         page: if across { rect.w } else { rect.h },
                     },
                     joins_press: host.joins_press,
@@ -1030,9 +1042,10 @@ pub(super) fn project<const MOTION: bool>(
             language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
             style,
             meta,
-            motion: match motion
-                .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node, skip))
-            {
+            motion: match motion.map(|m| {
+                let plan = host.engine.plan();
+                motion::Motion::read(*m, plan, scene, companion, node, skip, zero)
+            }) {
                 Some(Ok(motion)) => Some(motion.place(scene, companion, node)),
                 Some(Err(why)) => {
                     unread.get_or_insert(why);

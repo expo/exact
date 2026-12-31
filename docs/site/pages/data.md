@@ -38,7 +38,10 @@ component Settings:
 - A persisted state holds a number, a string, a bool, a record, or an option or list of those, as in `state games: Game[50] = [] persist`. A record's fields follow the same rule.
 - A saved value has a size limit: 64 KiB on the web, or 16 KiB for a state listed in `web_settings.slots`, and 256 KiB on every other host. Windows counts the binary value. Other hosts count JSON. A value over the limit is not saved. The last saved value stays, and the next launch reads that one. A test that uses `reload` names the state in its output. Give a list a maximum, limit the text that a person can type, and keep anything longer in [a collection](#keep-records-in-a-collection). `exact check` warns about a persisted list of records that has no maximum, or whose maximum is too long with 32 characters in each text (`lower-saved-size`). It cannot know how long a text gets, so count the characters where a person adds a record, as in `derive used = sum(notes.map(n => n.text.length + 50))`, where 50 stands for the record's other fields, and refuse more with a message on the screen. Up to 30,000 characters counted this way fit on every host without `web_settings.slots`, also when each of them needs an escape.
 - On Windows a string takes five bytes plus its UTF-8 text, so at most 262,139 bytes of text fit. Quotes need no escaping. A record also stores the names and types of its fields. To test an edit against the Windows limit, run `exact test --target windows` with a `reload` after the edit. The `stored` step still checks the initial value against the 256 KiB JSON limit.
-- When you change a saved record type, the state starts from its declared value on the next launch. This happens when a field is added, removed, renamed, moved or given another type. The old value is not converted, so keep records that people cannot lose in [a collection](#keep-records-in-a-collection).
+- Saved records read fields by name, also inside lists and options. Reordered fields keep their values. Removed fields are ignored. A new field takes its declared default, or `none` for an option, or `[]` for a list. The first field default needs a new build on iOS and the Mac.
+- A missing required field, a changed kind, a string outside its enum, or a list over its maximum starts the whole state from its declared value.
+- `exact push` checks shared saved records on iOS, Android, the Mac and signed Linux packages. It refuses a changed state that either release cannot read. The web has no publishing check. Use a new state name for an intentional reset. Older installed native readers still need an identical record shape; bootstrap facts cannot identify them.
+- A plain choice, whose whole state is a string enum, may gain a case. It may not lose a case. After a rollback, a person who chose the new case gets the older release's declared value. Choices inside records keep the stricter rule above.
 - The app gets no signal when a value is not saved or not read, and goes on with the value it has, so the person sees the loss only at the next launch. The browser's console or the device's log names the state and the reason, never the value. That is also so in a released app, except that a packaged Windows app shows a message the first time. `exact test` prints the line, and the test fails only if it uses `reload`. A browser can refuse because its storage is full, or blocked by a setting or a private window. iOS, macOS and Android write to disk after the action, and the system logs a write that fails: iOS and macOS name the state under `cfprefsd`, and Android names only the file, `exact.state.xml`, under `SharedPreferencesImpl`. Android writes about a tenth of a second after the action and [finishes the write](https://developer.android.com/reference/android/content/SharedPreferences.Editor) when the person leaves the app, so only a process that ends while the app is on the screen, as after a crash or `adb shell am force-stop`, can lose the last change. If the action also sends a `POST` or another write, Android holds the request back until the values are on disk. So an action can send a draft and clear it, and the old draft does not return after the server has it. Such an end can still stop the request or its answer. To send again without a double, [keep the text with an id until the reply](#send-text-as-a-person-types).
 - A string can have a fixed set of values, as in `state level: enum<"low", "high"> = "low" persist`. A declared type such as `enum Level = Low | High` gets `type-persist-type`, also inside a record. Save the selected case as a string.
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
@@ -178,7 +181,7 @@ Without the flag, the probe shares the installed app's preferences. A bad direct
 
 ## Keep a value with its window
 
-`restore` on a state of the root component keeps its value with one window or browser tab. Use it for a selection or an open sidebar that must not follow the person into another window.
+`restore` on a state of the root component keeps its value with one window or browser tab. Use it for a selection or an open sidebar that must not follow the person into another window. A [`reset`](contract.md#move-between-screens) of the router gives every such state its declared value again, so that the next person does not see it. `push`, `back`, `replace` and `go` keep the values.
 
 ```contract
 component Library:
@@ -198,11 +201,11 @@ If the library uses a local [collection](#keep-records-in-a-collection), pass th
 On iOS and Android the stack of screens returns with the window even without `restore`, and an ordinary `state` does not. If a screen reads which item it shows from an ordinary `state`, it returns without the item. [Keep the item in the route](contract.md#keep-the-item-in-the-route), as in `/recipes/:id`, and use `restore` for what has no place in an address.
 
 - **Web.** The browser keeps the value in the tab's `sessionStorage` under `app.id`. A reload or Back from another site shows it in the first frame, and a tab that the browser reopens has it too. A new tab starts with the declared value. A tab that the person duplicates starts with a copy of the values, and the two are separate from then on. Nothing is stored until an action changes the value. A `reset` after that stores the declared value in its place.
-- **Android.** The value is saved with the activity's state. It returns when Android recreates the activity or ends the app in the background. It ends when the person closes the activity. An app with [Exact's sign-in](sign-in.md#sign-in-on-android) saves it for the account that is signed in. A recreated activity starts signed out, and the value returns when the same account signs in. The sign-in of another account deletes it, and so does a `reset` before the sign-in.
+- **Android.** The value is saved with the activity's state. It returns when Android recreates the activity or ends the app in the background. Android recreates the activity while the app is on the screen when the display's density changes, as with the “Display size” setting, or on a foldable whose two screens differ in density. The stack of screens returns then, but an ordinary `state` starts from its declared value and a list starts at its top. The value ends when the person closes the activity. An app with [Exact's sign-in](sign-in.md#sign-in-on-android) saves it for the account that is signed in. A recreated activity starts signed out, and the value returns when the same account signs in. The sign-in of another account deletes it, and so does a `reset` before the sign-in.
 - **Linux.** The value lasts until the window closes.
 - **iOS and iPadOS.** In a standalone app, the value returns when the system restores the scene. Each scene has its own record, even when two windows opened with `target="_blank"`. A launch link takes precedence, even if it opens the first page. A new scene starts with the declared values.
 - **macOS.** In a standalone app, AppKit can reopen the main window and every unnamed window, whether opened by a link, an action or an incoming URL. Each gets its own selection and sidebar state, even if the windows reopen in a different order. A link that launches the app takes precedence in the window it opens. Closing a window ends its session. If “Close windows when quitting an application” is on in System Settings, a normal quit leaves no windows to reopen. Named secondary windows start with the declared values.
-- **Collections on Apple devices.** On the Mac, windows share the rows of a local collection. When AppKit returns a window’s saved record, that window recovers its own route and `restore` values. On iOS and iPadOS, a local collection has one window with one view and no routes. A launch link opens that view with the declared values. A Home Screen quick action received before the collection opens also skips the saved values. With Exact's sign-in, the window waits for the account to open. If the same account is still signed in, the example above shows A with the sidebar closed. Signing out or opening the window under another account clears the selection and expands the sidebar.
+- **Collections on Apple devices.** On Mac and iPad, windows share the rows of a local collection. When the system returns a window’s saved record, that window recovers its own route and `restore` values. On iPhone a request for another window opens the route in place. A launch link opens its route and skips the saved values. On iOS and iPadOS, a collection with `callEvents` requires one window. A Home Screen quick action received before the collection opens also skips the saved values. With Exact's sign-in, the window waits for the account to open. If the same account is still signed in, the example above shows A with the sidebar closed. Signing out or opening the window under another account clears the selection and expands the sidebar.
 - **Windows.** `exact check windows` refuses `restore`. Use an ordinary state, which already lasts until its window closes.
 - The state holds a number, a string, a bool, a string enum or an ID, or one option or list of those. A record, a list of lists and an optional list are refused (`type-persist-type`). Choose either `persist` or `restore` for a state.
 - The limit is 16 KiB of JSON, counted in UTF-8 bytes, for each state on the web. On Android, iOS, iPadOS and macOS, all the restored states of a window share 16 KiB with their names and a short header, and none of them is saved if they exceed it. A value that is not saved stays on the screen.
@@ -305,6 +308,53 @@ A `for` placed directly in a `list virtualized=true` reads the collection, in th
 
 That loop is the only way to read a collection. Reading it anywhere else, such as `books.length`, a `derive` over it or a second loop, is refused with `type-collection-window`, and an `if` around a row is refused with `lower-collection-template`. A collection has no lookup by key, filter or count.
 
+The list can be on the screen of a route, also behind a [guard](sign-in.md#show-screens-only-to-signed-in-people) that waits for an answer. Only one screen can hold it. In this app for macOS and Android, `Checking` shows until the server answers, and then the books or the sign-in screen:
+
+```contract
+type Session = {
+  signedIn: bool,
+}
+
+type Book = {
+  id: string,
+  title: string,
+}
+
+source getSession() -> Session:
+  url "https://books.example/session"
+
+collection books: Book key id origin:
+  order (title)
+
+routes nav pending=Checking:
+  shelf "/" Shelf:
+    when session.signedIn else redirect login
+  login "/login" Login
+
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+
+component Checking:
+  view:
+    text "Checking your sign-in…"
+
+component Login:
+  view:
+    text "Sign in to see your books."
+
+component Shelf:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for b in books:
+        row height=48:
+          text b.title
+```
+
+Linux and local iOS collections refuse the HTTP source. A guard that reads only the state of the app works there too.
+
 The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
 
 `pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open. A write is refused until the store has answered its first read: a named one reports `collection-opening` through `failure`, and one without a name adds nothing. Linux and Android show the app after that answer. For the other hosts, show the controls that write under `if !pending(books)`.
@@ -322,7 +372,8 @@ The list shows the first records in the collection's order: as many as fill the 
   - The app accepts `press`, `input`, `change`, `scroll`, `hover` and `contextmenu`, plus `focusin` and `focusout` on containers. Text fields accept `focus` and `blur`, and single-line fields accept `submit`. Elements accept [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](interactions.md#track-one-hold), and a file input accepts `cancel` and `error`.
   - An app that uses `@exact/notifications`, for reminders or a badge, has the [limits of Linux reminders](../../@main/modules/PACKAGES.md#exactnotifications) too.
 - **iOS** keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
-  - A local collection runs in one window without `routes`, HTTP requests or sources in `app.ts`. The app cannot use images, SVG, dialogs, alerts or `exactPage()`.
+  - To open the reading list twice on iPad, declare `routes nav:` with an indented `library "/"` before `component Books:`. Put `link "New" href="/" target="_blank"` in the column. Both windows see each saved book. Keep the selected key in `state selection = "" restore` on `Books` so it returns with its window.
+  - A local collection runs without HTTP requests or sources in `app.ts`. The app cannot use images, SVG, dialogs, alerts or `exactPage()`.
   - To edit a note, bind the field with `value` and one `input` handler that takes a string. Save with a button’s `press` handler. The local host refuses `submit`, `paste`, composition events, `InputEvent` and a field with both `input` and `change`.
   - Tap the field to focus it. The local host lacks `autofocus`, the `focus` and `blur` commands, switches and `aria-keyshortcuts`. For a toggle, use a `button` with `aria-pressed`.
   - Run `exact check ios` to find other unsupported handlers, commands and manifest settings. Examples include keyboard and hover handlers, `scrollMetrics`, `resize`, `intersect`, `truncationchange`, `copyText`, `share`, `openURL`, `showPicker`, `scrollIntoView` with `then=` and `share_target`.

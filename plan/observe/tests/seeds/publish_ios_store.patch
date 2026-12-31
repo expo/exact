@@ -1,0 +1,11 @@
+--- a/cli/src/ops/release/push.rs
++++ b/cli/src/ops/release/push.rs
+@@ -197,7 +197,7 @@ fn plan_needs(
+         let stores = |plan: &Option<exact_plan::Plan>| {
+             plan.as_ref().map(exact_plan::Plan::root_settings_required)
+         };
+-        if origin
++        if false
+             && plan.root_settings_required()
+             && stores(&prior) == Some(false)
+             && stores(&newest) != Some(true)

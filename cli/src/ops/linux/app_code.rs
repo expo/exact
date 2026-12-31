@@ -63,6 +63,9 @@ pub(super) fn app_code_host(
         if api::context_menus(plan) {
             f.push("context-menus");
         }
+        if bound.draws_ranges(plan) {
+            f.push("field-decorations");
+        }
         if !bound.streams.is_empty() {
             f.push(if api::sockets(&bound.streams) {
                 "socket-streams"
@@ -124,6 +127,16 @@ pub(super) fn app_code_host(
                         .to_owned(),
                 )
             }
+            // `base` is that of an app.ts without compiled code.
+            api::Provider::Script if provider == api::Provider::ScriptActor => {
+                let mut f = vec!["script-actor"];
+                f.push(match http {
+                    true => "desktop-script-app-code-http",
+                    false => "desktop-script-app-code",
+                });
+                push_window_parts(&mut f);
+                (f, "exact_linux::desktop::script::actor::run()".to_owned())
+            }
             api::Provider::Activities => {
                 let mut f = match http {
                     true => vec!["activities", "app-code-http"],
@@ -167,6 +180,9 @@ pub(super) fn app_code_host(
                     f.extend(["script", "app-code-direct"]);
                     if app_http {
                         f.push("app-http");
+                    }
+                    if provider == api::Provider::OriginScriptActor {
+                        f.push("script-actor");
                     }
                 }
                 f.push(if http { "app-code-http" } else { "app-code" });

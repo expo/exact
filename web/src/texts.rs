@@ -6,6 +6,7 @@ use crate::resource::{comma, quote};
 use crate::{census::Census, events::Template, plan::Plan};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::{Code, LocalesRow, Opcode};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const DIR: &str = "exact-texts";
@@ -29,6 +30,11 @@ pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a st
     let base = plan.locales.first();
     let tag = declared.unwrap_or_else(|| base.map_or("en", |row| plan.str(row.name)));
     (tag, base.is_some_and(|row| row.rtl))
+}
+
+/// Whether another language than the base has a file with its texts, its format record or both.
+pub(crate) fn files(plan: &Plan) -> bool {
+    plan.locales.len() > 1 && (!plan.texts.is_empty() || !crate::formats::used(plan).is_empty())
 }
 
 /// Whether the page can change to a language other than its base.
@@ -180,22 +186,26 @@ fn shown(plan: &Plan, census: &Census, picker: bool) -> String {
     js
 }
 
-fn table(plan: &Plan, row: &LocalesRow) -> String {
+fn table<'a>(plan: &'a Plan, row: &LocalesRow) -> BTreeMap<&'a str, Value> {
     let texts = &plan.texts[row.texts.start as usize..][..row.texts.len as usize];
-    let table: BTreeMap<_, _> = texts
+    texts
         .iter()
-        .map(|t| (plan.str(t.key), plan.str(t.text)))
-        .collect();
-    serde_json::to_string(&table).unwrap()
+        .map(|t| (plan.str(t.key), plan.str(t.text).into()))
+        .collect()
 }
 
 pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
-    if plan.texts.is_empty() {
+    if !files(plan) {
         return;
     }
+    let formats = (!crate::formats::used(plan).is_empty()).then(|| crate::formats::key(plan));
     for row in plan.locales.iter().skip(1) {
         let name = format!("{DIR}/{}.json", plan.str(row.name));
-        assets.insert(name, table(plan, row).into_bytes());
+        let mut table = table(plan, row);
+        if let Some(key) = &formats {
+            table.insert(key, crate::formats::record(plan, row).into());
+        }
+        assets.insert(name, serde_json::to_vec(&table).unwrap());
     }
 }
 
@@ -208,7 +218,7 @@ fn messages(plan: &Plan, js: &mut String) {
     // JSON.parse preserves every catalog key, including "__proto__".
     js.push_str(&format!(
         "const $baseTexts=JSON.parse({}),$texts={{[{}]:$baseTexts}};",
-        quote(&table(plan, base)),
+        quote(&serde_json::to_string(&table(plan, base)).unwrap()),
         quote(plan.str(base.name)),
     ));
     js.push_str("function $t(l,k,a){const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$baseTexts[k];");
@@ -293,7 +303,7 @@ pub(crate) fn publish(plan: &Plan, turn: &mut String) -> Result<(), String> {
     if !clock {
         // Retry a refused table after the next successful action. Keep that
         // action independent so a bad translation cannot block other input.
-        let ready = choose(plan.texts.is_empty(), "$wanted", "$texts[$wanted]");
+        let ready = choose(files(plan), "$texts[$wanted]", "$wanted");
         accept.push_str(&format!(
             "if({shown}!==$wanted&&{ready}&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"
         ));
@@ -346,6 +356,9 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     if slot.is_some() && !plan.texts.is_empty() {
         messages(plan, &mut js);
+    } else if slot.is_some() && files(plan) {
+        let base = quote(plan.str(plan.locales[0].name));
+        js.push_str(&format!("const $texts={{[{base}]:{{}}}};"));
     }
     let clock = reads_locale(plan);
     if clock {
@@ -390,15 +403,16 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         } else {
             (stale, format!("{staged}turn(()=>{write});"))
         };
-        // A catalog is always an object. A null entry marks its pending
-        // fetch until it completes or a failure makes the tag retryable.
+        // An entry is a promise until its file arrives. A continuation takes over a pending
+        // one (`continued`). Of several calls that wait for a promise, the first replaces it
+        // and goes on. A failure leaves the entry undefined, so the tag can be tried again.
         js.push_str(&format!("let $wanted;async function $textsSelect(){{if(hidden||!r.isConnected)return;{lookup}const l=$wanted=resolved;"));
-        if !plan.texts.is_empty() {
+        if files(plan) {
             js.push_str(&format!(concat!(
-                "if($texts[l]===null)return;if(!$texts[l]){{$texts[l]=null;",
-                "try{{const res=await fetch('/{dir}/'+l+'.json');",
-                "if(!res.ok)throw Error(res.status);$texts[l]=await res.json();}}",
-                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}"
+                "if(!$texts[l]||$texts[l] instanceof Promise){{",
+                "const p=$texts[l]??=fetch('/{dir}/'+l+'.json').then(res=>{{if(!res.ok)throw Error(res.status);return res.json();}})",
+                ".catch(error=>console.error('Exact texts did not load',l,error));",
+                "const table=await p;if($texts[l]!==p||!($texts[l]=table))return;}}"
             ), dir = DIR));
         }
         js.push_str(&format!(
@@ -428,8 +442,8 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
 const FIRST_SELECT: &str = "queueMicrotask($textsSelect);";
 
 /// The edits of a continuation to this `runtime`, which starts at `start` in the script. Its first
-/// view reads the language that the document has loaded. It requests a table that the document still
-/// waits for, but only once it runs, since a continuation can be replaced before.
+/// view reads the language that the document has loaded, and it waits for a file that the document
+/// has requested. It selects only once it runs, since a continuation can be replaced before.
 pub(crate) fn continued(plan: &Plan, runtime: &str, start: usize) -> impl Iterator<Item = Edit> {
     let select = runtime.find(FIRST_SELECT).map(|at| {
         let later = format!(
@@ -438,9 +452,9 @@ pub(crate) fn continued(plan: &Plan, runtime: &str, start: usize) -> impl Iterat
         );
         Edit::at(start + at, FIRST_SELECT, later)
     });
-    let loaded = "for(const l in regionState.texts)$texts[l]=regionState.texts[l]||undefined;";
+    let loaded = "Object.assign($texts,regionState.texts);";
     let end = start + runtime.len();
-    let texts = (!plan.texts.is_empty()).then(|| Edit::at(end, "", loaded.into()));
+    let texts = files(plan).then(|| Edit::at(end, "", loaded.into()));
     select.into_iter().chain(texts)
 }
 

@@ -487,6 +487,30 @@ mod tests {
                             *self.kept.borrow_mut() = Some(sock);
                             Ok(exact_app::__private::Value::Text(proto).into())
                         }
+                        "open and wait" => {
+                            let sock =
+                                exact_app::socket::connect("wss://chat.example.test/live").await?;
+                            sock.send_text("kept").await?;
+                            *self.kept.borrow_mut() = Some(sock);
+                            std::future::pending::<()>().await;
+                            Ok(exact_app::__private::Value::Unit.into())
+                        }
+                        "two readers" => {
+                            let sock =
+                                exact_app::socket::connect("wss://chat.example.test/live").await?;
+                            let sock = std::rc::Rc::new(sock);
+                            let other = sock.clone();
+                            let (tx, mut rx) = exact_app::channel(1);
+                            exact_app::spawn(async move {
+                                let _ = tx.send(other.recv().await).await;
+                            });
+                            let second = sock.recv().await?.unwrap();
+                            let first = rx.recv().await.unwrap()?.unwrap();
+                            Ok(
+                                exact_app::__private::Value::Text(format!("{first:?}{second:?}"))
+                                    .into(),
+                            )
+                        }
                         "exchange" => {
                             let sock = self.kept.borrow_mut().take().unwrap();
                             sock.send_text("hi").await?;
@@ -509,7 +533,13 @@ mod tests {
         static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
         let lib = LIB.get_or_init(|| {
             exact_app::__private::library::<WsApp>(
-                exact_app::__private::exports(&["denied", "open", "exchange"]),
+                exact_app::__private::exports(&[
+                    "denied",
+                    "open",
+                    "open and wait",
+                    "two readers",
+                    "exchange",
+                ]),
                 &[],
             )
         });
@@ -639,6 +669,131 @@ mod tests {
             exact_plan::Value::str("Text(\"welcome\"):4001:done")
         );
         assert_eq!(ws_state.sent.lock().unwrap().len(), 3);
+
+        // 4. A socket that is already open outlives a call dropped while it still runs.
+        let waiting = carrier.ask(
+            "open and wait",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            Vec::new(),
+            |_| {},
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while ws_state.connected.lock().unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (sock_id, on_ev) = {
+            let map = ws_state.connected.lock().unwrap();
+            let (&id, (_, ev)) = map.iter().next().unwrap();
+            (id, ev.clone())
+        };
+        on_ev(WsEvent::Opened(WsOpened {
+            protocol: String::new(),
+            headers: Vec::new(),
+        }));
+        while ws_state.sent.lock().unwrap().len() < 4 {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        carrier.drop_call(waiting);
+        let (tx, rx) = mpsc::channel();
+        carrier.ask(
+            "exchange",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            Vec::new(),
+            move |a| {
+                let _ = tx.send(a);
+            },
+        );
+        while ws_state.credits.lock().unwrap().get(&sock_id).is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        on_ev(WsEvent::Message(WsFrame {
+            kind: WsMessageKind::Text,
+            payload: b"still here".to_vec(),
+        }));
+        let AnswerValue::Bytes(bytes) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("bytes");
+        };
+        assert_eq!(
+            exact_plan::Value::from_bytes(&bytes).unwrap(),
+            exact_plan::Value::str("Text(\"still here\"):4001:done")
+        );
+
+        // 5. A socket that is still connecting ends with its call, and the host hears so.
+        let connecting = carrier.ask(
+            "open and wait",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            Vec::new(),
+            |_| {},
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while ws_state.connected.lock().unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        carrier.drop_call(connecting);
+        while !ws_state.connected.lock().unwrap().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the host still connects a socket that nobody waits for"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        // 6. Two tasks that read one socket each get a message.
+        let (tx, rx) = mpsc::channel();
+        carrier.ask(
+            "two readers",
+            exact_plan::Value::list(vec![]).to_bytes(),
+            Vec::new(),
+            move |a| {
+                let _ = tx.send(a);
+            },
+        );
+        while ws_state.connected.lock().unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (sock_id, on_ev) = {
+            let map = ws_state.connected.lock().unwrap();
+            let (&id, (_, ev)) = map.iter().next().unwrap();
+            (id, ev.clone())
+        };
+        on_ev(WsEvent::Opened(WsOpened {
+            protocol: String::new(),
+            headers: Vec::new(),
+        }));
+        for (at, text) in ["one", "two"].into_iter().enumerate() {
+            while (ws_state.credits.lock().unwrap().get(&sock_id).copied()).unwrap_or(0)
+                <= at as u32
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "no credit for `{text}`"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            on_ev(WsEvent::Message(WsFrame {
+                kind: WsMessageKind::Text,
+                payload: text.as_bytes().to_vec(),
+            }));
+        }
+        let AnswerValue::Bytes(bytes) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("bytes");
+        };
+        let read = exact_plan::Value::from_bytes(&bytes).unwrap();
+        let read = read.as_str().unwrap();
+        assert!(read.contains("one") && read.contains("two"), "{read}");
 
         drop(ws_closes);
         carrier.close();

@@ -15,8 +15,10 @@ fn appkit_font_leading() {
 #[test]
 fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
     check_line_mutations(
-        "checkEditorLines()",
+        "checkEditorLines()\ncheckEditorMarks()",
         &[
+            ("ceil(ink.maxY) + headroom", "box.above", "editor ink"),
+            ("glyphs.length -= 1", "glyphs.length -= 0", "editor fit"),
             (
                 "available: growsWithText",
                 "available: growsWithText || minSize.height <= 0",
@@ -33,13 +35,13 @@ fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
                 "fixed editor overrode authored height",
             ),
             (
-                "guard box != own else { continue }",
-                "guard box != own, row.length == text.length else { continue }",
+                "guard box != own else { return }",
+                "guard box != own, row.length == text.length else { return }",
                 "wrapped editor of",
             ),
             (
-                "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
-                "text.length : text.length",
+                "CTTypesetterSuggestLineBreak(typesetter, start, limit)",
+                "text.length - start",
                 "wrapped editor of",
             ),
             (

@@ -45,6 +45,7 @@ mod looks;
 mod mutation_failures;
 mod refusal;
 mod sheets;
+mod skipped;
 mod sources;
 mod timeouts;
 mod timers;
@@ -65,7 +66,7 @@ pub mod pointers;
 pub mod pool;
 pub mod units;
 mod unsettled;
-pub use code_pool::CodeSlice;
+pub use code_pool::{CodeSlice, CODE_SHAPES};
 pub use entry::entry_identifier;
 pub use family_name::is_css_family_name;
 #[cfg(exact_functions)]
@@ -319,50 +320,10 @@ pub mod generated {
     #[cfg(all(test, not(exact_flat_code), not(exact_core_no_std)))]
     mod validation_tests;
 
+    mod jump_checks;
     #[cfg(not(any(exact_flat_code, exact_text_root)))]
-    fn validation_slot(slots: &[u64], key: u64, hash: u64) -> usize {
-        // Bound work on colliding input. Replacing a checked range costs a
-        // rescan on its next use. Only a full range match can skip a check.
-        let mask = slots.len() - 1;
-        let mut index = (hash >> (64 - slots.len().ilog2())) as usize;
-        for _ in 1..32 {
-            if slots[index] == 0 || slots[index] == key {
-                break;
-            }
-            index = (index + 1) & mask;
-        }
-        index
-    }
-
-    // Reused across a validation pass. Each bit marks an instruction
-    // end in the current body, including a jump to its end.
-    struct JumpChecks {
-        #[cfg(test)]
-        scans: usize,
-        boundaries: Vec<u64>,
-        // Both offsets fit the body's u32 byte length. A callback stores the
-        // count through its own jump, before any jumps inside the callback.
-        jumps: Vec<(u32, u32)>,
-        bodies: Vec<usize>,
-        validated: [u64; 512],
-        #[cfg(not(any(exact_flat_code, exact_text_root)))]
-        wide: Vec<u64>,
-    }
-
-    impl Default for JumpChecks {
-        fn default() -> Self {
-            Self {
-                boundaries: Vec::new(),
-                jumps: Vec::new(),
-                bodies: Vec::new(),
-                validated: [0; 512],
-                #[cfg(not(any(exact_flat_code, exact_text_root)))]
-                wide: Vec::new(),
-                #[cfg(test)]
-                scans: 0,
-            }
-        }
-    }
+    use jump_checks::validation_slot;
+    use jump_checks::JumpChecks;
 }
 
 pub use generated::*;
@@ -526,9 +487,11 @@ impl Plan {
     /// plan has passed it.
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
         let mut code = self.code.reader();
-        self.validate_base_semantics_in(&mut code)?;
+        self.validate_base_semantics_in(&mut code, false)?;
         #[cfg(exact_send_keys)]
         self.validate_send_keys_in(&mut code)?;
+        #[cfg(exact_skipped_lists)]
+        self.validate_skipped_lists()?;
         #[cfg(exact_dials)]
         self.validate_dials()?;
         #[cfg(exact_surface_colors)]
@@ -597,6 +560,7 @@ impl Plan {
     fn validate_base_semantics_in(
         &self,
         code: &mut code_pool::CodeReader<'_>,
+        defer_catalogs: bool,
     ) -> Result<(), PlanError> {
         self.validate_unsettled_in(code)?;
         self.validate_list_maxima()?;
@@ -940,7 +904,7 @@ impl Plan {
                 field: "state",
             });
         }
-        self.validate_texts()?;
+        self.validate_texts(defer_catalogs)?;
         self.validate_site_depth()?;
         self.validate_acyclic_types()
     }

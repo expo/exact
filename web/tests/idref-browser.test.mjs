@@ -255,7 +255,9 @@ for (const held of [false, true]) {
   }, 30000);
 }
 
-async function firstPressPage(target, {shared = false, record = false, svg = false, nested = false} = {}) {
+const clickRecord = '`${e.detail} trusted=${e.isTrusted} positiveOffsets=${e.offsetX > 0 && e.offsetY > 0}`';
+
+async function firstPressPage(target, {shared = false, record, svg = false, nested = false} = {}) {
   // Four routes with the same large view share a deferred script. A menu needs
   // the inline keyboard helper. The other pages fetch their script on demand.
   const each = line => Array.from({length:shared ? 140 : 70}, (_, i) => line(i)).join('\n');
@@ -276,7 +278,7 @@ async function firstPressPage(target, {shared = false, record = false, svg = fal
         button "Name"
         button "Date"
       text \`\${heard}\` testId="heard"
-${record ? '      text detail.toString() testId="detail"' : ''}
+${record ? '      text detail testId="detail"' : ''}
 ${each(i => `      button "Add" press=add${i}\n      text \`Item ${i}: \${n${i}}\``)}`;
   return accepted(await publish('release', `routes nav:
   home "/" render=build
@@ -285,9 +287,9 @@ ${shared ? '  next "/next" render=build\n  last "/last" render=build' : ''}
 component App:
   state heard = 0
 ${each(i => `  state n${i} = ${i}`)}
-${record ? `  state detail = -1
+${record ? `  state detail = ""
   action hear(e: MouseEvent):
-    detail = ${record === 'pointer' ? 'e.pointerType == "touch" ? 1 : 0' : nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
+    detail = ${record}` : '  action hear:'}
     heard = heard + 1
   action follow(url: string):
     nav = go(nav, url)
@@ -322,7 +324,7 @@ for (const shared of [false, true]) {
     const input = svg ? `a ${svg} SVG press and the next button press` : 'a button press with its click count';
     test(`the ${script} replays ${input}`, async () => {
       const target = svg ? 'popover' : 'dialog';
-      const out = await firstPressPage(target, {shared, svg, record:!svg});
+      const out = await firstPressPage(target, {shared, svg, record:!svg && clickRecord});
       const requested = Promise.withResolvers(), release = Promise.withResolvers();
       delays.set(basename(out), {requested, release});
       try {
@@ -345,14 +347,14 @@ for (const shared of [false, true]) {
       await fixtureReady({evaluate}, script, active('open'));
       expect(await evaluate(heard)).toBe(svg ? '2' : '1');
       expect(await evaluate(opened(target))).toBe(true);
-      if (!svg) expect(await evaluate(`${query('detail')}.textContent`)).toBe('1');
+      if (!svg) expect(await evaluate(`${query('detail')}.textContent`)).toBe('1 trusted=true positiveOffsets=true');
     }, 30000);
   }
 }
 
 for (const nested of ['text', 'button']) {
   test(`a held press on nested ${nested} uses the nearest handler`, async () => {
-    const out = await firstPressPage('popover', {record:true, nested});
+    const out = await firstPressPage('popover', {record:'round(e.offsetX).toString()', nested});
     const requested = Promise.withResolvers(), release = Promise.withResolvers();
     delays.set(basename(out), {requested, release});
     try {
@@ -375,7 +377,7 @@ for (const nested of ['text', 'button']) {
 }
 
 test('a held tap is still a tap when the page replays it', async () => {
-  const out = await firstPressPage('popover', {record:'pointer', nested:'text'});
+  const out = await firstPressPage('popover', {record:'e.pointerType', nested:'text'});
   const requested = Promise.withResolvers(), release = Promise.withResolvers();
   delays.set(basename(out), {requested, release});
   try {
@@ -394,11 +396,11 @@ test('a held tap is still a tap when the page replays it', async () => {
   }
   await fixtureReady({evaluate}, 'card activation', active('card'));
   expect(await evaluate(heard)).toBe('1');
-  expect(await evaluate(`${query('detail')}.textContent`)).toBe('1');
+  expect(await evaluate(`${query('detail')}.textContent`)).toBe('touch');
 }, 30000);
 
 test('inline startup keeps the point and cancels unavailable buttons', async () => {
-  const out = await firstPressPage('menu', {record:true});
+  const out = await firstPressPage('menu', {record:clickRecord});
   const move = "button.style.translate = '200px 0'";
   for (const change of [move, 'button.remove()', 'button.disabled=true', 'button.parentElement.inert=true']) {
     await open(out, {ready:`!!${query('open')} && !${query('open')}.onclick`});
@@ -421,7 +423,7 @@ test('inline startup keeps the point and cancels unavailable buttons', async () 
       button.click();
       return [click.defaultPrevented, reached, ${heard}, ${opened('menu')}];
     })()`);
-    expect(result, change).toEqual(change === move ? '1' : [true,false,'0',false]);
+    expect(result, change).toEqual(change === move ? '1 trusted=false positiveOffsets=true' : [true,false,'0',false]);
   }
 }, 30000);
 

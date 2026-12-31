@@ -7,6 +7,10 @@ use wasmparser::{Parser, Payload, Validator};
 
 const WORKER: &str = include_str!("rust-worker.js");
 const PROVIDER: &str = include_str!("rust-provider.js");
+/// It imports the module as `rust-decoder.wasm` beside it.
+pub(super) const DECODER: &str = include_str!("rust-decoder.js");
+/// Cargo's folder, beside those of the other hosts' providers.
+const CACHE: &str = "target/exact-web/modules/rust";
 
 /// The module's published path and bytes, and the source of the script that opens it.
 pub(super) fn provider(
@@ -14,23 +18,46 @@ pub(super) fn provider(
     slug: &str,
     app: &Path,
 ) -> Result<((String, Vec<u8>), String), String> {
-    // Beside the folders of the other hosts' providers.
-    let module = web::build(schema, app, &app.join("target/exact-web/modules/rust"))?;
+    let module = web::build(schema, app, &app.join(CACHE))?;
     check(&module).map_err(|why| format!("modules/{slug}/{}: {why}", local::rust::ENTRY))?;
     let file = format!("exact-pkg/local/{slug}/{:x}.wasm", Sha256::digest(&module));
     let api = provider_api(schema);
     let ops = api["ops"].as_object().ok_or("missing operations")?;
     let results: BTreeMap<_, _> = ops.iter().map(|(name, op)| (name, &op[1])).collect();
+    let streams: BTreeMap<_, _> = schema
+        .streams
+        .iter()
+        .map(|stream| {
+            let (capacity, lossless) = stream.contract.limit();
+            let capacity = if lossless { 0 } else { capacity };
+            (
+                &stream.name,
+                serde_json::json!([api["streams"][&stream.name][0], capacity]),
+            )
+        })
+        .collect();
+    let sends = !streams.is_empty();
+    let declared = optional(sends, || {
+        format!("const streams = {};\n", serde_json::json!(streams))
+    });
     let source = format!(
-        "const label = {}, worker = {}, file = {}, integrity = \"sha256-{}\", types = {}, results = {};\n{PROVIDER}",
+        "{declared}const label = {}, worker = {}, file = {}, integrity = \"sha256-{}\", types = {}, results = {};\n{}",
         quote(&schema.package_id),
-        quote(WORKER),
+        quote(&select_template(WORKER, "streams", sends)),
         quote(&file),
         crate::chunk_api::inline_digest(&module),
         api["types"],
         serde_json::json!(results),
+        select_template(PROVIDER, "streams", sends),
     );
     Ok(((file, module), source))
+}
+
+/// The module that decodes pictures with the provider's `IMAGE_DECODER`.
+pub(super) fn decoder(schema: &ModuleSchema, slug: &str, app: &Path) -> Result<Vec<u8>, String> {
+    let module = web::build_decoder(schema, app, &app.join(CACHE))?;
+    check(&module).map_err(|why| format!("modules/{slug}/{}: {why}", local::rust::ENTRY))?;
+    Ok(module)
 }
 
 /// The worker gives the module nothing, so a module that asks for something cannot start.

@@ -31,6 +31,7 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
 
 mod arms;
 pub mod calls;
+mod counts;
 mod derives;
 pub mod forget;
 mod owned;
@@ -123,6 +124,8 @@ pub struct Expanded {
     pub root: Component,
     /// Keyed tasks with names substituted for analysis. Only their definitions emit timers.
     pub framed_tasks: Vec<crate::ast::Task>,
+    /// Framed task callback invocations with their captured arguments and owner scope.
+    pub framed_task_calls: Vec<(String, Vec<Expr>, Owner)>,
     /// Each route call's arm, instance and range in `framed_tasks`.
     pub visit_tasks: Vec<(Owner, u32, std::ops::Range<usize>)>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
@@ -723,6 +726,7 @@ fn expand_once<'a>(
         extra_mutations: Vec::new(),
         extra_tasks: Vec::new(),
         framed_tasks: Vec::new(),
+        framed_task_calls: Vec::new(),
         visit_tasks: Vec::new(),
         task_frames: BTreeMap::new(),
         owned: Vec::new(),
@@ -748,6 +752,7 @@ fn expand_once<'a>(
         misplaced: BTreeSet::new(),
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
+        count_at: usize::MAX,
         copies: owned::Copies::default(),
         popover_child: false,
         in_element: false,
@@ -761,6 +766,7 @@ fn expand_once<'a>(
             span: None,
         }],
     };
+    ctx.begin_counts();
     let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
     let default_names = defaults.keys().cloned().collect();
     let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
@@ -777,6 +783,7 @@ fn expand_once<'a>(
     let source_view = screen.as_deref().unwrap_or(view_after_outlet);
     let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
     root.view = inline_nodes(&renamed, &mut subst, &mut ctx);
+    ctx.end_counts();
     let misplaced = (!ctx.too_many_sites()).then(|| std::mem::take(&mut ctx.misplaced));
     let mut owners = vec![Owner::Root; root.states.len()];
     let mut state_instances = vec![0; root.states.len()];
@@ -807,6 +814,7 @@ fn expand_once<'a>(
     let expanded = Expanded {
         root,
         framed_tasks: ctx.framed_tasks,
+        framed_task_calls: ctx.framed_task_calls,
         visit_tasks: ctx.visit_tasks,
         task_frames: ctx.task_frames,
         visit_visible: ctx.visit_visible,
@@ -917,6 +925,7 @@ struct Ctx<'a> {
     /// Component-owned `task`s lifted into the root (`owned::lift_tasks`).
     extra_tasks: Vec<crate::ast::Task>,
     framed_tasks: Vec<crate::ast::Task>,
+    framed_task_calls: Vec<(String, Vec<Expr>, Owner)>,
     visit_tasks: Vec<(Owner, u32, std::ops::Range<usize>)>,
     task_frames: BTreeMap<String, crate::Span>,
     /// The component-owned resources among `extra_resources`.
@@ -954,6 +963,8 @@ struct Ctx<'a> {
     parted_slots: std::cell::OnceCell<BTreeSet<&'a str>>,
     /// How many sites the expansion has so far.
     sites: usize,
+    /// The number of sites at which the next [`Ctx::count`] is due.
+    count_at: usize,
     copies: owned::Copies,
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
@@ -971,7 +982,8 @@ struct Ctx<'a> {
 /// The outlet arm and the component that contains it. A subsection at the
 /// same region depth mounts once for the whole life of each matching visit.
 struct RouteVisit {
-    route: String,
+    /// The routes that share the arm.
+    routes: Vec<String>,
     entry: String,
     parent_instance: u32,
     depth: usize,
@@ -1108,6 +1120,9 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         }
         ctx.site_depth += usize::from(is_site);
         ctx.sites += usize::from(is_site);
+        if ctx.sites >= ctx.count_at {
+            ctx.count();
+        }
         match n {
             Node::Use {
                 name,

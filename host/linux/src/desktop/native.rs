@@ -277,13 +277,18 @@ pub(super) fn spoken(widget: &Widget) -> Widget {
 
 /// The part of a widget that holds the focus: the text in a field, the button of a `select`, the
 /// label of a paragraph, or the first link in a text that the uniform renderer draws.
-pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+pub(super) fn keeper(widget: &Widget) -> Widget {
     let line = || Some(widget.downcast_ref::<Entry>()?.delegate()?.upcast());
     let holds = widget.is::<gtk4::DropDown>();
     #[cfg(feature = "uniform")]
     let holds = holds || widget.is::<uniform::Words>();
     let inner = || widget.first_child().filter(|_| holds);
-    let part = line().or_else(inner).unwrap_or_else(|| spoken(widget));
+    line().or_else(inner).unwrap_or_else(|| spoken(widget))
+}
+
+/// The part that holds the focus, if it can take it now.
+pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+    let part = keeper(widget);
     (part.is_focusable() && part.is_sensitive() && !concealed(&part)).then_some(part)
 }
 
@@ -374,6 +379,7 @@ struct GroupData {
     single: Cell<bool>,
     // A previous frame may have installed a controller that stays attached.
     bound: Cell<bool>,
+    mark: active::Mark,
 }
 
 #[glib::object_subclass]
@@ -381,16 +387,14 @@ impl ObjectSubclass for GroupData {
     const NAME: &'static str = "ExactDesktopGroup";
     type Type = Group;
     type ParentType = Fixed;
+    type Interfaces = (gtk4::Accessible,);
 }
 
+active::marked!(GroupData);
 impl ObjectImpl for GroupData {}
 impl FixedImpl for GroupData {}
 // SAFETY: A group has no class structure of its own, so its subclass inherits only that of `Fixed`.
-unsafe impl IsSubclassable<fading::FadingData> for Group {}
-// SAFETY: As above.
-unsafe impl IsSubclassable<lined::RowData> for Group {}
-// SAFETY: As above.
-unsafe impl IsSubclassable<lined::FadingRowData> for Group {}
+unsafe impl<T: FixedImpl> IsSubclassable<T> for Group {}
 impl WidgetImpl for GroupData {
     #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
@@ -585,8 +589,8 @@ mod fading;
 mod fields;
 mod hints;
 mod hollow;
-#[cfg_attr(not(feature = "commands"), path = "native/no_ink.rs")]
-mod ink;
+#[cfg_attr(not(feature = "field-decorations"), path = "native/no_ink.rs")]
+pub(super) mod ink;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]
@@ -594,6 +598,7 @@ pub(super) mod ranges;
 mod roles;
 mod rows;
 mod sets;
+mod spin;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
@@ -601,7 +606,7 @@ pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
-pub(super) use pressable::{plain_caption, solid};
+pub(super) use pressable::{marker, plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;
 #[cfg(feature = "wayland-desktop")]
@@ -692,6 +697,7 @@ impl Native {
             && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
             && lined::fits(&self.widget, c.row.is_some())
+            && spin::fits(&self.widget, c)
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
@@ -864,9 +870,11 @@ impl Native {
                 spinner.start();
                 spinner.upcast()
             }
-            _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
-                revealed.unwrap_or_else(|| mounts.group(c))
-            }
+            _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => revealed
+                .unwrap_or_else(|| match spin::facts(c) {
+                    Some(_) => spin::new(c, &tx),
+                    None => mounts.group(c),
+                }),
             _ if c.symbol.is_some() && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
@@ -877,7 +885,7 @@ impl Native {
                     let new = || mounts.button(c.row.is_some());
                     revealed.map_or_else(new, |w| w.downcast::<Button>().unwrap())
                 } else {
-                    Button::builder().has_frame(c.kind == Kind::Button).build()
+                    pressable::framed(c.kind == Kind::Button)
                 };
                 if c.group {
                     let child = container();

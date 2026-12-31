@@ -589,6 +589,97 @@ pub(super) fn computed_action(mut value: &Expr, scope: &Scope, types: &Types, fi
     }
 }
 
+/// On a refused build, explain a captured argument at the action its author
+/// named. A forwarded binding can first be refused at the child's handler.
+/// A handler can supply the inferred type even when it follows the refused
+/// binding. Collect both sites before naming them.
+fn explain_captures(errors: &mut [TypeError], file: &File, types: &Types, root: &Component) {
+    let refused: HashMap<_, _> = errors
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.id == "type-argument")
+        .map(|(i, e)| (e.span, i))
+        .collect();
+    if refused.is_empty() {
+        return;
+    }
+    let shapes = &types.shapes;
+    for (i, (c, ct)) in file.components.iter().zip(&types.components).enumerate() {
+        if c.actions.is_empty() {
+            continue;
+        }
+        let scope = types.component_scope(if i == 0 { root } else { c }, ct);
+        let mut first = HashMap::new();
+        let mut conflicts = Vec::new();
+        super::vnext::visit_scoped(&c.view, &scope, shapes, &mut |node, scope| {
+            let (attrs, tag) = match node {
+                Node::Use { args, .. } => (args, None),
+                Node::Element { attrs, tag, .. } => (attrs, Some(tag)),
+                _ => return,
+            };
+            for attr in attrs {
+                let value = match tag {
+                    Some(tag) if shapes.is_host_handler(tag, attr) => {
+                        contract_syntax::switched_handler(&attr.name, &attr.value).0
+                    }
+                    Some(_) => continue,
+                    None => &attr.value,
+                };
+                let Expr::Call(name, args, at) = value else {
+                    continue;
+                };
+                let Some((Ref::Action(ai), Some(params))) =
+                    super::calls::action_binding(name, args, *at, scope, shapes)
+                else {
+                    continue;
+                };
+                let Some(action) = c.actions.get(ai as usize) else {
+                    continue;
+                };
+                for ((arg, ty), p) in args.iter().zip(params).zip(&action.params) {
+                    let Some(&index) = refused.get(&arg.span()) else {
+                        if p.ty.is_none()
+                            && infer(arg, scope, shapes)
+                                .is_ok_and(|t| t.is_complete() && checks::can_unify(ty, &t))
+                        {
+                            first.entry(p.span).or_insert(arg.span());
+                        }
+                        continue;
+                    };
+                    // A child's parameter may have a type only in the expanded
+                    // root. Keep the refusal from that instance in that case.
+                    if ty.is_complete() {
+                        let Err(error) =
+                            super::calls::argument_type(name, arg, ty, scope, shapes, true)
+                        else {
+                            continue;
+                        };
+                        if error.id != "type-argument" || error.span != arg.span() {
+                            continue;
+                        }
+                        errors[index] = error;
+                    }
+                    if p.ty.is_none() {
+                        conflicts.push((p, index));
+                    }
+                }
+            }
+        });
+        for (p, index) in conflicts {
+            let error = &mut errors[index];
+            if let Some(at) = first
+                .get(&p.span)
+                .filter(|at| at.source_id == error.span.source_id)
+            {
+                error.message += &format!(
+                    ". Parameter `{}` has conflicting arguments on line {} and line {}",
+                    p.name, at.line, error.span.line
+                );
+            }
+        }
+    }
+}
+
 /// Prefer refusals at bindings over consequences in the expanded view.
 /// Misspelled props precede missing-prop errors; invalid action and data
 /// bindings precede errors inside callees. Action-binding errors affect ordering
@@ -596,12 +687,13 @@ pub(super) fn computed_action(mut value: &Expr, scope: &Scope, types: &Types, fi
 /// errors. Standalone child checks, their uses and expansion errors stay.
 /// Only refused builds pay for this walk.
 pub(crate) fn prefer_call_sites(
-    errors: Vec<TypeError>,
+    mut errors: Vec<TypeError>,
     independent: usize,
     file: &File,
     types: &Types,
     expanded: &contract_syntax::Expanded,
 ) -> Vec<TypeError> {
+    explain_captures(&mut errors, file, types, &expanded.root);
     let mut sites = Sink::default();
     let index = component_index(file);
     let explained = check_prop_names(file, &index, &mut sites);

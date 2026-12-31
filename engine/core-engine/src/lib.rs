@@ -147,6 +147,8 @@ mod later;
 mod lifecycle;
 #[cfg(any(exact_geometry_observers, feature = "intersections"))]
 mod root_margin;
+#[cfg(any(all(exact_native, exact_snap_changes), feature = "scroll-rests"))]
+mod scroll_rests;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
@@ -252,7 +254,7 @@ pub use submit::{ends_held_state, ExternalHrefOutcome, GONE};
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
-pub use carried::WidgetFacts;
+pub use carried::{spin_to, SpinFacts, WidgetFacts};
 #[cfg(not(exact_core_no_std))]
 pub mod terminal_height;
 #[cfg(not(exact_core_no_std))]
@@ -274,8 +276,8 @@ pub use publication::HeldLooks;
 pub use terminal_companion::VideoFacts;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    fit_field, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts, SnapFacts,
-    TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
+    fit_field, ActiveDescendant, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts,
+    SnapFacts, TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
 pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};

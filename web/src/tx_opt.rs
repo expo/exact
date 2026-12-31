@@ -18,13 +18,34 @@ pub(crate) fn release_single_session(
         crate::list_hint::literal_range_count(plan, r.subject) >= Some(48)
     };
     let large = || plan.nodes.len() >= 48 || plan.regions.iter().any(large_range);
-    !options.development
-        && options.fragment.is_none()
+    options.fragment.is_none()
+        && whole_release(plan, options.development, census)
+        && (tx_split || large() || shared_columns(plan, census))
+}
+
+fn whole_release(plan: &Plan, development: bool, census: &crate::census::Census) -> bool {
+    !development
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
         && !crate::window_mode::repaints(plan)
-        && (tx_split || large() || shared_columns(plan, census))
+}
+
+/// Without a length in the source, a list whose rows hold state can be long. An edit in
+/// one of its rows must cost the same however many there are, on a small page too.
+pub(crate) fn open_row_edits(
+    plan: &Plan,
+    development: bool,
+    census: &crate::census::Census,
+) -> bool {
+    use crate::list_hint::{literal_list_count, literal_range_count};
+    census.fragment.is_none()
+        && whole_release(plan, development, census)
+        && crate::bindings::stateful_lists(plan).any(|id| {
+            let subject = plan.region(id).subject;
+            literal_range_count(plan, subject).is_none()
+                && literal_list_count(plan, subject).is_none()
+        })
 }
 
 // Copies of one shared column add data, so crossing the size threshold
@@ -149,7 +170,7 @@ pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
 /// The function that reads a mutation's answer. app.ts and HTTP can answer the same mutation, so
 /// its caller says which one did.
 fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
-    use crate::resource::sources::{decode_app, sends_app};
+    use crate::resource::sources::{decode_app, sends_app, Marks};
     let row = &plan.mutations[mutation];
     if plan.type_(row.ty).kind == exact_plan::TypeKind::Unit {
         // `null` is an empty option. Unit is `undefined`, so a named mutation that settled reads
@@ -162,7 +183,8 @@ fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
         .into());
     }
     let app = sends_app(plan, mutation).then_some("app");
-    let decode = decode_app(plan, row.ty, plan.str(row.name), app)?;
+    let marks = Marks::sent(plan, mutation)?;
+    let decode = decode_app(plan, row.ty, plan.str(row.name), app, marks)?;
     let takes = choose(decode.contains("$fields("), "(v,app)", "v");
     Ok(format!("{takes}=>{decode}"))
 }

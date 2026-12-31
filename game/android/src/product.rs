@@ -30,6 +30,9 @@ pub trait Library {
     #[cfg(feature = "gles-fallback")]
     /// Digest of the OpenGL ES bundle and the Android renderer log callback.
     const GLES: Option<(Option<&'static str>, fn(&str))> = None;
+    #[cfg(feature = "models")]
+    /// Only a single-game library can reserve model places.
+    const PLACES: Option<crate::Places> = None;
     const GAMES: &'static [Registered];
     /// The view's window as the executor takes it: one more owned reference.
     fn window(owner: &Owner) -> AndroidWindow;
@@ -105,6 +108,8 @@ fn asset_bundle(boot: &Boot, game: &str) -> Result<Option<Vec<u8>>, Refusal> {
 }
 
 fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<(), Refusal> {
+    #[cfg(feature = "models")]
+    crate::hosted::check_places(L::GAMES.len(), L::PLACES.is_some())?;
     let game = chosen(L::GAMES, boot.game.as_deref())?;
     #[cfg(not(feature = "gles-fallback"))]
     let shaders = bundle(&boot, game.name)?;
@@ -211,34 +216,28 @@ fn drive<
     let capture_audio = Arc::clone(&audio_slot);
     #[cfg(debug_assertions)]
     let readings = DevelopmentReadings::requested(&boot.files_dir, game.name)?;
+    #[cfg(feature = "models")]
+    let mut models = None;
+    #[cfg(feature = "models")]
+    let model_wake = notices.wake();
     #[cfg(debug_assertions)]
-    let make = {
-        let dev_prepare = readings.prepare();
-        game.make_with_assets(
-            Some(&bundle),
-            assets.as_deref(),
-            granted_caps,
-            Some(readings.frames()),
-            move |world| {
-                dev_prepare(world);
-                install_haptics(world, haptics_inbox);
-                world.set_shake(move |wanted| shake(wanted));
-                if let Some(bridge) = os_text_bridge {
-                    world.set_os_text_bridge(bridge);
-                }
-                if let Some(pull) = world.audio_output() {
-                    *capture_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
-                }
-            },
-        )
-    };
+    let dev_prepare = readings.prepare();
+    #[cfg(debug_assertions)]
+    let frames = Some(readings.frames());
     #[cfg(not(debug_assertions))]
-    let make = game.make_with_assets(
+    let frames = None;
+    let make = game.try_make_with_assets(
         Some(&bundle),
         assets.as_deref(),
         granted_caps,
-        None,
-        move |world| {
+        frames,
+        |world| {
+            #[cfg(feature = "models")]
+            if let Some(places) = L::PLACES {
+                models = Some(world.reserve_models(places, model_wake)?);
+            }
+            #[cfg(debug_assertions)]
+            dev_prepare(world);
             install_haptics(world, haptics_inbox);
             world.set_shake(move |wanted| shake(wanted));
             if let Some(bridge) = os_text_bridge {
@@ -247,6 +246,7 @@ fn drive<
             if let Some(pull) = world.audio_output() {
                 *capture_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
             }
+            Ok(())
         },
     );
     let launch = Launch {
@@ -260,6 +260,8 @@ fn drive<
     let Some(mut mount) = Mount::open(host, device, notices, launch)? else {
         return Ok(());
     };
+    #[cfg(feature = "models")]
+    let retry = models.map(|worker| crate::publish_models(&boot.models, worker));
     // P9: silent worlds leave `audio_slot` as `None` and never open AAudio.
     let mut audio = audio_slot
         .lock()
@@ -270,7 +272,7 @@ fn drive<
             MobileAudioController::new(pull, move |p| L::open_audio(p, Arc::clone(&wake)))
         });
     let report = boot.report.clone();
-    let ran = pump.drive_with_surface_and_audio(
+    let ran = pump.drive_loop(
         &mut mount,
         frame,
         &mut handle,
@@ -278,6 +280,12 @@ fn drive<
         &boot.posts,
         boot.record.as_deref(),
         audio.as_mut(),
+        || {
+            #[cfg(feature = "models")]
+            if let Some(retry) = &retry {
+                retry();
+            }
+        },
     );
     #[cfg(debug_assertions)]
     let ran = ran.and(readings.write(&boot.files_dir, game.name));

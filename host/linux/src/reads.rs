@@ -139,6 +139,11 @@ impl Http for Reads {
         Some(&self.pictures)
     }
 
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        self.pictures.submit_source(work, answer, source);
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         if work.capability.picture.is_some() {
             return self.pictures.submit(work, answer);
@@ -187,6 +192,14 @@ impl Http for Option<Reads> {
         self.as_ref()?.pictures()
     }
 
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        match self {
+            Some(reads) => reads.submit_picture(work, answer, source),
+            None => answer.give(refused("this session has no read provider")),
+        }
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         match self {
             Some(reads) => reads.submit(work, answer),
@@ -200,6 +213,14 @@ impl Http for Option<Reads> {
 impl Http for Option<Box<dyn Http>> {
     fn pictures(&self) -> Option<&Arc<SourcePictures>> {
         self.as_ref()?.pictures()
+    }
+
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        match self {
+            Some(http) => http.submit_picture(work, answer, source),
+            None => answer.give(refused("this session has no HTTP provider")),
+        }
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
@@ -517,6 +538,8 @@ pub(crate) fn refused(message: &str) -> Reply {
 pub(crate) fn failure(error: ureq::Error) -> Reply {
     let kind = match error {
         ureq::Error::Timeout(_) => FailureKind::Timeout,
+        ureq::Error::Io(ref e) if e.kind() == std::io::ErrorKind::TimedOut => FailureKind::Timeout,
+        ref e if crate::http_agent::unsent(e) => FailureKind::Unsent,
         ureq::Error::BodyExceedsLimit(_) | ureq::Error::LargeResponseHeader(..) => {
             return refused("HTTP response exceeded its limit")
         }
@@ -530,3 +553,6 @@ pub(crate) fn failure(error: ureq::Error) -> Reply {
 
 #[cfg(all(test, feature = "web-reads"))]
 mod tests;
+
+#[cfg(all(test, feature = "web-writes"))]
+mod failures;

@@ -18,12 +18,22 @@ impl super::Reads {
         root: std::path::PathBuf,
         policy: exact_linux_api::PictureCache,
     ) -> Result<Self, String> {
+        let mut reads = Self::open()?;
+        reads.keep(root, policy)?;
+        Ok(reads)
+    }
+
+    /// Save pictures below `root`. Call it before the display or a worker shares the carrier.
+    pub(crate) fn keep(
+        &mut self,
+        root: std::path::PathBuf,
+        policy: exact_linux_api::PictureCache,
+    ) -> Result<(), String> {
         let path = root.display().to_string();
         let cache = cache::Cache::open(root, policy)
             .map_err(|e| format!("Cannot open pictureCache in {path}: {e}"))?;
-        let mut reads = Self::open()?;
-        Arc::get_mut(&mut reads.pictures).unwrap().cache = Some(Box::new(cache));
-        Ok(reads)
+        Arc::get_mut(&mut self.pictures).unwrap().cache = Some(Box::new(cache));
+        Ok(())
     }
 }
 
@@ -67,7 +77,7 @@ struct Store {
     display: Mutex<Option<Box<Display>>>,
     /// One worker at a time decodes with it, because a codec holds the whole photo.
     codec: Mutex<Option<Codec>>,
-    #[cfg(feature = "providers")]
+    #[cfg(feature = "provider-images")]
     modules: Mutex<Option<exact_linux_api::providers::Decoder>>,
 }
 
@@ -102,7 +112,7 @@ impl Store {
     /// The upright size of a picture that decodes to its end with the decoder that will show it.
     fn check(&self, bytes: &[u8]) -> Result<Checked, String> {
         let checked = self.built_in(bytes);
-        #[cfg(feature = "providers")]
+        #[cfg(feature = "provider-images")]
         if checked.is_err() {
             if let Some(size) = self.module(bytes) {
                 return size.map(|size| Checked {
@@ -115,7 +125,7 @@ impl Store {
     }
 
     /// The size that a module of the app gives, or `None` if none can get or know the file.
-    #[cfg(feature = "providers")]
+    #[cfg(feature = "provider-images")]
     fn module(&self, bytes: &[u8]) -> Option<Result<(u32, u32), String>> {
         if !exact_linux_api::providers::Saved::accepts(SOURCE_PICTURE, bytes) {
             return None;
@@ -192,7 +202,7 @@ impl SourcePictures {
     }
 
     /// Ask the app's modules for the size of a picture that the computer cannot read.
-    #[cfg(feature = "providers")]
+    #[cfg(feature = "provider-images")]
     pub fn ask_modules(&self, decoder: Option<exact_linux_api::providers::Decoder>) {
         *self.store.modules.lock().unwrap() = decoder;
     }

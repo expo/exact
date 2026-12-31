@@ -300,6 +300,13 @@ impl Lowerer<'_> {
 
     fn record_share_files(&mut self, action: ActionsId, asm: &Asm, files: Option<&Expr>) {
         if let (Some(files), Some(sites)) = (files, &mut self.sites) {
+            if let Expr::List(files, _) = files {
+                let picture = |file: &&Expr| literal_path(file).is_some_and(|s| s.starts_with('#'));
+                if let Some(picture) = files.iter().find(picture) {
+                    let call = (action, asm.position() as usize);
+                    sites.share_pictures.insert(call, picture.span());
+                }
+            }
             if let Some(paths) = share_paths(files) {
                 sites
                     .share_files

@@ -21,7 +21,8 @@ typedef void *(*ExactWorkerCtxCreate)(void);\n\
 typedef void (*ExactWorkerCtxDrop)(void *);\n\
 typedef void (*ExactWorkerStyledMeasure)(void *, const ExactSceneMeasureRun *, size_t, const ExactSceneMeasureParagraph *, const uint8_t *, size_t, float, ExactSceneMetrics *);\n\
 void *exact_worker_create_styled_ctx_inputs(const uint8_t *, size_t, uint64_t, float, float, float, ExactWorkerCtxCreate, ExactWorkerCtxDrop, ExactWorkerStyledMeasure, void *);\n\
-void exact_worker_set_wake(void *, void *, void (*)(void *), void (*)(void *));\n";
+void exact_worker_set_wake(void *, void *, void (*)(void *), void (*)(void *));\n\
+void exact_worker_set_ahead(void *, void *, void *, void (*)(void *, const void *), void (*)(void *));\n";
 
 /// Off-main `CoreEngine` worker Swift lifecycle hooks (`LLP 1250.001`, `P9`).
 pub(super) const WORKER_ENGINE_HOOKS: &str = "\
@@ -237,6 +238,7 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
 impl super::LayoutPan {
     pub(in crate::build) fn companions(self, sources: &mut Vec<PathBuf>) {
         sources.swift(self.axis, "transform/AxisLayoutPan");
+        sources.swift(self.disabled_boundary, "transform/DisabledPan");
         sources.swift(self.selection, "transform/PanSelection");
     }
 }
@@ -330,6 +332,7 @@ impl SwiftHooks {
             super::super::app_code::ACCOUNT_HTTP_HEADER,
         );
         sources.swift(library_http, "native-views/LibraryHttp");
+        sources.swift(library_http && !self.account_view, "transport/RequestProof");
         sources.swift(library_transfers, "native-views/LibraryHttpTransfers");
         header.when(library_sockets, super::super::LIBRARY_SOCKETS_HEADER);
         sources.swift(library_sockets, "native-views/LibrarySockets");

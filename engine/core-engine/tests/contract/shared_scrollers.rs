@@ -22,7 +22,7 @@ fn page(body: &str, first: &str) -> String {
     log = `${{log}}${{id}} `
   view:
     column width=300 height=600:
-      text `${{log}}${{items.length}}`
+      text `${{log}}${{items.length}}` testId="result"
       button "Flip" press=flip testId="flip" appearance="none"
       Feed(end=end):
 {}      Feed(end=!end):
@@ -75,13 +75,15 @@ fn shown(scene: &Snapshot) -> Vec<String> {
     shown
 }
 
-/// What every row of the scene says, in a fixed order and without the numbers of its nodes.
+/// Compare every scene row except the numbers assigned to nodes and plan declarations.
+/// Two copies of a row have distinct sites where two mounts share one.
 fn rows(scene: &Snapshot) -> Vec<String> {
     let numbers = |line: &str| {
         let line = line.trim_end_matches([',', '(', ' ', ':']);
         line.parse::<u32>().is_ok()
             || line.starts_with("generation: ")
             || line.starts_with("node: ")
+            || line.starts_with("site: ")
     };
     let scene = format!("{scene:#?}");
     let lines = scene.lines().map(str::trim).filter(|line| !numbers(line));
@@ -135,7 +137,17 @@ fn a_shared_scroller_draws_its_children_as_a_copied_one_does() {
     };
     let arms = both("list height=70:\n  children\n  view height=1");
     let scroll = "scroll max-height=90:\n  column:\n    children";
+    let delete = r#"for item in items key=item:
+  row delete=pick(item) testId=`del-${item}`:
+    text item"#;
     for (body, first, cells) in [
+        (LIST, delete, true),
+        ("scroll height=90:\n  children", delete, false),
+        (
+            "list height=90 listStyle=\"none\":\n  children",
+            delete,
+            false,
+        ),
         (LIST, ROWS, true),
         (LIST, SWIPES, true),
         (LIST, PLACED, true),
@@ -175,6 +187,15 @@ fn a_shared_scroller_draws_its_children_as_a_copied_one_does() {
                     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                     assert_eq!(engine.run(), Verdict::Accepted);
                     present(&mut engine, &mut scene);
+                    seen.push(shown(&scene));
+                }
+                if first == delete {
+                    let node = find(&mut engine, "del-y-delete").unwrap();
+                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                    present(&mut engine, &mut scene);
+                    let result = find(&mut engine, "result").unwrap();
+                    assert_eq!(scene.row::<Text>(result).unwrap().1, "y 4");
                     seen.push(shown(&scene));
                 }
                 if first == ROWS {
@@ -476,4 +497,176 @@ component Feed(id: string):
     });
     assert_eq!(ours, theirs);
     assert_eq!(shared.component_uses.len(), 2);
+}
+
+/// A header above each feed and a composer below it change the height that is left for the feed.
+#[test]
+fn shared_windows_follow_the_height_that_their_parents_give_them() {
+    let list = |size: &str| {
+        format!(
+            r#"list id=id testId=id {size} listStyle="none" virtualized=true estimated-item-height=30:
+  for item in range(100) key=item:
+    button testId=`${{id}}-${{item}}` press=pick(item) height=30 appearance="none":
+      text `${{item}} ${{selected}}`"#
+        )
+    };
+    let fill = "flex=1 min-height=0";
+    let either = format!(
+        "if h == \"\":\n  {}\nelse:\n  {}",
+        list(fill).replace('\n', "\n  "),
+        list("height=h").replace('\n', "\n  ")
+    );
+    for (body, ty, heights) in [
+        (list(fill), "string", [r#""""#; 4]),
+        (list("height=\"100%\" min-height=0"), "string", [r#""""#; 4]),
+        (list("class=fill"), "string", [r#""""#; 4]),
+        (
+            list("height=h"),
+            "string",
+            [r#""""#, r#""90px""#, r#""unset""#, r#""50%""#],
+        ),
+        (list("height=h"), "number", ["90", "150", "90", "60"]),
+        (
+            list("height=h"),
+            "string",
+            [r#""90px""#, r#""50%""#, r#""150px""#, r#""90px""#],
+        ),
+        (
+            either,
+            "string",
+            [r#""""#, r#""90px""#, r#""""#, r#""50%""#],
+        ),
+    ] {
+        let [a, b, c, d] = heights;
+        let body = format!("    {}\n", body.replace('\n', "\n    "));
+        let source = format!(
+            r#"style fill:
+  flex=1
+  min-height=0
+component App:
+  state header = 400
+  state composer = 0
+  action open:
+    header = 40
+    composer = 60
+  action grow:
+    composer = 160
+  action close:
+    header = 400
+  action jump:
+    scrollIntoView("b", 70, block="start")
+  view:
+    column width=300 height=600:
+      row height=0:
+        button "Open" press=open testId="open" appearance="none"
+        button "Grow" press=grow testId="grow" appearance="none"
+        button "Close" press=close testId="close" appearance="none"
+        button "Jump" press=jump testId="jump" appearance="none"
+      row height=400:
+        column flex=1 height=400:
+          view height=header flex-shrink=0
+          Feed(id="a", h={a})
+          view height=composer flex-shrink=0
+        column flex=1 height=400:
+          view height=20 flex-shrink=0
+          Feed(id="b", h={b})
+          view height=composer flex-shrink=0
+      column height=100:
+        Feed(id="c", h={c})
+      column height=100:
+        Feed(id="d", h={d})
+component Feed(id: string, h: {ty}):
+  state selected = -1
+  action pick(item: number):
+    selected = item
+  view:
+{body}"#
+        );
+        let [shared, copied] = both_forms(&source);
+        assert_eq!(shared.component_uses.len(), 4, "{source}");
+        assert_eq!(missing(&shared), missing(&copied), "{source}");
+        let [ours, theirs] = [&shared, &copied].map(|plan| {
+            let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            present(&mut engine, &mut scene);
+            let mut seen = vec![(shown(&scene), rows(&scene))];
+            for (id, offset) in [
+                ("open", None),
+                ("a", Some(900.)),
+                ("b", Some(1500.)),
+                ("grow", None),
+                ("b-50", None),
+                ("close", None),
+                ("open", None),
+                ("jump", None),
+                ("a", Some(300.)),
+            ] {
+                let node = find(&mut engine, id).unwrap_or_else(|| panic!("missing {id}"));
+                let event = match offset {
+                    None => Event::Press { node },
+                    Some(offset) => Event::Scroll {
+                        node,
+                        motion: exact_engine_api::ScrollMotion::Offset(offset),
+                        position: None,
+                    },
+                };
+                assert_eq!(engine.post(event), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                if let Some(revision) = engine.take_revision().unwrap() {
+                    scene.apply(&revision).unwrap();
+                    let ack = receipt(revision.header);
+                    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+                }
+                seen.push((shown(&scene), rows(&scene)));
+            }
+            seen
+        });
+        assert_eq!(ours, theirs, "{source}");
+        // Each step but the last few changes what the page shows.
+        assert!(ours.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 5);
+    }
+}
+
+#[test]
+fn shared_sections_preserve_row_insets_and_separators() {
+    let section = "section:\n          text \"One\"";
+    let mixed = page("list height=90:\n  children", "text \"A\"")
+        .replace("        text \"c\"", &format!("        {section}"))
+        .replace("        text \"d\"", &format!("        {section}"));
+    for style in ["none", "grouped", "inset-grouped", "plain"] {
+        let grouped = format!(
+            r#"component App:
+  view:
+    column:
+      Feed(label="One")
+      Feed(label="Two")
+component Feed(label: string):
+  view:
+    list listStyle="{style}" height=120:
+      section:
+        text label
+        text "Last"
+"#
+        );
+        let source = if style == "none" { &mixed } else { &grouped };
+        let [shared, copied] = both_forms(source);
+        assert_eq!(
+            shared.component_uses.len(),
+            if style == "none" { 4 } else { 2 }
+        );
+        assert_eq!(missing(&shared), missing(&copied));
+        for column in [StyleColumn::Ios, StyleColumn::Web] {
+            let [ours, theirs] = [&shared, &copied].map(|plan| {
+                let mut inputs = host(VIEWPORT);
+                inputs.column = column;
+                let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                present(&mut engine, &mut scene);
+                (shown(&scene), rows(&scene))
+            });
+            assert_eq!(ours, theirs, "{column:?} {style}");
+        }
+    }
 }

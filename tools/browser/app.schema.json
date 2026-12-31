@@ -509,19 +509,25 @@
       "x-ios-impact": "metadata-only"
     },
     "web_previews": {
-      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents.",
+      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents. paths is the separate origin that serves root-relative frame paths, or dev when only exact dev shows them.",
       "oneOf": [
         {
           "type": "object",
           "required": ["origin"],
           "additionalProperties": false,
-          "properties": {"origin": {"type": "string", "minLength": 1}}
+          "properties": {"origin": {"type": "string", "minLength": 1}, "paths": {"type": "string", "minLength": 1}}
         },
         {
           "type": "object",
           "required": ["origins"],
           "additionalProperties": false,
-          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}}
+          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "paths": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object",
+          "required": ["paths"],
+          "additionalProperties": false,
+          "properties": {"paths": {"type": "string", "minLength": 1}}
         }
       ],
       "x-ios-impact": "metadata-only"
@@ -1823,7 +1829,7 @@
     },
     "share_target": {
       "type": "object",
-      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps receive one link, its title and one plain text item through GET.",
+      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps receive one link, its title and one plain text item through GET, and Android apps one link or text with its title.",
       "required": [
         "action",
         "params"
@@ -3927,9 +3933,38 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "manifestPlaceholders": {
+          "$ref": "#/$defs/kotlinManifestPlaceholders"
         }
       },
       "additionalProperties": false
+    },
+    "kotlinManifestPlaceholders": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "env"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "env": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
     },
     "codeKotlin": {
       "type": "object",
@@ -3978,6 +4013,9 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "manifestPlaceholders": {
+          "$ref": "#/$defs/kotlinManifestPlaceholders"
         },
         "android": {
           "$ref": "#/$defs/codeKotlinOverride"

@@ -16,7 +16,8 @@ pub use script::{
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
 use crate::services::{
-    collect_c_sources, collect_lang_sources, collect_rust_sources, strip_comments_and_strings_for,
+    collect_c_sources, collect_lang_sources, collect_manifest_extra_sources, collect_rust_sources,
+    collect_sibling_sources, strip_comments_and_strings_for,
 };
 use crate::{detect_all, Language};
 use serde_json::Value as Json;
@@ -94,7 +95,20 @@ fn rust_mod_name(slug: &str) -> String {
     slug.replace('-', "_")
 }
 
-fn upper_camel_name(name: &str) -> String {
+/// UpperCamel type/namespace name for a package slug (`local-auth` -> `LocalAuth`).
+pub(crate) fn package_type_name(slug: &str) -> String {
+    let mut out = String::with_capacity(slug.len());
+    for part in slug.split(['-', '_']) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.push(first.to_ascii_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
+pub(crate) fn upper_camel_name(name: &str) -> String {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return String::new();
@@ -107,7 +121,7 @@ fn upper_camel_name(name: &str) -> String {
 
 /// Matches `js/ts-build/src/local/standard.rs::contract_only` (P11): options whose presence is
 /// tracked only on Contract calls and omitted from imperative app-code options structs.
-fn contract_only_option(package: &str, option: &str) -> bool {
+pub(crate) fn contract_only_option(package: &str, option: &str) -> bool {
     match package {
         "@exact/clipboard" => matches!(option, "sensitive" | "expiresIn" | "localOnly"),
         "@exact/notifications" => matches!(option, "tapUrl" | "actions" | "at" | "daily"),
@@ -170,11 +184,15 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     let mut zig_code = String::new();
     let mut laser_code = String::new();
     let mut blood_code = String::new();
+    let mut swift_code = String::new();
+    let mut kotlin_code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
     let mut has_zig = false;
     let mut has_laser = false;
     let mut has_blood = false;
+    let mut has_swift = false;
+    let mut has_kotlin = false;
     for (lang, path) in entries {
         if let Ok(raw) = fs::read_to_string(&path) {
             let nested_block = !matches!(lang, Language::C | Language::Cpp | Language::Zig);
@@ -205,7 +223,16 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
                     blood_code.push('\n');
                     blood_code.push_str(&stripped);
                 }
-                _ => {}
+                Language::Swift => {
+                    has_swift = true;
+                    swift_code.push('\n');
+                    swift_code.push_str(&stripped);
+                }
+                Language::Kotlin => {
+                    has_kotlin = true;
+                    kotlin_code.push('\n');
+                    kotlin_code.push_str(&stripped);
+                }
             }
         }
     }
@@ -224,6 +251,14 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     if has_blood {
         collect_lang_sources(app, app, "blood", "app.blood", true, &mut blood_code);
     }
+    if has_swift {
+        collect_sibling_sources(app, "swift", "app.swift", &mut swift_code);
+        collect_manifest_extra_sources(app, "swift", &mut swift_code);
+    }
+    if has_kotlin {
+        collect_sibling_sources(app, "kt", "app.kt", &mut kotlin_code);
+        collect_manifest_extra_sources(app, "kotlin", &mut kotlin_code);
+    }
     if !rust_code.is_empty() {
         scan_rust_exact_packages(&rust_code, &mut out);
     }
@@ -240,7 +275,135 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     if !blood_code.is_empty() {
         langs::scan_prefixed_packages(&blood_code, "exact_packages.", &mut out);
     }
+    if !swift_code.is_empty() {
+        scan_swift_exact_packages(&swift_code, &mut out);
+    }
+    if !kotlin_code.is_empty() {
+        scan_kotlin_exact_packages(&kotlin_code, &mut out);
+    }
     out
+}
+
+fn package_for_type_ident(ident: &str) -> Option<&'static str> {
+    PACKAGE_DECLARATIONS
+        .iter()
+        .find_map(|&(pkg, slug, _)| (package_type_name(slug) == ident).then_some(pkg))
+}
+
+fn map_camel_member_to_declared(pkg: &str, camel: &str) -> Option<String> {
+    if pkg == "@exact/location" && camel == "current" {
+        return Some("getCurrentPosition".to_owned());
+    }
+    let text = declaration_json(pkg)?;
+    let doc: Json = serde_json::from_str(text).ok()?;
+    for op in doc["operations"].as_array().into_iter().flatten() {
+        if let Some(name) = op["name"].as_str() {
+            if name == camel {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    if let Some(streams) = doc["streams"].as_object() {
+        for name in streams.keys() {
+            if name == camel {
+                return Some(name.clone());
+            }
+        }
+    }
+    None
+}
+
+fn scan_dot_package_refs(
+    code: &str,
+    prefix: &str,
+    allow_unqualified: bool,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let mut pos = 0;
+    while let Some(rel) = code[pos..].find(prefix) {
+        let hit = pos + rel;
+        if hit > 0 && is_ident_char(code.as_bytes()[hit - 1]) {
+            pos = hit + prefix.len();
+            continue;
+        }
+        let after = hit + prefix.len();
+        if let Some((ty_ident, next)) = read_ident(code, after) {
+            if let Some(pkg) = package_for_type_ident(ty_ident) {
+                let set = out.entry(pkg.to_owned()).or_default();
+                let tail = code[next..].trim_start();
+                if let Some(after_dot) = tail.strip_prefix('.') {
+                    if let Some((member, _)) = read_ident(after_dot, 0) {
+                        if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                            set.insert(decl);
+                        }
+                    }
+                }
+            }
+        }
+        pos = after;
+    }
+
+    if !allow_unqualified {
+        return;
+    }
+    for &(pkg, slug, _) in PACKAGE_DECLARATIONS {
+        let ty = package_type_name(slug);
+        let needle = format!("{ty}.");
+        let mut p = 0;
+        while let Some(rel) = code[p..].find(&needle) {
+            let hit = p + rel;
+            let prev_ok = hit == 0
+                || (!is_ident_char(code.as_bytes()[hit - 1]) && code.as_bytes()[hit - 1] != b'.');
+            let after = hit + needle.len();
+            if prev_ok {
+                if let Some((member, _)) = read_ident(code, after) {
+                    if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                        out.entry(pkg.to_owned()).or_default().insert(decl);
+                    }
+                }
+            }
+            p = after;
+        }
+    }
+}
+
+fn scan_swift_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    let imports_pkg = code.contains("import ExactPackages");
+    scan_dot_package_refs(code, "ExactPackages.", imports_pkg, out);
+}
+
+fn scan_kotlin_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    let wildcard = code.contains("import exact.packages.*");
+    scan_dot_package_refs(code, "exact.packages.", wildcard, out);
+    // Also scan explicit single-package imports (`import exact.packages.Device` + `Device.getInfo()`).
+    let prefix = "import exact.packages.";
+    let mut pos = 0;
+    while let Some(rel) = code[pos..].find(prefix) {
+        let after = pos + rel + prefix.len();
+        if let Some((ty_ident, _)) = read_ident(code, after) {
+            if let Some(pkg) = package_for_type_ident(ty_ident) {
+                let set = out.entry(pkg.to_owned()).or_default();
+                let needle = format!("{ty_ident}.");
+                let mut p = 0;
+                while let Some(r2) = code[p..].find(&needle) {
+                    let hit = p + r2;
+                    let prev_ok = hit == 0
+                        || (!is_ident_char(code.as_bytes()[hit - 1])
+                            && code.as_bytes()[hit - 1] != b'.');
+                    let after2 = hit + needle.len();
+                    if prev_ok {
+                        if let Some((member, _)) = read_ident(code, after2) {
+                            if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                                set.insert(decl);
+                            }
+                        }
+                    }
+                    p = after2;
+                }
+            }
+        }
+        pos = after;
+    }
 }
 
 fn is_ident_char(b: u8) -> bool {
@@ -414,7 +577,7 @@ fn scan_c_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>
 }
 
 #[derive(Clone, Debug)]
-enum WireType {
+pub(crate) enum WireType {
     Unit,
     Bool,
     Number,
@@ -458,32 +621,32 @@ impl WireType {
 }
 
 #[derive(Clone, Debug)]
-struct PkgField {
-    wire_name: String,
-    ty: WireType,
+pub(crate) struct PkgField {
+    pub(crate) wire_name: String,
+    pub(crate) ty: WireType,
 }
 
 #[derive(Clone, Debug)]
-struct PkgOp {
-    wire_name: String,
-    options: Vec<PkgField>,
-    result: WireType,
+pub(crate) struct PkgOp {
+    pub(crate) wire_name: String,
+    pub(crate) options: Vec<PkgField>,
+    pub(crate) result: WireType,
 }
 
 #[derive(Clone, Debug)]
-struct PkgStream {
-    wire_name: String,
-    options: Vec<PkgField>,
-    item: WireType,
+pub(crate) struct PkgStream {
+    pub(crate) wire_name: String,
+    pub(crate) options: Vec<PkgField>,
+    pub(crate) item: WireType,
 }
 
-struct ParsedPackage {
-    package_id: String,
-    slug: String,
-    enums: BTreeMap<String, Vec<String>>,
-    shapes: BTreeMap<String, Vec<PkgField>>,
-    operations: Vec<PkgOp>,
-    streams: Vec<PkgStream>,
+pub(crate) struct ParsedPackage {
+    pub(crate) package_id: String,
+    pub(crate) slug: String,
+    pub(crate) enums: BTreeMap<String, Vec<String>>,
+    pub(crate) shapes: BTreeMap<String, Vec<PkgField>>,
+    pub(crate) operations: Vec<PkgOp>,
+    pub(crate) streams: Vec<PkgStream>,
 }
 
 fn parse_fields(obj: &Json) -> Result<Vec<PkgField>, String> {
@@ -501,7 +664,11 @@ fn parse_fields(obj: &Json) -> Result<Vec<PkgField>, String> {
     Ok(out)
 }
 
-fn parse_package(package_id: &str, slug: &str, text: &str) -> Result<ParsedPackage, String> {
+pub(crate) fn parse_package(
+    package_id: &str,
+    slug: &str,
+    text: &str,
+) -> Result<ParsedPackage, String> {
     let doc: Json = serde_json::from_str(text).map_err(|e| format!("{package_id}: {e}"))?;
     let mut enums = BTreeMap::new();
     if let Some(map) = doc["enums"].as_object() {
@@ -1101,373 +1268,5 @@ pub(crate) fn prepare_rust_crate(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generates_every_shipped_package_in_rust_and_c_and_only_used_ones() {
-        let empty = BTreeSet::new();
-        let empty_rs = render_packages_rust(&empty).unwrap();
-        assert!(
-            !empty_rs.contains("pub mod "),
-            "P9: empty used set emits zero modules"
-        );
-        let empty_c = render_packages_c(&empty).unwrap();
-        assert!(
-            !empty_c.contains("exact_pkg_"),
-            "P9: empty used set emits zero C wrappers"
-        );
-
-        let only_loc: BTreeSet<String> = ["@exact/location".to_owned()].into_iter().collect();
-        let loc_rs = render_packages_rust(&only_loc).unwrap();
-        assert!(loc_rs.contains("pub mod location"));
-        assert!(loc_rs.contains("pub async fn get_current_position"));
-        assert!(loc_rs.contains("pub async fn current"));
-        assert!(
-            !loc_rs.contains("pub mod device"),
-            "P9: unused packages omitted"
-        );
-
-        let all: BTreeSet<String> = PACKAGE_DECLARATIONS
-            .iter()
-            .map(|&(pkg, _, _)| pkg.to_owned())
-            .collect();
-        let all_rs = render_packages_rust(&all).unwrap();
-        assert!(all_rs.contains("pub mod bluetooth"));
-        assert!(all_rs.contains("pub mod clipboard"));
-        assert!(all_rs.contains("pub fn network_changes"));
-        let all_c = render_packages_c(&all).unwrap();
-        assert!(all_c.contains("exact_pkg_location_get_current_position"));
-        assert!(all_c.contains("exact_pkg_bluetooth_scan"));
-
-        // Verify the generated Rust crate for ALL 31 packages compiles cleanly with zero errors.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg_dir = tmp.path().join("packages");
-        fs::create_dir_all(pkg_dir.join("src")).unwrap();
-        let sdk_toml = toml::Value::try_from(root.join("app-library/sdk")).unwrap();
-        fs::write(
-            pkg_dir.join("Cargo.toml"),
-            format!(
-                "[package]\nname = \"exact-packages\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
-                 [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n\n[workspace]\n"
-            ),
-        )
-        .unwrap();
-        fs::write(pkg_dir.join("src/lib.rs"), &all_rs).unwrap();
-        let status = std::process::Command::new("cargo")
-            .current_dir(root)
-            .args(["check", "--offline", "--quiet", "--manifest-path"])
-            .arg(pkg_dir.join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(tmp.path().join("target"))
-            .env("CARGO_ENCODED_RUSTFLAGS", "")
-            .status()
-            .unwrap();
-        assert!(
-            status.success(),
-            "generated exact-packages for all 31 packages failed to compile"
-        );
-
-        // Verify the generated C header for ALL 31 packages passes clang -std=c11 -Werror.
-        let c_header = tmp.path().join("exact_packages.h");
-        fs::write(&c_header, &all_c).unwrap();
-        let c_probe = tmp.path().join("probe.c");
-        fs::write(&c_probe, "#include \"exact_packages.h\"\n").unwrap();
-        let c_status = std::process::Command::new("clang")
-            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
-            .arg("-I")
-            .arg(tmp.path())
-            .arg("-I")
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg(&c_probe)
-            .status()
-            .unwrap();
-        assert!(
-            c_status.success(),
-            "generated exact_packages.h for all 31 packages failed clang"
-        );
-    }
-
-    #[test]
-    fn scans_rust_and_c_package_references() {
-        let mut refs = BTreeMap::new();
-        scan_rust_exact_packages(
-            "use exact_packages::location::current;\nlet x = exact_packages::device::get_info().await?;",
-            &mut refs,
-        );
-        assert!(refs["@exact/location"].contains("getCurrentPosition"));
-        assert!(refs["@exact/device"].contains("getInfo"));
-
-        let mut crefs = BTreeMap::new();
-        scan_c_exact_packages(
-            "exact_pkg_local_auth_can_authenticate(call, cb, NULL, ud);",
-            &mut crefs,
-        );
-        assert!(crefs["@exact/local-auth"].contains("canAuthenticate"));
-    }
-
-    #[test]
-    fn generates_activation_operations_in_rust_and_c() {
-        let pkgs: BTreeSet<String> = [
-            "@exact/clipboard",
-            "@exact/photos",
-            "@exact/local-auth",
-            "@exact/notifications",
-            "@exact/passkeys",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        let rs = render_packages_rust(&pkgs).unwrap();
-        assert!(
-            rs.contains("pub async fn read_text"),
-            "clipboard::read_text must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn pick_media"),
-            "photos::pick_media must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn authenticate"),
-            "local_auth::authenticate must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn request_notification_permission"),
-            "notifications::request_notification_permission must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn create") && rs.contains("pub async fn get"),
-            "passkeys::create/get must be generated for Rust"
-        );
-        let c = render_packages_c(&pkgs).unwrap();
-        assert!(
-            c.contains("exact_pkg_clipboard_read_text"),
-            "clipboard read_text must be generated for C"
-        );
-        assert!(
-            c.contains("exact_pkg_photos_pick_media"),
-            "photos pick_media must be generated for C"
-        );
-        assert!(
-            c.contains("exact_pkg_local_auth_authenticate"),
-            "local_auth authenticate must be generated for C"
-        );
-    }
-
-    #[test]
-    fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
-        let empty = BTreeSet::new();
-        assert!(!render_packages_cpp(&empty)
-            .unwrap()
-            .contains("namespace exact::packages::"));
-        assert!(!render_packages_zig(&empty)
-            .unwrap()
-            .contains("pub const device"));
-        assert!(!render_packages_laser(&empty).unwrap().contains("fn pkg_"));
-        assert!(!render_packages_blood(&empty)
-            .unwrap()
-            .contains("pub fn device_"));
-
-        let only_dev: BTreeSet<String> = ["@exact/device".to_owned()].into_iter().collect();
-        let dev_cpp = render_packages_cpp(&only_dev).unwrap();
-        assert!(dev_cpp.contains("namespace exact::packages::device"));
-        assert!(dev_cpp.contains("exact_pkg_device_get_info"));
-        assert!(!dev_cpp.contains("namespace exact::packages::location"));
-
-        let dev_zig = render_packages_zig(&only_dev).unwrap();
-        assert!(dev_zig.contains("pub const device = struct"));
-        assert!(dev_zig.contains("pub fn getInfo("));
-        assert!(!dev_zig.contains("pub const location"));
-
-        let dev_lsr = render_packages_laser(&only_dev).unwrap();
-        assert!(dev_lsr.contains("record DeviceInfo:"));
-        assert!(dev_lsr.contains("fn pkg_device_get_info("));
-        assert!(!dev_lsr.contains("pkg_location_"));
-
-        let dev_bld = render_packages_blood(&only_dev).unwrap();
-        assert!(dev_bld.contains("pub struct DeviceInfo"));
-        assert!(dev_bld.contains("pub fn device_get_info("));
-        assert!(!dev_bld.contains("location_"));
-
-        // Every shipped package renders cleanly in all four languages, disambiguating
-        // `DetectedBarcode` across `@exact/barcode-scanner` and `@exact/vision`.
-        let all: BTreeSet<String> = PACKAGE_DECLARATIONS
-            .iter()
-            .map(|&(pkg, _, _)| pkg.to_owned())
-            .collect();
-        let all_cpp = render_packages_cpp(&all).unwrap();
-        let all_zig = render_packages_zig(&all).unwrap();
-        let all_lsr = render_packages_laser(&all).unwrap();
-        let all_bld = render_packages_blood(&all).unwrap();
-        assert!(all_cpp.contains("namespace exact::packages::barcode_scanner"));
-        assert!(all_zig.contains("pub const barcode_scanner = struct"));
-        assert!(all_lsr.contains("record BarcodeScanner_DetectedBarcode:"));
-        assert!(all_lsr.contains("record Vision_DetectedBarcode:"));
-        assert!(all_bld.contains("pub struct BarcodeScanner_DetectedBarcode"));
-        assert!(all_bld.contains("pub struct Vision_DetectedBarcode"));
-
-        // Verify the generated C++ header for ALL 31 packages passes clang++ -std=c++20 -Werror.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let cpp_tmp = tempfile::tempdir().unwrap();
-        let all_c = render_packages_c(&all).unwrap();
-        fs::write(cpp_tmp.path().join("exact_packages.h"), &all_c).unwrap();
-        fs::write(cpp_tmp.path().join("exact_packages.hpp"), &all_cpp).unwrap();
-        let cpp_probe = cpp_tmp.path().join("probe.cpp");
-        fs::write(&cpp_probe, "#include \"exact_packages.hpp\"\n").unwrap();
-        let cpp_status = std::process::Command::new("clang++")
-            .args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
-            .arg("-I")
-            .arg(cpp_tmp.path())
-            .arg("-I")
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg("-I")
-            .arg(root.join("app-library/cpp"))
-            .arg(&cpp_probe)
-            .status()
-            .unwrap();
-        assert!(
-            cpp_status.success(),
-            "generated exact_packages.hpp for all 31 packages failed clang++ -std=c++20 -Werror"
-        );
-
-        // Verify the generated Zig C shim for ALL 31 packages passes clang -std=c11 -Werror,
-        // and the generated `exact_packages.zig` passes `zig ast-check` when zig is installed.
-        let zig_pkgs_c = render_zig_packages_c(&all).unwrap();
-        let zig_c_path = cpp_tmp.path().join("exact_zig_pkgs.c");
-        fs::write(&zig_c_path, &zig_pkgs_c).unwrap();
-        let zig_c_status = std::process::Command::new("clang")
-            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
-            .arg("-I")
-            .arg(cpp_tmp.path())
-            .arg("-I")
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg(&zig_c_path)
-            .status()
-            .unwrap();
-        assert!(
-            zig_c_status.success(),
-            "generated exact_zig_pkgs.c for all 31 packages failed clang -std=c11 -Werror"
-        );
-        let zig_pkgs_path = cpp_tmp.path().join("exact_packages.zig");
-        fs::write(&zig_pkgs_path, &all_zig).unwrap();
-        if let Ok(zig_st) = std::process::Command::new("zig")
-            .arg("ast-check")
-            .arg(&zig_pkgs_path)
-            .status()
-        {
-            assert!(
-                zig_st.success(),
-                "generated exact_packages.zig for all 31 packages failed zig ast-check"
-            );
-        }
-
-        // Verify the generated Laser S C shim for ALL 31 packages passes clang -std=c11 -Werror.
-        let lsr_pkgs_c = format!(
-            "#include \"exact_laser_bridge.h\"\n{}\n",
-            render_laser_packages_c(&all).unwrap()
-        );
-        let lsr_c_path = cpp_tmp.path().join("exact_lsr_pkgs.c");
-        fs::write(&lsr_c_path, &lsr_pkgs_c).unwrap();
-        let lsr_c_status = std::process::Command::new("clang")
-            .args([
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-Wno-unused-function",
-                "-Wno-undefined-internal",
-                "-fsyntax-only",
-            ])
-            .arg("-I")
-            .arg(cpp_tmp.path())
-            .arg("-I")
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg("-I")
-            .arg(root.join("app-library/laser"))
-            .arg(&lsr_c_path)
-            .status()
-            .unwrap();
-        assert!(
-            lsr_c_status.success(),
-            "generated Laser S packages C shim for all 31 packages failed clang -std=c11 -Werror"
-        );
-
-        // Verify the generated Blood C shim for ALL 31 packages passes clang -std=c11 -Werror.
-        let bld_pkgs_c = format!(
-            "#include \"exact_blood_bridge.h\"\n{}\n",
-            render_blood_packages_c(&all).unwrap()
-        );
-        let bld_c_path = cpp_tmp.path().join("exact_bld_pkgs.c");
-        fs::write(&bld_c_path, &bld_pkgs_c).unwrap();
-        let bld_c_status = std::process::Command::new("clang")
-            .args([
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-Wno-unused-function",
-                "-Wno-undefined-internal",
-                "-fsyntax-only",
-            ])
-            .arg("-I")
-            .arg(cpp_tmp.path())
-            .arg("-I")
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg("-I")
-            .arg(root.join("app-library/blood"))
-            .arg(&bld_c_path)
-            .status()
-            .unwrap();
-        assert!(
-            bld_c_status.success(),
-            "generated Blood packages C shim for all 31 packages failed clang -std=c11 -Werror"
-        );
-
-        // Verify scanner picks up C++, Zig (including import alias), Laser S, and Blood.
-        let tmp = tempfile::tempdir().unwrap();
-        fs::write(
-            tmp.path().join("app.cpp"),
-            "auto x = co_await exact::packages::device::get_info();\n",
-        )
-        .unwrap();
-        fs::write(
-            tmp.path().join("app.zig"),
-            "const pkgs = @import(\"exact_packages\");\npkgs.location.current(call, null, cb, null);\n",
-        )
-        .unwrap();
-        fs::write(
-            tmp.path().join("app.lsr"),
-            "pkg_local_auth_can_authenticate(call, 1, 0)\n",
-        )
-        .unwrap();
-        fs::write(
-            tmp.path().join("app.blood"),
-            "exact_packages.clipboard_read_text(call, 1, 0)\n",
-        )
-        .unwrap();
-        let refs = scan_compiled_package_refs(tmp.path());
-        assert!(refs["@exact/device"].contains("getInfo"));
-        assert!(refs["@exact/location"].contains("getCurrentPosition"));
-        assert!(refs["@exact/local-auth"].contains("canAuthenticate"));
-        assert!(refs["@exact/clipboard"].contains("readText"));
-    }
-}
+#[path = "codegen_packages_tests.rs"]
+mod tests;

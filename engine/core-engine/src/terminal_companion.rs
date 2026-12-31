@@ -14,6 +14,7 @@ use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
 mod details;
+pub use details::ActiveDescendant;
 mod facts;
 mod input;
 #[cfg(feature = "gtk-video")]
@@ -387,6 +388,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || text(columns, PropId::Title).is_some()
                 || text(columns, PropId::AccessibilityLive) != prev.live
                 || text(columns, PropId::AccessibilityControls) != prev.controls
+                || text(columns, PropId::AccessibilityActiveDescendant) != prev.active_descendant
                 || href(row) != prev.href
                 || string(row, StringProperty::ImageSource)
                     != prev.image_source
@@ -822,6 +824,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn terminal_dialog_event(&mut self, node: u32, cancel: bool) -> Result<(), String> {
         use EventKind::{Cancel, Close};
         self.companion_event(node, if cancel { Cancel } else { Close }, None)
+    }
+
+    /// Tell a popover that is still mounted that it opened or closed.
+    pub fn terminal_popover_event(
+        &mut self,
+        (node, generation): (u32, u32),
+        open: bool,
+    ) -> Result<(), String> {
+        if self.node_generation(node) != Some(generation) {
+            return Ok(());
+        }
+        let mut states = ["closed", "open"];
+        if !open {
+            states.reverse();
+        }
+        let event = Value::record(states.map(Value::str).into());
+        self.companion_event(node, EventKind::Toggle, Some(event))
     }
 
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
@@ -1284,6 +1303,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Pointerup => meta.pointer.up = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointercancel => meta.pointer.cancel = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pan => {
+                                use exact_core_plan::presentation::pan_off;
+                                meta.pointer.pan = !meta.dataset.as_deref().is_some_and(pan_off);
+                            }
                             #[cfg(feature = "contact-input")]
                             EventKind::Selectionchange => meta.hears_selection = true,
                             #[cfg(feature = "shortcut-menu")]
@@ -1301,11 +1325,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     #[cfg(feature = "pointer-events")]
                     if meta.pointer.any() {
-                        meta.pointer.keeps_touch = declaration.bindings.iter().any(|id| {
+                        let action = declaration.bindings.iter().find_map(|id| {
                             let b = self.plan.binding(id);
                             b.is_style(exact_schema::StyleId::TouchAction)
-                                && b.direct_text(&self.plan) == Some("none")
+                                .then(|| b.direct_text(&self.plan))?
                         });
+                        let open = action.and_then(exact_core_plan::presentation::open_pans);
+                        meta.pointer.keeps_touch = action == Some("none");
+                        meta.pointer.scrolls = open.unwrap_or_default() as u8;
                     }
                 }
             }

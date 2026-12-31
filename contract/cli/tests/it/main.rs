@@ -119,6 +119,7 @@ mod forma_var;
 mod forma_walk_cache;
 mod format;
 mod frame_counts;
+mod framing_progress;
 mod function_graph;
 mod gallery;
 mod glass_tint;
@@ -218,6 +219,7 @@ mod shadow_and_case;
 mod shape_cycles;
 mod share;
 mod sheet_page;
+mod skipped_lists;
 mod sound;
 mod source_locations;
 mod source_map;
@@ -290,6 +292,7 @@ mod properties;
 mod child_derive_costs;
 
 mod shared_derives;
+mod shared_shapes;
 mod shared_then;
 
 mod followed_advice;

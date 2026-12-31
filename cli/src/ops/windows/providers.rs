@@ -94,21 +94,29 @@ pub(super) fn stage(
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
     let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
+    let share = exact_core_plan::share_required(plan);
     let modules = api::needs_modules(plan);
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
-    if !uniform
-        && !custom_sidebar
-        && !testing
-        && !modules
-        && plan.surfaces.is_empty()
-        && queries.is_none()
-        && !app_code_host
-    {
+    // The ready-made program with the store runs no code of the app and no player.
+    let keeps_pictures = app.picture_cache.is_some()
+        && (app.app_code.is_some()
+            || api::admit(plan, app).is_ok_and(|runner| runner != api::Runner::PictureCache));
+    let more = uniform
+        || keeps_pictures
+        || custom_sidebar
+        || testing
+        || modules
+        || !plan.surfaces.is_empty()
+        || queries.is_some()
+        || app_code_host;
+    if !more && !share {
         return Ok(None);
     }
     let mut stage = Stage::default();
     stage.custom_sidebar = custom_sidebar;
+    stage.share = share;
+    stage.keeps_pictures = keeps_pictures;
     if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
@@ -139,7 +147,7 @@ pub(super) fn stage(
                 }
                 stage.packages.push("login_item".into());
             } else if local::provider_interface(id) == exact_pkg_notifications::PACKAGE_ID {
-                reminders(&mut stage, (root, plan, id), app)?;
+                reminders(&mut stage, (root, plan, id), app, testing)?;
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
@@ -255,6 +263,9 @@ pub(super) fn stage(
     if app.app_code.is_some() {
         identity.push_str(" app-code");
     }
+    if app.picture_cache.is_some() {
+        identity.push_str(" pictures");
+    }
     stage.provider_images = !stage.libraries.is_empty()
         && plan
             .nodes
@@ -271,6 +282,9 @@ pub(super) fn stage(
     if stage.queries.is_some() {
         stamp.insert_str(0, "queries:");
     }
+    if !more {
+        stamp.insert_str(0, api::SHARES);
+    }
     app.providers = Some(stamp);
     Ok(Some(stage))
 }
@@ -280,6 +294,7 @@ fn reminders(
     stage: &mut Stage,
     (root, plan, id): (&Path, &Plan, &str),
     app: &api::App,
+    testing: bool,
 ) -> Result<(), String> {
     let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
     local::finish_selection(id, &mut schema)?;
@@ -290,9 +305,20 @@ fn reminders(
         .iter()
         .any(|s| matches!(&*s.name, "local" | "dismiss"));
     stage.toasts = asks || posts;
+    stage.toast_identity = stage.toasts && !testing && !app.dev;
+    stage.toast_activation = stage.toast_identity && schema.slice("local").is_some();
+    let (parameter, activate) = if stage.toast_activation {
+        (
+            "active: exact_windows_app::modules::reminders::Activation",
+            ".with_activation(active)",
+        )
+    } else {
+        ("", "")
+    };
     let mut source = String::from("use exact_windows_app::modules::Package;\n");
     let mut provider = "None".to_owned();
-    let mut permission = "";
+    let mut wraps = String::new();
+    let mut setup = String::new();
     if stage.toasts {
         // Development sends its toasts apart from the built app's. An AppUserModelID has at most
         // 128 characters, as an app.id has.
@@ -304,14 +330,24 @@ fn reminders(
     }
     if posts {
         source.push_str(&toasts(stage, root, app)?);
-        provider = "Box::new(Reminders(Toasts::new(ID, NAME, ICON)))".into();
+        provider = format!("Box::new(Reminders(Toasts::new(ID, NAME, ICON){activate}))");
         if stage.taskbar_badge {
             provider = format!("Some({provider})");
+        }
+        if local::timed_reminders(plan) {
+            source.push_str("use exact_windows_app::modules::reminders::{Ahead, LocalTime};\n");
+            let schedule = if stage.toast_activation {
+                ".with_activation(active.clone())"
+            } else {
+                ""
+            };
+            setup = format!("    let ahead = Ahead(Toasts::new(ID, NAME, ICON){schedule});\n");
+            wraps.push_str(".map(|package| package.with_times(ahead, LocalTime))");
         }
     }
     if asks {
         source.push_str("use exact_windows_app::modules::reminders::allowed;\n");
-        permission = ".map(|package| package.with_permission(|_| allowed(ID)))";
+        wraps.push_str(".map(|package| package.with_permission(|_| allowed(ID)))");
     }
     if stage.taskbar_badge {
         source.push_str("use exact_windows_app::modules::badge;\n");
@@ -322,8 +358,8 @@ fn reminders(
         provider = "Box::new(badge::Badges(|_: u32| Ok(()), None))".into();
     }
     source.push_str(&format!(
-        r#"pub fn package() -> Result<Package, String> {{
-    Package::linked(include_bytes!("schema.json"), || {provider}){permission}
+        r#"pub fn package({parameter}) -> Result<Package, String> {{
+{setup}    Package::linked(include_bytes!("schema.json"), move || {provider}){wraps}
 }}
 "#
     ));
@@ -434,7 +470,7 @@ fn needs_clang(runner: api::Runner, script: bool) -> bool {
 
 fn missing_tools(missing: &[&str]) -> String {
     format!(
-            "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer compile on this computer. Install {}, then open a new terminal.",
+            "Windows tests and apps with native modules, Rust queries, surfaces, `share`, the uniform renderer or a `pictureCache` beside app code, a stream, a web page or a video compile on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
 }
@@ -476,7 +512,7 @@ fn source() -> Result<PathBuf, String> {
 
 fn missing_source(installed: &Path) -> String {
     format!(
-        "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer need the Windows host source. Put the Exact source of this version in {}.",
+        "Windows tests and apps with native modules, Rust queries, surfaces, `share`, the uniform renderer or a `pictureCache` beside app code, a stream, a web page or a video need the Windows host source. Put the Exact source of this version in {}.",
         installed.display()
     )
 }
@@ -569,9 +605,9 @@ pub(super) fn link(
         super::image::check_libraries(folder)?;
     }
     let uniform = uniform(root)?;
-    let app_code = app.app_code.as_ref().map(|code| (app.script, code.http));
+    let app_code = app.app_code.as_ref().map(|code| code.http);
     let (mut stage, manifest) = program_for(
-        (stage, uniform, embedded.is_some(), app_code),
+        (stage, uniform, embedded.is_some(), app.script, app_code),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -695,7 +731,7 @@ fn program(
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     program_for(
-        (stage, uniform, portable, None),
+        (stage, uniform, portable, false, None),
         source,
         runner,
         identity,
@@ -705,14 +741,13 @@ fn program(
 }
 
 fn program_for(
-    (stage, uniform, portable, app_code): (&Stage, bool, bool, Option<(bool, bool)>),
+    (stage, uniform, portable, script, app_code): (&Stage, bool, bool, bool, Option<bool>),
     source: &Path,
     runner: api::Runner,
     identity: &str,
     libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
-    let standalone_app_code = app_code.is_some_and(|(script, _)| !script);
     let (feature, variant) = match runner {
         api::Runner::Plain => ("standard", "Plain"),
         api::Runner::AppCode => ("app-code", "AppCode"),
@@ -720,11 +755,11 @@ fn program_for(
         api::Runner::Script => ("script", "Script"),
         api::Runner::ScriptAppCode => ("script-app-code", "ScriptAppCode"),
         api::Runner::ScriptAppCodeHttp => ("script-app-code-http", "ScriptAppCodeHttp"),
-        api::Runner::Web if standalone_app_code => ("web-only", "Web"),
+        api::Runner::Web if !script => ("web-only", "Web"),
         api::Runner::Web => ("web", "Web"),
-        api::Runner::Streams if standalone_app_code => ("streams-only", "Streams"),
+        api::Runner::Streams if !script => ("streams-only", "Streams"),
         api::Runner::Streams => ("streams", "Streams"),
-        api::Runner::Sockets if standalone_app_code => ("sockets-only", "Sockets"),
+        api::Runner::Sockets if !script => ("sockets-only", "Sockets"),
         api::Runner::Sockets => ("sockets", "Sockets"),
         api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
@@ -735,7 +770,13 @@ fn program_for(
     if stage.custom_sidebar {
         feature.push_str(r#", "custom-sidebar""#);
     }
-    if let Some((script, http)) = app_code {
+    if stage.share {
+        feature.push_str(r#", "share""#);
+    }
+    if stage.keeps_pictures && runner != api::Runner::PictureCache {
+        feature.push_str(r#", "picture-cache""#);
+    }
+    if let Some(http) = app_code {
         if !matches!(
             runner,
             api::Runner::AppCode
@@ -811,6 +852,15 @@ fn program_for(
     if stage.toasts {
         feature.push_str(r#", "reminders""#);
     }
+    if stage.toast_identity && !stage.toast_activation {
+        feature.push_str(r#", "toast-identity""#);
+    }
+    let activation = if stage.toast_activation {
+        feature.push_str(r#", "toast-activation""#);
+        "active"
+    } else {
+        ""
+    };
     if stage.clipboard_rgba {
         feature.push_str(r#", "clipboard-rgba""#);
     }
@@ -874,7 +924,8 @@ fn program_for(
     stage.link_icon(&mut modules, &mut packages);
     for name in &stage.packages {
         modules.push_str(&format!("mod {name};\n"));
-        packages.push_str(&format!("{name}::package()?, "));
+        let argument = if name == "reminders" { activation } else { "" };
+        packages.push_str(&format!("{name}::package({argument})?, "));
     }
     let main = format!(
         "#![cfg_attr(windows, windows_subsystem = \"windows\")]
@@ -882,7 +933,7 @@ fn program_for(
 {lookup}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{extra_args});
+    main(Runner::{variant}, {identity:?}, |{activation}| Ok(vec![{packages}]), &{libraries:?}{extra_args});
 }}
 "
     );

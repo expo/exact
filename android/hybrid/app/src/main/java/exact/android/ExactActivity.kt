@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : SourcePictureActivity() {
+open class ExactActivity : IconActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -264,6 +264,7 @@ open class ExactActivity : SourcePictureActivity() {
                     else -> 0L
                 }
                 appHandle = sharedApp
+                if (sharedApp != 0L) padAhead(sharedApp, initialWindow)
                 if (EVENT_STREAMS) declareStreams(sharedApp, assets)
                 if (COLLECTION) bindCollection(sharedApp)
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
@@ -286,7 +287,7 @@ open class ExactActivity : SourcePictureActivity() {
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
-                syncViewportFit(h)
+                if (!syncViewportFit(h) && inSafeArea) resizeSession(h)
                 if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
                 if (POINTERS) sendPointers(h, nowMs())
                 themeState.bootSession(h, bootPalette)
@@ -352,6 +353,8 @@ open class ExactActivity : SourcePictureActivity() {
             },
             onLocalScroll = { syncOverlays(scrolled = true) },
         )
+        // The uniform renderer has its first page later then, and the pictures no sooner (LLP 1240.003 D3.6).
+        if (!UNIFORM && isPrimaryWindow && !isRootedWindow) images.expect()
         if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
             val canvas = canvasOf(node)
             canvas.personScrolls(node.id) != null || canvas.movingScroll == node.id
@@ -912,6 +915,7 @@ open class ExactActivity : SourcePictureActivity() {
     private fun syncBackCallback() {
         if (Build.VERSION.SDK_INT < 33) return
         val shouldIntercept = !activityPaused && scene.predictiveBackEnabled()
+        if (ICON_BACK) syncIconBack(first = !activityPaused && !shouldIntercept)
         if (shouldIntercept && !backCallbackRegistered) {
             val gen = ++backCallbackGen
             val cb = createBackCallback(gen)

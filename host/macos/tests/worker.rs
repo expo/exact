@@ -1282,12 +1282,12 @@ fn worker_opens_only_a_literal_cover_root_before_the_first_frame() {
 }
 
 #[test]
-fn only_controlled_content_and_named_font_editors_link_mac_growth() {
+fn plain_editors_and_growing_markdown_link_line_layout() {
     let config = MacosAppConfig::defaults_for("Compose");
     for (style, growing) in [
-        ("", false),
-        (r#"field-sizing="fixed""#, false),
-        (r#"resize="none""#, false),
+        ("", true),
+        (r#"field-sizing="fixed""#, true),
+        (r#"resize="none""#, true),
         (r#"markup="markdown""#, false),
         (r#"font-family="Georgia, serif""#, true),
         (r#"field-sizing="content""#, true),
@@ -1316,7 +1316,7 @@ fn only_controlled_content_and_named_font_editors_link_mac_growth() {
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
         assert_eq!(swift.contains("class MacGrowingArea:"), growing);
-        // Markdown reads the editor's alignment. Only growth sets the default line metrics.
+        // Markdown reads the editor’s alignment even when its height is fixed.
         assert_eq!(
             swift.contains("defaultParagraphStyle = "),
             growing,

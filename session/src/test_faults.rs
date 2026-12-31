@@ -45,6 +45,7 @@ impl Failure {
                 prefix: name,
                 kind: match kind {
                     FailureKind::Network => None,
+                    FailureKind::Unsent => Some(FetchWord::Unsent),
                     FailureKind::Timeout => Some(FetchWord::Timeout),
                     FailureKind::Refused => Some(FetchWord::Refused),
                     FailureKind::Status => Some(FetchWord::Status),
@@ -976,11 +977,12 @@ impl Table {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Step::AnswerSocket {
                 prefix,
-                events,
-                code,
-                ..
+                answer,
+                span,
             } => {
-                self.servers.arm(prefix, events, *code);
+                if let Err(why) = self.servers.arm(prefix, answer, *span) {
+                    self.error(format!("{span}: answer socket {prefix:?}: {why}"));
+                }
                 return true;
             }
             Step::AnswerCall { source, body, span } => {
@@ -1049,6 +1051,7 @@ impl Table {
                     Some(FetchWord::Refused) => FailureKind::Refused,
                     Some(FetchWord::Status) => FailureKind::Status,
                     Some(FetchWord::Decode) => FailureKind::Decode,
+                    Some(FetchWord::Unsent) => FailureKind::Unsent,
                 };
                 let rule = armed(failure(), Err(Failure::Fetch(kind)), *times);
                 self.fetch.filter(prefix, &None).rule.replace(rule)
@@ -1243,6 +1246,8 @@ impl Table {
             .chain(idle)
             .chain(secrets)
             .collect();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        out.extend(self.servers.unmet());
         out.sort_by(|a, b| a.1.cmp(&b.1));
         out
     }
