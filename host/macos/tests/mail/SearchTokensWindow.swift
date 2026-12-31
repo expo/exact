@@ -112,9 +112,33 @@ extension ExactMacAppDelegate {
       let decks = toolbar ? "deck-1,deck-2" : "deck-2"
       let query = toolbar ? "海辺" : "海辺仮名"
       precondition(buttons(field).map { $0.accessibilityLabel() } == labels)
+      func scopes() -> NSSegmentedControl? {
+        window.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
+      }
+      func choose(_ index: Int, _ value: String) {
+        let selector = scopes()!
+        let selection = editor.selectedRange()
+        selector.selectedSegment = index
+        precondition(selector.sendAction(selector.action, to: selector.target))
+        until("scope \(value)") {
+          scene.text(find("scope")!) == value && scopes()?.selectedSegment == index
+        }
+        precondition(field.currentEditor() === editor && editor.selectedRange() == selection)
+      }
+      if toolbar {
+        precondition(scopes()?.accessibilityLabel() == "Search in")
+        precondition(scopes()?.label(forSegment: 1) == "All Decks")
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        choose(1, "all")
+        precondition(
+          editor.string == query && buttons(field).map { $0.accessibilityLabel() } == labels)
+      }
       editor.setSelectedRange(NSRange(location: 0, length: 0))
       editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
       expect(decks, labels.count - 1)
+      if toolbar {
+        precondition(scene.text(find("scope")!) == "all" && scopes()?.selectedSegment == 1)
+      }
       editor.undoManager!.undo()
       expect(decks + ",tag", labels.count)
       precondition(editor.string == query)
@@ -124,6 +148,10 @@ extension ExactMacAppDelegate {
       let mark = editor.markedRange()
       precondition(mark.length == 2)
       expect("海辺かな", labels.count)
+      if toolbar {
+        choose(0, "deck")
+        precondition(editor.markedRange() == mark && buttons(field).count == labels.count)
+      }
       _ = buttons(field)[toolbar ? 0 : 1].accessibilityPerformPress()
       expect(toolbar ? "deck-2,tag" : "deck-2", labels.count - 1)
       field.layoutSubtreeIfNeeded()

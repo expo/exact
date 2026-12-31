@@ -190,7 +190,7 @@ impl LayoutJob {
                 }
                 FrameStep::Shape(inputs) => {
                     let mut w = self.state.current.take().unwrap();
-                    if self.shape_sync(&mut w, inputs) {
+                    if self.state.shape_sync(&mut w, inputs) {
                         self.state.current = Some(w);
                     } else {
                         self.state.retire(w);

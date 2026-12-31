@@ -1251,7 +1251,11 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         )?;
         let geometry = selects.contains(&"-geometry");
         let bound = selects.contains(&"-list-selection") || geometry;
-        account_origin::assert_wall_clock_links(selected.archive, selects.contains(&"-clock"));
+        account_origin::assert_wall_clock_links(
+            &plan,
+            selects.contains(&"-clock"),
+            selects.contains(&"-localized"),
+        );
         selected.account_images = bound;
         selected.account_secrets = selects.contains(&"-secrets");
         let target = catalogue::target(true);

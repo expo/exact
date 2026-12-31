@@ -1,4 +1,8 @@
 use super::*;
+
+#[path = "binding_row_tests.rs"]
+mod rows;
+
 fn covered_view() -> String {
     let compiled = contract::compile(
         "component App\n  state count = 0\n  view\n    column\n      text `${count}`\n",
