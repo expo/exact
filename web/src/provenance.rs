@@ -520,7 +520,10 @@ pub(crate) fn selection_expression(
         projected.facts.app_module = page.facts.app_module.clone();
     }
     // Both plans start from the compiled plan's derives, and the page's own come after them. A
-    // selection can therefore call the page's function for a derive by the same id.
+    // selection can therefore call the page's function for a derive by the same id. The profile
+    // decides which arguments that function takes.
+    projected.facts.development = page.facts.development;
+    projected.facts.test_hooks = page.facts.test_hooks;
     projected
         .facts
         .derive_cache
@@ -581,6 +584,8 @@ pub(crate) fn selection_expression(
             guards.join(",")
         ));
     }
+    let helpers = &page.facts.expr_helpers;
+    helpers.set(helpers.get().union(projected.facts.expr_helpers.get()));
     selections.module = projected.facts.app_module;
     selections.transactional = projected.facts.transactional;
     selections.reached = projected.facts.reached;

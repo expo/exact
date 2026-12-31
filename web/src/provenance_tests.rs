@@ -331,6 +331,74 @@ component App:
     assert!(html.contains("function d1("), "{html}");
 }
 
+/// The row's derive reads no row, so only the development profile gives its function the rows.
+#[test]
+fn a_style_selection_gives_a_row_derive_the_arguments_of_its_function() {
+    let (_temp, request) = fixture(
+        r#"style On:
+  opacity=0.5
+style Off:
+  opacity=0.5
+routes nav:
+  home "/" Home:
+    other "/other" Other
+  notfound render=build
+component App:
+  state count = 1
+  state extra = 0
+  derive total = extra + count
+  action follow(url: string):
+    nav = go(nav, url)
+  action more:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      button "More" press=more
+      text total.toString()
+      for row in [10, 20] key=row:
+        let hot = count > 3
+        text row.toString() class=(hot ? On : Off)
+      outlet
+component Home:
+  view:
+    text "Home"
+component Other:
+  view:
+    text "Other"
+"#,
+    );
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("function d1(k,items)"), "{html}");
+    assert!(html.contains("winner:(d1(k,items)?0:1)"), "{html}");
+}
+
+/// Both styles give the same opacity, so only the selection filters a list.
+#[test]
+fn a_page_defines_the_helpers_that_only_a_style_selection_calls() {
+    let (_temp, request) = fixture(
+        r#"style On:
+  opacity=0.5
+style Off:
+  opacity=0.5
+component App:
+  state count = 1
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      text count.toString() class=([1, 2, 3].filter(n => n > count).length > 1 ? On : Off)
+"#,
+    );
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("winner:(($each("), "{html}");
+    assert!(html.contains("const $each="), "{html}");
+}
+
 #[test]
 fn consulted_inputs_skip_absent_watches_and_refuse_outside_app() {
     let temp = tempfile::tempdir().unwrap();
