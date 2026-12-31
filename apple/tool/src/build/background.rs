@@ -27,7 +27,7 @@ impl SwiftHooks {
         plan: &exact_plan::Plan,
         ibex_bytes: Option<&[u8]>,
         launches: bool,
-        registry: &mut String,
+        widget_registry: Option<&mut String>,
         header: &mut String,
         sources: &mut Vec<std::path::PathBuf>,
     ) -> Result<()> {
@@ -39,21 +39,23 @@ impl SwiftHooks {
             ibex_bytes,
             !matches!(self.delivery, DeliveryHooks::None),
         )?;
-        let mut targets = std::collections::BTreeMap::new();
-        for task in &tasks {
-            let kinds = widget_kinds(task, manifest, plan)?;
-            if !kinds.is_empty() {
-                targets.insert(&task.handler, kinds);
+        if let Some(registry) = widget_registry {
+            let mut targets = std::collections::BTreeMap::new();
+            for task in &tasks {
+                let kinds = widget_kinds(task, manifest, plan)?;
+                if !kinds.is_empty() {
+                    targets.insert(&task.handler, kinds);
+                }
             }
-        }
-        if !targets.is_empty() {
-            sources.swift(true, "background/WidgetWake");
-            *header += WIDGET_WAKE_HEADER;
-            let _ = writeln!(registry, "let widgetWakeKinds: [String: [String]] = [");
-            for (handler, kinds) in targets {
-                let _ = writeln!(registry, "  {handler:?}: {kinds:?},");
+            if !targets.is_empty() {
+                sources.swift(true, "background/WidgetWake");
+                *header += WIDGET_WAKE_HEADER;
+                let _ = writeln!(registry, "let widgetWakeKinds: [String: [String]] = [");
+                for (handler, kinds) in targets {
+                    let _ = writeln!(registry, "  {handler:?}: {kinds:?},");
+                }
+                *registry += "]\n";
             }
-            *registry += "]\n";
         }
         self.background_tasks = tasks;
         self.compiled_background_handlers = compiled;

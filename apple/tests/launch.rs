@@ -566,7 +566,7 @@ fn a_widget_wake_reloads_only_after_a_changed_authorized_write() {
         ..host.find("/// Fallback wall-clock").unwrap()];
     let probe = r#"
 enum ExactBackgroundHandlerOutcome { case done, retry }
-let widgetWakeKinds = ["nights": ["sleep-debt"]]
+let widgetWakeKinds = ["nights": ["sleep-debt", "sleep-summary"]]
 let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 func widgetFolder() -> URL? { folder }
 let file = folder.appendingPathComponent("sleep-debt.values")
@@ -582,23 +582,34 @@ func exact_widget_wake_values(
   _ plan: UnsafePointer<UInt8>?, _ p: Int, _ name: [UInt8], _ n: Int,
   _ reply: UnsafePointer<UInt8>?, _ count: Int, _ bytes: inout [UInt8], _ capacity: Int
 ) -> Int {
+  if reply![0] == 3 {
+    if capacity < 2048 { return -1 }
+  } else {
+    precondition(capacity < 256 * 1024)
+  }
   bytes[0] = reply![0]
-  return bytes[0] == 0 ? -1 : 1
+  return bytes[0] == 0 ? -2 : 1
 }
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: folder) }
-func run(_ byte: UInt8, _ live: Bool = true) -> ExactBackgroundHandlerOutcome {
+func run(_ byte: UInt8, _ permitted: Int = 3) -> ExactBackgroundHandlerOutcome {
   var calls = 0
   return exactFinishBackgroundReply(Data([byte]), handler: "nights", plan: Data([1])) {
     calls += 1
-    return calls == 1 || live
+    return calls <= permitted
   }
 }
-precondition(run(1) == .done && run(1) == .done)
-precondition(run(0) == .retry && run(2, false) == .retry)
+precondition(run(1, 2) == .retry)
 precondition(WidgetCenter.shared.kinds == ["sleep-debt"])
+precondition(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("sleep-summary.values").path))
+precondition(run(1) == .done && run(1) == .done)
+precondition(run(0) == .retry && run(2, 1) == .retry)
+precondition(WidgetCenter.shared.kinds == ["sleep-debt", "sleep-summary"])
 let saved = try Data(contentsOf: file)
 precondition(saved == Data([1]))
+precondition(run(3) == .done)
+let expanded = try Data(contentsOf: file)
+precondition(expanded == Data([3]))
 "#;
     let source = format!("{wake}\n{write}\n{decode}\n{probe}");
     let result = compile_and_run("widget-wake", &[("main.swift", &source)], &[]);

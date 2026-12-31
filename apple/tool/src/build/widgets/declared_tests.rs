@@ -1347,7 +1347,7 @@ component App:
         "refresh": "widget", "families": ["systemSmall"], "preview": {"title": ""}}],
         "background_tasks": [{"kind": "module", "id": "sleep", "handler": "nights"}]});
     let app = tempfile::tempdir().unwrap();
-    let check = |m: &contract::Manifest| {
+    let check = |m: &contract::Manifest, writer: bool| {
         let (mut registry, mut header, mut sources) = Default::default();
         SwiftHooks::default()
             .prepare_background(
@@ -1357,21 +1357,27 @@ component App:
                 &plan,
                 Some(&ibc.bytes),
                 true,
-                &mut registry,
+                writer.then_some(&mut registry),
                 &mut header,
                 &mut sources,
             )
             .map(|_| (registry, header, sources))
     };
-    let (registry, header, sources) = check(&manifest).unwrap();
+    let (registry, header, sources) = check(&manifest, true).unwrap();
     assert!(registry.contains(r#""nights": ["sleep-debt"]"#));
     assert!(header.contains("exact_widget_wake_values"));
     assert!(sources
         .iter()
         .any(|s| s.ends_with("background/WidgetWake.swift")));
+    let (registry, header, sources) = check(&manifest, false).unwrap();
+    assert!(!registry.contains("widgetWakeKinds"));
+    assert!(!header.contains("exact_widget_wake_values"));
+    assert!(!sources
+        .iter()
+        .any(|s| s.ends_with("background/WidgetWake.swift")));
     manifest.json["background_tasks"][0]["kind"] = json!("refresh");
-    assert!(check(&manifest).is_err());
+    assert!(check(&manifest, true).is_err());
     manifest.json["background_tasks"][0]["kind"] = json!("module");
     manifest.json["widgets"][0]["refresh"] = json!("other");
-    assert!(check(&manifest).is_err());
+    assert!(check(&manifest, true).is_err());
 }

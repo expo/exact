@@ -11,14 +11,22 @@ func exactFinishBackgroundReply(
     return .retry
   }
   let name = Array(handler.utf8)
-  var bytes = [UInt8](repeating: 0, count: 256 * 1024)
-  let capacity = bytes.count
-  let count = plan.withUnsafeBytes { p in
-    reply.withUnsafeBytes { r in
-      exact_widget_wake_values(
-        p.bindMemory(to: UInt8.self).baseAddress, p.count, name, name.count,
-        r.bindMemory(to: UInt8.self).baseAddress, r.count, &bytes, capacity)
+  func encode(_ bytes: inout [UInt8]) -> Int {
+    let capacity = bytes.count
+    return plan.withUnsafeBytes { p in
+      reply.withUnsafeBytes { r in
+        exact_widget_wake_values(
+          p.bindMemory(to: UInt8.self).baseAddress, p.count, name, name.count,
+          r.bindMemory(to: UInt8.self).baseAddress, r.count, &bytes, capacity)
+      }
     }
+  }
+  let limit = 256 * 1024
+  var bytes = [UInt8](repeating: 0, count: min(limit, max(1024, reply.count)))
+  var count = encode(&bytes)
+  if count == -1 && bytes.count < limit {
+    bytes = [UInt8](repeating: 0, count: limit)
+    count = encode(&bytes)
   }
   guard count >= 0 else {
     NSLog(
