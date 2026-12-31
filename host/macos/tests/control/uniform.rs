@@ -349,3 +349,27 @@ component Page:
     let exercise = include_str!("UniformStates.swift");
     crate::exercise_window(app.path(), &out, "States", exercise, false);
 }
+
+#[test]
+#[ignore = "builds a release app and reads its window with and without the keyboard"]
+fn the_uniform_renderer_shows_a_selection_and_no_button_of_the_menu_bar() {
+    let page = r##"component Page:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column width="100%" height="100%" color-scheme="light" background-color="#ffffff" padding=10:
+      button -exact-menu="status" aria-label="Tools" press=add:
+        text "Tools"
+      row width=100 height=80 background-color="SelectedItem":
+        text "█" font-size=80 line-height=1 font-family="monospace" color="SelectedItemText" testId="letter"
+"##;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.selection", "name": "Selection"});
+    let manifest = json!({"name": "Selection", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-drawn-selection");
+    let exercise = include_str!("UniformSelection.swift");
+    crate::exercise_window(app.path(), &out, "Selection", exercise, false);
+}

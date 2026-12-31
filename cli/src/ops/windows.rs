@@ -165,8 +165,8 @@ fn functions(
     super::linux::compile_script_with_direct(compile, map, plan, native, direct, release)
 }
 
-pub(super) fn check_collection(root: &Path, plan: &Plan) -> Result<(), String> {
-    stage::check_app_code(root, exact_library_build::Host::Windows, plan, true)?;
+pub(super) fn check_collection(root: &Path, _plan: &Plan) -> Result<(), String> {
+    exact_library_build::detect_all_for(root, exact_library_build::Host::Windows)?;
     Err(COLLECTION.into())
 }
 
@@ -177,17 +177,16 @@ pub(super) fn check(
     plan: &Plan,
     pack: bool,
 ) -> Vec<api::Refusal> {
-    let app_code =
-        match stage::check_app_code(root, exact_library_build::Host::Windows, plan, false) {
-            Ok(info) => info,
-            Err(why) => return vec![api::Refusal::from(why)],
-        };
+    let app_code = match stage::check_app_code(root, exact_library_build::Host::Windows, plan) {
+        Ok(info) => info,
+        Err(why) => return vec![api::Refusal::from(why)],
+    };
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
         app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
-        app.script = !code.script_sources.is_empty();
+        app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let mut modules = providers::collect(root, plan, &mut app);
@@ -375,11 +374,11 @@ pub(super) fn compile_with(
         let all: Vec<_> = refusals.into_iter().map(|r| r.message).collect();
         all.join("\n")
     };
-    let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan, false)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan)?;
     let mut app = api::describe(root, dev)?;
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
         app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
-        app.script = !code.script_sources.is_empty();
+        app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     if testing && !root.join("app.json").exists() {
         app.id = "local.exact.test".into();

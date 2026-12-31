@@ -319,7 +319,7 @@ const fn forms<C: Sources>() -> bool {
 const fn cursor_columns(base: Links) -> exact_core_plan::ColumnLink {
     exact_core_plan::ColumnLink {
         windows_cursor: true,
-        ..*base.columns.unwrap()
+        ..base.columns.unwrap().with_visibility()
     }
 }
 
@@ -622,6 +622,10 @@ impl Program {
         };
         #[cfg(not(feature = "copy-text"))]
         let writer = false;
+        #[cfg(feature = "motion")]
+        {
+            links.styles = exact_linux_api::desktop_links().styles;
+        }
         let links = links.with_clipboard_writer(writer);
         #[cfg(feature = "surfaces")]
         let links = links.with_surface_errors(!plan.surfaces.is_empty());

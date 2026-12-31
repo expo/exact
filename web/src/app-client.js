@@ -121,7 +121,7 @@ function $clientOpen(){
   ready.catch(()=>{if($client===client)$clientEnd();});
   return client;
 }
-function $clientEnd(){$client?.end();$client=null;}
+function $clientEnd(){$client?.end();$client=null;/*trusted{*/$page=null;/*}else{*//*}trusted*/$appModP?.then(m=>m['exact:close']?.(),()=>{});}
 /*restart{*/// Invalidate the whole family if one member still depends on the client.
 function $clientRestart(readers=$readers){
   for(const [i,row]of resources.entries()){

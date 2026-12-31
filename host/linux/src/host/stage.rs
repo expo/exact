@@ -299,6 +299,10 @@ impl<
     pub(super) fn refresh_navigation(&mut self) {
         let navigation =
             crate::navigation::Navigation::read(&self.snapshot, &self.companion, self.palette());
+        self.install_navigation(navigation);
+    }
+
+    pub(super) fn install_navigation(&mut self, navigation: crate::navigation::Navigation) {
         if (navigation.visit, &navigation.panels)
             != (self.navigation.visit, &self.navigation.panels)
         {

@@ -52,6 +52,10 @@ pub(super) fn name(companion: &TerminalCompanion, id: u32) -> Option<&str> {
 }
 
 impl Exits {
+    pub(super) fn count(&self) -> usize {
+        self.ready.len()
+    }
+
     pub(super) fn remember(&mut self, key: u64, origin: [f64; 2], size: [f32; 2], fill: u32) {
         self.ready.push((key, Ready { origin, size, fill }));
     }
@@ -160,6 +164,7 @@ impl Motion {
         visible: impl Fn(u32) -> bool,
         plan: &Plan,
         density: (f32, f32),
+        previous: usize,
     ) -> Result<bool, String> {
         let Some(exits) = self.exits.as_mut() else {
             return Ok(false);
@@ -186,7 +191,7 @@ impl Motion {
         });
         if let Some(old) = &exits.picture {
             // The motion walk visits the last child first.
-            for (key, ready) in exits.ready.drain(..).rev() {
+            for (key, ready) in exits.ready.drain(..previous).rev() {
                 let id = key as u32;
                 let Some(parent) = old.scene.parent(id) else {
                     continue;
@@ -228,12 +233,19 @@ impl Motion {
                 redraw = true;
             }
         }
+        exits.ready.retain(|&(key, _)| visible(key as u32));
         for l in &mut exits.leaving {
             let list = self.lists.get_mut(&l.key).map(|track| {
                 track.present(engine);
                 track.sample(engine, l.key).matrix()
             });
             l.effect = sample_effect(engine, l.key, l.size, l.origin, Some(l.fill), list, density);
+            if engine
+                .sampled_value(l.key, Property::Visibility)
+                .is_some_and(|v| v.x == 0.)
+            {
+                l.effect.opacity = Some(0.);
+            }
         }
         Ok(redraw)
     }
