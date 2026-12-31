@@ -250,6 +250,15 @@ pub(crate) fn shortcut(
         if let Some(key) = command.filter(|_| text.contains("Mod+")) {
             *text = text.replace("Mod+", &format!("{key}+"));
         }
+        if matches!(host, Some("ios" | "macos"))
+            && text.split_whitespace().any(|c| opposite(c).is_some())
+        {
+            *value = Expr::Call(
+                "$shortcut".into(),
+                vec![Expr::Str(std::mem::take(text), *span)],
+                *span,
+            );
+        }
     }
     Ok(())
 }
@@ -1321,9 +1330,8 @@ impl Lowerer<'_> {
     }
 }
 
-// AppKit and UIKit mirror these pairs in the system direction. A page can
-// change direction independently, so resolve its pairs before indexing them.
-fn opposite(chord: &str) -> Option<String> {
+/// The other key in a directional pair, unless the chord is physical.
+pub fn opposite(chord: &str) -> Option<String> {
     if chord.starts_with("Physical+") {
         return None;
     }
@@ -1345,6 +1353,16 @@ fn opposite(chord: &str) -> Option<String> {
 }
 
 impl Lowerer<'_> {
+    // Keep the names visible at the declaration, counting intervening
+    // regions so item and match reads still address the outer frame.
+    pub(super) fn direction_scope(declared: &Scope, here: &Scope) -> Scope {
+        let mut scope = declared.clone();
+        for _ in declared.region_depth()..here.region_depth() {
+            scope.push_region(None);
+        }
+        scope
+    }
+
     /// Emit a binding or its label from the same pair of effective chords.
     pub(super) fn directional_shortcut(
         &mut self,
@@ -1371,14 +1389,31 @@ impl Lowerer<'_> {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
+        let end = asm.label();
         if let Some(direction) = self.shortcut_direction.take() {
-            if let Expr::Str(word, _) = direction.as_ref() {
+            if let Expr::Str(word, _) = &direction.0 {
                 asm.str(self.b.str(&render(word == "rtl")));
                 self.shortcut_direction = Some(direction);
                 return Ok(true);
             }
             // The direction expression may itself call formatShortcut.
-            crate::expr::compile(self, asm, &direction, scope, locals)?;
+            let outer = Self::direction_scope(&direction.1, scope);
+            // A shared component called outside a directed subtree passes
+            // the empty string. Keep the locale or system default there.
+            if matches!(&direction.0, Expr::Ident(name, _) if name == crate::components::DIRECTION)
+            {
+                let explicit = asm.label();
+                crate::expr::compile(self, asm, &direction.0, &outer, locals)?;
+                asm.str(self.b.str(""))
+                    .simple(Opcode::Eq)
+                    .jump_if_false(explicit);
+                if !self.directional_shortcut(asm, text, label, scope, locals)? {
+                    let fallback = label.map(|_| render(false));
+                    asm.str(self.b.str(fallback.as_deref().unwrap_or(text)));
+                }
+                asm.jump(end).place(explicit);
+            }
+            crate::expr::compile(self, asm, &direction.0, &outer, locals)?;
             self.shortcut_direction = Some(direction);
             asm.str(self.b.str("rtl")).simple(Opcode::Eq);
         } else if let Some(strings) = &self.types.shapes.strings {
@@ -1406,7 +1441,7 @@ impl Lowerer<'_> {
         } else {
             return Ok(false);
         }
-        let (ltr, end) = (asm.label(), asm.label());
+        let ltr = asm.label();
         asm.jump_if_false(ltr)
             .str(self.b.str(&render(true)))
             .jump(end);

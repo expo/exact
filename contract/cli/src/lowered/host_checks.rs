@@ -268,11 +268,13 @@ pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> 
     // The one shortcut of a button on a Mac: Option, its other modifiers and its key.
     let chord = |keys: &str| {
         let mut keys = keys.split_whitespace();
-        let (held, key) = contract_analyze::split_chord(keys.next()?, "Meta").ok()?;
+        let chord = keys.next()?;
+        let bare = chord.strip_prefix("Physical+").unwrap_or(chord);
+        let (held, key) = contract_analyze::split_chord(bare, "Meta").ok()?;
         let key = if key == "+" { "Plus" } else { key };
         let others = ["Meta", "Control", "Shift"].map(|name| held.contains(&name));
         let option = held.contains(&"Alt");
-        (keys.next().is_none()).then(|| (option, others, key.to_lowercase()))
+        (keys.next().is_none()).then(|| (option, (others, bare != chord), key.to_lowercase()))
     };
     let folds = |base: &str, keys: &str| match (chord(base), chord(keys)) {
         (Some((false, base, key)), Some((true, held, same))) => base == held && key == same,

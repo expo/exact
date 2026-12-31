@@ -64,6 +64,30 @@ extension ChromeBarItemsMain {
     _ screen: ScreenController, _ host: SessionView, _ scene: Snapshot
   ) {
     guard #available(iOS 26, *) else { return }
+    let table = UInt64(SceneTable.shortcut.rawValue) << 32
+    scene.store.texts[table | 22] = "Meta+["
+    scene.store.texts[table | 23] = "Physical+Meta+["
+    scene.mounting = [22, 23]
+    let keys = ScreenController.shortcuts([screen])
+    guard let bracket = keys.first(where: { $0.input == "[" }) else {
+      return check(false, "missing bracket shortcut")
+    }
+    screen.validate(bracket)
+    check(bracket.allowsAutomaticMirroring, "automatic owner lost mirroring")
+    scene.blockedTargets.insert(22)
+    let rebuilt = ScreenController.shortcuts([screen]).first { $0.input == "[" }
+    check(rebuilt?.allowsAutomaticMirroring == false, "menu indexed a hidden owner's key")
+    screen.validate(bracket)
+    check(!bracket.allowsAutomaticMirroring, "physical owner inherited mirroring")
+    var claims = ShortcutClaims(keys)
+    let placed = claims.command(screen, scene, 23, generation: 7) as? UIKeyCommand
+    check(placed?.allowsAutomaticMirroring == false, "placed shortcut lost its physical key")
+    scene.blockedTargets.remove(22)
+    screen.validate(bracket)
+    check(bracket.allowsAutomaticMirroring, "automatic owner did not regain mirroring")
+    scene.mounting = []
+    scene.store.texts[table | 22] = nil
+    scene.store.texts[table | 23] = nil
     let system = UIMenuSystem.main
     let row = ExactSceneMenuCommand(node: 23, flags: 0)
     scene.menu[23] = row

@@ -107,6 +107,7 @@ mod media;
 mod media_rows;
 mod menu_rows;
 mod menus;
+pub use menus::opposite as opposite_shortcut;
 mod metrics;
 mod module_sources;
 pub mod motion;
@@ -424,7 +425,7 @@ pub(crate) struct Lowerer<'a> {
     /// while lowering a `component_use_frames.slot_arm` fill.
     site_slot_hosts: Vec<u32>,
     parents: scroll_bounds::Parents,
-    shortcut_direction: Option<std::rc::Rc<Expr>>,
+    shortcut_direction: Option<std::rc::Rc<(Expr, Scope)>>,
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
@@ -465,7 +466,7 @@ struct Inside {
     menu_parent: Option<menu_rows::Parent>,
     parents: scroll_bounds::Parents,
     nav_place: routes::NavPlace,
-    shortcut_direction: Option<std::rc::Rc<Expr>>,
+    shortcut_direction: Option<std::rc::Rc<(Expr, Scope)>>,
     horizontal_flex: Option<bool>,
     row_depth: u8,
     site_parent: Option<u32>,

@@ -131,11 +131,25 @@ extension ScreenController {
         }
       }
     }
+    let active: ScreenController?
+    if screens.count == 1 {
+      active = screens.first
+    } else if #available(iOS 26, *) {
+      active = activeMenuScreen(screens) { _, _ in () }?.0
+    } else {
+      active = nil
+    }
     return keys.map { key in
       let command = UIKeyCommand(
         title: "", action: #selector(ScreenController.activateShortcut), input: key.input,
         modifierFlags: key.flags, propertyList: [key.id, buttons[key.id]!] as [Any])
       if key.physical { command.allowsAutomaticMirroring = false }
+      // UIKit indexes a menu key before asking the responder to validate it.
+      if let active, let owners = buttons[key.id],
+        owners.count > 1 || (owners[active.windowID]?.count ?? 0) > 1
+      {
+        _ = active.resolve(command, name: true)
+      }
       return command
     }
   }
@@ -163,15 +177,19 @@ extension ScreenController {
     guard let scene = soleSession?.snapshot, let info = command.propertyList as? [Any],
       let key = info.first as? String, let buttons = info.last as? WindowButtons
     else { return placedTarget(self, command, validating: name) }
-    let match = buttons[windowID]?.lazy.filter { target in
-      target.count == 2 && self.takesShortcut(scene, target[0], generation: target[1])
-        && Shortcut.read(scene, target[0]).contains { $0.id == key }
-    }.min { (scene.place($0[0]) ?? .max) < (scene.place($1[0]) ?? .max) }
-    if name, let id = match?.first {
-      command.title = scene.name(id)
+    let match = buttons[windowID]?.lazy.compactMap { target -> ([UInt32], Shortcut)? in
+      guard target.count == 2, self.takesShortcut(scene, target[0], generation: target[1]),
+        let chord = Shortcut.read(scene, target[0]).first(where: { $0.id == key })
+      else { return nil }
+      return (target, chord)
+    }.min { (scene.place($0.0[0]) ?? .max) < (scene.place($1.0[0]) ?? .max) }
+    guard let (target, chord) = match else { return nil }
+    if name {
+      command.title = scene.name(target[0])
       command.attributes = []
+      (command as? UIKeyCommand)?.allowsAutomaticMirroring = !chord.physical
     }
-    return match
+    return target
   }
 
   override func validate(_ command: UICommand) {

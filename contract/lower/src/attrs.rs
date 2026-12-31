@@ -1311,14 +1311,7 @@ impl Lowerer<'_> {
                 };
                 let value = rewritten.as_ref().unwrap_or(&a.value);
                 let (mut asm, mut depth) = (Asm::new(), locals);
-                let mut ty = if prop == PropId::AccessibilityKeyShortcuts
-                    && matches!(shortcut_host, Some("ios" | "macos"))
-                    && matches!(value, Expr::Str(text, _) if self.directional_shortcut(&mut asm, text, None, scope, &mut depth)?)
-                {
-                    Ty::String
-                } else {
-                    expr::compile(self, &mut asm, value, scope, &mut depth)?
-                };
+                let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
                 if prop == PropId::DropReject {
                     self.encode_drag_list(&a.name, a.span, &ty, &mut asm, &mut depth)?;
                     ty = Ty::String;

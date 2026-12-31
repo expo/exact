@@ -333,7 +333,7 @@ fn windows_reservations_and_game_bindings_see_the_command_key() {
         r#"{"app":{"id":"com.exact.keys","name":"Keys"},"host":{"windows":{}}}"#,
     ));
     let path = dir.join("app.contract");
-    std::fs::write(&path, "component App:\n  view:\n    button \"Run\" aria-keyshortcuts=\"Meta+K Mod+k Mod+Escape\"\n").unwrap();
+    std::fs::write(&path, "component App:\n  view:\n    button \"Run\" aria-keyshortcuts=\"Meta+K Physical+Mod+k Physical+Mod+Escape\"\n").unwrap();
     std::fs::create_dir(dir.join(".shells")).unwrap();
     let bindings = r#"{"world":{"KeyK":["jump"]}}"#;
     std::fs::write(dir.join(".shells/keys.json"), bindings).unwrap();
@@ -349,7 +349,7 @@ fn windows_reservations_and_game_bindings_see_the_command_key() {
     let bound = serde_json::from_str(bindings).unwrap();
     for (host, key) in [("macos", "Meta"), ("windows", "Control")] {
         let findings = contract_analyze::check_shortcut_keys(&file, &bound, Some(host));
-        let expected = format!(r#""Mod+k" takes KeyK pressed with exactly {key} held"#);
+        let expected = format!(r#""Physical+Mod+k" takes KeyK pressed with exactly {key} held"#);
         assert!(
             findings.iter().any(|e| e.message.contains(&expected)),
             "{findings:?}"
@@ -370,5 +370,74 @@ fn shortcut_policy_reports_the_entry_to_correct() {
                 .any(|e| e.pointer == at && e.remedy.contains("Mod")),
             "{problems:?}"
         );
+    }
+}
+
+#[test]
+fn directional_shortcuts_follow_their_lexical_parent_and_locale() {
+    use crate::exact_runner::{Event, Kernel, Runner};
+    let dir = Folder::new();
+    dir.write("strings/en.json", r#"{"hi":"Hello"}"#);
+    dir.write("strings/ar.json", r#"{"hi":"مرحبا"}"#);
+    let path = dir.write("app.contract", r#"component App:
+  state dir = "rtl"
+  state first = true
+  state dirs = ["rtl"]
+  state rows = ["ltr"]
+  action change:
+    setLocale("ar")
+    dir = "ltr"
+    first = false
+  view:
+    column:
+      button "Locale" testId="locale" aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[") press=change
+      Command(name="default")
+      for outer in dirs key=outer:
+        column direction=outer:
+          for outer in rows key=outer:
+            button "Nested" testId="nested" aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[")
+      column direction=dir:
+        for dir in ["ltr"] key=dir:
+          button "Shadow" testId="shadow" aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[")
+        button "Arm" testId="arm" aria-keyshortcuts=(first ? "Mod+[" : "Physical+Mod+[") title=formatShortcut("Mod+[")
+        Command(name="one")
+        Command(name="two")
+component Command(name: string):
+  view:
+    button name testId=name aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[")
+"#);
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&path, "macos").unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(plan.component_defs.len(), 1);
+    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    for changed in [false, true] {
+        let k = r.kernel();
+        let node = |name| k.node_by_key(k.find_by_test_id(name)[0]).unwrap();
+        let keys = ["locale", "default", "nested", "shadow", "arm", "one", "two"].map(|name| {
+            let props = node(name).props;
+            (
+                props
+                    .str(PropId::AccessibilityKeyShortcuts)
+                    .unwrap()
+                    .to_owned(),
+                props.str(PropId::Title).unwrap().to_owned(),
+            )
+        });
+        let left = || ("Physical+Meta+[".to_string(), "⌘[".to_string());
+        let right = || ("Physical+Meta+]".to_string(), "⌘]".to_string());
+        assert_eq!(
+            keys,
+            if changed {
+                [right(), right(), right(), left(), left(), left(), left()]
+            } else {
+                [left(), left(), right(), right(), right(), right(), right()]
+            }
+        );
+        if !changed {
+            r.dispatch(node("locale").id, Event::Press).unwrap();
+        }
     }
 }

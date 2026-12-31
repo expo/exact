@@ -389,7 +389,8 @@ impl Lowerer<'_> {
         let expanded = &*expanded;
         if matches!(self.cx.shortcut_platform, Some("ios" | "macos")) {
             if let Some(dir) = expanded.iter().rev().find(|a| a.name == "direction") {
-                self.shortcut_direction = Some(std::rc::Rc::new(dir.value.clone()));
+                self.shortcut_direction =
+                    Some(std::rc::Rc::new((dir.value.clone(), scope.clone())));
             }
         }
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {

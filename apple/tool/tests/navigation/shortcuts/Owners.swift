@@ -33,6 +33,12 @@ final class Observe: XCTestCase {
       app.typeKey("s", modifierFlags: [.command, .shift])
       heard += sound
       shows("After Command-Shift-S")
+      if owner == 1 {
+        app.typeKey("[", modifierFlags: .command)
+        app.typeKey("[", modifierFlags: [.command, .option])
+        heard += "LB"
+        shows("Left and Back in left-to-right layout")
+      }
       app.buttons["Next"].tap()
     }
     // A key without an owner reaches no hidden button, and the editor keeps the focus.

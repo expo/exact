@@ -638,6 +638,12 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let ("$shortcut", [Expr::Str(text, _)]) = (name, args) {
+        if !l.directional_shortcut(asm, text, None, scope, locals)? {
+            asm.str(l.b.str(text));
+        }
+        return Ok(Ty::String);
+    }
     if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
         compile(l, asm, text, scope, locals)?;
         l.b.count_scalars(asm);
