@@ -74,6 +74,7 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
+    #[cfg(feature = "app-code-background")]
     let (app, plan, mut _page) = load(
         runner,
         &request,
@@ -81,6 +82,15 @@ fn run(
         embedded_app_code,
         package,
         |app, plan, page| link(request.clone(), app, plan, page),
+    )?;
+    #[cfg(not(feature = "app-code-background"))]
+    let (app, plan, _page) = load(
+        runner,
+        request,
+        embedded,
+        embedded_app_code,
+        package,
+        |app, plan, page| link(request, app, plan, page),
     )?;
     let dev = request == Request::Dev;
     match (request, runner) {

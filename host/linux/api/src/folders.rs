@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 /// The folder for an installed app or development session below the Exact data root.
+#[inline]
 pub fn app_dir(root: &Path, id: &str, dev: bool) -> PathBuf {
     root.join(if dev { "dev" } else { "apps" }).join(id)
 }

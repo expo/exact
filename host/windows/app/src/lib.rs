@@ -39,6 +39,11 @@ pub enum Request {
 /// unsigned program for a virus scan, so `exact dev` runs the installed one.
 pub type Asked = (Request, Option<PathBuf>);
 
+#[cfg(feature = "app-code-background")]
+type RequestRef<'a> = &'a Request;
+#[cfg(not(feature = "app-code-background"))]
+type RequestRef<'a> = Request;
+
 pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String> {
     #[cfg(feature = "app-code-background")]
     let (first, package) = {
@@ -502,7 +507,7 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
 #[cfg(any(windows, test))]
 fn load(
     runner: Runner,
-    _request: &Request,
+    _request: RequestRef<'_>,
     embedded: Option<&[u8]>,
     _embedded_app_code: Option<&[u8]>,
     named: Option<PathBuf>,
@@ -550,14 +555,11 @@ fn portable_load_uses_only_the_embedded_package() {
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
     let read = |named| {
-        load(
-            runner,
-            &Request::Verify,
-            Some(&bytes),
-            None,
-            named,
-            |_, _, _| Ok(()),
-        )
+        #[cfg(feature = "app-code-background")]
+        let req = &Request::Verify;
+        #[cfg(not(feature = "app-code-background"))]
+        let req = Request::Verify;
+        load(runner, req, Some(&bytes), None, named, |_, _, _| Ok(()))
     };
     assert_eq!(read(None).unwrap().0.id, app.id);
     assert!(read(Some("other.exact".into()))
@@ -589,9 +591,13 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
 
+    #[cfg(feature = "app-code-background")]
+    let req = &Request::Verify;
+    #[cfg(not(feature = "app-code-background"))]
+    let req = Request::Verify;
     load(
         runner,
-        &Request::Verify,
+        req,
         Some(&bytes),
         Some(b"fake-dll-bytes"),
         None,
@@ -600,7 +606,7 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     .unwrap();
     let bad = load(
         runner,
-        &Request::Verify,
+        req,
         Some(&bytes),
         Some(b"tampered-bytes"),
         None,
@@ -672,13 +678,16 @@ pub fn check_linked(
     runner: Runner,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
-    check_linked_for(bytes, runner, &Request::Open, None, None, link)
+    #[cfg(feature = "app-code-background")]
+    return check_linked_for(bytes, runner, &Request::Open, None, None, link);
+    #[cfg(not(feature = "app-code-background"))]
+    check_linked_for(bytes, runner, Request::Open, None, None, link)
 }
 
 fn check_linked_for(
     bytes: &[u8],
     runner: Runner,
-    _request: &Request,
+    _request: RequestRef<'_>,
     _package_dir: Option<&std::path::Path>,
     _embedded_app_code: Option<&[u8]>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
