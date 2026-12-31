@@ -1,5 +1,6 @@
 //! The navigation tree of a scene: its routes, their bars and the controls in them.
 use super::*;
+use std::rc::Rc;
 
 mod items;
 #[cfg(exact_route_flights)]
@@ -74,7 +75,8 @@ pub(crate) struct NavUpdate {
 #[derive(Clone, Default)]
 pub(crate) struct Navigation {
     column_routes: Box<[u32]>,
-    pub(crate) nodes: BTreeMap<u32, NavProps>,
+    /// A staged copy shares each node with the published tree until an update changes it.
+    pub(crate) nodes: BTreeMap<u32, Rc<NavProps>>,
     pub(crate) routes: BTreeMap<u32, NavRoute>,
     names: NamedNodes,
     #[cfg(exact_route_flights)]
@@ -362,7 +364,7 @@ impl Navigation {
     pub fn apply(&mut self, node: u32, update: NavUpdate) {
         #[cfg(exact_route_flights)]
         self.shared.set(node, update.shared);
-        let held = self.nodes.entry(node).or_default();
+        let held = Rc::make_mut(self.nodes.entry(node).or_default());
         if held.name != update.props.name {
             remove_named_node(&mut self.names, held.name.take(), node);
             if let Some(name) = &update.props.name {
@@ -381,7 +383,7 @@ impl Navigation {
         #[cfg(exact_route_flights)]
         self.shared.set(node, None);
         self.routes.remove(&node);
-        let name = self.nodes.remove(&node).and_then(|n| n.name);
+        let name = self.nodes.remove(&node).and_then(|n| n.name.clone());
         remove_named_node(&mut self.names, name, node);
     }
 

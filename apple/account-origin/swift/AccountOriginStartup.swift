@@ -167,6 +167,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   }
 
   func prepareLaunch(_ session: UISceneSession, _ options: UIScene.ConnectionOptions) {
+    observeWallClock(self)
     let launch = (UIApplication.shared.delegate as? AppDelegate)?.takeLaunchURL()
     let target =
       options.urlContexts.first?.url.absoluteString
@@ -207,6 +208,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
 
   // https://developer.apple.com/documentation/uikit/uiscenedelegate/scenediddisconnect(_:)
   func sceneDidDisconnect(_ scene: UIScene) {
+    stopObservingWallClock(self)
     _ = AccountLinks.of(deliveryOwner)?.take(self)
     location = ""
     // The view goes before the origin it was made from.
@@ -282,6 +284,8 @@ private final class AccountLinks {
   }
 }
 
+@MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func stopObservingWallClock(_: some UIViewController) {}
 @MainActor private func followPage(_: some UIViewController, _: some UIView) {}
 
 // Without delivery these private generic fallbacks compile to nothing; an app with

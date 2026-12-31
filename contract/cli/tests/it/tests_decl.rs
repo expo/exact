@@ -1333,4 +1333,5 @@ fn state_literals_preserve_option_and_list_structure() {
 }
 
 mod clock;
+mod on_block;
 mod pointer;

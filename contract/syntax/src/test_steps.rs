@@ -117,6 +117,8 @@ pub struct TestDecl {
     pub hosts: Vec<String>,
     /// The steps, in order.
     pub steps: Vec<Step>,
+    /// The `on` blocks that [`Step::select`] left out.
+    pub skipped: Vec<Step>,
     /// Where.
     pub span: Span,
 }
@@ -136,6 +138,40 @@ macro_rules! steps {
 }
 
 impl Step {
+    /// The steps of an `on` block, or this step alone.
+    pub fn flat(&self) -> &[Step] {
+        match self {
+            Self::On { steps, .. } => steps,
+            step => std::slice::from_ref(step),
+        }
+    }
+
+    /// The steps that run on `platform`: none for a block of other platforms.
+    pub fn flat_on(&self, platform: &str) -> &[Step] {
+        match self {
+            Self::On { hosts, .. } if !hosts.iter().any(|h| h == platform) => &[],
+            step => step.flat(),
+        }
+    }
+
+    /// Take the steps of the `on` blocks for `platform` out of their blocks, and return the
+    /// blocks for other platforms, which leave `steps`.
+    pub fn select(steps: &mut Vec<Step>, platform: &str) -> Vec<Step> {
+        let mut skipped = Vec::new();
+        for step in std::mem::take(steps) {
+            match step {
+                Self::On {
+                    hosts, steps: own, ..
+                } if hosts.iter().any(|h| h == platform) => {
+                    steps.extend(own);
+                }
+                Self::On { .. } => skipped.push(step),
+                step => steps.push(step),
+            }
+        }
+        skipped
+    }
+
     /// The hostless step and declared name, safe to show in a refusal.
     pub fn secret_step(&self) -> Option<(&'static str, &str)> {
         match self {
@@ -237,6 +273,15 @@ steps! {
 /// One step of a `test`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
+    /// `on macos, ios` and its indented steps, which run on those platforms only.
+    On {
+        /// The platforms, each once.
+        hosts: Vec<String>,
+        /// The steps, none of them another `on`.
+        steps: Vec<Step>,
+        /// The block's opening line.
+        span: Span,
+    },
     /// Inputs committed in order before the test lets replies land.
     Burst {
         /// Plain taps, edits, key presses and events of native views.

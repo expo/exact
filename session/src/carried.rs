@@ -834,41 +834,46 @@ fn compile_module(
     keeps_secrets: bool,
 ) -> Result<Module, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Some((lang, _)) = exact_library_build::detect(app)? {
-        lang.check_host(exact_library_build::Host::Hostless)?;
-        let plan_sources = exact_core_plan::app_sources(plan);
-        let own = exact_library_build::check_sources(app, lang, &plan_sources)?;
-        let uses_direct = exact_library_build::uses_direct(app);
-        let uses_source = plan_sources.iter().any(|name| own.contains(name));
-        if uses_source || uses_direct {
-            let remaining: Vec<String> = plan_sources
-                .iter()
-                .filter(|name| !own.contains(name))
-                .cloned()
-                .collect();
-            let has_ts = app.join("app.ts").is_file();
-            if !remaining.is_empty() && !has_ts {
-                return Err(format!(
-                    "No source exports {}; export them from {} or app.ts.",
-                    remaining.join(", "),
-                    lang.file_name()
-                ));
+    {
+        let found = exact_library_build::detect_all_for(app, exact_library_build::Host::Hostless)?;
+        if !found.is_empty() {
+            let langs: Vec<_> = found.iter().map(|(l, _)| *l).collect();
+            let plan_sources = exact_core_plan::app_sources(plan);
+            let by_lang = exact_library_build::check_all_sources(app, &plan_sources)?;
+            let own: Vec<String> = by_lang.into_iter().flat_map(|(_, srcs)| srcs).collect();
+            let uses_direct = exact_library_build::uses_direct(app);
+            let uses_source = plan_sources.iter().any(|name| own.contains(name));
+            if uses_source || uses_direct {
+                let remaining: Vec<String> = plan_sources
+                    .iter()
+                    .filter(|name| !own.contains(name))
+                    .cloned()
+                    .collect();
+                let has_ts = app.join("app.ts").is_file();
+                if !remaining.is_empty() && !has_ts {
+                    let files: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
+                    return Err(format!(
+                        "No source exports {}; export them from {} or app.ts.",
+                        remaining.join(", "),
+                        files.join(", ")
+                    ));
+                }
+                let library = crate::libraries::build_library(app, plan, &langs, &own)?;
+                let script = if has_ts && (!remaining.is_empty() || uses_direct) {
+                    Some(compile_ts_module(
+                        app,
+                        plan,
+                        map,
+                        build,
+                        keeps_secrets,
+                        &own,
+                        uses_direct,
+                    )?)
+                } else {
+                    None
+                };
+                return Ok(Module::Compiled { library, script });
             }
-            let library = crate::libraries::build_library(app, plan, lang, &own)?;
-            let script = if has_ts && (!remaining.is_empty() || uses_direct) {
-                Some(compile_ts_module(
-                    app,
-                    plan,
-                    map,
-                    build,
-                    keeps_secrets,
-                    &own,
-                    uses_direct,
-                )?)
-            } else {
-                None
-            };
-            return Ok(Module::Compiled { library, script });
         }
     }
     if app.join("data/Cargo.toml").is_file() {

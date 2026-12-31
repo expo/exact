@@ -1211,8 +1211,8 @@ component Notebook:
       button "Add" press=add
       text `Pressed ${pressed}`
       text (pending(notes) ? "Reading" : "Read")
-      dialog id="cover":
-        text "Cover"
+      dialog id="cover" popover="auto" role="menu":
+        button "Toggle" role="menuitem" popovertarget="cover"
       list virtualized=true height=96 estimated-item-height=48:
         for note in notes:
           text note.title height=48
@@ -1287,6 +1287,15 @@ impl Shown {
         })
     }
 
+    fn wait_for_read(&mut self) {
+        let limit = Instant::now() + LIMIT;
+        while self.find("Reading").is_some() {
+            assert!(Instant::now() < limit, "the first read has no answer");
+            std::thread::sleep(Duration::from_millis(10));
+            self.settle();
+        }
+    }
+
     fn press(&mut self, name: &str) {
         self.input(Action::Press(self.find(name).unwrap()));
     }
@@ -1312,12 +1321,7 @@ fn seeded_a_press_posts_its_edit_in_the_same_turn() {
         true,
     );
     let mut shown = Shown::open(root.path(), &channels);
-    let limit = Instant::now() + LIMIT;
-    while shown.find("Reading").is_some() {
-        assert!(Instant::now() < limit, "the first read has no answer");
-        std::thread::sleep(Duration::from_millis(10));
-        shown.settle();
-    }
+    shown.wait_for_read();
     shown.press("Add");
     assert!(shown.find("New").is_some());
     assert!(shown.session.engine.0.take_collection_work().is_empty());
