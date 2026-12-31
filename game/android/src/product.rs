@@ -349,6 +349,26 @@ mod gles {
         }
     }
 
+    fn window_end(detached: Option<Result<(), String>>, lost: bool) -> Result<Closure, Refusal> {
+        // A failed resize can release the window and lose the context in the same call.
+        match (lost, detached) {
+            (true, _) => Ok(Closure::DeviceLost),
+            (false, Some(Err(why))) => Err(Refusal(why)),
+            (false, _) => Ok(Closure::Released),
+        }
+    }
+
+    #[test]
+    fn gles_window_end_reports_loss_even_if_resize_already_released_the_window() {
+        assert_eq!(window_end(None, true).unwrap(), Closure::DeviceLost);
+        let failure = || Some(Err("eglMakeCurrent".to_owned()));
+        assert_eq!(window_end(failure(), true).unwrap(), Closure::DeviceLost);
+        assert_eq!(
+            window_end(failure(), false).unwrap_err().0,
+            "eglMakeCurrent"
+        );
+    }
+
     impl crate::AndroidSurfaceOps<GlesDevice> for GlesSurface {
         type Window = Lease<Owner>;
 
@@ -389,16 +409,11 @@ mod gles {
         }
 
         fn detach(&mut self, device: &mut GlesDevice) -> Result<Closure, Refusal> {
-            if self.pixels.take().is_none() {
-                return Ok(Closure::Released);
-            }
-            let lost = device.is_lost();
-            let detached = device.detach_android_surface(SURFACE);
-            if lost || (detached.is_err() && device.is_lost()) {
-                return Ok(Closure::DeviceLost);
-            }
-            detached.map_err(Refusal)?;
-            Ok(Closure::Released)
+            let detached = self
+                .pixels
+                .take()
+                .map(|_| device.detach_android_surface(SURFACE));
+            window_end(detached, device.is_lost())
         }
 
         fn close_lost(&mut self, device: &mut GlesDevice) {

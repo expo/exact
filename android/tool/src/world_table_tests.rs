@@ -215,7 +215,12 @@ fn gles_fallback_requires_both_bundles_and_optional_vulkan() {
     assert!(generate_world_table(&root, app, &out)
         .unwrap_err()
         .contains("worlds.world"));
-    config["worlds"] = serde_json::json!({"world":"chronobounce"});
+    config["worlds"] = serde_json::json!({"world":"exact-game-drift"});
+    fs::write(&config_file, config.to_string()).unwrap();
+    assert!(generate_world_table(&root, app, &out)
+        .unwrap_err()
+        .contains("standalone Drift baker"));
+    config["worlds"]["world"] = serde_json::json!("chronobounce");
     fs::write(&config_file, config.to_string()).unwrap();
     assert!(crate::hybrid_settings(app, true)
         .unwrap_err()

@@ -32,6 +32,14 @@ fn seeded_unsupported_or_malformed_worlds_declarations_fail_closed() {
         None
     );
 
+    let malformed = serde_json::json!({
+        "worlds": {"world": "chronobounce"},
+        "host": {"android": {"glesFallback": "yes"}}
+    });
+    assert!(parse_worlds_value(&malformed)
+        .unwrap_err()
+        .contains("host.android.glesFallback"));
+
     // Valid single "world" succeeds, with multi-touch only when the app opts it in.
     for (names, multi_touch) in [
         (serde_json::json!(null), false),
