@@ -53,9 +53,14 @@ let focused=doc.activeElement;
 /*returns{*/
 const openers=new WeakMap();
 root.addEventListener('beforetoggle',({target:d,newState})=>{
-    if(newState!=='open'||!d.matches('dialog'))return;
+    if(!d.matches('dialog'))return;
+    if(newState==='closed'){
+        const opener=openers.get(d);
+        if(opener)opener.modal=d.matches(':modal');
+        return;
+    }
     const n=doc.activeElement,p=group(n);
-    if(p&&supplied(p)&&state.get(p)?.stop===n)openers.set(d,[p,n]);
+    if(p&&supplied(p)&&state.get(p)?.stop===n)openers.set(d,{p,n});
     else openers.delete(d);
 },true);
 /*}else{*//*}returns*/
@@ -156,9 +161,9 @@ new MutationObserver(records=>{
         const {target,addedNodes,attributeName}=record;/*}else{*/{target,addedNodes,attributeName} of records){/*}grid*/
         /*returns{*/
         if(attributeName==='open'&&!target.open&&openers.has(target)){
-            const [p,n]=openers.get(target);
+            const {p,n,modal}=openers.get(target);
             openers.delete(target);
-            if((target.contains(doc.activeElement)||document.activeElement===document.body)&&!eligible(n))
+            if(modal&&(target.contains(doc.activeElement)||document.activeElement===document.body)&&!eligible(n))
                 restore=p;
         }
         /*}else{*//*}returns*/

@@ -721,15 +721,27 @@ const CONFIRM: &str = r#"component App:
   state pending: string? = none
   action ask(tool: string):
     pending = some(tool)
-  action remove:
+  action drop:
     tools = tools.filter(tool => some(tool) != pending)
+  action remove:
+    drop()
     close("confirm")
+  action finish:
+    remove()
+    focus("after")
   view:
     column:
       row role="toolbar" aria-label="Formatting":
         for tool in tools key=tool:
           button tool press=ask(tool) testId=tool
+      column role="grid" aria-label="Tools":
+        row role="row":
+          for tool in tools key=tool:
+            button tool role="gridcell" press=ask(tool) testId=`cell-${tool}`
+      button "After" id="after" testId="after"
       dialog id="confirm" bind=pending aria-label="Remove this tool?":
         button "Remove" press=remove testId="remove"
-        button "Keep" commandfor="confirm" command="close"
+        button "Keep" commandfor="confirm" command="close" testId="keep"
+        button "Remove and stay" press=drop testId="drop"
+        button "Finish" press=finish testId="finish"
 "#;

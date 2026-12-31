@@ -1164,7 +1164,7 @@ component App:
 
 On Android, Linux and Windows, use `role="toolbar"` in place of `role="group"` in the example above.
 
-On the web, Linux and Windows, a toolbar button can open a dialog that removes it. Focus moves to the next available button when the dialog closes, or to the preceding button if you removed the last one. In this example, choose Italic and then Remove. Underline gets focus. Choosing Keep returns focus to the button that opened the dialog.
+On the web, a modal dialog can remove the focused toolbar button that opened it. When the dialog closes, the next available button gets focus. If you removed the last button, focus moves back one. In this example, press Enter on Italic and then on Remove. Underline gets focus. Choose Keep instead to return to Italic. To send focus elsewhere, call `focus(id)` after `close("confirm")` in the action.
 
 ```contract
 component App:

@@ -37,8 +37,10 @@ pub(crate) struct Script {
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
     pub(crate) inert: Inert,
-    /// A dialog can separate a group from its keys or return focus to a widget.
+    /// A dialog can stand inside a group and keep its own keys.
     pub(crate) dialogs: bool,
+    /// A modal dialog can return focus to a toolbar or grid.
+    pub(crate) returns: bool,
     /// A tab can replace another in its list. The one that names the same panel keeps the stop.
     pub(crate) replace: bool,
     /// A menu takes Home, End, Page Up and Page Down.
@@ -230,6 +232,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     // The toolbars and grids whose keys the app writes.
     let mut keyed = BTreeSet::new();
     let mut supplied = BTreeSet::new();
+    let mut invokers = BTreeSet::new();
     let mut seen_toolbars = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
@@ -513,6 +516,15 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let groups = &lists[&parent.0];
             let changing = changing || owner.changing;
             let (toolbar, grid) = (groups.contains("toolbar"), groups.contains("grid"));
+            if (toolbar || grid)
+                && has(PropId::Commandfor)
+                && props::binding(plan, id, PropId::Command).is_some_and(|binding| {
+                    crate::plan::literal_string(plan, binding.expr)
+                        .is_none_or(|command| command.eq_ignore_ascii_case("show-modal"))
+                })
+            {
+                invokers.insert(parent.0);
+            }
             if handles_keys && (toolbar || grid) {
                 keyed.insert(parent.0);
             } else if member.stop
@@ -548,7 +560,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let keyed_grid = !grid && keyed.iter().any(|id| lists[id].contains("grid"));
     let mut own_groups = false;
     let dialogs =
-        crate::control::holds_dialog(plan, widgets, |id| lists.contains_key(&(id as u32)));
+        crate::control::holds_dialog(&guarded, false, |id| lists.contains_key(&(id as u32)));
+    let returns = widgets
+        && (!invokers.is_disjoint(&supplied)
+            || contract::binds_dialog(plan)
+            || crate::commands::reaches_command(plan, "showModal"))
+        && (dialogs || crate::control::holds_dialog(&guarded, true, |_| false));
     let (mut keys, mut menu_ends) = (None, false);
     let menu = !automatic.is_disjoint(&held);
     // The editor also creates a menu for its block handles.
@@ -599,6 +616,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         fieldset,
         inert: Inert::for_plan(plan),
         dialogs,
+        returns,
         replace: !replacing.is_subset(&authored),
         menu_ends,
         widgets,
@@ -775,7 +793,7 @@ fn install(script: Script, fragment: bool) -> String {
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),
-            ("returns", script.widgets && script.dialogs),
+            ("returns", script.returns),
             ("widgets", script.widgets),
             ("toolbar", toolbar),
             ("grid", script.grid),

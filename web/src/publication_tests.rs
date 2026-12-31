@@ -36,6 +36,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         fieldset: false,
         inert: Default::default(),
         dialogs: false,
+        returns: false,
         replace: false,
         menu_ends: false,
         widgets: false,

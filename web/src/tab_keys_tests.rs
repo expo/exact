@@ -210,6 +210,39 @@ fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
 }
 
 #[test]
+fn dialog_recovery_and_modal_group_boundaries_are_selected_separately() {
+    let dialog = r#"dialog id="confirm" aria-label="Confirm""#;
+    let toolbar = r#"row role="toolbar":
+        button "One"
+        button "Two" commandfor="confirm" command="show-modal""#;
+    let emits = |view: &str, arms| {
+        let compiled = group_beside_a_radio(view);
+        let script = select_arms(&Plan::new(&compiled), arms).script.unwrap();
+        let js = install(script, false);
+        (js.contains("openers"), js.contains("dialog:modal"))
+    };
+    let check = |view: &str| emits(view, BTreeMap::new());
+    let guarded = format!("{toolbar}\n      if false:\n        {dialog}");
+    let sibling = format!("{toolbar}\n      {dialog}");
+    let nested = format!("{toolbar}\n        {dialog}");
+    let plain = r#"row role="toolbar":
+        button "One"
+        button "Two""#;
+    assert_eq!(check(plain), (false, false));
+    assert_eq!(check(dialog), (false, false));
+    assert_eq!(check(&guarded), (false, false));
+    assert_eq!(emits(&guarded, BTreeMap::from([(0, 0)])), (true, false));
+    assert_eq!(check(&sibling), (true, false));
+    assert_eq!(check(&nested), (true, true));
+    assert_eq!(check(&format!("{plain}\n      {dialog}")), (false, false));
+    let outside = r#"button "Open" commandfor="confirm" command="show-modal""#;
+    assert_eq!(
+        check(&format!("{plain}\n      {outside}\n      {dialog}")),
+        (false, false)
+    );
+}
+
+#[test]
 fn authored_widgets_need_no_grid_boundary() {
     let compiled = group_beside_a_radio(
         r#"row role="toolbar" keydown=hear:
@@ -674,6 +707,7 @@ component Item:
         fieldset: false,
         inert: Default::default(),
         dialogs: false,
+        returns: false,
         replace: false,
         menu_ends: true,
         widgets: false,
