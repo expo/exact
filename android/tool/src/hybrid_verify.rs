@@ -1270,6 +1270,7 @@ fn verify_folder(
         if fallback {
             let (name, bytes) = gles_entry
                 .ok_or_else(|| format!("{package} is missing assets/{world}.gles.shaders"))?;
+            game::shader_bundle(name, bytes).map_err(|e| format!("{package}: {e}"))?;
             tools
                 .verify_shader_bundle(source, name, bytes, asset_entry)
                 .map_err(|e| format!("{package} OpenGL ES: {e}"))?;

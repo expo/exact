@@ -21,16 +21,20 @@ case "$world_baker" in
         if [ "$vulkan_optional" = 1 ]; then
             gles="$stage/assets/$world_game.gles.shaders"
             bake_world --contract gles "$gles" --meta "$stage/gles.meta" "$@"
-            EXACT_GLES_BUNDLE_SHA256=$(python3 - "$gles" <<'PYEOF'
-import hashlib, sys
+            EXACT_GLES_BUNDLE_SHA256=$(python3 - "$gles" "$stage/gles.meta" <<'PYEOF'
+import hashlib, re, sys
 from pathlib import Path
-print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
+
+bundle, meta = map(Path, sys.argv[1:])
+rows = meta.read_text().splitlines()
+digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+for key, pattern in [("renderer", "baked"), ("manifest_sha256", "[0-9a-f]{64}"), ("bundle_sha256", digest)]:
+    values = [row.split("=", 1)[1] for row in rows if row.startswith(key + "=")]
+    if len(values) != 1 or not re.fullmatch(pattern, values[0]):
+        sys.exit(f"{meta}: invalid OpenGL ES {key}. Rebuild the shaders.")
+print(digest)
 PYEOF
-)
-            if ! grep -qx "bundle_sha256=$EXACT_GLES_BUNDLE_SHA256" "$stage/gles.meta"; then
-                echo "OpenGL ES bundle digest mismatch for $world_crate. Rebuild the shaders." >&2
-                exit 1
-            fi
+) || exit 1
             export EXACT_GLES_BUNDLE_SHA256
         fi
         ;;

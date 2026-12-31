@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 pub trait Library {
     #[cfg(feature = "gles-fallback")]
     /// Digest of the OpenGL ES bundle and the Android renderer log callback.
-    const GLES: Option<(&'static str, fn(&str))> = None;
+    const GLES: Option<(Option<&'static str>, fn(&str))> = None;
     const GAMES: &'static [Registered];
     /// The view's window as the executor takes it: one more owned reference.
     fn window(owner: &Owner) -> AndroidWindow;
@@ -106,6 +106,8 @@ fn asset_bundle(boot: &Boot, game: &str) -> Result<Option<Vec<u8>>, Refusal> {
 
 fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<(), Refusal> {
     let game = chosen(L::GAMES, boot.game.as_deref())?;
+    #[cfg(not(feature = "gles-fallback"))]
+    let shaders = bundle(&boot, game.name)?;
     let supported = VulkanAdapter::select(CAPABILITIES, Some(SurfacePlatform::Android))
         .map(|a| a.supported_capabilities())
         .unwrap_or(CAPABILITIES);
@@ -117,40 +119,21 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
     });
     #[cfg(feature = "gles-fallback")]
     if let Some((pin, log)) = L::GLES {
-        if let Err(why) = &opened {
-            let mut executor = exact_gpu_gles::GlesFrameExecutor::default();
-            let device = executor.recover(None, 1).map_err(|error| {
-                let message =
-                    format!("Vulkan unavailable ({why}), OpenGL ES unavailable ({error})");
-                log(&message);
-                Refusal(message)
-            })?;
-            log(&format!(
-                "OpenGL ES on {} (Vulkan unavailable: {why})",
-                device.adapter()
-            ));
+        if let Some((executor, device)) = gles::fallback(&opened, log)? {
             let mut game = *game;
-            game.bundle_sha256 = Some(pin);
+            game.bundle_sha256 = pin;
             let shaders = bundle(&boot, &format!("{}.gles", game.name))?;
             return drive::<L, _, _, _>(
                 boot,
                 frame,
                 &game,
                 shaders,
-                (
-                    executor,
-                    device,
-                    GlesSurface {
-                        window: L::window,
-                        pixels: None,
-                    },
-                    CAPABILITIES,
-                ),
+                (executor, device, GlesSurface::new(L::window), CAPABILITIES),
             );
         }
-        log("Vulkan");
     }
     let ((executor, device), caps) = opened.map_err(Refusal)?;
+    #[cfg(feature = "gles-fallback")]
     let shaders = bundle(&boot, game.name)?;
     drive::<L, _, _, _>(
         boot,
@@ -302,7 +285,7 @@ fn drive<
 }
 
 #[cfg(feature = "gles-fallback")]
-use gles::GlesSurface;
+pub use gles::GlesSurface;
 
 #[cfg(feature = "gles-fallback")]
 mod gles {
@@ -310,11 +293,60 @@ mod gles {
     use crate::SURFACE;
     use exact_game_mount::Closure;
     use exact_gpu_device::SurfaceId;
-    use exact_gpu_gles::GlesDevice;
+    use exact_gpu_gles::{GlesDevice, GlesFrameExecutor};
 
-    pub(super) struct GlesSurface {
-        pub(super) window: crate::WindowOf,
-        pub(super) pixels: Option<[u32; 2]>,
+    pub(super) fn fallback<T>(
+        vulkan: &Result<T, String>,
+        log: impl Fn(&str),
+    ) -> Result<Option<(GlesFrameExecutor, GlesDevice)>, Refusal> {
+        let Err(why) = vulkan else {
+            log("Vulkan");
+            return Ok(None);
+        };
+        let mut executor = GlesFrameExecutor::default();
+        let device = executor.recover(None, 1).map_err(|error| {
+            let message = format!("Vulkan unavailable ({why}), OpenGL ES unavailable ({error})");
+            log(&message);
+            Refusal(message)
+        })?;
+        log(&format!(
+            "OpenGL ES on {} (Vulkan unavailable: {why})",
+            device.adapter()
+        ));
+        Ok(Some((executor, device)))
+    }
+
+    #[test]
+    fn gles_only_opens_after_a_vulkan_refusal() {
+        let messages = std::cell::RefCell::new(Vec::new());
+        let log = |message: &str| messages.borrow_mut().push(message.to_owned());
+        assert!(fallback(&Ok(()), log).unwrap().is_none());
+        let refused = Err::<(), _>("missing Vulkan 1.1".to_owned());
+        let (_, device) = fallback(&refused, log).unwrap().unwrap();
+        assert_eq!(
+            *messages.borrow(),
+            [
+                "Vulkan".to_owned(),
+                format!(
+                    "OpenGL ES on {} (Vulkan unavailable: missing Vulkan 1.1)",
+                    device.adapter()
+                ),
+            ]
+        );
+    }
+
+    pub struct GlesSurface {
+        window: crate::WindowOf,
+        pixels: Option<[u32; 2]>,
+    }
+
+    impl GlesSurface {
+        pub fn new(window: crate::WindowOf) -> Self {
+            Self {
+                window,
+                pixels: None,
+            }
+        }
     }
 
     impl crate::AndroidSurfaceOps<GlesDevice> for GlesSurface {
@@ -334,23 +366,35 @@ mod gles {
         }
 
         fn resize(&mut self, device: &mut GlesDevice, pixels: [u32; 2]) -> Result<(), Refusal> {
-            if self.pixels != Some(pixels) && !pixels.contains(&0) {
-                device.resize_window(SURFACE).map_err(Refusal)?;
-                self.pixels = Some(pixels);
+            if device.is_lost() {
+                self.close_lost(device);
+                return Ok(());
+            }
+            if self.pixels == Some(pixels) || pixels.contains(&0) {
+                return Ok(());
+            }
+            // Reconnecting releases the old window even if the new binding fails.
+            self.pixels = None;
+            match device.resize_window(SURFACE) {
+                Ok(()) => self.pixels = Some(pixels),
+                // The mount polls for DeviceLost after draining the notices.
+                Err(_) if device.is_lost() => {}
+                Err(why) => return Err(Refusal(why)),
             }
             Ok(())
         }
 
-        fn fits(&mut self, _: &mut GlesDevice, _: [u32; 2]) -> bool {
-            self.pixels.is_some()
+        fn fits(&mut self, device: &mut GlesDevice, _: [u32; 2]) -> bool {
+            self.pixels.is_some() && !device.is_lost()
         }
 
         fn detach(&mut self, device: &mut GlesDevice) -> Result<Closure, Refusal> {
             if self.pixels.take().is_none() {
                 return Ok(Closure::Released);
             }
+            let lost = device.is_lost();
             let detached = device.detach_android_surface(SURFACE);
-            if device.is_lost() {
+            if lost || (detached.is_err() && device.is_lost()) {
                 return Ok(Closure::DeviceLost);
             }
             detached.map_err(Refusal)?;

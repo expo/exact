@@ -355,10 +355,13 @@ pub fn generate_world_table(
         (
             r#", features = ["gles-fallback"]"#,
             r#"
-    const GLES: Option<(&'static str, fn(&str))> = Some((
-        env!("EXACT_GLES_BUNDLE_SHA256"),
-        exact_game_android_surface_ffi::log_renderer,
-    ));
+    const GLES: Option<(Option<&'static str>, fn(&str))> = {
+        #[cfg(exact_baked_shaders)]
+        let pin = Some(env!("EXACT_GLES_BUNDLE_SHA256"));
+        #[cfg(not(exact_baked_shaders))]
+        let pin = option_env!("EXACT_GLES_BUNDLE_SHA256");
+        Some((pin, exact_game_android_surface_ffi::log_renderer))
+    };
 "#,
         )
     } else {
@@ -379,7 +382,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 exact-game-android = {{ path = {game_android:?}{features} }}
-exact-game-android-surface-ffi = {{ path = {surface_ffi:?} }}
+exact-game-android-surface-ffi = {{ path = {surface_ffi:?}{features} }}
 exact-game-host = {{ path = {game_host:?} }}
 exact-gpu-vulkan = {{ path = {gpu_vulkan:?}, features = ["frame-pacing"] }}
 {pkg} = {{ path = {pkg_dir:?} }}

@@ -58,6 +58,7 @@ pub unsafe fn surfaces_on_load<L: exact_game_android::Surfaces>(vm: *mut RawJava
     unsafe { exact_android_shell::android::register::<exact_game_android::DrawnProduct<L>>(vm) }
 }
 
+#[cfg(feature = "gles-fallback")]
 /// One startup diagnostic for a game that ships two renderers.
 #[allow(unsafe_code)]
 pub fn log_renderer(message: &str) {

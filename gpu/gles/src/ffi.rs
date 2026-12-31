@@ -901,7 +901,7 @@ mod android {
             let surface =
                 unsafe { (cx.egl.eglCreateWindowSurface)(cx.display, cx.config, window, null()) };
             if surface.is_null() {
-                return Err(cx.egl.failed("eglCreateWindowSurface"));
+                return Err(cx.egl.failure("eglCreateWindowSurface", Some(&cx.lost)));
             }
             let attached = Window {
                 cx: cx.clone(),
