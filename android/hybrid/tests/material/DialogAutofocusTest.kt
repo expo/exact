@@ -173,7 +173,7 @@ class DialogAutofocusTest {
     private fun show(
         kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null,
         detents: String = "", panelDark: Boolean? = null, fullSize: Boolean = false,
-        grabber: Int = GRABBER_AUTO, backdrop: Boolean = false,
+        grabber: Int = GRABBER_AUTO, backdrop: Boolean = false, radiusWritten: Boolean = false,
     ) {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(1)
@@ -184,7 +184,8 @@ class DialogAutofocusTest {
         }
         tail.put(kind.toByte()).put(1).put(closedby.toByte()).put(open.toByte())
         val edge = if (fullSize) 16 else 0
-        tail.put((edge or (scheme shl 2) or grabber).toByte()).putInt(0)
+        val corners = if (radiusWritten) 32 else 0
+        tail.put((corners or edge or (scheme shl 2) or grabber).toByte()).putInt(0)
         if (backdrop) tail.put(1).putInt(0x99000000.toInt()).putFloat(0f) else tail.put(0)
         for (words in listOf("", detents, "")) tail.putInt(words.length).put(words.toByteArray())
         tail.putInt(if (action == null) 0 else 1)
@@ -632,6 +633,15 @@ class DialogAutofocusTest {
         show(1, open = 1, dark = true, detents = detents, panelDark = panelDark, fullSize = fullSize, grabber = grabber)
         dialogs.presented.getValue(10).sheetBackdrop!!.dispatchApplyWindowInsets(insets)
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test @Config(shadows = [KeyboardWindow::class]) fun zeroRadiusOverridesTheSheetDefault() {
+        openEdge(fullSize = false)
+        assertEquals(20f, edge()[2])
+        show(1, open = 1, dark = true, detents = "large", radiusWritten = true)
+        assertEquals(0f, edge()[2])
+        openEdge(fullSize = false)
+        assertEquals(20f, edge()[2])
     }
 
     /** The status bar of this window is 24 pixels high. */

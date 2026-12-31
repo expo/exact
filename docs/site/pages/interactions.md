@@ -710,7 +710,7 @@ component Card:
       text `Deck: ${deck}`
 ```
 
-Submenus work on the web, iOS, macOS and Linux. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
+Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). In a Windows menu, omit the image and use a text label for **Move to deck**. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
 
 In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, at the top level of a status item menu, in menus opened from the menu bar and in a page button’s native pull-down.
 
@@ -739,6 +739,23 @@ component App:
 This works in the menus of the web, iOS, macOS, Android and Linux. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
 
 ### Keep an iOS menu open for several choices
+
+On iOS and iPadOS, a menu opened by tapping a page button can stay open for repeated actions. Give a top-level button `role="menuitem"` and `press`, and omit `popovertarget` and `popovertargetaction`. Leave off `aria-checked`. Here Increase disables after two taps and Reset closes the menu.
+
+```contract
+component App:
+  state zoom = 0
+  action increase:
+    zoom = zoom + 1
+  action reset:
+    zoom = 0
+  view:
+    main:
+      button "Zoom" popovertarget="zoom"
+      column id="zoom" popover="auto" role="menu":
+        button "Increase" role="menuitem" press=increase disabled=(zoom == 2)
+        button "Reset" press=reset popovertarget="zoom" popovertargetaction="hide"
+```
 
 On iOS, a menu of filters can stay open while a person turns several on or off. Give the item `role="menuitemcheckbox"` or `role="menuitemradio"`, `aria-checked` and `press`, and leave out both `popovertarget` and `popovertargetaction`:
 
@@ -951,11 +968,13 @@ component App:
         button "Archive" press=archive popovertarget="details" popovertargetaction="hide" testId="archive"
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses every popover that is not a `role="menu"`.
+This app passes `exact check` on the web, iOS, macOS, Android and [Windows](platforms/windows.md#open-a-menu-from-a-button). Linux refuses every popover except a `role="menu"` and a [hint](../../@main/web/INTERACTIONS.md#show-a-tooltip) that `interestfor` names.
 
 The rows share one panel, which sits outside the loop. The button's `press` action runs as the panel opens, so it can choose what the panel shows. iOS needs this shape: it refuses a panel inside a `for` or an `if`, one with a computed `id`, and `popover="hint"`.
 
-A [hint that `interestfor` names](../../@main/web/INTERACTIONS.md#show-a-tooltip) is an exception. On iOS it can be inside a `for` or an `if`, unless a button or an action also opens it there. It still needs a literal `id`. iOS does not show it on hover. With `aria-describedby`, VoiceOver reads its text as the control's hint.
+A [hint that `interestfor` names](../../@main/web/INTERACTIONS.md#show-a-tooltip) is an exception. On iOS it can be inside a `for` or an `if`, unless a button or an action also opens it there. It still needs a literal `id`. iOS does not show it on hover. With `aria-describedby`, VoiceOver reads the hint's text as the control's hint.
+
+For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-events) on the control instead. Windows refuses `title` except on a button with `-exact-menu="status"`. Use [`interestfor`](platforms/windows.md#show-a-hint) there.
 
 | `popover` | A press outside | Use it for |
 | --- | --- | --- |
@@ -1027,9 +1046,9 @@ component App:
 - `togglePopover` does not take the offsets.
 - The web, Android, Linux and Windows refuse the offsets. On the web, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
 
-**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
+**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android and Windows. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
-**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS and Android, and for menus on Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button).
+**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS, Android and [Windows](platforms/windows.md#open-a-menu-from-a-button), and for menus on Linux.
 
 ```contract
 component App:
@@ -1043,7 +1062,7 @@ component App:
         text "Calendar"
 ```
 
-Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. On macOS, a page button’s [native pull-down](#open-a-submenu) also ignores `position-anchor`. It opens below the button, or above it if there is too little room below. Development builds for the web log a missing anchor.
+Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. A Windows panel follows the named box and closes when the box leaves view. On other hosts and for a Windows menu, the button takes the place of a box that is off screen when the calendar opens. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. On macOS, a page button’s [native pull-down](#open-a-submenu) also ignores `position-anchor`. It opens below the button, or above it if there is too little room below. Development builds for the web log a missing anchor.
 
 On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. For a palette that should stay a popover at every width, omit `navigationDetent` and anchor it to the whole element.
 
@@ -1093,7 +1112,8 @@ component Chapters:
 - `scroll` runs each time the reported position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. The Android presenter handles both. Without `block` and `inline`, the element's top moves to the top of its scroller, and a sideways scroller moves only as far as it must. On Linux, `behavior="smooth"` animates the element form, and the keyed form moves at once. An app that draws its own Wayland window ignores `inline` and `behavior`. Windows always moves at once.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
-- A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
+- `scrollIntoView`, `focus` and `showModal` take an element's `id`. A `testId` does not replace it, except for `focus` and for `scrollIntoView` without a key on Linux and Windows. `exact check` warns when one of these commands names a literal `id` that nothing in the app has.
+- `exact check` gives the same `lower-command-id` warning when `commandfor`, `popovertarget`, `contextPopover` or `aria-controls` names a literal `id` that nothing in the app has. For example, `button "Tools" popovertarget="tools"` needs an element with `id="tools"`. A `testId` does not count for these attributes on any host. A computed name gets no warning.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - Only standalone iOS and macOS apps support `flashScrollIndicators`. Call `flashScrollIndicators("details")` in the action that expands the content of `scroll id="details"`. After layout, the system decides how to show the indicators. The command leaves the offset unchanged and sends no `scrollend`. It does nothing if the content fits or the relevant indicators are hidden.
 - On iPhone, in an app without a `canvas` drawer, tapping the status bar scrolls one `scroll`, `list` or `textarea` of the page to the top. To choose it, set [`navigationScroll`](navigation.md#what-a-header-becomes) on the route's outer element to the `id` of a `scroll` or `list`. If the route names none, or the named one is hidden or its content fits, the tap goes to the visible one with the tallest box whose content overflows vertically. A `textarea` moves only if no visible `scroll` or `list` can scroll vertically.
@@ -1519,7 +1539,7 @@ component Album:
 
 On macOS, a scrollbar that always shows takes its width from the squares. A height that can only be a number may be computed. Put a longer calculation in a `derive`, and write a number from a record as `photo.height + 0`. On iOS, macOS and Android, an element inside a `row` can take a percentage as its height only if that `row` has a height.
 
-On the web, iOS and macOS, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. This list keeps the row that a person is editing. The web keeps the row that has focus even without the attribute.
+On the web, iOS, macOS, Linux and Windows, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. The row keeps its state, and a focused field keeps its text and focus. This example uses the field’s focus to choose the row on the web, iOS, macOS and Linux. The web keeps the row that has focus even without the attribute.
 
 ```contract
 component App:
@@ -1536,13 +1556,28 @@ component App:
           input focus=begin(id) blur=done aria-label=`Field ${id + 1}` placeholder="Note"
 ```
 
-- Repeated keys, missing rows and `none` add no rows. On iOS and macOS, a request for more than 64 distinct keys fails.
+- Repeated keys, missing rows and `none` add no rows. On iOS, macOS, Linux and Windows, a request for more than 64 distinct keys fails.
 - Put the `input` inside a `row`, as here. On the web, a list with a bare `input` as each row mounts every row.
 - On iOS, the field keeps its marked text and selection while the row is offscreen. If the app inserts a row above it, both are still there when you scroll back. The macOS test verifies the same behavior in an offscreen window.
 - On macOS, set `retainFocus=true` on a button or its container to keep the marked text and caret when someone clicks it. For example, `button "Show Hint" retainFocus=true press=toggleHint` can show a reference during conversion. A click without this setting or a keyboard shortcut confirms the marked text first.
 - On iOS and macOS, deleting the edited row ends the edit without transferring focus or text to another field. Clear `editing` in the action that deletes the row, since the removed input receives no `blur`.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
-- `exact check` refuses the attribute for Android, Linux and Windows. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.
+- On Linux, the caret stays in place when the row scrolls out of view. Typing into the field scrolls it back into view.
+- Windows refuses `focus` and `blur` on an element. Name the row from `input` there, which keeps it from the first edit on:
+
+  ```contract
+  component App:
+    state editing = -1
+    action write(id: number, value: string):
+      editing = id
+    view:
+      list virtualized=true keep-mounted=[editing] height=320:
+        for id in range(100) key=id:
+          row height=40:
+            input input=write(id) aria-label=`Field ${id + 1}` placeholder="Note"
+  ```
+
+- `exact check` refuses the attribute for Android. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
@@ -2690,7 +2725,7 @@ component App:
         text "18 minutes on Tuesday"
 ```
 
-Only the first day needs a `press` action. One tap opens it. On iPad the tip works on page elements with their own box, including plain text. It does not appear for a run inside a paragraph, on iPhone or on touch. For VoiceOver on iPad, use [`aria-description`](accessibility.md) on the control. Keep information everyone needs visible.
+Only the first day needs a `press` action. One tap opens it. On iPad the tip works on page elements with their own box, including plain text. It does not appear for a run inside a paragraph, on iPhone or on touch. Windows refuses `title` except on a button with `-exact-menu="status"`. Use [`interestfor`](platforms/windows.md#show-a-hint) for a tooltip there. For VoiceOver on iPad, use [`aria-description`](accessibility.md) on the control. Keep information everyone needs visible.
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 

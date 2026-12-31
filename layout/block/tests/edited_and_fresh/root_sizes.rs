@@ -273,3 +273,38 @@ fn an_undone_resize_leaves_nothing() {
         assert_eq!(made(&job), before, "{charge}");
     }
 }
+
+/// A turn can be undone while its layout is under way, also when the window has its new layout and
+/// nothing has accepted it yet.
+#[test]
+fn a_resize_undone_during_its_layout_leaves_nothing() {
+    let (mut tree, mut all) = (SimpleTree::default(), vec![]);
+    let page = node(window(Display::Block, 320., 300.), page());
+    insert(&mut tree, None, &page, &mut all);
+    let mut solvers = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    solvers.flex = exact_layout_flex::flex_factory;
+    solvers.register_measured_leaves();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+    let roots = [(all[0], in_width(320), Solver::Block)];
+    // Whether the layout ends within so many polls.
+    let lay_out = |job: &mut LayoutSession, polls: usize| {
+        let slices = LayoutCheckpoints::default();
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        (0..polls).any(|_| slices.poll(task.as_mut(), &mut Budget::new(1)).is_ready())
+    };
+    job.begin_txn();
+    assert!(lay_out(&mut job, usize::MAX));
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    job.settle();
+    let before = job.arena().fragment_count();
+    for polls in 0.. {
+        job.begin_txn();
+        assert!(job.txn_resize_root(all[0], [100., 300.]));
+        let done = lay_out(&mut job, polls);
+        while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+        assert_eq!(job.arena().fragment_count(), before, "after {polls} polls");
+        if done {
+            break;
+        }
+    }
+}

@@ -24,9 +24,9 @@ a host that cannot link these providers.
 - Standalone iOS, Android and macOS apps without collections can call
   [`openBrowser`](#exactin-app-browser) from a button press.
 - Standalone iOS, macOS and Android apps without collections can record
-  audio and read the level with [`@exact/media`](#exactmedia). On iOS
-  and [Android](#record-video-on-android), these apps can also record
-  video with sound.
+  audio and read the level with [`@exact/media`](#exactmedia). On iOS,
+  macOS and [Android](#record-video-on-android), these apps can also
+  record video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux and Windows
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard), copy HTML with `writeHtml`,
@@ -71,8 +71,8 @@ a host that cannot link these providers.
   faces in still pictures with [`@exact/vision`](#exactvision). Standalone
   Android apps without collections can find faces with `detectFaces`. On iOS,
   macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
-- Standalone iOS and Android apps without collections, and web apps, can read
-  the [level of a playing sound](#show-the-level-of-a-playing-sound).
+- Standalone iOS, macOS and Android apps without collections, and web apps,
+  can read the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers or
   `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
@@ -105,7 +105,7 @@ package.
 On **Windows**, a Contract action can [paste text at the selection](#exactclipboard),
 [copy HTML or an address](#copy-html-or-an-address) or [copy a picture](#copy-a-picture-by-its-address)
 with `writeImage`. A button press can [paste one](#paste-a-picture) with `readImage`,
-and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
+and standalone apps without collections can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 `scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
@@ -2859,29 +2859,38 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
-On Android and the web, `settingschange` reports the picture size and
-nominal frame rate each time the preview opens a camera. The web sends
-another report when the video changes size. Android keeps the same
-preview buffer and reports a change of rate when recording starts or
-stops. Resizing the view alone crops or scales the same picture.
-Omit the handler on iOS.
+On Android and the web, set `frameRate` to the preview rate you prefer
+in frames per second. Omit it for the camera default. Android chooses the
+nearest upper limit available at the preview size and prefers the highest
+minimum on a tie. The web asks the browser for an ideal rate. You can
+change the rate while the preview runs. During recording, the recorder
+chooses the rate. The latest preview request takes effect when it stops.
+
+`settingschange` reports the picture size and nominal rate when the camera
+opens and when the rate changes. The web also reports video size changes.
+Resizing the view alone crops or scales the same picture. Omit both
+`frameRate` and `settingschange` on iOS.
 
 ```contract
 use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
 
 component App:
   state formats: CameraFormat[] = []
+  state rate = 60
   state front = false
   state status = "Waiting for camera"
   action turn:
     front = !front
+  action changeRate:
+    rate = rate == 60 ? 24 : 60
   action describe(info: CameraReport):
     formats = info.capabilities.formats
     status = `${info.settings.width} × ${info.settings.height}, ${info.settings.frameRate ?? 0} fps, maximum ${info.capabilities.frameRate?.max ?? 0} fps`
   view:
     scroll width="100%" height="100%":
-      camera-view facingMode=(front ? "user" : "environment") settingschange=describe width=320 height=240
+      camera-view facingMode=(front ? "user" : "environment") frameRate=rate settingschange=describe width=320 height=240
       text status
+      button "Switch between 24 and 60 fps" press=changeRate
       button "Turn" press=turn
       for mode, i in formats.slice(0, 512).filter(f => f.width == 1280 && f.height == 720) key=i:
         text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
@@ -5201,8 +5210,10 @@ from `a.zip` and ignores their late replies.
 - The reader asks for pictures when the chapter opens. In a frame with a
   height, add `loading="lazy"` to an `<img>` further down to ask for it when
   the person scrolls near it.
-- A picture embedded as a `data:` address does not show in the macOS reader.
-  Serve it through the provider too.
+- A PNG, JPEG, WebP or GIF embedded as a `data:` address also shows, without
+  a call to the provider.
+- An SVG shows neither from the provider nor from a `data:` address. Save it
+  as a PNG.
 
 Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
 app that also runs there, put this `iframe` under

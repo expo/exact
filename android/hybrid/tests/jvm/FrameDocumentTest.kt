@@ -1,5 +1,7 @@
 package exact.android
 
+import android.webkit.ConsoleMessage
+
 internal object FrameDocumentTest {
     @JvmStatic
     fun mount(canvas: ExactCanvasView) {
@@ -171,7 +173,18 @@ internal object FrameDocumentTest {
         check(!gate.shouldOverrideUrlLoading(reader, request("$address#note")))
         check(taken().isEmpty())
         val response = gate.shouldInterceptRequest(reader, request(address))!!
-        check(response.responseHeaders["Content-Security-Policy"]!!.startsWith("sandbox allow-popups; form-action 'none'"))
+        val policy = response.responseHeaders.getValue("Content-Security-Policy")
+        check(reader.settings.javaScriptEnabled && "script-src 'nonce-" in policy)
+        check("form-action 'none'" in policy && "allow-forms" in policy && "unsafe-inline" !in policy)
+        val nonce = policy.substringAfter("script-src 'nonce-").substringBefore("'")
+        val html = response.data.bufferedReader().use { it.readText() }
+        check("<script nonce=\"$nonce\">" in html && html.endsWith("</script>Message"))
+        check("addEventListener(\"submit\"" in html && "$nonce:" in html)
+        for (text in listOf("other:$next", "$nonce:$address", "$nonce:mailto:reply", "$nonce:$next")) {
+            val record = ConsoleMessage(text, address, 1, ConsoleMessage.MessageLevel.LOG)
+            check(reader.webChromeClient!!.onConsoleMessage(record))
+        }
+        check(taken() == listOf(3 to "1\n8\nabout:blank\n$next\n\n\n\n$message"))
         command(1, url = next)
         check(reader.url == address)
         check(taken().single().second.split('\n')[5] == "NotSupportedError")
@@ -195,7 +208,8 @@ internal object FrameDocumentTest {
             check(!client.shouldOverrideUrlLoading(view, request("$home#note")))
             check(taken().isEmpty() && !view.settings.supportMultipleWindows())
             val policy = client.shouldInterceptRequest(view, request(home))!!.responseHeaders.getValue("Content-Security-Policy")
-            check(policy.contains("allow-scripts") == (scripts == 1))
+            check("allow-scripts" in policy && "allow-forms" in policy)
+            check(("script-src 'nonce-" in policy) == (scripts == 0))
             check("form-action 'none'" in policy && "frame-src 'none'" in policy)
         }
         scene.nodes.remove(node.id)

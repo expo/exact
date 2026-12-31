@@ -37,6 +37,7 @@ ts-imports = [
 ]
 
 [dependencies]
+exact-delivery = { path = "../../delivery", optional = true }
 cssparser = { version = "0.37.0", default-features = false }
 contract-analyze = { path = "../analyze" }
 contract-lower = { path = "../lower" }
