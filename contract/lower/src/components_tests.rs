@@ -1432,3 +1432,24 @@ component Screen(tab: Tab):
         assert_eq!(plan.type_(plan.derives[prop as usize].ty).kind, kind);
     }
 }
+
+#[test]
+fn a_user_defined_tab_keeps_its_numeric_name() {
+    let source = r#"type Tab = { name: number }
+component App:
+  view:
+    main:
+      Screen(tab=Tab(name=1))
+      Screen(tab=Tab(name=2))
+component Screen(tab: Tab):
+  view:
+    text `${tab.name + 1}`
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_uses.len(), 2);
+    let prop = plan.component_defs[0].props.start;
+    assert_eq!(
+        plan.type_(plan.derives[prop as usize].ty).kind,
+        exact_plan::TypeKind::Record
+    );
+}

@@ -484,8 +484,9 @@ impl<'a> Lowerer<'a> {
                 let id = if !matches!(pty, contract_types::Ty::Action(_))
                     && read.contains(p.name.as_str())
                 {
-                    let name_only =
-                        matches!(pty, Ty::Record(t) if t == "Tab") && only_tab_name(c, &p.name);
+                    let name_only = self.file.routes.is_some()
+                        && matches!(pty, Ty::Record(t) if t == "Tab")
+                        && only_tab_name(c, &p.name);
                     let ty = self.ty_id(if name_only { &Ty::String } else { pty })?;
                     let prop = format!("{def_name}::{}", p.name);
                     let id = self.b.derive(&prop, ty, unit);
