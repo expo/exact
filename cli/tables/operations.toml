@@ -2443,7 +2443,7 @@ description = """
 Use --strict for preview and --stdin with --stdin-as for editor buffers."""
 handler = "crate::ops::check::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
-without_host = "checks Contract, imports and configured hosts"
+without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
   { name = "release", help = "Check release providers, streams and packaging. Compile app.ts for release." },

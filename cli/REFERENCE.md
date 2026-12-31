@@ -1449,7 +1449,7 @@ Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profil
 
 Use --strict for preview and --stdin with --stdin-as for editor buffers.
 
-Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract, imports and configured hosts).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
 Target: <path>, optional. File or app folder (default app.contract).
 Arguments:
   --variant <string>  optional. One of `variants`.
