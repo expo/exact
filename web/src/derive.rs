@@ -15,6 +15,7 @@ pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
 #[path = "derive_scalar.rs"]
 mod scalar;
+pub(crate) use scalar::pending_group;
 use scalar::{item_or_derive, row_field, state_test, status_test};
 
 #[path = "derive_emit.rs"]
@@ -320,7 +321,7 @@ pub(crate) fn binding_inputs(
                     if !expand && !effects(plan, body).nonliteral {
                         continue;
                     }
-                    if expand || !eager_input(plan, id) {
+                    if (expand || !eager_input(plan, id)) && !pending_group(plan, id) {
                         // Each derive has one declaring arm, so every path to it
                         // from this caller uses the same offset.
                         if !seen.insert(id) {
@@ -412,6 +413,7 @@ pub(crate) struct BodyChecks {
     read: std::cell::OnceCell<bool>,
     candidate: std::cell::OnceCell<bool>,
     inputs: std::cell::OnceCell<InputBody>,
+    pending_group: std::cell::OnceCell<bool>,
 }
 
 /// Cache only checks of the declared body. Route selection still decides if it validates.
@@ -990,7 +992,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 }
             }
         }
-        if uncached || checked {
+        if uncached || checked || pending_group(plan, id) {
             let cap = callee_cap.borrow();
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             if checked {

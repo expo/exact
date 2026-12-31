@@ -88,3 +88,42 @@ pub(super) fn state_test(plan: &Plan, body: Code) -> bool {
             }
     })
 }
+
+// An aggregate like pending(add) || pending(remove) can stay true while
+// either request settles. Even a conditional reader can test the aggregate
+// directly when it does no list work, owns no state and cannot refuse.
+pub(crate) fn pending_group(plan: &Plan, id: u32) -> bool {
+    fn flags(plan: &Plan, id: u32, left: &mut usize, reads: &mut usize) -> bool {
+        use Opcode::*;
+        let d = &plan.derives[id as usize];
+        settled_root(plan, id as usize)
+            && plan.type_(d.ty).kind == TypeKind::Bool
+            && instructions(plan.code(d.body))
+                .map(Result::unwrap)
+                .all(|op| {
+                    if *left == 0 {
+                        return false;
+                    }
+                    *left -= 1;
+                    match op.op {
+                        PendingMutation => {
+                            *reads += 1;
+                            let slot = plan.mutations[op.args[0] as usize].slot;
+                            plan.slots[slot.0 as usize].owner.is_none()
+                        }
+                        LoadDerive => flags(plan, op.args[0] as u32, left, reads),
+                        BindLocal | LoadLocal | DropLocal | Bool | Not | Jump | JumpIfFalse
+                        | Return => true,
+                        _ => false,
+                    }
+                })
+    }
+    if plan.facts.development || plan.facts.test_hooks || plan.mutations.len() < 2 {
+        return false;
+    }
+    *checks(plan, id).pending_group.get_or_init(|| {
+        let mut reads = 0;
+        // Count each occurrence, including repeated references to a shared child.
+        flags(plan, id, &mut 128, &mut reads) && reads >= 2
+    })
+}

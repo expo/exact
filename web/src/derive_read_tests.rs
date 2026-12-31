@@ -449,3 +449,46 @@ component App:
     assert_eq!(read(1), [r#"resources[0].value?.[0]==="""#]);
     assert_eq!(read(2), ["s0"]);
 }
+
+#[test]
+fn a_pending_group_changes_only_when_its_answer_changes() {
+    let compiled = contract::compile(
+        r#"component App:
+  mutation added as shape string
+  mutation saved as shape string
+  mutation removed as shape string
+  derive editing = pending(added) || pending(saved)
+  derive busy = editing || pending(removed)
+  derive label = busy ? "Wait" : "Ready"
+  derive details = (busy && pending(added)) ? "New" : "List"
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    for (development, hooks) in [(false, false), (true, false), (false, true)] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.test_hooks = hooks;
+        plan.facts.derive_cache.set(true);
+        for id in [2, 3] {
+            define(&plan, id).unwrap();
+        }
+        crate::tests::run_js(&format!(
+            r#"{}{}
+const $work={{derives:{{}}}}, mutations = [{{}},{{}},{{}}];
+let changes = 0;
+function check(flags) {{
+  mutations.forEach((m,i)=>m.pending=!!(flags & (1<<i)));
+  const before = deriveCache.get('d|2|');
+  if(d2('') !== (flags ? 'Wait' : 'Ready') || d3('') !== (flags&1?'New':'List')) throw Error(flags);
+  if(before !== deriveCache.get('d|2|')) changes++;
+}}
+[0,1,3,2,6,4,0].forEach(check);
+if(changes!=={}) throw Error('label recomputed '+changes+' times');"#,
+            prelude(&plan),
+            runtime(false, false, false),
+            if development || hooks { 7 } else { 3 },
+        ));
+    }
+}
