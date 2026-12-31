@@ -1,5 +1,5 @@
 use super::*;
-use crate::{asm::Asm, builder::PlanBuilder, table_id, Plan, TypeKind, Value};
+use crate::{asm::Asm, builder::PlanBuilder, code_pool, table_id, Plan, TypeKind, Value};
 use alloc::{format, vec};
 
 const DERIVES: usize = 24;
@@ -336,6 +336,37 @@ fn a_shape_stands_for_the_bodies_that_repeat_it() {
 }
 
 /// A use of an empty shape would have the address and length of the shape itself.
+/// The step of a list callback depends on what the callback does, so the evaluator reads each such
+/// body in full. Its types are still checked by what it changes.
+#[test]
+fn a_body_with_a_list_callback_is_not_judged_by_what_it_changes() {
+    let (mut pool, mut bodies) = (Vec::new(), Vec::new());
+    for i in 0..40 {
+        let mut asm = Asm::new();
+        for _ in 0..200 {
+            asm.number(f64::from(i)).simple(Opcode::Pop);
+        }
+        let end = asm.label();
+        asm.number(1.).list(1).each_item(Opcode::Map, end);
+        asm.load_local(0).place(end);
+        let body = asm.finish();
+        bodies.push(Code {
+            offset: pool.len() as u32,
+            len: body.len() as u32,
+        });
+        pool.extend(body);
+    }
+    let shapes = share(&pool, bodies.clone()).unwrap();
+    let mut plan = PlanBuilder::new(0, 0).finish().unwrap();
+    plan.code = CodePool(code_pool::Storage::Shaped(code_pool::SharedShapes::new(
+        shapes,
+    )));
+    assert_eq!(plan.code_shape(bodies[7]), Some(bodies[0]));
+    assert_eq!(plan.code_changes(bodies[7]), None);
+    let (shape, _) = plan.code.reader().changed(bodies[7]).unwrap();
+    assert_eq!(shape, bodies[0]);
+}
+
 #[test]
 fn an_empty_shape_is_refused() {
     let mut plan = in_full(&shared());
