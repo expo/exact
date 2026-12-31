@@ -1,5 +1,6 @@
 use { plural, shopUrl } from "./catalog.contract"
 use { Wrap, IconLink, Press, Arrives, Pops } from "./styles.contract"
+use { Heading } from "./type.contract" by platform
 
 // Every screen: the native bar and its toast in an app, and the site's header and footer in a browser.
 // A browser keeps the pages beneath the top one as empty shells.
@@ -50,7 +51,7 @@ component SiteHeader(section: string):
       row class=Wrap flex-wrap="wrap" align-items="center" gap="4px 24px" padding-top=10 padding-bottom=10:
         link href="/" aria-label="Softwear home" class=Press color="ink" text-decoration="none" display="flex" align-items="center" gap=8 min-height=44 min-width=0 max-width="100%" testId="home":
           image "symbol:icon.mark" font-size="1.75rem" color="brand" aria-hidden=true testId="mark"
-          text "Softwear" font-family="Extra, system-ui"
+          text "Softwear" class=Heading
             font-size="1.625rem"
             letter-spacing="-0.02em"
         row flex=(wide ? "0 0 auto" : "1 1 auto") justify-content="flex-end" align-items="center" order=(wide ? 3 : 2) font-size="1.25rem":
@@ -94,7 +95,7 @@ component SiteFooter:
     footer background-color="band" color="onband" padding-top=56 padding-bottom=40 margin-top=72:
       row class=Wrap flex-wrap="wrap" gap="40px 32px":
         column flex="2 1 280px" gap=12 min-width=0:
-          text "Softwear" font-family="Extra, system-ui"
+          text "Softwear" class=Heading
             font-size="2.5rem"
             letter-spacing="-0.02em"
             line-height=1.1

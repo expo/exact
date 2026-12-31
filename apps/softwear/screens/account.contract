@@ -1,5 +1,6 @@
 use { Account, Order, money, plural, productOf, catalog } from "../catalog.contract"
 use { Wrap, Headline, Title, Display, Press, Pill, Ghost, Chip, Field, Panel } from "../styles.contract"
+use { Heading } from "../type.contract" by platform
 use { ProductCard, Shelf, JoinBlock, Thumb } from "../components.contract"
 
 component AccountPage:
@@ -75,7 +76,7 @@ component Membership:
     column gap=16:
       column background-color="brand" background-image="linear-gradient(135deg, #b5522f 0%, #8c3a1f 100%)" color="onband" border-radius=28 padding=28 gap=28 max-width="30rem" width="100%" box-sizing="border-box" box-shadow="0 14px 40px var(--shade)":
         row justify-content="space-between" align-items="center":
-          text "Softwear" font-family="Extra, system-ui" font-size="1.5rem"
+          text "Softwear" class=Heading font-size="1.5rem"
           image "symbol:icon.mark" font-size="2rem" aria-hidden=true
         column gap=4:
           text account.code class=Display font-size="2.25rem" testId="account-code"

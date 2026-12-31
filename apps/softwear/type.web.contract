@@ -1,0 +1,10 @@
+font "Extra" = "assets/fonts/Extra-Regular.ttf"
+font "Explain Sans":
+  400 700 = "assets/fonts/ExplainSans-Variable.ttf"
+
+// Extra has one weight, which is already bold.
+style Heading:
+  font-family="Extra, system-ui" font-weight=400 letter-spacing="-0.01em"
+
+style Words:
+  font-family="Explain Sans, system-ui"

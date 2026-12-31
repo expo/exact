@@ -1,0 +1,7 @@
+// The store's lettering. An app uses the system's font, as do the bars, menus and alerts that the platform draws around
+// it. `type.web.contract` brings the site's own two.
+style Heading:
+  font-family="system-ui" font-weight=700
+
+style Words:
+  font-family="system-ui"

@@ -1,6 +1,4 @@
-font "Extra" = "assets/fonts/Extra-Regular.ttf"
-font "Explain Sans":
-  400 700 = "assets/fonts/ExplainSans-Variable.ttf"
+use { Heading, Words } from "./type.contract" by platform
 
 // The app covers the whole screen (`viewport-fit="cover"`), so bands, photos and scrolling content reach every edge;
 // text and controls stay in the safe area, clear of the panel's rounded corners, and 20 points in where that is less.
@@ -8,12 +6,11 @@ style Wrap:
   width="100%" box-sizing="border-box" max-width="76rem" margin-left="auto" margin-right="auto"
   padding-left="max(20px, env(-exact-safe-area-corners-inset-left))" padding-right="max(20px, env(-exact-safe-area-corners-inset-right))"
 
-// Extra has one weight, which is already bold.
-style Display:
-  font-family="Extra, system-ui" font-weight=400 letter-spacing="-0.015em" line-height=1.04 overflow-wrap="break-word" min-width=0 max-width="100%"
+style Display = Heading with:
+  line-height=1.04 overflow-wrap="break-word" min-width=0 max-width="100%"
 
-style Title:
-  font-family="Extra, system-ui" font-weight=400 letter-spacing="-0.01em" line-height=1.12 font-size="2rem" overflow-wrap="break-word" min-width=0 max-width="100%"
+style Title = Heading with:
+  line-height=1.12 font-size="2rem" overflow-wrap="break-word" min-width=0 max-width="100%"
   @media (min-width: 960px):
     font-size = "2.5rem"
 
@@ -23,8 +20,8 @@ style Headline = Title with:
   @media (min-width: 960px):
     font-size = "3rem"
 
-style Subtitle:
-  font-family="Extra, system-ui" font-weight=400 font-size="1.375rem" line-height=1.2 overflow-wrap="break-word" min-width=0 max-width="100%"
+style Subtitle = Heading with:
+  font-size="1.375rem" line-height=1.2 overflow-wrap="break-word" min-width=0 max-width="100%"
 
 style Press:
   transition="scale 160ms ease-out"
@@ -49,8 +46,8 @@ style Picker:
 style IconLink = Press with:
   box-sizing="border-box" min-width=44 min-height=44 padding=10 border-radius=999 color="ink" text-decoration="none" display="flex" align-items="center" justify-content="center" gap=4
 
-style Field:
-  min-height=48 box-sizing="border-box" padding="12px 14px" border="1px solid var(--line)" border-radius=14 background-color="raised" color="ink" font-family="Explain Sans, system-ui" font-size="1rem"
+style Field = Words with:
+  min-height=48 box-sizing="border-box" padding="12px 14px" border="1px solid var(--line)" border-radius=14 background-color="raised" color="ink" font-size="1rem"
 
 style Rail:
   display="flex" gap=14 overflow-x="auto" scroll-snap-type="x mandatory" scrollbar-width="none"

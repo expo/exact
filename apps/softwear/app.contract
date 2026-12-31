@@ -43,6 +43,7 @@ use {
   catalog,
 } from "./catalog.contract"
 use { Pill, IconLink } from "./styles.contract"
+use { Words } from "./type.contract" by platform
 use { Swaps } from "./native.contract" by platform
 use Screen from "./shell.contract"
 use Notice from "./components.contract"
@@ -610,7 +611,7 @@ component App:
       height="100%"
       display="flex"
       flex-direction="column"
-      font-family="Explain Sans, system-ui"
+      class=Words
       color="ink"
       background-color="page"
       head title="Softwear"

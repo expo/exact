@@ -10,6 +10,7 @@ use {
   catalog,
 } from "../catalog.contract"
 use { Wrap, Display, Title, Press, Pill, Ghost, Rail, Print } from "../styles.contract"
+use { Heading } from "../type.contract" by platform
 use { Drifts } from "../native.contract" by platform
 use { Photo, ProductCard, Shelf, JoinBlock } from "../components.contract"
 
@@ -79,7 +80,7 @@ component Hero:
                   border-radius=28
                   testId=`hero-${look.key}`
           column gap=10 align-items="center":
-            text (looks().at(open)?.name ?? "") font-family="Extra, system-ui" font-size="1.5rem"
+            text (looks().at(open)?.name ?? "") class=Heading font-size="1.5rem"
             text (looks().at(open)?.line ?? "") text-align="center"
             row role="radiogroup" aria-label="Look" gap=4:
               for look, i in looks() key=look.key:
