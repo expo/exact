@@ -301,7 +301,12 @@ pub(crate) fn binding_inputs(
                 if let Some(item) = scope.item(plan, depth + u64::from(offset)) {
                     let fallback = resource_input(plan, id);
                     inputs.insert(format!("{item}===null&&{fallback}"));
-                    inputs.insert(item);
+                    // A flat standalone caller already adds its whole row.
+                    if scope.flat && !can_forward {
+                        lexical = true;
+                    } else {
+                        inputs.insert(item);
+                    }
                     continue;
                 }
             }

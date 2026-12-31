@@ -915,7 +915,9 @@ type Settings = { show: bool }
 component App:
   state settings = Settings(show=true)
   state stock = [Stock(ready=true, reserved=false)]
+  resource reply = load() as shape Settings else empty()
   derive visible = settings.show
+  derive ready = reply.show
   action toggle:
     settings = Settings(show=!visible)
   view:
@@ -924,23 +926,32 @@ component App:
       for item, i in stock key=i:
         let available = item.ready && !item.reserved
         let display = visible && available
+        let listed = ready && available
         text (display ? "Available" : "")
+        text (listed ? "Listed" : "")
 "#,
     )
     .unwrap();
     let plan = Plan::new(&compiled);
     plan.facts.joined.set(true).unwrap();
     plan.facts.derive_cache.set(true);
-    define(&plan, 2).unwrap();
+    define(&plan, 3).unwrap();
+    define(&plan, 4).unwrap();
     crate::tests::run_js(&format!(
         r#"{}{}
 let s0=[true];
-const show = (key, ready, reserved) => d2(key, [[ready, reserved], 0]);
-if (!show("a", true, false) || show("b", true, true)) throw Error("bad initial row");
-s0=[false];
-if (d2("a", [null])) throw Error("stale flag");
-s0=[true];
-if (show("a", false, false) || !show("b", true, false)) throw Error("stale row");
+const resources=[{{value:[true]}}];
+for (const [read, set] of [
+  [d3, value => s0=[value]],
+  [d4, value => resources[0].value=[value]],
+]) {{
+  const show = (key, ready, reserved) => read(key, [[ready, reserved], 0]);
+  if (!show("a", true, false) || show("b", true, true)) throw Error("bad initial row");
+  set(false);
+  if (read("a", [null])) throw Error("stale flag");
+  set(true);
+  if (show("a", false, false) || !show("b", true, false)) throw Error("stale row");
+}}
 if (deriveCache.size) throw Error("unexpected cache entry");
 "#,
         prelude(&plan),
@@ -993,6 +1004,35 @@ if(read(null)!=="C" || read(row)!=="A") throw Error("stale label");
         prelude(&plan),
         runtime(false, false, false),
     ));
+}
+
+#[test]
+fn a_flat_row_binding_compares_its_item_once() {
+    let compiled = contract::compile(
+        r#"type Card = { title: string }
+component App:
+  resource latest = load() as shape Card else empty()
+  state cards = [some(Card(title="A")), none]
+  view:
+    column:
+      for card, i in cards key=i:
+        let chosen = card ?? latest
+        text chosen.title
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let chosen = &plan.derives[0];
+    let mut scope = Scope::at_arm(&plan, chosen.owner);
+    scope.flat = true;
+    let values = printed_inputs(&plan, chosen.body, &scope, true)
+        .unwrap()
+        .values;
+    assert_eq!(
+        crate::shapes::inputs(&plan, &scope, values),
+        "[v===null&&resources[0].value,v,x]"
+    );
 }
 
 #[test]
