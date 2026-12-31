@@ -1120,7 +1120,7 @@ async fn session(
         install(&window, ends)
     });
     #[cfg(feature = "uniform")]
-    let tints = motion.as_ref().map(|motion| motion.tints());
+    let player = motion.as_ref().map(|motion| motion.plays());
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
@@ -1145,7 +1145,7 @@ async fn session(
         window: window.clone(),
         ground,
         #[cfg(feature = "uniform")]
-        stages: uniform::Stages::new(stage, tints),
+        stages: uniform::Stages::new(stage, player),
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,

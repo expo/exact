@@ -21,6 +21,8 @@ pub(super) struct Moving {
     opacity: f32,
     /// Its opacity while elements are in states.
     pub fades: Vec<(State, u32, f32)>,
+    /// The player gives the widget that opacity.
+    eased: bool,
 }
 
 /// One, where the page has it and its sheet.
@@ -89,6 +91,8 @@ impl Painter {
                 rest: (c.rect.x, c.rect.y),
                 opacity: c.meta.opacity,
                 fades: fades.collect(),
+                eased: (c.motion.as_ref())
+                    .is_some_and(|motion| motion.passes(exact_motion::Property::Opacity)),
             })
         });
         own.collect()
@@ -166,7 +170,8 @@ impl Part {
         let (left, top) = self.moving.rest;
         let to = [a, b, c, d, x - f64::from(left), y - f64::from(top)];
         // The style sheet has an opacity that a state changes, and the widget has any other.
-        let styled = (!self.moving.fades.is_empty()).then(|| {
+        let styled = !self.moving.fades.is_empty() && !self.moving.eased;
+        let styled = styled.then(|| {
             let node = self.moving.node;
             let mut played = played.iter().filter(|look| look.node == node);
             let played = played.find_map(|look| Some(look.opacity()?.1));
@@ -301,12 +306,6 @@ impl Parts {
 
     pub fn surfaces(&self) -> impl Iterator<Item = u32> + '_ {
         self.all().map(|part| part.surface)
-    }
-
-    /// The elements in whose states a box has another opacity.
-    pub fn elements(&self) -> impl Iterator<Item = u32> + '_ {
-        let fades = self.shown.values().flat_map(|part| &part.moving.fades);
-        fades.map(|(_, element, _)| *element)
     }
 
     /// Whether one of them is not where it was drawn, or shows otherwise.

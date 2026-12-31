@@ -34,6 +34,14 @@ fn above(scene: &Snapshot, node: u32, up: u32) -> Option<u32> {
     std::iter::successors(Some(node), |&id| scene.parent(id)).nth(up as usize)
 }
 
+/// The node whose colour the caption of a control takes: the first in it that shows, or itself.
+pub(in crate::desktop) fn caption(scene: &Snapshot, kind: Kind, node: u32) -> u32 {
+    let button = matches!(kind, Kind::Button | Kind::Pressable);
+    let inner = scene.item(node).filter(|_| button);
+    let mut shown = inner.iter().flat_map(|item| item.children.iter().copied());
+    shown.find(|id| !scene.display_none(*id)).unwrap_or(node)
+}
+
 /// What `node` changes in each state. A row without flags changes nothing.
 pub(crate) fn rows(
     scene: &Snapshot,
@@ -111,14 +119,14 @@ impl Hover {
         self.has(flag::HAS_SCALE)
     }
 
-    /// The opacity and the scale alone, if a state changes one of them.
-    fn pose(&self) -> Option<Self> {
-        const POSE: u32 = flag::HAS_OPACITY | flag::HAS_SCALE;
-        let pose = |look: &Look| Look {
-            flags: look.flags & POSE,
+    /// The scale alone, and the opacity if it `fades`, if a state changes one of them.
+    fn pose(&self, fades: bool) -> Option<Self> {
+        let pose = flag::HAS_SCALE | if fades { flag::HAS_OPACITY } else { 0 };
+        let look = |look: &Look| Look {
+            flags: look.flags & pose,
             ..look.clone()
         };
-        self.has(POSE).then(|| Self(self.0.each_ref().map(pose)))
+        self.has(pose).then(|| Self(self.0.each_ref().map(look)))
     }
 
     /// The style sheet of a control whose resting look is `rest`.
@@ -365,7 +373,7 @@ pub(super) fn apply(
     }
     match c.hover.as_ref().filter(|h| h.has(!0)) {
         // The renderer shows the colors, and the widget has the place and what else is in it.
-        Some(hover) if drawn => match hover.pose() {
+        Some(hover) if drawn => match hover.pose(fades(c)) {
             Some(pose) => background.style(w, pose.sheet(c, rest, false)),
             None => background.apply(w, rest),
         },
@@ -380,9 +388,19 @@ pub(in crate::desktop) fn inked(c: &Control) -> bool {
     c.kind == Kind::Text && c.motion.is_some() || c.hover.as_ref().is_some_and(|h| h.inks())
 }
 
-/// The opacity of the widget itself. A style sheet holds one that changes with a state.
+/// Whether the style sheet holds the opacity, because a state changes it. The window's player has that
+/// of a box that the uniform renderer draws, if a transition brings it there.
+pub(in crate::desktop) fn fades(c: &Control) -> bool {
+    #[cfg(feature = "uniform")]
+    let eased = (c.motion.as_ref()).is_some_and(|m| drawn(c) && m.passes(Slot::Opacity));
+    #[cfg(not(feature = "uniform"))]
+    let eased = false;
+    !eased && c.hover.as_ref().is_some_and(|h| h.fades())
+}
+
+/// The opacity of the widget itself.
 pub(in crate::desktop) fn widget_opacity(c: &Control) -> f64 {
-    if c.hover.as_ref().is_some_and(|h| h.fades()) {
+    if fades(c) {
         1.
     } else {
         c.meta.opacity.clamp(0., 1.).into()

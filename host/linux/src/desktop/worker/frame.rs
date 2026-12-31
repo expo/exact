@@ -64,7 +64,7 @@ pub(in super::super) struct Frame {
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub background: Option<Background>,
     #[cfg(feature = "uniform")]
-    pub sheets: Vec<uniform::Sheet>,
+    pub sheets: uniform::Sheets,
     pub size: (u32, u32),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub projections: Vec<canvas::Layer>,

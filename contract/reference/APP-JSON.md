@@ -183,7 +183,7 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
 - **On Android:** what `:hover` sets.
-- **On iOS, macOS and Linux:** the course of a `transition` of a colour or an opacity that they set. These change at once.
+- **On iOS and macOS:** the course of a `transition` of a colour or an opacity that they set. These change at once.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that they set.
 - **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
