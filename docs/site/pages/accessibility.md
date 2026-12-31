@@ -58,8 +58,9 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - `exact check` and the build refuse an image or a dialog that breaks these rules on every platform, and say what to add.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading. In a route's `header`, level 1 also makes the title large on iOS. [What a header becomes](navigation.md#what-a-header-becomes) says which scroller makes it shrink.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
-- On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once, and write it without spaces: a space separates two ids. When two elements on the page have the same one, these hosts take no name from it, and `exact check` warns at each (`lower-repeated-id`). An `id` whose value only the running app knows is not compared with a literal one: the control keeps the title that it can match, without a warning. Each arm and each `for` row has ids of its own. The web refuses a reference to an `id` with a space that it can read when it builds.
-- The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
+- On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression, as in `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. A space separates two IDs. The web refuses a reference to an `id` with a space that it can read when it builds.
+- A control inside an `if` or `else` can use a `text` in its own arm or in the surrounding view. The `text` can come before or after the `if`, even in another component. Keep the control and its `text` in the same `match` arm or `for` row. If a component call has a `key`, put both inside that component or both outside it.
+- Use each `id` once. If the same `id` appears in the control’s arm and in the surrounding view, both elements appear together. As with any duplicate, the control takes no name from that `id` and `exact check` warns at each declaration (`lower-repeated-id`). An `id` whose value only the running app knows is not compared with a literal one. The control keeps the title that it can match, without a warning.
 - On iOS, macOS and Android, a control can include its own literal `id` in a literal `aria-labelledby` list. With `text "Draft" id="title"`, the name of `button "Remove" id="remove" aria-labelledby="remove title"` is "Remove Draft". A nonempty `aria-label` on the button takes the place of its text in that name. A field has no text of its own, so give it an `aria-label` to use its own `id` this way.
 - If `aria-labelledby` has an `id` that these hosts cannot match, or the `id` of another control, they ignore the whole list, without a message. A button then keeps its own `aria-label` or text. A field has no name unless it also has an `aria-label` or a `label` around it with a title. A description leaves out only that `id` and keeps the other texts.
 - `aria-description` adds a hint on the web, iOS, macOS and Android. Linux and Windows refuse it.
@@ -363,7 +364,7 @@ The hosts move the screen reader themselves when a screen changes:
 
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
-`exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
+`exact check linux` refuses any other value there, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as an `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it. On a `button`, `tabindex=-1` makes Tab pass over it, and `tabindex=0` keeps the stop. The value can be a condition between the two.
 
 On Linux, Tab follows the order in the view. It finishes one column before it enters the next, wherever they are drawn:
 
@@ -413,6 +414,43 @@ On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids) is 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
 A mark such as `text "▸" aria-hidden=true press=open` can give a pointer user a shortcut. You can also write `aria-hidden="true"`. A screen reader skips the mark. Make the same action available on a named control, for example through the tree item’s keys.
+
+### Name the active option while a field keeps the focus
+
+In a combobox or a command palette, a person types in a field while the arrow keys move through a list. Name the active option with `aria-activedescendant`, so a screen reader can say it although the focus stays in the field:
+
+```contract
+component App:
+  state commands = ["Archive", "Reply", "Forward"]
+  state at = 0
+  state done = ""
+  action run(name: string):
+    done = name
+  action move(key: string, e: KeyboardEvent):
+    if key == "ArrowDown" || key == "ArrowUp":
+      preventDefault()
+      at = key == "ArrowDown" ? min(at + 1, 2) : max(at - 1, 0)
+    elif key == "Enter":
+      preventDefault()
+      done = commands.at(at) ?? ""
+  view:
+    column gap=8 padding=16:
+      input role="combobox" aria-label="Command" aria-expanded=true aria-controls="commands" aria-activedescendant=`command-${at}` keydown=move testId="command"
+      column id="commands" role="listbox" aria-label="Commands":
+        for name, i in commands key=name:
+          button id=`command-${i}` role="option" aria-selected=(i == at) tabindex=-1 retainFocus=true press=run(name):
+            text name
+      text done testId="done"
+```
+
+This app passes `exact check` on the web, Android, Linux and Windows. On the web, set `"web_mounted_references": true` in `app.json`, because the options have computed ids. The [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md) also filters the list, opens and closes it, and scrolls the active option into view. For a command palette, put it in a `dialog` and write `elif k == "Escape" && open:` for its Escape key. The first Escape then closes the list, and the next one closes the dialog.
+
+- The attribute holds the `id` of one element that is shown, or is empty when none is active. An option in a list row can have it. Change `aria-selected` with it.
+- On the same field, `aria-controls` names the list, and `aria-expanded` says whether it is open.
+- On Linux and Windows, assistive technology finds the focus on the active option while the field has the keyboard, and typing still goes to the field. It is told when another option becomes active, also when a reply replaces the list. When none is active, it finds the focus on the field again.
+- On Windows, the field is a combo box in UI Automation. A client can open and close its list: the field gets the focus, or `ArrowDown` when it already has it, and `Escape` to close.
+- On Linux, GTK 4.18 and later send a focus event for the option. With an earlier GTK, the screen reader gets the option's name as an announcement, again when the name changes. Make each option a box or a `button`: any other element, such as a `text` or a checkbox, gets only the announcement on every version.
+- Android accepts the attribute, but TalkBack does not get it. iOS and macOS refuse `role="combobox"`.
 
 ### Suggest where VoiceOver starts in a new window
 
