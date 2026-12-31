@@ -209,7 +209,7 @@ pub(crate) fn with_text_styles(
                 if ios && route && !no_bar {
                     let styles = &checked.file.styles;
                     header_bar::route_header(children, &[], styles, &mut out);
-                    nested_header::nested_header(children, &mut out);
+                    nested_header::nested_header(children, "", &mut out);
                     fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
                 }
                 if let (true, Some(name)) = (ios && route, back) {
