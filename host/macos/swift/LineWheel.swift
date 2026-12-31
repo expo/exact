@@ -162,6 +162,12 @@ struct MacWheelAxis {
       to: CGPoint(
         x: range.minX + offset(x, range.width), y: range.minY + offset(y, range.height)))
     last = clip.scrollPosition
-    if time >= max(x.end, y.end) { stop() }
+    if time >= max(x.end, y.end), view.lineWheel === self {
+      stop()
+      // Pixel rounding can put the clip at its target before the last frame.
+      if !view.isLiveScrolling, view.movedGeneration != nil {
+        view.host?.enqueueMacScroll(view, allowQuiet: false, interactive: false)
+      }
+    }
   }
 }

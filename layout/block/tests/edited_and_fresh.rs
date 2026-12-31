@@ -287,7 +287,12 @@ fn job_after(
     how: Lay,
 ) -> (LayoutSession, Vec<NodeKey>, Vec<Boxes>, Vec<u32>) {
     let fresh = matches!(how, Lay::Fresh | Lay::FreshInSteps);
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    let lines = asked_widths::has_a_line(root);
+    let mut registry = SolverRegistry::new(if lines {
+        exact_layout_block::block_factory
+    } else {
+        exact_layout_block::block_factory_with_measured_leaves
+    });
     let in_steps = matches!(how, Lay::EditedInSteps | Lay::FreshInSteps);
     registry.flex = if in_steps {
         exact_layout_flex::general_flex_factory
@@ -295,6 +300,7 @@ fn job_after(
         exact_layout_flex::flex_factory
     };
     exact_layout_grid::register_grid(&mut registry);
+    exact_layout_columns::register_columns(&mut registry);
     registry.table = registry.grid;
     registry.register_measured_leaves();
     let handed_over = how == Lay::HandedOver;
@@ -326,6 +332,9 @@ fn job_after(
         }
     }
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    if lines {
+        job.set_shaper(Some(Box::new(DeterministicShaper::default())));
+    }
     let (mut out, mut work) = (vec![], vec![]);
     let mut scene = scene::Scene::default();
     let after = if fresh { &[] } else { edits };

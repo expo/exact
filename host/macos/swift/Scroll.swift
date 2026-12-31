@@ -204,6 +204,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       if oldValue != isLiveScrolling, let session = host?.session {
         setAppScrollActive(session, isLiveScrolling)
       }
+      if isLiveScrolling && !oldValue { lineWheel?.stop() }
       rowImages?.active = isLiveScrolling
       if !isLiveScrolling {
         settleDocument()
@@ -373,7 +374,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   override func viewDidHide() {
     super.viewDidHide()
     MacScrollDrag.discard(self)
-    lineWheel?.stop()
+    if isLiveScrolling { lineWheel?.stop() } else { lineWheel?.advance(to: .infinity) }
     pull?.cancel()
     rowImages = nil
   }
@@ -702,7 +703,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       MacScrollDrag.discard(self)
       pull?.cancel()
       swipe.close(self)
-      if isLiveScrolling { isLiveScrolling = false }
+      if isLiveScrolling { isLiveScrolling = false } else { lineWheel?.stop() }
     }
     fitRoundedClip()
     applyNavigationInsets(previous: previous)

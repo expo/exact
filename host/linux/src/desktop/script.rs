@@ -240,7 +240,9 @@ pub(super) fn copied(engine: &mut exact_engine_origin::Collecting) -> Vec<Copied
 #[cfg(feature = "origin")]
 impl<C: Clone> CollectionCalls<C> {
     #[cfg(feature = "providers")]
-    pub(super) fn linked(services: crate::providers::Services, input: Sender<Action>) -> Self {
+    pub(super) fn linked(mut services: crate::providers::Services, input: Sender<Action>) -> Self {
+        #[cfg(feature = "notifications")]
+        crate::Calls::begin(&mut services);
         Self::new(Destination::Linked(Box::new(services)), move || {
             let _ = input.send(Action::Wake);
         })
