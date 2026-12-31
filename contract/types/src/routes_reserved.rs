@@ -363,15 +363,13 @@ pub fn listed_table(file: &File) -> Option<exact_route::Table> {
     Some(table)
 }
 
-/// The first two open rows that match one URL, with that URL and where the later one is.
-/// With `captures`, only two rows with parameters count.
-pub fn shared_urls(file: &File, captures: bool) -> Option<(Span, String)> {
-    let open = |r: &&RouteDecl| {
-        !r.notfound
-            && file.route_static_pages(&r.name).is_none()
-            && (!captures || r.pattern.contains("/:"))
+/// Whether two open routes can match the same URL.
+pub fn shared_urls(file: &File) -> bool {
+    let Some(routes) = &file.routes else {
+        return false;
     };
-    let rows: Vec<_> = file.routes.as_ref()?.rows.iter().filter(open).collect();
+    let open = |r: &&RouteDecl| !r.notfound && file.route_static_pages(&r.name).is_none();
+    let rows: Vec<_> = routes.rows.iter().filter(open).collect();
     // Types can only separate patterns that share a URL without them.
     let untyped: Vec<_> = (rows.iter())
         .map(|r| exact_route::loc::PathPattern {
@@ -381,14 +379,14 @@ pub fn shared_urls(file: &File, captures: bool) -> Option<(Span, String)> {
         })
         .collect();
     if exact_route::loc::check_path_patterns(&untyped) == Ok(false) {
-        return None;
+        return false;
     }
-    rows.iter().enumerate().find_map(|(i, row)| {
+    rows.iter().enumerate().any(|(i, row)| {
         let pattern = Pattern::route(row, None);
-        rows[..i].iter().find_map(|first| {
-            let url = Pattern::route(first, None).shared_url(&pattern, file)?;
-            let pair = format!("{} and {} both match {url}", first.name, row.name);
-            Some((row.span, pair))
+        rows[..i].iter().any(|first| {
+            Pattern::route(first, None)
+                .shared_url(&pattern, file)
+                .is_some()
         })
     })
 }

@@ -590,14 +590,6 @@ pub fn plain_pattern(path: &str) -> bool {
     path.starts_with('/') && parts(path).all(|p| p.starts_with(':') || plain_literal(p))
 }
 
-/// Only a table with intersecting capture rows needs the wider named-path check.
-pub fn overlapping_captures<'a>(patterns: impl Iterator<Item = &'a str>) -> bool {
-    let mut shapes = Shapes::default();
-    patterns
-        .filter(|p| p.starts_with('/') && p.contains("/:"))
-        .any(|p| overlaps(&mut shapes, &parts(p).collect::<Vec<_>>(), || {}))
-}
-
 fn segment_overlaps(a: PathPattern<'_>, sx: &str, b: PathPattern<'_>, sy: &str) -> bool {
     match (sx.strip_prefix(':'), sy.strip_prefix(':')) {
         (None, None) => sx == sy,

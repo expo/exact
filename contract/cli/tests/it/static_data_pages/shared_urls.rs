@@ -181,6 +181,8 @@ component App:
     let searches = r#""/:ws/search" render=build pages=["studio"]"#;
     refuse(studio, page_list, "/studio/one");
     refuse(studio, searches, shared);
+    let partial = r#""/:ws/search" render=build pages=["acme", "studio"]"#;
+    refuse(studio, partial, shared);
     let with_literal = r#""/studio/:id"
     create "/items/new"
     item "/items/:id""#;
@@ -189,7 +191,7 @@ component App:
             r#"{search}
     guide "/guide/:slug" render=build pages={pages}"#
         );
-        check(with_literal, &mixed, false, Some(shared));
+        check(with_literal, &mixed, false, None);
     }
     let src = r#"routes nav:
   root "/"

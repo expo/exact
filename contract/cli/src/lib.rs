@@ -173,11 +173,10 @@ pub use image_sources::{needs_network_source, uses_image_data};
 pub use manifest::delivery_bootstrap;
 pub use manifest::{
     admit_external_paths, apply_variant, delivery_file, external_paths, for_variant, macos_name,
-    separate_routes, shared_urls_refusal, variant, web_auth, Activity, AlternateIcon, AuthManifest,
-    CapturedManifest, CarAppService, Configuration, EntityKind, EventStream, LauncherIcons,
-    LiveUpdate, Manifest, Parameter, ResolvedStream, StreamRefusal, TooltipPlacement,
-    TooltipSettings, WatchEntry, WebAuth, Widget, RELEASED_ICONS, VARIANT, WEB_FIX,
-    WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
+    separate_routes, variant, web_auth, Activity, AlternateIcon, AuthManifest, CapturedManifest,
+    CarAppService, Configuration, EntityKind, EventStream, LauncherIcons, LiveUpdate, Manifest,
+    Parameter, ResolvedStream, StreamRefusal, TooltipPlacement, TooltipSettings, WatchEntry,
+    WebAuth, Widget, RELEASED_ICONS, VARIANT, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, by_message, cache_only_image, compile_path_mapped_inline,
