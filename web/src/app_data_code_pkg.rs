@@ -290,7 +290,7 @@ const $K = ['a number','a bool','a string','unit','null','an option','an array',
 {writer}
 {reader}
 const $PKGS = {{
-  '@exact/clipboard\0readText': {{ e: 'clipboard', o: 'readText', s: 0, u: 1, a: () => [], r: ($w, $v) => $w.s($v) }},
+  '@test/clipboard\0readText': {{ e: 'clipboard', o: 'readText', s: 0, u: 1, a: () => [], r: ($w, $v) => $w.s($v) }},
 }};
 let called = 0;
 const $h = {{
@@ -304,11 +304,11 @@ const results = [];
 const replies = {{ givePackage(_t, r) {{ results.push(r); }} }};
 const svc = $pkgSvc(replies, new Map(), new Map());
 // 1. Without a press, MUST refuse with USER_ACTIVATION_REQUIRED and NOT call provider.
-svc.packageCall({{ opening: 1, request: 1 }}, {{ pkg: '@exact/clipboard', operation: 'readText', argsBytes: new Uint8Array([6,0,0,0,0]), views: [] }});
+svc.packageCall({{ opening: 1, request: 1 }}, {{ pkg: '@test/clipboard', operation: 'readText', argsBytes: new Uint8Array([6,0,0,0,0]), views: [] }});
 await new Promise(r => setTimeout(r, 10));
 // 2. Inside a press-started action, MUST call provider and succeed.
 isActive = true;
-svc.packageCall({{ opening: 1, request: 2 }}, {{ pkg: '@exact/clipboard', operation: 'readText', argsBytes: new Uint8Array([6,0,0,0,0]), views: [] }});
+svc.packageCall({{ opening: 1, request: 2 }}, {{ pkg: '@test/clipboard', operation: 'readText', argsBytes: new Uint8Array([6,0,0,0,0]), views: [] }});
 await new Promise(r => setTimeout(r, 10));
 console.log(JSON.stringify({{ called, first: results[0], secondOk: results[1]?.ok }}));
 "#,
