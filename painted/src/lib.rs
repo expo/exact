@@ -393,7 +393,14 @@ impl Accum<'_> {
             self.covered.push(node);
         } else if let Some(control) = within.control {
             self.owned.push((node, control));
-        } else if let Some(whole) = paragraph(s, node).or_else(|| whole_vector(s, node)) {
+        } else if let Some(whole) = paragraph(s, node) {
+            self.owned.push((node, whole));
+            if s.row::<Paint>(node).is_some() {
+                let faded = self.faded(s, node);
+                self.display
+                    .push(Drawing::apart(node, within.clipper, faded, RUN));
+            }
+        } else if let Some(whole) = whole_vector(s, node) {
             self.owned.push((node, whole));
         } else if kind.drawn_by_role() {
             inside.control = Some(node);
@@ -508,6 +515,8 @@ impl Drawing {
 pub const APART: &str = "a part of the page in a view of its own";
 /// [`Drawing::unread`] of the top of another part that this one shows itself.
 pub const POSED: &str = "a box that a transform moves";
+/// [`Drawing::unread`] of a run whose words are in the glyph lines of its paragraph.
+pub const RUN: &str = "the background or border of a run of text";
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
 
@@ -762,15 +771,15 @@ fn clippers(s: &Snapshot, part: Part, display: &[Drawing]) -> Vec<Clipper> {
     out
 }
 
-/// The paragraph whose glyph lines hold a run's text. A run with its own background keeps its
-/// place, and its empty frame is refused.
+/// The paragraph whose glyph lines hold a run's text. A run in a box of its own keeps its place.
 #[cfg(exact_tier2_text)]
 fn paragraph(s: &Snapshot, node: u32) -> Option<u32> {
     let text = |node| {
         s.item(node)
             .is_some_and(|i| i.node.kind == Kind::Text as u32)
     };
-    if !text(node) || s.row::<Paint>(node).is_some() {
+    let placed = |i: &exact_scene::Item| i.node.width > 0. && i.node.height > 0.;
+    if !text(node) || s.row::<Paint>(node).is_some() && s.item(node).is_some_and(placed) {
         return None;
     }
     std::iter::successors(s.parent(node), |&node| s.parent(node))
