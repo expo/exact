@@ -281,3 +281,27 @@ fn a_host_that_places_no_room_gets_what_it_gets_without_padding() {
     assert_eq!(padding, [[0; 4]; 4]);
     assert_eq!(room, [10., 0.]);
 }
+
+#[cfg(any(not(exact_core_product), exact_platform_paint))]
+#[test]
+fn two_platform_inks_with_the_same_fallback_keep_their_own_runs() {
+    let fallback = 0xff00ffff;
+    let named = |key| V::PlatformColor(key, [fallback; 2]);
+    let (mut session, root, _) = paragraph(&[(P::COLOR, named(1))]);
+    for (name, expected) in [(0, fallback), (1, 0), (2, fallback)] {
+        session
+            .turn(|turn| {
+                turn.set_style_value(root, P::COLOR, Some(StyleOperand::Value(named(name))))?;
+                Ok(())
+            })
+            .unwrap();
+        let mut runs = Runs::default();
+        let owner = ink(&session.layout.row(root).unwrap().style.get());
+        session
+            .layout
+            .collect_descendant_runs(root, owner, &mut runs)
+            .unwrap();
+        let colours: Vec<_> = runs.list.iter().map(|run| run.color_rgba).collect();
+        assert_eq!(colours, [0, expected, expected, 0]);
+    }
+}

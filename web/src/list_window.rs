@@ -13,6 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "list_window_lazy.rs"]
 mod lazy;
 pub(crate) use lazy::{lazy_parent, wire_recycling};
+mod fills;
+use fills::{all_windows, holders, row_windows, sole_region};
+pub(crate) use fills::{filled, loops, shown, Windows};
 mod runtime;
 pub(crate) use runtime::{runtime, Adoption, PREVIEW};
 
@@ -39,6 +42,10 @@ pub(crate) struct Window {
     /// The strip can run from right to left.
     leftward: bool,
     pub measured: bool,
+    /// Calls supply rows of different heights, so each call says how high its own are.
+    by_call: bool,
+    /// The source writes the rows out, and the HTML holds them all without a window.
+    short: bool,
     /// Each item is as long as the list's own box, along the axis that scrolls.
     pub share: bool,
     /// The styles of an item that a snapping list stops at, on the item in the plan.
@@ -105,15 +112,16 @@ impl Window {
     }
 
     pub fn row_fields(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
+        let own = choose(self.by_call, "$s?.pitch||", "");
         let mut fields = if let Some(code) = self.estimate {
             // The computed length of an exact item is no estimate.
             let unknown = if self.exact { 0 } else { 32 };
             format!(
-                ",windowPitch:Math.max(1,{}||{unknown})",
+                ",windowPitch:{own}Math.max(1,{}||{unknown})",
                 crate::expr::lower(plan, code, scope)?
             )
         } else {
-            format!(",windowPitch:{}", self.pitch)
+            format!(",windowPitch:{own}{}", self.pitch)
         };
         match self.widget {
             Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
@@ -143,10 +151,7 @@ impl Window {
         if self.hold != 0 {
             fields.push_str(&format!(",windowHold:{}", self.hold));
         }
-        let mixed = |fact: fn(&Window) -> bool| {
-            let mut lists = windows(plan).keys();
-            lists.any(|&id| pitch(plan, NodesId(id as u32)).is_some_and(|w| !fact(&w)))
-        };
+        let mixed = |fact: fn(&Window) -> bool| row_windows(plan).any(|w| !fact(&w));
         for (selected, property) in [
             (self.padded, ",windowPadded:true"),
             (self.across, ",windowAcross:true"),
@@ -155,8 +160,9 @@ impl Window {
                 self.document && mixed(|w| w.document),
                 ",windowDocument:true",
             ),
+            (self.measured && self.by_call, ",windowEstimate:!$s?.pitch"),
             (
-                self.measured && mixed(|w| w.measured),
+                self.measured && !self.by_call && mixed(|w| w.measured),
                 ",windowEstimate:true",
             ),
             (self.pins && mixed(|w| w.pins), ",windowPins:true"),
@@ -274,7 +280,12 @@ pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
     }
 }
 
-fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
+fn admit(
+    plan: &Plan,
+    id: NodesId,
+    node: &NodesRow,
+    region: &exact_plan::RegionsRow,
+) -> Option<Window> {
     use NodeType::{Image, Text, View};
     use StyleId::*;
     let prop = |n: &NodesRow, p: PropId| scalar_literal(plan, first_prop(plan, n, p)?.expr);
@@ -304,11 +315,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && in_flow(node)
         && (across || !has_style(node, RowGap)))
     .then_some(())?;
-    let mut regions = plan.regions_at(Some(id), node.arm);
-    let (_, region) = regions.next()?;
-    (region.kind == RegionKind::Each && region.key.len != 0 && regions.next().is_none())
-        .then_some(())?;
-    let (arm, root, row) = single_row(plan, &region)?;
+    (region.kind == RegionKind::Each && region.key.len != 0).then_some(())?;
+    let (arm, root, row) = single_row(plan, region)?;
     let (tag, _) = crate::projection::nodes::plan_element(plan, &row).ok()?;
     let kind = NodeType::from_wire(row.node_type);
     let passive = matches!(kind, Some(View | Text | Image));
@@ -456,17 +464,13 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
     };
     let hold = hold(plan, node)?;
-    // The HTML already holds every row of a short list that is written out in the source.
-    if bounded
+    let short = bounded
         && hold == 0
         && !flex_port
         && port.is_none()
         && estimate.is_none()
         && crate::list_hint::literal_list_count(plan, region.subject)
-            .is_some_and(|count| count <= cold_rows(port, pitch))
-    {
-        return None;
-    }
+            .is_some_and(|count| count <= cold_rows(port, pitch));
     let start = plan
         .events(node)
         .any(|event| event == EventKind::Reachstart);
@@ -592,6 +596,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         across,
         leftward,
         measured: fixed.is_none(),
+        by_call: false,
+        short,
         share,
         snap,
         exact,
@@ -991,19 +997,7 @@ fn replaced(source: String, table: &[(&str, &str)]) -> String {
 }
 
 fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
-    plan.facts.list_windows.get_or_init(|| {
-        plan.nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, node)| {
-                (node.node_type == NodeType::List as u8 && !crate::routes::split::pane(plan, i))
-                    .then_some(())?;
-                let id = NodesId(i as u32);
-                (!visit_list(plan, id)).then_some(())?;
-                admit(plan, id, &node).map(|window| (i, window))
-            })
-            .collect()
-    })
+    &all_windows(plan).lists
 }
 
 /// Includes constant derives, which can remain runtime reads in the emitted role.
@@ -1012,11 +1006,8 @@ pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
 }
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
-    let mut window = *windows(plan).get(&(id.0 as usize))?;
-    // `windows` can be read before the groups with supplied keys are known.
-    window.options &= plan.facts.tab_keys.supplies(id.0);
-    window.pins |= window.options;
-    Some(window)
+    let window = *windows(plan).get(&(id.0 as usize))?;
+    Some(window.keyed(plan, id))
 }
 
 /// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
@@ -1024,8 +1015,8 @@ pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
 pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live: bool) -> bool {
     let site = runner.view_site(view).unwrap();
     let list = runner.collection(view);
-    match pitch(plan, site) {
-        Some(window) => !window.of(runner.view_node(view).unwrap()).complete(list),
+    match shown(plan, runner, view) {
+        Some(window) => !window.complete(list),
         None => list.is_some_and(|list| {
             let blank = live
                 && list.count > 0
@@ -1040,7 +1031,7 @@ pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live
 pub(crate) fn block_row(plan: &Plan, site: usize, tag: &str) -> bool {
     matches!(tag, "a" | "button" | "img" | "svg")
         && first_style(plan, &plan.node(NodesId(site as u32)), StyleId::Display).is_none()
-        && windows(plan).values().any(|w| w.row_root == site)
+        && row_windows(plan).any(|w| w.row_root == site)
 }
 
 pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
@@ -1054,12 +1045,8 @@ pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
 
 // A shared factory must emit element rows if any caller is in a window.
 fn window_regions(plan: &Plan) -> BTreeSet<usize> {
-    let lists = windows(plan)
-        .keys()
-        .map(|&i| NodesId(i as u32))
-        .map(|site| (Some(site), plan.node(site).arm))
-        .collect();
-    reached(plan, lists, |_, node| {
+    let holders = holders(plan).map(|(holder, _)| holder).collect();
+    reached(plan, holders, |_, node| {
         !matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::List | NodeType::ScrollView)
@@ -1070,8 +1057,7 @@ fn window_regions(plan: &Plan) -> BTreeSet<usize> {
 /// Text in a measured row must invalidate the row even when a component draws it.
 pub(crate) fn measured_nodes(plan: &Plan) -> BTreeSet<usize> {
     let mut nodes = BTreeSet::new();
-    let roots = windows(plan)
-        .values()
+    let roots = row_windows(plan)
         .filter(|window| window.row_content())
         .map(|window| (None, plan.node(NodesId(window.row_root as u32)).arm))
         .collect();
@@ -1115,15 +1101,20 @@ fn reached(
 }
 
 pub(crate) fn contains_node(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, crate::mode::parent(plan, node))
+    contains(plan, node.parent, node.arm)
 }
 
-/// Whether what `parent` holds is in a row of a windowed list.
-pub(crate) fn contains(plan: &Plan, parent: Option<NodesId>) -> bool {
-    crate::mode::ancestry(plan, parent).any(|site| {
-        NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List)
-            && pitch(plan, site).is_some()
-    })
+/// Whether what `parent` holds in `arm` is in a row of a windowed list.
+pub(crate) fn contains(
+    plan: &Plan,
+    parent: Option<NodesId>,
+    arm: Option<exact_plan::ArmsId>,
+) -> bool {
+    let listed = |site| pitch(plan, site).is_some();
+    crate::mode::ancestry(plan, crate::mode::dom_parent(plan, parent, arm)).any(listed)
+        || plan
+            .arm_path(arm)
+            .any(|(arm, _)| filled(plan, Some(arm)).is_some())
 }
 
 pub(crate) fn widgets(plan: &Plan) -> bool {
@@ -1346,14 +1337,10 @@ window_flags! {
 impl Selection {
     // A split template paints with the opening document's patcher on every route.
     pub(crate) fn include_siblings(&mut self, opening: &Plan, session: &Plan) {
-        for &site in windows(session).keys() {
-            let id = NodesId(site as u32);
-            let Some(window) = pitch(session, id) else {
-                continue;
-            };
-            let node = session.node(id);
-            if crate::regions::included(opening, node.parent, node.arm)
-                || !crate::regions::included(session, node.parent, node.arm)
+        for ((list, arm), window) in holders(session) {
+            let parent = list.and_then(|id| session.node(id).parent);
+            if crate::regions::included(opening, parent, arm)
+                || !crate::regions::included(session, parent, arm)
             {
                 continue;
             }
@@ -1361,9 +1348,8 @@ impl Selection {
             self.include_lazy(window, session);
             self.pages |= window.lazy
                 && window.item_only_key
-                && session
-                    .regions_at(Some(id), node.arm)
-                    .any(|(_, r)| crate::derive::page_view(session, r.subject).is_some());
+                && sole_region(session, list, arm)
+                    .is_some_and(|r| crate::derive::page_view(session, r.subject).is_some());
         }
     }
 

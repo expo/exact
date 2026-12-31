@@ -86,7 +86,8 @@ private final class DrawnLines: NSObject, NSTextLayoutManagerDelegate {
     objc_setAssociatedObject(reader, DrawnLines.key, lines, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     reader.textLayoutManager?.delegate = lines
   }
-  (lines.host, lines.ink) = (host, scene.textInk(id))
+  lines.host = host
+  lines.ink = platformPair(host, scene, id, true) ?? scene.textInk(id)
   let wire = scene.sideText(id, .glyphlines)
   guard !macSameUTF8(wire, lines.wire) || links != lines.links else { return false }
   (lines.wire, lines.links, lines.inks) = (wire, links, [])

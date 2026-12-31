@@ -1113,7 +1113,7 @@ Write the keys yourself on native hosts and for virtualized trees. A field that 
 
 ## Toolbars and grids
 
-On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. The formatting row below uses `role="group"` on iOS. Each button keeps its own Tab stop there.
+On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. To visit each enabled action in order with Tab and in reverse order with Shift+Tab, use `role="group"` as the formatting row below does on iOS. On Android this also works when the buttons are native views.
 
 ```contract
 type Page = { platform: string }

@@ -80,8 +80,7 @@ final class ExactLatestSamples<Element: Sendable> {
     }
     try Swift.Task.checkCancellation()
     if let failure { throw failure }
-    guard let last else { throw ModuleCallError.declaredRefusal(reason: "empty stream") }
-    return last
+    return last ?? Data()
   }
 
   func observe(

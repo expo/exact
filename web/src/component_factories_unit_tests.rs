@@ -53,7 +53,7 @@ pub(crate) fn collect_function_spans(js: &str) -> Vec<FunctionSpan> {
 }
 
 #[track_caller]
-pub(super) fn component_page(manifest: &str, source: &str) -> String {
+pub(crate) fn component_page(manifest: &str, source: &str) -> String {
     let (dir, result) = build_app(manifest, source, false);
     assert_eq!(result.exit_code, 0, "{result:?}");
     std::fs::read_to_string(dir.path().join("out/index.html")).unwrap()

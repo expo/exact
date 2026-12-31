@@ -213,7 +213,7 @@ paired-arrows = []
 follow-end = []
 list-seek = ["exact-core-engine/display-list-seek"]
 shortcut-menu = ["exact-core-engine/shortcut-menu"]
-# `contextmenu` and `contextPopover` in a GTK window.
+# `contextmenu`, `contextPopover` and popover panels in a GTK window.
 context-menus = ["desktop", "shortcut-menu", "exact-engine-origin?/context-input", "exact-linux-api/context-menus"]
 status-item = []
 # A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so

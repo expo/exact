@@ -24,7 +24,8 @@ impl List {
         if !cfg!(exact_list_primary) {
             return None;
         }
-        let parent = plan.regions[self.site.region as usize].parent?;
+        let region = &plan.regions[self.site.region as usize];
+        let parent = crate::lists::loop_list(plan, region)?;
         plan.node(parent)
             .handlers
             .iter()
@@ -111,7 +112,7 @@ impl List {
 
 impl Binding {
     fn at(p: &Plan, region: u32) -> Option<Self> {
-        let parent = p.regions[region as usize].parent?;
+        let parent = crate::lists::loop_list(p, &p.regions[region as usize])?;
         let action = crate::lists::selection(p, &p.node(parent))?;
         let mut writes = p.action(action).writes.iter().map(|i| p.write(i).slot);
         Some(Binding {

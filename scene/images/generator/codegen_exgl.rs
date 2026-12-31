@@ -299,41 +299,38 @@ pub fn encode_v1(lines: &[ExglLine], out: &mut Vec<u8>) {{
     }}
 }}
 
-/// Encode arbitrary bytes as standard RFC 4648 base64 without line breaks.
+/// The four sextets of three bytes.
+#[inline(always)]
+fn sextets(&[a, b, c]: &[u8; 3]) -> [u8; 4] {{
+    let bits = u32::from_be_bytes([0, a, b, c]);
+    let first = bits >> 18 | (bits >> 4 & 0x3f00);
+    (first | (bits << 10 & 0x3f_0000) | (bits << 24 & 0x3f00_0000)).to_le_bytes()
+}}
+
+/// Encode arbitrary bytes as standard RFC 4648 base64 without line breaks. The loops have no table and
+/// no exit, so that they become vector instructions.
 pub fn encode_base64(input: &[u8]) -> String {{
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = Vec::with_capacity(input.len().div_ceil(3) * 4);
-    let mut chunks = input.chunks_exact(3);
-    for chunk in &mut chunks {{
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
-        out.extend_from_slice(&[
-            TABLE[((n >> 18) & 63) as usize],
-            TABLE[((n >> 12) & 63) as usize],
-            TABLE[((n >> 6) & 63) as usize],
-            TABLE[(n & 63) as usize],
-        ]);
+    let mut out = [0].repeat(input.len().div_ceil(3) * 4);
+    let (threes, rest) = input.as_chunks();
+    let (fours, _) = out.as_chunks_mut();
+    for (three, four) in threes.iter().zip(&mut *fours) {{
+        *four = sextets(three);
     }}
-    match chunks.remainder() {{
-        [a] => {{
-            let n = u32::from(*a) << 16;
-            out.extend_from_slice(&[
-                TABLE[((n >> 18) & 63) as usize],
-                TABLE[((n >> 12) & 63) as usize],
-                b'=',
-                b'=',
-            ]);
-        }}
-        [a, b] => {{
-            let n = (u32::from(*a) << 16) | (u32::from(*b) << 8);
-            out.extend_from_slice(&[
-                TABLE[((n >> 18) & 63) as usize],
-                TABLE[((n >> 12) & 63) as usize],
-                TABLE[((n >> 6) & 63) as usize],
-                b'=',
-            ]);
-        }}
-        _ => {{}}
+    if let ([_, ..], Some(four)) = (rest, fours.last_mut()) {{
+        let mut three = [0; 3];
+        three[..rest.len()].copy_from_slice(rest);
+        *four = sextets(&three);
+    }}
+    for digit in &mut out {{
+        let from = |sextet: u8, step: u8| if *digit >= sextet {{ step }} else {{ 0 }};
+        // The five ranges are `A`, `a`, `0`, `+` and `/`.
+        let up = b'A' + from(26, 6) + from(63, 3);
+        *digit = (*digit + up).wrapping_sub(from(52, 75) + from(62, 15));
+    }}
+    let end = out.len();
+    match rest.len() {{
+        0 => {{}}
+        some => out[end - 3 + some..].fill(b'='),
     }}
     String::from_utf8(out).expect("ASCII base64 is valid UTF-8")
 }}
@@ -406,16 +403,39 @@ fn decode_last_quartet(chunk: &[u8], out: &mut [u8; 3]) -> Result<usize, &'stati
     }}
 }}
 
-#[inline]
-fn decode_triplet(chunk: &[u8]) -> Result<[u8; 3], &'static str> {{
-    let a = B64_LUT[chunk[0] as usize];
-    let b = B64_LUT[chunk[1] as usize];
-    let c = B64_LUT[chunk[2] as usize];
-    let d = B64_LUT[chunk[3] as usize];
-    if (a | b | c | d) >= 64 {{
-        return Err(invalid_b64_quartet(chunk));
+/// Writes the bytes of up to 256 whole quartets. The loops have no table and no exit, as in
+/// [`encode_base64`].
+fn decode_quartets(text: &[u8], out: &mut [u8]) -> Result<(), &'static str> {{
+    let mut values = [0; 1024];
+    let values = &mut values[..text.len()];
+    let mut all = 0;
+    for (value, &digit) in values.iter_mut().zip(text) {{
+        let (upper, lower) = (digit.wrapping_sub(b'A'), digit.wrapping_sub(b'a'));
+        let number = digit.wrapping_sub(b'0');
+        *value = if upper < 26 {{
+            upper
+        }} else if lower < 26 {{
+            lower + 26
+        }} else if number < 10 {{
+            number + 52
+        }} else if digit == b'+' {{
+            62
+        }} else if digit == b'/' {{
+            63
+        }} else {{
+            B64_INVALID
+        }};
+        all |= *value;
     }}
-    Ok([(a << 2) | (b >> 4), (b << 4) | (c >> 2), (c << 6) | d])
+    if all >= 64 {{
+        let bad = |four: &&[u8; 4]| four.iter().any(|it| B64_LUT[usize::from(*it)] >= 64);
+        let four = text.as_chunks().0.iter().find(bad);
+        return Err(four.map_or("invalid base64 digit", |four| invalid_b64_quartet(four)));
+    }}
+    for (&[a, b, c, d], bytes) in values.as_chunks().0.iter().zip(out.as_chunks_mut().0) {{
+        *bytes = [a << 2 | b >> 4, b << 4 | c >> 2, c << 6 | d];
+    }}
+    Ok(())
 }}
 
 // The boxes of runs, which can follow (`run_boxes`), end with a line.
@@ -495,9 +515,7 @@ impl<'a, const COLLECT: bool> Base64Cursor<'a, COLLECT> {{
         }};
         let count = room.min(self.encoded.len() / 4 - 1);
         let (body, rest) = self.encoded.split_at(count * 4);
-        for (src, dst) in body.chunks_exact(4).zip(self.buf[self.end..].chunks_exact_mut(3)) {{
-            dst.copy_from_slice(&decode_triplet(src)?);
-        }}
+        decode_quartets(body, &mut self.buf[self.end..self.end + count * 3])?;
         self.end += count * 3;
         self.encoded = rest;
         if count < room {{

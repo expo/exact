@@ -19,10 +19,10 @@ component App:
     column gap=12 padding=20 padding-top=80 align-items="flex-start":
       textarea bind=draft markup="markdown" atoms="who at" atomFaces=faces aria-label="Draft" maxlength=200 testId="field" width=300 height=160
       text draft testId="value" white-space="pre-wrap"
-      textarea value="[Sam](who:1)" markup="markdown" atoms="" atomFaces=[] aria-label="None" height=20
+      textarea value="[Sam](who:1)" markup="markdown" atoms="" atomFaces=[] aria-label="None" height=20 testId="empty"
       textarea bind=to atoms="who at" atomFaces=faces aria-label="To" testId="plain" width=300 height=40
       text to testId="to"
-      text "[Sam](who:1)" markup="markdown" atoms="" atomFaces=[]
+      text "By [Sam](who:1)" markup="markdown" atoms="who at" atomFaces=faces user-select="text" testId="reader"
       button "Rename" press=rename testId="rename"
       button "Reset" press=reset testId="reset"
       button "Mention" press=mention testId="mention"

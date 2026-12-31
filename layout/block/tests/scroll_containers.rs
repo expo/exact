@@ -233,8 +233,8 @@ fn posted_gutters_leave_the_border_box_and_resize_the_scrollport() {
         assert_eq!(fragment.size.width, px(107), "{display:?}");
         assert_eq!([child.offset.x, child.offset.y], [px(12), px(8)]);
         assert!(settled.receipt.ops.iter().any(|op| matches!(
-            op, ReceiptOp::Update { key: (node, 0), geometry }
-                if *node == root && geometry.scroll.as_deref() == Some(scroll.as_ref())
+            op, ReceiptOp::Update { key: (node, 0), shown }
+                if *node == root && job.arena().get(shown.layout).scroll.as_deref() == Some(scroll.as_ref())
         )));
     }
 }

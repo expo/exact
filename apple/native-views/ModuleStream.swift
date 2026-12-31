@@ -78,7 +78,7 @@ private final class RustStream: @unchecked Sendable {
 extension RustProvider {
   fileprivate func observe(
     _ name: String, _ ticket: UInt64, _ fields: Data, _ capacity: UInt32, _ lossless: Bool,
-    _ publish: @MainActor (Data) -> Bool, _ latest: Bool
+    _ publish: @MainActor (Data) async -> Bool, _ latest: Bool
   ) async throws -> Data {
     let worker = self.worker ?? RustWorker()
     self.worker = worker
@@ -90,11 +90,10 @@ extension RustProvider {
         // latest samples
         var last: Data?
         while let sample = try await stream.next() {
-          guard publish(sample) else { throw CancellationError() }
+          guard await publish(sample) else { throw CancellationError() }
           last = sample
         }
-        guard let last else { throw ModuleCallError.declaredRefusal(reason: "empty stream") }
-        return last
+        return last ?? Data()
       },
       onCancel: { stream.stop() },
       isolation: MainActor.shared)
