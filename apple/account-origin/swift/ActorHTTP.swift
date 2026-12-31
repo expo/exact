@@ -1,7 +1,7 @@
 import Foundation
 
 // A streaming delegate can wait for its reader without blocking other account requests.
-private final class ActorReply: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class ActorReply: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   let tasks: AccountOriginTasks
   let done: UnsafeMutableRawPointer
 
@@ -22,11 +22,13 @@ private final class ActorReply: NSObject, URLSessionDataDelegate, @unchecked Sen
     _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
-    guard let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
+    guard let http = response as? HTTPURLResponse,
+      let status = UInt16(exactly: http.statusCode), status != 0
+    else { return completionHandler(.cancel) }
     let fields = http.allHeaderFields.map { ("\($0.key)", "\($0.value)") }
     let accepted = AccountOriginHeaders.encode(fields).withUnsafeBytes { bytes in
       exact_account_origin_part(
-        done, UInt16(http.statusCode), bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        done, status, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
     }
     guard accepted else { return completionHandler(.cancel) }
     tasks.urlSession(

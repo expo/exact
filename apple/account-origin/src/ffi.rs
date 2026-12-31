@@ -385,7 +385,9 @@ pub unsafe extern "C" fn exact_account_origin_authorized(
 #[cfg(feature = "account-actor")]
 mod reader;
 #[cfg(feature = "account-actor")]
-use reader::Stream;
+mod stream;
+#[cfg(feature = "account-actor")]
+use stream::Stream;
 
 struct Pending {
     done: Option<SendDone>,

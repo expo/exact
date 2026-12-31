@@ -1,71 +1,6 @@
 //! Each URLSession delegate owns one producer. Only the door releases the head
 //! to the actor. The reader then owns the task until EOF or cancellation.
 use super::*;
-use std::sync::mpsc::{sync_channel, SyncSender};
-
-pub(super) struct Stream {
-    channel: exact_auth_door::ActorBody,
-    task: Option<Box<dyn Send>>,
-    parts: Option<SyncSender<Vec<u8>>>,
-    bearer: Vec<u8>,
-    held: Vec<u8>,
-}
-
-impl Stream {
-    pub(super) fn new(
-        (channel, task): (exact_auth_door::ActorBody, Box<dyn Send>),
-        headers: &[(String, String)],
-    ) -> Self {
-        let bearer = headers.iter().find_map(|(name, value)| {
-            name.eq_ignore_ascii_case("Authorization")
-                .then(|| value.strip_prefix("Bearer "))
-                .flatten()
-        });
-        Self {
-            channel,
-            task: Some(task),
-            parts: None,
-            bearer: bearer.unwrap_or_default().as_bytes().to_vec(),
-            held: Vec::new(),
-        }
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> bool {
-        let Some(parts) = &self.parts else {
-            return false;
-        };
-        if self.bearer.is_empty() {
-            return parts.send(bytes.to_vec()).is_ok();
-        }
-        // Keep only a suffix that could become the credential in the next callback.
-        let mut block = std::mem::take(&mut self.held);
-        block.extend_from_slice(bytes);
-        if block.windows(self.bearer.len()).any(|w| w == self.bearer) {
-            self.parts = None;
-            return false;
-        }
-        let keep = (1..=block.len().min(self.bearer.len() - 1))
-            .rev()
-            .find(|&n| block.ends_with(&self.bearer[..n]))
-            .unwrap_or(0);
-        self.held = block.split_off(block.len() - keep);
-        if block.len() <= 64 * 1024 {
-            return block.is_empty() || parts.send(block).is_ok();
-        }
-        block
-            .chunks(64 * 1024)
-            .all(|part| parts.send(part.to_vec()).is_ok())
-    }
-
-    pub(super) fn finish(self) {
-        if let Some(parts) = self.parts {
-            if !self.held.is_empty() {
-                let _ = parts.send(self.held);
-            }
-            let _ = parts.send(Vec::new());
-        }
-    }
-}
 
 /// # Safety
 /// The host borrows a live request before starting its task.
@@ -97,46 +32,13 @@ pub unsafe extern "C" fn exact_account_origin_part(
     let Some(answer) = pending.done.take() else {
         return false;
     };
-    // A retry uses the same channel. Never enqueue the challenged body's reader.
-    let read = status != 401;
-    if read {
-        let (parts, body) = sync_channel(4);
-        let task = stream.task.take().unwrap();
-        if stream.channel.send((body, task)).is_err() {
-            answer(Answer::Failed {
-                kind: FailureKind::Refused,
-                message: "Account request cancelled".into(),
-            });
-            return false;
-        }
-        stream.parts = Some(parts);
-    }
-    answer(Answer::Response {
+    let reply = Answer::Response {
         status,
         headers,
         body: Vec::new(),
-    });
-    read
-}
-
-#[test]
-fn a_split_bearer_interrupts_the_body_before_its_prefix_leaves_the_host() {
-    let (channel, _) = std::sync::mpsc::channel();
-    let mut stream = Stream::new(
-        (channel, Box::new(())),
-        &[("Authorization".into(), "Bearer abcdef".into())],
-    );
-    let (parts, body) = sync_channel(4);
-    stream.parts = Some(parts);
-    assert!(stream.write(b"hello ab"));
-    assert_eq!(body.try_recv().unwrap(), b"hello ");
-    assert!(stream.write(b"c"));
-    assert!(!stream.write(b"def!"));
-    stream.finish();
-    assert!(matches!(
-        body.try_recv(),
-        Err(std::sync::mpsc::TryRecvError::Disconnected)
-    ));
+    }
+    .without_bearer(stream.bearer.as_deref());
+    stream.head(reply, answer)
 }
 
 #[test]
@@ -162,6 +64,7 @@ fn the_head_releases_the_reader_and_cancelling_it_drops_the_task() {
             Ok(Answer::Response { status: 200, .. })
         ));
         let (parts, owner) = body.try_recv().unwrap();
+        assert!(exact_account_origin_part(done, 0, std::ptr::null(), 0));
         let bytes = vec![b'a'; 65537];
         assert!(exact_account_origin_part(
             done,
@@ -179,5 +82,35 @@ fn the_head_releases_the_reader_and_cancelling_it_drops_the_task() {
         assert_eq!(peer.read(&mut [0]).unwrap(), 0);
         exact_account_origin_answered(done, -3, std::ptr::null(), 0, std::ptr::null(), 0);
         assert!(parts.recv().is_err());
+    }
+}
+
+#[test]
+fn a_rejected_head_never_opens_the_body() {
+    for status in [401, 200] {
+        let (channel, body) = std::sync::mpsc::channel();
+        let (send, head) = std::sync::mpsc::channel();
+        let headers = [("Authorization".into(), "Bearer echoed".into())];
+        let pending = Pending {
+            done: Some(Box::new(move |answer| send.send(answer).unwrap())),
+            proxy: 0,
+            stream: Some(Stream::new((channel, Box::new(())), &headers)),
+        };
+        let done = Box::into_raw(Box::new(CarrierRequest(None, pending))).cast();
+        let fields = encode_headers(&headers);
+        // SAFETY: One delegate sends the head and completes the request once.
+        unsafe {
+            let accepted = exact_account_origin_part(done, status, fields.as_ptr(), fields.len());
+            exact_account_origin_answered(done, -3, std::ptr::null(), 0, std::ptr::null(), 0);
+            assert!(!accepted);
+        }
+        assert!(body.try_recv().is_err());
+        match head.try_recv().unwrap() {
+            Answer::Response {
+                status: 401, body, ..
+            } => assert!(body.is_empty()),
+            Answer::Failed { .. } => assert_eq!(status, 200),
+            _ => panic!("unexpected response"),
+        }
     }
 }

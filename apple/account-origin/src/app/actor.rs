@@ -195,8 +195,8 @@ impl Actor {
         let instance = vm.instance();
         match vm.start_local_call(&instance, carrier, &call.source, &call.args) {
             Ok(ticket) => {
-                self.pending.push((ticket.clone(), job));
-                self.drain(instance, worker, Some(ticket));
+                self.pending.push((ticket, job));
+                self.drain(instance, worker, None);
             }
             Err(error) => {
                 if vm.instance() != instance {
@@ -211,6 +211,7 @@ impl Actor {
     pub(super) fn turn(&mut self, event: Work, worker: &Weak<mpsc::Sender<Work>>) {
         let Some(vm) = &mut self.vm else { return };
         let instance = vm.instance();
+        let mut pull = None;
         match event {
             Work::Reset => return self.reset(),
             Work::Timer => {
@@ -225,25 +226,25 @@ impl Actor {
             Work::Fetched(reply, issued) if issued == instance => vm.complete_fetch(reply),
             Work::Pull(ticket, more) if ticket.instance == instance => {
                 vm.resume_read(&ticket, !more);
-                if !more {
-                    if let Some(i) = self.pending.iter().position(|(id, _)| *id == ticket) {
-                        let (_, mut job) = self.pending.swap_remove(i);
-                        // The pump woken by finish must already see the request as cancelled.
-                        job.reader = None;
-                        job.finish(failure("Actor read cancelled"));
-                    }
+                if more {
+                    pull = Some(ticket);
+                } else if let Some(i) = self.pending.iter().position(|(id, _)| *id == ticket) {
+                    let (_, mut job) = self.pending.swap_remove(i);
+                    // The pump woken by finish must already see the request as cancelled.
+                    job.reader = None;
+                    job.finish(failure("Actor read cancelled"));
                 }
             }
             _ => return,
         }
-        self.drain(instance, worker, None);
+        self.drain(instance, worker, pull);
     }
 
     fn drain(
         &mut self,
         instance: ActorInstance,
         worker: &Weak<mpsc::Sender<Work>>,
-        starting: Option<ActorTicket>,
+        pull: Option<ActorTicket>,
     ) {
         let vm = self.vm.as_mut().unwrap();
         if vm.instance() != instance {
@@ -261,16 +262,16 @@ impl Actor {
             eprintln!("dataActor: {error}");
         }
         let reads = vm.take_reads();
-        // Before headers there is no JS reader to cancel. Tie a stream started
-        // while opening an iterator to that resource. Shared promises and timers
-        // outside that call still belong to the actor.
-        let opening = starting.filter(|id| {
+        // Until headers arrive there is no JS reader to cancel. A fetch issued
+        // by the iterator factory or next() belongs to the resource. Other
+        // turns can serve several callers waiting on the same promise.
+        let resource = pull.as_ref().or_else(|| {
             reads
                 .iter()
-                .any(|(ticket, read)| ticket == id && matches!(read, ActorRead::Open))
+                .find_map(|(id, read)| matches!(read, ActorRead::Open).then_some(id))
         });
         while let Some(fetch) = vm.take_fetch() {
-            let reader = opening.as_ref().and_then(|id| {
+            let reader = resource.and_then(|id| {
                 let (_, job) = self.pending.iter_mut().find(|(ticket, _)| ticket == id)?;
                 Some(Arc::downgrade(job.reader.get_or_insert_with(Arc::default)))
             });

@@ -671,7 +671,12 @@ export function answer(question: string): AsyncIterator<string> {
   return {
     async next() {
       if (ended) return { done: true as const, value: undefined }
-      const part = await (await pending).read()
+      const reader = await pending.catch(error => {
+        if (!ended) throw error
+        return undefined
+      })
+      if (!reader) return { done: true as const, value: undefined }
+      const part = await reader.read()
       if (part.done) {
         ended = true
         text += decoder.decode()
@@ -682,7 +687,8 @@ export function answer(question: string): AsyncIterator<string> {
     },
     async return() {
       ended = true
-      await (await pending).cancel()
+      const reader = await pending.catch(() => undefined)
+      if (reader) await reader.cancel()
       return { done: true as const, value: undefined }
     }
   }
@@ -695,7 +701,11 @@ In an account app, put this resource on the page that shows the answer. Set `que
 resource reply = answer(question) when account.state == "signed-in" && question != "" as shape string else empty()
 ```
 
-Show `text reply`. Leaving the page or replacing the question calls `return()`, which cancels the reader even during a read. Signing out or switching accounts clears the actor. The host adds the bearer only at the issuer origin and stops a response that echoes it. In an app without a login, omit the account condition.
+Show `text reply`. In an app without a login, omit the account condition.
+
+Start the request in the source or in `next()`, before the first `await`, so the account host can cancel it even before headers arrive. Leaving the page or replacing the question calls `return()`, which cancels the reader even during a read. Signing out or switching accounts clears the actor.
+
+The host adds the bearer only at the issuer origin and stops a response that echoes it. The account door handles a 401 challenge before releasing the reply. If the final status is 401, the body is empty.
 
 Have the server flush each part and send `X-Content-Type-Options: nosniff`. A client or proxy can otherwise buffer small writes. A read can combine several writes or split one in two.
 

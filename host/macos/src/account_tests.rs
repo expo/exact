@@ -1320,6 +1320,29 @@ fn account_actor_requires_one_development_window() {
     assert!(!super::host_sources(&selected, dir, false)
         .iter()
         .any(|p| p.ends_with("ActorHTTP.swift")));
+    fs::write(
+        dir.join("app.ts"),
+        r#"import { fetch } from "exact:fetch"
+export const grants = "net.fetch https://chat.example.com"
+export async function visit(draft: string): Promise<number> {
+  const reply = await fetch("https://chat.example.com/chat", {})
+  await reply.body.cancel()
+  return reply.status
+}"#,
+    )
+    .unwrap();
+    let bytes = crate::calls::compile_mapped(
+        &compiled.plan,
+        dir,
+        Some(&compiled.map),
+        &config,
+        true,
+        false,
+        None,
+    )
+    .unwrap()
+    .ibc;
+    assert!(exact_apple_tool::build::app_http(bytes.as_deref()));
     let manifest = contract::Manifest::read(dir).unwrap();
     assert!(
         super::admit_manifest(manifest, &compiled.plan, false, true, true)

@@ -937,6 +937,14 @@ func part(_ done: UnsafeMutableRawPointer?, _ status: UInt16, _ bytes: UnsafePoi
   fatalError("A buffered request must not open a reader")
 }
 
+let tasks = AccountOriginTasks(answered: { _, _, _, _ in }, ceiling: 1)
+let delegate = ActorReply(tasks, UnsafeMutableRawPointer(bitPattern: 1)!)
+let url = URL(string: "http://localhost")!
+let invalid = HTTPURLResponse(url: url, statusCode: 0, httpVersion: nil, headerFields: nil)!
+delegate.urlSession(.shared, dataTask: URLSession.shared.dataTask(with: url), didReceive: invalid) {
+  precondition($0 == .cancel)
+}
+
 let host = AccountOriginHost(entries: entries, planPath: { "/plan" }, environment: [:],
   protectedData: Notification.Name("protected"), becameActive: Notification.Name("active"))
 host.begin()

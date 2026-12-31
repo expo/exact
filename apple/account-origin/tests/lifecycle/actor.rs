@@ -708,20 +708,32 @@ import { fetch } from "exact:fetch"
 export const grants = "net.fetch http://127.0.0.1:PORT"
 export function change(): number { return 0 }
 export function visit(draft: string) {
-  return draft === "follow" ? follow() : 0
+  return draft === "follow" || draft === "lazy" ? follow(draft) : 0
 }
-function follow(): AsyncIterator<number> {
-  const pending = fetch("http://127.0.0.1:PORT/chat", {}).then(reply => reply.body.getReader())
+function follow(draft: string): AsyncIterator<number> {
+  const open = () => fetch("http://127.0.0.1:PORT/chat", {}).then(reply => reply.body.getReader())
+  let ended = false
+  let pending = draft === "lazy" ? undefined : open()
   let count = 0
   return {
     async next() {
-      const part = await (await pending).read()
+      if (!pending) pending = open()
+      const reader = await pending.catch(error => {
+        if (!ended) throw error
+        return undefined
+      })
+      if (!reader) return { done: true as const, value: undefined }
+      const part = await reader.read()
       if (part.done) return { done: true as const, value: undefined }
       count += part.value.length
       return { done: false as const, value: count }
     },
     async return() {
-      await (await pending).cancel()
+      ended = true
+      if (pending) {
+        const reader = await pending.catch(() => undefined)
+        if (reader) await reader.cancel()
+      }
       return { done: true as const, value: undefined }
     }
   }
@@ -759,13 +771,85 @@ function follow(): AsyncIterator<number> {
             assert_eq!(host.engine().resource("visits"), Some(&Value::Number(0.)));
         }
         host.sign_in(ACCOUNTS[1]);
-        hold_requests(&mut host, "follow", 1);
-        let id = host.carrier.held_ids()[0];
-        post(host.engine(), "draft", Some("left"));
-        pump_until(&mut host, "cancel before headers", |host| {
-            host.carrier.cancels().contains(&id)
-        });
+        for draft in ["follow", "lazy"] {
+            hold_requests(&mut host, draft, 1);
+            let id = host.carrier.held_ids()[0];
+            post(host.engine(), "draft", Some("left"));
+            pump_until(
+                &mut host,
+                &format!("cancel {draft} before headers"),
+                |host| host.carrier.cancels().contains(&id),
+            );
+            host.carrier.release();
+            host.settle();
+        }
+    }
+}
+
+#[path = "../../src/ffi/stream.rs"]
+mod stream;
+use exact_apple_account_origin::{Answer, SendDone};
+
+#[test]
+fn account_reader_retries_then_follows_a_redirect_and_rejects_a_split_echo() {
+    for target in ["ios", "macos"] {
+        let (world, mut host) = client(
+            target,
+            r#"
+import { fetch } from "exact:fetch"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+export function change(): number { return 0 }
+export async function visit(draft: string) {
+  if (draft !== "chat") return 0
+  const reader = (await fetch("http://127.0.0.1:PORT/chat", {})).body.getReader()
+  const first = await reader.read()
+  if (first.done || first.value.length !== 1 || first.value[0] !== 65) return -1
+  try {
+    await reader.read()
+    return -2
+  } catch {
+    return 1
+  }
+}
+"#,
+        );
+        host.sign_in(ACCOUNTS[0]);
+        hold_requests(&mut host, "chat", 1);
+        let mut original = None;
+        for status in [401, 307, 200] {
+            wait_held(&mut host, 1);
+            let (request, done) = host.carrier.held.lock().unwrap().pop().unwrap();
+            let mut stream = stream::Stream::new(request.stream.unwrap(), &request.headers);
+            let mut headers = vec![];
+            match status {
+                401 => original = stream.bearer.clone(),
+                307 => {
+                    assert_ne!(original, stream.bearer);
+                    headers.push(("Location".into(), "/final".into()));
+                }
+                _ => assert!(request.url.ends_with("/final")),
+            }
+            assert_eq!(
+                stream.head(
+                    Answer::Response {
+                        status,
+                        headers,
+                        body: vec![]
+                    },
+                    done
+                ),
+                status != 401
+            );
+            if status == 200 {
+                let token = stream.bearer.clone().unwrap();
+                let (start, end) = token.as_bytes().split_at(token.len() / 2);
+                assert!(stream.write(&[b"A".as_slice(), start].concat()));
+                assert!(!stream.write(end));
+            }
+            stream.finish();
+        }
         host.carrier.release();
-        host.settle();
+        wait_value(&mut host, 1.);
+        assert_eq!(world.provider().refreshes(), 1);
     }
 }
