@@ -56,6 +56,7 @@ Building most apps copies one of these programs and compiles nothing in C++ or R
 - An app that [answers resources and mutations in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
+- An app that [keeps pictures between launches](#keep-pictures-that-need-a-token) with `pictureCache` and also has code of its own, a declared stream, an `iframe` or a video.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
 They need Rust and the C++ build tools from the list above. An app that has an `app.ts`, an `iframe`, a declared stream, a WebSocket or a `video` also needs the `clang-cl` setting above. The build reads the source of the Windows host, so keep the clone that you installed `exact` from.
@@ -776,12 +777,75 @@ Cancel keeps the previous selection. If any copy fails, only `error` runs. Choos
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
+### Keep pictures that need a token
+
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example. The app can also write to its server, follow a stream and answer resources from its own code. For example, this library shows a name from `app.rs`, keeps its thumbnails and sends a like.
+
+```contract
+source thumb(id: string, token: string) -> Image:
+  url "https://photos.example.com/api/{id}/thumb"
+  header "Authorization" "Bearer {token}"
+
+source like(id: string) -> number:
+  url "https://photos.example.com/api/likes"
+  method "POST"
+  body json
+
+component App:
+  state userId = "one"
+  state token = "demo"
+  state shown = ["a1", "a2", "a3"]
+  resource title = library() as shape string else empty()
+  resource pictures = thumb(id, token) for id in shown
+  mutation liked as shape number
+  action love(id: string):
+    send liked = like(id)
+  action leave:
+    userId = ""
+    token = ""
+    shown = []
+  view:
+    column:
+      text title
+      for id, i in shown key=id:
+        button aria-label=`Like ${id}` press=love(id):
+          image (pictures.at(i)?.src ?? "") alt=id width=120 height=120
+      button "Sign out" press=leave
+```
+
+```rust
+// app.rs
+use exact_app::Error;
+
+#[derive(Default)]
+struct App;
+
+exact_app::export!(App: library);
+
+impl App {
+    async fn library(&self) -> Result<String, Error> {
+        Ok("Photos".into())
+    }
+}
+```
+
+```json
+{
+  "app": { "id": "org.example.photos", "name": "Photos" },
+  "host": {
+    "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
+  }
+}
+```
+
+An app with code of its own, a native module, a declared stream, an `iframe` or a video compiles a program with the store, as [Install the tools](#install-the-tools) describes. For any other app, install the ready-made one from the clone. `exact setup` does not ask for it.
 
 ```powershell
 $env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
 cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
 ```
+
+The store keeps only what the sources in `pictureCache` download. A picture that your Rust or TypeScript fetches is yours to save. `exact check windows` refuses `pictureCache` beside `host.windows.local`, because sample rows answer every source and nothing is downloaded.
 
 For a file you manage yourself, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 

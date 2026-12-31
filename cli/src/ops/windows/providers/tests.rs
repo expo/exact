@@ -1462,4 +1462,5 @@ fn clipboard_text_guide_links_only_the_text_reader() {
 }
 
 mod packages;
+mod pictures;
 mod share;
