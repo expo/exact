@@ -656,14 +656,13 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else {
         owner.values(plan).join(",")
     };
-    // The plan interns bytecode. Two component labels that read only shared
-    // state can use one reader, even when their components have different keys.
+    // Equal bytecode can share a reader across component keys. An unsettled
+    // list or record has no declaration-specific check of its fields.
+    let kind = plan.type_(d.ty).kind;
     if d.owner.is_some()
         && !local
-        && matches!(
-            plan.type_(d.ty).kind,
-            exact_plan::TypeKind::Bool | exact_plan::TypeKind::String
-        )
+        && (matches!(kind, TypeKind::Bool | TypeKind::String)
+            || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record))
     {
         id = *plan
             .facts

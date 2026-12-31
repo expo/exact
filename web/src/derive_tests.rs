@@ -731,8 +731,9 @@ for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
 }
 
 #[test]
-fn repeated_labels_share_a_reader_only_without_a_row() {
-    let source = r#"routes nav:
+fn repeated_values_share_a_reader_only_without_a_row() {
+    let source = r#"type Flag = { value: bool }
+routes nav:
   tab home "/"
   tab items "/items"
   notfound
@@ -749,14 +750,25 @@ component App:
         let third = active ? "On" : "Muted"
         let left = row
         let right = row
+        let matches = ["A", "B"].filter(x => active)
+        let others = ["A", "B"].filter(x => active)
+        let one = Flag(value=active)
+        let two = Flag(value=active)
+        let here = [row]
+        let there = [row]
+        let fruits = ["Apple", "Pear"]
+        let copy = ["Apple", "Pear"]
+        text `${fruits.length} ${copy.length}`
         text (first + second + third + left + right)
+        text `${matches.length} ${others.length} ${one.value} ${two.value} ${here.length} ${there.length}`
 "#;
     let compiled = contract::compile(source).unwrap();
-    for dev in [true, false] {
+    for (dev, hooks) in [(true, false), (false, true), (false, false)] {
         let mut plan = Plan::new(&compiled);
         plan.facts.development = dev;
+        plan.facts.test_hooks = hooks;
         plan.facts.derive_cache.set(true);
-        let reads = (0..5)
+        let reads = (0..13)
             .map(|id| {
                 let scope = Scope::at_arm(&plan, plan.derives[id].owner);
                 call(&plan, id as u32, &scope).unwrap()
@@ -764,7 +776,10 @@ component App:
             .collect::<Vec<_>>();
         assert_ne!(reads[3], reads[4]);
         assert_ne!(reads[0], reads[2]);
-        assert_eq!(reads[0] == reads[1], !dev, "{reads:?}");
+        assert_ne!(reads[9], reads[10]);
+        for id in [0, 5, 7, 11] {
+            assert_eq!(reads[id] == reads[id + 1], !dev && !hooks, "{reads:?}");
+        }
     }
 }
 
