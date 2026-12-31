@@ -311,9 +311,7 @@ pub(super) fn specialize_build_time(
     grants: &code::FetchGrants,
     resolve: &mut crate::ResolveInput,
 ) -> Result<(), Box<Diagnostic>> {
-    let file = langs
-        .first()
-        .map_or("app.rs", |l| l.file_name());
+    let file = langs.first().map_or("app.rs", |l| l.file_name());
     let has_kotlin = langs.contains(&Language::Kotlin);
     let refuse = |source: Option<&str>, message: String, fix: &str| {
         let mut d = diagnostic::refusal(diagnostic::STATIC, message, fix);
