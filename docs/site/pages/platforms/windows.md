@@ -130,6 +130,8 @@ An app ends when the person closes its window. Set `keepRunning` to hide the win
 
 A hidden window has no taskbar button. Opening the app again shows it, and so does `focus()` without an argument. `exactPage().restores` counts each return. Give the app a button that calls `close()`, which ends it.
 
+An app with `keepRunning` or [an icon in the notification area](#put-an-icon-in-the-notification-area) also starts hidden when the program that starts it asks Windows for a hidden window (`SW_HIDE`). Opening the app again then shows the window. Without `keepRunning`, the window opens by itself if the first frame shows no icon.
+
 The check refuses `hideWindow()` in an app that has neither `keepRunning` nor an icon in the notification area.
 
 ## Cover every display
@@ -752,7 +754,7 @@ A network picture downloads when the page mounts it. Its `load` action runs once
 
 The files of an app's package share 16 MiB. A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. A picture that [a module saved](#call-win32) has limits of its own.
 
-When a picture cannot be shown, its place stays empty and its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev windows` prints the same reason.
+When a picture cannot be shown, its place stays empty and its `error` action runs once. If the picture exceeds a limit in the table, the action's `string` parameter names that limit, and `exact dev windows` prints the same reason. If the reply could not be read, the parameter is `error`.
 
 ```contract
 component App:

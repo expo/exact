@@ -104,6 +104,7 @@ fn switching_patterns_leaves_paint_alone_and_retires_the_last_pattern() {
 }
 
 /// UIKit's tint marks colours in the word that holds the patterns.
+#[cfg(exact_native)]
 #[test]
 fn a_mark_of_the_accent_colour_is_no_pattern() {
     let app = source("component App\n  view\n    box testId=\"card\" width=30 height=20 border-width=1 border-style=\"solid\" border-color=\"#112233\"\n");

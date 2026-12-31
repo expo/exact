@@ -1265,8 +1265,12 @@ component App:
         let upcoming = station.id == next || station.id == another
         let channel = station.channel
         let later = visible != channel.id
+        let passed = picked >= station.id
+        let waiting = station.id > next
         text (upcoming ? "Next" : "")
         text (later ? "Later" : "")
+        text (passed ? "Passed" : "")
+        text (waiting ? "Waiting" : "")
         button press=selectStation(station.channel.id) aria-pressed=active:
           text (active ? "Playing" : "Listen")
         text `Picked ${picked}`
@@ -1294,7 +1298,15 @@ component App:
         ["s1", "v[0]===d0('')"]
     );
     let (mut all, _) = codes(&plan, None, arm);
-    let expected = ["s0", "s1", "v[0]===d0('')", "v[1][0]===d1('')"];
+    let (passed, _) = plan.nodes_at(None, arm).nth(2).unwrap();
+    assert_eq!(row_plan(&plan, passed, &scope).unwrap().deps, ["s0>=v[0]"]);
+    let expected = [
+        "s0",
+        "s1",
+        "v[0]===d0('')",
+        "v[0]>d0('')",
+        "v[1][0]===d1('')",
+    ];
     assert_eq!(inputs_for(all.clone()), expected);
     all.reverse();
     assert_eq!(inputs_for(all), expected);
@@ -1303,8 +1315,16 @@ component App:
 #[test]
 fn a_local_selection_keeps_other_tracks_and_players() {
     use crate::component_factories::component_dom;
-    let page = crate::expr_tests::build(
-        r#"type Track = { id: number }
+    for (tracks, id, name) in [
+        (
+            "[Track(id=0), Track(id=1), Track(id=2)]",
+            "track.id",
+            "trackId",
+        ),
+        ("[0, 1, 2]", "track", "track"),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Track = {{ id: number }}
 component App:
   view:
     column:
@@ -1317,17 +1337,17 @@ component Player(start: number):
     picked = id
   view:
     column:
-      for track in [Track(id=0), Track(id=1), Track(id=2)] key=track.id:
-        let trackId = track.id
-        let idle = picked != trackId
-        button press=play(track.id):
+      for track in {tracks} key={id}:
+        let trackId = {id}
+        let idle = picked != {name}
+        button press=play({id}):
           text (idle ? "Play" : "Playing")
-"#,
-    )
-    .unwrap();
-    component_dom::run(
-        &component_dom::extract_scripts(&page),
-        r#"
+"#
+        ))
+        .unwrap();
+        component_dom::run(
+            &component_dom::extract_scripts(&page),
+            r#"
 const assert = require('node:assert/strict');
 const tracks = buttons(root);
 const before = tracks.map(n => n._row);
@@ -1336,7 +1356,8 @@ tracks[1].onclick(ev());
 assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
 assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
 "#,
-    );
+        );
+    }
 }
 
 #[test]
