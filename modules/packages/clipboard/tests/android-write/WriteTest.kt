@@ -1,8 +1,10 @@
 package exact.android
 
 import android.app.Activity
+import android.content.ClipDescription
 import android.os.Build
 import android.os.TransactionTooLargeException
+import android.view.Choreographer
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
@@ -62,6 +64,67 @@ private fun text(text: String, sensitive: Boolean? = null) = call("writeText", r
 
 private fun hidden() = clip.description.extras?.values?.get(SENSITIVE) == true
 
+private fun link(url: String, title: String?) = call("writeUrl", record(2) {
+    option(title, ::text)
+    text(url)
+})
+
+internal fun checkLink(url: String, title: String?, html: String?, error: String?) {
+    val result = link(url, title)
+    if (error != null) {
+        check((result.exceptionOrNull() as ExactCallFailure).code == error)
+        return
+    }
+    result.getOrThrow()
+    check(clip.description.label == title?.takeIf { it.isNotEmpty() })
+    check(clip.description.hasMimeType("text/uri-list"))
+    check(clip.getItemAt(0).text == url && clip.getItemAt(0).htmlText == html)
+}
+
+private fun kinds() {
+    val frames = mutableListOf<Choreographer.FrameCallback>()
+    val samples = mutableListOf<ByteArray>()
+    val context = ExactModuleContext(
+        androidContext = activity,
+        scheduleFrameHook = { frames.add(it) },
+        cancelFrameHook = { frames.remove(it) },
+        postMainHook = { it() },
+        publish = { samples.add(it) },
+    )
+    fun expect(vararg kinds: String) {
+        frames.single().doFrame(1)
+        frames.clear()
+        Arguments(samples.single()).run {
+            val flags = record(4) { listOf("html", "image", "text", "url").filter { boolean() } }
+            end()
+            check(flags == kinds.toList()) { "Expected ${kinds.toList()}, got $flags" }
+        }
+        samples.clear()
+    }
+    val observe = suspend {
+        GeneratedLocalCalls().invoke(context, ID, "clipboardKinds", byteArrayOf(6, 0, 0, 0, 0)) { _, _, _, _ -> error("view") }
+    }
+    val done = CompletableFuture<Result<ByteArray>>()
+    observe.startCoroutine(Continuation(EmptyCoroutineContext) { done.complete(it) })
+    val board = activity.clipboard
+    expect("text")
+    link("https://example.org/tea", "Tea").getOrThrow()
+    expect("html", "text", "url")
+    activity.focused = false
+    check(board.listener == null)
+    board.primaryClipDescription = ClipDescription("picture", arrayOf("image/png"))
+    check(frames.isEmpty())
+    activity.focused = true
+    expect("image")
+    board.primaryClipDescription = null
+    expect()
+    context.retire()
+    done.get(1, TimeUnit.SECONDS).getOrThrow()
+    check(board.listener == null && activity.window.decorView.viewTreeObserver.observer == null)
+    links()
+    check(link("https://example.org", "x".repeat(LIMIT / 2)).exceptionOrNull() is TransactionTooLargeException)
+}
+
 fun main() {
     System.loadLibrary("exact_pkg_clipboard")
 
@@ -82,6 +145,7 @@ fun main() {
 
     text("314159", sensitive = true).getOrThrow()
     check(hidden() && clip.getItemAt(0).run { text == "314159" && htmlText == null }) { "the preview shows the text" }
+    kinds()
     text("open", sensitive = false).getOrThrow()
     check(!hidden()) { "`sensitive=false` hid the text" }
 

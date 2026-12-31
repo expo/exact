@@ -5,6 +5,15 @@ import android.content.Context
 import android.content.Intent
 
 class Activity : Context() {
+    val window = android.view.Window()
+    val mainExecutor = java.util.concurrent.Executor { it.run() }
+    var focused = true
+        set(value) {
+            field = value
+            window.decorView.viewTreeObserver.observer?.onWindowFocusChanged(value)
+        }
+
+    fun hasWindowFocus() = focused
     val clipboard = ClipboardManager()
     val isDestroyed = false
     val isFinishing = false
