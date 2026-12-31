@@ -657,7 +657,8 @@ pub(crate) fn lower_some(
     let mut groups = vec![Group::PAGE];
     // The scene gives a clip's edges. Its corners are those inside the box's border.
     let corners = |drawing: &Drawing| {
-        if skip_host && host_drawn(drawing) {
+        // What cuts a box itself leaves a rectangle of it, without the box's corners.
+        if skip_host && host_drawn(drawing) || drawing.within == Some(drawing.node) {
             return None;
         }
         let paint = drawing.paint.as_ref()?;

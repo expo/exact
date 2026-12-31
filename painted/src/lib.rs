@@ -1,11 +1,13 @@
 //! A hostless projection of the scene (LLP 1172.023.000).
 #![forbid(unsafe_code)]
+mod inset;
 mod line_inks;
 
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
     Snapshot, Text, TextColour,
 };
+use inset::{has_insets, inset};
 use line_inks::line_inks;
 pub use line_inks::LineInk;
 use std::{collections::HashMap, fmt::Write, sync::Arc};
@@ -207,7 +209,7 @@ pub struct Drawing {
     pub faded: Option<Arc<Faded>>,
 }
 
-/// A box that clips its content, and moves it when it scrolls.
+/// A box that clips its content, and moves it when it scrolls. One that is within itself is cut too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clipper {
     pub node: u32,
@@ -291,13 +293,17 @@ impl Inside {
     /// What is in `node`, which is itself in this.
     fn of(mut self, s: &Snapshot, node: &exact_scene::Node) -> Self {
         self.place = (self.place.0 + node.x, self.place.1 + node.y);
-        if let Some((r, _)) = s.row::<ClipRect>(node.node) {
+        let cuts = self.clipper == Some(node.node);
+        if let Some((r, _)) = s.row::<ClipRect>(node.node).filter(|_| !cuts) {
             let (x, y) = (self.place.0 + r.x, self.place.1 + r.y);
-            let own = (x, y, r.width, r.height);
-            self.clip = Some(self.clip.map_or(own, |clip| both(clip, own)));
-            self.clipper = Some(node.node);
+            self.cut(node.node, (x, y, r.width, r.height));
         }
         self
+    }
+
+    fn cut(&mut self, node: u32, own: Frame) {
+        self.clip = Some(self.clip.map_or(own, |clip| both(clip, own)));
+        self.clipper = Some(node);
     }
 }
 
@@ -415,12 +421,16 @@ impl Accum<'_> {
     }
 
     /// Reads the node and what is in it, in the order of painting.
-    fn read(&mut self, s: &Snapshot, node: u32, within: Inside) -> Result<(), String> {
+    fn read(&mut self, s: &Snapshot, node: u32, mut within: Inside) -> Result<(), String> {
         if self.omits(s, node) {
             return Ok(());
         }
         let item = s.item(node).ok_or("missing node; publish the node")?;
         let kind = Kind::of(item.node.kind).ok_or("missing kind; publish its scene kind")?;
+        let ((x, y), it) = (within.place, &item.node);
+        if let Some(rest) = inset(s, node, (x + it.x, y + it.y, it.width, it.height)) {
+            within.cut(node, rest);
+        }
         let mut inside = within.of(s, &item.node);
         inside.covered |= self.part.top.is_none() && s.starts_cover(node);
         debug_assert!(self.part.top.is_some() || inside.covered == s.navigation_covered(node));
@@ -870,12 +880,15 @@ fn whole_vector(_: &Snapshot, _: u32) -> Option<u32> {
     None
 }
 
+/// The nearest box around a node that clips it.
 fn clipper(s: &Snapshot, part: Part, node: u32) -> Option<u32> {
-    if s.rows::<ClipRect>().is_empty() {
+    let has_insets = has_insets(s);
+    if s.rows::<ClipRect>().is_empty() && !has_insets {
         return None;
     }
-    part.around(s, node)
-        .find(|&node| s.row::<ClipRect>(node).is_some())
+    let cut = |node| has_insets && inset(s, node, Frame::default()).is_some();
+    let clips = |&node: &u32| s.row::<ClipRect>(node).is_some() || cut(node);
+    part.around(s, node).find(clips)
 }
 
 /// The clippers that `display` names, and those around them.
@@ -892,12 +905,15 @@ fn clippers(s: &Snapshot, part: Part, display: &[Drawing]) -> Vec<Clipper> {
             .take_while(|node| known.insert(*node));
         let start = out.len();
         out.extend(new.filter_map(|node| {
-            let (x, y, ..) = s.window_frame(node)?;
-            let (r, _) = s.row::<ClipRect>(node)?;
+            let frame = s.window_frame(node)?;
+            let own = || {
+                let (r, _) = s.row::<ClipRect>(node)?;
+                Some((frame.0 + r.x, frame.1 + r.y, r.width, r.height))
+            };
             Some(Clipper {
                 node,
                 within: clipper(s, part, node),
-                clip: (x + r.x, y + r.y, r.width, r.height),
+                clip: inset(s, node, frame).or_else(own)?,
                 content: s
                     .row::<ScrollExtent>(node)
                     .map(|(r, _)| (r.width, r.height)),

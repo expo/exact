@@ -468,6 +468,47 @@ fn list(count: usize) -> Page {
     .unwrap()
 }
 
+#[test]
+fn what_cuts_a_round_box_itself_has_square_corners() {
+    let round = Paint {
+        top_left_x: 8.,
+        top_left_y: 8.,
+        ..filled()
+    };
+    let page = |within| {
+        let inner = Drawing {
+            node: 6,
+            within: Some(5),
+            ..boxed(filled())
+        };
+        let around = Drawing {
+            node: 5,
+            within,
+            ..boxed(round)
+        };
+        let clipper = Clipper {
+            node: 5,
+            within: None,
+            clip: (2.4, 2.4, 20., 20.),
+            content: None,
+        };
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        lower(
+            &[around, inner],
+            &[clipper],
+            &pictures,
+            &vectors,
+            Scheme::Light,
+            1.,
+        )
+        .unwrap()
+    };
+    assert_ne!(page(None).groups[1].corners, Corners::default());
+    let cut = page(Some(5));
+    assert_eq!(cut.groups[1].corners, Corners::default());
+    assert_eq!(cut.groups[1].clip, [2., 2., 22., 22.]);
+}
+
 fn count(frame: &Frame, what: impl Fn(&Command) -> bool) -> usize {
     frame
         .commands
