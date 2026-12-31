@@ -806,14 +806,27 @@ fn version_inputs(
             if i.op == Opcode::LoadResource
                 && plan.pagination(exact_plan::ResourcesId(id)).is_none()
             {
-                let ty = plan.resources[id as usize].ty;
+                use exact_plan::TypeKind::{Bool, List, Number, String};
+                let reply = &plan.resources[id as usize];
+                // At the root a scalar label can share its parent's whole-reply check.
+                let repeated = scope
+                    .frame_region(0)
+                    .is_some_and(|row| plan.region(row).kind == exact_plan::RegionKind::Each);
                 let field = ops
                     .peek()
                     .filter(|op| op.op == Opcode::Field)
                     .map(|op| op.args[0] as usize)
                     .filter(|&key| {
-                        plan.field_type(ty, key).is_some_and(|field| {
-                            plan.type_(field).kind == exact_plan::TypeKind::List
+                        plan.field_type(reply.ty, key).is_some_and(|field| {
+                            let kind = plan.type_(field).kind;
+                            kind == List
+                                || repeated
+                                    && !plan.facts.development
+                                    && matches!(kind, String | Bool | Number)
+                                    && plan.type_(reply.ty).fields.len > 1
+                                    && !callback
+                                    && reply.each.is_empty()
+                                    && !crate::resource::sources::platform(plan, reply)
                         })
                     });
                 // A visit arm may read one field while the enclosing view reads several.
