@@ -143,9 +143,29 @@ pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, Vec<u8>)>, 
 /// native-only grants (`secret.keep`, `background.sync`, `background_tasks`) on the web using the
 /// table's refusal sentences (P15).
 pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGrants, String> {
-    if manifest["background_tasks"]
-        .as_array()
-        .is_some_and(|rows| !rows.is_empty())
+    parse_fetch_grants_with_skips(manifest, false, false)
+}
+
+/// Like [`parse_fetch_grants`], ignoring `secret.keep`, `background.sync`, and `background_tasks`
+/// when compiled app code guards those services strictly behind `#[cfg(not(target_arch = "wasm32"))]`.
+pub(crate) fn parse_fetch_grants_for_app(
+    app: &Path,
+    manifest: &serde_json::Value,
+) -> Result<FetchGrants, String> {
+    let (skip_secrets, skip_background) =
+        exact_library_build::web_skips_native_grants(app, manifest);
+    parse_fetch_grants_with_skips(manifest, skip_secrets, skip_background)
+}
+
+fn parse_fetch_grants_with_skips(
+    manifest: &serde_json::Value,
+    skip_secrets: bool,
+    skip_background: bool,
+) -> Result<FetchGrants, String> {
+    if !skip_background
+        && manifest["background_tasks"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
     {
         return Err(exact_library_build::capabilities::host_refusal("web_background").into());
     }
@@ -160,9 +180,15 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
         let mut words = line.split_whitespace();
         let cap = words.next();
         if cap == Some("secret.keep") {
+            if skip_secrets {
+                continue;
+            }
             return Err(exact_library_build::capabilities::host_refusal("web_secrets").into());
         }
         if cap == Some("background.sync") {
+            if skip_background {
+                continue;
+            }
             return Err(exact_library_build::capabilities::host_refusal("web_background").into());
         }
         if cap == Some("net.websocket") {

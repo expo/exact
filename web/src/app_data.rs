@@ -290,7 +290,7 @@ fn specialize_app_code(
         .into_iter()
         .map(|(lang, bytes)| (lang.file_name(), bytes))
         .collect();
-    let grants = code::parse_fetch_grants(manifest)
+    let grants = code::parse_fetch_grants_for_app(app, manifest)
         .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
     exact_library_build::check_service_grants(app, manifest, Some(code::Host::Web)).map_err(
         |why| {

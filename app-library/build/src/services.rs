@@ -59,116 +59,331 @@ impl ServicesNeed {
     }
 }
 
+fn skip_rust_comment_or_literal(
+    bytes: &[u8],
+    i: usize,
+    nested_block_comments: bool,
+) -> Option<usize> {
+    if bytes[i] == b'/' && i + 1 < bytes.len() {
+        if bytes[i + 1] == b'/' {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j] != b'\n' {
+                j += 1;
+            }
+            return Some(j);
+        }
+        if bytes[i + 1] == b'*' {
+            let mut j = i + 2;
+            let mut depth = 1usize;
+            while j + 1 < bytes.len() && depth > 0 {
+                if nested_block_comments && bytes[j] == b'/' && bytes[j + 1] == b'*' {
+                    depth += 1;
+                    j += 2;
+                } else if bytes[j] == b'*' && bytes[j + 1] == b'/' {
+                    depth -= 1;
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            return Some(j);
+        }
+    }
+    // Rust raw strings: r"...", r#"..."#, br"...", br#"..."#, cr"...", cr#"..."#
+    if bytes[i] == b'r'
+        && i + 1 < bytes.len()
+        && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#')
+        && (i == 0
+            || !is_ident_byte(bytes[i - 1])
+            || (matches!(bytes[i - 1], b'b' | b'c') && (i == 1 || !is_ident_byte(bytes[i - 2]))))
+    {
+        let mut hashes = 0usize;
+        let mut j = i + 1;
+        while j < bytes.len() && bytes[j] == b'#' {
+            hashes += 1;
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j] == b'"' {
+            j += 1;
+            while j < bytes.len() {
+                if bytes[j] == b'"'
+                    && j + hashes < bytes.len()
+                    && bytes[j + 1..=j + hashes].iter().all(|&b| b == b'#')
+                {
+                    j += 1 + hashes;
+                    break;
+                }
+                j += 1;
+            }
+            return Some(j);
+        }
+    }
+    // Swift / Kotlin triple-quoted strings: """ ... """
+    if bytes[i] == b'"' && i + 2 < bytes.len() && bytes[i + 1] == b'"' && bytes[i + 2] == b'"' {
+        let mut j = i + 3;
+        while j < bytes.len() {
+            if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                j += 2;
+            } else if j + 2 < bytes.len()
+                && bytes[j] == b'"'
+                && bytes[j + 1] == b'"'
+                && bytes[j + 2] == b'"'
+            {
+                j += 3;
+                break;
+            } else {
+                j += 1;
+            }
+        }
+        return Some(j);
+    }
+    if bytes[i] == b'"' {
+        let mut j = i + 1;
+        while j < bytes.len() {
+            if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                j += 2;
+            } else if bytes[j] == b'"' {
+                j += 1;
+                break;
+            } else {
+                j += 1;
+            }
+        }
+        return Some(j);
+    }
+    // Single-quoted character literals ('x', '\n', '\"') without mistaking Rust lifetimes ('a).
+    if bytes[i] == b'\'' {
+        if i + 2 < bytes.len() && bytes[i + 1] != b'\\' && bytes[i + 2] == b'\'' {
+            return Some(i + 3);
+        }
+        if i + 3 < bytes.len() && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
+            return Some(i + 4);
+        }
+    }
+    None
+}
+
+fn skip_rust_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'/' | b'*') {
+            if let Some(next) = skip_rust_comment_or_literal(bytes, i, true) {
+                i = next;
+                continue;
+            }
+        }
+        break;
+    }
+    i
+}
+
+/// Parses one outer Rust attribute `#[...]` starting at `i`, returning `(inner_str, end_index)`.
+fn parse_rust_outer_attr(source: &str, i: usize) -> Option<(&str, usize)> {
+    let bytes = source.as_bytes();
+    if bytes.get(i) != Some(&b'#') || bytes.get(i + 1) != Some(&b'[') {
+        return None;
+    }
+    let mut j = i + 2;
+    let mut depth = 1usize;
+    while j < bytes.len() && depth > 0 {
+        if let Some(next) = skip_rust_comment_or_literal(bytes, j, true) {
+            j = next;
+            continue;
+        }
+        match bytes[j] {
+            b'[' => depth += 1,
+            b']' => depth -= 1,
+            _ => {}
+        }
+        j += 1;
+    }
+    if depth != 0 {
+        return None;
+    }
+    Some((&source[i + 2..j - 1], j))
+}
+
+fn rust_cfg_inactive_for_host(attr_inner: &str, host: Host) -> bool {
+    let compact: String = attr_inner
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .collect();
+    if host == Host::Web {
+        compact == r#"cfg(not(target_arch="wasm32"))"#
+    } else {
+        compact == r#"cfg(target_arch="wasm32")"#
+    }
+}
+
+fn skip_rust_attached_item(source: &str, mut i: usize) -> usize {
+    let bytes = source.as_bytes();
+    loop {
+        i = skip_rust_ws_and_comments(bytes, i);
+        if let Some((_, end)) = parse_rust_outer_attr(source, i) {
+            i = end;
+        } else {
+            break;
+        }
+    }
+    if i >= bytes.len() {
+        return i;
+    }
+    let word_start = i;
+    let mut word_end = i;
+    while word_end < bytes.len() && is_ident_byte(bytes[word_end]) {
+        word_end += 1;
+    }
+    let leading_kw = &source[word_start..word_end];
+    let semicolon_terminated = matches!(leading_kw, "use" | "let" | "const" | "static" | "type");
+    let item_or_ctrl = matches!(
+        leading_kw,
+        "pub"
+            | "async"
+            | "unsafe"
+            | "extern"
+            | "fn"
+            | "impl"
+            | "mod"
+            | "struct"
+            | "enum"
+            | "trait"
+            | "if"
+            | "match"
+            | "for"
+            | "while"
+            | "loop"
+    );
+
+    let mut brace = 0usize;
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut angle = 0usize;
+    while i < bytes.len() {
+        if let Some(next) = skip_rust_comment_or_literal(bytes, i, true) {
+            i = next;
+            continue;
+        }
+        let b = bytes[i];
+        match b {
+            b'<' if brace == 0 && paren == 0 && bracket == 0 && !item_or_ctrl => {
+                angle += 1;
+                i += 1;
+            }
+            b'>' if brace == 0
+                && paren == 0
+                && bracket == 0
+                && !item_or_ctrl
+                && angle > 0
+                && !matches!(bytes.get(i.wrapping_sub(1)), Some(b'-' | b'=')) =>
+            {
+                angle -= 1;
+                i += 1;
+            }
+            b'(' => {
+                paren += 1;
+                i += 1;
+            }
+            b')' => {
+                if brace == 0 && paren == 0 && bracket == 0 {
+                    return i;
+                }
+                paren = paren.saturating_sub(1);
+                i += 1;
+            }
+            b'[' => {
+                bracket += 1;
+                i += 1;
+            }
+            b']' => {
+                if brace == 0 && paren == 0 && bracket == 0 {
+                    return i;
+                }
+                bracket = bracket.saturating_sub(1);
+                i += 1;
+            }
+            b'{' => {
+                brace += 1;
+                i += 1;
+            }
+            b'}' => {
+                if brace == 0 {
+                    return i;
+                }
+                brace -= 1;
+                i += 1;
+                if brace == 0 && paren == 0 && bracket == 0 && !semicolon_terminated {
+                    let after = skip_rust_ws_and_comments(bytes, i);
+                    if bytes.get(after) == Some(&b';') {
+                        return after + 1;
+                    }
+                    if source[after..].starts_with("else")
+                        && !bytes.get(after + 4).is_some_and(|&c| is_ident_byte(c))
+                    {
+                        i = after + 4;
+                        continue;
+                    }
+                    return i;
+                }
+            }
+            b';' if brace == 0 && paren == 0 && bracket == 0 => {
+                return i + 1;
+            }
+            b',' if brace == 0
+                && paren == 0
+                && bracket == 0
+                && angle == 0
+                && !semicolon_terminated
+                && !item_or_ctrl =>
+            {
+                return i + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+/// Strips comments, string/char literals, and inactive `#[cfg(target_arch = "wasm32")]` /
+/// `#[cfg(not(target_arch = "wasm32"))]` items for `host`.
+pub(crate) fn strip_rust_for_host(source: &str, host: Option<Host>) -> String {
+    let Some(target_host) = host else {
+        return strip_comments_and_strings_for(source, true);
+    };
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(next) = skip_rust_comment_or_literal(bytes, i, true) {
+            out.push(' ');
+            i = next;
+            continue;
+        }
+        if let Some((inner, end)) = parse_rust_outer_attr(source, i) {
+            if rust_cfg_inactive_for_host(inner, target_host) {
+                i = skip_rust_attached_item(source, end);
+                out.push(' ');
+                continue;
+            }
+        }
+        let ch = source[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 pub(crate) fn strip_comments_and_strings_for(source: &str, nested_block_comments: bool) -> String {
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'/' && i + 1 < bytes.len() {
-            if bytes[i + 1] == b'/' {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            if bytes[i + 1] == b'*' {
-                i += 2;
-                let mut depth = 1usize;
-                while i + 1 < bytes.len() && depth > 0 {
-                    if nested_block_comments && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-                        depth += 1;
-                        i += 2;
-                    } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-                        depth -= 1;
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(' ');
-                continue;
-            }
-        }
-        // Rust raw strings: r"...", r#"..."#, br"...", br#"..."#, cr"...", cr#"..."#
-        if bytes[i] == b'r'
-            && i + 1 < bytes.len()
-            && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#')
-            && (i == 0
-                || !is_ident_byte(bytes[i - 1])
-                || (matches!(bytes[i - 1], b'b' | b'c')
-                    && (i == 1 || !is_ident_byte(bytes[i - 2]))))
-        {
-            let mut hashes = 0usize;
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j] == b'#' {
-                hashes += 1;
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] == b'"' {
-                j += 1;
-                while j < bytes.len() {
-                    if bytes[j] == b'"'
-                        && j + hashes < bytes.len()
-                        && bytes[j + 1..=j + hashes].iter().all(|&b| b == b'#')
-                    {
-                        j += 1 + hashes;
-                        break;
-                    }
-                    j += 1;
-                }
-                out.push(' ');
-                i = j;
-                continue;
-            }
-        }
-        // Swift / Kotlin triple-quoted strings: """ ... """
-        if bytes[i] == b'"' && i + 2 < bytes.len() && bytes[i + 1] == b'"' && bytes[i + 2] == b'"' {
-            i += 3;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                } else if i + 2 < bytes.len()
-                    && bytes[i] == b'"'
-                    && bytes[i + 1] == b'"'
-                    && bytes[i + 2] == b'"'
-                {
-                    i += 3;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
+        if let Some(next) = skip_rust_comment_or_literal(bytes, i, nested_block_comments) {
             out.push(' ');
+            i = next;
             continue;
-        }
-        if bytes[i] == b'"' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                } else if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            out.push(' ');
-            continue;
-        }
-        // Single-quoted character literals ('x', '\n', '\"') without mistaking Rust lifetimes ('a).
-        if bytes[i] == b'\'' {
-            if i + 2 < bytes.len() && bytes[i + 1] != b'\\' && bytes[i + 2] == b'\'' {
-                out.push(' ');
-                i += 3;
-                continue;
-            }
-            if i + 3 < bytes.len() && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
-                out.push(' ');
-                i += 4;
-                continue;
-            }
         }
         let ch = source[i..].chars().next().unwrap_or(' ');
         out.push(ch);
@@ -213,6 +428,10 @@ fn has_any(haystack: &str, needles: &[&str]) -> bool {
 }
 
 pub(crate) fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
+    collect_rust_sources_for(dir, root, None, out);
+}
+
+fn collect_rust_sources_for(dir: &Path, root: &Path, host: Option<Host>, out: &mut String) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -223,7 +442,7 @@ pub(crate) fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if dir != root || name == "src" {
                 if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
-                    collect_rust_sources(&path, root, out);
+                    collect_rust_sources_for(&path, root, host, out);
                 }
             }
             continue;
@@ -237,7 +456,7 @@ pub(crate) fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
         }
         if let Ok(text) = fs::read_to_string(&path) {
             out.push('\n');
-            out.push_str(&strip_comments_and_strings_for(&text, true));
+            out.push_str(&strip_rust_for_host(&text, host));
         }
     }
 }
@@ -380,7 +599,7 @@ pub(crate) fn collect_manifest_extra_sources(app: &Path, section: &str, out: &mu
     }
 }
 
-fn compiled_code_text(app: &Path) -> Option<String> {
+fn compiled_code_text_for(app: &Path, host: Option<Host>) -> Option<String> {
     let entries = detect_all(app).ok()?;
     if entries.is_empty() {
         return None;
@@ -395,7 +614,9 @@ fn compiled_code_text(app: &Path) -> Option<String> {
         let nested_block = !matches!(lang, Language::C | Language::Cpp);
         if let Ok(raw) = fs::read_to_string(&entry) {
             code.push('\n');
-            if lang == Language::Alien {
+            if lang == Language::Rust {
+                code.push_str(&strip_rust_for_host(&raw, host));
+            } else if lang == Language::Alien {
                 code.push_str(&strip_alien_comments_and_strings(&raw));
             } else {
                 code.push_str(&strip_comments_and_strings_for(&raw, nested_block));
@@ -411,7 +632,7 @@ fn compiled_code_text(app: &Path) -> Option<String> {
         }
     }
     if has_rust {
-        collect_rust_sources(app, app, &mut code);
+        collect_rust_sources_for(app, app, host, &mut code);
     }
     if has_c {
         collect_c_sources(app, app, &mut code);
@@ -964,11 +1185,21 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
-    let Some(code) = compiled_code_text(app) else {
+    services_need_for(app, manifest, None)
+}
+
+/// Like [`services_need`], excluding inactive `#[cfg(target_arch = "wasm32")]` /
+/// `#[cfg(not(target_arch = "wasm32"))]` branches for `host`.
+pub fn services_need_for(
+    app: &Path,
+    manifest: &serde_json::Value,
+    host: Option<Host>,
+) -> ServicesNeed {
+    let Some(code) = compiled_code_text_for(app, host) else {
         return ServicesNeed::default();
     };
-    let background =
-        uses_background_api(&code) || exports_manifest_background_handler(app, manifest);
+    let background = uses_background_api(&code)
+        || (host != Some(Host::Web) && exports_manifest_background_handler(app, manifest));
     ServicesNeed {
         timers: uses_timers_code(&code),
         life: uses_life_code(&code),
@@ -984,6 +1215,21 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
     }
 }
 
+/// Returns `(skip_secrets, skip_background)` for web builds when compiled app code uses
+/// `secrets` or `background` strictly inside `#[cfg(not(target_arch = "wasm32"))]` branches.
+pub fn web_skips_native_grants(app: &Path, _manifest: &serde_json::Value) -> (bool, bool) {
+    let Some(native_code) = compiled_code_text_for(app, Some(Host::Hostless)) else {
+        return (false, false);
+    };
+    let Some(web_code) = compiled_code_text_for(app, Some(Host::Web)) else {
+        return (false, false);
+    };
+    (
+        uses_secrets_code(&native_code) && !uses_secrets_code(&web_code),
+        uses_background_api(&native_code) && !uses_background_api(&web_code),
+    )
+}
+
 /// Checks that `app.json` declares every grant and host setting required by the services used in
 /// compiled app code, naming the missing grant or setting before any build starts.
 pub fn check_service_grants(
@@ -991,7 +1237,7 @@ pub fn check_service_grants(
     manifest: &serde_json::Value,
     host: Option<Host>,
 ) -> Result<(), String> {
-    let Some(code) = compiled_code_text(app) else {
+    let Some(code) = compiled_code_text_for(app, host) else {
         return Ok(());
     };
 

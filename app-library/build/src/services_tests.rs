@@ -438,3 +438,73 @@ class App {
         "expected web tcp refusal: {web_tcp_err}"
     );
 }
+
+#[test]
+fn cfg_wasm32_guards_allow_cross_platform_web_builds_while_unguarded_use_still_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"#[cfg(not(target_arch = "wasm32"))]
+use exact_app::{background, secrets};
+use exact_app::{files, Error};
+
+exact_app::export!(App: run);
+
+#[derive(Default)]
+struct App;
+
+impl App {
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn run(&self) -> Result<String, Error> {
+        let _ = secrets::read("chat.token").await?;
+        let _ = background::availability().await?;
+        Ok("native".into())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn run(&self) -> Result<String, Error> {
+        let _ = files::private::read("note.txt").await?;
+        Ok("web".into())
+    }
+}
+"#,
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "grants": ["secret.keep chat.token", "background.sync"],
+        "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "run" }]
+    });
+
+    assert_eq!(
+        web_skips_native_grants(dir.path(), &manifest),
+        (true, true),
+        "cfg-guarded secrets and background should opt web out of native-only grants"
+    );
+    check_service_grants(dir.path(), &manifest, Some(Host::Macos)).unwrap();
+    check_service_grants(dir.path(), &manifest, Some(Host::Ios)).unwrap();
+    check_service_grants(dir.path(), &manifest, Some(Host::Android)).unwrap();
+    check_service_grants(dir.path(), &manifest, Some(Host::Web)).unwrap();
+
+    // Seeded failure (W1): removing the cfg guard restores the web refusal.
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{secrets, Error};
+exact_app::export!(App: run);
+#[derive(Default)]
+struct App;
+impl App {
+    async fn run(&self) -> Result<String, Error> {
+        let _ = secrets::read("chat.token").await?;
+        Ok("native".into())
+    }
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        web_skips_native_grants(dir.path(), &manifest),
+        (false, false)
+    );
+    let err = check_service_grants(dir.path(), &manifest, Some(Host::Web)).unwrap_err();
+    assert!(err.contains("secret store"), "{err}");
+}
