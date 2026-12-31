@@ -37,7 +37,7 @@ impl List {
             }
             rendered_rows += usize::from(fresh.is_some());
         }
-        let retained = (!in_order).then(|| {
+        let mut retained = (!in_order).then(|| {
             let mut flags = vec![false; old.mounted.len()];
             children
                 .iter()
@@ -46,7 +46,6 @@ impl List {
             flags
         });
         let (track_removed, departed) = (previous.len() > 0, old.mounted.len() - survivors);
-        let mut order = Vec::with_capacity(if in_order { 0 } else { survivors });
         let mut removed = Vec::with_capacity(if track_removed { departed } else { 0 });
         let mut dropped = Vec::with_capacity(departed * 8);
         let mut edits = Vec::with_capacity(departed + rendered_rows);
@@ -55,11 +54,9 @@ impl List {
         let mut kept = children.iter().filter_map(|(_, p, _)| *p).peekable();
         for (at, m) in old.mounted.iter().enumerate() {
             let id = m.slot.unwrap();
-            if in_order && kept.next_if_eq(&at).is_some() {
-                continue;
-            }
-            if retained.as_ref().is_some_and(|flags| flags[at]) {
-                order.push(id);
+            if in_order && kept.next_if_eq(&at).is_some()
+                || retained.as_ref().is_some_and(|flags| flags[at])
+            {
                 continue;
             }
             edits.push(Placed::Delete(id));
@@ -71,17 +68,20 @@ impl List {
             }
         }
         let mut mounted = Vec::with_capacity(children.len());
-        let (mut saw_same_as_old, mut next_reads, mut rank) = (false, None::<BTreeSet<usize>>, 0);
+        let (mut saw_same_as_old, mut next_reads, mut first) = (false, None::<BTreeSet<usize>>, 0);
         for (i, (child, prior, fresh)) in children.into_iter().enumerate() {
             let held = prior.map(|at| &old.mounted[at]);
             let slot = held.and_then(|m| m.slot);
-            if let Some(id) = slot.filter(|_| !in_order) {
-                if order[rank] != id {
-                    let offset = order[rank..].iter().position(|v| *v == id).unwrap();
-                    order[rank..=rank + offset].rotate_right(1);
+            // Unplaced survivors are still in their old order. Only the first
+            // can stay where it is when we extend the placed prefix.
+            if let (Some(flags), Some(at), Some(id)) = (&mut retained, prior, slot) {
+                while first < at && !flags[first] {
+                    first += 1;
+                }
+                if at != first {
                     edits.push(Placed::Move { id, to: i as u32 });
                 }
-                rank += 1;
+                flags[at] = false;
             }
             let facts = if let Some(RenderedChild {
                 node,

@@ -551,6 +551,9 @@ even when a spacer changes size. Two forward cursors do this without
 allocating a key table. When the membership changes, including a push
 or pop at either end, match by key. Reserve room for every departing
 and rendered child in the edit list. Moves may require more room.
+After a reorder, the survivors still awaiting placement keep their old
+relative order. Scan the retention flags once to find the first such row.
+Only that row can stay in place as the next child.
 
 Check that matching across two gaps takes zero allocations, that
 forcing a key table takes at least one, and that a swap or prepend
