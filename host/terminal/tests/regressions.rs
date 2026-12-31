@@ -808,7 +808,26 @@ component App
     let plan = contract::compile(src).unwrap();
     let host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 10, 2).unwrap();
     let screen = host.stage_frame().grid.text();
-    assert_eq!(screen.lines().next(), Some("two  one"));
+    // Each word starts at the right edge of its card.
+    assert_eq!(screen.lines().next(), Some("  two  one"));
+}
+
+#[test]
+fn a_line_starts_where_its_text_align_puts_it() {
+    let plan = compile_terminal(
+        r#"component App:
+  view:
+    column width="9ch":
+      for side in ["left", "center", "right", "end"] key=side:
+        text "abc" width="9ch" text-align=side
+"#,
+    );
+    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 9, 4).unwrap();
+    let mut vt = Vt::new(&host);
+    vt.render(&mut host);
+    let screen = vt.text(false);
+    let starts: Vec<_> = screen.lines().map(|line| line.find("abc")).collect();
+    assert_eq!(starts, [Some(0), Some(3), Some(6), Some(6)], "{screen}");
 }
 
 #[test]

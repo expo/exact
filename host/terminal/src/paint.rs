@@ -608,9 +608,10 @@ fn paint_text(
             continue;
         }
         let line_cols = cols as i32;
+        // The scene's codes: 1 is left, 2 center and 3 right.
         let x_off = match align {
-            1 => ((rect.w - line_cols) / 2).max(0),
-            2 => (rect.w - line_cols).max(0),
+            2 => ((rect.w - line_cols) / 2).max(0),
+            3 => (rect.w - line_cols).max(0),
             _ => 0,
         };
         let mut cx = rect.x + x_off;
