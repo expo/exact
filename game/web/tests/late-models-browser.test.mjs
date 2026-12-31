@@ -2,9 +2,9 @@
 // the page, the game and both converters are the ones that ship.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { decodePng } from '../../../tools/browser/png.mjs';
@@ -365,8 +365,18 @@ test('a file that is no model is refused in words, and the page goes on', async 
       large: 'the model needs 4225 vertices, and its place has 4096; fix: load a smaller model, or reserve more in `LateModels`',
       moving: 'the model has joints, animations or morph targets, and its place draws still models; fix: load a still model, or reserve the place with `Solids::animated_models`',
     });
+  });
+});
+
+test('a file that starts like a converted model keeps to the page limits', async () => {
+  // The first file of its page, so nothing has fetched the converter.
+  await opened(app, async ({ page, choose, answers }) => {
+    await choose('essay.glb', Buffer.from('Every model has its own story.'));
+    await answers('refused', 'expected binary glTF version 2; fix: export glTF triangles with embedded geometry, then embed PNG, JPEG or KTX2 images or use relative PNG files');
+  });
+  await opened(app, async ({ page, press, answers, draws }) => {
     const big = join(dir, 'big.glb');
-    writeFileSync(big, '');
+    writeFileSync(big, 'E');
     truncateSync(big, 64 * 1024 * 1024 + 1);
     await page.getByTestId('choose').setInputFiles(big);
     await answers('refused', 'the file has 67108865 bytes, and this page takes 67108864; fix: choose a smaller file, or raise `file_bytes` under `glb` in page.mjs');
@@ -411,8 +421,31 @@ test('a conversion ends when it takes too long, or when a later request takes it
     await choose('blue.glb', model);
     await answers('shown');
     await draws('blue');
+    await page.route('**/convert-worker.mjs', route => route.fulfill({ contentType: 'text/javascript', body: 'postMessage({ ready: true }); for (;;);' }));
+    await choose('blue.glb', model);
+    for (const end = Date.now() + 10_000; Date.now() < end && !converting();) await Bun.sleep(20);
+    expect(converting()).toBe(1);
+    await press('leave');
+    await answers('refused', 'the canvas left the page');
+    for (const end = Date.now() + 10_000; Date.now() < end && converting();) await Bun.sleep(20);
+    expect(converting()).toBe(0);
   });
 });
+
+test('the build refuses a limit that no conversion has, and a game with no place for a model', () => {
+  for (const [name, set, glb, why] of [
+    ['fixtures/model-preview', "large_pictures: 'shrink'", 'triangle: 5', '`triangle` is no limit of a conversion; fix: name a field'],
+    ['web/fixture', '\n  keys:', '\n  glb: true, keys:', 'takes GLB files and reserves no place for a model; fix: add exact_game_web::export_models!(places);'],
+  ]) {
+    const home = join(dir, `refused-${basename(name)}`), fixture = join(root, 'game', name), page = readFileSync(join(fixture, 'page.mjs'), 'utf8');
+    expect(page).toContain(set);
+    cpSync(fixture, home, { recursive: true, filter: file => !['dist', 'target'].includes(basename(file)) });
+    writeFileSync(join(home, 'page.mjs'), page.replace(set, glb));
+    const built = Bun.spawnSync([process.execPath, 'game/web/build.mjs', '--game', home], { cwd: root, env: { ...process.env, GAME_WEB_DIST: join(home, 'dist') }, stdout: 'pipe', stderr: 'pipe' });
+    expect(built.exitCode).not.toBe(0);
+    expect(`${built.stdout}${built.stderr}`).toContain(why);
+  }
+}, 600_000);
 
 test('a lost device has its model again without the app', async () => {
   await opened(app, async ({ page, press, answers, draws }) => {

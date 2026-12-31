@@ -369,6 +369,8 @@ describe('delivery byte table', () => {
       await writeFile(join(root, sidecar), '[]');
       await assert.rejects(verifyByteTable(root, table, read), /refusals.json changed/);
       await writeFile(join(root, sidecar), '{}');
+      await verifyByteTable(root, { ...table, onGlb: [row] }, read);
+      await assert.rejects(verifyByteTable(root, { ...table, onGlb: [{ ...row, brotli: row.brotli + 1 }] }, read), /converter byte rows differ/);
       row.gzip++;
       await assert.rejects(verifyByteTable(root, table, read), /byte table files differ/);
       row.gzip--;

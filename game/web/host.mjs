@@ -220,8 +220,8 @@ export async function open(canvas, options = {}) {
         if (typeof place !== 'string' || !(upload instanceof ArrayBuffer || ArrayBuffer.isView(upload))) fail('invalid upload; fix: pass a place and the bytes of a model');
         const file = new Uint8Array(upload.buffer ?? upload, upload.byteOffset, upload.byteLength).slice();
         let bytes = file.buffer;
-        // A converted model starts with E, of EXASBND1.
-        if (GLB && (converting || file[0] !== 69)) {
+        // A converted model needs no converter, unless one has work to end.
+        if (GLB && (converting || String.fromCharCode(...file.subarray(0, 8)) !== 'EXASBND1')) {
           converting ??= import('./convert.mjs').then(m => m.converter(abort.signal));
           converting.catch(() => { converting = undefined; });
           bytes = await converting.then(c => c(place, bytes));

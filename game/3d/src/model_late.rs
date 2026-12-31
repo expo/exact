@@ -3,7 +3,6 @@
 //! name and free layers, and then arrives as any group does.
 
 use super::*;
-use exact_game_asset::Missed;
 use exact_game_render_core::Renderer;
 use std::fmt;
 
@@ -347,14 +346,15 @@ impl ModelAssets {
             renderer,
             place,
             given,
-            Arrival::record,
-            |_, _, record| {
-                // A record states its version here, and version 1 is a still model.
-                match record.get(5) {
-                    Some(2 | 3) => Err(LoadRefused::Moving),
-                    _ => Ok(()),
-                }
+            |arrival, digest, bytes| {
+                // A record states its version here, and versions 2 and 3 move.
+                let moves = matches!(bytes.get(5), Some(2 | 3));
+                arrival.record(digest, bytes).map_err(|(why, _)| match why {
+                    Refused::Version if moves => LoadRefused::Moving,
+                    why => why.into(),
+                })
             },
+            |_, _, _| Ok(()),
         )
     }
 }
@@ -389,7 +389,7 @@ pub(crate) fn begin<M: Mode>(
     renderer: &mut Renderer,
     place: Model,
     (catalogue, mut records, bound): (&[u8], Records, u32),
-    admit: impl Fn(&mut Arrival, u64, Vec<u8>) -> Result<(), Missed>,
+    admit: impl Fn(&mut Arrival, u64, Vec<u8>) -> Result<(), LoadRefused>,
     fits: impl FnOnce(usize, &Entry, &[u8]) -> Result<(), LoadRefused>,
 ) -> Result<ModelLoad<M>, LoadRefused> {
     let mut s = assets.0.borrow_mut();
@@ -429,7 +429,7 @@ pub(crate) fn begin<M: Mode>(
         let Some(digest) = next else { break };
         let found = records.iter().position(|r| r.0 == digest);
         let (_, bytes) = records.swap_remove(found.ok_or(Refused::Absent)?);
-        admit(&mut arrival, digest, bytes).map_err(|(why, _)| why)?;
+        admit(&mut arrival, digest, bytes)?;
     }
 
     // Nothing below can refuse the model.

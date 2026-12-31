@@ -122,8 +122,8 @@ as `onGlb`, outside the page's total, because only a person's first GLB fetches 
 
 The preview and page builders share path checks in `game/dev/place.mjs`
 and loader validation and worker generation in `game/dev/presentation.mjs`.
-These sources sit outside the line counts above. Only a page that declares
-`presentation` receives the loader and the generated handoff in its worker.
+These sources and `game/dev/convert.mjs` sit outside the line counts above.
+Only a page that declares `presentation` receives the loader and the generated handoff in its worker.
 The delivery measures both in the page's compressed bytes. The source
 checks for `host.mjs` and `worker.mjs` measure the templates before generation.
 
@@ -131,7 +131,7 @@ checks for `host.mjs` and `worker.mjs` measure the templates before generation.
 |---|---:|---:|---:|
 | Optional half precision in game shaders | | 10 | |
 | Models that an app loads into reserved places, on pages that export them | 71 | 78 | 3 |
-| A GLB that the page converts, on pages with `glb` (LLP 1183.007 L6) | | 77 | 8 |
+| A GLB that the page converts, on pages with `glb` (LLP 1183.007 L6) | | 77 | 12 |
 | A shake of the phone as a control, on pages that export it | 31 | 86 | 1 |
 | Word in `bridge.json` that a mounted game reads the motion of the device | | | 2 |
 | Optional lazy pipeline hints after the first committed picture | 15 | 8 | 6 |

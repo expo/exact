@@ -672,9 +672,17 @@ fn a_damaged_upload_is_refused_by_name() {
         assert_eq!(why, Some(Refused::Place.into()));
         // A model record with a byte changed anywhere.
         let listed = listing(&sent, |_| {});
-        for at in [0, 5, 8, 40, 60] {
+        // Byte 5 says whether the model moves, and 1 ^ 3 says that it does.
+        for (at, change) in [
+            (0, 0x7f),
+            (5, 0x7f),
+            (5, 3),
+            (8, 0x7f),
+            (40, 0x7f),
+            (60, 0x7f),
+        ] {
             let mut records = sent.clone().records();
-            records[0].1[at] ^= 0x7f;
+            records[0].1[at] ^= change;
             let why = run.give(LEFT, &listed, records).err();
             assert_eq!(why, Some(Refused::Digest.into()), "byte {at}");
         }
