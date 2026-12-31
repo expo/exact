@@ -518,7 +518,7 @@ if let Some(next) = changes.next().await {
 
 - **One host implementation:** Calls run through the same host providers, permission prompts, grants, and platform refusals as `app.ts`, without linking the JavaScript engine.
 - **Activation operations:** On native hosts (iOS, macOS, Android, Linux, Windows), none of the shipped packages have an OS-imposed press requirement, so every operation runs whenever compiled code calls it (sheets and pickers still require a foreground window or Activity). On the web, the browser enforces transient user activation (`navigator.userActivation.isActive`), so `activation: true` operations run inside a press-started action and fail with `USER_ACTIVATION_REQUIRED` otherwise.
-- **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`.
+- **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`. A stream may stay open: a test goes on once the stream has shown a value and then sent nothing for 100 ms, or has sent nothing for two seconds after it opened. A value that follows a timer or a reply arrives with it.
 
 ## Use the platform's own handles
 

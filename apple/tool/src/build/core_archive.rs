@@ -200,7 +200,11 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
         (plan.canvas_capture, "exact_canvas_capture"),
-        (!plan.data_actor.is_empty(), "exact_data_actor"),
+        (
+            // A stream of compiled app code stays open as an iterator of `app.ts` does.
+            !plan.data_actor.is_empty() || plan.app_services.streams,
+            "exact_data_actor",
+        ),
         (!plan.event_streams.is_empty(), "exact_event_streams"),
         (
             super::streams::sockets(&plan.event_streams),

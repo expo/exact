@@ -1,11 +1,13 @@
 use exact_app::{sleep, Bytes, Error, EveryStream, Stream, Table, TableBuilder};
 use exact_types::{Price, Row};
-use std::time::Duration;
+use std::{sync::Mutex, time::Duration};
 
 #[derive(Default)]
-struct StreamsApp;
+struct StreamsApp {
+    feed: Mutex<Option<Stream<Price>>>,
+}
 
-exact_app::export!(StreamsApp: prices, ticks, tableStream, bytesStream);
+exact_app::export!(StreamsApp: prices, ticks, tableStream, bytesStream, countTo, silent);
 
 impl StreamsApp {
     async fn prices(&self, out: Stream<Price>) -> Result<(), Error> {
@@ -25,7 +27,8 @@ impl StreamsApp {
             currency: "USD".into(),
         })
         .await?;
-        out.close();
+        // The feed stays open, as a live one does.
+        *self.feed.lock().unwrap() = Some(out);
         Ok(())
     }
 
@@ -34,6 +37,17 @@ impl StreamsApp {
             out.send(n as f64).await?;
         }
         out.close();
+        Ok(())
+    }
+
+    async fn count_to(&self, id: String, out: EveryStream<f64>) -> Result<(), Error> {
+        for n in 1..=id.len() + 2 {
+            out.send(n as f64).await?;
+        }
+        Ok(())
+    }
+
+    async fn silent(&self, _out: Stream<f64>) -> Result<(), Error> {
         Ok(())
     }
 

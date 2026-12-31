@@ -30,9 +30,13 @@ struct PhoneCheck {
     price_sink: Arc<Mutex<Option<Stream<Price>>>>,
     stream_meter: Arc<Mutex<StreamMeter>>,
     every_done: Arc<AtomicU64>,
+    each_shown: Mutex<String>,
     table_done: Arc<AtomicU64>,
     bytes_done: Arc<AtomicU64>,
 }
+
+/// The last value for each item, and that the stream without a value failed.
+const EACH_SHOWN: &str = "2,3 true";
 
 exact_app::export!(
     PhoneCheck:
@@ -41,6 +45,9 @@ exact_app::export!(
     bgRefresh,
     bgProcess,
     priceStream,
+    eachStream,
+    emptyStream,
+    observeEach,
     observeStream,
     everyStream,
     tableStream,
@@ -246,6 +253,26 @@ impl PhoneCheck {
         Ok(amount)
     }
 
+    /// Counts to one more than the length of `id`, for each of the resource's items.
+    async fn each_stream(&self, id: String, out: EveryStream<f64>) -> Result<(), Error> {
+        for n in 1..=id.len() + 1 {
+            out.send(n as f64).await?;
+        }
+        Ok(())
+    }
+
+    async fn empty_stream(&self, _out: Stream<f64>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Receives what the screen shows of `eachStream` and `emptyStream`.
+    async fn observe_each(&self, shown: String) -> Result<String, Error> {
+        if let Ok(mut each) = self.each_shown.lock() {
+            each.clone_from(&shown);
+        }
+        Ok(shown)
+    }
+
     async fn every_stream(&self, out: EveryStream<f64>) -> Result<(), Error> {
         let done = self.every_done.clone();
         std::thread::spawn(move || {
@@ -355,6 +382,10 @@ impl PhoneCheck {
         )
     }
 
+    fn each_shown(&self) -> String {
+        (self.each_shown.lock()).map_or_else(|_| String::new(), |each| each.clone())
+    }
+
     async fn probe_streams(&self) -> Result<ProbeResult, Error> {
         // Wait for the boot streams (`every`, `table`, `bytes`, and `priceStream` handle) to open.
         for _ in 0..100 {
@@ -366,7 +397,8 @@ impl PhoneCheck {
                 .is_some()
                 && self.every_done.load(Ordering::Acquire) == 12
                 && self.table_done.load(Ordering::Acquire) == 2
-                && self.bytes_done.load(Ordering::Acquire) == 16;
+                && self.bytes_done.load(Ordering::Acquire) == 16
+                && self.each_shown() == EACH_SHOWN;
             if ready {
                 break;
             }
@@ -476,11 +508,17 @@ impl PhoneCheck {
         let every = self.every_done.load(Ordering::Acquire);
         let table = self.table_done.load(Ordering::Acquire);
         let bytes = self.bytes_done.load(Ordering::Acquire);
+        let each = self.each_shown();
         let detail = format!(
-            "{} | every={every} table_rows={table} bytes={bytes}B",
+            "{} | every={every} table_rows={table} bytes={bytes}B each={each}",
             summary.join(" ")
         );
-        if every != 12 || table != 2 || bytes != 16 || commits_10k_per_s > 150.0 {
+        if every != 12
+            || table != 2
+            || bytes != 16
+            || each != EACH_SHOWN
+            || commits_10k_per_s > 150.0
+        {
             return Err(Error::code("E_STREAMS", detail));
         }
         ok("STREAMS OK", detail)

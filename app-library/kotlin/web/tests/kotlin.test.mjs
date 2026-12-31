@@ -260,7 +260,7 @@ package exact.many
 
 import exact.app.App
 import exact.app.Export
-import exact.app.Table
+import exact.app.RawTable
 import exact.app.Value
 import exact.app.WasmLibrary
 import kotlin.wasm.WasmExport
@@ -269,7 +269,7 @@ import kotlin.wasm.unsafe.Pointer
 private val DIGEST = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 private class ManyApp : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
+    override suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value =
         Value.Text(source)
 }
 

@@ -734,6 +734,8 @@ trait SessionEngine {
     fn holds(&mut self, until: &api::Until) -> Result<String, String>;
     fn wake(&mut self, msg: Msg);
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool;
+    /// When `settle` can answer differently without a message.
+    fn next_quiet(&self) -> Option<Instant>;
     fn close_board(&mut self);
     fn end(&mut self) -> api::Ended;
 }
@@ -832,6 +834,9 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
                 .carried
                 .as_ref()
                 .is_some_and(carried::Carried::library_busy)
+    }
+    fn next_quiet(&self) -> Option<Instant> {
+        self.carried.as_ref().and_then(carried::Carried::next_quiet)
     }
     fn close_board(&mut self) {
         drop(self.state.board.take());

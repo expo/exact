@@ -784,11 +784,20 @@ impl<Cap> Libraries<Cap> {
                     }
                 }
                 let terminal = state.terminal.take();
+                let answered = state.sequence > 0;
                 if clear_latest {
                     inbox.latest_dirty.remove(&ticket);
                 }
                 if let Some(terminal) = terminal {
                     match terminal {
+                        // As `app.ts`: nothing else would end the resource's wait.
+                        Ok(()) if !answered => events.push(Pending::Failed(
+                            ticket,
+                            CallFailure::new(
+                                CallFailureKind::Unavailable,
+                                "Stream ended without a reply",
+                            ),
+                        )),
                         Ok(()) => events.push(Pending::Ended(ticket)),
                         Err(failure) => events.push(Pending::Failed(ticket, failure)),
                     }

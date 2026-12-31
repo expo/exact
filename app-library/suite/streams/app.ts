@@ -10,3 +10,9 @@ export function tableStream(): { id: number; label: string }[] {
 export function bytesStream(): string {
   return "unsupported";
 }
+export function countTo(id: string): number {
+  return id.length;
+}
+export function silent(): number {
+  return 0;
+}

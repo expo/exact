@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub(crate) enum StreamAction {
     Opened {
@@ -128,9 +129,20 @@ struct HeldFetch {
     parts: Option<Vec<(u32, StreamEvent)>>,
 }
 
+/// How long an open stream sends nothing before a test no longer waits for it. A feed stays open
+/// for as long as its screen, so waiting for its end would never settle; a value that a thread
+/// sends later still lands, and one that follows a timer or a reply lands with it.
+const QUIET_STREAM: Duration = Duration::from_millis(100);
+/// The same before a stream's first value, for which its resource shows that it is pending.
+const QUIET_BEFORE_FIRST: Duration = Duration::from_secs(2);
+
 /// Hostless session carrier for compiled app code (alone or beside `app.ts`).
 pub(crate) struct HostlessLibraries {
     held_fetches: BTreeMap<u64, HeldFetch>,
+    /// When each open stream may stop holding up a test.
+    stream_quiet: BTreeMap<Ticket, Instant>,
+    /// When [`run`] last read `stream_quiet`.
+    quiet_read: Instant,
     inbox: Arc<Mutex<HttpInbox>>,
     ws_hub: Arc<Mutex<TestWsHub>>,
     services: Arc<TestServices>,
@@ -234,6 +246,8 @@ impl HostlessLibraries {
 
         Ok(Self {
             held_fetches: BTreeMap::new(),
+            stream_quiet: BTreeMap::new(),
+            quiet_read: Instant::now(),
             inbox,
             ws_hub,
             services,
@@ -525,6 +539,8 @@ impl HostlessLibraries {
                 }
             }
         }
+        let quiet = (self.stream_quiet.iter()).filter(|(_, at)| **at <= self.quiet_read);
+        parked.extend(quiet.map(|(ticket, _)| *ticket));
         parked
     }
 
@@ -549,6 +565,12 @@ impl HostlessLibraries {
             .into_iter()
             .flatten()
             .reduce(f64::min)
+    }
+
+    /// When the next open stream stops holding up a test.
+    pub fn next_quiet(&self) -> Option<Instant> {
+        let times = self.stream_quiet.values().copied();
+        times.filter(|at| *at > self.quiet_read).min()
     }
 
     /// Whether any compiled turn, incoming hop/socket work, or unparked call is still actively
@@ -608,6 +630,8 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         host.now_ms = state.now_ms();
         host.libraries
             .retain(|call| !restarted && state.live(call.issued.capability.ticket));
+        host.stream_quiet
+            .retain(|ticket, _| !restarted && state.live(*ticket));
         host.retain_fetches(|ticket| !restarted && ticket.is_none_or(|t| state.live(t)));
         moved |= host.services.advance(host.now_ms);
         moved |= host.expire_timeouts(host.now_ms);
@@ -639,6 +663,15 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
                 StreamNotice::Failed { cap, failure } => {
                     (cap.issued.capability.ticket, StreamAction::Failed(failure))
                 }
+            };
+            let quiet = match &action {
+                StreamAction::Opened { .. } => Some(QUIET_BEFORE_FIRST),
+                StreamAction::Ended | StreamAction::Failed(_) => None,
+                _ => Some(QUIET_STREAM),
+            };
+            match quiet {
+                Some(quiet) => host.stream_quiet.insert(ticket, Instant::now() + quiet),
+                None => host.stream_quiet.remove(&ticket),
             };
             moved |= state.apply_compiled_stream(ticket, action);
         });
@@ -673,6 +706,7 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         }
     }
 
+    host.quiet_read = Instant::now();
     let mut calls = host.parked_calls();
     let mut requests: BTreeSet<u64> = host.held_fetches.keys().copied().collect();
     let mut timer = host.next_deadline();

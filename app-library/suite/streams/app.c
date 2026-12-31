@@ -17,8 +17,8 @@ static void emit_price(exact_call *call, double amount, const char *ccy) {
 static void on_prices_step(exact_call *call, uint64_t tid, void *ud) {
     (void)tid; (void)ud;
     emit_price(call, 20.0, "USD");
+    /* The feed stays open, as a live one does. */
     emit_price(call, 30.0, "USD");
-    exact_stream_end(call);
 }
 
 static void prices(StreamsApp *app, exact_call *call) {
@@ -38,6 +38,25 @@ static void ticks(StreamsApp *app, exact_call *call) {
         exact_stream_emit(call, b.data, b.len);
         exact_buf_free(&b);
     }
+    exact_stream_end(call);
+}
+
+static void countTo(StreamsApp *app, exact_call *call, exact_str id) {
+    (void)app;
+    exact_stream_open(call, EXACT_STREAM_EVERY, 16u);
+    for (size_t i = 1; i <= id.len + 2; i++) {
+        exact_buf b;
+        exact_buf_init(&b);
+        exact_val_w_f64(&b, (double)i);
+        exact_stream_emit(call, b.data, b.len);
+        exact_buf_free(&b);
+    }
+    exact_stream_end(call);
+}
+
+static void silent(StreamsApp *app, exact_call *call) {
+    (void)app;
+    exact_stream_open(call, EXACT_STREAM_LATEST, 1u);
     exact_stream_end(call);
 }
 
@@ -82,4 +101,4 @@ static void bytesStream(StreamsApp *app, exact_call *call) {
     exact_timer_set(call, 5u, on_bytes_step, NULL, NULL);
 }
 
-EXACT_EXPORT(StreamsApp, prices, ticks, tableStream, bytesStream);
+EXACT_EXPORT(StreamsApp, prices, ticks, tableStream, bytesStream, countTo, silent);

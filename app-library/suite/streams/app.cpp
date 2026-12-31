@@ -5,6 +5,12 @@ struct StreamsApp {
     exact::Task<Price> prices() {
         co_return Price{ 0.0, "unsupported" };
     }
+    exact::Task<double> countTo(std::string) {
+        co_return 0.0;
+    }
+    exact::Task<double> silent() {
+        co_return 0.0;
+    }
     exact::Task<double> ticks() {
         co_return 0.0;
     }
@@ -17,4 +23,4 @@ struct StreamsApp {
     }
 };
 
-EXACT_EXPORT(StreamsApp, prices, ticks, tableStream, bytesStream);
+EXACT_EXPORT(StreamsApp, prices, ticks, tableStream, bytesStream, countTo, silent);

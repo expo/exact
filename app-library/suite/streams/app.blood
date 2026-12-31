@@ -1,7 +1,7 @@
 // Blood gap program for `streams` (LLP 1279 step 5c).
 namespace app
 
-pub const EXACT_SOURCES: str = "prices, ticks, tableStream, bytesStream"
+pub const EXACT_SOURCES: str = "prices, ticks, tableStream, bytesStream, countTo, silent"
 
 pub struct App {
     pub unused: u32
@@ -30,4 +30,12 @@ pub fn tableStream(mut app: App, call: exact.Call) needs { exact.Host } {
 
 pub fn bytesStream(mut app: App, call: exact.Call) needs { exact.Host } {
     exact_types.answer_bytesStream(call, "unsupported")
+}
+
+pub fn countTo(mut app: App, call: exact.Call, id: str) needs { exact.Host } {
+    exact_types.answer_countTo(call, 0.0)
+}
+
+pub fn silent(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact_types.answer_silent(call, 0.0)
 }

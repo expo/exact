@@ -26,6 +26,9 @@ component App:
   resource streamEvery = everyStream() as shape number
   resource streamTable = tableStream() as shape StreamRow[] else empty()
   resource streamBytes = bytesStream() as shape string else empty()
+  resource eachValues = eachStream(id) for id in ["a", "bb"] as shape number
+  resource eachShown = observeEach(`${eachValues.join(",")} ${failed(emptyValue)}`) as shape string else empty()
+  resource emptyValue = emptyStream() as shape number
   resource refreshCount = refreshProbe() as shape number else empty()
   derive lastStreamLabel = match streamTable.at(-1) { case some(r) => r.label, case none => "" }
   mutation output as shape ProbeResult

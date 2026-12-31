@@ -1137,6 +1137,13 @@ fn stream_delivery_flags_follow_the_live_stream_kind() {
             stream != "lossless"
         );
         assert_eq!(omits(&core, "exact_no_shared_streams"), !links, "{stream}");
+        // A stream of compiled app code is known only when it opens, and stays open as an
+        // iterator of `app.ts` does.
+        core.app_services.streams = true;
+        assert!(!omits(&core, "exact_no_lossless_changes"));
+        assert!(omits(&core, "exact_data_actor"));
+        core.app_services.streams = false;
+        assert!(!omits(&core, "exact_data_actor"));
         core.development = true;
         assert!(!omits(&core, "exact_no_shared_streams"));
         assert!(!omits(&core, "exact_no_lossless_changes"));

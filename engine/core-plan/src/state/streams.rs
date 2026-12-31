@@ -54,17 +54,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.stream_turn(index, Some(Sample::Lost), None)
     }
 
-    #[cfg(feature = "app-modules")]
-    pub fn open_stream_read(&mut self, cap: Capability, lossless: bool) -> bool {
-        self.data_mut()
-            .is_some_and(|d| d.open_stream_read(cap, lossless))
-    }
-
-    #[cfg(feature = "app-modules")]
-    pub fn is_lossless_actor_read(&self, cap: Capability) -> bool {
-        self.data().is_some_and(|d| d.is_lossless_actor_read(cap))
-    }
-
     /// Commit the end with its callback's writes, then spend the request. If the callback
     /// refuses, the stream ends as failed without it. An end before any event leaves the
     /// placeholder, which is not `current`. Return the writes and what the callback refused.

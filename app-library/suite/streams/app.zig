@@ -2,11 +2,17 @@
 const exact = @import("exact_app");
 const types = @import("exact_types");
 
-pub const exact_sources = .{ "prices", "ticks", "tableStream", "bytesStream" };
+pub const exact_sources = .{ "prices", "ticks", "tableStream", "bytesStream", "countTo", "silent" };
 
 pub const App = struct {
     pub fn prices(_: *App, call: *exact.Call) void {
         call.answer(types.Price{ .amount = 0.0, .currency = "unsupported" });
+    }
+    pub fn countTo(_: *App, call: *exact.Call, _: []const u8) void {
+        call.answer(@as(f64, 0.0));
+    }
+    pub fn silent(_: *App, call: *exact.Call) void {
+        call.answer(@as(f64, 0.0));
     }
     pub fn ticks(_: *App, call: *exact.Call) void {
         call.answer(@as(f64, 0.0));
