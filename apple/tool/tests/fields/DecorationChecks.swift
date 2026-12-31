@@ -261,10 +261,11 @@ import UIKit
     }
     line.layoutIfNeeded()
     let ink = controlColour(0xd520_52ff, 0xff85_adff).resolvedColor(with: line.traitCollection)
-    func checkTag(_ change: String) {
+    func checkTag(_ change: String, _ foreground: UIColor?) {
       line.layoutIfNeeded()
       let tag = line.attributedText!.attributes(at: 3, effectiveRange: nil)
-      if (tag[.foregroundColor] as? UIColor)?.resolvedColor(with: line.traitCollection) != ink
+      if (tag[.foregroundColor] as? UIColor)?.resolvedColor(with: line.traitCollection)
+        != foreground
         || tag[.backgroundColor] == nil
       {
         failures.append("line lost tag during \(change)")
@@ -324,11 +325,11 @@ import UIKit
       line.becomeFirstResponder()
       let font = line.font
       line.font = font?.withSize(40)
-      checkTag("resize")
+      checkTag("resize", ink)
       line.font = font
       line.selectedTextRange = line.textInputRange(NSRange(7..<expected.utf16.count))
       line.insertText("7")
-      checkTag("deletion before repaint")
+      checkTag("deletion before repaint", ink)
     case 1:
       if line.textInputSelection != NSRange(location: 8, length: 0) {
         failures.append("line caret")
@@ -343,7 +344,11 @@ import UIKit
         failures.append("line selection or copy")
       }
       line.undoManager?.undo()
-      checkTag("undo before repaint")
+      // UIKit can restore its own foreground on undo. Layout must keep what it restored.
+      // The next step checks the app's colours after repaint.
+      let restored = line.attributedText!.attribute(.foregroundColor, at: 3, effectiveRange: nil)
+      checkTag(
+        "undo before repaint", (restored as? UIColor)?.resolvedColor(with: line.traitCollection))
     case 2:
       // The first set of ranges arrives while the candidate is marked.
       line.attributedText = NSAttributedString(string: expected)
