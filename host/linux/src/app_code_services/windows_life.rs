@@ -149,20 +149,11 @@ fn load_power_notify_fns() -> Option<(RegisterPowerFn, UnregisterPowerFn)> {
 fn ensure_message_class(instance: Handle) -> Vec<u16> {
     let class_name = to_wide("ExactWinLifeMessageWindow");
     let _ = MSG_CLASS_ATOM.get_or_init(|| unsafe {
-        let wc = WndClassExW {
-            cb_size: std::mem::size_of::<WndClassExW>() as u32,
-            style: 0,
-            lpfn_wnd_proc: Some(life_wnd_proc),
-            cb_cls_extra: 0,
-            cb_wnd_extra: 0,
-            h_instance: instance,
-            h_icon: ptr::null_mut(),
-            h_cursor: ptr::null_mut(),
-            hbr_background: ptr::null_mut(),
-            lpsz_menu_name: ptr::null(),
-            lpsz_class_name: class_name.as_ptr(),
-            h_icon_sm: ptr::null_mut(),
-        };
+        let mut wc: WndClassExW = std::mem::zeroed();
+        wc.cb_size = std::mem::size_of::<WndClassExW>() as u32;
+        wc.lpfn_wnd_proc = Some(life_wnd_proc);
+        wc.h_instance = instance;
+        wc.lpsz_class_name = class_name.as_ptr();
         RegisterClassExW(&wc)
     });
     class_name
@@ -223,7 +214,7 @@ struct SharedWinLife {
 
 impl SharedWinLife {
     fn emit_suspend(&self) {
-        let expiring: Vec<(u64, u64)> = self
+        let expiring: Vec<_> = self
             .tasks
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -299,9 +290,8 @@ unsafe fn run_life_wait_loop(
     cooldown: Duration,
     mut on_low_mem: impl FnMut(),
 ) -> u64 {
-    let mut msg: Msg = std::mem::zeroed();
-    let mut resume_at: Option<Instant> = None;
-    let mut wait_calls = 0u64;
+    let (mut msg, mut resume_at, mut wait_calls): (Msg, Option<Instant>, u64) =
+        (std::mem::zeroed(), None, 0);
     'outer: loop {
         while PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, 1) != 0 {
             if msg.message == WM_QUIT {
@@ -311,22 +301,20 @@ unsafe fn run_life_wait_loop(
             DispatchMessageW(&msg);
         }
         let now = Instant::now();
-        let (wait_low, timeout_ms) = if low_mem.is_null() {
-            (false, INFINITE)
-        } else if let Some(at) = resume_at {
-            if now >= at {
+        let (wait_low, timeout_ms) = match (low_mem.is_null(), resume_at) {
+            (true, _) => (false, INFINITE),
+            (false, None) => (true, INFINITE),
+            (false, Some(at)) if now >= at => {
                 resume_at = None;
                 (true, INFINITE)
-            } else {
-                let ms = (at
-                    .saturating_duration_since(now)
+            }
+            (false, Some(at)) => (
+                false,
+                (at.saturating_duration_since(now)
                     .as_millis()
                     .min(u128::from(INFINITE - 1)) as u32)
-                    .max(1);
-                (false, ms)
-            }
-        } else {
-            (true, INFINITE)
+                    .max(1),
+            ),
         };
         wait_calls += 1;
         let wait = if wait_low {
@@ -350,8 +338,7 @@ fn start_windows_life_monitor(shared: Arc<SharedWinLife>) -> Option<MonitorThrea
         .name("exact-win-life".into())
         .spawn(move || unsafe {
             let inst = GetModuleHandleW(ptr::null());
-            let cls = ensure_message_class(inst);
-            let title = to_wide("ExactLifeMonitor");
+            let (cls, title) = (ensure_message_class(inst), to_wide("ExactLifeMonitor"));
             let hwnd = CreateWindowExW(
                 0,
                 cls.as_ptr(),
@@ -372,8 +359,7 @@ fn start_windows_life_monitor(shared: Arc<SharedWinLife>) -> Option<MonitorThrea
             }
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Arc::as_ptr(&shared) as isize);
             let wts_ok = WTSRegisterSessionNotification(hwnd, 0) != 0;
-            let mut power_reg = ptr::null_mut();
-            let power_fns = load_power_notify_fns();
+            let (mut power_reg, power_fns) = (ptr::null_mut(), load_power_notify_fns());
             if let Some((reg, _)) = power_fns {
                 let _ = reg(0, hwnd, &mut power_reg);
             }
@@ -510,14 +496,13 @@ mod tests {
         let ev = unsafe { CreateEventW(ptr::null_mut(), 1, 1, ptr::null()) };
         assert!(!ev.is_null());
         let (ev_raw, emitted) = (ev as usize, Arc::new(AtomicUsize::new(0)));
-        let emitted_w = emitted.clone();
-        let (tid_tx, tid_rx) = std::sync::mpsc::channel::<u32>();
+        let (ew, (tid_tx, tid_rx)) = (emitted.clone(), std::sync::mpsc::channel::<u32>());
         let handle = thread::spawn(move || unsafe {
             let mut msg: Msg = std::mem::zeroed();
             let _ = PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, 0);
             let _ = tid_tx.send(GetCurrentThreadId());
             run_life_wait_loop(ev_raw as Handle, Duration::from_millis(250), || {
-                emitted_w.fetch_add(1, Ordering::SeqCst);
+                ew.fetch_add(1, Ordering::SeqCst);
             })
         });
         let tid = tid_rx.recv().unwrap();

@@ -137,8 +137,7 @@ impl DesktopLifePusher {
     }
 
     pub fn push_event(&self, opening: Option<u64>, event: LifeEvent) {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        for replies in &inner.1 {
+        for replies in &self.inner.lock().unwrap_or_else(|e| e.into_inner()).1 {
             replies.push_life(opening, event);
         }
     }
@@ -250,14 +249,14 @@ pub fn prepare_desktop_services(
 ) -> Result<PreparedDesktopServices, String> {
     #[cfg(all(target_os = "linux", feature = "app-code-secrets"))]
     let granted_secrets = {
-        let folders = app_data_dir(&config.identity);
+        let dir = app_data_dir(&config.identity);
         let store = Arc::new(linux_secrets::LinuxSecretServiceStore::new(
             config.identity.id.clone(),
             config.identity.dev,
         ));
         let keys = Arc::new(linux_tpm::LinuxTpmKeyStore::new(
             config.identity.id.clone(),
-            folders.join("tpm2"),
+            dir.join("tpm2"),
         ));
         Arc::new(exact_service_secrets::native::GrantedSecrets::new(
             grants,
@@ -268,18 +267,18 @@ pub fn prepare_desktop_services(
     };
     #[cfg(all(windows, feature = "app-code-secrets"))]
     let granted_secrets = {
-        let data_dir = app_data_dir(&config.identity);
+        let dir = app_data_dir(&config.identity);
         let store = Arc::new(windows_secrets::WindowsSecretStore::new_with_platform(
             config.identity.id.clone(),
             config.identity.dev,
-            data_dir.join("dpapi-secrets"),
+            dir.join("dpapi-secrets"),
             config.platform_main.clone(),
         ));
         let keys = Arc::new(
             windows_secrets::WindowsTpmKeyStore::new_in_dir_with_platform(
                 config.identity.id.clone(),
                 config.identity.dev,
-                data_dir.join("tpm2"),
+                dir.join("tpm2"),
                 config.platform_main.clone(),
             ),
         );
@@ -305,6 +304,8 @@ impl PreparedDesktopServices {
         mut bundle: ServiceBundle<H>,
         replies: Replies,
     ) -> ServiceBundle<H> {
+        let id = &self.config.identity.id;
+        let dev = self.config.identity.dev;
         self.config.life_pusher.register(replies.clone());
         #[cfg(feature = "app-code-timers")]
         {
@@ -315,7 +316,7 @@ impl PreparedDesktopServices {
         #[cfg(all(target_os = "linux", feature = "app-code-life"))]
         {
             bundle = bundle.with_life(linux_life::LinuxLifeBackend::new(
-                self.config.identity.id.clone(),
+                id.clone(),
                 replies.clone(),
                 self.config.life_pusher.clone(),
             ));
@@ -323,7 +324,7 @@ impl PreparedDesktopServices {
         #[cfg(all(windows, feature = "app-code-life"))]
         {
             bundle = bundle.with_life(windows_life::WindowsLifeBackend::new(
-                self.config.identity.id.clone(),
+                id.clone(),
                 replies.clone(),
                 self.config.life_pusher.clone(),
             ));
@@ -336,16 +337,12 @@ impl PreparedDesktopServices {
         }
         #[cfg(all(target_os = "linux", feature = "app-code-files"))]
         {
-            let folders = linux_files::xdg_app_folders(
-                &self.config.identity.id,
-                self.config.identity.dev,
-                self.config.assets_dir.clone(),
-            );
+            let folders = linux_files::xdg_app_folders(id, dev, self.config.assets_dir.clone());
             let assets = Arc::new(exact_service_files::DirAssetBackend::new(
                 folders.assets.clone(),
             ));
             let picker = Arc::new(linux_files::LinuxPortalPicker::new_with_platform(
-                self.config.identity.id.clone(),
+                id.clone(),
                 self.config.platform_main.clone(),
             ));
             bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
@@ -357,11 +354,8 @@ impl PreparedDesktopServices {
         }
         #[cfg(all(windows, feature = "app-code-files"))]
         {
-            let folders = windows_files::windows_app_folders(
-                &self.config.identity.id,
-                self.config.identity.dev,
-                self.config.assets_dir.clone(),
-            );
+            let folders =
+                windows_files::windows_app_folders(id, dev, self.config.assets_dir.clone());
             let assets = Arc::new(exact_service_files::DirAssetBackend::new(
                 folders.assets.clone(),
             ));
@@ -379,8 +373,8 @@ impl PreparedDesktopServices {
         {
             bundle = bundle.with_background(linux_background::LinuxSystemdBackgroundBackend::new(
                 &self.grants,
-                self.config.identity.id.clone(),
-                self.config.identity.dev,
+                id.clone(),
+                dev,
                 self.config.exe_path.clone(),
             ));
         }
@@ -388,18 +382,168 @@ impl PreparedDesktopServices {
         {
             bundle = bundle.with_background(windows_background::WindowsTaskSchedulerBackend::new(
                 &self.grants,
-                self.config.identity.id.clone(),
-                self.config.identity.dev,
+                id.clone(),
+                dev,
                 self.config.exe_path.clone(),
             ));
         }
-        let _ = &self.grants;
+        let _ = (&self.grants, id, dev);
         bundle
     }
 }
 
 pub fn clean_background_schedules(app_id: &str, dev: bool) -> Result<usize, String> {
     exact_linux_api::bg_names::clean_app_schedules(app_id, dev)
+}
+
+#[cfg(all(any(target_os = "linux", windows), feature = "app-code-files"))]
+pub(super) mod pick_state {
+    use exact_service_files::{FileError, PickedItem};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        path::PathBuf,
+        sync::{
+            atomic::{AtomicU64, Ordering},
+            Mutex,
+        },
+    };
+
+    pub(in crate::app_code_services) struct PickBookkeeping<T> {
+        next_lease: AtomicU64,
+        leases: Mutex<BTreeMap<u64, PathBuf>>,
+        active: Mutex<BTreeMap<(u64, u64), T>>,
+        pending_cancels: Mutex<BTreeSet<(u64, u64)>>,
+    }
+
+    impl<T> Default for PickBookkeeping<T> {
+        fn default() -> Self {
+            Self {
+                next_lease: AtomicU64::new(0),
+                leases: Mutex::default(),
+                active: Mutex::default(),
+                pending_cancels: Mutex::default(),
+            }
+        }
+    }
+
+    impl<T> PickBookkeeping<T> {
+        pub(in crate::app_code_services) fn begin(
+            &self,
+            opening: u64,
+            request_id: u64,
+            handle: T,
+        ) -> Result<(), FileError> {
+            if (opening, request_id) == (0, 0) {
+                return Ok(());
+            }
+            if self
+                .pending_cancels
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(opening, request_id))
+            {
+                return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
+            }
+            self.active
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert((opening, request_id), handle);
+            Ok(())
+        }
+
+        pub(in crate::app_code_services) fn finish(&self, opening: u64, request_id: u64) {
+            if (opening, request_id) != (0, 0) {
+                self.active
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&(opening, request_id));
+            }
+        }
+
+        pub(in crate::app_code_services) fn cancel(
+            &self,
+            opening: u64,
+            request_id: u64,
+            on_cancel: impl FnOnce(T),
+        ) {
+            if (opening, request_id) == (0, 0) {
+                return;
+            }
+            if let Some(h) = self
+                .active
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(opening, request_id))
+            {
+                on_cancel(h);
+            } else {
+                self.pending_cancels
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert((opening, request_id));
+            }
+        }
+
+        pub(in crate::app_code_services) fn cancel_opening(
+            &self,
+            opening: u64,
+            mut on_cancel: impl FnMut(T),
+        ) {
+            self.pending_cancels
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|(op, _)| *op != opening);
+            let doomed: Vec<_> = {
+                let mut map = self.active.lock().unwrap_or_else(|e| e.into_inner());
+                let keys: Vec<_> = map
+                    .keys()
+                    .copied()
+                    .filter(|&(op, _)| op == opening)
+                    .collect();
+                keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+            };
+            for h in doomed {
+                on_cancel(h);
+            }
+        }
+
+        pub(in crate::app_code_services) fn open_lease(
+            &self,
+            path: PathBuf,
+            bookmark: &str,
+        ) -> Result<PickedItem, FileError> {
+            if !path.exists() {
+                return Err(FileError::new(
+                    "E_NOT_FOUND",
+                    format!("picked item `{}` no longer exists", path.display()),
+                ));
+            }
+            let lease_id = self.next_lease.fetch_add(1, Ordering::Relaxed) + 1;
+            self.leases
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(lease_id, path.clone());
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Ok(PickedItem {
+                lease_id,
+                bookmark: bookmark.to_owned(),
+                name,
+                is_dir: path.is_dir(),
+                path: Some(path),
+                fd: None,
+            })
+        }
+
+        pub(in crate::app_code_services) fn release_lease(&self, lease_id: u64) {
+            self.leases
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&lease_id);
+        }
+    }
 }
 
 #[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
@@ -476,13 +620,8 @@ mod bg_worker {
                 BgJob::Availability(token, replies) if !is_cancelled(token) => {
                     let (lt, why) = ops.availability();
                     if !is_cancelled(token) {
-                        replies.give_service(
-                            token,
-                            ServiceReply::Bg(Ok(BgReply {
-                                value: Value::list(vec![Value::str(lt), Value::str(&why)])
-                                    .to_bytes(),
-                            })),
-                        );
+                        let value = Value::list(vec![Value::str(lt), Value::str(&why)]).to_bytes();
+                        replies.give_service(token, ServiceReply::Bg(Ok(BgReply { value })));
                     }
                 }
                 BgJob::Schedule {
@@ -549,11 +688,10 @@ mod bg_worker {
 
     impl<O: DesktopBgOps> DesktopBgBackend<O> {
         pub(in crate::app_code_services) fn from_ops(grants: &str, ops: O) -> Self {
-            let permitted = grants
-                .lines()
-                .any(|l| l.split_whitespace().next() == Some("background.sync"));
             Self {
-                permitted,
+                permitted: grants
+                    .lines()
+                    .any(|l| l.split_whitespace().next() == Some("background.sync")),
                 ops: Some(ops),
                 cancelled: Arc::default(),
                 worker_tx: None,
@@ -591,12 +729,12 @@ mod bg_worker {
 
     impl<O: DesktopBgOps> BackgroundBackend for DesktopBgBackend<O> {
         fn handle(&mut self, token: Token, req: BgRequest, replies: &Replies) {
-            let denied =
-                || ServiceError::new("E_DENIED", "Add `background.sync` to grants in app.json");
             let extra = Value::from_bytes(&req.extra).unwrap_or(Value::Unit);
             let job = match req.action {
                 act::AVAILABILITY => Ok(BgJob::Availability(token, replies.clone())),
-                act::REGISTER | act::REQUEST | act::UNREGISTER if !self.permitted => Err(denied()),
+                act::REGISTER | act::REQUEST | act::UNREGISTER if !self.permitted => Err(
+                    ServiceError::new("E_DENIED", "Add `background.sync` to grants in app.json"),
+                ),
                 act::REGISTER => match &extra {
                     Value::List(it) => {
                         let src = it.get(1).and_then(Value::as_str).unwrap_or("");
@@ -684,6 +822,33 @@ mod desktop_service_tests {
         Value::Number(f64::from(n))
     }
 
+    unsafe fn decode_events(ev: *const abi::Batch) -> Vec<Vec<Value>> {
+        let r = (*ev).records;
+        let bytes = if r.data.is_null() {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(r.data, r.length)
+        };
+        match Value::from_bytes(bytes) {
+            Ok(Value::List(items)) => items
+                .into_iter()
+                .filter_map(|v| match v {
+                    Value::List(f) => Some(f.to_vec()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn open_stub_app(entries: &'static [abi::Entry], id: &str) -> AppCode {
+        let app: &'static AppLibraries = Box::leak(Box::new(AppLibraries::linked(entries, "")));
+        let plan = exact_plan::builder::PlanBuilder::new(0, 0)
+            .finish()
+            .unwrap();
+        AppCode::open_linked(app, &plan, false, AppIdentity::new(id, false)).unwrap()
+    }
+
     fn make_stub_lib(
         exports: &std::sync::OnceLock<Vec<u8>>,
         lib: &std::sync::OnceLock<abi::Library>,
@@ -720,6 +885,7 @@ mod desktop_service_tests {
     #[cfg(feature = "app-code-timers")]
     #[test]
     fn single_opener_composes_services_packages_and_platform_main() {
+        #[derive(Default)]
         struct St {
             rec: Vec<u8>,
             cl: Vec<u8>,
@@ -729,14 +895,10 @@ mod desktop_service_tests {
         }
         unsafe extern "C" fn noop(_: *mut c_void, _: *const abi::PlatformHandles) {}
         unsafe extern "C" fn open_c(_: *const abi::Host) -> *mut c_void {
-            Box::into_raw(Box::new(St {
-                rec: Vec::new(),
-                cl: Vec::new(),
-                views: Vec::new(),
-                call: 0,
-                mask: 0,
-            }))
-            .cast()
+            Box::into_raw(Box::new(St::default())).cast()
+        }
+        unsafe extern "C" fn close_c(app: *mut c_void) {
+            drop(Box::from_raw(app.cast::<St>()));
         }
         unsafe extern "C" fn turn_c(
             app: *mut c_void,
@@ -746,85 +908,76 @@ mod desktop_service_tests {
             let st = &mut *app.cast::<St>();
             st.rec.clear();
             st.views.clear();
-            let ev = &*ev;
-            let bytes = if ev.records.data.is_null() {
-                &[][..]
-            } else {
-                std::slice::from_raw_parts(ev.records.data, ev.records.length)
-            };
             let mut out = Vec::new();
-            if let Ok(Value::List(list)) = Value::from_bytes(bytes) {
-                for item in list.iter() {
-                    let Value::List(f) = item else { continue };
-                    let Some(Value::Number(k)) = f.first() else {
-                        continue;
-                    };
-                    match *k as u8 {
-                        k if k == abi::event::CALL => {
-                            if let Some(Value::Number(n)) = f.get(1) {
-                                st.call = *n as u64;
-                                out.push(Value::list(vec![
-                                    vn(abi::work::TIMER_SET),
-                                    Value::Number(*n),
-                                    Value::Number(10.0),
-                                    Value::Number(0.0),
-                                    Value::Number(1e6),
-                                ]));
-                                out.push(Value::list(vec![
-                                    vn(abi::work::PACKAGE_CALL),
-                                    Value::Number(*n),
-                                    Value::Number(11.0),
-                                    Value::str("@exact/probe"),
-                                    Value::str("ping"),
-                                    Value::list(vec![]),
-                                    Value::list(vec![]),
-                                ]));
-                                let raw = abi::MainClosureRaw {
-                                    run: noop,
-                                    drop_ctx: noop_drop,
-                                    user_data: std::ptr::null_mut(),
-                                };
-                                st.cl = std::slice::from_raw_parts(
-                                    (&raw as *const abi::MainClosureRaw).cast::<u8>(),
-                                    std::mem::size_of::<abi::MainClosureRaw>(),
-                                )
-                                .to_vec();
-                                st.views.push(abi::View {
-                                    handle: 0,
-                                    bytes: abi::Bytes {
-                                        data: st.cl.as_ptr(),
-                                        length: st.cl.len(),
-                                    },
-                                });
-                                out.push(Value::list(vec![
-                                    vn(abi::work::PLATFORM_MAIN),
-                                    Value::Number(*n),
-                                    Value::Number(12.0),
-                                    Value::Number(0.0),
-                                ]));
-                            }
+            for f in decode_events(ev) {
+                let Some(Value::Number(k)) = f.first() else {
+                    continue;
+                };
+                match *k as u8 {
+                    k if k == abi::event::CALL => {
+                        if let Some(Value::Number(n)) = f.get(1) {
+                            st.call = *n as u64;
+                            out.push(Value::list(vec![
+                                vn(abi::work::TIMER_SET),
+                                Value::Number(*n),
+                                Value::Number(10.0),
+                                Value::Number(0.0),
+                                Value::Number(1e6),
+                            ]));
+                            out.push(Value::list(vec![
+                                vn(abi::work::PACKAGE_CALL),
+                                Value::Number(*n),
+                                Value::Number(11.0),
+                                Value::str("@exact/probe"),
+                                Value::str("ping"),
+                                Value::list(vec![]),
+                                Value::list(vec![]),
+                            ]));
+                            let raw = abi::MainClosureRaw {
+                                run: noop,
+                                drop_ctx: noop_drop,
+                                user_data: std::ptr::null_mut(),
+                            };
+                            st.cl = std::slice::from_raw_parts(
+                                (&raw as *const abi::MainClosureRaw).cast::<u8>(),
+                                std::mem::size_of::<abi::MainClosureRaw>(),
+                            )
+                            .to_vec();
+                            st.views.push(abi::View {
+                                handle: 0,
+                                bytes: abi::Bytes {
+                                    data: st.cl.as_ptr(),
+                                    length: st.cl.len(),
+                                },
+                            });
+                            out.push(Value::list(vec![
+                                vn(abi::work::PLATFORM_MAIN),
+                                Value::Number(*n),
+                                Value::Number(12.0),
+                                Value::Number(0.0),
+                            ]));
                         }
-                        k if k == abi::event::TIMER_FIRED => st.mask |= 1,
-                        k if k == abi::event::PACKAGE_RESULT
-                            && matches!(f.get(2), Some(Value::Bool(true))) =>
-                        {
-                            st.mask |= 2
-                        }
-                        k if k == abi::event::PLATFORM_MAIN_RESULT
-                            && matches!(f.get(2), Some(Value::Bool(true))) =>
-                        {
-                            st.mask |= 4
-                        }
-                        _ => {}
                     }
-                    if st.mask == 7 && st.call != 0 {
-                        out.push(Value::list(vec![
-                            vn(abi::work::ANSWER),
-                            Value::Number(st.call as f64),
-                            Value::str("all-three-ok"),
-                        ]));
-                        st.call = 0;
+                    k if k == abi::event::TIMER_FIRED => st.mask |= 1,
+                    k if k == abi::event::PACKAGE_RESULT
+                        && matches!(f.get(2), Some(Value::Bool(true))) =>
+                    {
+                        st.mask |= 2
                     }
+                    k if k == abi::event::PLATFORM_MAIN_RESULT
+                        && matches!(f.get(2), Some(Value::Bool(true))) =>
+                    {
+                        st.mask |= 4
+                    }
+                    _ => {}
+                }
+                if st.mask == 7 && st.call != 0 {
+                    out.push(Value::list(vec![
+                        vn(abi::work::ANSWER),
+                        Value::Number(st.call as f64),
+                        Value::str("all-three-ok"),
+                    ]));
+                    st.call = 0;
                 }
             }
             st.rec = Value::list(out).to_bytes();
@@ -835,9 +988,6 @@ mod desktop_service_tests {
             (*work).views = st.views.as_ptr();
             (*work).view_count = st.views.len();
             0
-        }
-        unsafe extern "C" fn close_c(app: *mut c_void) {
-            drop(Box::from_raw(app.cast::<St>()));
         }
         extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
             static E: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
@@ -861,17 +1011,7 @@ mod desktop_service_tests {
             fn close_opening(&self, _: u64) {}
         }
         static ENTRIES: [abi::Entry; 1] = [entry];
-        let app: &'static AppLibraries = Box::leak(Box::new(AppLibraries::linked(&ENTRIES, "")));
-        let plan = exact_plan::builder::PlanBuilder::new(0, 0)
-            .finish()
-            .unwrap();
-        let mut ac = AppCode::open_linked(
-            app,
-            &plan,
-            false,
-            AppIdentity::new("test.desktop.combo", false),
-        )
-        .unwrap();
+        let mut ac = open_stub_app(&ENTRIES, "test.desktop.combo");
         ac.set_package_host(Arc::new(StubPkg));
         ac.attach_platform_main(Arc::new(|c, done| {
             c.run_with(&abi::PlatformHandles::empty(abi::platform_kind::LINUX));
@@ -906,36 +1046,30 @@ mod desktop_service_tests {
         unsafe extern "C" fn open_l(_: *const abi::Host) -> *mut c_void {
             Box::into_raw(Box::new(Vec::<u8>::new())).cast()
         }
+        unsafe extern "C" fn close_l(app: *mut c_void) {
+            drop(Box::from_raw(app.cast::<Vec<u8>>()));
+        }
         unsafe extern "C" fn turn_l(
             app: *mut c_void,
             ev: *const abi::Batch,
             work: *mut abi::Batch,
         ) -> i32 {
             let buf = &mut *app.cast::<Vec<u8>>();
-            let ev = &*ev;
-            let bytes = if ev.records.data.is_null() {
-                &[][..]
-            } else {
-                std::slice::from_raw_parts(ev.records.data, ev.records.length)
-            };
             let mut out = Vec::new();
-            if let Ok(Value::List(items)) = Value::from_bytes(bytes) {
-                for item in items.iter() {
-                    let Value::List(f) = item else { continue };
-                    let Some(Value::Number(k)) = f.first() else {
-                        continue;
-                    };
-                    if *k as u8 == abi::event::LIFE {
-                        if let Some(Value::Number(kind)) = f.get(1) {
-                            SEEN.lock().unwrap().push(*kind as u8);
-                        }
-                    } else if *k as u8 == abi::event::CALL {
-                        out.push(Value::list(vec![
-                            vn(abi::work::ANSWER),
-                            f.get(1).cloned().unwrap_or(Value::Number(1.0)),
-                            Value::Unit,
-                        ]));
+            for f in decode_events(ev) {
+                let Some(Value::Number(k)) = f.first() else {
+                    continue;
+                };
+                if *k as u8 == abi::event::LIFE {
+                    if let Some(Value::Number(kind)) = f.get(1) {
+                        SEEN.lock().unwrap().push(*kind as u8);
                     }
+                } else if *k as u8 == abi::event::CALL {
+                    out.push(Value::list(vec![
+                        vn(abi::work::ANSWER),
+                        f.get(1).cloned().unwrap_or(Value::Number(1.0)),
+                        Value::Unit,
+                    ]));
                 }
             }
             *buf = Value::list(out).to_bytes();
@@ -947,9 +1081,6 @@ mod desktop_service_tests {
             (*work).view_count = 0;
             0
         }
-        unsafe extern "C" fn close_l(app: *mut c_void) {
-            drop(Box::from_raw(app.cast::<Vec<u8>>()));
-        }
         extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
             static E: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
             static L: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
@@ -957,17 +1088,7 @@ mod desktop_service_tests {
         }
         SEEN.lock().unwrap().clear();
         static ENTRIES: [abi::Entry; 1] = [entry];
-        let app: &'static AppLibraries = Box::leak(Box::new(AppLibraries::linked(&ENTRIES, "")));
-        let plan = exact_plan::builder::PlanBuilder::new(0, 0)
-            .finish()
-            .unwrap();
-        let mut ac = AppCode::open_linked(
-            app,
-            &plan,
-            false,
-            AppIdentity::new("test.desktop.b8", false),
-        )
-        .unwrap();
+        let mut ac = open_stub_app(&ENTRIES, "test.desktop.b8");
         let p = ac.life_pusher();
         ac.run_source_blocking("ping", &[], Duration::from_secs(2))
             .unwrap();

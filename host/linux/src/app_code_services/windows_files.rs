@@ -1,27 +1,26 @@
 //! Windows Known Folders, COM `IFileOpenDialog` pickers with parent `HWND`, cancellation,
 //! lossless UTF-16 bookmarks, and `ReadDirectoryChangesW` watching (LLP 1279 step 5d, P12).
 
+use super::pick_state::PickBookkeeping;
 use crate::app_code::{query_platform_main, DesktopPlatformMainSlot};
 use base64::Engine;
 use exact_service_files::{AppFolders, FileError, PickRequest, PickedBackend, PickedItem};
 use serde_json::{json, Value as JsonValue};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
     ffi::{c_void, OsString},
     fs,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     ptr,
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        Arc,
     },
 };
 
 #[repr(C)]
 struct Guid(u32, u16, u16, [u8; 8]);
-
 #[repr(C)]
 struct ComDlgFilterSpec {
     name: *const u16,
@@ -91,6 +90,34 @@ unsafe extern "system" {
     fn KillTimer(hwnd: *mut c_void, id: usize) -> i32;
 }
 
+macro_rules! com_fn {
+    ($obj:expr, $slot:expr, $ty:ty) => {{
+        let vtbl = *($obj as *const *const usize);
+        std::mem::transmute::<usize, $ty>(*vtbl.add($slot))
+    }};
+}
+
+struct CoGuard(bool);
+impl Drop for CoGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+struct ComPtr(*mut c_void);
+impl Drop for ComPtr {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                let rel = com_fn!(self.0, 2, unsafe extern "system" fn(*mut c_void) -> u32);
+                rel(self.0);
+            }
+        }
+    }
+}
+
 unsafe fn wide_ptr_to_path(raw: *mut u16) -> PathBuf {
     let mut len = 0usize;
     while *raw.add(len) != 0 {
@@ -153,13 +180,8 @@ impl WinBookmark {
     }
 
     fn encode(&self) -> Result<String, FileError> {
-        let json = serde_json::to_vec(&json!({
-            "v": 2,
-            "path_utf16": self.path_utf16,
-            "writable": self.writable,
-            "is_dir": self.is_dir,
-        }))
-        .map_err(|e| FileError::new("E_IO", format!("encode bookmark: {e}")))?;
+        let json = serde_json::to_vec(&json!({ "v": 2, "path_utf16": self.path_utf16, "writable": self.writable, "is_dir": self.is_dir }))
+            .map_err(|e| FileError::new("E_IO", format!("encode bookmark: {e}")))?;
         Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
     }
 
@@ -204,29 +226,6 @@ impl WinBookmark {
     }
 }
 
-struct CoGuard(bool);
-impl Drop for CoGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() };
-        }
-    }
-}
-
-struct ComPtr(*mut c_void);
-impl Drop for ComPtr {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                let vtbl = *(self.0 as *const *const usize);
-                let release: unsafe extern "system" fn(*mut c_void) -> u32 =
-                    std::mem::transmute(*vtbl.add(2));
-                release(self.0);
-            }
-        }
-    }
-}
-
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -250,7 +249,7 @@ unsafe extern "system" fn cancel_poll_timer_proc(_: *mut c_void, _: u32, _: usiz
 }
 
 unsafe fn show_file_open_dialog(
-    request: &PickRequest,
+    req: &PickRequest,
     parent_hwnd: *mut c_void,
     cancel: &AtomicBool,
     dialog_tid: &AtomicU32,
@@ -277,32 +276,45 @@ unsafe fn show_file_open_dialog(
         ));
     }
     let dlg = ComPtr(raw_dlg);
-    let vtbl = *(dlg.0 as *const *const usize);
-    let show: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32 =
-        std::mem::transmute(*vtbl.add(3));
-    let set_types: unsafe extern "system" fn(*mut c_void, u32, *const ComDlgFilterSpec) -> i32 =
-        std::mem::transmute(*vtbl.add(4));
-    let set_opts: unsafe extern "system" fn(*mut c_void, u32) -> i32 =
-        std::mem::transmute(*vtbl.add(9));
-    let get_opts: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
-        std::mem::transmute(*vtbl.add(10));
-    let set_title: unsafe extern "system" fn(*mut c_void, *const u16) -> i32 =
-        std::mem::transmute(*vtbl.add(17));
-    let get_results: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
-        std::mem::transmute(*vtbl.add(27));
+    let show = com_fn!(
+        dlg.0,
+        3,
+        unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32
+    );
+    let set_types = com_fn!(
+        dlg.0,
+        4,
+        unsafe extern "system" fn(*mut c_void, u32, *const ComDlgFilterSpec) -> i32
+    );
+    let set_opts = com_fn!(dlg.0, 9, unsafe extern "system" fn(*mut c_void, u32) -> i32);
+    let get_opts = com_fn!(
+        dlg.0,
+        10,
+        unsafe extern "system" fn(*mut c_void, *mut u32) -> i32
+    );
+    let set_title = com_fn!(
+        dlg.0,
+        17,
+        unsafe extern "system" fn(*mut c_void, *const u16) -> i32
+    );
+    let get_results = com_fn!(
+        dlg.0,
+        27,
+        unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32
+    );
 
     let mut opts = 0u32;
     let _ = get_opts(dlg.0, &mut opts);
     opts |= FOS_FORCEFILESYSTEM
-        | if request.is_dir {
+        | if req.is_dir {
             FOS_PICKFOLDERS
-        } else if request.multiple {
+        } else if req.multiple {
             FOS_ALLOWMULTISELECT
         } else {
             0
         };
     let _ = set_opts(dlg.0, opts);
-    let title = to_wide(if request.is_dir {
+    let title = to_wide(if req.is_dir {
         "Choose Folder"
     } else {
         "Choose File"
@@ -310,8 +322,8 @@ unsafe fn show_file_open_dialog(
     let _ = set_title(dlg.0, title.as_ptr());
 
     let (filter_name_w, filter_spec_w);
-    if !request.is_dir && !request.types.is_empty() {
-        let pats: Vec<String> = request
+    if !req.is_dir && !req.types.is_empty() {
+        let pats: Vec<String> = req
             .types
             .iter()
             .filter_map(|raw| {
@@ -365,11 +377,16 @@ unsafe fn show_file_open_dialog(
         ));
     }
     let arr = ComPtr(raw_arr);
-    let arr_vtbl = *(arr.0 as *const *const usize);
-    let get_count: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
-        std::mem::transmute(*arr_vtbl.add(7));
-    let get_item: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
-        std::mem::transmute(*arr_vtbl.add(8));
+    let get_count = com_fn!(
+        arr.0,
+        7,
+        unsafe extern "system" fn(*mut c_void, *mut u32) -> i32
+    );
+    let get_item = com_fn!(
+        arr.0,
+        8,
+        unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32
+    );
     let mut count = 0u32;
     let _ = get_count(arr.0, &mut count);
     let mut paths = Vec::with_capacity(count as usize);
@@ -377,9 +394,11 @@ unsafe fn show_file_open_dialog(
         let mut raw_item = ptr::null_mut();
         if get_item(arr.0, i, &mut raw_item) >= 0 && !raw_item.is_null() {
             let item = ComPtr(raw_item);
-            let item_vtbl = *(item.0 as *const *const usize);
-            let get_name: unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32 =
-                std::mem::transmute(*item_vtbl.add(5));
+            let get_name = com_fn!(
+                item.0,
+                5,
+                unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32
+            );
             let mut raw = ptr::null_mut();
             if get_name(item.0, SIGDN_FILESYSPATH, &mut raw) >= 0 && !raw.is_null() {
                 paths.push(wide_ptr_to_path(raw));
@@ -408,10 +427,7 @@ impl ActiveWinPick {
 /// Per-session Windows COM `IFileOpenDialog` picker + lossless UTF-16 bookmarks (P12).
 pub struct WindowsFilePicker {
     platform_main: DesktopPlatformMainSlot,
-    next_lease: AtomicU64,
-    leases: Mutex<BTreeMap<u64, PathBuf>>,
-    active_picks: Mutex<BTreeMap<(u64, u64), ActiveWinPick>>,
-    pending_cancels: Mutex<BTreeSet<(u64, u64)>>,
+    book: PickBookkeeping<ActiveWinPick>,
 }
 
 impl WindowsFilePicker {
@@ -422,10 +438,7 @@ impl WindowsFilePicker {
     pub fn new_with_platform(platform_main: DesktopPlatformMainSlot) -> Self {
         Self {
             platform_main,
-            next_lease: AtomicU64::new(0),
-            leases: Mutex::default(),
-            active_picks: Mutex::default(),
-            pending_cancels: Mutex::default(),
+            book: PickBookkeeping::default(),
         }
     }
 
@@ -457,36 +470,21 @@ impl PickedBackend for WindowsFilePicker {
         request_id: u64,
         request: &PickRequest,
     ) -> Result<Vec<PickedItem>, FileError> {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let dialog_tid = Arc::new(AtomicU32::new(0));
-        if (opening, request_id) != (0, 0) {
-            if self
-                .pending_cancels
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&(opening, request_id))
-            {
-                return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
-            }
-            self.active_picks
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(
-                    (opening, request_id),
-                    ActiveWinPick {
-                        cancelled: cancel.clone(),
-                        dialog_tid: dialog_tid.clone(),
-                    },
-                );
-        }
+        let (cancel, dialog_tid) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicU32::new(0)),
+        );
+        self.book.begin(
+            opening,
+            request_id,
+            ActiveWinPick {
+                cancelled: cancel.clone(),
+                dialog_tid: dialog_tid.clone(),
+            },
+        )?;
         let res =
             unsafe { show_file_open_dialog(request, self.parent_hwnd(), &cancel, &dialog_tid) };
-        if (opening, request_id) != (0, 0) {
-            self.active_picks
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&(opening, request_id));
-        }
+        self.book.finish(opening, request_id);
         let paths = res?;
         if paths.is_empty() {
             return Err(FileError::new("E_CANCELLED", "user cancelled file picker"));
@@ -513,41 +511,11 @@ impl PickedBackend for WindowsFilePicker {
     }
 
     fn cancel_pick(&self, opening: u64, request_id: u64) {
-        if (opening, request_id) == (0, 0) {
-            return;
-        }
-        if let Some(active) = self
-            .active_picks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&(opening, request_id))
-        {
-            active.cancel();
-        } else {
-            self.pending_cancels
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert((opening, request_id));
-        }
+        self.book.cancel(opening, request_id, |a| a.cancel());
     }
 
     fn cancel_opening(&self, opening: u64) {
-        self.pending_cancels
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|(op, _)| *op != opening);
-        let doomed: Vec<_> = {
-            let mut map = self.active_picks.lock().unwrap_or_else(|e| e.into_inner());
-            let keys: Vec<_> = map
-                .keys()
-                .copied()
-                .filter(|&(op, _)| op == opening)
-                .collect();
-            keys.into_iter().filter_map(|k| map.remove(&k)).collect()
-        };
-        for active in doomed {
-            active.cancel();
-        }
+        self.book.cancel_opening(opening, |a| a.cancel());
     }
 
     fn open_picked(&self, bookmark: &str, writable: bool) -> Result<PickedItem, FileError> {
@@ -558,37 +526,11 @@ impl PickedBackend for WindowsFilePicker {
                 "picked document grant is read-only",
             ));
         }
-        let path = bm.path();
-        if !path.exists() {
-            return Err(FileError::new(
-                "E_NOT_FOUND",
-                format!("picked item `{}` no longer exists", path.display()),
-            ));
-        }
-        let lease_id = self.next_lease.fetch_add(1, Ordering::Relaxed) + 1;
-        self.leases
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(lease_id, path.clone());
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Ok(PickedItem {
-            lease_id,
-            bookmark: bookmark.to_owned(),
-            name,
-            is_dir: path.is_dir(),
-            path: Some(path),
-            fd: None,
-        })
+        self.book.open_lease(bm.path(), bookmark)
     }
 
     fn release_picked(&self, lease_id: u64) {
-        self.leases
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&lease_id);
+        self.book.release_lease(lease_id);
     }
 }
 
@@ -602,11 +544,13 @@ mod tests {
         wide.push(0xD800);
         wide.extend("_file.txt".encode_utf16());
         let path = PathBuf::from(OsString::from_wide(&wide));
-        let decoded =
+        let dec =
             WinBookmark::decode(&WinBookmark::from_path(&path, true, false).encode().unwrap())
                 .unwrap();
-        let rt: Vec<u16> = decoded.path().as_os_str().encode_wide().collect();
-        assert_eq!(rt, wide);
+        assert_eq!(
+            dec.path().as_os_str().encode_wide().collect::<Vec<_>>(),
+            wide
+        );
     }
 
     #[test]

@@ -1,7 +1,10 @@
 //! Linux XDG folders, `xdg-desktop-portal` file/folder pickers with persistent document grants,
 //! and `inotify` watching (via `exact_service_files::HostFileService`) (LLP 1279 step 5d, P12).
 
-use super::linux_dbus::{close_if_private, connect_bus, dbus_name_available, load_sym, open_so};
+use super::{
+    linux_dbus::{close_if_private, connect_bus, dbus_name_available, load_sym, open_so},
+    pick_state::PickBookkeeping,
+};
 use crate::app_code::{query_platform_main, DesktopPlatformMainSlot};
 use base64::Engine;
 use exact_service_files::{AppFolders, FileError, PickRequest, PickedBackend, PickedItem};
@@ -12,7 +15,7 @@ use gio::glib::{
 };
 use serde_json::{json, Value as JsonValue};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::HashMap,
     ffi::{c_char, c_int, c_ulong, c_void, CStr, CString, OsString},
     fs,
     os::{
@@ -101,32 +104,28 @@ impl PortalBookmark {
     }
 
     fn encode(&self) -> Result<String, FileError> {
-        let mut obj = serde_json::Map::new();
-        obj.insert("v".into(), json!(2));
-        obj.insert(
-            "path_b64".into(),
-            json!(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&self.path_bytes)),
-        );
-        if let Some(id) = &self.doc_id {
-            obj.insert("doc_id".into(), json!(id));
-        }
-        obj.insert("writable".into(), json!(self.writable));
-        obj.insert("is_dir".into(), json!(self.is_dir));
-        let bytes = serde_json::to_vec(&JsonValue::Object(obj))
-            .map_err(|e| FileError::new("E_IO", format!("encode bookmark: {e}")))?;
-        Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let bytes = serde_json::to_vec(&json!({
+            "v": 2,
+            "path_b64": b64.encode(&self.path_bytes),
+            "doc_id": self.doc_id,
+            "writable": self.writable,
+            "is_dir": self.is_dir,
+        }))
+        .map_err(|e| FileError::new("E_IO", format!("encode bookmark: {e}")))?;
+        Ok(b64.encode(bytes))
     }
 
     fn decode(raw: &str) -> Result<Self, FileError> {
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let bytes = b64
             .decode(raw)
             .map_err(|_| FileError::new("E_INVALID", "invalid portal document bookmark"))?;
         let v: JsonValue = serde_json::from_slice(&bytes)
             .map_err(|_| FileError::new("E_INVALID", "malformed portal document bookmark"))?;
         let ver = v.get("v").and_then(JsonValue::as_u64).unwrap_or(0);
-        let path_bytes = if let Some(b64) = v.get("path_b64").and_then(JsonValue::as_str) {
-            base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(b64)
+        let path_bytes = if let Some(s) = v.get("path_b64").and_then(JsonValue::as_str) {
+            b64.decode(s)
                 .map_err(|_| FileError::new("E_INVALID", "invalid portal bookmark path encoding"))?
         } else if ver == 1 {
             v.get("path")
@@ -192,10 +191,10 @@ impl Drop for WaylandUnexportGuard {
         let (surface, handle, unexport, unref) =
             (self.surface, self.handle.clone(), self.unexport, self.unref);
         if query_platform_main(&self.slot, move |_| unsafe {
-            let unexport_fn: WlUnexportFn = std::mem::transmute(unexport);
+            let unexp: WlUnexportFn = std::mem::transmute(unexport);
             let unref_fn: UnrefFn = std::mem::transmute(unref);
             if let Ok(c) = CString::new(handle) {
-                unexport_fn(surface as *mut c_void, c.as_ptr());
+                unexp(surface as *mut c_void, c.as_ptr());
             }
             unref_fn(surface as *mut c_void);
         })
@@ -256,18 +255,14 @@ fn export_gtk_parent_window(
                         handle: Option<String>,
                         done: bool,
                     }
-                    unsafe extern "C" fn on_wl(
-                        _: *mut c_void,
-                        h: *const c_char,
-                        data: *mut c_void,
-                    ) {
-                        let st = &mut *data.cast::<WlCb>();
+                    unsafe extern "C" fn on_wl(_: *mut c_void, h: *const c_char, d: *mut c_void) {
+                        let st = &mut *d.cast::<WlCb>();
                         if !h.is_null() {
-                            if let Ok(s) = CStr::from_ptr(h).to_str() {
-                                if !s.is_empty() {
-                                    st.handle = Some(s.to_owned());
-                                }
-                            }
+                            st.handle = CStr::from_ptr(h)
+                                .to_str()
+                                .ok()
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned);
                         }
                         st.done = true;
                     }
@@ -304,8 +299,8 @@ fn export_gtk_parent_window(
     });
     match res {
         Some(Exp::X11(p)) => (p, None),
-        Some(Exp::Wayland(parent, surface, handle, unexport, unref)) => (
-            parent,
+        Some(Exp::Wayland(p, surface, handle, unexport, unref)) => (
+            p,
             Some(WaylandUnexportGuard {
                 slot: slot.clone(),
                 surface,
@@ -333,7 +328,7 @@ struct ActivePickCancel {
 }
 
 fn send_portal_close(bus_override: Option<&str>, path: &str) {
-    if let Ok((conn, is_private)) =
+    if let Ok((conn, is_priv)) =
         connect_bus(gio::BusType::Session, bus_override, gio::Cancellable::NONE)
     {
         let _ = conn.call_sync(
@@ -347,7 +342,7 @@ fn send_portal_close(bus_override: Option<&str>, path: &str) {
             2_000,
             gio::Cancellable::NONE,
         );
-        close_if_private(&conn, is_private);
+        close_if_private(&conn, is_priv);
     }
 }
 
@@ -356,17 +351,17 @@ impl ActivePickCancel {
         let (path_to_close, ctx_loop) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.cancelled = true;
-            let path = (!st.close_sent)
+            let p = (!st.close_sent)
                 .then(|| st.req_path.clone())
                 .flatten()
                 .inspect(|_| st.close_sent = true);
-            (path, st.ctx_loop.clone())
+            (p, st.ctx_loop.clone())
         };
         let _ = self
             .tx
             .send(Err(FileError::new("E_CANCELLED", "file picker cancelled")));
-        if let Some(path) = path_to_close {
-            send_portal_close(self.bus_override.as_deref(), &path);
+        if let Some(p) = path_to_close {
+            send_portal_close(self.bus_override.as_deref(), &p);
         }
         if let Some((ctx, lp)) = ctx_loop {
             ctx.invoke(move || lp.quit());
@@ -375,8 +370,8 @@ impl ActivePickCancel {
 }
 
 fn run_portal_pick_thread(
-    bus_override: Option<String>,
-    parent_window: String,
+    bus: Option<String>,
+    parent: String,
     token: String,
     req: PickRequest,
     tx: mpsc::Sender<Result<Vec<String>, FileError>>,
@@ -389,9 +384,9 @@ fn run_portal_pick_thread(
             let _ = tx.send(Err(FileError::new("E_CANCELLED", "file picker cancelled")));
             return;
         }
-        let (conn, is_private) = match connect_bus(
+        let (conn, is_priv) = match connect_bus(
             gio::BusType::Session,
-            bus_override.as_deref(),
+            bus.as_deref(),
             gio::Cancellable::NONE,
         ) {
             Ok(pair) => pair,
@@ -408,7 +403,7 @@ fn run_portal_pick_thread(
                 "E_UNAVAILABLE",
                 "xdg-desktop-portal is unavailable",
             )));
-            close_if_private(&conn, is_private);
+            close_if_private(&conn, is_priv);
             return;
         }
         let sender = conn
@@ -425,7 +420,7 @@ fn run_portal_pick_thread(
             None,
             gio::DBusSignalFlags::NONE,
             move |sig| {
-                let outcome = match sig.parameters.get::<(u32, HashMap<String, Variant>)>() {
+                let out = match sig.parameters.get::<(u32, HashMap<String, Variant>)>() {
                     None => Err(FileError::new("E_IO", "malformed portal Response")),
                     Some((1, _)) => {
                         Err(FileError::new("E_CANCELLED", "user cancelled file picker"))
@@ -439,7 +434,7 @@ fn run_portal_pick_thread(
                         .and_then(|v| v.get::<Vec<String>>())
                         .unwrap_or_default()),
                 };
-                let _ = tx_sig.send(outcome);
+                let _ = tx_sig.send(out);
                 loop_sig.quit();
             },
         );
@@ -448,12 +443,12 @@ fn run_portal_pick_thread(
             if st.cancelled {
                 drop(st);
                 drop(_sub);
-                close_if_private(&conn, is_private);
+                close_if_private(&conn, is_priv);
                 return;
             }
             st.req_path = Some(expected_path);
         }
-        let params = build_open_file_params(&parent_window, &token, &req);
+        let params = build_open_file_params(&parent, &token, &req);
         let reply = match conn.call_sync(
             Some(PORTAL_BUS),
             PORTAL_PATH,
@@ -472,7 +467,7 @@ fn run_portal_pick_thread(
                     format!("portal OpenFile failed: {e}"),
                 )));
                 drop(_sub);
-                close_if_private(&conn, is_private);
+                close_if_private(&conn, is_priv);
                 return;
             }
         };
@@ -496,14 +491,14 @@ fn run_portal_pick_thread(
             }
         };
         if let Some(p) = close_now {
-            send_portal_close(bus_override.as_deref(), &p);
+            send_portal_close(bus.as_deref(), &p);
         }
         if should_run {
             main_loop.run();
         }
         state.lock().unwrap_or_else(|e| e.into_inner()).ctx_loop = None;
         drop(_sub);
-        close_if_private(&conn, is_private);
+        close_if_private(&conn, is_priv);
     });
 }
 
@@ -513,11 +508,8 @@ pub struct LinuxPortalPicker {
     bus_override: Option<String>,
     platform_main: DesktopPlatformMainSlot,
     parent_override: Option<String>,
-    next_lease: AtomicU64,
     next_token: AtomicU64,
-    leases: Mutex<BTreeMap<u64, PathBuf>>,
-    active_picks: Mutex<BTreeMap<(u64, u64), ActivePickCancel>>,
-    pending_cancels: Mutex<BTreeSet<(u64, u64)>>,
+    book: PickBookkeeping<ActivePickCancel>,
 }
 
 impl LinuxPortalPicker {
@@ -529,28 +521,24 @@ impl LinuxPortalPicker {
         let bus = std::env::var("EXACT_LINUX_PORTAL_BUS")
             .ok()
             .filter(|s| !s.is_empty());
-        Self::new_with_bus_and_platform(app_id, bus, platform_main)
+        Self {
+            app_id,
+            bus_override: bus,
+            platform_main,
+            parent_override: None,
+            next_token: AtomicU64::new(0),
+            book: PickBookkeeping::default(),
+        }
     }
 
     pub fn new_with_bus(app_id: String, _data_dir: PathBuf, bus_override: Option<String>) -> Self {
-        Self::new_with_bus_and_platform(app_id, bus_override, Arc::default())
-    }
-
-    pub fn new_with_bus_and_platform(
-        app_id: String,
-        bus_override: Option<String>,
-        platform_main: DesktopPlatformMainSlot,
-    ) -> Self {
         Self {
             app_id,
             bus_override,
-            platform_main,
+            platform_main: Arc::default(),
             parent_override: None,
-            next_lease: AtomicU64::new(0),
             next_token: AtomicU64::new(0),
-            leases: Mutex::default(),
-            active_picks: Mutex::default(),
-            pending_cancels: Mutex::default(),
+            book: PickBookkeeping::default(),
         }
     }
 
@@ -575,10 +563,10 @@ impl LinuxPortalPicker {
             return (None, path.to_path_buf());
         };
         let fd_list = gio::UnixFDList::from_array([OwnedFd::from(file)]);
-        let perms: Vec<&str> = if writable {
-            vec!["read", "write"]
+        let perms: &[&str] = if writable {
+            &["read", "write"]
         } else {
-            vec!["read"]
+            &["read"]
         };
         let params = Variant::tuple_from_iter([
             Variant::array_from_iter::<Handle>([Handle(0).to_variant()]),
@@ -606,7 +594,7 @@ impl LinuxPortalPicker {
     }
 
     fn verify_portal_doc_grant(&self, doc_id: &str) -> bool {
-        let Ok((conn, is_private)) = connect_bus(
+        let Ok((conn, is_priv)) = connect_bus(
             gio::BusType::Session,
             self.bus_override.as_deref(),
             gio::Cancellable::NONE,
@@ -627,7 +615,7 @@ impl LinuxPortalPicker {
                     gio::Cancellable::NONE,
                 )
                 .is_ok();
-        close_if_private(&conn, is_private);
+        close_if_private(&conn, is_priv);
         ok
     }
 }
@@ -655,14 +643,14 @@ fn decode_file_uri(uri: &str) -> Option<PathBuf> {
     if !path_part.starts_with('/') {
         return None;
     }
+    let hex = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
     let (bytes, mut out, mut i) = (path_part.as_bytes(), Vec::with_capacity(path_part.len()), 0);
     while i < bytes.len() {
-        let hex = |b: u8| match b {
-            b'0'..=b'9' => Some(b - b'0'),
-            b'a'..=b'f' => Some(b - b'a' + 10),
-            b'A'..=b'F' => Some(b - b'A' + 10),
-            _ => None,
-        };
         if bytes[i] == b'%' && i + 2 < bytes.len() {
             if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
                 out.push((hi << 4) | lo);
@@ -676,23 +664,20 @@ fn decode_file_uri(uri: &str) -> Option<PathBuf> {
     (!out.is_empty() && !out.contains(&0)).then(|| PathBuf::from(OsString::from_vec(out)))
 }
 
-fn build_open_file_params(parent_window: &str, token: &str, request: &PickRequest) -> Variant {
-    let title = if request.is_dir {
+fn build_open_file_params(parent_window: &str, token: &str, req: &PickRequest) -> Variant {
+    let title = if req.is_dir {
         "Choose Folder"
     } else {
         "Choose File"
     };
     let mut opts = HashMap::<&str, Variant>::from([
         ("handle_token", token.to_variant()),
-        ("directory", request.is_dir.to_variant()),
-        (
-            "multiple",
-            (!request.is_dir && request.multiple).to_variant(),
-        ),
+        ("directory", req.is_dir.to_variant()),
+        ("multiple", (!req.is_dir && req.multiple).to_variant()),
         ("modal", true.to_variant()),
     ]);
-    if !request.is_dir && !request.types.is_empty() {
-        let rules: Vec<(u32, String)> = request
+    if !req.is_dir && !req.types.is_empty() {
+        let rules: Vec<(u32, String)> = req
             .types
             .iter()
             .filter_map(|raw| {
@@ -727,36 +712,27 @@ impl PickedBackend for LinuxPortalPicker {
         request_id: u64,
         request: &PickRequest,
     ) -> Result<Vec<PickedItem>, FileError> {
-        let seq = self.next_token.fetch_add(1, Ordering::Relaxed) + 1;
-        let token = format!("exact_{}_{seq}", std::process::id());
+        let token = format!(
+            "exact_{}_{}",
+            std::process::id(),
+            self.next_token.fetch_add(1, Ordering::Relaxed) + 1
+        );
         let (tx, rx) = mpsc::channel();
-        let cancel_state = Arc::new(Mutex::new(PickCancelState {
+        let state = Arc::new(Mutex::new(PickCancelState {
             cancelled: false,
             req_path: None,
             ctx_loop: None,
             close_sent: false,
         }));
-        if (opening, request_id) != (0, 0) {
-            if self
-                .pending_cancels
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&(opening, request_id))
-            {
-                return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
-            }
-            self.active_picks
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(
-                    (opening, request_id),
-                    ActivePickCancel {
-                        bus_override: self.bus_override.clone(),
-                        state: cancel_state.clone(),
-                        tx: tx.clone(),
-                    },
-                );
-        }
+        self.book.begin(
+            opening,
+            request_id,
+            ActivePickCancel {
+                bus_override: self.bus_override.clone(),
+                state: state.clone(),
+                tx: tx.clone(),
+            },
+        )?;
         let (parent, _wl) = match &self.parent_override {
             Some(p) => (p.clone(), None),
             None => export_gtk_parent_window(&self.platform_main),
@@ -764,24 +740,19 @@ impl PickedBackend for LinuxPortalPicker {
         let (bus, req_c) = (self.bus_override.clone(), request.clone());
         let worker = thread::Builder::new()
             .name("exact-linux-portal-pick".into())
-            .spawn(move || run_portal_pick_thread(bus, parent, token, req_c, tx, cancel_state))
+            .spawn(move || run_portal_pick_thread(bus, parent, token, req_c, tx, state))
             .map_err(|e| FileError::new("E_IO", format!("spawn portal picker thread: {e}")))?;
 
         let uris_res = rx
             .recv()
             .unwrap_or_else(|_| Err(FileError::new("E_CANCELLED", "file picker closed")));
-        if (opening, request_id) != (0, 0) {
-            self.active_picks
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&(opening, request_id));
-        }
+        self.book.finish(opening, request_id);
         let _ = worker.join();
         let uris = uris_res?;
         if uris.is_empty() {
             return Err(FileError::new("E_CANCELLED", "user cancelled file picker"));
         }
-        let (conn, is_private) = connect_bus(
+        let (conn, is_priv) = connect_bus(
             gio::BusType::Session,
             self.bus_override.as_deref(),
             gio::Cancellable::NONE,
@@ -809,7 +780,7 @@ impl PickedBackend for LinuxPortalPicker {
                 fd: None,
             });
         }
-        close_if_private(&conn, is_private);
+        close_if_private(&conn, is_priv);
         if items.is_empty() {
             return Err(FileError::new(
                 "E_IO",
@@ -820,41 +791,11 @@ impl PickedBackend for LinuxPortalPicker {
     }
 
     fn cancel_pick(&self, opening: u64, request_id: u64) {
-        if (opening, request_id) == (0, 0) {
-            return;
-        }
-        if let Some(active) = self
-            .active_picks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&(opening, request_id))
-        {
-            active.cancel();
-        } else {
-            self.pending_cancels
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert((opening, request_id));
-        }
+        self.book.cancel(opening, request_id, |a| a.cancel());
     }
 
     fn cancel_opening(&self, opening: u64) {
-        self.pending_cancels
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|(op, _)| *op != opening);
-        let doomed: Vec<_> = {
-            let mut map = self.active_picks.lock().unwrap_or_else(|e| e.into_inner());
-            let keys: Vec<_> = map
-                .keys()
-                .copied()
-                .filter(|&(op, _)| op == opening)
-                .collect();
-            keys.into_iter().filter_map(|k| map.remove(&k)).collect()
-        };
-        for active in doomed {
-            active.cancel();
-        }
+        self.book.cancel_opening(opening, |a| a.cancel());
     }
 
     fn open_picked(&self, bookmark: &str, writable: bool) -> Result<PickedItem, FileError> {
@@ -873,37 +814,11 @@ impl PickedBackend for LinuxPortalPicker {
                 ));
             }
         }
-        let path = bm.path();
-        if !path.exists() {
-            return Err(FileError::new(
-                "E_NOT_FOUND",
-                format!("picked item `{}` no longer exists", path.display()),
-            ));
-        }
-        let lease_id = self.next_lease.fetch_add(1, Ordering::Relaxed) + 1;
-        self.leases
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(lease_id, path.clone());
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Ok(PickedItem {
-            lease_id,
-            bookmark: bookmark.to_owned(),
-            name,
-            is_dir: path.is_dir(),
-            path: Some(path),
-            fd: None,
-        })
+        self.book.open_lease(bm.path(), bookmark)
     }
 
     fn release_picked(&self, lease_id: u64) {
-        self.leases
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&lease_id);
+        self.book.release_lease(lease_id);
     }
 }
 
