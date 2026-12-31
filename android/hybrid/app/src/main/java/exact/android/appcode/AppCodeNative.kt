@@ -28,8 +28,8 @@ internal fun bindKotlinAndroidContext(context: Context) {
     try {
         val bridge = Class.forName("exact.app.JniBridge", true, context.classLoader)
         bridge.getMethod("setAndroidContext", Any::class.java).invoke(null, context.applicationContext)
-    } catch (_: Throwable) {
-        // Non-Kotlin compiled app code (Rust/C) does not ship `exact.app.JniBridge`.
+    } catch (_: ClassNotFoundException) {
+        // An app without `app.kt` does not ship `exact.app.JniBridge`.
     }
 }
 
