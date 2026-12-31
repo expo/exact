@@ -40,6 +40,9 @@ extension UniformPages {
   }
 }
 
+/// Opens the run loop's own transaction, which commits once for all that the frame changes.
+@MainActor func joinRunLoopTransaction() { CATransaction.setValue(true, forKey: "exactJoins") }
+
 /// Opens the GPU on another thread while the app makes its first window.
 @MainActor func prepareRenderer(_ app: UIApplication) {
   if app.applicationState != .background { exact_uniform_prepare() }

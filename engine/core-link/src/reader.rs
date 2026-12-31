@@ -205,6 +205,35 @@ pub fn documents(
             refuse_cover(plan, &node, &refuse)?;
         }
         let page = web.filter(|_| web_page(plan, &node));
+        if matches!(host, "macOS" | "iOS") && web_page(plan, &node) {
+            let page = frame(
+                plan,
+                node,
+                &[Load, Navigate, Message, Close],
+                false,
+                &refuse,
+            )?;
+            if page.messages || page.closes {
+                return Err(refuse(
+                    "exchanges messages only with local documents. Remove `message=` and `close=` from the web page",
+                ));
+            }
+            if setting(plan, &node, PropId::NativeViewProps).is_some() {
+                return Err(refuse("cannot use `fetch=` on a web page. Remove `fetch=`"));
+            }
+            if !page.navigates || !matches!(page.sandbox, Some("" | "allow-scripts")) {
+                return Err(refuse(
+                    r#"with an HTTPS address needs `navigate=` and sandbox="" or sandbox="allow-scripts""#,
+                ));
+            }
+            use exact_core_plan::{node_bindings, BindingKey};
+            if exact_core_plan::presentation::fits_document(plan, &node)
+                || !node_bindings(plan, &node).any(|binding| binding.is_style(StyleId::Height))
+            {
+                return Err(refuse(FITS));
+            }
+            continue;
+        }
         let mut heard = node.handlers.iter().map(|id| plan.handler(id).event);
         if let Some(event) = heard.find(|e| {
             moves && page.is_none() && FRAME_EVENTS[1..].contains(e) && !events.contains(e)
