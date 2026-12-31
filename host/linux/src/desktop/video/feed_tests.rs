@@ -1,5 +1,5 @@
-//! A window that plays what a local server names: two clips, and one on a server that the app
-//! does not read.
+//! Windows that play what a local server names. One has a feed of two clips, and a third on a server
+//! that the app does not read. The other shows three streams, one after the other.
 use super::{stream_tests::Server, View};
 use crate::desktop::{
     layers::tests::{in_app, Hand},
@@ -211,6 +211,67 @@ fn seeded_a_list_plays_the_addresses_of_its_data_and_stops_what_leaves() {
     let name =
         "video::feed_tests::seeded_a_list_plays_the_addresses_of_its_data_and_stops_what_leaves";
     in_app(name, plan, use_feed(server, other), |app, plan| {
+        start::show::<false, _>(app, plan, LaunchUrl::default(), false, |_| {
+            crate::reads::Reads::open()
+        })
+    });
+}
+
+const TURNS: &str = r##"component App:
+  state turn = 1
+  state grown = false
+  action next:
+    turn = turn + 1
+  action grow:
+    grown = true
+  view:
+    column width=300 height=300 align-items="flex-start":
+      text `Turn ${turn}`
+      button "Next" press=next
+      button "Grow" press=grow
+      if turn == 1:
+        video "SERVER/crawl/a/master.m3u8" muted=true -exact-video-start="best" width=1920 height=1080 flex-shrink=0
+      if turn == 2:
+        video "SERVER/brisk/b/master.m3u8" muted=true -exact-video-start="best" width=1920 height=1080 flex-shrink=0
+      if turn == 3:
+        video "SERVER/brisk/c/master.m3u8" muted=true width=(grown ? 1920 : 320) height=(grown ? 1080 : 180) flex-shrink=0
+"##;
+
+async fn use_turns(server: Server) {
+    let hand = Hand::opened("Turn 1").await;
+    let asks = async |turn: &str, ready: &dyn Fn(&[bool]) -> bool| {
+        hand.eventually(|_| {
+            let asked = server.asked.lock().unwrap();
+            let segments = asked
+                .iter()
+                .filter(|p| p.contains(turn) && p.ends_with(".ts"));
+            ready(&segments.map(|p| p.contains("/1080-")).collect::<Vec<_>>())
+        })
+        .await;
+    };
+    // The demuxer reports the rate of a segment before it asks for the next one.
+    asks("/a/", &|large| large.len() > 1 && large[0]).await;
+    // The next video starts low for that rate, and goes up because its own is higher.
+    hand.click("1", "Next").await;
+    asks("/b/", &|large| {
+        large.len() > 1 && !large[0] && large.contains(&true)
+    })
+    .await;
+    // The third stays low for its box until that grows.
+    hand.click("1", "Next").await;
+    asks("/c/", &|large| large.len() > 2 && !large.contains(&true)).await;
+    hand.click("1", "Grow").await;
+    asks("/c/", &|large| large.contains(&true)).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_videos_share_what_they_measured_and_follow_their_boxes() {
+    let server = Server::with(14, data);
+    let plan = contract::compile(&TURNS.replace("SERVER", &server.address)).unwrap();
+    let name = "video::feed_tests::seeded_videos_share_what_they_measured_and_follow_their_boxes";
+    in_app(name, plan, use_turns(server), |app, plan| {
         start::show::<false, _>(app, plan, LaunchUrl::default(), false, |_| {
             crate::reads::Reads::open()
         })
