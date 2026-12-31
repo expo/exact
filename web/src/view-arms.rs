@@ -159,35 +159,40 @@ fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
         return (!used(scope.frame_region(depth)?, field)).then_some(depth);
     }
 
-    // A separate loop can still capture large lists in its parent. Project
-    // only if the row reads none of them, regardless of field order.
-    let mut depth = 0;
-    while plan.region(scope.frame_region(depth)?).kind == RegionKind::When {
-        depth += 1;
-    }
-    let group = scope.frame_region(depth)?;
-    let parent = plan.region(group);
-    if parent.kind != RegionKind::Each {
-        return None;
-    }
-    let load = crate::plan::direct(plan, parent.subject)?;
-    let id = load.args[0] as usize;
-    let ty = match load.op {
-        Opcode::LoadDerive => plan.derives[id].ty,
-        Opcode::LoadSlot => plan.slots[id].ty,
-        _ => return None,
-    };
-    let item = plan.type_(plan.type_(ty).elem?);
-    let mut has_list = false;
-    for (i, field) in item.fields.iter().enumerate() {
-        if plan.type_(plan.field(field).ty).kind == TypeKind::List {
-            if used(group, Some(i as u64)) {
-                return None;
+    // An intervening loop can read the group's list in its own heading
+    // without any of its child rows needing that list.
+    for depth in 0.. {
+        let group = scope.frame_region(depth)?;
+        let parent = plan.region(group);
+        match parent.kind {
+            RegionKind::When => continue,
+            RegionKind::Each => {}
+            _ => return None,
+        }
+        let Some(load) = crate::plan::direct(plan, parent.subject) else {
+            continue;
+        };
+        let id = load.args[0] as usize;
+        let ty = match load.op {
+            Opcode::LoadDerive => plan.derives[id].ty,
+            Opcode::LoadSlot => plan.slots[id].ty,
+            _ => continue,
+        };
+        let item = plan.type_(plan.type_(ty).elem?);
+        let mut has_list = false;
+        for (i, field) in item.fields.iter().enumerate() {
+            if plan.type_(plan.field(field).ty).kind == TypeKind::List {
+                if used(group, Some(i as u64)) {
+                    return None;
+                }
+                has_list = true;
             }
-            has_list = true;
+        }
+        if has_list {
+            return Some(depth);
         }
     }
-    has_list.then_some(depth)
+    None
 }
 
 // A key and body reading only a group label need not compare the entire
