@@ -279,6 +279,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "pane_size",
             "glyph_lines",
             "glyph_lines_styled",
+            "run_fragments",
             "button_symbol_missing",
             "cuts_text",
             "text_baseline",

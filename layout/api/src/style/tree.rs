@@ -90,12 +90,14 @@ impl SimpleTree {
         }
     }
 
-    /// Whether a layout of `parent` can keep the baseline that `k`, a box in it, had before an
+    /// Whether a layout of `parent` can keep the baseline that `k`, a box it asked, had before an
     /// edit, as nobody reads it. Notes so for [`Self::asked_otherwise`].
     pub(crate) fn keeps_old_baseline(&self, k: NodeKey, parent: NodeKey) -> bool {
-        let above = self.node(parent);
-        let is_unread = !reads_baseline(&above.style, &self.node(k).style)
-            && self.unread_in(parent).has_baseline();
+        let (above, node) = (self.node(parent), self.node(k));
+        // Around a box in an inline box, `parent` is the box that lays out the line it stands on.
+        let around = node.parent.map_or(above, |around| self.node(around));
+        let is_unread =
+            !reads_baseline(&around.style, &node.style) && self.unread_in(parent).has_baseline();
         if is_unread {
             above.has_old_baselines.set(true);
             self.any_old_baselines.set(true);

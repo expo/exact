@@ -401,6 +401,31 @@ fn seeded_request_from_a_newer_exact_is_refused() {
 }
 
 #[test]
+fn seeded_request_with_another_package_declaration_is_refused() {
+    use sha2::{Digest, Sha256};
+    let vision = include_bytes!("../../../modules/registry/declarations/vision.json");
+    let same = format!("{:x}", Sha256::digest(vision));
+    let run = |id: &str, hash: &str| {
+        let request = tempfile::NamedTempFile::new().unwrap();
+        let json = serde_json::json!({
+            "app_dir": "", "contract_dts": "", "sources": [], "dev": false,
+            "skip_typecheck": false, "packages": { id: hash }
+        });
+        fs::write(&request, json.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
+            .stdin(fs::File::open(&request).unwrap())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let refused = |id: &str| format!("another declaration of {id}");
+    assert!(run("@exact/vision", "0").contains(&refused("@exact/vision")));
+    assert!(run("@exact/later", &same).contains(&refused("@exact/later")));
+    let why = run("@exact/vision", &same);
+    assert!(!why.contains("another declaration"), "{why}");
+}
+
+#[test]
 fn seeded_tools_missing_refusal_names_tool_directory() {
     let dir = tempfile::tempdir().unwrap();
     let err = Tools::resolve_in(dir.path()).unwrap_err();

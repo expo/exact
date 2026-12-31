@@ -31,7 +31,11 @@ pub(super) struct Libraries {
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     ))]
     services: Arc<std::sync::OnceLock<crate::library_services::AppleServiceConfig>>,
     #[cfg(any(
@@ -39,9 +43,15 @@ pub(super) struct Libraries {
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     ))]
     life_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>>,
+    #[cfg(any(test, exact_app_packages))]
+    packages_mailbox: crate::library_services::CompiledPackageMailbox,
 }
 
 impl Libraries {
@@ -65,7 +75,11 @@ impl Libraries {
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
             services: Arc::default(),
             #[cfg(any(
@@ -73,9 +87,15 @@ impl Libraries {
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
             life_targets: Arc::default(),
+            #[cfg(any(test, exact_app_packages))]
+            packages_mailbox: Arc::default(),
         }
     }
 
@@ -103,7 +123,11 @@ impl Libraries {
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
             services: self.services.clone(),
             #[cfg(any(
@@ -111,9 +135,15 @@ impl Libraries {
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
             life_targets: self.life_targets.clone(),
+            #[cfg(any(test, exact_app_packages))]
+            packages_mailbox: self.packages_mailbox.clone(),
         }
     }
 
@@ -143,6 +173,10 @@ impl Libraries {
             exact_app_library_secrets,
             exact_app_files,
             exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh,
             exact_app_sockets
         ))]
         {
@@ -155,20 +189,38 @@ impl Libraries {
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
-            let config = self.services.get().cloned().unwrap_or_default();
+            #[cfg_attr(not(any(test, exact_app_packages)), allow(unused_mut))]
+            let mut config = self.services.get().cloned().unwrap_or_default();
+            #[cfg(any(test, exact_app_packages))]
+            if config.packages.is_none() {
+                let weak_wake = Arc::downgrade(&self._wake);
+                let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                    if let Some(wake) = weak_wake.upgrade() {
+                        wake.post(false);
+                    }
+                });
+                config.packages = Some((self.packages_mailbox.clone(), wake));
+            }
             #[cfg(any(
                 exact_app_timers,
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
             let staged_targets: Arc<
                 std::sync::Mutex<Vec<exact_library_session::Replies>>,
             > = Arc::default();
-
             self.inner.install(app, &abi::Platform::NONE, |grants| {
                 #[cfg(exact_app_http)]
                 let (make_http, http_closes) = {
@@ -217,7 +269,11 @@ impl Libraries {
                     exact_app_life,
                     exact_app_library_secrets,
                     exact_app_files,
-                    exact_app_background
+                    exact_app_background,
+                    exact_app_packages,
+                    exact_app_platform,
+                    exact_app_streams,
+                    exact_app_refresh
                 ))]
                 let prepared =
                     crate::library_services::PreparedAppleServices::new(grants, &config)?;
@@ -226,7 +282,11 @@ impl Libraries {
                     exact_app_life,
                     exact_app_library_secrets,
                     exact_app_files,
-                    exact_app_background
+                    exact_app_background,
+                    exact_app_packages,
+                    exact_app_platform,
+                    exact_app_streams,
+                    exact_app_refresh
                 ))]
                 let targets = staged_targets.clone();
 
@@ -236,7 +296,11 @@ impl Libraries {
                         exact_app_life,
                         exact_app_library_secrets,
                         exact_app_files,
-                        exact_app_background
+                        exact_app_background,
+                        exact_app_packages,
+                        exact_app_platform,
+                        exact_app_streams,
+                        exact_app_refresh
                     ))]
                     targets
                         .lock()
@@ -248,7 +312,11 @@ impl Libraries {
                         exact_app_life,
                         exact_app_library_secrets,
                         exact_app_files,
-                        exact_app_background
+                        exact_app_background,
+                        exact_app_packages,
+                        exact_app_platform,
+                        exact_app_streams,
+                        exact_app_refresh
                     ))]
                     let mut bundle = prepared.compose(base, replies.clone());
                     #[cfg(not(any(
@@ -256,7 +324,11 @@ impl Libraries {
                         exact_app_life,
                         exact_app_library_secrets,
                         exact_app_files,
-                        exact_app_background
+                        exact_app_background,
+                        exact_app_packages,
+                        exact_app_platform,
+                        exact_app_streams,
+                        exact_app_refresh
                     )))]
                     let mut bundle =
                         exact_library_session::services::ServiceBundle::new(base, replies.clone());
@@ -294,7 +366,11 @@ impl Libraries {
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
             {
                 let new_targets =
@@ -309,6 +385,10 @@ impl Libraries {
             exact_app_library_secrets,
             exact_app_files,
             exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh,
             exact_app_sockets
         )))]
         {
@@ -374,7 +454,11 @@ impl Libraries {
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     ))]
     pub fn install_services(
         &self,
@@ -391,7 +475,11 @@ impl Libraries {
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         ))]
         self.life_targets
             .lock()
@@ -399,6 +487,36 @@ impl Libraries {
             .clear();
     }
 
+    #[cfg(any(test, exact_app_packages))]
+    pub fn take_package_requests(&self) -> Vec<crate::library_services::CompiledPackageRequest> {
+        std::mem::take(
+            &mut *self
+                .packages_mailbox
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    #[cfg(any(test, exact_app_streams))]
+    pub fn drain_streams(
+        &mut self,
+        flush_latest: bool,
+        visit: impl FnMut(exact_library_session::StreamNotice<'_, Ticket>),
+    ) {
+        self.inner.drain_streams(flush_latest, visit);
+    }
+
+    #[cfg(any(test, exact_app_streams))]
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.inner.has_pending_latest_streams()
+    }
+
+    #[cfg(any(test, exact_app_refresh))]
+    pub fn take_refreshes(&mut self) -> Vec<String> {
+        self.inner.take_refreshes()
+    }
+
+    /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.
     pub fn take(&mut self, calls: &mut Batch) {
         self.inner.take(calls, |cap| Interim::info(cap).ticket);
     }

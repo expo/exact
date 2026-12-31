@@ -141,6 +141,9 @@ pub(crate) fn script(
         instances && crate::component_factories::mounts_tasks(plan, &instance_slots);
     let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
+    plan.facts
+        .open_row_edits
+        .set(crate::tx_opt::open_row_edits(plan, development, census));
     let reached = slots(plan);
     if let Some(continuation) = authored.filter(|original| original.facts.cold_region.is_some()) {
         if reached != slots(continuation) {
@@ -647,7 +650,12 @@ pub(crate) fn script(
         )?;
         let mut template = plan.facts.replies.transport(plan, template, launch)?;
         if transport.pictures {
-            template.before("function release(){", include_str!("pictures.js"))?;
+            let pictures = crate::control_emission::select_template(
+                include_str!("pictures.js"),
+                "decoder",
+                crate::image_decoder::selected(plan),
+            );
+            template.before("function release(){", &pictures)?;
             template.after("function release(){", "dropPictures();")?;
         }
         let mut runtime = transaction_with_requests(
@@ -660,7 +668,7 @@ pub(crate) fn script(
             plan.facts
                 .drawings
                 .enabled()
-                .then(|| crate::drawing::runtime(&plan.facts.drawings))
+                .then(|| crate::drawing::runtime(plan))
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
         )?;
@@ -997,7 +1005,7 @@ pub(crate) fn script(
         crate::bindings::index_rows(&mut dom, true, count_scans)?;
     }
     stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
-    dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
+    dom = crate::viewport_list::dom(plan, dom, &range_retire, row_hooks.after_patch)?;
     if !ordered {
         dom = crate::viewport_list::preserve(plan, dom, &row_hooks)?;
     }

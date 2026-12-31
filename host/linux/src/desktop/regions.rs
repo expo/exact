@@ -25,10 +25,15 @@ pub fn present<H: crate::Http + Send + 'static>(
         dev: app.dev,
         sample_failure: Some(failure),
         ..super::Options::of(&plan)
-    };
-    let start = super::worker::work::<false, _, H>(plan, false, catalogue, move |_| {
-        Ok((app.images, (), provider))
-    });
+    }
+    .linked_motion(&plan);
+    let reorder = options.reorder;
+    let start = super::worker::work::<{ super::LINKED_MOTION }, _, H>(
+        plan,
+        reorder,
+        catalogue,
+        move |_| Ok((app.images, (), provider)),
+    );
     super::window(app.name, options, start)
 }
 

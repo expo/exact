@@ -70,6 +70,41 @@ typedef union {
 /* Calling convention of build-generated direct functions (0 = ok, non-zero = exception). */
 typedef int32_t (*exact_direct_fn)(const exact_direct_arg *args, void *out);
 
+/* Borrowed host handles passed to an exact_main_fn callback running on the host's main thread.
+ * Every handle pointer in this struct is valid ONLY while exact_main_fn is executing; never retain,
+ * copy out, or use any handle after the callback returns. */
+typedef struct {
+    uint32_t size;          /* sizeof(exact_platform_handles) */
+    uint32_t platform_kind; /* EXACT_PLATFORM_* */
+    /* Android: JavaVM *, class loader jobject, Application jobject, current Activity jobject (or NULL). */
+    void *java_vm;
+    void *class_loader;
+    void *android_application;
+    void *android_activity;
+    /* iOS: unretained UIWindowScene *, UIWindow *, UIViewController * (NULL when absent). */
+    void *ios_window_scene;
+    void *ios_window;
+    void *ios_view_controller;
+    /* macOS: unretained NSWindow * (NULL when absent). */
+    void *macos_window;
+    /* Windows: HWND (NULL when absent). */
+    void *windows_hwnd;
+    /* Linux: GtkWindow * (NULL when absent). */
+    void *linux_gtk_window;
+} exact_platform_handles;
+
+/* Callback executed on the host's main thread. Borrowed handles in `handles` expire on return. */
+typedef void (*exact_main_fn)(void *user_data, const exact_platform_handles *handles);
+/* Destructor invoked once if the main-thread request is cancelled or refused before `run` executes. */
+typedef void (*exact_main_drop_fn)(void *user_data);
+
+/* Payload carried inside the handle-0 view of an EXACT_PLATFORM_MAIN work record. */
+typedef struct {
+    exact_main_fn run;
+    exact_main_drop_fn drop_ctx;
+    void *user_data;
+} exact_main_closure;
+
 /* BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15) */
 #define EXACT_LIBRARY_VERSION 1
 #define EXACT_SESSION 0 /* Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3). */
@@ -100,6 +135,10 @@ enum {
     EXACT_FILE_RESULT = 25, /* request, ok, optional data view place, metadata value, error code, error message */
     EXACT_FILE_CHANGED = 26, /* watch id, change kind (EXACT_FILE_CHANGE_*), path */
     EXACT_BG_RESULT = 27, /* request, ok, value, error code, error message */
+    EXACT_PACKAGE_RESULT = 60, /* request, ok, value, view places, error code, error message */
+    EXACT_PACKAGE_EVENT = 61, /* sub id, kind (EXACT_PKG_EVENT_*), payload value, view places, error code, error message */
+    EXACT_PLATFORM_MAIN_RESULT = 62, /* request, ok, error code, error message */
+    EXACT_STREAM_DEMAND = 63, /* call, credits granted for an every-value stream */
     EXACT_HTTP_HEAD = 30, /* request, status, headers (list of [name, value]) */
     EXACT_HTTP_CHUNK = 31, /* request, optional chunk view place, done (bool) */
     EXACT_HTTP_BODY_WANT = 32, /* request, max_bytes */
@@ -132,6 +171,16 @@ enum {
     EXACT_SECRET = 24, /* call (or EXACT_SESSION), request, action (EXACT_SECRET_*), key, optional data view place, options list */
     EXACT_FILE = 25, /* call (or EXACT_SESSION), request, action (EXACT_FILE_*), arg, optional data view place, extra value */
     EXACT_BG = 27, /* call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value */
+    EXACT_PACKAGE_CALL = 60, /* call (or EXACT_SESSION), request, package, operation, args value, view places */
+    EXACT_PACKAGE_SUBSCRIBE = 61, /* call (or EXACT_SESSION), sub id, package, event or stream name, args value, view places */
+    EXACT_PACKAGE_UNSUBSCRIBE = 62, /* sub id to cancel */
+    EXACT_PLATFORM_MAIN = 63, /* call (or EXACT_SESSION), request, closure view place */
+    EXACT_STREAM_OPEN = 64, /* call, kind (EXACT_STREAM_*), capacity */
+    EXACT_STREAM_EMIT = 65, /* call, value */
+    EXACT_STREAM_EMIT_VIEW = 66, /* call, view place, is_bytes */
+    EXACT_STREAM_EMIT_HANDLE = 67, /* call, kept handle, is_bytes */
+    EXACT_STREAM_END = 68, /* call */
+    EXACT_REFRESH = 69, /* list of resource source names (empty refreshes all sources owned by this library) */
     EXACT_HTTP_OPEN = 30, /* call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit), report_progress (bool) */
     EXACT_HTTP_READ = 31, /* request to pull the next response chunk */
     EXACT_HTTP_BODY_CHUNK = 32, /* request, optional chunk view place, eof (bool) */
@@ -216,6 +265,28 @@ enum {
     EXACT_BG_REGISTER = 2, /* register a recurring background refresh or processing task */
     EXACT_BG_REQUEST = 3, /* request one-shot execution of a declared background task */
     EXACT_BG_UNREGISTER = 4 /* cancel and unregister a scheduled background task */
+};
+
+enum {
+    EXACT_PKG_EVENT_ITEM = 1, /* one package event or stream item arrived */
+    EXACT_PKG_EVENT_END = 2, /* package event or stream ended cleanly */
+    EXACT_PKG_EVENT_ERROR = 3 /* package event or stream ended with an error */
+};
+
+enum {
+    EXACT_PLATFORM_HOSTLESS = 0, /* hostless exact test session */
+    EXACT_PLATFORM_IOS = 1, /* iOS UIKit host */
+    EXACT_PLATFORM_MACOS = 2, /* macOS AppKit host */
+    EXACT_PLATFORM_ANDROID = 3, /* Android Activity or Application host */
+    EXACT_PLATFORM_WINDOWS = 4, /* Windows Win32 host */
+    EXACT_PLATFORM_LINUX = 5, /* Linux GTK4 host */
+    EXACT_PLATFORM_WEB = 6, /* Web browser host */
+    EXACT_PLATFORM_WATCHOS = 7 /* watchOS host */
+};
+
+enum {
+    EXACT_STREAM_LATEST = 1, /* latest-value stream coalesced to display frames without backpressure */
+    EXACT_STREAM_EVERY = 2 /* every-value lossless stream with explicit consumer demand */
 };
 
 enum {

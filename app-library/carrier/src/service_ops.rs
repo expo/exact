@@ -9,9 +9,16 @@ use crate::{
     },
     Replies, Table, Token,
 };
-use exact_library_abi::{event, work};
+use exact_library_abi::{self as abi, event, pkg_event, work};
 use exact_plan::Value;
-use std::{rc::Rc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 /// Wall clock, monotonic clock, and 256 bits of per-turn entropy delivered in `EXACT_CLOCK`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +133,147 @@ pub struct BgReply {
     pub value: Vec<u8>,
 }
 
+/// Decoded `EXACT_PACKAGE_CALL` work record.
+#[derive(Clone)]
+pub struct PackageCallRequest {
+    pub package: String,
+    pub operation: String,
+    /// Encoded `exact_plan::Value` bytes (typically a list of 0 or 1 options record).
+    pub args: Vec<u8>,
+    /// Sidecar byte arrays referenced by `"@0"`, `"@1"`, ... placeholders in `args`.
+    pub views: Vec<Table>,
+}
+
+/// Reply payload for `EXACT_PACKAGE_RESULT`.
+#[derive(Clone)]
+pub struct PackageReply {
+    /// Encoded `exact_plan::Value` bytes.
+    pub value: Vec<u8>,
+    /// Optional sidecar byte arrays referenced by `"@0"`, `"@1"`, ... in `value`.
+    pub views: Vec<Table>,
+}
+
+/// Decoded `EXACT_PACKAGE_SUBSCRIBE` work record.
+#[derive(Clone)]
+pub struct PackageSubscribeRequest {
+    pub package: String,
+    pub event: String,
+    pub args: Vec<u8>,
+    pub views: Vec<Table>,
+}
+
+/// Package event or stream notification delivered in `EXACT_PACKAGE_EVENT`.
+#[derive(Clone)]
+pub struct PackageEvent {
+    pub sub_id: u64,
+    pub kind: u8,
+    pub payload: Vec<u8>,
+    pub views: Vec<Table>,
+    pub error: Option<ServiceError>,
+}
+
+/// RAII wrapper around an `EXACT_PLATFORM_MAIN` closure.
+///
+/// Guarantees that `user_data` is consumed **exactly once**: either via [`Self::run_with`] on the
+/// host's main thread, or via `drop_ctx` if dropped without running (cancellation, unsupported
+/// host, or session teardown).
+pub struct MainClosure {
+    raw: abi::MainClosureRaw,
+    cancelled: Arc<AtomicBool>,
+    done: bool,
+}
+
+// SAFETY: The SDK requires `F: FnOnce(&Platform<'_>) -> R + Send + 'static` and C callers
+// contract that `user_data` may be invoked on the host's main thread or dropped from any thread.
+unsafe impl Send for MainClosure {}
+
+impl MainClosure {
+    /// Creates a [`MainClosure`] from a validated [`abi::MainClosureRaw`].
+    ///
+    /// # Safety
+    /// `raw.run` and `raw.drop_ctx` must be valid function pointers for `raw.user_data`, and
+    /// ownership of `raw.user_data` transfers exclusively to this wrapper.
+    pub unsafe fn from_raw_abi(raw: abi::MainClosureRaw) -> Self {
+        Self {
+            raw,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            done: false,
+        }
+    }
+
+    /// Returns a thread-safe cancel handle that prevents [`Self::run_with`] from invoking the
+    /// closure if set before it starts (`Drop` will invoke `drop_ctx` once instead).
+    pub fn cancel_handle(&self) -> Arc<AtomicBool> {
+        self.cancelled.clone()
+    }
+
+    /// Invokes the closure synchronously on the host's main thread with borrowed `handles`, unless
+    /// cancelled beforehand via [`Self::cancel_handle`].
+    pub fn run_with(mut self, handles: &abi::PlatformHandles) {
+        if self.cancelled.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.done = true;
+        // SAFETY: `self.done = true` prevents `Drop` from calling `drop_ctx`; `handles` stays
+        // alive for the synchronous duration of this call.
+        unsafe {
+            (self.raw.run)(self.raw.user_data, handles);
+        }
+    }
+
+    /// Moves ownership to a raw heap pointer for crossing C/Swift/JNI FFI boundaries.
+    /// Must be reclaimed exactly once via [`Self::from_boxed_raw`].
+    pub fn into_boxed_raw(self) -> *mut Self {
+        Box::into_raw(Box::new(self))
+    }
+
+    /// Reclaims a pointer created by [`Self::into_boxed_raw`].
+    ///
+    /// # Safety
+    /// `ptr` must have come from [`Self::into_boxed_raw`] and must not be reclaimed twice.
+    pub unsafe fn from_boxed_raw(ptr: *mut Self) -> Self {
+        *unsafe { Box::from_raw(ptr) }
+    }
+}
+
+impl Drop for MainClosure {
+    fn drop(&mut self) {
+        if !self.done {
+            self.done = true;
+            // SAFETY: `run_with` was never called, so `drop_ctx` frees `user_data` once.
+            unsafe {
+                (self.raw.drop_ctx)(self.raw.user_data);
+            }
+        }
+    }
+}
+
+/// Kind of Contract stream opened by a compiled source (`EXACT_STREAM_OPEN`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamKind {
+    Latest,
+    Every { capacity: u32 },
+}
+
+/// One sample pushed from a compiled stream (`EXACT_STREAM_EMIT*`).
+#[derive(Clone)]
+pub enum StreamSample {
+    /// Plan-encoded value bytes.
+    Bytes(Vec<u8>),
+    /// IBSL v1 table handle borrowed without copying.
+    Table(Table),
+    /// Raw opaque bytes handle borrowed without copying.
+    RawBytes(Table),
+}
+
+/// Lifecycle and sample events emitted by a streaming source call.
+pub enum StreamEvent {
+    Opened { kind: StreamKind },
+    Sample(StreamSample),
+    Ended,
+    Failed(crate::Failure),
+}
+
 /// Service operation dispatched from the carrier thread to [`crate::Services::service`].
 pub enum ServiceOp {
     TimerSet {
@@ -157,6 +305,24 @@ pub enum ServiceOp {
     Bg {
         token: Token,
         req: BgRequest,
+    },
+    PackageCall {
+        token: Token,
+        req: PackageCallRequest,
+    },
+    PackageSubscribe {
+        opening: u64,
+        call: u64,
+        sub_id: u64,
+        req: PackageSubscribeRequest,
+    },
+    PackageUnsubscribe {
+        opening: u64,
+        sub_id: u64,
+    },
+    PlatformMain {
+        token: Token,
+        closure: MainClosure,
     },
     HttpOpen {
         token: Token,
@@ -212,6 +378,8 @@ pub enum ServiceReply {
     Secret(Result<SecretReply, ServiceError>),
     File(Result<FileReply, ServiceError>),
     Bg(Result<BgReply, ServiceError>),
+    Package(Result<PackageReply, ServiceError>),
+    PlatformMain(Result<(), ServiceError>),
     Transfer(Result<TransferReply, ServiceError>),
 }
 
@@ -230,6 +398,28 @@ pub fn refuse_unsupported_service(replies: &Replies, op: ServiceOp, reason: &str
         }
         ServiceOp::Bg { token, .. } => {
             replies.give_service(token, ServiceReply::Bg(Err(err())));
+        }
+        ServiceOp::PackageCall { token, .. } => {
+            replies.give_service(token, ServiceReply::Package(Err(err())));
+        }
+        ServiceOp::PackageSubscribe {
+            opening, sub_id, ..
+        } => {
+            replies.push_package_event(
+                opening,
+                PackageEvent {
+                    sub_id,
+                    kind: pkg_event::ERROR,
+                    payload: Vec::new(),
+                    views: Vec::new(),
+                    error: Some(err()),
+                },
+            );
+        }
+        ServiceOp::PlatformMain { token, closure } => {
+            // Dropping `closure` runs `drop_ctx` once before delivering the refusal.
+            drop(closure);
+            replies.give_service(token, ServiceReply::PlatformMain(Err(err())));
         }
         ServiceOp::HttpOpen { token, .. } => {
             replies.push_http(
@@ -280,7 +470,8 @@ pub fn refuse_unsupported_service(replies: &Replies, op: ServiceOp, reason: &str
         | ServiceOp::HttpBodyChunk { .. }
         | ServiceOp::HttpCancel { .. }
         | ServiceOp::WsRead { .. }
-        | ServiceOp::WsClose { .. } => {}
+        | ServiceOp::WsClose { .. }
+        | ServiceOp::PackageUnsubscribe { .. } => {}
     }
 }
 
@@ -316,6 +507,24 @@ pub(crate) enum ServiceWork {
         request: u64,
         req: BgRequest,
     },
+    PackageCall {
+        call: u64,
+        request: u64,
+        req: PackageCallRequest,
+    },
+    PackageSubscribe {
+        call: u64,
+        sub_id: u64,
+        req: PackageSubscribeRequest,
+    },
+    PackageUnsubscribe {
+        sub_id: u64,
+    },
+    PlatformMain {
+        call: u64,
+        request: u64,
+        closure: MainClosure,
+    },
 }
 
 fn whole(value: &Value) -> Option<u64> {
@@ -342,6 +551,37 @@ fn opt_view(value: &Value, views: &[Table]) -> Option<Option<Table>> {
         }
         _ => None,
     }
+}
+
+fn view_list(value: &Value, views: &[Table]) -> Option<Vec<Table>> {
+    let Value::List(items) = value else {
+        return None;
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let idx = usize::try_from(whole(item)?).ok()?;
+        out.push(views.get(idx)?.clone());
+    }
+    Some(out)
+}
+
+fn decode_main_closure(place: &Value, views: &[Table]) -> Option<MainClosure> {
+    let idx = usize::try_from(whole(place)?).ok()?;
+    let bytes = views.get(idx)?.bytes();
+    if bytes.len() != std::mem::size_of::<abi::MainClosureRaw>() {
+        return None;
+    }
+    // Validate function pointers are non-null before constructing `MainClosureRaw`.
+    let words = std::mem::size_of::<usize>();
+    let run_addr = usize::from_ne_bytes(bytes[0..words].try_into().ok()?);
+    let drop_addr = usize::from_ne_bytes(bytes[words..2 * words].try_into().ok()?);
+    if run_addr == 0 || drop_addr == 0 {
+        return None;
+    }
+    // SAFETY: Length matches `MainClosureRaw`, both function pointers are non-null, and the
+    // library packed `exact_main_closure` into this handle-0 view transferring ownership.
+    let raw = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<abi::MainClosureRaw>()) };
+    Some(unsafe { MainClosure::from_raw_abi(raw) })
 }
 
 fn decode_secret_options(value: &Value) -> Option<SecretOptionsWire> {
@@ -434,6 +674,42 @@ pub(crate) fn decode_service_work(
                 task_id: text(task_id)?,
                 extra: extra.to_bytes(),
             },
+        },
+        (work::PACKAGE_CALL, [call, request, package, operation, args, view_places]) => {
+            ServiceWork::PackageCall {
+                call: whole(call)?,
+                request: whole(request)?,
+                req: PackageCallRequest {
+                    package: text(package)?,
+                    operation: text(operation)?,
+                    args: args.to_bytes(),
+                    views: view_list(view_places, views)?,
+                },
+            }
+        }
+        (work::PACKAGE_SUBSCRIBE, [call, sub_id, package, event_name, args, view_places]) => {
+            let sub_id = whole(sub_id)?;
+            if sub_id == 0 {
+                return None;
+            }
+            ServiceWork::PackageSubscribe {
+                call: whole(call)?,
+                sub_id,
+                req: PackageSubscribeRequest {
+                    package: text(package)?,
+                    event: text(event_name)?,
+                    args: args.to_bytes(),
+                    views: view_list(view_places, views)?,
+                },
+            }
+        }
+        (work::PACKAGE_UNSUBSCRIBE, [sub_id]) => ServiceWork::PackageUnsubscribe {
+            sub_id: whole(sub_id)?,
+        },
+        (work::PLATFORM_MAIN, [call, request, closure_place]) => ServiceWork::PlatformMain {
+            call: whole(call)?,
+            request: whole(request)?,
+            closure: decode_main_closure(closure_place, views)?,
         },
         _ => return None,
     })
@@ -557,6 +833,53 @@ pub(crate) fn encode_service_reply(
             ])
             .to_bytes(),
         },
+        ServiceReply::Package(res) => match res {
+            Ok(ok) => {
+                let places = ok
+                    .views
+                    .into_iter()
+                    .map(|t| Value::Number(add_view(t) as f64))
+                    .collect();
+                Value::list(vec![
+                    Value::Number(f64::from(event::PACKAGE_RESULT)),
+                    Value::Number(request as f64),
+                    Value::Bool(true),
+                    decode_or_unit(&ok.value),
+                    Value::List(places),
+                    Value::str(""),
+                    Value::str(""),
+                ])
+                .to_bytes()
+            }
+            Err(err) => Value::list(vec![
+                Value::Number(f64::from(event::PACKAGE_RESULT)),
+                Value::Number(request as f64),
+                Value::Bool(false),
+                Value::Unit,
+                Value::list(Vec::new()),
+                Value::str(&err.code),
+                Value::str(&err.message),
+            ])
+            .to_bytes(),
+        },
+        ServiceReply::PlatformMain(res) => match res {
+            Ok(()) => Value::list(vec![
+                Value::Number(f64::from(event::PLATFORM_MAIN_RESULT)),
+                Value::Number(request as f64),
+                Value::Bool(true),
+                Value::str(""),
+                Value::str(""),
+            ])
+            .to_bytes(),
+            Err(err) => Value::list(vec![
+                Value::Number(f64::from(event::PLATFORM_MAIN_RESULT)),
+                Value::Number(request as f64),
+                Value::Bool(false),
+                Value::str(&err.code),
+                Value::str(&err.message),
+            ])
+            .to_bytes(),
+        },
         ServiceReply::Transfer(res) => match res {
             Ok(ok) => Value::list(vec![
                 Value::Number(f64::from(event::TRANSFER_RESULT)),
@@ -578,4 +901,34 @@ pub(crate) fn encode_service_reply(
             .to_bytes(),
         },
     }
+}
+
+pub(crate) fn encode_package_event(
+    ev: PackageEvent,
+    add_view: &mut impl FnMut(Table) -> u64,
+) -> Vec<u8> {
+    let payload = if ev.payload.is_empty() {
+        Value::Unit
+    } else {
+        Value::from_bytes(&ev.payload).unwrap_or(Value::Unit)
+    };
+    let places = ev
+        .views
+        .into_iter()
+        .map(|t| Value::Number(add_view(t) as f64))
+        .collect();
+    let (code, msg) = match &ev.error {
+        Some(err) => (err.code.as_str(), err.message.as_str()),
+        None => ("", ""),
+    };
+    Value::list(vec![
+        Value::Number(f64::from(event::PACKAGE_EVENT)),
+        Value::Number(ev.sub_id as f64),
+        Value::Number(f64::from(ev.kind)),
+        payload,
+        Value::List(places),
+        Value::str(code),
+        Value::str(msg),
+    ])
+    .to_bytes()
 }

@@ -205,6 +205,23 @@ pub(crate) fn field_name(raw: &str) -> Checked<String> {
     crate::projection::props::data_name(raw)
 }
 
+// A live hint can switch to a size absent from the first document.
+fn hint_rules(plan: &Plan, name: &str, value: &Entry) -> Checked<()> {
+    if let Some((_, yes, no)) = value.choice.as_deref() {
+        hint_rules(plan, name, yes)?;
+        return hint_rules(plan, name, no);
+    }
+    let text = value
+        .value
+        .as_ref()
+        .and_then(format::text)
+        .ok_or("expected a choice between hint sizes")?;
+    match text {
+        Some(text) => part_rule(plan, name, &text),
+        None => Ok(()),
+    }
+}
+
 fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {
     if name
         .strip_prefix("data-")
@@ -230,6 +247,9 @@ fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {
             }
         },
         None => {
+            if name.strip_prefix("data-") == Some(contract_lower::dataset::HINT_SIZE_KEY) {
+                hint_rules(plan, name, &value)?;
+            }
             Helper::Data.require(plan);
             if name.starts_with("--") {
                 format!("$customValue({})", value.js)

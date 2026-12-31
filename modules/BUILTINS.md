@@ -710,8 +710,7 @@ a call that can run there.
 In a standalone iOS or macOS app without a collection, either ID can name a
 [`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element)
 outside the window. On iOS, the app must be built from source and cannot have
-`surfaces`, `worlds`, a shader canvas or a Canvas drawer. On macOS, it needs
-the default AppKit renderer. For example,
+`surfaces`, `worlds`, a shader canvas or a Canvas drawer. For example,
 `template id="report" width=360 scale=2:` around a report component produces a
 picture 720 pixels wide at the full height of its content. Other hosts require
 a visible element for a picture.
@@ -1477,6 +1476,29 @@ if the start is negative or the resulting part is empty.
 - `ended` fires each time a part ends and does not repeat. If no other
   part is set by then, the video first pauses on the last frame. It goes
   on when you set a new part.
+
+In a standalone iOS or macOS app, use `-exact-video-cuts` when you know
+the cuts before playback starts. The player prepares picture and sound
+together, so it can skip a section without stopping to seek. This preview
+plays seconds 1–5 and 7–10 of a local file.
+
+```contract
+component App:
+  view:
+    video "assets/character.mp4" -exact-video-cuts="1:5,7:10" autoplay=true width=320 height=180
+```
+
+Each pair gives a start and an exclusive end in seconds. Use increasing,
+non-overlapping parts within the file. You can bind the list to a string.
+Changing it starts a new preview. Leave out `startTime`, `endTime`, `loop`,
+`controls`, `metadata` and `-exact-video-start`.
+
+Each cut sends `ended`. A join needs no new `playing` or `seeked`.
+`timeupdate`, `playing`, `currentTime` and `fastSeek` use seconds in the
+original file. `durationchange` gives the length of that file. A seek into
+a gap lands at the next cut. A seek to or past the last end reports that
+end and shows the last frame of the cut. A list from data that the player
+cannot use sends `error`.
 
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.

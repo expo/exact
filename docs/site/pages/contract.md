@@ -886,6 +886,22 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
+For a long feed, put the keyed loop in the component and pass the messages as a prop. Set a positive height in points directly on the list, as in `height=88`, so the two feeds can share the list body. Each keeps its own scroll position, even when both show a message with the same key.
+
+```contract
+component App:
+  view:
+    column:
+      Feed(messages=["Hello", "Lunch?", "See you at two"])
+      Feed(messages=["Hello", "On my way", "Running late"])
+
+component Feed(messages: string[]):
+  view:
+    list(virtualized=true, height=88, estimated-item-height=44):
+      for message in messages key=message:
+        text(message, height=44)
+```
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
@@ -1436,7 +1452,7 @@ component App:
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
 - For a list, give the resource only the items on screen. By default each one makes a request, even when it comes back into the list.
-- The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On Linux, [a decoder in one of the app's modules](platforms/linux.md#show-heic-and-avif-photos) reads the formats that the computer cannot.
+- The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On [Linux](platforms/linux.md#show-heic-and-avif-photos), [Windows](platforms/windows.md#use-a-rust-crate) and [the web](../../@main/modules/AUTHORING.md#decode-pictures-on-the-web), a decoder in one of the app's modules reads the formats that the host cannot. Such a picture can have 8 MiB.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
@@ -2067,7 +2083,7 @@ A row can follow a value from its parent. In `task follow key=selected:` with th
 
 A `change` task does not run in the same step as the action that changed its key. The app runs it right after. In a test, write `clock settle` after the `tap`, because [`clock data`](testing.md) lands replies and runs no timers.
 
-`every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
+`every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. `change(action)` calls it when the task starts and again after the value of `key=` changes. To do nothing the first time, let the action compare the key with a state that holds the last one it handled. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state. A task holds one timer: for two `after` lines, write two tasks.
 
 ```contract
 component App:

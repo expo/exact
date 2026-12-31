@@ -87,7 +87,7 @@ export const sections: NavSection[] = [
         route: 'packages',
         path: '/docs/packages',
         source: '@main/modules/PACKAGES.md',
-        description: 'Call standard packages from Contract and follow changes such as the angle of a folding screen.',
+        description: 'Call standard packages from Contract to check age requirements on iOS or follow the angle of a folding screen.',
       },
       {
         route: 'builtins',
@@ -453,7 +453,7 @@ export const sections: NavSection[] = [
         route: 'platformLinux',
         path: '/docs/platforms/linux',
         source: 'site/pages/platforms/linux.md',
-        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window and package it for Debian.',
+        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window, show reminders and package it for Debian.',
       },
       {
         route: 'platformWindows',

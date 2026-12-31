@@ -103,6 +103,29 @@ fn refused(view: &str, hint: &str, mapped: bool) {
     );
 }
 
+#[test]
+fn video_cuts_refuse_conflicting_settings_and_invalid_intervals() {
+    let video = |list: &str| format!(r#"video "assets/clip.mp4" -exact-video-cuts="{list}""#);
+    for setting in [
+        "startTime=1",
+        "endTime=4",
+        "loop=true",
+        "controls=true",
+        r#"metadata=MediaMetadata(title="Film", artist="", album="", artwork="")"#,
+        r#"-exact-video-start="best""#,
+    ] {
+        let (name, _) = setting.split_once('=').unwrap();
+        refused(
+            &format!("{} {setting}", video("1:5,7:10")),
+            &format!("Remove `{name}` to play a list with `-exact-video-cuts`"),
+            false,
+        );
+    }
+    for list in ["", "1", "-1:2", "1:1", "3:2", "1:3,2:4", "1:inf", "0:2,"] {
+        refused(&video(list), "increasing, non-overlapping", false);
+    }
+}
+
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
     "277fac6382a6bdb200046e77064cfef8d7116f68553bd284acd0a47de0704fac",

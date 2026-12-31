@@ -16,6 +16,9 @@ mod fit;
 mod hyphens;
 pub use hyphens::{Divide, LabelBreaks, DIVIDES_WORDS};
 
+mod fragments;
+use exact_core::layout_seam::driver::PlacedRuns;
+
 /// Session-local slot populated once by [`attach_shaper`] before the first layout turn.
 pub(crate) type LateShaperSlot = Rc<RefCell<Option<Rc<RefCell<dyn Shaper>>>>>;
 
@@ -75,6 +78,8 @@ pub(crate) struct InlineState {
     pub(crate) shaper: Rc<RefCell<dyn Shaper>>,
     // Only drivers with a shaper link the glyph encoder and width search (P9).
     pub(crate) glyph_lines: fn(&CoreLayoutDriver, SlotId, u8) -> Option<String>,
+    pub(crate) run_fragments:
+        fn(&CoreLayoutDriver, SlotId, &[(SlotId, Range<usize>)]) -> Option<PlacedRuns>,
     pub(crate) tight_width: fn(&CoreLayoutDriver, SlotId, i32, i32) -> Option<i32>,
     pub(crate) env_revision: u64,
     inline_box: Rc<BoxStyle>,
@@ -92,6 +97,7 @@ impl InlineState {
             shows_every_text,
             label_breaks,
             glyph_lines: CoreLayoutDriver::encode_slot_glyph_lines,
+            run_fragments: CoreLayoutDriver::fragments_of_runs,
             tight_width: CoreLayoutDriver::compute_tight_text_width,
             env_revision: 0,
             inline_box: Rc::new(BoxStyle {
@@ -494,6 +500,23 @@ fn tightened(line: &LineRecord, width: i32, rtl: bool) -> LineRecord {
     line
 }
 
+/// The lines where they are drawn, if that is not where the paragraph has them.
+fn moved_lines(
+    style: &ComputedStyle,
+    lines: &[LineRecord],
+    end: usize,
+    width: i32,
+) -> Option<Vec<LineRecord>> {
+    let shift = item_shift(style, lines, end, width);
+    if shift != 0 {
+        return Some(lines.iter().map(|line| shifted(line, shift)).collect());
+    }
+    let [line] = lines else { return None };
+    let wide = cuts_one_line(style) && width > 0 && line.used.raw() > width;
+    let rtl = style.direction == exact_core::style_ir::Direction::Rtl;
+    (wide && tightens(style, line, width)).then(|| vec![tightened(line, width, rtl)])
+}
+
 /// A line without the letters around its middle that have to give way to the ellipsis there. A letter
 /// stays with its marks.
 fn cut_middle(line: &LineRecord, marker: &ClampedEllipsis, rtl: bool) -> LineRecord {
@@ -726,6 +749,22 @@ pub(crate) fn encode_glyph_lines(
     exact_scene::exgl::encode_base64(&exact_scene::exgl::encode_v3(&doc))
 }
 
+/// Whether a text that does not break ends in an ellipsis where its line is too wide.
+fn cuts_one_line(style: &ComputedStyle) -> bool {
+    let typo = style.typography();
+    typo.clamp == 0 && typo.whitespace == 2 && style.overflow[0] == 1 && typo.overflow != 0
+}
+
+/// The insets of a text at the left and right, and the width between them.
+fn line_box(meta: &super::NodeMeta) -> ([i32; 2], i32) {
+    let (left, right) = match meta.interior.as_deref() {
+        Some(LayoutInterior::FieldInsets([_, right, _, left])) => (*left, *right),
+        _ => (0, 0),
+    };
+    let width = meta.size.width.raw() - left.saturating_add(right);
+    ([left, right], width.max(0))
+}
+
 /// A full last line need not be the end of the paragraph.
 pub(super) fn clamped(lines: &[LineRecord], limit: usize, end: impl FnOnce() -> usize) -> bool {
     limit > 0 && lines.len() == limit && lines.last().is_some_and(|line| line.source.end < end())
@@ -807,6 +846,10 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.leaf_stale = false;
             self.sync_slot_inline_text(id)?;
+            // The text can change back in the turn. Then no layout follows to report its lines.
+            let kept = self.job.accepted_fragment(key);
+            let lines = kept.and_then(|it| self.job.arena().borrow(it).lines);
+            self.record_inline_lines(id, lines);
         } else {
             self.clear_inline_on_kind(id, key, kind, style);
             self.refresh_leaf(id, key);
@@ -1140,38 +1183,20 @@ impl CoreLayoutDriver {
             return None;
         }
         let clamp_limit = typo.clamp as usize;
-        let single_line_ellipsis = clamp_limit == 0
-            && typo.whitespace == 2
-            && meta.style.overflow[0] == 1
-            && typo.overflow != 0;
-        let (left, right) = match meta.interior.as_deref() {
-            Some(LayoutInterior::FieldInsets([_, right, _, left])) => (*left, *right),
-            _ => (0, 0),
-        };
+        let ([left, right], width) = line_box(meta);
         let insets = left.saturating_add(right);
-        let width = (meta.size.width.raw() - insets).max(0) as f32 / 64.;
+        let width = width as f32 / 64.;
         let env_rev = inline.env_revision;
         let shaper_rc = &inline.shaper;
         let encode = |records: &[LineRecord]| {
             let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
-            let single_line_overflow = single_line_ellipsis
+            let units = (width * 64.) as i32;
+            let moved = moved_lines(&meta.style, records, source_text.len(), units);
+            let records = moved.as_deref().unwrap_or(records);
+            let single_line_overflow = cuts_one_line(&meta.style)
                 && width > 0.
                 && records.len() == 1
                 && records[0].used.raw() as f32 / 64. > width;
-            let units = (width * 64.) as i32;
-            let shift = item_shift(&meta.style, records, source_text.len(), units);
-            let moved: Vec<_>;
-            let records = if shift == 0 {
-                records
-            } else {
-                moved = records.iter().map(|line| shifted(line, shift)).collect();
-                &moved
-            };
-            if single_line_overflow && tightens(&meta.style, &records[0], units) {
-                let line = [tightened(&records[0], units, rtl)];
-                let marks = default_decorations;
-                return encode_glyph_lines(&line, size, marks, source_text, rtl, &run_styles, None);
-            }
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let lang = self.language(meta.style.typography().language);
                 let style = text_style(meta.kind, &meta.style, lang);

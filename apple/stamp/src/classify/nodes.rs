@@ -93,6 +93,12 @@ pub fn node_styles<'p>(plan: &'p Plan, node: &NodesRow) -> impl Iterator<Item = 
     node_bindings(plan, node).filter(|b| b.kind == BindingKind::Style)
 }
 
+pub fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<BindingsId> {
+    let style = StyleId::from_name(name)?;
+    let ids = plan.node(NodesId(site)).bindings;
+    ids.iter().find(|&id| plan.binding(id).is_style(style))
+}
+
 /// Only the generated context handler captures the keys of a held row.
 pub(crate) fn list_menu(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type == exact_schema::NodeType::List as u8

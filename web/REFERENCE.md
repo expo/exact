@@ -54,9 +54,20 @@ entry named `notfound`.
 `--fragment left` writes content for an existing element with `id="left"`.
 Insert `index.html` inside that element and keep the rest of your page outside it:
 the app's script removes other content, such as a loading placeholder. The fragment omits the host element,
-head and document shell. Its host typography is scoped with `@scope (#left)`.
-Authored styles belong to the emitted elements. Build each mount with a
-different root id so generated login form ids stay unique.
+head and document shell. Its style sheet applies only inside the element that holds it.
+Build each mount with a different root id so generated login form ids stay unique.
+
+To keep the styles of the page around it out too, put the fragment in a shadow root. The
+element with the id is its host:
+
+```html
+<div id="left">
+  <template shadowrootmode="open">
+    <!-- index.html of the fragment -->
+  </template>
+</div>
+```
+
 A fragment shows one page at a time, also when its routes declare a `split`.
 Use `--embed` for columns.
 
@@ -205,10 +216,11 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
-The app loads its modules, with their WebAssembly, workers and
-[picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web), from the
-folder of `index.js`. That can be another folder than the page's, such as one for
-each version, or another origin:
+The app loads its own files from the folder of `index.js`: the pictures, videos,
+sounds and icons of `assets/`, its app code, and its modules with their
+WebAssembly, workers and
+[picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
+another folder than the page's, such as one for each version, or another origin:
 
 ```html
 <main id="shop"></main>
@@ -218,10 +230,18 @@ each version, or another origin:
 </script>
 ```
 
+In this example, `image "assets/hero.png"` loads from
+`https://cdn.example/shop/v2/assets/`. An address that the app writes in full, such
+as `https://photos.example/hero.png`, stays as it is, and a path such as
+`/photos/hero.png` starts at the root of the page's origin. Copy the whole output
+folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
+another folder, copy the other files there. The build refuses an app that declares
+fonts of its own. A game in `worlds` loads from the root of the page's origin, or
+from below its [`url_prefix`](AUTHORING.md).
+
 Another origin has to send `Access-Control-Allow-Origin` with these files. A
 module that starts a worker with `new Worker` needs one that the page's own origin
-serves, because browsers refuse a worker script from another origin. Pictures in
-`assets/` still load from the root of the page's origin.
+serves, because browsers refuse a worker script from another origin.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
@@ -278,6 +298,14 @@ Largest page: index.html, 718.3 kB, 125.1 kB compressed
 The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
+
+### Preview the release build
+
+`exact dev web --release` serves the pages of a release build and reloads them
+after each save. Use it to watch which files a route loads. If a route in
+[`web_routes.separate`](../contract/reference/APP-JSON.md#routes-that-load-separately)
+does not load separately, the browser shows the reason. Tests and `exact open`
+need the ordinary development pages, and offline storage stays off.
 
 ### Preview through a reverse proxy
 

@@ -489,6 +489,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(own.config.playback.video_cuts, "video/VideoCuts");
     sources.swift(own.config.playback.video_start, "video/VideoStart");
     sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
@@ -1101,6 +1102,9 @@ pub(super) fn compile_and_link(
         }
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
+            sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
+        } else if ctx.own.config.app_services.packages {
+            bridge.push_str("bool exact_mac_calls_transfer(void *, void *);\n");
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
         }
     }

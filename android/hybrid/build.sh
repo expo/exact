@@ -330,6 +330,10 @@ app_code_life=0
 app_code_secrets=0
 app_code_files=0
 app_code_background=0
+app_code_packages=0
+app_code_platform=0
+app_code_streams=0
+app_code_refresh=0
 app_code_sockets=0
 app_code_transfers=0
 if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
@@ -350,6 +354,10 @@ if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp
     app_code_secrets=$(awk -F= '$1=="keeps_secrets"{print $2}' "$stage/app-code.meta")
     app_code_files=$(awk -F= '$1=="uses_files"{print $2}' "$stage/app-code.meta")
     app_code_background=$(awk -F= '$1=="has_background"{print $2}' "$stage/app-code.meta")
+    app_code_packages=$(awk -F= '$1=="uses_packages"{print $2}' "$stage/app-code.meta")
+    app_code_platform=$(awk -F= '$1=="uses_platform"{print $2}' "$stage/app-code.meta")
+    app_code_streams=$(awk -F= '$1=="uses_streams"{print $2}' "$stage/app-code.meta")
+    app_code_refresh=$(awk -F= '$1=="uses_refresh"{print $2}' "$stage/app-code.meta")
     app_code_sockets=$(awk -F= '$1=="uses_sockets"{print $2}' "$stage/app-code.meta")
     app_code_transfers=$(awk -F= '$1=="uses_transfers"{print $2}' "$stage/app-code.meta")
 fi
@@ -771,6 +779,10 @@ if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
     [ "${app_code_secrets:-0}" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"
     [ "${app_code_files:-0}" = 0 ] || rustflags="--cfg exact_app_files $rustflags"
     [ "${app_code_background:-0}" = 0 ] || rustflags="--cfg exact_app_background $rustflags"
+    [ "${app_code_packages:-0}" = 0 ] || rustflags="--cfg exact_app_packages $rustflags"
+    [ "${app_code_platform:-0}" = 0 ] || rustflags="--cfg exact_app_platform $rustflags"
+    [ "${app_code_streams:-0}" = 0 ] || rustflags="--cfg exact_app_streams $rustflags"
+    [ "${app_code_refresh:-0}" = 0 ] || rustflags="--cfg exact_app_refresh $rustflags"
     [ "${app_code_sockets:-0}" = 0 ] || rustflags="--cfg exact_app_sockets $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
@@ -792,9 +804,9 @@ cargo_feature_flags=""
 if [ "$back_to_first_tab" = "1" ]; then
     cargo_feature_flags="--features back-to-first-tab"
 fi
-if [ "$has_native_views$has_local_calls$has_event_streams" != 000 ]; then
+if [ "$has_native_views$has_local_calls$has_event_streams$app_code_streams" != 0000 ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
-    if [ "$profile" != host-dev ] && [ "$lossless_changes" = 0 ]; then
+    if [ "$profile" != host-dev ] && [ "$lossless_changes" = 0 ] && [ "$app_code_streams" = 0 ]; then
         rustflags="--cfg exact_no_lossless_changes $rustflags"
     fi
     if [ "$profile" != host-dev ] && [ "$shared_streams" = 0 ]; then
@@ -848,7 +860,7 @@ has_library_http=0
 has_library_sockets=0
 [ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
 has_library_services=0
-if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}" != 00000 ]; then
+if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}${app_code_packages:-0}${app_code_platform:-0}${app_code_streams:-0}${app_code_refresh:-0}" != 000000000 ]; then
     has_library_services=1
 fi
 jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
@@ -1005,6 +1017,8 @@ if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
+    # A stream of compiled app code stays open as an iterator of `app.ts` does.
+    [ "$has_data_actor${app_code_streams:-0}" = 00 ] || rustflags="--cfg exact_data_actor $rustflags"
     if [ "$viewport_scheme" = 1 ]; then
         rustflags="--cfg exact_viewport_scheme $rustflags"
     fi

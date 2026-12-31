@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { withPublicationHost } from './route-loading/publication-host.mjs';
-import { webPublisher } from './support/browser.mjs';
+import { publishedPage, webPublisher, withBrowserApp } from './support/browser.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const EXACT_BIN = webPublisher(process.env.EXACT_BIN);
@@ -361,6 +361,74 @@ impl Coexist {
     rmSync(work, { recursive: true, force: true });
   }
 }, 90000);
+
+test('a page shows the values of an app.ts iterator and of app.rs streams', () =>
+  withBrowserApp('app-code-streams', async (root, browser) => {
+    const app = join(root, 'app');
+    const files = {
+      'app.json': '{"app":{"id":"test.both","name":"Both"},"packages":["local/ticks"]}',
+      'app.contract': `component App:
+  resource script = script() as shape number
+  resource latest = latest() as shape number
+  resource every = every() as shape number
+  resource empty = empty() as shape number
+  view:
+    column:
+      text \`script \${script}\`
+      text \`latest \${latest}\`
+      text \`every \${every}\`
+      text (failed(empty) ? "empty failed" : "empty waits")
+`,
+      'modules/ticks/module.contract': 'module:\n  stream ticks: number lossless(8)\n',
+      'modules/ticks/web/index.mjs': `
+export async function* ticks({signal}) {
+  yield 1;
+  yield 2;
+  yield 3;
+  await new Promise(resolve => signal.addEventListener("abort", resolve, {once: true}));
+}
+`,
+      'app.ts': `import { ticks } from "local/ticks";
+export async function* script() {
+  for await (const n of ticks()) yield n;
+}
+`,
+      'app.rs': `use exact_app::{sleep, Error, EveryStream, Stream};
+use std::time::Duration;
+
+#[derive(Default)]
+struct Both;
+exact_app::export!(Both: latest, every, empty);
+
+impl Both {
+    async fn latest(&self, out: Stream<f64>) -> Result<(), Error> {
+        for n in 1..=4 {
+            out.send(n as f64).await?;
+            sleep(Duration::from_millis(5)).await;
+        }
+        Ok(())
+    }
+    async fn every(&self, out: EveryStream<f64>) -> Result<(), Error> {
+        for n in 1..=100 {
+            out.send(n as f64).await?;
+        }
+        Ok(())
+    }
+    async fn empty(&self, _out: Stream<f64>) -> Result<(), Error> {
+        Ok(())
+    }
+}
+`,
+    };
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(app, name, '..'), { recursive: true });
+      writeFileSync(join(app, name), text);
+    }
+    const page = await publishedPage(app, join(root, 'site'), browser);
+    for (const text of ['script 3', 'latest 4', 'every 100', 'empty failed']) {
+      await page.getByText(text, { exact: true }).waitFor();
+    }
+  }), 60000);
 
 test('panic during write gives E_UNKNOWN with 1 write and working next call; closing/reloading while working neither hangs nor crashes', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-appcode-panic-'));

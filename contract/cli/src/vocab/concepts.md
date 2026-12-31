@@ -82,8 +82,8 @@ component App
   In standalone iOS apps and on macOS, `scroll-padding-bottom=80` keeps the end of an
   `iframe` document clear of a bar over it. Use `sandbox=""` on iOS. macOS also supports
   `sandbox="allow-scripts"`.
-- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
-  `exact check` refuses it for Linux and Windows, which take the other two.
+- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS, Android, Linux
+  and Windows.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
   `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
 
@@ -1327,6 +1327,9 @@ component App
   includes the alternative in the accessible name unless the button has its own label.
   From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
   or write `alt=""` for decoration to leave visibility to the system.
+- On the web and Android, a menu and its rows without styles of their own get the look of a
+  menu: below its button, padded rows, a check mark on a checked row. A `position-area` or an
+  inset moves it. A `class` or any other style drops the look of that element.
 - An `hr` between rows starts a section; `destructive=true` paints a row red.
 - A titled section is a `column role="group" aria-label="Your presets"` holding its rows, as
   WAI-ARIA groups a menu's items: iOS shows the title over the section
@@ -1853,8 +1856,9 @@ Indent `color` beneath it to set the hint colour and alpha. On the field, the co
 can follow state. The field's own block takes precedence over its shared style.
 Without a colour, the platform chooses one.
 
-On the web, add a literal size such as `font-size=16` or `font-size="0.9rem"`
-to size the hint independently. Omit it on other hosts to use the field's size.
+On the web, size the hint independently with `font-size=16`, a length token
+with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
+Omit the size on other hosts to use the field's font.
 
 ```contract
 style Field
@@ -2193,11 +2197,11 @@ On iOS 17 and later the report inherits the app’s appearance and text
 size. On iOS 16, use explicit colours and font sizes if they must match
 the screen.
 
-On macOS the report uses the window’s appearance. Use the default AppKit
-renderer. Build from source without a collection. On iOS, also leave out
-Canvas and world. To introduce a template in an update, first ship a
-binary that includes one. In a view shared with other platforms, guard
-the template and its share action with
+On macOS the report uses the window’s appearance. Build from source
+without a collection. On iOS, also leave out Canvas and world. To
+introduce a template in an update, first ship a binary that includes one.
+In a view shared with other platforms, guard the template and its share
+action with
 `if page.platform == "ios" || page.platform == "macos":`. On Android,
 share a visible element instead.
 
