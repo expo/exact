@@ -886,6 +886,22 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
+For a long feed, put the keyed loop in the component and pass the messages as a prop. Set a positive height in points directly on the list, as in `height=88`, so the two feeds can share the list body. Each keeps its own scroll position, even when both show a message with the same key.
+
+```contract
+component App:
+  view:
+    column:
+      Feed(messages=["Hello", "Lunch?", "See you at two"])
+      Feed(messages=["Hello", "On my way", "Running late"])
+
+component Feed(messages: string[]):
+  view:
+    list(virtualized=true, height=88, estimated-item-height=44):
+      for message in messages key=message:
+        text(message, height=44)
+```
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.

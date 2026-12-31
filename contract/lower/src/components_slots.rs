@@ -19,6 +19,7 @@ pub(crate) struct Scrolled<'a> {
     /// differently, and those that have such an element.
     repeated: BTreeSet<&'a str>,
     positioned: BTreeSet<&'a str>,
+    windows: std::cell::OnceCell<BTreeSet<&'a str>>,
     file: &'a File,
 }
 
@@ -63,6 +64,7 @@ impl<'a> Scrolled<'a> {
             sized: around(|c, _, attrs| crate::scroll_bounds::sized_by_call(c, attrs)),
             repeated,
             positioned,
+            windows: std::cell::OnceCell::new(),
             file,
         }
     }
@@ -77,15 +79,18 @@ impl<'a> Scrolled<'a> {
         self.lists.contains(name)
     }
 
+    /// Keep nested windows visible to the depth check in collection lowering.
+    pub(crate) fn has_window(&self, name: &str) -> bool {
+        self.windows
+            .get_or_init(|| holding(&self.file.components, |c| Node::walk(&c.view).any(windowed)))
+            .contains(name)
+    }
+
     /// Whether the scroller of `name` lowers by these `children`, or they by the scroller: a row
     /// with `delete=`, a `section` that ends the platform's rows, or a virtualized list, which
     /// scrolls with the page only where no box around it scrolls. A native host checks an element
     /// with a `position` by the boxes around it, at the first place of the `children` only.
     pub(crate) fn reads_children(&self, name: &str, children: &[Node]) -> bool {
-        let windowed = |n: &Node| {
-            matches!(n, Node::Element { tag, attrs, .. }
-                if crate::collection::is_virtual_list(tag, attrs))
-        };
         let positioned = |n: &Node| match n {
             Node::Use { name, .. } => self.positioned.contains(name.as_str()),
             _ => has_position(n, self.file),
@@ -96,6 +101,11 @@ impl<'a> Scrolled<'a> {
                 || Node::walk(children).any(windowed)
                 || self.repeated.contains(name) && Node::walk(children).any(positioned))
     }
+}
+
+fn windowed(n: &Node) -> bool {
+    matches!(n, Node::Element { tag, attrs, .. }
+        if crate::collection::is_virtual_list(tag, attrs))
 }
 
 fn style_of<'a>(file: &'a File, name: &str) -> Option<&'a [Attr]> {

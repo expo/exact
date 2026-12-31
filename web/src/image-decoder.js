@@ -66,7 +66,7 @@ async function download(address,signal){
   for(let part;body&&!(part=await body.read()).done;){
     if((size+=part.value.length)>8388608){
       body.cancel();
-      throw Error('the file is larger than 8 MiB');
+      throw Object.assign(Error('the file is larger than 8 MiB'),{kind:'Refused'});
     }
     parts.push(part.value);
   }
@@ -94,21 +94,15 @@ function place(image){
   return sides.map(side=>side>0?side:2048);
 }
 const whole=({width,height,natural})=>width===natural.width&&height===natural.height;
-const images=job=>[...job.images].map(held=>held.deref()).filter(Boolean);
-function drop([job,held]){
-  job.images.delete(held);
-  if(!job.images.size)job.stop.abort();
-}
-const unused=new FinalizationRegistry(drop);
 function leave(image){
-  const [job,held]=jobs.get(image);
+  const job=jobs.get(image);
   jobs.delete(image);
-  unused.unregister(held);
   boxes.unobserve(image);
   told.delete(image);
   delete image.complete;
   delete image.naturalHeight;
-  drop([job,held]);
+  job.images.delete(image);
+  if(!job.images.size)job.stop.abort();
 }
 function put(image,{url,picture}){
   const {width,height,natural}=picture;
@@ -124,18 +118,29 @@ function put(image,{url,picture}){
     try{boxes.observe(image,{box:'device-pixel-content-box'});}catch{boxes.observe(image);}
   }else boxes.unobserve(image);
 }
+async function decode(file,target,signal){
+  for(const decoder of decoders){
+    const picture=await decoder.read([file,target],signal);
+    signal.throwIfAborted();
+    if(picture)return picture;
+  }
+  throw Error('no decoder of the app reads this format');
+}
+/*probe{*/
+// The resource needs the original dimensions before its images have boxes. Its address is a
+// local blob of the reply, so neither the worker nor the page repeats the authenticated request.
+root._pictureSize=async(src,signal)=>(await decode(await download(src,signal),{width:1,height:1},signal)).natural;
+/*}else{*//*}probe*/
 async function read(job){
   const {signal}=job,known=job.picture;
   let url;
   job.reads=true;
   try{
     job.file??=await download(job.src,signal);
-    const sides=images(job).map(known?box:place);
+    const sides=[...job.images].map(known?box:place);
     const [width,height]=job.asked=[0,1].map(i=>Math.min(8192,Math.max(...sides.map(side=>side[i]),job.asked[i])));
-    let picture;
-    for(const decoder of decoders)if(picture??=await decoder.read([job.file,{width,height}],signal))break;
+    const picture=await decode(job.file,{width,height},signal);
     signal.throwIfAborted();
-    if(!picture)throw Error('no decoder of the app reads this format');
     url=URL.createObjectURL(picture.file);
     if(known){
       // The images keep the smaller picture until the browser has this one.
@@ -148,7 +153,7 @@ async function read(job){
     Object.assign(job,{url,picture});
     // The original pixels are there, so nothing asks for the file again.
     if(whole(picture))job.file=null;
-    for(const image of images(job))put(image,job);
+    for(const image of job.images)put(image,job);
     URL.revokeObjectURL(old);
   }catch(error){
     // The job also ends when its last image leaves it below.
@@ -156,17 +161,17 @@ async function read(job){
     if(url!==job.url)URL.revokeObjectURL(url);
     if(!aborted)console.error('exact: '+job.src.slice(0,200)+': '+reason(error));
     // A larger picture that fails leaves the one that is there.
-    if(!known)for(const image of images(job)){
+    if(!known)for(const image of job.images){
       leave(image);
       if(!aborted)image.dispatchEvent(new Event('error'));
     }
   }
   job.reads=false;
-  if(job.picture)images(job).forEach(grow);
+  if(job.picture)job.images.forEach(grow);
 }
 // Asks for more pixels once a box has outgrown both the picture and what the decoder was asked for.
 function grow(image){
-  const [job]=jobs.get(image)??[];
+  const job=jobs.get(image);
   if(!job?.picture||job.reads||job.signal.aborted)return;
   const {width,height,natural}=job.picture,sides=box(image),fit=getComputedStyle(image).objectFit;
   const scales=[sides[0]/natural.width,sides[1]/natural.height];
@@ -175,7 +180,7 @@ function grow(image){
 }
 const boxes=new ResizeObserver(entries=>{for(const {target} of entries)grow(target)});
 function show(image){
-  const {src}=image,held=new WeakRef(image);
+  const {src}=image;
   let job=shared.get(src);
   if(!job){
     const stop=new AbortController(),signal=/*signal*/stop.signal;
@@ -185,9 +190,8 @@ function show(image){
       URL.revokeObjectURL(job.url);
     });
   }
-  job.images.add(held);
-  jobs.set(image,[job,held]);
-  unused.register(image,[job,held],held);
+  job.images.add(image);
+  jobs.set(image,job);
   if(job.picture)return put(image,job);
   // The page goes on waiting for the picture, as while the browser loads one.
   Object.defineProperty(image,'complete',{value:false,configurable:true});
@@ -208,17 +212,28 @@ function loaded(event){
 }
 root.addEventListener('error',failed,true);
 root.addEventListener('load',loaded,true);
+function reset(image){
+  if(!jobs.has(image))return;
+  leave(image);
+  if(!image.srcset)return;
+  // Clearing srcset would otherwise fetch the original again on the detached element.
+  if(!root.contains(image))image.removeAttribute('src');
+  image.removeAttribute('sizes');
+  // Chromium would give the next picture the density of this one if no `1x` came between them.
+  if(image.getAttribute('src'))image.srcset=image.src+' 1x';
+  image.removeAttribute('srcset');
+}
 const sources=new MutationObserver(records=>{
-  for(const {target} of records){
-    if(!jobs.has(target))continue;
-    leave(target);
-    if(!target.srcset)continue;
-    target.removeAttribute('sizes');
-    // Chromium would give the next picture the density of this one if no `1x` came between them.
-    if(target.getAttribute('src'))target.srcset=target.src+' 1x';
-    target.removeAttribute('srcset');
+  for(const {type,target,removedNodes} of records){
+    if(type==='attributes')reset(target);
+    // A move within the page keeps its picture.
+    for(const node of removedNodes){
+      if(node.nodeType!==1||root.contains(node))continue;
+      reset(node);
+      for(const image of node.querySelectorAll('img'))reset(image);
+    }
   }
 });
-sources.observe(root,{subtree:true,attributeFilter:['src']});
+sources.observe(root,{subtree:true,childList:true,attributeFilter:['src']});
 /*added*/
 }

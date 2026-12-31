@@ -524,14 +524,9 @@ fn a_linux_window_that_plays_no_video_names_what_is_left() {
         ]);
         run("exact check linux", &files).0
     };
-    for (out, reason) in [
-        (game, own),
-        (run(&drawing, &manifest), own),
-        (
-            run(&ordinary, uniform),
-            "The uniform renderer draws no Linux app with a video,",
-        ),
-    ] {
+    let drawn = run(&ordinary, uniform);
+    assert_eq!(drawn.exit_code, 0, "{:?}", drawn.findings);
+    for (out, reason) in [(game, own), (run(&drawing, &manifest), own)] {
         let mut messages = out.findings.iter().map(|f| &f.message);
         assert!(messages.any(|m| m.contains(reason)), "{:?}", out.findings);
     }

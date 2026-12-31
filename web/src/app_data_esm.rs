@@ -357,7 +357,7 @@ pub(crate) fn prepare_with_direct(
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
     let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
     if bundled_with_direct {
-        // Esbuild wraps `local` in an IIFE (`bind`) and `account`/`client` in an async factory
+        // The bundler wraps `local` in a function (`bind`) and `account`/`client` in an async factory
         // (`create`) where nested ES imports are illegal; route through a virtual bridge module
         // reading `__exactDirect` and prepend the static ES import at the top of the output.
         let bridge_idx = modules.len();
