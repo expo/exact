@@ -6,7 +6,7 @@
 use crate::Result;
 use exact_grants::PlainHttp;
 pub use exact_library_build::{
-    check_kotlin_tools, detect, detect_for, direct, Host, KotlinDevCompiler, Language,
+    check_kotlin_tools, detect_all, detect_all_for, direct, Host, KotlinDevCompiler, Language,
 };
 use exact_library_build::{CrateType, Package};
 use exact_plan::Plan;
@@ -49,10 +49,11 @@ pub fn sources(app: &Path) -> Result<Vec<String>> {
 /// Refuses combinations that Android compiled app code does not support yet, each with one
 /// sentence stating what to do.
 pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<()> {
-    let Some((lang, _)) = detect_for(app, Host::Android)? else {
+    let langs = detect_all_for(app, Host::Android)?;
+    if langs.is_empty() {
         return Ok(());
-    };
-    let file = lang.file_name();
+    }
+    let file = langs[0].0.file_name();
     if has_collection {
         return Err(format!(
             "Android cannot use {file} with a collection yet; remove {file} or remove the collection declaration."
@@ -85,18 +86,17 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
         exact_library_build::grants(&manifest.json)?;
     }
     let contract_sources = exact_core_plan::app_sources(plan);
-    let exported = exact_library_build::check_sources(app, lang, &contract_sources)?;
-    if lang == Language::Kotlin {
+    let exported: Vec<String> = exact_library_build::check_all_sources(app, &contract_sources)?
+        .into_iter()
+        .flat_map(|(_, srcs)| srcs)
+        .collect();
+    if langs.iter().any(|(l, _)| *l == Language::Kotlin) {
         check_kotlin_tools()?;
     }
     let mut remaining = contract_sources;
     remaining.retain(|name| !exported.contains(name));
     if !remaining.is_empty() && !app.join("app.ts").is_file() {
-        let export_form = match lang {
-            Language::Rust => "exact_app::export!",
-            Language::C => "EXACT_EXPORT",
-            Language::Swift | Language::Kotlin => "exactExport",
-        };
+        let export_form = langs[0].0.export_hint();
         return Err(format!(
             "Android cannot answer {}; add them to {export_form} in {file} or export them from app.ts.",
             remaining.join(", ")
@@ -116,7 +116,8 @@ pub struct Info {
 }
 
 pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<Info> {
-    let Some((lang, _)) = detect_for(app, Host::Android)? else {
+    let langs = detect_all_for(app, Host::Android)?;
+    if langs.is_empty() {
         return Ok(Info {
             has_app_code: false,
             is_kotlin: false,
@@ -124,7 +125,7 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
             sends_http: false,
             plain_http: false,
         });
-    };
+    }
     check_android(app, plan, has_collection, has_pack)?;
     let config = crate::hybrid_verify::app_config(app)?;
     let exported = sources(app)?;
@@ -135,7 +136,7 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     Ok(Info {
         has_app_code,
-        is_kotlin: has_app_code && lang == Language::Kotlin,
+        is_kotlin: has_app_code && langs.iter().any(|(l, _)| *l == Language::Kotlin),
         needs_ts,
         sends_http: has_app_code && exact_library_build::sends(&config),
         plain_http: has_app_code && exact_library_build::plain_http(&config)? != PlainHttp::NONE,
@@ -187,9 +188,9 @@ pub(crate) fn sends_http(app: &Path, config: &serde_json::Value) -> bool {
     present(app) && exact_library_build::sends(config)
 }
 
-/// The files that the last development library in `work` was compiled from.
+/// The files that the last development libraries in `work` were compiled from.
 pub fn files(app: &Path, work: &Path, target: &str) -> Vec<PathBuf> {
-    let package = Package {
+    Package {
         app,
         root: work,
         work,
@@ -197,10 +198,8 @@ pub fn files(app: &Path, work: &Path, target: &str) -> Vec<PathBuf> {
         crate_type: CrateType::StaticLib,
         env: &[],
         plans: None,
-    };
-    package
-        .built(false)
-        .map_or_else(|_| Vec::new(), |built| built.files)
+    }
+    .built_files(false)
 }
 
 fn ndk_bin() -> Result<PathBuf> {
@@ -228,7 +227,7 @@ fn android_abi(target: &str) -> Option<(&'static str, u32)> {
 }
 
 pub fn c_headers(app: &Path, target: Option<&str>, api_level: u32) -> Vec<PathBuf> {
-    if !app.join("app.c").is_file() {
+    if !app.join("app.c").is_file() && !app.join("app.cpp").is_file() {
         return Vec::new();
     }
     let Ok(root) = crate::workspace() else {
@@ -245,7 +244,9 @@ pub fn c_headers(app: &Path, target: Option<&str>, api_level: u32) -> Vec<PathBu
         .filter(|p| p.is_file())
         .and_then(|p| p.to_str().map(|s| (format!("CC_{lower}"), s.to_owned())));
     let env: Vec<_> = cc.iter().map(|(k, v)| (&k[..], &v[..])).collect();
-    exact_library_build::c_headers(app, &root, target, &env)
+    let mut out = exact_library_build::c_headers(app, &root, target, &env);
+    out.extend(exact_library_build::cpp_headers(app, &root, target, &env));
+    out
 }
 
 /// Compiles app code into a stripped shared library at `out_so` exporting only
@@ -260,14 +261,18 @@ pub fn build(
     out_so: &Path,
 ) -> Result<Vec<PathBuf>> {
     let lock = exact_library_build::lock_work(work)?;
-    let Some((lang, _)) = detect_for(app, Host::Android)? else {
+    let found = detect_all_for(app, Host::Android)?;
+    if found.is_empty() {
         return Err(format!("compiled app code is missing in {}", app.display()));
-    };
-    let file = lang.file_name();
+    }
+    let langs: Vec<Language> = found.iter().map(|(l, _)| *l).collect();
+    let label: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
+    let file_label = label.join(", ");
     let root = crate::workspace()?;
     let config = crate::hybrid_verify::app_config(app)?;
     let expected = sources(app)?;
-    let entry = exact_library_build::write_entry(work, &config, &expected)?;
+    let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+    let entry = exact_library_build::write_entry(work, &config, &symbols, &expected)?;
     let map = work.join("exports.map");
     exact_library_build::write_changed(
         &map,
@@ -277,44 +282,54 @@ pub fn build(
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
 
-    let (clang, ar, strip, page_size) = if let Some((clang_prefix, page_size)) = android_abi(target)
-    {
-        let bin = ndk_bin()?;
-        let clang = bin.join(format!("{clang_prefix}{api_level}-clang"));
-        if !clang.is_file() {
-            return Err(format!(
-                "Android NDK compiler missing at {}",
-                clang.display()
-            ));
-        }
-        (
-            clang,
-            Some(bin.join("llvm-ar")),
-            Some(bin.join("llvm-strip")),
-            Some(page_size),
-        )
-    } else {
-        (PathBuf::from("clang"), None, None, None)
-    };
+    let (clang, ar, strip, objcopy, lld, page_size) =
+        if let Some((clang_prefix, page_size)) = android_abi(target) {
+            let bin = ndk_bin()?;
+            let clang = bin.join(format!("{clang_prefix}{api_level}-clang"));
+            if !clang.is_file() {
+                return Err(format!(
+                    "Android NDK compiler missing at {}",
+                    clang.display()
+                ));
+            }
+            (
+                clang,
+                Some(bin.join("llvm-ar")),
+                Some(bin.join("llvm-strip")),
+                Some(bin.join("llvm-objcopy")),
+                Some(bin.join("ld.lld")),
+                Some(page_size),
+            )
+        } else {
+            (PathBuf::from("clang"), None, None, None, None, None)
+        };
 
     let lower = target.replace('-', "_");
     let upper = lower.to_ascii_uppercase();
     let mut tools = Vec::new();
     if let Some(ar) = &ar {
         let text = |path: &Path| path.to_str().map(str::to_owned).ok_or("non-UTF-8 NDK path");
+        let cxx = clang.with_file_name(
+            clang
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| format!("{s}++"))
+                .unwrap_or_else(|| "clang++".to_owned()),
+        );
         tools = vec![
             (format!("CARGO_TARGET_{upper}_LINKER"), text(&clang)?),
             (format!("CC_{lower}"), text(&clang)?),
+            (format!("CXX_{lower}"), text(&cxx)?),
             (format!("AR_{lower}"), text(ar)?),
         ];
     }
-    let plans = if lang == Language::Rust {
+    let plans = if langs.iter().any(|l| l.needs_plans()) {
         Some(contract::app_code_plans(app, None, Some("android"))?)
     } else {
         None
     };
     let env: Vec<_> = tools.iter().map(|(k, v)| (&k[..], &v[..])).collect();
-    let built = Package {
+    let built_all = Package {
         app,
         root: &root,
         work,
@@ -323,8 +338,37 @@ pub fn build(
         env: &env,
         plans: plans.as_ref(),
     }
-    .build_with_lock(release, &lock)?;
-    let archive = built.library;
+    .build_all_with_lock(release, &lock)?;
+
+    let mut all_files = Vec::new();
+    let mut all_flags = Vec::new();
+    let mut link_inputs = Vec::with_capacity(built_all.len());
+    let multi = built_all.len() > 1;
+    for (lang, built) in built_all {
+        all_files.extend(built.files);
+        all_flags.extend(built.link_flags);
+        if multi {
+            if let (Some(lld_bin), Some(copy_bin)) = (
+                lld.as_ref().filter(|p| p.is_file()),
+                objcopy.as_ref().filter(|p| p.is_file()),
+            ) {
+                let reloc = work.join(format!("app_code_{}.o", lang.id()));
+                let mut ld = Command::new(lld_bin);
+                ld.args(["-r", "--gc-sections", "-u", lang.entry_symbol()])
+                    .arg(&built.library)
+                    .arg("-o")
+                    .arg(&reloc);
+                exact_library_build::run(ld, &format!("isolate {}", lang.file_name()))?;
+                let mut copy = Command::new(copy_bin);
+                copy.arg(format!("--keep-global-symbol={}", lang.entry_symbol()))
+                    .arg(&reloc);
+                exact_library_build::run(copy, &format!("localize {}", lang.file_name()))?;
+                link_inputs.push(reloc);
+                continue;
+            }
+        }
+        link_inputs.push(built.library);
+    }
 
     let unstripped = work.join(format!("unstripped-{target}.so"));
     let mut link = Command::new(&clang);
@@ -340,7 +384,8 @@ pub fn build(
             "-Wl,--as-needed",
         ])
         .arg(&entry)
-        .arg(&archive)
+        .args(&link_inputs)
+        .args(&all_flags)
         .args(["-lm", "-ldl", "-llog", "-o"])
         .arg(&unstripped);
     } else if target.contains("apple-darwin") {
@@ -350,7 +395,8 @@ pub fn build(
             &format!("-Wl,-exported_symbol,_{EXPORT}"),
         ])
         .arg(&entry)
-        .arg(&archive)
+        .args(&link_inputs)
+        .args(&all_flags)
         .args(["-o"])
         .arg(out_so);
     } else {
@@ -361,22 +407,23 @@ pub fn build(
             "-Wl,--exclude-libs,ALL",
         ])
         .arg(&entry)
-        .arg(&archive)
+        .args(&link_inputs)
+        .args(&all_flags)
         .args(["-lm", "-ldl", "-lpthread", "-o"])
         .arg(out_so);
     }
-    exact_library_build::run(link, &format!("link {file}"))?;
+    exact_library_build::run(link, &format!("link {file_label}"))?;
 
     if let Some(strip) = strip {
         if strip.is_file() {
             let mut cmd = Command::new(&strip);
             cmd.args(["--strip-all", "-o"]).arg(out_so).arg(&unstripped);
-            exact_library_build::run(cmd, &format!("strip {file}"))?;
+            exact_library_build::run(cmd, &format!("strip {file_label}"))?;
         } else {
             fs::copy(&unstripped, out_so).map_err(|e| format!("{}: {e}", out_so.display()))?;
         }
     }
-    Ok(built.files)
+    Ok(all_files)
 }
 
 #[cfg(test)]
@@ -472,48 +519,54 @@ mod tests {
 
         // Standalone app.c passes beside app.ts.
         fs::remove_file(dir.path().join("app.rs")).unwrap();
-        fs::write(
-            dir.path().join("app.c"),
-            "EXACT_EXPORT(a, b, c, d, \"greeting\");\n",
-        )
-        .unwrap();
+        fs::write(dir.path().join("app.c"), "EXACT_EXPORT(App, greeting);\n").unwrap();
         check_android(dir.path(), &two, false, false).unwrap();
 
-        // app.c and app.kt beside app.ts importing exact:app or exact:table are refused naming the file.
-        for (file, body) in [
-            ("app.c", "EXACT_EXPORT(a, b, c, d, \"greeting\");\n"),
+        // app.kt beside app.ts importing exact:app or exact:table is refused naming app.kt.
+        fs::remove_file(dir.path().join("app.c")).unwrap();
+        fs::write(
+            dir.path().join("app.kt"),
+            "val exactApp = exactExport(::Notes, \"greeting\")\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.ts"),
+            "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",
+        )
+        .unwrap();
+        let err = check_android(dir.path(), &one, false, false).unwrap_err();
+        assert!(err.contains("app.kt") && err.contains("exact:app"), "{err}");
+        fs::write(
+            dir.path().join("app.ts"),
+            "import { table } from 'exact:table';\nexport function other() { return String(table); }\n",
+        )
+        .unwrap();
+        let err = check_android(dir.path(), &one, false, false).unwrap_err();
+        assert!(
+            err.contains("app.kt") && err.contains("exact:table"),
+            "{err}"
+        );
+        fs::remove_file(dir.path().join("app.kt")).unwrap();
+
+        // Direct-only and unused-source + direct app.rs / app.c keep has_app_code = true in
+        // info() and uses_any() when app.ts imports exact:app, and stay skipped when it does not.
+        for (file, header) in [
             (
-                "app.kt",
-                "val exactApp = exactExport(::Notes, \"greeting\")\n",
+                "app.rs",
+                "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
+            ),
+            (
+                "app.rs",
+                "exact_app::export!(Notes: desktopOnly; best);\nfn best() -> f64 { 1.0 }\n",
+            ),
+            (
+                "app.c",
+                "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
             ),
         ] {
+            let _ = fs::remove_file(dir.path().join("app.rs"));
             let _ = fs::remove_file(dir.path().join("app.c"));
-            let _ = fs::remove_file(dir.path().join("app.kt"));
-            fs::write(dir.path().join(file), body).unwrap();
-            fs::write(
-                dir.path().join("app.ts"),
-                "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",
-            )
-            .unwrap();
-            let err = check_android(dir.path(), &one, false, false).unwrap_err();
-            assert!(err.contains(file) && err.contains("exact:app"), "{err}");
-            fs::write(
-                dir.path().join("app.ts"),
-                "import { table } from 'exact:table';\nexport function other() { return String(table); }\n",
-            )
-            .unwrap();
-            let err = check_android(dir.path(), &one, false, false).unwrap_err();
-            assert!(err.contains(file) && err.contains("exact:table"), "{err}");
-            fs::remove_file(dir.path().join(file)).unwrap();
-        }
-
-        // Direct-only app.rs and unused-source + direct app.rs keep has_app_code = true in info()
-        // and uses_any() when app.ts imports exact:app, and stay skipped when it does not.
-        for header in [
-            "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
-            "exact_app::export!(Notes: desktopOnly; best);\nfn best() -> f64 { 1.0 }\n",
-        ] {
-            fs::write(dir.path().join("app.rs"), header).unwrap();
+            fs::write(dir.path().join(file), header).unwrap();
             fs::write(
                 dir.path().join("app.ts"),
                 "export function other() { return \"ok\"; }\n",
@@ -550,17 +603,19 @@ mod tests {
         )
         .unwrap();
         fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
             dir.path().join("app.c"),
-            r#"#include "exact_app.h"
-static void *app_open(const exact_host *h) { (void)h; return (void *)1; }
-static int32_t app_turn(void *a, const exact_batch *e, exact_batch *w) {
-    (void)a; (void)e;
-    w->records.data = NULL; w->records.length = 0; w->views = NULL; w->view_count = 0;
-    return 0;
+            r#"#include "exact_types.h"
+typedef struct { int unused; } App;
+static void greeting(App *a, exact_call *call) {
+    (void)a;
+    exact_answer_greeting(call, exact_str_lit("ok"));
 }
-static void app_release(void *a) { (void)a; }
-static void app_close(void *a) { (void)a; }
-EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
+EXACT_EXPORT(App, greeting);
 "#,
         )
         .unwrap();
@@ -594,5 +649,220 @@ EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
         let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
         names.sort_unstable();
         assert_eq!(names, [EXPORT]);
+
+        // Adding app.rs with a disjoint source links both languages into one `.so` exporting only
+        // `exact_app_libraries`.
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  resource r = fromRust() as shape string\n  view:\n    column:\n      text g\n      text r\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.rs"),
+            "use exact_app::Error;\n#[derive(Default)]\nstruct R;\nexact_app::export!(R: fromRust);\nimpl R { async fn from_rust(&self) -> Result<String, Error> { Ok(\"r\".into()) } }\n",
+        )
+        .unwrap();
+        let mixed_so = work.path().join("libexact_app_code_mixed.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            26,
+            false,
+            &mixed_so,
+        )
+        .unwrap();
+        let out2 = Command::new(&nm)
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&mixed_so)
+            .output()
+            .unwrap();
+        assert!(out2.status.success());
+        let stdout2 = String::from_utf8_lossy(&out2.stdout);
+        let mut names2: Vec<_> = crate::verify::export_names(&stdout2).collect();
+        names2.sort_unstable();
+        assert_eq!(names2, [EXPORT]);
+    }
+
+    #[test]
+    fn builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries() {
+        let Ok(bin) = ndk_bin() else {
+            return;
+        };
+        let nm = bin.join("llvm-nm");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.cpp","name":"Cpp"},"grants":["net.fetch http://127.0.0.1:4799"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.cpp"),
+            r#"#include "exact_types.hpp"
+struct App {
+    exact::Task<std::string> greeting() { co_return std::string("cpp-ok"); }
+};
+EXACT_EXPORT(App, greeting);
+"#,
+        )
+        .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out_so = work.path().join("libexact_app_code.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            26,
+            true,
+            &out_so,
+        )
+        .unwrap();
+        assert!(out_so.is_file());
+        let out = Command::new(&nm)
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
+        names.sort_unstable();
+        assert_eq!(names, [EXPORT]);
+    }
+
+    #[test]
+    fn builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries() {
+        if !exact_library_build::test_compiler(Language::Zig) {
+            return;
+        }
+        let Ok(bin) = ndk_bin() else {
+            return;
+        };
+        let nm = bin.join("llvm-nm");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.zig","name":"Zig"},"grants":["net.fetch http://127.0.0.1:4799"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.zig"),
+            r#"const exact = @import("exact_app");
+pub const exact_sources = .{"greeting"};
+pub const App = struct {
+    pub fn greeting(_: *App, call: *exact.Call) void { call.answer("zig-ok"); }
+};
+"#,
+        )
+        .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out_so = work.path().join("libexact_app_code.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            26,
+            true,
+            &out_so,
+        )
+        .unwrap();
+        assert!(out_so.is_file());
+        let out = Command::new(&nm)
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
+        names.sort_unstable();
+        assert_eq!(names, [EXPORT]);
+    }
+
+    #[test]
+    fn builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries() {
+        if !exact_library_build::test_compiler(Language::Laser) {
+            return;
+        }
+        let Ok(bin) = ndk_bin() else {
+            return;
+        };
+        let nm = bin.join("llvm-nm");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.laser","name":"Laser"},"grants":["net.fetch http://127.0.0.1:4799"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.lsr"),
+            "use exact_app\nuse exact_types\n\nconst EXACT_SOURCES = \"greeting\"\n\nrecord App:\n\t_unused: u32\n\nfn greeting(edit app: App, call: u64):\n\tanswer_greeting(call, \"laser-ok\")\n",
+        )
+        .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out_so = work.path().join("libexact_app_code.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            26,
+            true,
+            &out_so,
+        )
+        .unwrap();
+        assert!(out_so.is_file());
+        let out = Command::new(&nm)
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
+        names.sort_unstable();
+        assert_eq!(names, [EXPORT]);
+    }
+
+    #[test]
+    fn refuses_app_blood_on_android_with_actionable_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.blood","name":"Blood"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.blood"),
+            "namespace app\npub const EXACT_SOURCES: str = \"greeting\"\n",
+        )
+        .unwrap();
+        let p = plan(
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        );
+        let err = check_android(dir.path(), &p, false, false).unwrap_err();
+        assert!(
+            err.contains("Blood 0.0.28") && err.contains("Android"),
+            "{err}"
+        );
     }
 }

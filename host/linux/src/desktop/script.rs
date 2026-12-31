@@ -333,6 +333,12 @@ impl<C: Clone> CollectionCalls<C> {
                         deliver(&capability, Arrived::Reply(Reply::Called(result)));
                     }
                 }
+                #[cfg(feature = "app-code")]
+                Mail::CalledTable(id, table) => {
+                    if let Some(capability) = self.pending.remove(&id) {
+                        deliver(&capability, Arrived::Reply(Reply::CalledTable(table)));
+                    }
+                }
                 #[cfg(feature = "providers")]
                 Mail::Sent(id, line) => {
                     let (first, values) = line.take();

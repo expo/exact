@@ -428,6 +428,8 @@ mod tests {
     heard = `${heard} ${key}`
   action own(key: string):
     heard = `${heard} own-${key}`
+  action up(key: string):
+    heard = `${heard} up-${key}`
   view:
     column keydown=hear:
       button "Before"
@@ -442,7 +444,7 @@ mod tests {
         box keydown=own:
           button "Third"
         button "Fourth"
-      row role="toolbar" aria-label="Released" keyup=own:
+      row role="toolbar" aria-label="Released" keyup=up:
         button "Fifth"
         button "Sixth"
       column role="grid" aria-label="Log":
@@ -488,9 +490,9 @@ mod tests {
             hand.focused("First").await;
             hand.key("Home").await;
             let moves = "Tab ArrowRight ArrowRight ArrowLeft Home Tab";
-            let own = "own-Tab own-Tab own-Tab Tab Tab";
+            let own = "own-Tab own-Tab own-Tab Tab Tab up-Tab";
             let down = " ArrowDown".repeat(11);
-            hand.shows(&format!("Heard {moves} {own} Tab{down} own-Home"))
+            hand.shows(&format!("Heard {moves} {own} Tab up-Tab{down} own-Home"))
                 .await;
             hand.focused("First").await;
             let toolbar = labelled(hand.0.upcast_ref(), "First").unwrap();

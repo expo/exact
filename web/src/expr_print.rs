@@ -399,6 +399,89 @@ pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> bool {
     false
 }
 
+// A nested find or some starts with the same list on every outer row.
+// Scan up to the first hit, keeping the first occurrence of each text key.
+pub(super) fn indexed_search(
+    plan: &Plan,
+    ops: &[Instruction],
+    at: usize,
+    item: usize,
+    source: &Entry,
+    counted: bool,
+    reads: &mut std::collections::BTreeSet<String>,
+) -> Option<(usize, Entry)> {
+    use Opcode::{Bool, Call, Eq, Field, Filter, LoadDerive, LoadLocal, LoadSlot, Map};
+    let load = ops[..at].iter().rposition(|i| i.op != Field)?;
+    let outer = ops.get(load.checked_sub(1)?)?;
+    if !matches!(outer.op, Map | Filter) {
+        return None;
+    }
+    let id = ops[load].args[0] as usize;
+    let mut ty = match ops[load].op {
+        LoadDerive => plan.derives[id].ty,
+        LoadSlot => plan.slots[id].ty,
+        _ => return None,
+    };
+    for i in &ops[load + 1..at] {
+        ty = plan.field_type(ty, i.args[0] as usize)?;
+    }
+    let mut ty = plan.type_(ty).elem?;
+    let mut body = ops[at + 1..].iter().peekable();
+    let local = |i: &Instruction, n: usize| i.op == LoadLocal && i.args[0] as usize == n;
+    if !local(body.next()?, item) {
+        return None;
+    }
+    let mut key = String::from("r");
+    while let Some(i) = body.next_if(|i| i.op == Field) {
+        ty = plan.field_type(ty, i.args[0] as usize)?;
+        key.push_str(&format!("[{}]", i.args[0]));
+    }
+    let parent = item.checked_sub(2)?;
+    if plan.type_(ty).kind != TypeKind::String || !local(body.next()?, parent) {
+        return None;
+    }
+    let mut wanted = format!("a{parent}");
+    if let Some(i) = body.next_if(|i| i.op == Field) {
+        wanted.push_str(&format!("[{}]", i.args[0]));
+    }
+    if body.next()?.op != Eq || body.peek()?.pc != ops[at].args[0] as usize {
+        return None;
+    }
+    let find = ops[at].op == Filter;
+    let (operation, answer) = if find {
+        (Stdlib::First, "m.get(k)??null")
+    } else {
+        // some maps to booleans and tests for true. A metered includes
+        // charges for its own scan, so leave it on the ordinary path.
+        let truth = body.next()?;
+        if counted || truth.op != Bool || truth.args[0] != 1 {
+            return None;
+        }
+        (Stdlib::Includes, "m.has(k)")
+    };
+    let call = body.next()?;
+    if call.pc >= outer.args[0] as usize || call.op != Call || call.args[0] != operation as u64 {
+        return None;
+    }
+    let name = format!("$find{at}");
+    reads.insert(name.clone());
+    // The original filter charges every row, even on a hit.
+    let charge = if counted { "$step(rows.length);" } else { "" };
+    let js = format!(
+        "({name}??=(rows=>{{let i=0,m=new Map;return k=>{{{charge}\
+        while(!m.has(k)&&i<rows.length){{const r=rows[i++],v={key};if(!m.has(v))m.set(v,r)}}\
+        return {answer}}}}})({}))({wanted})",
+        source.js
+    );
+    Some((
+        call.pc,
+        Entry {
+            option: find,
+            style_type: if find { source.selected_type() } else { None },
+            ..entry(js, !find)
+        },
+    ))
+}
 pub(super) fn selection_slot(
     plan: &Plan,
     code: Code,
@@ -566,7 +649,7 @@ pub(super) fn inline_derive(
     value.option = option;
     // A settled derive is an evaluation of its own.
     if Helper::ListSteps.needed(plan) && !d.unsettled {
-        value.js = format!("$derive('',false,()=>{})", value.js);
+        value.js = format!("$derive(false,()=>{})", value.js);
         value.const_literal = false;
     }
     Ok(value)

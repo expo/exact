@@ -24,7 +24,14 @@ fn check(view: &str) -> Result<Vec<String>, String> {
     let root = tempfile::tempdir().unwrap();
     let assets = root.path().join("assets");
     std::fs::create_dir(&assets).unwrap();
-    for file in ["character.mp4", "a.mp4", "a.webm", "b.mov", "C.MP4"] {
+    for file in [
+        "character.mp4",
+        "a.mp4",
+        "a.webm",
+        "b.mov",
+        "C.MP4",
+        "a.png",
+    ] {
         std::fs::write(assets.join(file), "clip").unwrap();
     }
     let plan = contract::compile(&format!("{HEAD}      {view}\n")).unwrap();
@@ -71,15 +78,29 @@ fn seeded_a_video_that_a_window_cannot_play_is_refused_with_its_repair() {
         ),
         (r#"video "assets/../a.mp4""#, "app's own files"),
         (r#"video "assets/a.ogv""#, "app's own files"),
-        (r#"video `assets/${second}.mp4`"#, "Give it a literal `src`"),
+        (
+            r#"video `https://example.com/${second}.mp4`"#,
+            "Read the list that has the address",
+        ),
         (r#"video "assets/c.mp4""#, "no file `assets/c.mp4`"),
         (
             r#"video (again ? "assets/a.mp4" : "assets/c.mp4")"#,
             "no file `assets/c.mp4`",
         ),
         (r#"video "assets/a.mp4" controls=true"#, "Remove `controls`"),
-        (r#"video "assets/a.mp4" poster="assets/a.png""#, "poster"),
-        (r#"video "assets/a.mp4" playbackRate=2"#, "playbackRate"),
+        (
+            r#"video "assets/a.mp4" poster="assets/none.png""#,
+            "assets/none.png",
+        ),
+        (
+            r#"video "assets/a.mp4" poster="symbol:star-fill""#,
+            "cannot be a symbol",
+        ),
+        (
+            r#"video "assets/a.mp4" poster=(again ? "symbol:heart" : "assets/a.png")"#,
+            "cannot be a symbol",
+        ),
+        (r#"video "assets/a.mp4" ratechange=next"#, "ratechange"),
         (r#"audio "assets/a.mp3""#, "audio"),
     ] {
         let refused = check(view).unwrap_err().to_lowercase();
@@ -87,5 +108,73 @@ fn seeded_a_video_that_a_window_cannot_play_is_refused_with_its_repair() {
             refused.contains(&repair.to_lowercase()),
             "{view}: {refused}"
         );
+    }
+}
+
+const FEED: &str = "type Clip = { id: string, url: string, poster: string }
+source feed() -> Clip[]:
+  url \"https://media.example.com/feed.json\"
+source files() -> string:
+  url \"https://cdn.example.net/list.json\"
+";
+
+#[test]
+fn seeded_an_address_from_data_plays_only_from_a_server_that_the_app_names() {
+    let feed = |view: &str| {
+        let view = format!("for clip in clips key=clip.id:\n        {view}");
+        let head =
+            format!("{FEED}component App:\n  resource clips = feed()\n  resource list = files()\n");
+        let source = HEAD.replacen("component App:\n", &head, 1) + "      " + &view + "\n";
+        contract::compile(&source).unwrap()
+    };
+    let plan = feed(
+        r#"video clip.url poster=clip.poster playbackRate=2 -exact-video-start="best" width=20 height=20"#,
+    );
+    let folder = tempfile::tempdir().unwrap();
+    describe(folder.path(), &plan, false).unwrap();
+    assert!(videos::files(&plan).is_empty());
+    assert!(videos::remote(&plan));
+    let sources = videos::Sources::read(&plan);
+    for (address, plays) in [
+        ("https://media.example.com/clips/1.mp4", true),
+        ("https://media.example.com/clips/1.m3u8?key=1", true),
+        ("https://cdn.example.net/1.mp4", true),
+        ("https://media.example.com:8443/1.mp4", false),
+        ("https://media.example.com.evil.example/1.mp4", false),
+        ("https://media.example.com@evil.example/1.mp4", false),
+        ("http://media.example.com/1.mp4", false),
+        ("https://example.com/1.mp4", false),
+        ("assets/a.mp4", false),
+        ("", false),
+    ] {
+        assert_eq!(sources.permit(address), plays, "{address}");
+    }
+}
+
+#[test]
+fn seeded_a_poster_from_data_leaves_the_icons_of_the_app_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let design = "forma feed\nicons\n  icon.edit = icon(sf \"hand.tap\", role \"pencil\")\n";
+    std::fs::write(folder.path().join("app.forma"), design).unwrap();
+    let entry = folder.path().join("app.contract");
+    for icon in [
+        r#""symbol:icon.edit""#,
+        r#"(clip.url == "" ? "symbol:icon.edit" : "symbol:star")"#,
+    ] {
+        let source = format!(
+            "{FEED}component App:
+  resource clips = feed()
+  view:
+    list:
+      for clip in clips key=clip.id:
+        column:
+          image {icon} alt=\"Edit\" width=20 height=20
+          video clip.url poster=clip.poster width=20 height=20
+"
+        );
+        std::fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        assert_eq!(plan.icons.len(), 1, "{icon}");
+        describe(folder.path(), &plan, false).unwrap();
     }
 }
