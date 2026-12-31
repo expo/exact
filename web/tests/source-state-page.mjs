@@ -23,23 +23,24 @@ class Node {
   addEventListener(){}
   find(id){return this.dataset.testid===id?this:this.children.map(c=>c.find(id)).find(Boolean);}
 }
-const {html,steps,ids,copies=1,inspect=false,inspectCommands=false}=JSON.parse(await Bun.stdin.text());
+const {html,steps,ids,copies=1,inspect=false,inspectCommands=false,online=true,afterOnline=online}=JSON.parse(await Bun.stdin.text());
 const roots=Array.from({length:copies},()=>new Node('body')),requests=[],pending=[],cancelled=[];
 const document={currentScript:null,createElement:tag=>new Node(tag),addEventListener(){}};
 const context=vm.createContext({document,CSS:{escape:id=>id},crypto,URL,location:new URL('https://app.example'),
-  BroadcastChannel:class{postMessage(){}},navigator:{locks:{request:async(name,options,run)=>{await null;return run();}}},
+  BroadcastChannel:class{postMessage(){}},navigator:{onLine:online,locks:{request:async(name,options,run)=>{await null;return run();}}},
   AbortController,console,performance,structuredClone,queueMicrotask,setTimeout,clearTimeout,addEventListener(){},
   fetch:(url,options)=>{
     if(new URL(url,'https://app.example').origin!=='https://app.example'&&new Headers(options.headers).has('Exact-Login'))
       throw Error('cross-origin Exact-Login');
-    const index=requests.length;requests.push(url);options.signal.addEventListener('abort',()=>cancelled.push(index));return new Promise(resolve=>pending[index]=resolve);}});
+    const index=requests.length;requests.push(url);options.signal.addEventListener('abort',()=>cancelled.push(index));context.navigator.onLine=afterOnline;return new Promise((resolve,reject)=>pending[index]={resolve,reject});}});
 if(steps.some(s=>s.pollute))vm.runInContext("Object.defineProperty(Object.prototype,'error',{value:'inherited',writable:true})",context);
 for(const root of roots){document.currentScript={parentNode:root,parentElement:root,replaceWith(){},remove(){}};for(const [,script]of html.matchAll(/<script>([\s\S]*?)<\/script>/g))vm.runInContext(script,context);}
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(done=>setTimeout(done,0));};
 const capture=()=>{const frames=roots.map(root=>Object.fromEntries(ids.map(id=>[id,root.find(id)?.textContent??'missing'])));return copies===1?frames[0]:frames;};
 await settle();const frames=[capture()],effects=[modalEffects];
-for(const step of steps){if(step.press){const node=roots[step.copy??0].find(step.press);if(!node?.onclick)throw Error('missing handler '+step.press);node.onclick({stopPropagation(){},target:node});}
-  else{if(!pending[step.reply])throw Error('missing request '+step.reply);pending[step.reply]({status:step.status??200,headers:new Headers(step.headers),text:async()=>step.rawBody??JSON.stringify(step.body)});pending[step.reply]=null;}
+for(const step of steps){if(step.press){context.navigator.onLine=online;const node=roots[step.copy??0].find(step.press);if(!node?.onclick)throw Error('missing handler '+step.press);node.onclick({stopPropagation(){},target:node});}
+  else if(step.directKind){const host=roots[0].exact;host.deliver(host.capabilities[step.reply],{kind:step.directKind,message:'lost'});}
+  else{if(!pending[step.reply])throw Error('missing request '+step.reply);step.kind?pending[step.reply].reject(Object.assign(Error("lost"),{kind:step.kind==='Network'?undefined:step.kind})):pending[step.reply].resolve({status:step.status??200,headers:new Headers(step.headers),text:async()=>{if(step.bodyError)throw Object.assign(Error('body lost'),{kind:step.bodyErrorKind});return step.rawBody??JSON.stringify(step.body)}});pending[step.reply]=null;}
   await settle();frames.push(capture());effects.push(modalEffects);}
 const objects=v=>{const set=new Set();function visit(v){if(v&&typeof v==='object'){set.add(v);Object.values(v).forEach(visit)}}visit(v);return set};
 const aliased=()=>{const a=objects(context.states[0]),b=objects(context.states[1]);return [...a].some(v=>b.has(v))};

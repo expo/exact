@@ -571,6 +571,9 @@ pub(super) fn link(
         let appearance = hooks.select_appearance(
             &plan,
             canvas
+                || own.config.uniform
+                // A UI test asks a scroller of the appearance's file for its list.
+                || (hooks.test_identifiers && scroll)
                 || own.config.uikit.hatches
                 || own.config.box_edges
                 || dynamic_core

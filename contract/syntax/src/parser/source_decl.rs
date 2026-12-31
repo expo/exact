@@ -61,6 +61,7 @@ impl Parser<'_> {
                 (SourceProfile::Shape, self.type_expr()?)
             }
         };
+        let skips = self.skip_invalid(&shape)?;
         let lines = self.required_block_or_brace(span, "source", |p| p.source_line())?;
         Ok(SourceDecl {
             name,
@@ -69,8 +70,30 @@ impl Parser<'_> {
             shape,
             lines,
             streamed: false,
+            skips,
             span,
         })
+    }
+
+    /// `skip invalid` after a list type (LLP 1016.005 D1): where it is written.
+    pub(super) fn skip_invalid(&mut self, ty: &TypeExpr) -> R<Option<Span>> {
+        if !self.at_ident("skip") {
+            return Ok(None);
+        }
+        let span = self.next().span;
+        self.expect_word("invalid")?;
+        let of = match ty {
+            TypeExpr::Option(inner, _) => inner,
+            _ => ty,
+        };
+        if !matches!(of, TypeExpr::List(..) | TypeExpr::BoundedList(..)) {
+            return Err(SyntaxError {
+                id: "syntax-skip-invalid",
+                message: "`skip invalid` leaves items out of a list. Write it after a list type, as in `Post[] skip invalid`".into(),
+                span,
+            });
+        }
+        Ok(Some(span))
     }
 
     /// One line: a key, then its words, retaining their authored kinds.

@@ -830,6 +830,7 @@ extension SessionView {
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!gestures, "final"))
     ]
         else r#"struct MacPointerTarget {
+  var stopsPan: Bool { false }
   var hits: Bool { false }
   var takesDrag: Bool { false }
 }

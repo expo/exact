@@ -288,6 +288,12 @@ impl CallHostState {
         self.console_lines.push(line);
     }
 
+    /// Add a warning of the host's own.
+    #[cfg(exact_skipped_lists)]
+    pub(crate) fn warn(&mut self, message: &str) {
+        self.record_console_line("warn", format!("[warn] {message}"), message.len());
+    }
+
     /// Record that a line passed what is left of the call's console bytes, as
     /// `record_console` does for a line too long to keep.
     fn console_overflow(&mut self) {

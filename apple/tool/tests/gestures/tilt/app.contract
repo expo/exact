@@ -6,6 +6,12 @@ component App:
   state x = 0
   state taps = 0
   state result = "Ready"
+  state presses = 0
+  action count(e: MouseEvent):
+    presses = presses + 1
+    result = (e.offsetY > 17 && e.offsetY < 23 ? "Inside" : "Outside")
+  action edit:
+    result = "Editing"
   action move(dx: number, dy: number):
     x = x + dx
   action release(vx: number, vy: number):
@@ -37,3 +43,11 @@ component App:
               column margin-left=220:
                 text card
                 button "Tap" width=64 height=44 press=tap
+      column align-items="center":
+        text `Presses ${presses}`
+        row(
+          width=240, height=140, overflow="hidden", transform-origin="center top",
+          transform=(preferences.prefersReducedMotion ? "none" : "perspective(600px) rotateX(60deg)")
+        ):
+          button "Count" appearance="none" background-color="#0000ff" color="#ffffff" width=120 height=60 margin-top=100 press=count
+          input aria-label="Name" width=120 height=60 margin-top=100 focus=edit

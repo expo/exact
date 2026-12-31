@@ -353,6 +353,19 @@ private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
             "(host.dialogHostStorage as? MacDialogHost)?.stack.forEach { $0.movePopover?(snapshot) }";
     }
     if selected.archive_plan.apple_backdrop {
+        if selected.archive_plan.backdrop_colour {
+            exact_apple_tool::build::emit_backdrop_colours(true, swift);
+            swift.push_str(include_str!("../swift/BackdropColour.swift"));
+        } else {
+            swift.push_str(
+                r#"private typealias MacBackdropTint = NSView
+private extension NSView {
+  func readBackdropColour(_: Snapshot, _: UInt32) {}
+  var resolvedBackdropColour: NSColor? { nil }
+}
+"#,
+            );
+        }
         // Dialogs sync before the applier updates the views' colour scopes.
         hooks! { swift, selected.scene_admission;
             "macDialogAppearance(_ snapshot: Snapshot, _ id: UInt32) -> NSAppearance?" => [r#"{

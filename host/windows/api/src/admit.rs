@@ -234,7 +234,7 @@ const VIDEO: &[PropId] = {
 };
 
 /// What only an `iframe` reads. [`crate::Art`] checks their values.
-const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox];
+const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox, PropId::FrameNavigation];
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
@@ -329,6 +329,9 @@ const COMMANDS: &[(&str, u64)] = &[
     ("showModal", 1),
     ("close", 0),
     ("close", 1),
+    ("showPopover", 2),
+    ("togglePopover", 2),
+    ("hidePopover", 1),
     ("hideWindow", 0),
     ("requestFullscreen", 0),
     ("exitFullscreen", 0),
@@ -403,6 +406,7 @@ const STANDARD: &[&str] = &[
     "appearance none on a list",
     "a color input and a select in showPicker, and showPicker from a key",
     "drags with pan",
+    "toggle on a popover",
     "web pages that ask the app before each step",
 ];
 
@@ -1058,6 +1062,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             {
                 continue;
             }
+            let popover = owner.map(|n| NodesId(n as u32)).filter(|&n| {
+                handler.event == EventKind::Toggle
+                    && exact_core_plan::node_bindings(plan, &plan.node(n))
+                        .any(|b| b.is_prop(PropId::Popover))
+            });
+            // `showModal` can open a dialog too, and sends no `toggle`.
+            let modal = |n| literal(plan, &plan.node(n), PropId::SemanticTag) == Some("dialog");
+            if popover.is_some_and(|n| report.menus.holds(n) && !modal(n)) {
+                continue;
+            }
             if handler.event == EventKind::Paste {
                 let node = owner.map(|n| NodesId(n as u32));
                 if let Some(why) = paste::refusal(plan, node, &handler) {
@@ -1071,7 +1085,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     exact_core_plan::presentation::has_swipe(plan, &node)
                 });
             report.refuse(
-                if swipe {
+                if popover.is_some() {
+                    menus::TOGGLE.into()
+                } else if swipe {
                     "Windows does not support `toggle` on a row with swipe actions. Only iOS, Android and macOS report it. Use explicit action buttons.".into()
                 } else if handler.event == EventKind::Capture {
                     "On Windows put `capture` on a `canvas` with a Rust `surface` listed in app.json.".into()
@@ -1214,6 +1230,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
+                true if name.ends_with("Popover") => menus::PART_OF_SOURCE.into(),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false => {
@@ -1226,6 +1243,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         false
     });
+    report.popover_commands();
     if exact_core_plan::uses_show_picker(plan)
         && !exact_core_plan::picker_targets(
             plan,

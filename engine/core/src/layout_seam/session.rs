@@ -636,24 +636,6 @@ impl CoreSession {
             .unwrap_or(0);
         driver.glyph_lines_styled(id, deco)
     }
-    /// Where the elements that `paints` picks stand on the lines of a paragraph, an outer element
-    /// before the ones in it. The list is empty without such an element, or where the host breaks
-    /// the lines.
-    pub fn run_fragments(
-        &self,
-        paragraph: SlotId,
-        paints: &dyn Fn(SlotId) -> bool,
-    ) -> Result<super::driver::PlacedRuns, CoreFault> {
-        let mut runs = alloc::vec::Vec::new();
-        let (layout, driver) = (&self.layout, self.layout_links.driver.as_deref());
-        layout.find_runs(paragraph, paints, &mut None, &mut runs)?;
-        let Some(driver) = driver.filter(|_| !runs.is_empty()) else {
-            return Ok(Default::default());
-        };
-        runs.clear();
-        layout.find_runs(paragraph, paints, &mut Some(0), &mut runs)?;
-        Ok(driver.run_fragments(paragraph, &runs).unwrap_or_default())
-    }
     /// Advance the layout driver's host environment revision (Dynamic Type / Bold
     /// Text / locale / registered fonts) and immediately re-shape & flush settled
     /// layout so subsequent scene publication sees the updated glyph lines even at

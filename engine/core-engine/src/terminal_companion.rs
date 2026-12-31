@@ -824,6 +824,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, if cancel { Cancel } else { Close }, None)
     }
 
+    /// Tell a popover that is still mounted that it opened or closed.
+    pub fn terminal_popover_event(
+        &mut self,
+        (node, generation): (u32, u32),
+        open: bool,
+    ) -> Result<(), String> {
+        if self.node_generation(node) != Some(generation) {
+            return Ok(());
+        }
+        let mut states = ["closed", "open"];
+        if !open {
+            states.reverse();
+        }
+        let event = Value::record(states.map(Value::str).into());
+        self.companion_event(node, EventKind::Toggle, Some(event))
+    }
+
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
         use EventKind::{Blur, Focus};
         let Some((session, id)) = self.mounted_node(node) else {

@@ -119,6 +119,7 @@ pub(super) fn open(
     let window = (cold_mount || census.native && node.node_type == NodeType::List)
         .then(|| crate::list_window::pitch(plan, site))
         .flatten()
+        .map(|w| w.of(node))
         .filter(|w| *live || w.complete(runner.collection(node.id)));
     // A scalar script never patches the list, so an empty one is published whole.
     let empty = census.split_regions

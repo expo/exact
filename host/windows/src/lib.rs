@@ -820,6 +820,8 @@ impl Program {
             ("close" | "focus" | "hideWindow" | "requestFullscreen" | "exitFullscreen", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
+            #[cfg(feature = "tray")]
+            ("showPopover" | "togglePopover", 2) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,

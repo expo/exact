@@ -47,7 +47,9 @@ object ExglWire {
     fun decodeWire(b64: String): DecodedDocument? {
         if (b64.isEmpty()) return null
         val raw = try {
-            Base64.decode(b64, Base64.DEFAULT)
+            // The boxes of runs, which can follow the lines, end with a line.
+            val lines = if (b64.endsWith('\n')) b64.substringBefore('\n') else b64
+            Base64.decode(lines, Base64.DEFAULT)
         } catch (_: Throwable) {
             return null
         }

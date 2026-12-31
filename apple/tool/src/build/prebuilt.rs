@@ -250,6 +250,7 @@ impl Recipe {
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
+            (shared || app.backdrop_colour, "exact_backdrop_colour"),
             (shared || app.modal_panels, "exact_popovers"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),

@@ -14,7 +14,7 @@ publish = false
 contract = { path = "../../contract/cli" }
 exact-uniform = { path = ".." }
 exact-uniform-text = { path = "../text" }
-exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["development", "uniform"] }
 exact-core-layout = { path = "../../engine/core-layout" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-engine-api = { path = "../../engine/api" }

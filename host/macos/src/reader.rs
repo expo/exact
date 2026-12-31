@@ -135,6 +135,7 @@ struct MacFrameCommands {
         loads: selected.reader_loads.clone(),
         navigations: selected.reader_navigations.clone(),
         taps: taps.clone(),
+        automatic: selected.reader_automatic.clone(),
         losses: selected.reader_losses.clone(),
         messages: messages.clone(),
         closes: selected.reader_closes.clone(),

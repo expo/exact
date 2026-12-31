@@ -85,6 +85,19 @@ impl Collecting {
         self.engine.take_ordered_clipboard_writes()
     }
 
+    /// [`CoreEngine::stream_turn`] for a source of the collection's app.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn stream_turn(
+        &mut self,
+        capability: &Capability,
+        event: &exact_core_engine::StreamTurn,
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => self.dispatch(|engine| engine.stream_turn(cap, event)),
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
     #[cfg(all(feature = "app-modules", not(exact_core_product)))]
     pub fn open_actor_read(&mut self, capability: &Capability) -> Verdict {
         self.open_stream_read(capability, false)
@@ -209,11 +222,11 @@ impl Collecting {
     pub fn video_event(
         &mut self,
         key: (u32, u32),
-        source: &str,
+        played: (&str, Option<&str>),
         event: exact_plan::EventKind,
         time: Option<f64>,
     ) -> Result<(), String> {
-        self.dispatch(|engine| engine.video_event(key, source, event, time))
+        self.dispatch(|engine| engine.video_event(key, played, event, time))
     }
 
     pub fn set_modal_bounds(&mut self, group: u32, width: f32, height: f32) -> Verdict {
