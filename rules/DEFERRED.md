@@ -483,8 +483,9 @@ than the beta still needs that reason answered.
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks
   for Swift modules in standalone iOS apps with `notifications.push`
-  (LLP 1209.003 D2). The same waiver releases `pushmessage` for silent
-  pushes in standalone iOS apps with one window. Other hosts refuse it.
+  (LLP 1209.003 D2). Under the same waiver the owner released `pushmessage`
+  for silent pushes and replies to push buttons in standalone iOS apps
+  with one window, including HTTP sends from reply handlers. Other hosts refuse it.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
   The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract

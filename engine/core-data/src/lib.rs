@@ -684,6 +684,8 @@ struct Data<
     due: mutations::Deadlines,
     // Sends are numbered when sent, so a concluded failure orders against replies.
     sent: u64,
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    reply_roots: Option<Box<BTreeMap<u64, u64>>>,
     refresh_writers: Vec<usize>,
     #[cfg(all(test, debug_assertions))]
     refresh_reads: core::cell::Cell<usize>,

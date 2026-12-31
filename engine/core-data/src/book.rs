@@ -544,7 +544,34 @@ book! {
 
     #[cfg(any(not(exact_core_product), exact_push_wakes))]
     fn sends_pending(&self, after: u64, through: u64) -> bool {
-        self.mutations.iter().any(|row| row.sends_pending(after, through))
+        self.mutations.iter().flat_map(|row| row.outstanding()).any(|seq| {
+            let root = self.reply_roots.as_ref()
+                .and_then(|roots| roots.get(&seq))
+                .copied()
+                .unwrap_or(seq);
+            after < root && root <= through
+        })
+    }
+
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    fn reply_sequence(&self, index: usize) -> u64 {
+        self.mutations[index].reply_sequence()
+    }
+
+    // A reply may issue several sends. Keep their original wake even when another
+    // delivery starts between replies. Retain only outstanding descendants.
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    fn inherit_wake(&mut self, parent: u64, before: u64) {
+        if self.sent == before {
+            return;
+        }
+        let roots = self.reply_roots.get_or_insert_with(Default::default);
+        let root = roots.get(&parent).copied().unwrap_or(parent);
+        let live = self.mutations.iter().flat_map(|row| row.outstanding());
+        **roots = live.filter_map(|seq| {
+            let origin = if seq > before { root } else { *roots.get(&seq)? };
+            Some((seq, origin))
+        }).collect();
     }
 
     /// The ticket of the next request.

@@ -14,8 +14,16 @@ extension AppDelegate {
 
     guard
       let data = try? JSONSerialization.data(
-        withJSONObject: userInfo["data"] ?? NSNull(), options: [.fragmentsAllowed, .sortedKeys]),
-      let body = try? JSONEncoder().encode(["data": String(decoding: data, as: UTF8.self)]),
+        withJSONObject: userInfo["data"] ?? NSNull(), options: [.fragmentsAllowed, .sortedKeys])
+    else { return completion(.failed) }
+    runPush("", String(decoding: data, as: UTF8.self), deadline, completion)
+  }
+
+  fileprivate func runPush(
+    _ action: String, _ data: String, _ deadline: DispatchTime,
+    _ completion: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    guard let body = try? JSONEncoder().encode(["action": action, "data": data]),
       let view = wakeSession(start: true), let raw = view.session
     else { return completion(.failed) }
 
@@ -36,6 +44,13 @@ extension AppDelegate {
     }
     PushWake(completion).wait(view, first, end, deadline)
   }
+}
+
+@MainActor func wakeAfterAnswer(
+  _ app: AppDelegate, _ action: String, _ data: String, _ deadline: DispatchTime,
+  _ done: @escaping () -> Void
+) {
+  app.runPush(action, data, deadline) { _ in done() }
 }
 
 // Keep the first publication for the scene even when HTTP answers before it connects.
@@ -65,6 +80,7 @@ func finishPushTurn(_ view: SessionView) -> Bool {
     ) { [weak view] _, _ in
       MainActor.assumeIsolated {
         guard let raw = view?.session else { return self.finish(.failed) }
+        if DispatchTime.now() >= deadline { return self.finish(.failed) }
         if !exact_push_pending(raw, first, end) { self.finish(.newData) }
       }
     }

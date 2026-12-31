@@ -527,9 +527,14 @@ pub fn schema() -> ModuleSchema {
                 name: "data".into(),
                 ty: TypeRef::String { max_bytes: None },
                 optional: false,
-                doc: "The push's data as JSON text.".into(),
+                doc: "The silent payload's data or the button's server reply as JSON text.".into(),
+            }, FieldDecl {
+                name: "action".into(),
+                ty: TypeRef::String { max_bytes: None },
+                optional: false,
+                doc: "The button identifier, empty for a silent push.".into(),
             }],
-            doc: "A silent background update.".into(),
+            doc: "A background push or a reply to a push button.".into(),
         }, ShapeDecl {
             name: "NotificationStatus".into(),
             fields: vec![

@@ -124,6 +124,10 @@ pub(crate) struct Mutation<const F: usize> {
     pub(crate) active: Vec<(Capability, u64)>,
     pub(crate) waiting: VecDeque<Rc<Pending>>,
     pub(crate) follow: bool,
+    // A parameterless then has no Completion. An older parallel reply can
+    // arm it without changing the newest result in concluded.
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    follow_seq: u64,
     completions: Completions<F>,
     pub(crate) armed: Option<(u64, Due)>,
     pub(crate) deferred: bool,
@@ -136,10 +140,19 @@ pub(crate) struct Mutation<const F: usize> {
 
 impl<const F: usize> Mutation<F> {
     #[cfg(any(not(exact_core_product), exact_push_wakes))]
-    pub(super) fn sends_pending(&self, after: u64, through: u64) -> bool {
-        let belongs = |seq| after < seq && seq <= through;
-        self.active.iter().any(|&(_, seq)| belongs(seq))
-            || self.waiting.iter().any(|send| belongs(send.seq))
+    pub(super) fn reply_sequence(&self) -> u64 {
+        self.front().map_or(self.follow_seq, |reply| reply.seq)
+    }
+
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub(super) fn outstanding(&self) -> impl Iterator<Item = u64> + '_ {
+        let replies = self.completions.0.iter().flatten().map(|reply| reply.seq);
+        self.active
+            .iter()
+            .map(|&(_, seq)| seq)
+            .chain(self.waiting.iter().map(|send| send.seq))
+            .chain(replies)
+            .chain((self.follow && self.front().is_none()).then_some(self.follow_seq))
     }
 
     pub(super) fn detach(&mut self) {
@@ -261,7 +274,13 @@ impl<const F: usize> Mutation<F> {
                 self.follow = true;
             }
         }
-        self.follow |= answer.is_ok() && row.then.is_some();
+        if answer.is_ok() && row.then.is_some() {
+            self.follow = true;
+            #[cfg(any(not(exact_core_product), exact_push_wakes))]
+            {
+                self.follow_seq = seq;
+            }
+        }
         let newest = row.mode != MutationMode::Parallel || seq >= self.concluded;
         if newest {
             self.concluded = seq;

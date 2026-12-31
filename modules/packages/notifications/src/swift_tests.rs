@@ -732,7 +732,7 @@ fn a_press_never_claims_an_outcome_the_server_did_not_give() {
         ),
         (", !reply.body.isEmpty", "", "claimed an outcome"),
         (
-            "    if status == 204 { return nil }\n",
+            "    if status == 204 { return (nil, \"null\") }\n",
             "",
             "an empty answer shows a notice",
         ),

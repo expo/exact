@@ -22,8 +22,8 @@ struct PushAnswer: Decodable {
 
   /// What the person reads after a press, or nil when the server has nothing to say. A lost reply
   /// does not mean that the server refused, so any other outcome is `unconfirmed`.
-  func reply(to action: String, _ answer: String?) async -> Reply? {
-    let unknown = Reply(body: unconfirmed)
+  func reply(to action: String, _ answer: String?) async -> (notice: Reply?, data: String?) {
+    let unknown = (Reply(body: unconfirmed), String?.none)
     guard let answer,
       let body = try? JSONEncoder().encode(["action": action, "answer": answer])
     else { return unknown }
@@ -33,11 +33,11 @@ struct PushAnswer: Decodable {
     guard
       let (status, text) = await exactPushSender.send(request, milliseconds: 8000, limit: 64 << 10)
     else { return unknown }
-    if status == 204 { return nil }
+    if status == 204 { return (nil, "null") }
     guard 200..<300 ~= status || 400..<500 ~= status,
       let reply = try? JSONDecoder().decode(Reply.self, from: text), !reply.body.isEmpty
     else { return unknown }
-    return reply
+    return (reply, String(data: text, encoding: .utf8))
   }
 }
 
@@ -57,6 +57,13 @@ func answerNotice(_ notification: UNNotification) -> Bool {
   notification.request.content.userInfo["exact.answered"] != nil
 }
 
+// PushWake.swift supplies the concrete overload when the root binds pushmessage.
+@MainActor private func wakeAfterAnswer<T>(
+  _: T, _: String, _: String, _: DispatchTime, _ done: @escaping () -> Void
+) {
+  done()
+}
+
 /// Takes the press of a declared button, and calls `done` once the person can read the outcome.
 func answerPush(_ response: UNNotificationResponse, _ done: @escaping @Sendable () -> Void) -> Bool
 {
@@ -69,9 +76,11 @@ func answerPush(_ response: UNNotificationResponse, _ done: @escaping @Sendable 
   let (id, title) = (request.identifier, request.content.title)
   let answer = request.content.userInfo["answer"] as? String
   let path = pushPath(response.notification) ?? ""
+  let deadline = DispatchTime.now() + 25
   Task { @MainActor in
     let task = UIApplication.shared.beginBackgroundTask()
-    if let reply = await row.reply(to: action, answer) {
+    let outcome = await row.reply(to: action, answer)
+    if let reply = outcome.notice {
       let notice = UNMutableNotificationContent()
       notice.title = reply.title ?? title
       notice.body = reply.body
@@ -80,8 +89,14 @@ func answerPush(_ response: UNNotificationResponse, _ done: @escaping @Sendable 
       let request = UNNotificationRequest(identifier: id, content: notice, trigger: nil)
       try? await UNUserNotificationCenter.current().add(request)
     }
-    done()
-    UIApplication.shared.endBackgroundTask(task)
+    let finish: () -> Void = {
+      done()
+      UIApplication.shared.endBackgroundTask(task)
+    }
+    guard let data = outcome.data, let app = UIApplication.shared.delegate as? AppDelegate,
+      DispatchTime.now() < deadline
+    else { return finish() }
+    wakeAfterAnswer(app, action, data, deadline, finish)
   }
   return true
 }

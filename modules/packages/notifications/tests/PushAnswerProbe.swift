@@ -23,12 +23,22 @@ let exactPushSender = Server()
 @MainActor final class AppDelegate {}
 @MainActor final class UIApplication {
   static let shared = UIApplication()
+  let delegate: AnyObject? = AppDelegate()
+  var events = [[String: String]]()
   var open = 0
   func beginBackgroundTask() -> Int {
     open += 1
     return open
   }
   func endBackgroundTask(_: Int) { open -= 1 }
+}
+
+@MainActor func wakeAfterAnswer(
+  _ app: AppDelegate, _ action: String, _ data: String, _ deadline: DispatchTime,
+  _ done: @escaping () -> Void
+) {
+  UIApplication.shared.events.append(["action": action, "data": data])
+  done()
 }
 
 final class UNPushNotificationTrigger: NSObject {}
@@ -128,6 +138,12 @@ func pushPath(_ notification: UNNotification) -> String? {
     precondition(tap == nil && other == nil)
     precondition(exactPushSender.sent.count == sent, "sent without an answer")
     precondition(UIApplication.shared.open == 0, "a background task stays open")
+    precondition(
+      UIApplication.shared.events == [
+        ["action": "accept", "data": good],
+        ["action": "accept", "data": #"{"body":"Taken"}"#],
+        ["action": "accept", "data": "null"],
+      ], "lost the server reply")
     print("ok")
   }
 }

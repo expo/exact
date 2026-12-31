@@ -466,6 +466,14 @@
       }
     },
     "PushMessage": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
       "data": {
         "optional": false,
         "type": "string",
