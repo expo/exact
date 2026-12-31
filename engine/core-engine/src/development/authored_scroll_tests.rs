@@ -1092,6 +1092,52 @@ fn a_horizontal_list_scrolls_reveals_and_reports_along_its_row() {
 }
 
 #[test]
+fn a_strip_from_the_right_mirrors_one_from_the_left() {
+    let places = |direction: &str| {
+        let row = format!(r#"column width="100%" direction="{direction}""#);
+        let (_dir, mut engine) = open(&STRIP.replace(r#"column width="100%""#, &row), true);
+        let sign = if direction == "rtl" { -1. } else { 1. };
+        let mut seen = Vec::new();
+        let see = |engine: &mut CoreEngine, item: u32| {
+            let item = node(engine, &format!("item-{item}"));
+            let mut scene = exact_scene::Producer::new(1, 1).unwrap();
+            scene.walked(engine.walk().unwrap().unwrap()).unwrap();
+            let (x, _, width, _) = scene.snapshot().window_frame(item).unwrap();
+            let left = f64::from(x) - travelled(engine, "strip")[0];
+            let right = f64::from(DEFAULT_VIEWPORT.width) - left - f64::from(width);
+            if direction == "rtl" {
+                right
+            } else {
+                left
+            }
+        };
+        seen.push(see(&mut engine, 0));
+        seen.push(see(&mut engine, 1));
+        press(&mut engine, "jump");
+        seen.push(see(&mut engine, 1500));
+        for by in [250., -90.] {
+            scroll(&mut engine, "strip", ScrollMotion::By(by * sign));
+            seen.push(see(&mut engine, 1502));
+        }
+        let heard = engine.state(&["left".into()]).unwrap()[0].parse::<f64>();
+        seen.push(heard.unwrap() * sign);
+        let end = scroll(&mut engine, "strip", ScrollMotion::End);
+        seen.push(see(&mut engine, 1999));
+        let at = if direction == "rtl" {
+            end - 1050.
+        } else {
+            1050.
+        };
+        scroll(&mut engine, "strip", ScrollMotion::Offset(at));
+        seen.push(see(&mut engine, 10));
+        seen
+    };
+    let left = places("ltr");
+    assert_eq!(left[..5], [0., 104., 0., -42., 48.]);
+    assert_eq!(places("rtl"), left);
+}
+
+#[test]
 fn interactive_save_repaints_conditional_text_without_changing_the_program() {
     let source = r#"component Reviews:
   state tab = "details"

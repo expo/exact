@@ -273,6 +273,70 @@ fn a_strip_keeps_its_place_and_its_focused_card() {
     assert_eq!(display.host.focus(), Some(node));
 }
 
+/// The mounted cards in view as their number and their distances from the edge where the strip starts.
+fn from_start(display: &Display<Standard>, leftward: bool) -> Vec<(i32, i32, i32)> {
+    let shown = display.host.presented().unwrap();
+    let nodes = &display.host.view().companion.nodes;
+    let mut mounted = 0;
+    let mut cards = Vec::new();
+    for (&node, m) in nodes {
+        let number = m.test_id.as_deref().and_then(|id| id.strip_prefix("card-"));
+        let Some(number) = number.and_then(|n| n.parse::<i32>().ok()) else {
+            continue;
+        };
+        mounted += 1;
+        if let Some(c) = shown.controls.iter().find(|c| c.node == node) {
+            let (left, right) = (c.rect.x, c.rect.x + c.rect.w);
+            if left < PORT && right > 0 {
+                let place = if leftward { PORT - right } else { left };
+                cards.push((number, place, c.rect.w));
+            }
+        }
+    }
+    assert!(mounted < 30, "{mounted} cards are mounted");
+    cards.sort_unstable();
+    cards
+}
+
+#[test]
+fn a_strip_from_the_right_mirrors_one_from_the_left() {
+    let run = |leftward: bool| {
+        let direction = if leftward { "rtl" } else { "ltr" };
+        let source = STRIP
+            .replace("width=390:", &format!("width=390 direction={direction:?}:"))
+            .replace(
+                "  action add:",
+                "  action seek:\n    scrollIntoView(\"shelf\", 700, inline=\"start\")\n  action add:",
+            )
+            .replace(
+                "      list id",
+                "        button \"Seek\" press=seek testId=\"seek\"\n      list id",
+            );
+        let mut display = open(&source);
+        let sign = if leftward { -1. } else { 1. };
+        let mut seen = vec![from_start(&display, leftward)];
+        for by in [60_000., -48., -48., -700., 1e6, -300.] {
+            send(&mut display, Input::Pan(200, 100, by * sign));
+            seen.push(from_start(&display, leftward));
+        }
+        assert!(seen[5].last().unwrap().0 == 999, "{:?}", seen[5]);
+        let (on, back) = match leftward {
+            true => ("ArrowLeft", "ArrowRight"),
+            false => ("ArrowRight", "ArrowLeft"),
+        };
+        for step in ["seek", on, on, back, "add", "widen"] {
+            match step {
+                "seek" | "add" | "widen" => click(&mut display, step),
+                arrow => stroke(&mut display, arrow, false),
+            }
+            seen.push(from_start(&display, leftward));
+        }
+        assert_eq!((seen[7][0].0, seen[7][0].1), (700, 0));
+        seen
+    };
+    assert_eq!(run(true), run(false));
+}
+
 #[test]
 fn a_new_row_in_front_moves_nothing_that_is_being_read() {
     let down = "height=300 estimated-item-height=100";

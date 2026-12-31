@@ -1,0 +1,211 @@
+// A virtualized list that starts at the right edge (LLP 1070 H5).
+import {expect} from 'bun:test';
+import {press, publishedPages, text} from './support/published-pages.mjs';
+
+const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
+const {published} = publishedPages(engine);
+
+const app = (list, item, box = 'direction=(arabic ? "rtl" : "ltr")') => `component App:
+  state arabic = true
+  state from = 0
+  state edges = ""
+  state heard = ""
+  action turn:
+    arabic = !arabic
+  action early:
+    edges = \`\${edges}start \`
+  action late:
+    edges = \`\${edges}end \`
+  action moved(x: number, y: number, e: ScrollEvent):
+    heard = \`\${x} \${e.firstVisibleKey ?? "-"} \${e.firstVisibleOffset}\`
+  action before:
+    from = from - 5
+  action start:
+    scrollIntoView("strip", 700, inline="start")
+  action center:
+    scrollIntoView("strip", 700, inline="center")
+  action end:
+    scrollIntoView("strip", 700, inline="end")
+  action nearest:
+    scrollIntoView("strip", 900)
+  action glide:
+    scrollIntoView("strip", 300, inline="start", behavior="smooth")
+  action last:
+    scrollIntoView("strip", 999, inline="end", behavior="smooth")
+  view:
+    column width=390 ${box}:
+      list virtualized=true id="strip" testId="strip" display="flex" listStyle="none" height=96 gap=8 ${list}:
+        for i in range(1000 - from).map(n => n + from) key=i:
+          ${item} testId=\`item-\${i}\`:
+            input aria-label=\`Field \${i}\` width=30
+      row:
+${['Turn', 'Before', 'Start', 'Center', 'End', 'Nearest', 'Glide', 'Last'].map(name => `        button "${name}" press=${name.toLowerCase()}\n`).join('')}      text edges testId="edges"
+      text heard testId="heard"
+`;
+const square = 'view width=96 height=96', unequal = 'view width=(60 + (i * i * 37) % 160) height=96';
+const plain = 'estimated-item-width=96';
+
+/** Waits until the strip rests, and reads it as distances from the edge where it starts. */
+const rest = page => page.getByTestId('strip').evaluate(async node => {
+  for (let last, still = 0; still < 8;) {
+    await new Promise(requestAnimationFrame);
+    still = node.scrollLeft === last ? still + 1 : 0;
+    last = node.scrollLeft;
+  }
+  const port = node.getBoundingClientRect(), items = {}, leftward = getComputedStyle(node).direction === 'rtl';
+  for (const item of node.querySelectorAll('[data-testid^=item-]')) {
+    const box = item.getBoundingClientRect();
+    items[item.dataset.testid.slice(5)] = leftward ? [port.right - box.right, port.right - box.left] : [box.left - port.left, box.right - port.left];
+  }
+  return {leftward, at: node.scrollLeft, end: node.scrollWidth - node.clientWidth, items};
+});
+const scroll = (page, left, behavior = 'instant') =>
+  page.getByTestId('strip').evaluate((node, to) => node.scrollTo(to), {left, behavior});
+const near = (a, b, why) => expect(Math.abs(a - b), `${why}: ${a}, not ${b}`).toBeLessThanOrEqual(1);
+/** The mounted items are few, stand side by side and fill the port. */
+const fills = ({items}, why) => {
+  const all = Object.entries(items).map(([key, box]) => [Number(key), ...box]).sort((a, b) => a[0] - b[0]);
+  expect(all.length, why).toBeLessThan(20);
+  const shown = all.filter(([, from, to]) => to > 0 && from < 390);
+  shown.slice(1).forEach(([key, from], i) => {
+    expect(key, why).toBe(shown[i][0] + 1);
+    near(from, shown[i][2] + 8, why);
+  });
+  expect(shown[0][1], why).toBeLessThanOrEqual(8);
+  expect(shown.at(-1)[2], why).toBeGreaterThanOrEqual(382);
+  return shown;
+};
+
+const strings = {'strings/en.json': '{"far":"Far"}', 'strings/ar.json': '{"far":"بعيد"}'};
+published('an app in Arabic scrolls 1,000 items', 'leftward-arabic',
+  app(plain, square, 'min-width=0').replace('"Start"', 't("far")'), '/', async page => {
+    const context = await page.context().browser().newContext({locale: 'ar'});
+    try {
+      const own = await context.newPage();
+      await own.goto(page.url());
+      await own.getByRole('button', {name: 'بعيد', exact: true}).waitFor();
+      let last = 0;
+      for (let at = 0; at < 1000 * 104 - 8 - 390; at += 9000) {
+        await scroll(own, -at);
+        const seen = await rest(own);
+        expect(seen.leftward).toBe(true);
+        last = fills(seen, `at ${at}`).at(-1)[0];
+      }
+      await scroll(own, -1e6);
+      expect(fills(await rest(own), 'end').at(-1)[0]).toBe(999);
+      expect(last).toBeGreaterThan(900);
+      await press(own, 'بعيد');
+      near((await rest(own)).items[700][0], 0, 'key');
+    } finally {
+      await context.close();
+    }
+  }, [], strings, engine);
+
+published('a strip from the right builds the items near the screen', 'leftward', app(`${plain} reachstart=early reachend=late`, square), '/', async page => {
+  const end = 1000 * 104 - 8 - 390;
+  for (const at of [0, 50_000, end, 300]) {
+    await scroll(page, -at);
+    const seen = await rest(page);
+    expect([seen.leftward, seen.at, seen.end]).toEqual([true, at && -at, end]);
+    fills(seen, `at ${at}`);
+    for (const [key, [from]] of Object.entries(seen.items)) near(from, key * 104 - at, key);
+    if (at === 50_000) expect(await text(page, 'edges')).not.toContain('end');
+    if (at === end) expect(await text(page, 'edges')).toContain('end');
+  }
+}, [], {}, engine);
+
+published('unequal items from the right stay under the finger, and a key brings one into view', 'leftward-unequal',
+  app(`${plain} padding-inline-start=20 scroll=moved`, unequal), '/', async page => {
+    await press(page, 'Start');
+    let seen = await rest(page);
+    near(seen.items[700][0], 0, 'start');
+    for (let i = 0; i < 12; i++) {
+      const [key, from] = fills(seen, 'way back')[0];
+      await scroll(page, seen.at + 30);
+      seen = await rest(page);
+      near(seen.items[key][0], from + 30, `step ${i}`);
+    }
+    const [x, key, within] = (await text(page, 'heard')).split(' ');
+    near(Number(x), seen.at, 'reported');
+    near(-seen.items[key][0], Number(within), 'first visible offset');
+    await press(page, 'Center');
+    seen = await rest(page);
+    near((seen.items[700][0] + seen.items[700][1]) / 2, 195, 'center');
+    await press(page, 'End');
+    near((await rest(page)).items[700][1], 390, 'end');
+    await press(page, 'Nearest');
+    near((await rest(page)).items[900][1], 390, 'nearest');
+    await press(page, 'Glide');
+    seen = await rest(page);
+    near(seen.items[300][0], 0, 'smooth');
+    fills(seen, 'smooth');
+    // Key 999 is further than the estimates of the items in front of it say.
+    await press(page, 'Last');
+    seen = await rest(page);
+    near(seen.items[999][1], 390, 'smooth to the end');
+    near(-seen.at, seen.end, 'the end');
+    await press(page, 'Glide');
+    near((await rest(page)).items[300][0], 0, 'smooth again');
+    await press(page, 'Before');
+    near((await rest(page)).items[300][0], 0, 'insertion');
+  }, [], {}, engine);
+
+published('a wheel moves a strip from the right by its whole distance', 'leftward-wheel', app(plain, unequal), '/', async page => {
+  await rest(page);
+  await page.getByTestId('strip').hover();
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(-400, 0);
+  let seen = await rest(page);
+  near(seen.at, -4000, 'forward');
+  fills(seen, 'forward');
+  await press(page, 'Start');
+  seen = await rest(page);
+  const [key, from] = fills(seen, 'before')[0];
+  await page.getByTestId('strip').hover();
+  await page.mouse.wheel(200, 0);
+  near((await rest(page)).items[key][0], from + 200, 'back');
+}, [], {}, engine);
+
+for (const [name, list, item] of [['plain', plain, unequal], ['snapping', 'scroll-snap-type="x mandatory"', 'view width=96 height=96 scroll-snap-align="start"']])
+  published(`a change of direction keeps the first item of a ${name} strip`, `leftward-turn-${name}`, app(list, item), '/', async page => {
+    await press(page, 'Start');
+    near((await rest(page)).items[700][0], 0, 'start');
+    for (const leftward of [false, true]) {
+      // The first frame after the change already shows the item in its place.
+      const first = await page.getByTestId('strip').evaluate(async node => {
+        [...document.querySelectorAll('button')].find(button => button.textContent === 'Turn').click();
+        await new Promise(requestAnimationFrame);
+        await new Promise(done => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = done;
+          channel.port2.postMessage(0);
+        });
+        const port = node.getBoundingClientRect(), box = node.querySelector('[data-testid=item-700]')?.getBoundingClientRect();
+        return box && Math.min(Math.abs(box.left - port.left), Math.abs(box.right - port.right));
+      });
+      expect(first, 'first frame').toBeLessThanOrEqual(1);
+      const seen = await rest(page);
+      expect(seen.leftward).toBe(leftward);
+      near(seen.items[700][0], 0, `leftward ${leftward}`);
+      fills(seen, `leftward ${leftward}`);
+    }
+  }, [], {}, engine);
+
+published('a snapping strip from the right rests on its items', 'leftward-snap',
+  app('scroll-snap-type="x mandatory"', 'view width=96 height=96 scroll-snap-align="start"'), '/', async page => {
+    for (const card of [400, 401, 0]) {
+      await scroll(page, card && -card * 104 - 20);
+      const seen = await rest(page);
+      near(seen.items[card][0], 0, 'script');
+      fills(seen, `card ${card}`);
+    }
+    await page.getByTestId('strip').evaluate(node => node.scrollBy({left: -5200, behavior: 'instant'}));
+    near((await rest(page)).items[50][0], 0, 'scrollBy');
+    await press(page, 'Glide');
+    near((await rest(page)).items[300][0], 0, 'smooth');
+  }, [], {}, engine);
+
+published('a strip from the right opens at its end', 'leftward-end', app(`${plain} scroll-start="end"`, unequal), '/', async page => {
+  const seen = await rest(page);
+  near(seen.items[999][1], 390, 'last');
+  fills(seen, 'end');
+}, [], {}, engine);
