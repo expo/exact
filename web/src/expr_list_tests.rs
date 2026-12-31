@@ -141,3 +141,22 @@ fn find_stops_at_the_first_match_only_for_an_unmetered_comparison() {
         assert!(lower(other, false).contains(".filter("));
     }
 }
+
+#[test]
+fn a_discarded_position_read_does_not_widen_row_frames() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode};
+
+    let mut builder = PlanBuilder::new(0, 0);
+    builder.node(0, None, None, 0, &[], &[], None);
+    let mut discarded = Asm::new();
+    discarded.load_index(0);
+    builder.code(discarded);
+    let mut raw = builder.finish().unwrap();
+    raw.code_mut().resize(64 * 1024, Opcode::Return as u8);
+    let plan =
+        exact_plan::Plan::decode_admitted::<{ exact_plan::table_id::ALL_MASK }>(&raw.encode())
+            .unwrap();
+    assert!(plan.is_code_paged());
+    assert!(!crate::expr::indexed(&crate::plan::Plan::new(&plan)));
+    assert!(!plan.is_code_materialized());
+}

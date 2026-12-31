@@ -179,9 +179,10 @@ impl<
                 self.fold_panel(binding.root.node);
                 return Ok(());
             }
-            self.menus.activate(binding);
-            self.project_panes();
-            self.stale = true;
+            if self.menus.activate(binding) {
+                self.project_panes();
+                self.stale = true;
+            }
             return Ok(());
         }
         self.run(node, event)
