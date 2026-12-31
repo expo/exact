@@ -2348,7 +2348,38 @@ Omit `-exact-navigation` to hear only about presses. The web host refuses the at
 
 #### Decide where a web page goes
 
-On Android, Windows and Linux, an app can decide which addresses an HTTPS page opens in its `iframe`. Put `preventDefault()` in the `navigate=` action before any branch. The frame then refuses each step to another page before it sends a request, and the action gets the address. To allow it, load it with `navigate`.
+An app can decide which addresses an HTTPS page opens in its `iframe`. The `navigate=` action gets the address of each step to another page before a request is sent.
+
+On Windows, Linux, macOS and iOS, call `preventDefault()` only for the steps that you refuse. The page waits for the action. A step that you allow goes on with the page’s own request, so a form arrives at its server once, with its method and the fields that it posts. Here a checkout page can post to its own site and to nothing else:
+
+```contract
+component App
+  state refused = ""
+  action went(e: FrameNavigation)
+    if !e.destination.startsWith("https://shop.example.com/")
+      preventDefault()
+      refused = e.destination
+  view
+    column
+      iframe id="checkout" src="https://shop.example.com/cart" sandbox="allow-scripts" navigate=went height=400
+      if refused != ""
+        text `Stayed here instead of opening ${refused}`
+```
+
+On Linux, a page needs `sandbox="allow-scripts allow-forms"` to send forms.
+
+Some steps cannot wait. The frame refuses them first, and if the action allows one, the frame opens its address with a new GET request, without what a form posts:
+
+| Host | Steps that start again as a GET |
+| --- | --- |
+| Windows, Linux | A link or form that asks for a new window. |
+| Windows | A link or script on a page with [speculation rules](https://developer.mozilla.org/en-US/docs/Web/API/Speculation_Rules_API), since the browser may have loaded the next page already. Forms that post still wait. |
+| Linux | A step that a script or a refresh starts, unless `sandbox` has `allow-same-origin`. A link on a page without `allow-scripts`. A step that a frame in the page starts for the whole page. |
+| Android | Every step. `exact check android` refuses a `preventDefault()` in a branch, so use the form below. |
+
+On Windows, a page that waits for the action also loads without its [service worker](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API), which could answer a step without a request.
+
+On Android, Windows and Linux, you can also refuse every step at once. Put `preventDefault()` before any branch, and load what you allow with `navigate`. This also lets the app answer later, for example after it has asked the person.
 
 ```contract
 component App
@@ -2373,7 +2404,8 @@ component App
 
 - The page that is there stays until the app loads another one. An answer does nothing once the `iframe` is gone.
 - The first `src` and the app’s own commands load without asking. On Windows and Linux, so do a place in the page, a reload and a step through the history.
-- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields.
+- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields. To let a form post, call `preventDefault()` in a branch as above.
+- `reload`, `navigate`, `traverseHistory` or `stopLoading` on the frame, another `src` and removing the `iframe` each cancel a step that waits. On Windows and Linux, a later step of the page does too.
 - On Windows and Linux, `openURL` in the action opens a pressed link or form, and does nothing for an `"automatic"` step or a `"redirect"`.
 - A frame inside the page goes where it likes and asks for nothing.
 - A link that asks for a new window reports its address like any other, and no window opens. On Linux it needs `allow-popups` in `sandbox`, and a form needs `allow-forms`.

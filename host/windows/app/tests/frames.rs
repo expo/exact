@@ -7,7 +7,10 @@ use exact_linux::{
 };
 use exact_plan::EventKind::*;
 use exact_windows::{
-    frames::{Content, Heard, Measured, Shown, Start},
+    frames::{
+        holds::{Holds, Paused, Step},
+        Content, Heard, Measured, Shown, Start,
+    },
     Display, Held, Input,
 };
 use exact_windows_api::describe;
@@ -715,6 +718,82 @@ fn seeded_the_app_answers_each_step_of_a_web_page_once() {
     assert!(app.frames().is_empty() && app.asks().is_empty());
     tell(&mut app, "push\nhttps://pages.test/two?allow");
     assert!(app.asks().is_empty());
+}
+
+#[test]
+fn seeded_a_step_waits_with_its_request_until_the_action_has_run() {
+    let paused = |request: &str, frame: &str| {
+        let event = format!(r#"{{"requestId":"{request}","frameId":"{frame}","request":{{}}}}"#);
+        Paused::read(&event).unwrap()
+    };
+    let tree = r#"{"frameTree":{"frame":{"id":"page"},"childFrames":[{"frame":{"id":"inner"}}]}}"#;
+    assert!(paused("1", "page").of_page(tree) && !paused("1", "inner").of_page(tree));
+    // Without a tree nothing says that a frame asks.
+    assert!(paused("1", "inner").of_page("") && Paused::read("{}").is_none());
+
+    let step = |to: &str| Step {
+        kind: "push",
+        to: format!("https://pages.test/{to}"),
+        navigation: 7,
+    };
+    let mut holds = Holds::default();
+    assert!(holds.starts(Some(step("one")), false));
+    let one = holds.paused().unwrap();
+    // The request of a page that the app asked for goes on.
+    assert!(one == step("one") && holds.paused().is_none());
+    let first = holds.hold(one, Some("a".into()));
+    // An answer counts once, for its own step.
+    assert_eq!(holds.answered(first + 1), None);
+    assert_eq!(holds.answered(first).unwrap().request.unwrap(), "a");
+    assert_eq!(holds.answered(first), None);
+    // A command of the app takes the place of the step.
+    let second = holds.hold(step("two"), Some("b".into()));
+    assert_eq!(holds.drops().as_deref(), Some("b"));
+    assert_eq!(holds.answered(second), None);
+    assert!(holds.starts(Some(step("two")), false));
+    assert!(holds.starts(None, false) && holds.paused().is_none());
+
+    // A page that is loaded ahead opens without a request, so only a form can wait beside one.
+    holds.preloads();
+    assert!(!holds.starts(Some(step("ahead")), false) && holds.paused().is_none());
+    assert!(holds.starts(Some(step("send")), true) && holds.paused().is_some());
+    assert!(holds.starts(None, false));
+    holds.arrives();
+    assert!(holds.starts(Some(step("one")), false));
+}
+
+#[test]
+fn seeded_the_action_answers_the_step_that_waits() {
+    let mut app = open("wait");
+    let page = shown(&mut app, "page");
+    assert!(page.listens && page.asks && page.waits);
+    let ask = |app: &mut Display<Standard>, step: &str, number: u64| {
+        let told = pressed(&format!("push\nhttps://pages.test/{step}"));
+        let message = app.targets().asked(page.document, None, told, Some(number));
+        app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    };
+    let answer = |number, goes| (page.document, Ask::Answer(number, goes));
+    ask(&mut app, "two", 1);
+    assert_eq!(app.asks(), [answer(1, false)]);
+    let allow = app.host.find("allow").unwrap();
+    app.host.press(allow).unwrap();
+    ask(&mut app, "two", 2);
+    assert_eq!(app.asks(), [answer(2, true)]);
+    assert!(app.asks().is_empty());
+    // The action loads another page in place of the step.
+    ask(&mut app, "two?again", 3);
+    let again = Ask::Reload { whole: false };
+    assert_eq!(app.asks(), [answer(3, false), (page.document, again)]);
+
+    // Of the steps that the app has not read, only the last one can go on.
+    let targets = app.targets();
+    let told = || pressed("push\nhttps://pages.test/two");
+    let first = targets.asked(page.document, None, told(), Some(4)).unwrap();
+    assert!(targets
+        .asked(page.document, None, told(), Some(5))
+        .is_none());
+    app.deliver(first, |frame, _| Ok(frame)).unwrap();
+    assert_eq!(app.asks(), [answer(5, true)]);
 }
 
 #[test]

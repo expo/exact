@@ -19,7 +19,7 @@ pub fn iframe(plan: &Plan) -> bool {
 /// then go anywhere at its site.
 pub(super) fn decides(plan: &Plan) -> bool {
     let mut nodes = plan.nodes.iter();
-    nodes.any(|node| reader::web_page(plan, &node) && frame_veto(plan, node) == Some(true))
+    nodes.any(|node| reader::web_page(plan, &node) && frame_veto(plan, node) != Some(false))
 }
 
 /// Whether a page keeps cookies and storage, which the folder of the app holds.

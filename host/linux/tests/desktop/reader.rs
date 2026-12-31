@@ -189,11 +189,9 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
     }
     refused(&moving(note, true), "This app has none");
     let decides = |handler: &str| check(&format!(r#""{web}" sandbox="" navigate={handler}"#));
-    describe(root, &decides("stopped"), false).unwrap();
-    refused(
-        &decides("late"),
-        "Move `preventDefault()` before any branch",
-    );
+    for handler in ["stopped", "late"] {
+        describe(root, &decides(handler), false).unwrap();
+    }
     fs::write(root.join("delivery.json"), "{}").unwrap();
     refused(&file, "delivery.json");
     fs::remove_file(root.join("delivery.json")).unwrap();
