@@ -54,7 +54,11 @@ unsafe extern "system" fn submit<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-pub(super) fn register(env: &mut Env<'_>) -> Result<()> {
+pub(super) fn register<'local>(
+    env: &mut Env<'local>,
+    register_surface: impl FnOnce(&mut Env<'local>) -> Result<()>,
+) -> Result<()> {
+    register_surface(env)?;
     let class = env.find_class(jni_str!("dev/exact/shell/WorldModels"))?;
     // SAFETY: these are the two static native signatures in WorldModels.java.
     unsafe {

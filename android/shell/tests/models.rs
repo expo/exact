@@ -49,6 +49,12 @@ public class ExactWorldSurface {
         surface.destroyed = true;
         refused(surface);
         surface.destroyed = false;
+        try {
+            WorldModels.send(surface, "stage", new byte[(96 << 20) + 1]);
+            throw new AssertionError("accepted oversized bundle");
+        } catch (IllegalStateException expected) {
+            if (!expected.getMessage().contains("96 MiB")) throw expected;
+        }
         byte[] file = {0, -1, 1};
         if (!WorldModels.send(surface, "stage", file)) throw new AssertionError();
         if (WorldModels.send(surface, "stage", null)) throw new AssertionError();
@@ -95,10 +101,16 @@ public class ExactWorldSurface {
         let helper = classes.0.join("dev/exact/shell/WorldModels.class");
         let hidden = helper.with_extension("hidden");
         fs::rename(&helper, &hidden).unwrap();
-        assert!(bridge::register(env).is_err());
+        let mut registered = false;
+        assert!(bridge::register(env, |_| {
+            registered = true;
+            Ok(())
+        })
+        .is_err());
+        assert!(registered, "missing helper skipped surface registration");
         assert!(!env.exception_check());
         fs::rename(hidden, helper).unwrap();
-        bridge::register(env)?;
+        bridge::register(env, |_| Ok(()))?;
         env.call_static_method(
             jni_str!("dev/exact/shell/ExactWorldSurface"),
             jni_str!("exercise"),

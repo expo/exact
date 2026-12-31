@@ -31,6 +31,7 @@ pub trait Library {
     /// Digest of the OpenGL ES bundle and the Android renderer log callback.
     const GLES: Option<(Option<&'static str>, fn(&str))> = None;
     #[cfg(feature = "models")]
+    /// Only a single-game library can reserve model places.
     const PLACES: Option<crate::Places> = None;
     const GAMES: &'static [Registered];
     /// The view's window as the executor takes it: one more owned reference.
@@ -107,6 +108,8 @@ fn asset_bundle(boot: &Boot, game: &str) -> Result<Option<Vec<u8>>, Refusal> {
 }
 
 fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<(), Refusal> {
+    #[cfg(feature = "models")]
+    crate::hosted::check_places(L::GAMES.len(), L::PLACES.is_some())?;
     let game = chosen(L::GAMES, boot.game.as_deref())?;
     #[cfg(not(feature = "gles-fallback"))]
     let shaders = bundle(&boot, game.name)?;
@@ -223,7 +226,7 @@ fn drive<
     let frames = Some(readings.frames());
     #[cfg(not(debug_assertions))]
     let frames = None;
-    let make = game.make_with_assets(
+    let make = game.try_make_with_assets(
         Some(&bundle),
         assets.as_deref(),
         granted_caps,
@@ -231,7 +234,7 @@ fn drive<
         |world| {
             #[cfg(feature = "models")]
             if let Some(places) = L::PLACES {
-                models = Some(world.reserve_models(places, model_wake));
+                models = Some(world.reserve_models(places, model_wake)?);
             }
             #[cfg(debug_assertions)]
             dev_prepare(world);
@@ -243,6 +246,7 @@ fn drive<
             if let Some(pull) = world.audio_output() {
                 *capture_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
             }
+            Ok(())
         },
     );
     let launch = Launch {
@@ -257,9 +261,7 @@ fn drive<
         return Ok(());
     };
     #[cfg(feature = "models")]
-    let retry = models
-        .transpose()?
-        .map(|worker| crate::publish_models(&boot.models, worker));
+    let retry = models.map(|worker| crate::publish_models(&boot.models, worker));
     // P9: silent worlds leave `audio_slot` as `None` and never open AAudio.
     let mut audio = audio_slot
         .lock()

@@ -184,3 +184,28 @@ fn android_workers_follow_their_own_mount() {
         .unwrap_err()
         .contains("closed"));
 }
+
+#[cfg(feature = "models")]
+#[test]
+fn a_bad_reservation_stops_world_construction() {
+    let game = Registered {
+        name: "preview",
+        hosted: preview,
+        hosted_with_assets: None,
+        bundle_sha256: None,
+    };
+    let make = game.try_make_with_assets(None, None, Default::default(), None, |world| {
+        world.reserve_models(
+            |_| {
+                Err(exact_game_session::Refusal {
+                    code: "E0533",
+                    sentence: "no preview places".into(),
+                })
+            },
+            NoticeWake::default(),
+        )?;
+        Ok(())
+    });
+    let made = make("{}", None, WallTime(0));
+    assert!(matches!(made, Err(Refusal(why)) if why.contains("no preview places")));
+}

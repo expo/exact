@@ -352,7 +352,10 @@ pub(super) unsafe fn register_world_surface<P: Product>(
             Ok(class) => unsafe {
                 env.register_native_methods(&class, &shared[2..])?;
                 #[cfg(feature = "models")]
-                super::model_worker::register(env)?;
+                return super::model_worker::register(env, |env| {
+                    env.register_native_methods(&class, &extra)
+                });
+                #[cfg(not(feature = "models"))]
                 env.register_native_methods(&class, &extra)
             },
             Err(err) => {
