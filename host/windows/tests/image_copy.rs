@@ -13,10 +13,11 @@ use exact_windows::{
 use std::{cell::Cell, fs};
 use windows::Win32::{
     Foundation::*,
+    Graphics::Gdi::{GetObjectW, BITMAP, HGDIOBJ},
     System::{
         DataExchange::*,
         Memory::*,
-        Ole::{CF_DIB, CF_UNICODETEXT},
+        Ole::{CF_BITMAP, CF_DIB, CF_UNICODETEXT},
         StationsAndDesktops::*,
         Threading::*,
     },
@@ -41,14 +42,27 @@ fn check_bitmap() -> Result<()> {
         assert!(!raw.is_null());
         let dib = std::slice::from_raw_parts(raw.cast::<u8>(), 56);
         assert_eq!(&dib[..8], &[40, 0, 0, 0, 2, 0, 0, 0]);
-        assert_eq!(&dib[8..12], &(-2i32).to_le_bytes());
+        assert_eq!(&dib[8..12], &2i32.to_le_bytes());
         assert_eq!(&dib[12..16], &[1, 0, 32, 0]);
+        assert_eq!(&dib[20..24], &16u32.to_le_bytes());
         assert_eq!(
             &dib[40..],
-            &[0, 0, 255, 0, 127, 127, 127, 0, 255, 0, 0, 0, 255, 255, 255, 0]
+            &[255, 0, 0, 0, 255, 255, 255, 0, 0, 0, 255, 0, 127, 127, 127, 0]
         );
         let _ = GlobalUnlock(block);
+
+        // Readers can ask Windows to synthesize a bitmap from the DIB.
+        let handle = GetClipboardData(CF_BITMAP.0.into())?;
+        let mut bitmap = BITMAP::default();
+        let size = size_of::<BITMAP>() as i32;
+        let read = GetObjectW(
+            HGDIOBJ(handle.0),
+            size,
+            Some(std::ptr::from_mut(&mut bitmap).cast()),
+        );
         CloseClipboard()?;
+        assert_eq!(read, size);
+        assert_eq!((bitmap.bmWidth, bitmap.bmHeight), (2, 2));
     }
     Ok(())
 }

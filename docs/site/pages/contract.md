@@ -602,7 +602,7 @@ For a scrolling list above a footer, set `display="grid" grid-template-rows="min
 
 - `if`, `elif` and `else` show one branch.
 - `for x in xs key=k` repeats its block for each item. The key names each item, so a row keeps its own state when the list changes order. An `empty:` block after the loop shows when the list has no items.
-- `let` in a view names a value for the lines after it in the same block.
+- `let` in a view names a value for the lines after it in the same block. A component there can take it as a prop and read it in its requests, its tasks and the actions that its replies run, as in `let total = price * count` before `Order(total=total)`.
 - `match` shows the block for one case.
 - A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. A component with a `resource` of its own [needs a row instead](#start-a-component-again-for-each-record).
 

@@ -357,6 +357,7 @@ pub fn enable_plan_updates(links: &mut String) {
     for marker in [
         FAMILY_HEADINGS,
         SWIPE_GROUPS,
+        BOTTOM_BAR,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
