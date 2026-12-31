@@ -1034,6 +1034,7 @@ fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
         ("", false, false),
         (r#"white-space="nowrap""#, true, false),
         (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+        (r#"text-fit="shrink 90%""#, true, true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    text \"Wednesday\" {style}\n"

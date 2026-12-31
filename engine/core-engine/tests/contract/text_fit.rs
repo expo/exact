@@ -415,6 +415,20 @@ fn a_text_that_wraps_follows_its_words_its_box_and_its_runs() {
     check("run", shrunk, [10., 10., 20.]);
 }
 
+/// Any other property of its text makes a plan measure typography.
+#[test]
+fn a_text_shrinks_where_text_fit_is_the_only_property_of_its_text() {
+    for other in ["", " white-space=\"normal\""] {
+        let (mut engine, scene) = open_ios(&format!(
+            "component App:\n  view:\n    text \"abcdefghi-abcdefghi-abcdefghij\" testId=\"card\" width=100 max-height=40 font-size=20 text-fit=\"shrink 50%\"{other}\n"
+        ))
+        .unwrap();
+        // 30 characters at half their size fit two lines of 100 px at 13.33.
+        let (font, [width, _]) = drawn(&mut engine, &scene, "card");
+        assert_eq!((font, width), (13.328125, 100.), "{other:?}");
+    }
+}
+
 #[test]
 fn a_run_follows_the_share_when_its_paragraph_keeps_the_size_it_shrank_to() {
     let (mut engine, mut scene) = open_ios(
