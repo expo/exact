@@ -26,7 +26,7 @@ interface AuthFenceWaker
 /** Stands in for `SettingsStub.kt`, whose class the build of an app without settings removes. */
 internal const val ROOT_SETTINGS = false
 
-internal fun Context.flushSettings() = Unit
+internal inline fun Context.flushSettings() {}
 
 /**
  * Sends large and slow bodies through [AppHttpClient] to servers of this process. The arguments name each

@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
 /** Stands in for `SettingsStub.kt`, whose class the build of an app without settings removes. */
 internal const val ROOT_SETTINGS = false
 
-internal fun android.content.Context.flushSettings() = Unit
+internal inline fun android.content.Context.flushSettings() {}
 
 object LibraryHttpTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
