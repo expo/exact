@@ -10,5 +10,7 @@
 @MainActor func destroyMacExactApp(_ app: UnsafeMutableRawPointer) {}
 @MainActor func startMacCalls(_ view: SessionView, _ plan: Data) -> Bool { true }
 @MainActor func bindMacServicePaste(_ item: NSMenuItem, _ app: ExactMacAppDelegate) {}
-@MainActor func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
+@MainActor func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply {
+  .terminateNow
+}
 func prepareMacUniform() {}
