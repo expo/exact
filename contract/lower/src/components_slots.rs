@@ -3,7 +3,7 @@
 
 use crate::components_admit_sites::{attrs_of, holding, holding_slot_wrappers};
 use crate::components_frames::is_scroller;
-use contract_syntax::{Attr, Component, Expr, File, Node};
+use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node};
 use exact_kernel_style::StyleId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,21 +86,63 @@ impl<'a> Scrolled<'a> {
             .contains(name)
     }
 
-    /// Whether the scroller of `name` lowers by these `children`, or they by the scroller: a row
-    /// with `delete=`, a `section` that ends the platform's rows, or a virtualized list, which
-    /// scrolls with the page only where no box around it scrolls. A native host checks an element
-    /// with a `position` by the boxes around it, at the first place of the `children` only.
+    /// A section among the direct children takes the platform's rows off a default list.
+    pub(crate) fn sectioned(&self, name: &str, children: &[Node]) -> bool {
+        self.in_list(name) && crate::cells::sectioned(children)
+    }
+
+    /// Specialize a bare list for sections. A swipe can be lowered once only if every place
+    /// draws the row the same way. Leave windows and differently positioned fills inline.
     pub(crate) fn reads_children(&self, name: &str, children: &[Node]) -> bool {
         let positioned = |n: &Node| match n {
             Node::Use { name, .. } => self.positioned.contains(name.as_str()),
             _ => has_position(n, self.file),
         };
-        self.scrollers.contains(name)
-            && (children.iter().any(crate::swipe_rows::says)
-                || self.in_list(name) && crate::cells::sectioned(children)
-                || Node::walk(children).any(windowed)
-                || self.repeated.contains(name) && Node::walk(children).any(positioned))
+        if !self.scrollers.contains(name) {
+            return false;
+        }
+        if Node::walk(children).any(windowed)
+            || self.repeated.contains(name) && Node::walk(children).any(positioned)
+        {
+            return true;
+        }
+        let sectioned = self.sectioned(name, children);
+        let swipe = children.iter().any(crate::swipe_rows::says);
+        if !sectioned && !swipe {
+            return false;
+        }
+        let components = &self.file.components;
+        let Some(c) = components.iter().find(|c| c.name == name) else {
+            return true;
+        };
+        if sectioned {
+            return swipe
+                || !matches!(&c.view[..], [Node::Element { tag, children, .. }]
+                if tag == "list" && matches!(&children[..], [Node::Children { .. }]));
+        }
+        let places = places(c, components, &|name| style_of(self.file, name));
+        places.is_empty() || !(places.iter().all(|p| p.rows) || places.iter().all(|p| p.cards))
     }
+}
+
+/// Whether a call's children hold the page's own scroll. The boxes around that scroller decide
+/// whether the window can scroll it, so the call stays inline and the plan has them all.
+pub(crate) fn holds_page(children: &[Node]) -> bool {
+    Node::walk(children).any(|n| {
+        let Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } = n
+        else {
+            return false;
+        };
+        positional.iter().any(|word| is_scroll_document(tag, word))
+            || attrs
+                .iter()
+                .any(|a| a.name == "document" && !matches!(a.value, Expr::Bool(false, _)))
+    })
 }
 
 fn windowed(n: &Node) -> bool {
@@ -168,6 +210,7 @@ pub(crate) struct Place<'n> {
     tag: Option<&'n str>,
     /// Whether it is a list with the platform's rows.
     pub(crate) rows: bool,
+    pub(crate) cards: bool,
     /// The element itself, and the outermost list around the place.
     element: Option<*const Node>,
     list: Option<*const Node>,
@@ -186,6 +229,7 @@ pub(crate) fn places<'n, 's>(
     let outside = Place {
         tag: None,
         rows: false,
+        cards: false,
         element: None,
         list: None,
         height: None,
@@ -232,6 +276,7 @@ fn visit<'n, 's>(
                 let place = Place {
                     tag: Some(tag),
                     rows: crate::cells::rows(tag, &all, children, false),
+                    cards: crate::cells::cards(tag, &all),
                     element: Some(node),
                     list: place.list.or((tag == "list").then_some(node)),
                     height: (is_scroller(tag) && !all.iter().any(|a| a.name == "position"))

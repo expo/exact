@@ -36,6 +36,26 @@ pub(super) struct ElementStep<'n> {
 }
 
 impl Lowerer<'_> {
+    pub(super) fn swiped_rows(
+        &self,
+        children: &[Node],
+        cells: bool,
+        cards: impl FnOnce() -> bool,
+    ) -> Option<Vec<Node>> {
+        if !children.iter().any(swipe_rows::says) {
+            None
+        } else if cells {
+            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
+        } else if cards() {
+            let class =
+                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
+            let card = |node: &Node| swipe_rows::card(node, &class);
+            Some(swipe_rows::in_swipes(children, &card))
+        } else {
+            None
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn prepare_element<'n>(
@@ -641,23 +661,15 @@ impl Lowerer<'_> {
             origin.list_pitch(expanded, children);
         }
         // @ref LLP 1115.000 D16 — whether this list's rows are cells.
-        let cells = cells::rows(tag, expanded, children, grouped_list);
+        let cells = cells::rows(tag, expanded, children, grouped_list)
+            && !(self.components.sectioned_fill && matches!(children, [Node::Children { .. }]));
         // A cell's row is no state part's target (LLP 1121 D8).
         // @ref LLP 1116.020 D1 — a cell's `delete=`, its swipe.
         // A grouped list's section, and the column that holds the section's rows.
         let holds_rows = self.row_depth == GROUPED || self.row_depth == 2 && tag == "column";
-        let swiped = if !children.iter().any(swipe_rows::says) {
-            None
-        } else if cells {
-            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
-        } else if !holds_rows && cells::cards(tag, expanded) {
-            let class =
-                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
-            let card = |node: &Node| swipe_rows::card(node, &class);
-            Some(swipe_rows::in_swipes(children, &card))
-        } else {
-            None
-        };
+        let swiped = self.swiped_rows(children, cells, || {
+            !holds_rows && cells::cards(tag, expanded)
+        });
         // A row list is a flex item of its column like any carousel;
         // CSS's own fix keeps its spacers' extent from widening that
         // column: `min-width: 0`, unless the author set one (LLP 1070
