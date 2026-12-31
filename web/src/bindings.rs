@@ -1286,11 +1286,21 @@ pub(crate) fn cache_runtime(
     // The only region returned a kept group. No other cache owns it.
     let single =
         root_only && shaped && plan.regions.len() == 1 && facts.fixed_text_range.get() && !viewport;
+    // Retained replies often differ late in the same list. A hint only
+    // changes the comparison order. Clear it during recursion so a stale
+    // index cannot double the walk at each level of an equal nested list.
+    let edits = row_edits(plan);
+    let cuts = viewport
+        && facts.flat_view.get()
+        && facts.keeps_records.get()
+        && !edits
+        && records::indexed_reply(plan);
     let cache = select(
         RUNTIME,
         &[
             ("prior", facts.range_prior.get()),
-            ("row-edits", row_edits(plan)),
+            ("row-edits", edits),
+            ("cuts", cuts),
             ("kept-site", facts.kept_site.get()),
             ("shaped", shaped),
             (

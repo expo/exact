@@ -4,6 +4,18 @@ use exact_plan::{bytecode::Instruction, Opcode, StrId, TypesId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+// Rows that look up an item by its value can compare the whole reply
+// repeatedly. An ordinary loop over the reply already has each item.
+pub(super) fn indexed_reply(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|binding| {
+        let mut ops =
+            exact_plan::bytecode::instructions(plan.code(binding.expr)).map(Result::unwrap);
+        ops.next().is_some_and(|i| i.op == Opcode::LoadResource)
+            && ops.next().is_some_and(|i| i.op == Opcode::LoadItem)
+            && crate::derive::row_offset(&mut ops).is_some()
+    })
+}
+
 // The second result says whether a scalar field needs a row read in this
 // subtree. A standalone scalar label can share the parent's record check.
 pub(super) fn resource_field(
