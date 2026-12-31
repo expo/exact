@@ -45,7 +45,10 @@ impl Model {
     pub(super) fn step_in_page(&mut self, reverse: bool) {
         let passed = self.passed();
         let order = Order::read(&self.frame);
-        let placed = self.placed.iter().map(|p| self.frame.controls[p.index].target);
+        let placed = self
+            .placed
+            .iter()
+            .map(|p| self.frame.controls[p.index].target);
         let placed: std::collections::HashSet<_> = placed.collect();
         let stops = order.controls.iter().enumerate().filter(|(_, c)| {
             c.enabled && !c.passive && c.interactive() && !passed.contains(&c.target)

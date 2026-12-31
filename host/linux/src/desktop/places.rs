@@ -282,7 +282,10 @@ impl Groups {
         let start = self.places.start.take();
         let focus = GtkWindowExt::focus(window);
         // A menu of GTK has a surface and a Tab order of its own.
-        let own = |w: &Widget| w.native().is_none_or(|n| n == *window.upcast_ref::<gtk4::Native>());
+        let own = |w: &Widget| {
+            w.native()
+                .is_none_or(|n| n == *window.upcast_ref::<gtk4::Native>())
+        };
         if !focus.as_ref().is_none_or(own) {
             return false;
         }

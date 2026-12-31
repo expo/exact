@@ -20,9 +20,17 @@ async fn press(hand: &Hand, steps: &[(&str, &str)]) {
 /// Go from the first control around the window, and back.
 async fn around(hand: &Hand, stops: &[&str]) {
     let forward = stops[1..].iter().chain(&stops[..1]);
-    press(hand, &forward.map(|name| ("Tab", *name)).collect::<Vec<_>>()).await;
+    press(
+        hand,
+        &forward.map(|name| ("Tab", *name)).collect::<Vec<_>>(),
+    )
+    .await;
     let back = stops.iter().rev();
-    press(hand, &back.map(|name| ("shift+Tab", *name)).collect::<Vec<_>>()).await;
+    press(
+        hand,
+        &back.map(|name| ("shift+Tab", *name)).collect::<Vec<_>>(),
+    )
+    .await;
 }
 
 async fn unfocused(hand: &Hand) {

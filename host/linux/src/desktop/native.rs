@@ -617,7 +617,9 @@ impl Native {
 
     /// Whether it is a list that paints its rows without a widget for each.
     pub fn paints_rows(&self) -> bool {
-        self.scroll.as_ref().is_some_and(|scroll| scroll.paints_rows())
+        self.scroll
+            .as_ref()
+            .is_some_and(|scroll| scroll.paints_rows())
     }
 
     pub fn container(&self) -> &Fixed {
