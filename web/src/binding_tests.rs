@@ -1279,7 +1279,7 @@ component App:
         let active = picked == station.channel.id
         let upcoming = station.id == next || station.id == another
         let channel = station.channel
-        let later = visible != channel.id
+        let later = visible != channel.id && another + 1 == station.id
         let passed = picked >= station.id
         let waiting = station.id > next
         text (upcoming ? "Next" : "")
@@ -1310,7 +1310,7 @@ component App:
     let (upcoming, _) = plan.nodes_at(None, arm).next().unwrap();
     assert_eq!(
         row_plan(&plan, upcoming, &scope).unwrap().deps,
-        ["s1", "v[0]===d0('')"]
+        ["v[0]===d0('')", "v[0]===s1"]
     );
     let (mut all, _) = codes(&plan, None, arm);
     let (passed, _) = plan.nodes_at(None, arm).nth(2).unwrap();
@@ -1348,13 +1348,14 @@ component App:
 
 component Player(start: number):
   state picked = start
+  state other = 2
   action play(id: number):
     picked = id
   view:
     column:
       for track in {tracks} key={id}:
         let trackId = {id}
-        let idle = picked != {name}
+        let idle = other != {name} && picked != {name}
         button press=play({id}):
           text (idle ? "Play" : "Playing")
 "#
@@ -1368,7 +1369,7 @@ const tracks = buttons(root);
 const before = tracks.map(n => n._row);
 assert.ok(before.every(Boolean));
 tracks[1].onclick(ev());
-assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
+assert.deepEqual(walk(root), ['Play', 'Playing', 'Playing', 'Play', 'Play', 'Playing']);
 assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
 "#,
         );

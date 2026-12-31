@@ -132,6 +132,7 @@ fn a_derive_that_can_lengthen_text_carries_the_size_check() {
         ("word.toUpperCase()", true),
         ("word.normalize(\"NFKC\")", true),
         ("foldAccents(word)", true),
+        ("foldLatinAccents(word)", true),
         ("word.trim()", false),
     ] {
         for route in ["", BUILD_ROUTE] {

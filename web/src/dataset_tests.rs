@@ -8,6 +8,7 @@ impl Helper {
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
             Helper::Graphemes => ("$segments", "graphemes(slug).length"),
             Helper::FoldAccents => ("$foldAccents", "foldAccents(slug)"),
+            Helper::FoldLatinAccents => ("$foldLatinAccents", "foldLatinAccents(slug)"),
             Helper::FirstGraphemes => ("$graphemes", "firstGraphemes(slug, 1)"),
             Helper::Locale => ("$locale", "canonicalLocale(slug)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
