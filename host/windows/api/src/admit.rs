@@ -981,6 +981,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
     }
+    report.visibility();
     let status = plan_uses_menu_placement(plan, "status");
     let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -1380,11 +1381,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     };
     let links = exact_core_plan::Links {
         native: Some(native),
+        styles: exact_linux_api::desktop_links().styles,
         columns: Some(
             &const {
                 exact_core_plan::ColumnLink {
                     windows_cursor: true,
-                    ..*DESKTOP.columns.unwrap()
+                    ..DESKTOP.columns.unwrap().with_visibility()
                 }
             },
         ),

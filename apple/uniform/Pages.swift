@@ -10,7 +10,7 @@ typealias UniformFont =
 /// view holds. The views keep input, scrolling, accessibility and what is the platform's, and draw
 /// nothing else. What a scroller holds is drawn in the layer that its view moves.
 @MainActor final class UniformPages: NSObject {
-  private final class Part {
+  final class Part {
     weak var view: PlatformView?
     /// The view that the drawing is in, over that view's own colour.
     weak var home: PlatformView?
@@ -40,7 +40,7 @@ typealias UniformFont =
 
   let view: UnsafeMutableRawPointer
   /// The parts by the node that each shows, or 0 for what is in no page and no sheet.
-  private var parts: [UInt32: Part]
+  private(set) var parts: [UInt32: Part]
   private var carried: [UInt32: (PlatformView, NSObjectProtocol?)] = [:]
   /// The elements that a state scales, and until when each has a drawing of its own for that state.
   private var lifted: [UInt32: [UniformState: CFTimeInterval]] = [:]
@@ -58,6 +58,8 @@ typealias UniformFont =
   private var given: [String: CGImage] = [:]
   /// The renderer's own fonts that text views took, by the face and the bits of the size.
   private var fonts: [UInt64: CTFont] = [:]
+  /// Holds what follows Show Borders on a Mac.
+  var bordersSetting: NSObject?
   /// The appearance that the system's colours were read for.
   var coloured = ""
 
@@ -126,6 +128,11 @@ typealias UniformFont =
     for part in parts.values { part.look = nil }
     coloured = ""
     refresh()
+  }
+
+  /// A setting changed, or another window has the keyboard now.
+  func settingsChanged() {
+    if !applying { refresh() }
   }
 
   deinit {

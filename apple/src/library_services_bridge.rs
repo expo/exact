@@ -548,6 +548,8 @@ pub unsafe fn config_from_swift(
         access_group: access_group_from_c(access_group, access_group_len),
         #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
         la_host: Some(Arc::new(SwiftLaAuthHost(shared_host.clone()))),
+        #[cfg(test)]
+        secrets_override: None,
         #[cfg(any(test, all(exact_app_library, exact_app_files)))]
         folders: folders_from_c(folders),
         #[cfg(any(test, all(exact_app_library, exact_app_files)))]

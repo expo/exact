@@ -439,11 +439,14 @@ fn build_ios(
         }
         let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
         let own = links_whole_apps()
-            && profile == DistributionProfile::Direct
+            && matches!(
+                profile,
+                DistributionProfile::Direct
+                    | DistributionProfile::AppDrop
+                    | DistributionProfile::AppStore
+            )
             && request.string("host-pack").is_none();
-        if own
-            && classify::standalone_sdk(request.string("sdk"), unsigned || device_signing).is_ok()
-        {
+        if own && classify::standalone_plan(request).is_ok() {
             return link_whole(request);
         }
         let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
@@ -742,33 +745,36 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
                 || request.string("profile") == Some("play")
                 || request.string("host-pack").is_some();
             let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
-            if (export || cfg!(windows)) && (override_list.is_some() || names != "arm64-v8a")
-                || installed && names != "arm64-v8a"
+            if (export || cfg!(windows)) && override_list.is_some()
+                || (request.string("host-pack").is_some() || cfg!(windows) || installed)
+                    && names != "arm64-v8a"
             {
                 return usage("Use a direct Android APK build from source on macOS or Linux for --abis or host.android.abis with armeabi-v7a. Otherwise omit --abis and select arm64-v8a.");
             }
         }
     }
+    let has_store_input =
+        request.string("store-input").is_some() || request.string("expect").is_some();
     // A store export takes its icon from `--icon`.
-    let packages = manifest
-        .as_ref()
-        .ok()
-        .filter(|_| request.string("store-input").is_none());
+    let packages = manifest.as_ref().ok().filter(|_| !has_store_input);
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
-    let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
-        || host_str == "ios"
-            && (exact_apple_tool::build::app_code::file(&request.cwd).is_some()
-                || !release && exact_apple_tool::build::keeps_secrets(&request.cwd)
-                || manifest
-                    .as_ref()
-                    .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
+    let standalone = !has_store_input
+        && (contract::Manifest::needs_standalone_build(&manifest, host_str, release)
+            || host_str == "ios"
+                && (exact_apple_tool::build::app_code::file(&request.cwd).is_some()
+                    || !release && exact_apple_tool::build::keeps_secrets(&request.cwd)
+                    || manifest
+                        .as_ref()
+                        .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m))));
     // A fallback link and the earlier-build warning must keep the original SDK.
     // A store export takes no SDK.
-    if host_str == "ios"
-        && request.string("sdk").is_none()
-        && request.string("store-input").is_none()
-    {
-        let sdk = if standalone { "simulator" } else { "device" };
+    if host_str == "ios" && request.string("sdk").is_none() && !has_store_input {
+        let store_profile = matches!(request.string("profile"), Some("app-drop" | "app-store"));
+        let sdk = if standalone && !store_profile {
+            "simulator"
+        } else {
+            "device"
+        };
         input
             .to_mut()
             .args
