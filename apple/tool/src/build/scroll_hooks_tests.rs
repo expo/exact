@@ -211,6 +211,8 @@ fn scroll_drag_listeners_select_the_delegate_and_shown_input() {
         }
         .emit(&mut links);
         assert_eq!(links.contains(".scrolldragstart"), listens);
+        assert_eq!(links.contains("class DragInputScroll:"), listens);
+        assert_eq!(links.contains("typealias DragInputScrollBase = "), listens);
         assert_eq!(links.contains(".scrolldragend"), releases);
         assert_eq!(links.contains("func scrollViewWillEndDragging("), releases);
         assert!(!links.contains("typealias PlatformScroll = CompletionScroll"));

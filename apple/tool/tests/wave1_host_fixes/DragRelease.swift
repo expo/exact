@@ -7,7 +7,26 @@ private final class CancelledPan: UIPanGestureRecognizer {
   }
 }
 
+private final class PageKey: UIKey {
+  override var keyCode: UIKeyboardHIDUsage { .keyboardPageDown }
+}
+private final class PagePress: UIPress {
+  let page = PageKey()
+  var gestures: [UIGestureRecognizer] = []
+  override var key: UIKey? { page }
+  override var gestureRecognizers: [UIGestureRecognizer]? { gestures }
+}
+private final class IndirectPan: UIPanGestureRecognizer {
+  override var state: UIGestureRecognizer.State {
+    get { .began }
+    set {}
+  }
+}
+
 private final class Probe: DragScroll {
+  var starts = 0
+  var wheel: UIPanGestureRecognizer?
+
   var releases: [[Double]] = []
   var simulatedDrag = false
   override var isDragging: Bool { simulatedDrag }
@@ -15,7 +34,7 @@ private final class Probe: DragScroll {
   var cancelled = false
   private let pan = CancelledPan()
   override var panGestureRecognizer: UIPanGestureRecognizer {
-    cancelled ? pan : super.panGestureRecognizer
+    cancelled ? pan : wheel ?? super.panGestureRecognizer
   }
 }
 
@@ -42,7 +61,10 @@ extension SessionView {
     _ input: Snapshot.Input, _ event: Event, value: String = ""
   ) -> Bool {
     let view = views[input.target.node] as! Probe
-    if event == .scrolldragstart { return view.accepts }
+    if event == .scrolldragstart {
+      view.starts += 1
+      return view.accepts
+    }
     view.releases.append(value.split(separator: ",").map { Double($0)! })
     return true
   }
@@ -136,6 +158,69 @@ extension SessionView {
     scroll.simulatedDrag = false
     host.scrollViewDidEndDragging(scroll, willDecelerate: false)
     precondition(host.ends.count == 2)
+    indirectInput()
     print("drag releases passed")
+  }
+
+  @MainActor static func indirectInput() {
+    let host = SessionView()
+    let scroll = Probe(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    scroll.tag = 1
+    host.views[1] = scroll
+    scroll.contentSize = CGSize(width: 100, height: 500)
+    scroll.delegate = host
+    let key = PagePress()
+    let recognized = IndirectPan()
+    scroll.addGestureRecognizer(recognized)
+    scroll.pressesBegan([key], with: nil)
+    scroll.scrollRectToVisible(CGRect(x: 0, y: 480, width: 100, height: 20), animated: false)
+    scroll.pressesEnded([key], with: nil)
+    key.gestures = [recognized]
+    scroll.pressesBegan([key], with: nil)
+    precondition(scroll.contentOffset.y == 400)
+    scroll.contentOffset.y = 410
+    scroll.contentOffset.y = 400
+    scroll.pressesEnded([key], with: nil)
+    scroll.pressesBegan([key], with: nil)
+    scroll.bounds.size.height = 200
+    host.reports.applying = true
+    scroll.setContentOffset(CGPoint(x: 0, y: 100), animated: false)
+    host.reports.applying = false
+    host.scrollViewDidScroll(scroll)
+    scroll.pressesEnded([key], with: nil)
+    precondition(scroll.starts == 0 && scroll.releases.isEmpty)
+    scroll.pressesBegan([key], with: nil)
+    scroll.contentOffset.y = 120
+    scroll.contentOffset.y = 160
+    precondition(scroll.starts == 1 && scroll.releases.isEmpty, "keyboard takeover")
+    scroll.pressesEnded([key], with: nil)
+    precondition(scroll.releases == [[0, 0, 0, 160, 0]])
+
+    scroll.contentOffset.y = 0
+    scroll.wheel = IndirectPan()
+    host.scrollViewWillBeginDragging(scroll)
+    scroll.contentOffset.y = -10
+    host.scrollViewDidEndDragging(scroll, willDecelerate: true)
+    scroll.contentOffset.y = 0
+    precondition(scroll.starts == 1 && scroll.releases.count == 1)
+    host.scrollViewWillBeginDragging(scroll)
+    precondition(scroll.starts == 1)
+    scroll.contentOffset.y = 200
+    scroll.contentOffset.y = 210
+    host.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    precondition(scroll.starts == 2 && scroll.releases.count == 2)
+    scroll.pressesBegan([key], with: nil)
+    scroll.contentOffset.y = 240
+    host.scrollViewWillBeginDragging(scroll)
+    scroll.pressesEnded([key], with: nil)
+    host.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    precondition(scroll.starts == 3 && scroll.releases.count == 3)
+    precondition(scroll.releases.last == [0, 0, 0, 240, 0])
+
+    scroll.pressesBegan([key], with: nil)
+    host.resetRecycledScroll(1, scroll)
+    scroll.contentOffset.y = 50
+    scroll.pressesEnded([key], with: nil)
+    precondition(scroll.starts == 3 && scroll.releases.count == 3)
   }
 }

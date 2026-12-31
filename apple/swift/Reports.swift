@@ -170,6 +170,7 @@ extension SessionView: UIScrollViewDelegate {
     let delegate = scroll.delegate
     scroll.delegate = nil
     (scroll as? ReportingScroll)?.reportAxis = 0
+    resetDragInput(scroll)
     setScrollDrag(view, id, nil)
     resetPagePan(scroll)
     discardRevealTravel(scroll)
@@ -207,6 +208,12 @@ extension SessionView: UIScrollViewDelegate {
   }
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
+    guard
+      indirectScrollMoved(
+        self, id, scroll,
+        animating: endRevealActive(scroll) || (scroll as? CompletionScroll)?.animatingOffset == true
+      )
+    else { return }
     phaseChanged(scroll)
     boundListDragHook(self, scroll)
     scrollTimelineMotionHook(self, id, scroll)
@@ -249,6 +256,7 @@ extension SessionView: UIScrollViewDelegate {
     let cancelled = scroll.panGestureRecognizer.state == .cancelled
     if cancelled { reports.moved.removeValue(forKey: id) }
     phaseChanged(scroll)
+    resetDragInput(scroll)
     scrollDragEndHook(self, scroll, id, cancelled, decelerate)
     if !decelerate { endScroll(scroll, id) }
   }
@@ -509,6 +517,10 @@ private func scrollTimelineMotionHook(_: some UIView, _: UInt32, _: UIScrollView
 private func setScrollDrag(_: some UIView, _: UInt32, _: UInt32?) {}
 private func tracksScrollDrag(_: some UIScrollView) -> Bool { false }
 private func markScrollDragMoved(_: some UIScrollView) {}
+private func resetDragInput(_: some UIScrollView) {}
+@inline(__always) private func indirectScrollMoved(
+  _: some UIView, _: UInt32, _: UIScrollView, animating: @autoclosure () -> Bool
+) -> Bool { true }
 private func scrollDragStartHook(_: some UIView, _: UInt32) {}
 private func scrollDragEndHook(_: some UIView, _: UIScrollView, _: UInt32, _: Bool, _: Bool) {}
 private func listGestureHook(_: some UIView, _: UInt32, _: UInt32) -> Bool { false }
