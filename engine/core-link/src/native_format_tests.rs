@@ -159,7 +159,7 @@ fn only_a_plan_that_shares_shapes_or_can_be_replaced_links_their_reader() {
     let app = |alike: bool| {
         let actions: String = (0..40)
             .map(|i| {
-                let arms = (0..90 + if alike { 0 } else { i })
+                let arms = (0..if alike { 90 } else { 50 + i })
                     .map(|arm| format!("(n > {arm} ? n + {i} : {arm})"));
                 let sum = arms.collect::<Vec<_>>().join(" + ");
                 format!("  action a{i}:\n    n = {sum}\n")
