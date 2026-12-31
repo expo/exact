@@ -1,6 +1,24 @@
 //! The language, face, colour and lines of a node's text.
 use super::*;
 
+// Drawings keep their roles. A label keeps window selection ink until paint.
+#[cfg(exact_host_appkit)]
+pub(super) fn appkit_ink(row: &TextNode, kind: Kind) -> (u8, Option<TextNode>) {
+    let Some(mut layout) = row.layout.filter(|l| l.text.role_ink()) else {
+        return (0, None);
+    };
+    let role = layout.color as u8;
+    let selection = crate::border::selection_role(role);
+    if matches!(kind, Kind::Svg | Kind::SvgPart) {
+        return (selection, None);
+    }
+    let mut paired = row.clone();
+    [layout.color, layout.dark] = crate::border::apple_pair(role);
+    layout.text = layout.text.with_pair();
+    paired.layout = Some(layout);
+    (selection, Some(paired))
+}
+
 /// What the projection of a node knows about its text.
 pub(super) struct Typeset<'a> {
     pub(super) kind: Kind,

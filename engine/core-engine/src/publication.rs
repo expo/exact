@@ -216,23 +216,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]
         let row = accented.as_ref().map_or(row, accents::Accented::row);
-        // Drawings keep their roles. A label keeps window selection ink until paint.
         #[cfg(exact_host_appkit)]
-        let selection_ink = row
-            .layout
-            .filter(|l| l.text.role_ink())
-            .map_or(0, |l| crate::border::selection_role(l.color as u8));
-        #[cfg(exact_host_appkit)]
-        let paired_text = row
-            .layout
-            .filter(|l| l.text.role_ink() && !matches!(kind, Kind::Svg | Kind::SvgPart))
-            .map(|mut l| {
-                let mut row = row.clone();
-                [l.color, l.dark] = crate::border::apple_pair(l.color as u8);
-                l.text = l.text.with_pair();
-                row.layout = Some(l);
-                row
-            });
+        let (selection_ink, paired_text) = typeset::appkit_ink(row, kind);
         #[cfg(exact_host_appkit)]
         let row = paired_text.as_ref().unwrap_or(row);
         #[cfg(exact_host_appkit)]
