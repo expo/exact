@@ -499,6 +499,13 @@ pub(crate) fn count_field(presence: bool) -> &'static str {
     }
 }
 
+fn none_test(ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>) -> bool {
+    ops.next_if(|i| i.op == Opcode::None).is_some()
+        && ops
+            .next_if(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
+            .is_some()
+}
+
 // A direct projection carries exactly the value read. A row index is a nonnegative
 // integer. A root slot can hold a negative or fractional index, so use the
 // same lookup as the expression. The slot remains an input in its own right.
@@ -527,7 +534,9 @@ fn projected(
         return view;
     }
     let stack = view.suffix == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
-    let field = if let Some(presence) = count_input(&mut reads) {
+    let field = if none_test(&mut reads.clone()) {
+        "===null"
+    } else if let Some(presence) = count_input(&mut reads) {
         count_field(presence)
     } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
@@ -931,10 +940,20 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 && plan.facts.derive_cache.get()
                 && crate::plan::decode(plan, d.body)
                     .is_ok_and(|ops| crate::binding_elide::literal_choice(&ops));
+        // Testing a root slot costs less than caching the same Boolean.
+        let presence = settled_root(plan, id as usize) && {
+            let mut ops = instructions(plan.code(d.body))
+                .map(Result::unwrap)
+                .peekable();
+            ops.next().is_some_and(|i| {
+                i.op == Opcode::LoadSlot && plan.slots[i.args[0] as usize].owner.is_none()
+            }) && none_test(&mut ops)
+                && ops.map(|i| i.op).eq([Opcode::Return])
+        };
         let checked = !uncached
             && !plan.facts.development
             && !plan.facts.test_hooks
-            && (root_field || direct_row);
+            && (root_field || direct_row || presence);
         // A scalar still owns its slots even when it needs no cache entry.
         // A direct projection reads them through its source.
         // Record `routeLocal` declarations in exact emission order (reusing `callee_cap.route_slots`).
