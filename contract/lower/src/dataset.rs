@@ -692,8 +692,26 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
-        let (id, message) = if !self.cx.web_target || self.profile == crate::Profile::Terminal {
-            ("lower-attr-tag", "`::placeholder font-size` requires the web. Remove it to use the field's font size.")
+        let (id, message) = if self.cx.android_target && self.profile != crate::Profile::Terminal {
+            let mut resolved = attr.clone();
+            if self
+                .resolve_hint_size(&mut resolved.value, from_class)
+                .is_some()
+            {
+                let pixels = match &resolved.value {
+                    Expr::Number(n, _) => Some(*n),
+                    Expr::Str(s, _) => s.strip_suffix("px").and_then(|v| v.parse().ok()),
+                    _ => None,
+                };
+                if let Some(size) = pixels.filter(|n| (1.0..=127.0).contains(n) && n.fract() == 0.0)
+                {
+                    resolved.value = Expr::Str(size.to_string(), attr.span);
+                    return Some(resolved);
+                }
+            }
+            ("lower-attr-value", "On Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16.")
+        } else if !self.cx.web_target || self.profile == crate::Profile::Terminal {
+            ("lower-attr-tag", "`::placeholder font-size` requires the web or Android. Remove it to use the field's font size.")
         } else {
             let mut resolved = attr.clone();
             if self
@@ -966,6 +984,14 @@ impl Lowerer<'_> {
                 continue;
             }
             if a.name == HINT_SIZE {
+                if self.cx.android_target && tag != "input" {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "On Android, use `::placeholder font-size` on a single-line text input. Remove it from the textarea to use the field’s size.".into(),
+                        span: a.span,
+                    });
+                    continue;
+                }
                 if let Some(message) = crate::fields::placeholder_refusal(&a.name, tag, attrs) {
                     self.errors.push(LowerError {
                         id: "lower-attr-tag",
