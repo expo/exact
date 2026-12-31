@@ -8,9 +8,9 @@ use gtk4::DirectionType;
 use std::collections::HashSet;
 
 /// What survives a change of page: the node and its generation.
-type Node = (u32, u32);
+pub(super) type Node = (u32, u32);
 
-fn node(t: Target) -> Node {
+pub(super) fn node(t: Target) -> Node {
     (t.node, t.generation)
 }
 
@@ -82,6 +82,8 @@ pub(super) struct Groups {
     shown: RefCell<Vec<Shown>>,
     /// An action of the app hears the keys first, and gives them to [`Groups::press`].
     pub heard: Cell<bool>,
+    /// Kept once a dialog has opened over the focus or a control has lost it.
+    pub(super) places: RefCell<Option<Box<places::Places>>>,
     #[cfg(test)]
     pub scans: Cell<usize>,
 }
@@ -119,9 +121,23 @@ impl Groups {
         }
     }
 
+    /// The group whose member at `at` had the focus last.
+    pub(super) fn group_left_at(&self, at: Node) -> Option<Node> {
+        let shown = self.shown.borrow();
+        let group = shown.iter().find(|group| group.last == Some(at))?;
+        Some(node(group.owner))
+    }
+
+    /// The member of a group where Tab returns to it.
+    pub(super) fn last_of(&self, owner: Node) -> Option<Widget> {
+        let shown = self.shown.borrow();
+        let group = shown.iter().find(|group| node(group.owner) == owner)?;
+        Some(group.stops[group.position(group.last?)?].clone())
+    }
+
     fn show(&self, facts: Facts, widgets: &HashMap<Target, Native>) {
         let mut shown = self.shown.borrow_mut();
-        let old = std::mem::take(&mut *shown);
+        let mut old = std::mem::take(&mut *shown);
         if facts.owners.is_empty() {
             return;
         }
@@ -137,15 +153,28 @@ impl Groups {
             };
             let group = read(native, &nodes, selected, |t, _| sides(t));
             let widget = |t: &Target| widgets[t].widget.clone();
-            let last = old.iter().find(|g| node(g.owner) == node(owner));
-            shown.push(Shown {
+            let before = old.iter().position(|g| node(g.owner) == node(owner));
+            let before = before.map(|at| old.swap_remove(at));
+            let last = before.as_ref().and_then(|g| g.last);
+            let next = Shown {
                 owner,
                 keys,
                 rtl,
                 stops: group.stops.iter().map(widget).collect(),
                 hidden: group.hidden.iter().map(widget).collect(),
                 group,
-                last: last.and_then(|g| g.last),
+                last,
+            };
+            // A group behind a dialog has no stops. The last ones tell the neighbour of a member
+            // that goes.
+            shown.push(match before.filter(|_| !native.widget.is_sensitive()) {
+                Some(before) => Shown {
+                    owner,
+                    keys,
+                    rtl,
+                    ..before
+                },
+                None => next,
             });
         }
     }
@@ -154,6 +183,7 @@ impl Groups {
         let Some(focus) = GtkWindowExt::focus(window) else {
             return;
         };
+        self.restart();
         for group in self.shown.borrow_mut().iter_mut() {
             if let Some(at) = group.stops.iter().position(|w| *w == focus) {
                 group.last = Some(node(group.group.stops[at]));
@@ -203,6 +233,7 @@ impl Groups {
     ///
     /// GTK moves the focus by the arrows too. One that the group does not use stays on its member.
     fn moves(&self, window: &Window, direction: DirectionType) -> bool {
+        let lead = self.lead(window, direction);
         let focus = GtkWindowExt::focus(window);
         if !matches!(
             direction,
@@ -213,18 +244,24 @@ impl Groups {
             return focus.is_some_and(|f| members.any(|w| *w == f));
         }
         let mut passed = self.passed(window);
+        passed.extend(lead.as_ref().filter(|l| l.passed).map(|l| l.widget.clone()));
         passed.retain(|w| w.can_focus() && Some(w) != focus.as_ref());
-        if passed.is_empty() {
+        if passed.is_empty() && lead.is_none() {
             return false;
         }
         passed.iter().for_each(|w| w.set_can_focus(false));
-        window.child_focus(direction);
+        match lead {
+            Some(lead) => lead.search(window, direction),
+            None => {
+                window.child_focus(direction);
+            }
+        }
         passed.iter().for_each(|w| w.set_can_focus(true));
         true
     }
 }
 
-/// The groups of a window. The first one attaches the keys.
+/// The groups of a window. The first one, or the first place where Tab starts, attaches the keys.
 #[derive(Default)]
 pub(super) struct Keys {
     pub groups: Rc<Groups>,
@@ -244,10 +281,16 @@ impl Keys {
         facts: Facts,
         widgets: &HashMap<Target, Native>,
     ) {
-        if self.wired.is_none() && !facts.owners.is_empty() {
-            self.wired = Some(Wired::attach(window, &self.groups));
+        if !facts.owners.is_empty() {
+            self.wire(window);
         }
         self.groups.show(facts, widgets);
+    }
+
+    pub(super) fn wire(&mut self, window: &Window) {
+        if self.wired.is_none() {
+            self.wired = Some(Wired::attach(window, &self.groups));
+        }
     }
 }
 
@@ -727,6 +770,115 @@ mod tests {
             ] {
                 hand.key(key).await;
                 hand.focused(name).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_tab_goes_on_from_a_row_that_its_dialog_deleted_on_gtk() {
+        let source = r#"component App:
+  state rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  state pending: number? = none
+  derive target = match pending { case some(row) => row, case none => 0 }
+  action ask(row: number):
+    pending = some(row)
+  action remove:
+    rows = rows.filter(row => row != target)
+    close("confirm")
+  view:
+    column:
+      for row in rows key=row:
+        row:
+          text `Row ${row}`
+          button `Delete ${row}` press=ask(row)
+      dialog id="confirm" bind=pending aria-label="Delete the row?" width=200:
+        button "Remove" press=remove
+"#;
+        let name = "groups::tests::seeded_tab_goes_on_from_a_row_that_its_dialog_deleted_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Delete 1").await;
+            for (row, key, next) in [
+                ("Delete 2", "shift+Tab", "Delete 1"),
+                ("Delete 5", "Tab", "Delete 6"),
+                ("Delete 7", "shift+Tab", "Delete 6"),
+                ("Delete 10", "Tab", "Delete 1"),
+            ] {
+                hand.click("1", row).await;
+                hand.focused("Remove").await;
+                hand.key("space").await;
+                while labelled(hand.0.upcast_ref(), row).is_some() {
+                    glib::timeout_future(std::time::Duration::from_millis(20)).await;
+                }
+                hand.key(key).await;
+                hand.focused(next).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_a_control_that_cannot_keep_the_focus_leaves_its_place_to_tab_on_gtk() {
+        let source = r#"component App:
+  state off = ""
+  action turn(name: string):
+    off = name
+  view:
+    column:
+      button "First"
+      box inert=(off == "inert"):
+        button "Inert" press=turn("inert")
+      button "Second"
+      button "Disabled" press=turn("disabled") disabled=(off == "disabled")
+      button "Third"
+      if off != "gone":
+        button "Gone" press=turn("gone")
+      button "Last"
+"#;
+        let name = "groups::tests::seeded_a_control_that_cannot_keep_the_focus_leaves_its_place_to_tab_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("First").await;
+            for (press, next) in [("Inert", "Second"), ("Disabled", "Third"), ("Gone", "Last")] {
+                hand.click("1", press).await;
+                glib::timeout_future(std::time::Duration::from_millis(200)).await;
+                assert!(GtkWindowExt::focus(&hand.0).is_none(), "{press}");
+                hand.key("Tab").await;
+                hand.focused(next).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_a_toolbar_button_that_its_dialog_removes_gives_its_neighbour_the_focus_on_gtk() {
+        let source = r#"component App:
+  state tools: string[4] = ["Bold", "Italic", "Code"]
+  state pending: string? = none
+  action ask(tool: string):
+    pending = some(tool)
+  action remove:
+    tools = tools.filter(tool => some(tool) != pending)
+    close("confirm")
+  view:
+    column:
+      button "Before"
+      row role="toolbar" aria-label="Format":
+        for tool in tools key=tool:
+          button tool press=ask(tool)
+      dialog id="confirm" bind=pending aria-label="Remove?" width=200:
+        button "Remove" press=remove
+"#;
+        let name = "groups::tests::seeded_a_toolbar_button_that_its_dialog_removes_gives_its_neighbour_the_focus_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            for (tool, next) in [("Italic", "Code"), ("Code", "Bold")] {
+                hand.click("1", tool).await;
+                hand.focused("Remove").await;
+                hand.key("space").await;
+                hand.focused(next).await;
             }
             hand.0.close();
         });
