@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 31 standard packages, named `@exact/<name>`. Their
+Exact includes 32 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -64,7 +64,7 @@ a host that cannot link these providers.
 - With [`@exact/calls`](#exactcalls) and a
   [call transport](AUTHORING.md#bring-a-call-transport-to-ios), a standalone
   iOS app can receive calls even when closed. It can keep a local call
-  history. Omit account collections and Canvas drawers in `data/`.
+  history or use one account collection in a single window. Omit Canvas drawers in `data/`.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
@@ -88,8 +88,8 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
-- Linux apps without collections can [open at login](#exactlogin-item) with
-  `@exact/login-item`.
+- Linux apps, also those with collections, can [open at login](#exactlogin-item)
+  with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
@@ -132,6 +132,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
+| [`@exact/age-range`](#exactage-range) | Check age requirements and ask someone to share their age range on iOS | Refused |
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
@@ -375,6 +376,74 @@ to `none` to cancel it. A later answer is then dropped.
 
 The tables list all declared operations, including those a host refuses.
 Each row includes the grants of the part of the package it belongs to.
+
+### `@exact/age-range`
+
+Build a standalone iOS app with Xcode 27 or later. Add
+`"@exact/age-range"` to `packages` and
+`"device.age-range"` to `grants` in `app.json`. Enable
+[Declared Age Range](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.declared-age-range)
+for the App ID and regenerate the provisioning profile. Other hosts refuse
+the package.
+
+| Operation | Arguments | Result | Grant |
+|---|---|---|---|
+| `isEligibleForAgeFeatures` | none | `AgeEligibility` | `device.age-range` |
+| `requiredRegulatoryFeatures` | none | `AgeRequirements` | `device.age-range` |
+| `requestAgeRange` | `ageGates: int[3]` | `AgeRangeResult` | `device.age-range` |
+
+Read both checks as resources. Neither opens a sheet. Refresh them when the
+app regains focus. Only a press can ask the person to share a range.
+
+```contract
+use isEligibleForAgeFeatures, AgeEligibility, requiredRegulatoryFeatures, AgeRequirements, requestAgeRange, AgeRangeResult from "@exact/age-range"
+type Page = { hasFocus: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource eligibility = isEligibleForAgeFeatures() as shape AgeEligibility
+  resource rules = requiredRegulatoryFeatures() as shape AgeRequirements
+  mutation answer as shape AgeRangeResult
+  action recheck:
+    refresh eligibility
+    refresh rules
+  task returned when page.hasFocus key=page.hasFocus:
+    change(recheck)
+  action ask:
+    send answer = requestAgeRange(ageGates=[13, 16, 18])
+  view:
+    column:
+      text eligibility.status
+      text rules.status
+      button "Share age range" press=ask
+      match answer:
+        some(value):
+          text value.status
+        none:
+          text "Local search"
+```
+
+On iOS 26.2 or later, `eligibility.eligible` tells you whether age assurance
+applies. It says nothing about the person's age. On iOS 26.4 or later,
+`rules` reports `declaredAgeRangeRequired`,
+`significantAppChangeRequiresParentalConsent` and
+`significantAppChangeRequiresAdultNotification`. These flags have values
+only when the corresponding check returns `status == "available"`.
+
+The request needs iOS 26 or later. Pass one to three whole ages from 0
+through 150 in ascending order, at least two years apart. Contract rejects
+a literal list with more than three ages. An empty list, an age outside
+the range or a gap under two years returns `invalidRequest` before the
+sheet opens. iOS can also reject the request with that status. When the person shares,
+`status` is `shared`. Use the optional `lowerBound` and `upperBound` that
+[iOS returns](https://developer.apple.com/documentation/declaredagerange/requesting-people-share-their-age-range-with-your-app).
+Either end can be open and the system can apply different gates.
+A refusal to share returns `declined`. No other status carries bounds.
+
+Each operation returns `unsupported` on earlier systems, `unavailable`
+when the service or account is unavailable, and `failed` for other errors
+such as a network failure. The app decides when to retry. Closing the
+originating screen cancels its pending request and drops a late answer.
 
 ### `@exact/app-icon`
 
@@ -945,8 +1014,7 @@ write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
 ### `@exact/calls`
 
 An incoming call can ring a standalone iOS app even when the app is closed.
-Account collections, Canvas drawers in `data/` and other hosts cannot use
-`callEvents`.
+Canvas drawers in `data/` and other hosts cannot use `callEvents`.
 
 First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios)
 that requires both `device.calls` and `media.microphone`, and keep those grants
@@ -978,7 +1046,7 @@ component App:
 ```
 
 `CallEvent` is
-`{ kind: string, id: string, displayName: string, video: bool, token: string }`.
+`{ kind: string, id: string, displayName: string, video: bool, token: string, registration: string }`.
 When `event.kind` is `token`, send `event.token` to your server over an
 authenticated connection. It is the hexadecimal VoIP token. An empty token
 revokes the registration. The other events (`incoming`, `answer`, `decline`
@@ -1008,7 +1076,7 @@ session and its subscription. If the session fails to open, the host logs the
 failure and ends the call as failed once CallKit accepts it. Canvas apps still
 need a scene.
 
-Before the first scene, use a Contract action that calls the Swift module
+In apps without accounts, use a Contract action that calls the Swift module
 directly, as in the example above. Make any network request in that module.
 The carriers for `app.ts`, app Rust queries and Contract HTTP requests start
 with the scene. Wait for CallKit to activate audio before starting the
@@ -1026,9 +1094,13 @@ the same database and reader. Keep signaling in the Swift module that requires
 file protection prevents the open, the call fails and the app receives no
 actions from it.
 
-On iOS, an account collection restores the login when the scene becomes active.
-It cannot verify the recipient of a call before a window opens, so it cannot
-use `callEvents`. Adding `storage.files` does not enable calls.
+For an [account collection](packages/calls/tests/ios/account.contract),
+keep one window and send `event.registration` with `event.token` to your
+authenticated registration endpoint. Copy the registration into
+`exact-call.registration` on each push. The host reports an unnamed call
+first. It reveals the caller and delivers actions only to the matching
+login. Missing or stale registrations and unavailable credentials end
+the call. Register again on the next sign-in, even for the same account.
 
 To keep a local call history, add this declaration above `component App` and
 write the event in `forward`. The
@@ -2410,6 +2482,11 @@ a fresh `LoginItem`. A failed request sets the mutation's error.
 - `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
 - `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
 - `launchedAtLogin` tells whether the system opened this app at login. Changing the setting leaves this value alone.
+
+On Windows and Linux, an app with a status item starts at login without its
+window, and the item opens it. On Linux the window
+[opens by itself](../docs/site/pages/platforms/linux.md#open-at-login) if no
+panel shows the item.
 
 ### `@exact/local-network`
 

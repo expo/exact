@@ -314,6 +314,8 @@ pub const FORMAT_HOURS: &str = "// format hours\n";
 pub const LIVE_TIME: &str = "// live time\n";
 /// A visibility deadline updates an Apple scene through its presentation clock.
 pub const VISIBILITY_MOTION: &str = "// visibility motion\n";
+/// A mounted visibility track owns the scene column.
+pub const VISIBILITY_KEYFRAMES: &str = "// visibility keyframes\n";
 /// CSS and layout transitions share a parser.
 pub const TRANSITIONS: &str = "// transition parser\n";
 /// JSON and GraphQL sources encode their arguments in the request body.
@@ -327,6 +329,9 @@ pub const NATIVE_SLOTS: &str = "// native slots\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
+
+/// Fixed products only divide words when a text has `hyphens="auto"`.
+pub const HYPHENS: &str = "// divided words\n";
 
 /// Fixed products only choose among the children of a box when one has `-exact-view-that-fits`.
 pub const VIEW_THAT_FITS: &str = "// first child that fits\n";

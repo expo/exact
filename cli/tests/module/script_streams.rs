@@ -256,7 +256,7 @@ export async function* received(room: string) {
         if exact_js_ts_build::Tools::resolve().is_err() {
             return;
         }
-        let refused = "On Linux and Windows, in an app.ts that reads a module's stream";
+        let refused = "an app.ts that reads a module's stream";
         let found = out.findings.iter().any(|f| f.message.contains(refused));
         assert_eq!(found, !accepted, "{page}{script}{:?}", out.findings);
     }

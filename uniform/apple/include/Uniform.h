@@ -32,6 +32,10 @@ void exact_uniform_idle(void *view, uint32_t top, bool idle);
 // Says whether the person asks for visible borders: the cards of grouped lists have an edge then.
 void exact_uniform_bordered(void *view, bool bordered);
 
+// Says how a raised contrast changes the light and the dark form of a colour, which `pair` gets and
+// replaces. The view calls it with `context` while it draws. Null is for no raised contrast.
+void exact_uniform_contrast(void *view, void *context, void (*pair)(void *, uint32_t *));
+
 // Says how to get a font of the platform that the engine shaped text in: `font` returns a CTFont, or
 // null, for a face index and the bits of a size in the engine's lines of glyphs. The view calls it
 // with `context` during exact_uniform_apply, and keeps what it draws of the font.
@@ -51,15 +55,20 @@ void exact_uniform_views(void *view, void *context, void *(*layer)(void *, uint3
 // view decode it for each size that it is shown in. Replaces the last one.
 void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void *image);
 
+// Has the picture of the image `node`, which the view was just given, come in so many seconds over the
+// one that stood in for it.
+void exact_uniform_arrives(void *view, uint32_t node, float seconds);
+
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
 // what the platform moves apart from the page: a page of a navigation, a sheet. `moves` says that it
-// also turns or scales the layer. `whole` is the layer of the view that the node has. Null ends it.
+// also turns or scales the layer. `whole` is the layer of the view that the node has. Null ends it, or with
+// `moves` leaves the part out while it is far from the screen.
 void exact_uniform_part(void *view, uint32_t top, void *layer, void *whole, bool moves);
 
-// Gives the nodes that the platform moves, animates or continues into the safe area and those with a
-// `backgroundMaterial`, `most` of them at most, and returns how many it gave. Each is to be a part in the
-// layer of its own view. Otherwise one of the first is left out, and a material is a translucent colour.
-size_t exact_uniform_apart(void *view, uint32_t *nodes, size_t most);
+// Returns the nodes that the platform moves, animates or continues into the safe area and those with a
+// `backgroundMaterial`, until the next scene is applied, and gives how many they are. Each is to be a part
+// in the layer of its own view. Otherwise one of the first is left out, and a material is a translucent colour.
+const uint32_t *exact_uniform_apart(void *view, size_t *count);
 
 // Says where the top left corner of a part's node is in its layer, in points. Until then it is
 // where the scene has it.
@@ -85,6 +94,13 @@ void exact_uniform_carry(void *view, uint32_t node, void *layer, void *whole, fl
 uint32_t exact_uniform_refresh(void *view, uint32_t part, uint32_t width, uint32_t height, float scale,
                              bool dark, uint32_t ground, const void *display);
 
+// Draws a node and what is in it by themselves, over nothing, for a picture of them of this many pixels,
+// `scale` of them to a point: a CGImage in sRGB that the caller releases. Unless `whole`, it is without
+// the parts in the node that have a layer of their own. Null when the scene has no such node, or when
+// the GPU cannot draw, as in the background.
+const void *exact_uniform_still(void *view, uint32_t node, uint32_t width, uint32_t height, float scale,
+                              bool dark, bool whole);
+
 // Draws what the refreshes since the last call asked for. To be called once after those of all parts,
 // as each call takes memory of the GPU's driver for a moment.
 void exact_uniform_draw(void *view);
@@ -92,9 +108,10 @@ void exact_uniform_draw(void *view);
 // Lets the system have the memory that nothing on the screen needs. Returns whether to call it again
 // a little later.
 bool exact_uniform_tidy(void *view);
-// Says whether a node is under the pointer (`state` 0), has the keyboard's focus (1) or is pressed (2).
-// Whether that changes what the parts show, which then ask for a refresh.
-bool exact_uniform_state(void *view, uint32_t state, uint32_t node, bool on);
+// Says whether a node is under the pointer (`state` 0), has the keyboard's focus (1) or is pressed (2),
+// and whether what that changes may move there or is there at once. Returns whether it changes what the
+// parts show, which then ask for a refresh.
+bool exact_uniform_state(void *view, uint32_t state, uint32_t node, bool on, bool moves);
 
 // Lets the system have the memory of what shows too, while none of it is on a screen. Uses no GPU. The
 // next exact_uniform_refresh draws again what the system took.

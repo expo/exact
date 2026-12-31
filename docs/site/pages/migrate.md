@@ -100,7 +100,7 @@ Then check the app for each platform you ship. A check without a host covers onl
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 31 `@exact/*` packages: `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `login-item`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation`, `vision` and `webview`. For a Convex backend, import [`@exact/convex`](typescript.md#use-convex) in `app.ts`.
+Exact 3 has 32 `@exact/*` packages: `age-range`, `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `login-item`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation`, `vision` and `webview`. For a Convex backend, import [`@exact/convex`](typescript.md#use-convex) in `app.ts`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. Adding a grant cannot enable a missing operation. On a web page with account sign-in, `writeText` and `writeHtml` are the only package operations you can call.
 
@@ -233,7 +233,7 @@ action follow(url: string):
 
 ## Move app logic and data
 
-On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, a single-window account app can run `app.ts` in a development build if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Every other macOS build with a collection refuses `app.ts`. Keep private records in the account collection.
+On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` in a development build if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Every other macOS build with a collection refuses `app.ts`. Keep private records in the account collection.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |

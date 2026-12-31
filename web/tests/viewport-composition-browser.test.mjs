@@ -1239,6 +1239,131 @@ component App:
   });
 }, 30000);
 
+// Mulberry32: the same seed gives the same run.
+const random = seed => () => {
+  seed = seed + 0x6D2B79F5 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+};
+// Each button gives the page other lists and conditions.
+const structures = (() => {
+  const next = random(7), flag = () => next() < .5, below = n => Math.floor(next() * n);
+  const names = () => JSON.stringify(['a', 'b', 'c', 'd', 'e'].map(name => [next(), name]).sort((a, b) => a[0] - b[0])
+    .slice(0, below(6)).map(([, name]) => name));
+  const buttons = Array.from({length:12}, (_, i) => i);
+  return `type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state xs = ["a", "b"]
+  state ys = ["c"]
+  state open = false
+  state more = false
+  state count = 0
+  state draft = ""
+  action edit(value: string):
+    draft = value
+${buttons.map(i => `  action go${i}:
+    xs = ${names()}
+    ys = ${names()}
+    open = ${flag()}
+    more = ${flag()}
+    count = ${below(4)}
+`).join('')}  view:
+    column:
+${buttons.map(i => `      button "Go" press=go${i} testId="go${i}"\n`).join('')}      text \`\${viewport.width}\`
+      column testId="body":
+        if open:
+          text "First"
+          for x in xs key=x:
+            text \`first \${x}\`
+            input value=draft input=edit aria-label=\`Draft \${x}\`
+        for x in (more ? xs : ys) key=x:
+          if open:
+            text \`open \${x} \${count}\` font-weight=(count == 1 ? 700 : 400)
+            text \`more \${x}\`
+          else:
+            for y in ys key=y:
+              button \`\${x} \${y}\` press=go0
+        for x in xs key=x:
+          for y in ys key=y:
+            text \`pair \${x} \${y} \${count}\`
+            if more:
+              column:
+                for z in xs key=z:
+                  text \`deep \${x} \${y} \${z}\`
+          text \`end \${x}\`
+        for x in ys key=x:
+          text \`last \${x}\`
+`;
+})();
+test.each([
+  ['a page', ''],
+  // Its route runs a step between the last write of the patch and the removal of the elements that leave.
+  ['a page with routes', 'routes nav:\n  tab home "/"\n  tab other "/other"\n  notfound\n\n'],
+])('a refused change of structure leaves each row of %s once', async (_, routes) => {
+  let refusals = 0, interrupted = 0;
+  await publications(routes + structures, {}, async (page, url) => {
+    const ready = () => page.waitForFunction(() => !!document.querySelector('[data-testid=go1]')?.onclick);
+    // After the first load, the first change is refused while the page still has the published markup.
+    let want;
+    for (let seed = 0; seed < 6; seed++) {
+      await page.goto(url);
+      await ready();
+      const run = await page.evaluate(({random, seed, want}) => {
+        const next = eval(random)(seed), below = n => Math.floor(next() * n);
+        const body = document.querySelector('[data-testid=body]');
+        const buttons = [...document.querySelectorAll('[data-testid^=go]')];
+        const show = (node = body) => [...node.children].map(child =>
+          `<${child.localName} ${child.style.fontWeight} ${child.ariaLabel}>${child.children.length ? show(child) : child.textContent}`).join('');
+        want ??= buttons.map(button => (button.click(), show()));
+        const doors = [[Node, 'insertBefore'], [Element, 'moveBefore'], [Node, 'textContent'], [Element, 'setAttribute'],
+          [Element, 'remove'], [CharacterData, 'remove'], [CharacterData, 'data'], [HTMLElement, 'onclick'], [Document, 'createElement']]
+          .map(([owner, name]) => [owner.prototype, name, Object.getOwnPropertyDescriptor(owner.prototype, name)])
+          .filter(([, , door]) => door);
+        let current = show(), refusals = 0, interrupted = 0;
+        for (let i = 0; i < 120; i++) {
+          const go = below(buttons.length), lasting = next() < .5;
+          let left = below(1 + below(80)), refused, marks = i % 8;
+          // A walk moves the other rows around the one with the focus.
+          const fields = body.querySelectorAll('input,button');
+          if (next() < .5) fields[below(fields.length)]?.focus();
+          // The write numbered `left` fails. A lasting fault fails those after it too, the undo among them.
+          for (const [proto, name, door] of doors) {
+            const kind = door.set ? 'set' : 'value';
+            Object.defineProperty(proto, name, {...door, [kind](...args) {
+              // Interrupt the undo once, while removing old marks or placing new ones.
+              const mark = seed % 2 ? name === 'remove' && this.nodeType === 8 :
+                seed > 0 && name === 'insertBefore' && args[0].nodeType === 8;
+              if (refused && !lasting && mark && marks-- === 0) {
+                interrupted++;
+                throw Error('refuse range mark');
+              }
+              if (left === 0 || lasting && left < 0) { left--; refused = name; throw Error('refuse ' + name); }
+              left--;
+              return door[kind].apply(this, args);
+            }});
+          }
+          try { buttons[go].click(); } catch {}
+          finally { for (const door of doors) Object.defineProperty(...door); }
+          if (refused) refusals++;
+          if (refused && !lasting && show() !== current) return {seed, i, refused, wanted:current, undone:show()};
+          buttons[go].click();
+          current = want[go];
+          if (show() !== current) return {seed, i, refused, lasting, wanted:current, retried:show()};
+        }
+        return {want, refusals, interrupted};
+      }, {random:`(${random})`, seed, want});
+      expect(run).toEqual({want:expect.any(Array), refusals:expect.any(Number), interrupted:expect.any(Number)});
+      want = run.want;
+      refusals += run.refusals;
+      interrupted += run.interrupted;
+    }
+  });
+  expect(refusals).toBeGreaterThan(1000);
+  expect(interrupted).toBeGreaterThan(0);
+}, 60000);
+
 for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {
   test(engine + ' restores the rows after a failed write, even when keys change', async () => {
     const app = readFileSync(resolve(import.meta.dir, 'commit-windows/leaving-viewport/app.contract'), 'utf8');

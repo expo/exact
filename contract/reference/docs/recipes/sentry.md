@@ -123,7 +123,7 @@ component App:
       text "Checkout" font-size="max(26px, 1.625rem)" font-weight=600
       button(
         "Save order", press=save, disabled=pending(saved), testId="save",
-        height=46, border-radius=10, border-width=0, appearance="none",
+        min-height=46, border-radius=10, border-width=0, appearance="none",
         display="flex", align-items="center", justify-content="center",
         font-size="max(16px, 1rem)", font-weight=600, color="light-dark(#ffffff, #17142e)",
         background-color="light-dark(#5342bd, #bcafff)"

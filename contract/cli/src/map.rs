@@ -410,8 +410,8 @@ impl SourceMap {
         self.publication_declarations_excluding(plan, needed_locally, check_secondary, &[])
     }
 
-    /// For a program or a test of Linux or Windows, add the sources that can return an async
-    /// iterator because `app.ts` reads a module's stream. An app with `dataActor` builds on neither.
+    /// Declare which resources can take an async iterator when `app.ts` reads a module stream.
+    /// A session actor declares its own readers.
     pub fn declare_stream_reads(&self, plan: &exact_plan::Plan, text: &mut String) {
         let actor = (self.admitted_manifest()).is_some_and(|(m, _)| !m.data_actor().is_empty());
         if self.imports_module_stream() && !actor {

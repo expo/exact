@@ -225,7 +225,7 @@ pub(super) fn check_standalone(
         exact_apple_tool::build::check_share_handler(
             &manifest.json,
             map,
-            request.verb == "check",
+            (request.verb == "check").then_some(plan),
             !release,
         )?;
     }
@@ -248,7 +248,11 @@ pub(super) fn check_standalone(
             manifest.admit_data_actor(!packed, !release)?;
             exact_android_tool::data_actor::sources(root, !release)?;
         }
-        _ => manifest.admit_data_actor(standalone, !release && direct)?,
+        _ => {
+            let mac_release =
+                host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));
+            manifest.admit_data_actor(standalone, mac_release || !release && direct)?;
+        }
     }
     manifest
         .admit_frame_health_host(host == "ios" && direct_source_ios)

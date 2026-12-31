@@ -200,6 +200,7 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
                 id,
                 limit: 0,
                 picture: false,
+                write: false,
                 method: request.method.as_str().into(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),

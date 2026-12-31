@@ -121,7 +121,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - [`notificationclick`](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap), which runs an action when a person taps a reminder that has no `tapUrl`.
 - `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app that uses no Swift or Rust provider. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
-- `"renderer": "uniform"` in `app.json`, which [draws the app with Exact’s renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). A preview opens in the prebuilt host with UIKit’s drawing.
+- `"renderer": "uniform"` in `app.json`, which [draws the app with Exact’s renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), in an app that uses a Swift provider, including one from a standard package. An installed toolchain refuses every app with this setting. A [seeded Swift preview](#seed-a-swift-preview) has UIKit’s drawing.
 - `wakelock`, [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
 - An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
@@ -286,6 +286,10 @@ For a GPU canvas declared in `surfaces`, iOS shows the view behind transparent p
 
 For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. The Simulator runs only development builds, so measure drawing speed on a device with `exact build ios --sdk device --release`.
 
+Leave `.exact` out when you copy or back up an app's folder, as in `rsync -a --exclude .exact app/ copy/`. Exact makes it again. Xcode's compile cache in it holds sparse files: they take little room there, but `rsync -a` fills their holes, and for one app the copy took 38 GB.
+
+Only one build at a time can use `.exact/dev-ios/standalone`. If another holds it, such as one that went on after its terminal closed, `exact dev ios` stops and names the process. Wait until that build ends, or stop it with `kill` and the number.
+
 Exact links at every build for other apps with a canvas and for apps with a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
 
 ### Build a standalone Simulator app
@@ -309,6 +313,8 @@ cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.co
 If `apple.environment` reports a missing catalogue or a stale stamp, rerun the prebuild before building again. If the prebuild itself reports the same error, move `target/skelios/published/simulator/<hash>` aside and retry both commands. Use the hash after `inputs` in the message.
 
 For a large app, measure a fresh launch of the standalone build up to the first screen you can use. Record the time to open a second tab separately. Exact checks computed styles even in a closed tab. When the same property uses the same compiled expression many times, Exact can reuse the check during launch. Each view still reads the current value when it appears.
+
+When you build an iOS release with a Core host compiled for your app, Exact optimizes the plan reader for speed at 65,536 binding rows or more. Rebuild the app to pick up this change. Sending a new plan to an installed host leaves its reader unchanged.
 
 In this example, measure launch up to the “Details” button, then tap it to mount the two bars. You can keep both widths bound to the same state.
 

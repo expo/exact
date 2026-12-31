@@ -81,10 +81,7 @@ pub(super) fn product(
 ) -> Result<Product, BuildError> {
     let tools = Tools::resolve()?;
     let mut roots = req.dep_root.is_none().then(snapshot::PackageRoots::default);
-    let snapshot = match &mut roots {
-        Some(roots) => snapshot::copy_hoisted(req, roots)?,
-        None => snapshot::copy(req)?,
-    };
+    let snapshot = checked_snapshot(req, env, roots.as_mut())?;
     let build = |map: Option<&mut String>| {
         let b = build_staged(
             &tools,
@@ -133,11 +130,10 @@ pub(super) fn product(
         } else {
             b.manifest_json
         };
-        let esm = b
-            .bundle_mjs
-            .runtime_keys
-            .is_empty()
-            .then(|| b.bundle_mjs.to_string());
+        // The host of a confined actor takes its bytecode alone.
+        let alone = !b.bundle_mjs.runtime_keys.is_empty()
+            || bytes.starts_with(exact_js_api::CompiledModule::ACTOR_PROFILE);
+        let esm = (!alone).then(|| b.bundle_mjs.to_string());
         Ok((esm, manifest, bytes))
     };
     if req.mode == BuildMode::Release || map.is_some() {

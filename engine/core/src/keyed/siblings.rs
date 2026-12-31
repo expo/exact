@@ -193,6 +193,8 @@ pub(super) struct Part<V> {
     pub(super) rows: usize,
     old_rows: usize,
     pub(super) reuse: bool,
+    /// This pass gave the row another item and kept its children ([`Siblings::occurrences`]).
+    edited: bool,
     partial: bool,
     flat: bool,
     volatile: bool,
@@ -293,6 +295,7 @@ impl<V: Clone + Default> Siblings<V> {
             rows: 0,
             old_rows: 0,
             reuse: false,
+            edited: false,
             partial: false,
             flat: false,
             volatile: false,
@@ -406,8 +409,16 @@ impl<V: Clone + Default> Siblings<V> {
         self.shift_rows = true;
     }
 
-    /// Replace the middle together so no move crosses a retained row.
-    pub fn occurrences(&mut self, paths: &[String], items: &[V], same: fn(&V, &V) -> bool) {
+    /// Replace the middle together so no move crosses a retained row. A row whose item is
+    /// another renders again. It keeps its children where `edits` holds of the two items:
+    /// the caller then renders each child that depends on what differs ([`Self::edited`]).
+    pub fn occurrences(
+        &mut self,
+        paths: &[String],
+        items: &[V],
+        same: fn(&V, &V) -> bool,
+        edits: impl Fn(&V, &V) -> bool,
+    ) {
         if self.disabled {
             return;
         }
@@ -464,10 +475,14 @@ impl<V: Clone + Default> Siblings<V> {
             self.parts.extend(tail.iter().map(|path| Self::part(path)));
         }
         for (part, item) in self.parts.iter_mut().zip(items) {
+            part.edited = false;
             if !part.item.as_ref().is_some_and(|old| same(old, item)) {
+                part.edited = part.item.as_ref().is_some_and(|old| edits(old, item));
                 // Descendants can capture this binding without reading a cell.
                 // Keep the row span, but rebuild everything below it.
-                part.children = None;
+                if !part.edited {
+                    part.children = None;
+                }
                 part.item = Some(item.clone());
                 part.volatile = true;
             }
@@ -643,6 +658,12 @@ impl<V: Clone + Default> Siblings<V> {
 }
 
 impl<V> Siblings<V> {
+    /// Whether the row now rendering kept its children while its item changed.
+    pub fn edited(&self, index: usize) -> bool {
+        let row = self.stack.last().and_then(|f| f.parents.get(index));
+        row.is_some_and(|row| row.edited)
+    }
+
     /// The list that filled the part now rendering, as its last render left it.
     pub fn leaves(&self, index: usize) -> Option<Rc<Leaves<V>>> {
         let frame = self.stack.last().filter(|_| !self.disabled)?;

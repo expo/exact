@@ -385,6 +385,10 @@ fn main() {
         "exact_visibility_motion",
         product::code_links::VISIBILITY_MOTION,
     );
+    product::marked(
+        "exact_visibility_keyframes",
+        product::code_links::VISIBILITY_KEYFRAMES,
+    );
     product::marked("exact_live_time", product::code_links::LIVE_TIME);
     product::marked("exact_transitions", product::code_links::TRANSITIONS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);

@@ -29,6 +29,8 @@ pub fn sources(app: &Path, development: bool) -> Result<Vec<String>> {
         )
     } else if manifest.json.pointer("/rust/module").is_some() {
         "`rust.module`".into()
+    } else if app.join("delivery.json").is_file() {
+        "`delivery.json`".into()
     } else if !app.join("app.ts").is_file() {
         return Err("`dataActor` in app.json shares the state of app.ts. Add app.ts, or remove `dataActor`.".into());
     } else {
@@ -91,6 +93,13 @@ mod tests {
         let code = app(&[("app.json", LISTED), ("app.ts", ""), ("app.rs", "")]);
         let why = sources(code.path(), true).unwrap_err();
         assert!(why.contains("`app.rs` with `dataActor`"), "{why}");
+        let signed = app(&[
+            ("app.json", LISTED),
+            ("app.ts", ""),
+            ("delivery.json", "{}"),
+        ]);
+        let why = sources(signed.path(), true).unwrap_err();
+        assert!(why.contains("`delivery.json` with `dataActor`"), "{why}");
         let bare = app(&[("app.json", LISTED)]);
         assert!(sources(bare.path(), true)
             .unwrap_err()
