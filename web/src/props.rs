@@ -155,6 +155,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
         P::KeyboardContext => NotYet("Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
+        P::WritingTools => NotYet("Only iOS and macOS support Writing Tools. Remove `-exact-writing-tools` on this host."),
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
@@ -821,13 +822,15 @@ pub(crate) fn constant(plan: &Plan, site: usize, id: PropId, derives: bool) -> O
         return Some(text.to_owned());
     }
     // Calls on literal arguments fold to literals too.
-    for op in crate::active::walk(plan, vec![code]) {
+    if plan.any_instruction(vec![code], |op| {
         use exact_plan::Opcode::*;
         match op.op {
-            Str | Number | Bool | Call | Return | BindLocal | LoadLocal | DropLocal => {}
-            LoadDerive if derives && plan.derives[op.args[0] as usize].owner.is_none() => {}
-            _ => return Option::None,
+            Str | Number | Bool | Call | Return | BindLocal | LoadLocal | DropLocal => false,
+            LoadDerive => !derives || plan.derives[op.args[0] as usize].owner.is_some(),
+            _ => true,
         }
+    }) {
+        return None;
     }
     crate::bindings::constant_value(plan, code)?
         .as_str()

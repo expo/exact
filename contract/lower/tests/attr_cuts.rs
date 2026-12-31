@@ -763,6 +763,43 @@ fn writing_suggestions_belong_to_a_text_field() {
 }
 
 #[test]
+fn writing_tools_require_a_text_field_and_a_boolean() {
+    for mapped in [false, true] {
+        for tag in ["input", "textarea"] {
+            let field = format!("{tag} aria-label=\"Draft\" -exact-writing-tools");
+            for value in ["true", "false", "(1 > 0)"] {
+                lower(&format!("{field}={value}"), mapped).unwrap();
+            }
+        }
+        for (view, id) in [
+            (
+                "input type=\"checkbox\" aria-label=\"On\" -exact-writing-tools=false",
+                "lower-attr-tag",
+            ),
+            (
+                "text \"Draft\" -exact-writing-tools=false",
+                "lower-attr-tag",
+            ),
+            (
+                "input aria-label=\"Draft\" -exact-writing-tools=\"off\"",
+                "lower-attr-type",
+            ),
+            (
+                "textarea aria-label=\"Draft\" -exact-writing-tools=0",
+                "lower-attr-type",
+            ),
+        ] {
+            let errs = lower(view, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter()
+                    .any(|e| e.id == id && e.message.contains("-exact-writing-tools")),
+                "{view}: {errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_vertical_axis_belongs_to_a_text_input_that_grows() {
     let axis = "aria-label=\"Address\" -exact-text-axis=\"vertical\"";
     let grows = "field-sizing=\"content\"";
