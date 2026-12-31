@@ -5,7 +5,7 @@ use super::{code, fold, resource_steps, rust_plan::known_at_entry};
 use crate::{active, diagnostic, plan as web_plan, provenance};
 use exact_data_seam::{request::Answer, DataError, DataSource, Store, Target};
 use exact_diag::Diagnostic;
-use exact_library_build::{build_host_libraries, Host, Language};
+use exact_library_build::{build_host_libraries, Language};
 use exact_library_session::{
     bake::{check_clock_reads, BakeError, Evaluator},
     load_dynamic_entry_named,
