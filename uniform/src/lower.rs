@@ -1,6 +1,7 @@
 use crate::{
-    Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow, To,
-    Vectors,
+    Border, Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow,
+    To, Vectors,
+    border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
 };
 use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure};
@@ -85,6 +86,9 @@ pub struct Image {
     pub key: RasterKey,
     /// How the shader enlarges the raster to the shape's pixels. None if it has those.
     pub enlarged: Option<Enlarged>,
+    /// Red, green, blue and alpha, not premultiplied, of what is drawn where the picture is. The key is
+    /// then that of a mask. None for the picture's own colours.
+    pub tint: Option<[u8; 4]>,
     /// The first pixel is the one that holds the top left corner.
     pub shape: Shape,
     /// The index of its group in the page.
@@ -101,6 +105,8 @@ pub enum Item {
     Image(u32),
     Gradient(u32),
     Shadow(u32),
+    /// Whose sides are not all alike, or not in some state, or not solid.
+    Border(u32),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -140,6 +146,7 @@ pub struct Page {
     pub images: Vec<Image>,
     pub gradients: Vec<Gradient>,
     pub shadows: Vec<Shadow>,
+    pub borders: Vec<Border>,
     /// The page's own group, then each group after the one it is within.
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
@@ -180,24 +187,31 @@ impl Page {
         self.items.push(Item::Shadow(nth));
     }
 
+    pub fn push_border(&mut self, border: Border) {
+        let nth = keep(&mut self.borders, border);
+        self.items.push(Item::Border(nth));
+    }
+
     /// How long `items` and each table are.
-    fn lengths(&self) -> [usize; 5] {
+    fn lengths(&self) -> [usize; 6] {
         [
             self.items.len(),
             self.quads.len(),
             self.images.len(),
             self.gradients.len(),
             self.shadows.len(),
+            self.borders.len(),
         ]
     }
 
     /// Takes out what was added since they were so long.
-    fn shorten(&mut self, [items, quads, images, gradients, shadows]: [usize; 5]) {
+    fn shorten(&mut self, [items, quads, images, gradients, shadows, borders]: [usize; 6]) {
         self.items.truncate(items);
         self.quads.truncate(quads);
         self.images.truncate(images);
         self.gradients.truncate(gradients);
         self.shadows.truncate(shadows);
+        self.borders.truncate(borders);
     }
 }
 
@@ -317,6 +331,9 @@ const SYMBOL: u32 = 2;
 
 /// The widest and tallest picture that every device's textures hold, in device pixels.
 const WIDEST: u32 = 8192;
+
+/// The same of a tinted one, whose sides are in one number of 24 bits.
+const WIDEST_TINTED: u32 = 4095;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
 pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
@@ -712,7 +729,7 @@ pub(crate) fn lower_some(
         let places: Vec<_> = fades.iter().map(place).collect();
         changes.retain_mut(|change| match &mut change.to {
             To::Opacity(fade, _) => places[*fade].map(|place| *fade = place).is_some(),
-            To::Colour(..) => true,
+            To::Colour(..) | To::Sides(..) => true,
         });
     }
     fades.retain(|fade| !fade.items.is_empty());
@@ -793,7 +810,7 @@ fn draw(
         let paint = &paint.unwrap_or_default();
         let decor = decor.as_deref();
         let of = (*patterns, decor, group);
-        fills(rectangle, paint, of, manner, looks(), out, changes)?;
+        fills(rectangle, paint, of, manner, looks(), out, changes);
     }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
@@ -806,8 +823,15 @@ fn draw(
                         group: group as usize,
                     });
                 }
-                if let Some(image) = image(picture, shape, pictures, group, scale)? {
+                let at = out.items.len();
+                if let Some(image) = image(picture, shape, pictures, group, scheme, scale)? {
                     out.push_image(image);
+                }
+                for look in looks() {
+                    if let Other::Tint(colours) = look.other {
+                        let colour = colours[scheme as usize].to_be_bytes();
+                        changes.push(look.changes(To::Colour(at..out.items.len(), colour)));
+                    }
                 }
             }
             Figure::Vector(vector) => {
@@ -909,13 +933,11 @@ fn image(
     shape: Shape,
     pictures: &Pictures,
     group: u32,
+    scheme: Scheme,
     scale: f32,
 ) -> Result<Option<Image>, &'static str> {
     if picture.kind == SYMBOL {
         return Err("a symbol");
-    }
-    if picture.tinted {
-        return Err("a tinted picture");
     }
     if picture.extend != 0 {
         return Err("a picture that extends beyond its box");
@@ -938,13 +960,19 @@ fn image(
     if key.size.iter().any(|&side| side > WIDEST) {
         return Err("a picture larger than 8192 device pixels");
     }
+    let tint = picture.tint.map(|tint| tint[scheme as usize].to_be_bytes());
+    if tint.is_some() && key.size.iter().any(|&side| side > WIDEST_TINTED) {
+        return Err("a tinted picture larger than 4095 device pixels");
+    }
     let (key, enlarged) = match key.enlarged(pixels) {
+        _ if tint.is_some() => (key.mask(), None),
         Some((own, enlarged)) => (own, Some(enlarged)),
         None => (key, None),
     };
     Ok(Some(Image {
         key,
         enlarged,
+        tint,
         shape,
         group,
     }))
@@ -959,10 +987,10 @@ fn fills<'a>(
     looks: impl Iterator<Item = &'a Look> + Clone,
     out: &mut Page,
     changes: &mut Vec<Change>,
-) -> Result<(), &'static str> {
+) {
     let outer = Shape::border_box(rectangle, paint, scale);
     if outer.is_empty() {
-        return Ok(());
+        return;
     }
     let (background, sides) = match scheme {
         Scheme::Light => (
@@ -1026,22 +1054,40 @@ fn fills<'a>(
     }
     shadows(out, true, inner);
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
-    let wide = (0..4).filter(|&side| widths[side] > 0.);
-    let mut drawn = wide.clone().map(|side| sides[side]);
-    let Some(colour) = drawn.next() else {
-        return Ok(());
+    let mut wide = (0..4).filter(|&side| widths[side] > 0.);
+    let Some(first) = wide.next() else {
+        return;
     };
-    if patterns != 0 {
-        return Err("a dashed or dotted border");
+    let all = wide.clone().fold(1 << first, |all, side| all | 1 << side);
+    let some = |look: &Look| match look.other {
+        Other::Border(sides, _) => sides & all,
+        _ => 0,
+    };
+    let whole = |look: &'a Look| [0, all].contains(&some(look));
+    let alike = wide.all(|side| sides[side] == sides[first]);
+    if patterns == 0 && alike && looks.clone().all(whole) {
+        fill(out, inner, sides[first], &|other| match other {
+            Other::Border(sides, colours) if sides & all == all => Some(colours),
+            _ => None,
+        });
+        return;
     }
-    if drawn.any(|side| side != colour) {
-        return Err("a border whose sides differ in colour");
+    let before = changes.len();
+    for look in looks {
+        if let Other::Border(sides, colours) = look.other
+            && sides & all != 0
+        {
+            let colour = colours[scheme as usize].to_be_bytes();
+            changes.push(look.changes(To::Sides(out.borders.len(), sides, colour)));
+        }
     }
-    // A state that changes only some of the sides leaves them as they are.
-    let all = wide.fold(0, |all, side| all | 1 << side);
-    fill(out, inner, colour, &|other| match other {
-        Other::Border(sides, colours) if sides & all == all => Some(colours),
-        _ => None,
-    });
-    Ok(())
+    if sides.iter().any(|colour| colour & 0xff != 0) || changes.len() != before {
+        out.push_border(Border {
+            outer,
+            inner,
+            colours: sides.map(u32::to_be_bytes),
+            patterns: patterns.to_le_bytes().map(Pattern::of),
+            group,
+        });
+    }
 }

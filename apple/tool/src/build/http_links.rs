@@ -3,9 +3,49 @@
 pub const APP_HTTP_STUB: &str = "@inline(__always) func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n";
 pub const APP_HTTP_HEADER: &str = "bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
 
-pub const LIBRARY_HTTP_STUB: &str =
-    "@inline(__always) func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n";
+pub const LIBRARY_HTTP_STUB: &str = "@inline(__always) func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n";
 pub const LIBRARY_HTTP_HEADER: &str = "bool exact_library_http_install(void *, void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), void (*)(void *, uint64_t), void (*)(void *));\n";
+
+pub const LIBRARY_SERVICES_STUB: &str = "\
+@inline(__always) func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? { NSNull() }\n\
+@inline(__always) func closeLibraryServices(_ services: AnyObject?) {}\n";
+
+pub const LIBRARY_BG_OP_STUB: &str = "\
+@inline(__always) func exactLibraryBackgroundOp(_ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String, _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool) -> String? { \"Add background_tasks to app.json to schedule background work\" }\n";
+
+pub const LIBRARY_SERVICES_HEADER: &str = "\
+typedef struct ExactAppleServicesHooks {\n\
+  void (*release_host)(void *);\n\
+  bool (*begin_task)(void *, const uint8_t *, size_t, void *, void (*)(void *, bool, uint64_t), uint64_t *, int64_t *);\n\
+  void (*end_task)(void *, uint64_t);\n\
+  const void *(*make_la_context)(void *, uint64_t, uint64_t, uint8_t, const uint8_t *, size_t);\n\
+  void (*cancel_la)(void *, uint64_t, uint64_t);\n\
+  void (*pick_files)(void *, uint64_t, uint64_t, bool, bool, bool, const uint8_t *, size_t, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
+  void (*cancel_pick)(void *, uint64_t, uint64_t);\n\
+  bool (*open_picked)(void *, const uint8_t *, size_t, bool, uint64_t *, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
+  void (*release_picked)(void *, uint64_t);\n\
+  bool (*bg_op)(void *, uint8_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, int64_t, bool, bool, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
+} ExactAppleServicesHooks;\n\
+typedef struct ExactAppleFolders {\n\
+  const uint8_t *data; size_t data_len;\n\
+  const uint8_t *caches; size_t caches_len;\n\
+  const uint8_t *temp; size_t temp_len;\n\
+  const uint8_t *shared; size_t shared_len;\n\
+  const uint8_t *assets; size_t assets_len;\n\
+} ExactAppleFolders;\n\
+typedef struct ExactAppleHttpHooks {\n\
+  void *(*open)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *));\n\
+  void (*start)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t);\n\
+  void (*cancel)(void *, uint64_t);\n\
+  void (*close)(void *);\n\
+} ExactAppleHttpHooks;\n\
+void *exact_library_services_install(void *, void *, const ExactAppleServicesHooks *, const ExactAppleFolders *, const uint8_t *, size_t);\n\
+void exact_library_push_life(void *, uint8_t, uint64_t);\n\
+void exact_library_life_free(void *);\n\
+int32_t exact_library_background_run(const void *, const char *, uint64_t, void *, const ExactAppleFolders *, const uint8_t *, size_t, const ExactAppleHttpHooks *);\n\
+void *exact_library_background_cancel_new(void);\n\
+void exact_library_background_cancel_trigger(void *);\n\
+void exact_library_background_cancel_free(void *);\n";
 
 pub(super) const WAKE_HTTP_HEADER: &str = "void *exact_wake_http_install(void *, const uint8_t *, size_t, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n\
 void exact_wake_http_cancel(void *);\n\

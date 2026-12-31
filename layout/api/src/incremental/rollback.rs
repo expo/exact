@@ -16,6 +16,7 @@ impl TxnUndo {
             | Self::Leaf { key, .. }
             | Self::Observed { key, .. }
             | Self::AcceptedRoot { key, .. } => [Some(*key), None],
+            Self::RootSize(before) => [Some(before.key), None],
             Self::Reparent(r) => [r.old_parent, Some(r.new_parent)],
             Self::Remove(rm) => [rm.removed.parent, None],
             _ => [None, None],
@@ -338,6 +339,7 @@ impl LayoutJob {
                     self.restore_epoch_if_live(p, ep);
                 }
             }
+            TxnUndo::RootSize(before) => self.tree.restore_root_size(before),
             TxnUndo::TextField {
                 key,
                 field,

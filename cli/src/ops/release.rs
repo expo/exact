@@ -1189,7 +1189,7 @@ fn build_mobile(
             Outcome::refused(vec![Diagnostic::new(ids::BUILD_ANDROID_REFUSED, message)
                 .lost("No new Android APK was published.")
                 .fix(Fix::command(
-                    "Retry after resolving the build errors",
+                    "Do what the message says, then build again",
                     Applicability::None,
                     request.argv.clone(),
                 ))])

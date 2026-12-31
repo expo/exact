@@ -12,6 +12,8 @@ extension SessionView: AppWorkerOwner {
     }
   }
 
+  var servicesPresenter: AnyObject? { self }
+
   func workerDidWake(_ wake: AppWorker.Wake, refused: Bool) {
     guard queries?.wake === wake else { return }
     take()

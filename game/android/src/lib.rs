@@ -60,3 +60,6 @@ pub use vulkan::{
     detach_surface, select_capabilities, DetachDevice, Owner, VulkanSurface, CAPABILITIES,
     OPTIONAL_CAPABILITIES, SURFACE,
 };
+
+#[cfg(all(target_os = "android", feature = "gles-fallback"))]
+pub use product::GlesSurface;

@@ -26,8 +26,8 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
         width=next;/*shares{*/
         // Lay the pages out again in the frame that has the new width.
         if(state.share){
-          if(state.wide!==undefined&&state.wide!==box.width){reset();reflow=true;}
-          state.wide=box.width;
+          if(state.wide!==undefined&&state.wide!==height){reset();reflow=true;}
+          state.wide=height;
         }/*}else{*//*}shares*/
       }else if(slot.parentElement===rail/*exact{*/&&!state.exact/*}else{*//*}exact*/){
         const key=slot.firstElementChild?.dataset.k;
@@ -207,7 +207,8 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     // A change of rows, geometry or scroll position cancels the landing.
     if(state.jump||pending.size){
       const atEnd=actual>0&&Math.abs(state.total-actual-state.height)<1;
-      if(travel||port!==node||rows!==next||invalid||anchor||state.pressed||!atEnd)state.jump=0;
+      // A browser that snaps has moved to an item by the time the tail is measured.
+      if(travel||port!==node||rows!==next||invalid||anchor||state.pressed||!atEnd/*loose{*/&&!(state.jump&&state.marks)/*}else{*//*}loose*/)state.jump=0;
       else{
         const last=rows.at(-1)?.key;
         if(pending.has(last)&&!state.measured(last))state.jump=actual;
@@ -276,7 +277,8 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     pending.clear();/*row-content{*/
     for(const key of recheck)changed=verify(key,next,rendered)||changed;/*}else{*//*}row-content*//*exact{*/
     // The rail makes room before the offset is restored.
-    if(state.exact&&changed)state.publish(state.offsetAt(rows.length),true);/*}else{*//*}exact*/
+    if((state.exact/*loose{*/||state.marks/*}else{*//*}loose*/)&&changed)state.publish(state.offsetAt(rows.length),true);/*}else{*//*}exact*//*loose{*/
+    if(changed)state.drawn=0;/*}else{*//*}loose*/
     /*section-headers{*/if(state.sectionHeader>=0){
       // Commit the opening inset with the index. It can change even when the ordinary height is unchanged.
       const inset=lacking(rows[0]?.key);
@@ -293,12 +295,12 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       if(placing||!travel.done)return travel.y;
       const end=travel.event.key==='End';
       travel=null;
-      return end?Math.max(0,Math.ceil(state.offsetAt(rows.length)-state.height)):0;
+      return /*loose{*/state.jump=/*}else{*//*}loose*/end?Math.max(0,Math.ceil(state.offsetAt(rows.length)-state.height)):0;
     }
     if(state.jump){
       // Placement moves the slots. Only the frame can extend the rail.
       const y=state.jump;
-      if(!placing)state.jump=0;
+      if(!placing/*loose{*/&&!(state.marks&&windowTail(state,y))/*}else{*//*}loose*/)state.jump=0;
       const end=state.offsetAt(rows.length)-state.height;
       // Round toward the end. The scroller clamps to its actual limit.
       if(end>y)return placing?y:Math.ceil(end);
@@ -326,7 +328,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*window-element{*/
   let travel;
   if(port===node&&'onscrollend' in node){
-    const cancel=()=>{travel=null;};
+    const cancel=()=>{travel=null;/*loose{*/if(state.marks)state.jump=0;/*}else{*//*}loose*/};
     node.addEventListener('keydown',event=>{
       if(!event.isTrusted)return;
       cancel();
@@ -340,7 +342,8 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*}else{*//*}window-element*/
   scrollTarget.addEventListener('scrollend',()=>{
     /*window-element{*/if(travel)travel.done=true;/*}else{*//*}window-element*/
-    state.scrolling=false;
+    state.scrolling=false;/*loose{*/
+    if(state.marks&&!state.exact)windowSettle(state);/*}else{*//*}loose*/
     queue();
   },options);
   /*glides{*/
