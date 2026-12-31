@@ -5,10 +5,11 @@ fn page(attributes: &str) -> String {
   action change:
     words = "Short"
   view:
-    button "Change" press=change
-    view{attributes}:
-      text words white-space="nowrap"
-      text "Label"
+    column:
+      button "Change" press=change
+      view{attributes}:
+        text words white-space="nowrap"
+        text "Label"
 "#
     );
     crate::expr_tests::build(&source).unwrap()
@@ -30,7 +31,12 @@ fn only_a_box_that_chooses_brings_the_script() {
 
 #[test]
 fn an_embedded_module_stops_watching_when_it_ends() {
-    let source = "component App:\n  view -exact-view-that-fits=\"horizontal\":\n    text \"One\"\n    text \"1\"\n";
+    let source = r#"component App:
+  view:
+    view -exact-view-that-fits="horizontal":
+      text "One"
+      text "1"
+"#;
     let (_dir, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     let built = crate::build_embed(&request, &Default::default());

@@ -1,7 +1,7 @@
 {
 // A box shows the first of its children that fits its width, or else the last one. Its own natural
 // width is that of the first child, so its width never depends on the choice.
-const root=/*root*/null,name='data-exact-view-that-fits',shown='data-exact-fits',known=new Map(),
+const root=/*root*/null,name='data-exact-view-that-fits',shown='data-exact-fits',apart='dialog,[popover]',known=new Map(),
   sizes=new ResizeObserver(()=>refit([...known.keys()].filter(moved)));
 // Forgets the changes that this script makes. A page that never changes has no need of it.
 let settle=()=>{};
@@ -33,7 +33,7 @@ function fit(boxes){
   // The width of a box inside a version counts for that version.
   for(const level of order){
     for(const item of level){
-      item.versions=[...item.box.children].filter(version=>getComputedStyle(version).display!=='none');
+      item.versions=[...item.box.children].filter(version=>!version.matches(apart)&&getComputedStyle(version).display!=='none');
       item.widths=getComputedStyle(item.box).gridTemplateColumns.split(' ').map(px);
     }
     for(const {box,widths} of level)box.style.containIntrinsicInlineSize=(widths[0]??0)+'px';

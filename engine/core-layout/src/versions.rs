@@ -115,15 +115,17 @@ impl CoreLayoutDriver {
         self.nodes.find(&slot_key(id))?.parent
     }
 
-    /// The children of a box that it chooses among: those that the author has not hidden.
+    /// The children of a box that it chooses among: those that neither the author nor the host has
+    /// hidden and that are not laid out in the viewport.
     fn versions_of(&self, key: NodeKey) -> Vec<(SlotId, NodeKey)> {
         let children = self.job.tree().children(key).iter();
         children
             .filter_map(|&key| {
                 let id = *self.key_to_slot.find(&key)?;
                 let meta = self.nodes.find(&slot_key(id))?;
-                let hidden = meta.style.display == exact_core::style_ir::Display::None;
-                (!hidden).then_some((id, key))
+                let hidden = meta.style.display == exact_core::style_ir::Display::None
+                    || self.covered.contains(&id);
+                (!hidden && !meta.kind.is_top_layer()).then_some((id, key))
             })
             .collect()
     }
@@ -136,9 +138,30 @@ impl CoreLayoutDriver {
         self.restyle_slot(id)
     }
 
+    /// Lets a child that is no longer a version stand by its own style.
+    fn release_versions(&mut self) -> Result<(), CoreFault> {
+        let Some(state) = self.versions().filter(|state| !state.of.is_empty()) else {
+            return Ok(());
+        };
+        let boxes = self.choosing().into_iter();
+        let current: BTreeSet<_> = boxes
+            .flat_map(|(_, key)| self.versions_of(key))
+            .map(|(id, _)| id)
+            .collect();
+        let gone = state.of.keys().copied().filter(|id| !current.contains(id));
+        for id in gone.collect::<Vec<_>>() {
+            self.versions_mut().of.remove(&id);
+            self.restyle_slot(id)?;
+        }
+        Ok(())
+    }
+
     /// Before a layout: let each version whose width is not known stand at its natural width.
     /// `edited` when there can be edits since the last one.
     pub(super) fn measure_versions(&mut self, edited: bool) -> Result<(), CoreFault> {
+        if edited {
+            self.release_versions()?;
+        }
         for (_, key) in self.choosing() {
             let tree = self.job.tree();
             let mut around = core::iter::successors(Some(key), |&key| tree.parent(key));
@@ -223,7 +246,11 @@ impl CoreLayoutDriver {
             for (i, &(id, _)) in versions.iter().enumerate() {
                 let state = self.versions().and_then(|s| s.of.get(&id)).copied();
                 let Some(mut version) = state else { continue };
-                version.stand = if i == *at { Stand::Shown } else { Stand::Hidden };
+                version.stand = if i == *at {
+                    Stand::Shown
+                } else {
+                    Stand::Hidden
+                };
                 changed |= self.stand(id, version)?;
             }
         }
@@ -289,7 +316,10 @@ impl CoreLayoutDriver {
         let tree = self.job.tree();
         let margins = resolve_lengths(tree.style(key).margin, [Some(room); 4], tree.calc_table())
             .map_err(|_| CoreFault::OutOfBounds)?;
-        let size = self.nodes.find(&slot_key(id)).map_or(LayoutUnit::ZERO, |m| m.size.width);
+        let size = self
+            .nodes
+            .find(&slot_key(id))
+            .map_or(LayoutUnit::ZERO, |m| m.size.width);
         Ok(size + margins[1].unwrap_or_default() + margins[3].unwrap_or_default())
     }
 }

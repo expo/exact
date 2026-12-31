@@ -18,14 +18,15 @@ pub(crate) const SCRIPT: BoxScript = BoxScript {
 };
 
 /// Until the script has chosen, a box shows its first child. The script then gives the attribute
-/// a value. While it is `measure`, each child has a grid column of its natural width.
+/// a value. While it is `measure`, each child has a grid column of its natural width. A dialog or a
+/// popover is in the viewport and is no version.
 pub(crate) const RULE: &str = concat!(
     ":where([data-exact-view-that-fits]:not([data-exact-view-that-fits=\"\"])){contain:inline-size;min-width:0}",
-    "[data-exact-view-that-fits=\"\"]>:not(:first-child),",
-    "[data-exact-view-that-fits=chosen]>:not([data-exact-fits]){display:none!important}",
+    "[data-exact-view-that-fits=\"\"]>:not(:first-child,dialog,[popover]),",
+    "[data-exact-view-that-fits=chosen]>:not([data-exact-fits],dialog,[popover]){display:none!important}",
     "[data-exact-view-that-fits=measure]{display:grid!important;grid-auto-flow:column!important;",
     "grid-auto-columns:max-content!important;gap:0!important}",
-    "[data-exact-view-that-fits=measure]>*{grid-area:1/auto!important;position:relative!important}",
+    "[data-exact-view-that-fits=measure]>:not(dialog,[popover]){grid-area:1/auto!important;position:relative!important}",
 );
 
 pub(crate) fn chooses(plan: &Plan, _: usize, node: &NodesRow) -> bool {
