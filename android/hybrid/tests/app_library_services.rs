@@ -264,7 +264,7 @@ fn android_host_services_timers_life_secrets_files_and_workmanager_headless_wake
     assert_eq!(ask(&carrier, "timers"), "true:true");
     let refusal = ask(&carrier, "life_refuses_bg_task");
     assert!(refusal.starts_with("E_UNSUPPORTED:"), "{refusal}");
-    assert!(refusal.contains("WorkManager"), "{refusal}");
+    assert!(refusal.contains("JobScheduler"), "{refusal}");
     assert!(refusal.contains(ANDROID_BEGIN_BG_TASK_REFUSAL), "{refusal}");
 
     assert_eq!(ask(&carrier, "secrets"), "len=81920:sig=true:ecdh=true");

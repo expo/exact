@@ -5,8 +5,8 @@
 //! [`ServiceBundle`] (P12).
 
 use exact_library_carrier::{
-    BgRequest, ClockSample, FileRequest, Replies, Request, SecretRequest, ServiceOp, Services,
-    Token, refuse_unsupported_service,
+    refuse_unsupported_service, BgRequest, ClockSample, FileRequest, Replies, Request,
+    SecretRequest, ServiceOp, Services, Token,
 };
 use std::time::Duration;
 
@@ -39,7 +39,7 @@ pub trait FileBackend: Send {
     fn close_opening(&mut self, opening: u64);
 }
 
-/// Background work scheduling backend (`BGTaskScheduler`, `WorkManager`, desktop, or test).
+/// Background work scheduling backend (`BGTaskScheduler`, `JobScheduler`, desktop, or test).
 pub trait BackgroundBackend: Send {
     fn handle(&mut self, token: Token, req: BgRequest, replies: &Replies);
     fn stop(&mut self, token: Token);
@@ -207,27 +207,38 @@ impl<H: Services> Services for ServiceBundle<H> {
     }
 }
 
+#[cfg(feature = "timers")]
+#[derive(Default)]
+struct TimerSlots {
+    active: std::collections::BTreeMap<u64, (u64, u64)>,
+    by_opening: std::collections::BTreeMap<(u64, u64), u64>,
+}
+
 /// Native OS timer backend using `kqueue` (`NOTE_CRITICAL`) on Apple and `timerfd` on Linux/Android.
 #[cfg(feature = "timers")]
 pub struct OsTimerBackend {
     clock: exact_service_timers::SystemClock,
     scheduler: exact_service_timers::OsTimerScheduler,
-    active: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<u64, (u64, u64)>>>,
-    by_opening: std::collections::BTreeMap<(u64, u64), u64>,
+    slots: std::sync::Arc<std::sync::Mutex<TimerSlots>>,
     next_slot: u64,
 }
 
 #[cfg(feature = "timers")]
 impl OsTimerBackend {
     pub fn new(replies: Replies) -> Self {
-        let active: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<u64, (u64, u64)>>> =
-            std::sync::Arc::default();
-        let active_fire = active.clone();
+        let slots: std::sync::Arc<std::sync::Mutex<TimerSlots>> = std::sync::Arc::default();
+        let slots_fire = slots.clone();
         let scheduler = exact_service_timers::OsTimerScheduler::new(move |slot| {
-            let entry = active_fire
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&slot);
+            let entry = {
+                let mut state = slots_fire.lock().unwrap_or_else(|e| e.into_inner());
+                let entry = state.active.remove(&slot);
+                if let Some((opening, timer_id)) = entry {
+                    if state.by_opening.get(&(opening, timer_id)) == Some(&slot) {
+                        state.by_opening.remove(&(opening, timer_id));
+                    }
+                }
+                entry
+            };
             if let Some((opening, timer_id)) = entry {
                 replies.fire_timer(opening, timer_id);
             }
@@ -235,10 +246,18 @@ impl OsTimerBackend {
         Self {
             clock: exact_service_timers::SystemClock::new(),
             scheduler,
-            active,
-            by_opening: std::collections::BTreeMap::new(),
+            slots,
             next_slot: 0,
         }
+    }
+
+    #[cfg(test)]
+    fn by_opening_len(&self) -> usize {
+        self.slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .by_opening
+            .len()
     }
 }
 
@@ -268,52 +287,209 @@ impl TimerBackend for OsTimerBackend {
     fn set(&mut self, opening: u64, _: u64, timer_id: u64, delay: Duration) {
         self.next_slot = self.next_slot.wrapping_add(1).max(1);
         let slot = self.next_slot;
-        if let Some(old) = self.by_opening.insert((opening, timer_id), slot) {
-            self.active
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&old);
+        let replaced = {
+            let mut state = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            let old = state.by_opening.insert((opening, timer_id), slot);
+            if let Some(old) = old {
+                state.active.remove(&old);
+            }
+            state.active.insert(slot, (opening, timer_id));
+            old
+        };
+        if let Some(old) = replaced {
             self.scheduler.clear(old);
         }
-        self.active
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(slot, (opening, timer_id));
+        // Release `self.slots` before calling `scheduler.set` because `delay.is_zero()` fires
+        // `on_fire` synchronously on this thread.
         self.scheduler.set(slot, delay);
     }
 
     fn clear(&mut self, opening: u64, timer_id: u64) {
-        if let Some(slot) = self.by_opening.remove(&(opening, timer_id)) {
-            self.active
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&slot);
-            self.scheduler.clear(slot);
+        let old = {
+            let mut state = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            let old = state.by_opening.remove(&(opening, timer_id));
+            if let Some(old) = old {
+                state.active.remove(&old);
+            }
+            old
+        };
+        if let Some(old) = old {
+            self.scheduler.clear(old);
         }
     }
 
     fn close_opening(&mut self, opening: u64) {
-        let slots: Vec<u64> = self
-            .by_opening
-            .extract_if(.., |&(op, _), _| op == opening)
-            .map(|(_, slot)| slot)
-            .collect();
-        if slots.is_empty() {
-            return;
-        }
-        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let slots: Vec<u64> = {
+            let mut state = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            let removed: Vec<u64> = state
+                .by_opening
+                .extract_if(.., |&(op, _), _| op == opening)
+                .map(|(_, slot)| slot)
+                .collect();
+            for &slot in &removed {
+                state.active.remove(&slot);
+            }
+            removed
+        };
         for slot in slots {
-            active.remove(&slot);
             self.scheduler.clear(slot);
         }
     }
+}
+
+/// Per-session worker pool that runs blocking service calls off the library's turn thread (P12).
+///
+/// Reuses warm idle threads to avoid per-call thread-creation latency on repeated reads, and spawns
+/// a fresh worker immediately whenever every existing worker is busy so concurrent requests always
+/// run concurrently. Dropping the pool wakes idle workers without joining active ones, so session
+/// close never hangs on an uninterruptible platform call.
+#[cfg(any(feature = "secrets", feature = "files"))]
+const SERVICE_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[cfg(any(feature = "secrets", feature = "files"))]
+type PoolJob = Box<dyn FnOnce() + Send + 'static>;
+
+#[cfg(any(feature = "secrets", feature = "files"))]
+type ThreadSpawner = std::sync::Arc<
+    dyn Fn(&str, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> + Send + Sync,
+>;
+
+#[cfg(any(feature = "secrets", feature = "files"))]
+#[derive(Default)]
+struct PoolState {
+    closed: bool,
+    idle: usize,
+    queue: std::collections::VecDeque<PoolJob>,
+}
+
+#[cfg(any(feature = "secrets", feature = "files"))]
+struct ServicePool {
+    name: &'static str,
+    idle_timeout: Duration,
+    shared: std::sync::Arc<(std::sync::Mutex<PoolState>, std::sync::Condvar)>,
+    spawner: ThreadSpawner,
+}
+
+#[cfg(any(feature = "secrets", feature = "files"))]
+impl ServicePool {
+    fn new(name: &'static str) -> Self {
+        Self::with_spawner(
+            name,
+            SERVICE_POOL_IDLE_TIMEOUT,
+            std::sync::Arc::new(|thread_name, work| {
+                std::thread::Builder::new()
+                    .name(thread_name.to_owned())
+                    .spawn(work)
+                    .map(|_| ())
+            }),
+        )
+    }
+
+    fn with_spawner(name: &'static str, idle_timeout: Duration, spawner: ThreadSpawner) -> Self {
+        Self {
+            name,
+            idle_timeout,
+            shared: std::sync::Arc::new((
+                std::sync::Mutex::new(PoolState::default()),
+                std::sync::Condvar::new(),
+            )),
+            spawner,
+        }
+    }
+
+    fn submit(&self, job: PoolJob) -> std::io::Result<()> {
+        let (lock, cvar) = &*self.shared;
+        {
+            let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if state.closed {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "service worker pool is closed",
+                ));
+            }
+            if state.idle > state.queue.len() {
+                state.queue.push_back(job);
+                drop(state);
+                cvar.notify_one();
+                return Ok(());
+            }
+        }
+        let shared = self.shared.clone();
+        let idle_timeout = self.idle_timeout;
+        (self.spawner)(
+            self.name,
+            Box::new(move || Self::worker_loop(shared, idle_timeout, job)),
+        )
+    }
+
+    fn worker_loop(
+        shared: std::sync::Arc<(std::sync::Mutex<PoolState>, std::sync::Condvar)>,
+        idle_timeout: Duration,
+        first_job: PoolJob,
+    ) {
+        first_job();
+        let (lock, cvar) = &*shared;
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if state.closed {
+                state.queue.clear();
+                break;
+            }
+            if let Some(next) = state.queue.pop_front() {
+                drop(state);
+                next();
+                state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+            state.idle += 1;
+            let (guard, timeout) = cvar
+                .wait_timeout(state, idle_timeout)
+                .unwrap_or_else(|e| e.into_inner());
+            state = guard;
+            state.idle -= 1;
+            if state.closed {
+                state.queue.clear();
+                break;
+            }
+            if let Some(next) = state.queue.pop_front() {
+                drop(state);
+                next();
+                state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+            if timeout.timed_out() {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(any(feature = "secrets", feature = "files"))]
+impl Drop for ServicePool {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.shared;
+        {
+            let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+            state.closed = true;
+            state.queue.clear();
+        }
+        cvar.notify_all();
+    }
+}
+
+#[cfg(feature = "secrets")]
+#[derive(Default)]
+struct SecretState {
+    closed: bool,
+    in_flight: std::collections::BTreeSet<(u64, u64)>,
 }
 
 /// Grant-checked secrets + hardware keys backend wrapping [`exact_service_secrets::native::GrantedSecrets`].
 #[cfg(feature = "secrets")]
 pub struct NativeSecretBackend {
     secrets: std::sync::Arc<exact_service_secrets::native::GrantedSecrets>,
-    in_flight: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(u64, u64)>>>,
+    state: std::sync::Arc<std::sync::Mutex<SecretState>>,
+    pool: ServicePool,
 }
 
 #[cfg(feature = "secrets")]
@@ -321,7 +497,20 @@ impl NativeSecretBackend {
     pub fn new(secrets: std::sync::Arc<exact_service_secrets::native::GrantedSecrets>) -> Self {
         Self {
             secrets,
-            in_flight: std::sync::Arc::default(),
+            state: std::sync::Arc::default(),
+            pool: ServicePool::new("exact-secret"),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_spawner(
+        secrets: std::sync::Arc<exact_service_secrets::native::GrantedSecrets>,
+        spawner: ThreadSpawner,
+    ) -> Self {
+        Self {
+            secrets,
+            state: std::sync::Arc::default(),
+            pool: ServicePool::with_spawner("exact-secret", SERVICE_POOL_IDLE_TIMEOUT, spawner),
         }
     }
 
@@ -464,41 +653,56 @@ impl NativeSecretBackend {
 #[cfg(feature = "secrets")]
 impl SecretBackend for NativeSecretBackend {
     fn handle(&mut self, token: Token, req: SecretRequest, replies: &Replies) {
-        use exact_library_carrier::abi::secret_unlock as su;
+        use exact_library_carrier::{ServiceError, ServiceReply};
         let scope = (token.opening(), token.request_id());
-        // Interactive unlock prompts (biometry/passcode) wait for user action, so run them off
-        // the library's turn thread; non-interactive store reads/writes run directly without
-        // thread-spawn overhead.
-        if req.options.unlock != su::NONE {
-            let secrets = self.secrets.clone();
-            let replies = replies.clone();
-            let in_flight = self.in_flight.clone();
-            in_flight
+        let secrets = self.secrets.clone();
+        let replies_job = replies.clone();
+        let state = self.state.clone();
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .in_flight
+            .insert(scope);
+
+        if let Err(err) = self.pool.submit(Box::new(move || {
+            let live = {
+                let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                !guard.closed && guard.in_flight.contains(&scope)
+            };
+            if !live {
+                return;
+            }
+            let reply = Self::run_request(&secrets, scope, req);
+            let still_live = {
+                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                !guard.closed && guard.in_flight.remove(&scope)
+            };
+            if still_live {
+                replies_job.give_service(token, reply);
+            }
+        })) {
+            self.state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(scope);
-            let _ = std::thread::Builder::new()
-                .name("exact-secret-unlock".into())
-                .spawn(move || {
-                    let reply = Self::run_request(&secrets, scope, req);
-                    in_flight
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .remove(&scope);
-                    replies.give_service(token, reply);
-                });
-        } else {
-            let reply = Self::run_request(&self.secrets, scope, req);
-            replies.give_service(token, reply);
+                .in_flight
+                .remove(&scope);
+            replies.give_service(
+                token,
+                ServiceReply::Secret(Err(ServiceError::new(
+                    "E_THREAD",
+                    format!("failed to start secret worker thread: {err}"),
+                ))),
+            );
         }
     }
 
     fn stop(&mut self, token: Token) {
         let scope = (token.opening(), token.request_id());
         if self
-            .in_flight
+            .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .in_flight
             .remove(&scope)
         {
             self.secrets.cancel_request(scope.0, scope.1);
@@ -506,21 +710,47 @@ impl SecretBackend for NativeSecretBackend {
     }
 
     fn close_opening(&mut self, opening: u64) {
-        self.in_flight
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .in_flight
             .retain(|&(op, _)| op != opening);
         self.secrets.cancel_opening(opening);
     }
+}
+
+#[cfg(feature = "secrets")]
+impl Drop for NativeSecretBackend {
+    fn drop(&mut self) {
+        let openings: std::collections::BTreeSet<u64> = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.closed = true;
+            let ops = state.in_flight.iter().map(|&(op, _)| op).collect();
+            state.in_flight.clear();
+            ops
+        };
+        for opening in openings {
+            self.secrets.cancel_opening(opening);
+        }
+    }
+}
+
+#[cfg(feature = "files")]
+#[derive(Default)]
+struct FileState {
+    closed: bool,
+    watch_owners: std::collections::BTreeMap<u64, u64>,
+    in_flight: std::collections::BTreeSet<(u64, u64)>,
+    in_flight_picks: std::collections::BTreeSet<(u64, u64)>,
+    opening_leases: std::collections::BTreeMap<u64, Vec<u64>>,
 }
 
 /// Native host file service backend wrapping [`exact_service_files::HostFileService`].
 #[cfg(feature = "files")]
 pub struct NativeFileBackend {
     service: std::sync::Arc<exact_service_files::HostFileService>,
-    watch_owners: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<u64, u64>>>,
-    in_flight_picks: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(u64, u64)>>>,
-    opening_leases: std::collections::BTreeMap<u64, Vec<u64>>,
+    state: std::sync::Arc<std::sync::Mutex<FileState>>,
+    pool: ServicePool,
 }
 
 #[cfg(feature = "files")]
@@ -531,19 +761,54 @@ impl NativeFileBackend {
         picker: std::sync::Arc<dyn exact_service_files::PickedBackend>,
         replies: Replies,
     ) -> Self {
-        let watch_owners: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<u64, u64>>> =
-            std::sync::Arc::default();
-        let owners = watch_owners.clone();
+        Self::new_with_pool(
+            folders,
+            assets,
+            picker,
+            replies,
+            ServicePool::new("exact-file"),
+        )
+    }
+
+    #[cfg(test)]
+    fn with_spawner(
+        folders: exact_service_files::AppFolders,
+        assets: std::sync::Arc<dyn exact_service_files::AssetBackend>,
+        picker: std::sync::Arc<dyn exact_service_files::PickedBackend>,
+        replies: Replies,
+        spawner: ThreadSpawner,
+    ) -> Self {
+        Self::new_with_pool(
+            folders,
+            assets,
+            picker,
+            replies,
+            ServicePool::with_spawner("exact-file", SERVICE_POOL_IDLE_TIMEOUT, spawner),
+        )
+    }
+
+    fn new_with_pool(
+        folders: exact_service_files::AppFolders,
+        assets: std::sync::Arc<dyn exact_service_files::AssetBackend>,
+        picker: std::sync::Arc<dyn exact_service_files::PickedBackend>,
+        replies: Replies,
+        pool: ServicePool,
+    ) -> Self {
+        let state: std::sync::Arc<std::sync::Mutex<FileState>> = std::sync::Arc::default();
+        let watch_state = state.clone();
         let service = std::sync::Arc::new(exact_service_files::HostFileService::new(
             folders,
             assets,
             picker,
             move |change| {
-                let opening = owners
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&change.watch_id)
-                    .copied();
+                let opening = {
+                    let guard = watch_state.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.closed {
+                        None
+                    } else {
+                        guard.watch_owners.get(&change.watch_id).copied()
+                    }
+                };
                 if let Some(opening) = opening {
                     replies.push_file_changed(
                         opening,
@@ -558,131 +823,153 @@ impl NativeFileBackend {
         ));
         Self {
             service,
-            watch_owners,
-            in_flight_picks: std::sync::Arc::default(),
-            opening_leases: std::collections::BTreeMap::new(),
+            state,
+            pool,
         }
     }
-}
 
-#[cfg(feature = "files")]
-impl FileBackend for NativeFileBackend {
-    fn handle(&mut self, token: Token, req: FileRequest, replies: &Replies) {
+    fn close_detached_fd(fd: Option<i32>) {
+        #[cfg(unix)]
+        if let Some(raw) = fd {
+            if raw >= 0 {
+                use std::os::fd::{FromRawFd, OwnedFd};
+                // SAFETY: `raw` was detached exclusively for this cancelled `open_picked` reply.
+                unsafe { drop(OwnedFd::from_raw_fd(raw)) };
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = fd;
+    }
+
+    fn opt_path(p: Option<std::path::PathBuf>) -> exact_plan::Value {
+        use exact_plan::Value;
+        match p {
+            Some(path) => {
+                Value::Option(Some(std::rc::Rc::new(Value::str(&path.to_string_lossy()))))
+            }
+            None => Value::Option(None),
+        }
+    }
+
+    fn run_request(
+        service: &exact_service_files::HostFileService,
+        state: &std::sync::Mutex<FileState>,
+        token: Token,
+        req: FileRequest,
+    ) -> Option<exact_library_carrier::ServiceReply> {
         use exact_library_carrier::abi::file_action as act;
         use exact_library_carrier::{FileReply, ServiceError, ServiceReply, Table};
         use exact_plan::Value;
         use exact_service_files::PickRequest;
 
         let map_err = |e: exact_service_files::FileError| ServiceError::new(e.code, e.message);
-        let opt_path = |p: Option<std::path::PathBuf>| match p {
-            Some(path) => {
-                Value::Option(Some(std::rc::Rc::new(Value::str(&path.to_string_lossy()))))
-            }
-            None => Value::Option(None),
-        };
         let extra = Value::from_bytes(&req.extra).unwrap_or(Value::Unit);
+        let opening = token.opening();
+        let request_id = token.request_id();
+        let scope = (opening, request_id);
 
-        if req.action == act::PICK {
-            let mut pick = PickRequest {
-                persist: true,
-                ..PickRequest::default()
-            };
-            if let Value::List(items) = &extra {
-                if let Some(Value::Bool(dir)) = items.first() {
-                    pick.is_dir = *dir;
-                }
-                if let Some(Value::Bool(multi)) = items.get(1) {
-                    pick.multiple = *multi;
-                }
-                if let Some(Value::List(types)) = items.get(2) {
-                    pick.types = types
-                        .iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect();
-                }
-                if let Some(Value::Bool(writable)) = items.get(3) {
-                    pick.writable = *writable;
-                }
-            }
-            let service = self.service.clone();
-            let replies = replies.clone();
-            let in_flight = self.in_flight_picks.clone();
-            let opening = token.opening();
-            let request_id = token.request_id();
-            let scope = (opening, request_id);
-            in_flight
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(scope);
-            let _ = std::thread::Builder::new()
-                .name("exact-file-pick".into())
-                .spawn(move || {
-                    let res = service.pick_for(opening, request_id, &pick).map(|items| {
-                        let encoded = items
-                            .into_iter()
-                            .map(|item| {
-                                Value::list(vec![
-                                    Value::str(&item.bookmark),
-                                    Value::str(&item.name),
-                                    Value::Bool(item.is_dir),
-                                    opt_path(item.path),
-                                ])
-                            })
-                            .collect();
-                        FileReply {
-                            data: None,
-                            meta: Value::List(encoded).to_bytes(),
-                        }
-                    });
-                    in_flight
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .remove(&scope);
-                    replies.give_service(token, ServiceReply::File(res.map_err(map_err)));
-                });
-            return;
+        let live_before = {
+            let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            !guard.closed && guard.in_flight.contains(&scope)
+        };
+        if !live_before {
+            return None;
         }
 
         let res = match req.action {
-            act::DIRS => self.service.dirs().map(|dirs| FileReply {
-                data: None,
-                meta: Value::list(vec![
-                    Value::str(&dirs.data.to_string_lossy()),
-                    Value::str(&dirs.caches.to_string_lossy()),
-                    Value::str(&dirs.temp.to_string_lossy()),
-                    opt_path(dirs.shared),
-                    opt_path(dirs.assets),
-                ])
-                .to_bytes(),
-            }),
-            act::ASSET => self.service.read_asset(&req.arg).map(|bytes| FileReply {
+            act::PICK => {
+                let mut pick = PickRequest {
+                    persist: true,
+                    ..PickRequest::default()
+                };
+                if let Value::List(items) = &extra {
+                    if let Some(Value::Bool(dir)) = items.first() {
+                        pick.is_dir = *dir;
+                    }
+                    if let Some(Value::Bool(multi)) = items.get(1) {
+                        pick.multiple = *multi;
+                    }
+                    if let Some(Value::List(types)) = items.get(2) {
+                        pick.types = types
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect();
+                    }
+                    if let Some(Value::Bool(writable)) = items.get(3) {
+                        pick.writable = *writable;
+                    }
+                }
+                let res = service.pick_for(opening, request_id, &pick).map(|items| {
+                    let encoded = items
+                        .into_iter()
+                        .map(|item| {
+                            Value::list(vec![
+                                Value::str(&item.bookmark),
+                                Value::str(&item.name),
+                                Value::Bool(item.is_dir),
+                                Self::opt_path(item.path),
+                            ])
+                        })
+                        .collect();
+                    FileReply {
+                        data: None,
+                        meta: Value::List(encoded).to_bytes(),
+                    }
+                });
+                let still_live = {
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.in_flight_picks.remove(&scope);
+                    !guard.closed && guard.in_flight.remove(&scope)
+                };
+                return still_live.then(|| ServiceReply::File(res.map_err(map_err)));
+            }
+            act::ASSET => service.read_asset(&req.arg).map(|bytes| FileReply {
                 data: Some(Table::new(&bytes)),
                 meta: Value::Unit.to_bytes(),
             }),
             act::OPEN_PICKED => {
                 let writable = matches!(extra, Value::Bool(true));
-                self.service.open_picked(&req.arg, writable).map(|item| {
-                    if item.lease_id != 0 {
-                        self.opening_leases
-                            .entry(token.opening())
-                            .or_default()
-                            .push(item.lease_id);
+                let opened = service.open_picked(&req.arg, writable);
+                let still_live = {
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    let live = !guard.closed && guard.in_flight.remove(&scope);
+                    if live {
+                        if let Ok(ref item) = opened {
+                            if item.lease_id != 0 {
+                                guard
+                                    .opening_leases
+                                    .entry(opening)
+                                    .or_default()
+                                    .push(item.lease_id);
+                            }
+                        }
                     }
-                    FileReply {
-                        data: None,
-                        meta: Value::list(vec![
-                            Value::Number(item.lease_id as f64),
-                            opt_path(item.path),
-                            match item.fd {
-                                Some(fd) => Value::Option(Some(std::rc::Rc::new(Value::Number(
-                                    f64::from(fd),
-                                )))),
-                                None => Value::Option(None),
-                            },
-                        ])
-                        .to_bytes(),
+                    live
+                };
+                if !still_live {
+                    if let Ok(item) = opened {
+                        if item.lease_id != 0 {
+                            service.release_picked(item.lease_id);
+                        }
+                        Self::close_detached_fd(item.fd);
                     }
-                })
+                    return None;
+                }
+                let res = opened.map(|item| FileReply {
+                    data: None,
+                    meta: Value::list(vec![
+                        Value::Number(item.lease_id as f64),
+                        Self::opt_path(item.path),
+                        match item.fd {
+                            Some(fd) => {
+                                Value::Option(Some(std::rc::Rc::new(Value::Number(f64::from(fd)))))
+                            }
+                            None => Value::Option(None),
+                        },
+                    ])
+                    .to_bytes(),
+                });
+                return Some(ServiceReply::File(res.map_err(map_err)));
             }
             act::CLOSE_PICKED => {
                 let lease_id = match extra {
@@ -690,10 +977,20 @@ impl FileBackend for NativeFileBackend {
                     _ => 0,
                 };
                 if lease_id != 0 {
-                    if let Some(leases) = self.opening_leases.get_mut(&token.opening()) {
-                        leases.retain(|&id| id != lease_id);
+                    let should_release = {
+                        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut removed = false;
+                        if let Some(leases) = guard.opening_leases.get_mut(&opening) {
+                            if let Some(pos) = leases.iter().position(|&id| id == lease_id) {
+                                leases.swap_remove(pos);
+                                removed = true;
+                            }
+                        }
+                        removed
+                    };
+                    if should_release {
+                        service.release_picked(lease_id);
                     }
-                    self.service.release_picked(lease_id);
                 }
                 Ok(FileReply {
                     data: None,
@@ -703,16 +1000,28 @@ impl FileBackend for NativeFileBackend {
             act::WATCH_START => {
                 let recursive = matches!(extra, Value::Bool(true));
                 let path = std::path::Path::new(&req.arg);
-                self.service.watch(path, recursive).map(|watch_id| {
-                    self.watch_owners
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(watch_id, token.opening());
-                    FileReply {
-                        data: None,
-                        meta: Value::Number(watch_id as f64).to_bytes(),
+                let watched = service.watch(path, recursive);
+                let still_live = {
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    let live = !guard.closed && guard.in_flight.remove(&scope);
+                    if live {
+                        if let Ok(watch_id) = watched {
+                            guard.watch_owners.insert(watch_id, opening);
+                        }
                     }
-                })
+                    live
+                };
+                if !still_live {
+                    if let Ok(watch_id) = watched {
+                        service.unwatch(watch_id);
+                    }
+                    return None;
+                }
+                let res = watched.map(|watch_id| FileReply {
+                    data: None,
+                    meta: Value::Number(watch_id as f64).to_bytes(),
+                });
+                return Some(ServiceReply::File(res.map_err(map_err)));
             }
             act::WATCH_STOP => {
                 let watch_id = match extra {
@@ -720,18 +1029,22 @@ impl FileBackend for NativeFileBackend {
                     _ => 0,
                 };
                 if watch_id != 0 {
-                    self.watch_owners
+                    let removed = state
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .remove(&watch_id);
-                    self.service.unwatch(watch_id);
+                        .watch_owners
+                        .remove(&watch_id)
+                        .is_some();
+                    if removed {
+                        service.unwatch(watch_id);
+                    }
                 }
                 Ok(FileReply {
                     data: None,
                     meta: Value::Unit.to_bytes(),
                 })
             }
-            act::PRIVATE_READ => self.service.private_read(&req.arg).map(|opt| match opt {
+            act::PRIVATE_READ => service.private_read(&req.arg).map(|opt| match opt {
                 Some(bytes) => FileReply {
                     data: Some(Table::new(&bytes)),
                     meta: Value::Bool(true).to_bytes(),
@@ -743,18 +1056,16 @@ impl FileBackend for NativeFileBackend {
             }),
             act::PRIVATE_WRITE => {
                 let bytes = req.data.as_ref().map_or(&[][..], Table::bytes);
-                self.service
-                    .private_write(&req.arg, bytes)
-                    .map(|()| FileReply {
-                        data: None,
-                        meta: Value::Unit.to_bytes(),
-                    })
+                service.private_write(&req.arg, bytes).map(|()| FileReply {
+                    data: None,
+                    meta: Value::Unit.to_bytes(),
+                })
             }
-            act::PRIVATE_REMOVE => self.service.private_remove(&req.arg).map(|()| FileReply {
+            act::PRIVATE_REMOVE => service.private_remove(&req.arg).map(|()| FileReply {
                 data: None,
                 meta: Value::Unit.to_bytes(),
             }),
-            act::PRIVATE_LIST => self.service.private_list(&req.arg).map(|names| FileReply {
+            act::PRIVATE_LIST => service.private_list(&req.arg).map(|names| FileReply {
                 data: None,
                 meta: Value::List(names.into_iter().map(|n| Value::str(&n)).collect()).to_bytes(),
             }),
@@ -763,41 +1074,141 @@ impl FileBackend for NativeFileBackend {
                 format!("unknown file action {other}"),
             )),
         };
-        replies.give_service(token, ServiceReply::File(res.map_err(map_err)));
+
+        let still_live = {
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            !guard.closed && guard.in_flight.remove(&scope)
+        };
+        still_live.then(|| ServiceReply::File(res.map_err(map_err)))
+    }
+}
+
+#[cfg(feature = "files")]
+impl FileBackend for NativeFileBackend {
+    fn handle(&mut self, token: Token, req: FileRequest, replies: &Replies) {
+        use exact_library_carrier::abi::file_action as act;
+        use exact_library_carrier::{FileReply, ServiceError, ServiceReply};
+        use exact_plan::Value;
+
+        if req.action == act::DIRS {
+            let res = self.service.dirs().map(|dirs| FileReply {
+                data: None,
+                meta: Value::list(vec![
+                    Value::str(&dirs.data.to_string_lossy()),
+                    Value::str(&dirs.caches.to_string_lossy()),
+                    Value::str(&dirs.temp.to_string_lossy()),
+                    Self::opt_path(dirs.shared),
+                    Self::opt_path(dirs.assets),
+                ])
+                .to_bytes(),
+            });
+            replies.give_service(
+                token,
+                ServiceReply::File(res.map_err(|e| ServiceError::new(e.code, e.message))),
+            );
+            return;
+        }
+
+        let scope = (token.opening(), token.request_id());
+        let is_pick = req.action == act::PICK;
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.in_flight.insert(scope);
+            if is_pick {
+                guard.in_flight_picks.insert(scope);
+            }
+        }
+
+        let service = self.service.clone();
+        let state = self.state.clone();
+        let replies_job = replies.clone();
+        if let Err(err) = self.pool.submit(Box::new(move || {
+            if let Some(reply) = Self::run_request(&service, &state, token, req) {
+                replies_job.give_service(token, reply);
+            }
+        })) {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.in_flight.remove(&scope);
+            if is_pick {
+                guard.in_flight_picks.remove(&scope);
+            }
+            drop(guard);
+            replies.give_service(
+                token,
+                ServiceReply::File(Err(ServiceError::new(
+                    "E_THREAD",
+                    format!("failed to start file worker thread: {err}"),
+                ))),
+            );
+        }
     }
 
     fn stop(&mut self, token: Token) {
         let scope = (token.opening(), token.request_id());
-        if self
-            .in_flight_picks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&scope)
-        {
+        let was_pick = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.in_flight.remove(&scope);
+            guard.in_flight_picks.remove(&scope)
+        };
+        if was_pick {
             self.service.cancel_pick(scope.0, scope.1);
         }
     }
 
     fn close_opening(&mut self, opening: u64) {
-        self.in_flight_picks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|&(op, _)| op != opening);
-        self.service.cancel_opening(opening);
-        if let Some(leases) = self.opening_leases.remove(&opening) {
-            for lease in leases {
-                self.service.release_picked(lease);
-            }
-        }
-        let watches: Vec<u64> = {
-            let mut owners = self.watch_owners.lock().unwrap_or_else(|e| e.into_inner());
-            owners
+        let (leases, watches) = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.in_flight.retain(|&(op, _)| op != opening);
+            guard.in_flight_picks.retain(|&(op, _)| op != opening);
+            let leases = guard.opening_leases.remove(&opening).unwrap_or_default();
+            let watches: Vec<u64> = guard
+                .watch_owners
                 .extract_if(.., |_, &mut op| op == opening)
                 .map(|(id, _)| id)
-                .collect()
+                .collect();
+            (leases, watches)
         };
+        self.service.cancel_opening(opening);
+        for lease in leases {
+            self.service.release_picked(lease);
+        }
         for watch_id in watches {
             self.service.unwatch(watch_id);
         }
     }
 }
+
+#[cfg(feature = "files")]
+impl Drop for NativeFileBackend {
+    fn drop(&mut self) {
+        let (openings, leases, watches) = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.closed = true;
+            let openings: std::collections::BTreeSet<u64> =
+                guard.in_flight_picks.iter().map(|&(op, _)| op).collect();
+            guard.in_flight.clear();
+            guard.in_flight_picks.clear();
+            let leases: Vec<u64> = std::mem::take(&mut guard.opening_leases)
+                .into_values()
+                .flatten()
+                .collect();
+            let watches: Vec<u64> = std::mem::take(&mut guard.watch_owners)
+                .into_keys()
+                .collect();
+            (openings, leases, watches)
+        };
+        for opening in openings {
+            self.service.cancel_opening(opening);
+        }
+        for lease in leases {
+            self.service.release_picked(lease);
+        }
+        for watch_id in watches {
+            self.service.unwatch(watch_id);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "timers", feature = "secrets", feature = "files"))]
+#[path = "services_tests.rs"]
+mod tests;

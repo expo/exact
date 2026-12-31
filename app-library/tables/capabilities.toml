@@ -679,7 +679,7 @@ sentence = "A web page cannot request extra background execution time after the 
 id = "android_life_background_task"
 capability = "life"
 host = "android"
-sentence = "Android 12+ has no silent equivalent to UIApplication.beginBackgroundTask; schedule a WorkManager task through exact_app::background or use a foreground service for user-visible work."
+sentence = "Android 12+ has no silent equivalent to UIApplication.beginBackgroundTask; schedule a JobScheduler task through exact_app::background or use a foreground service for user-visible work."
 
 [[host_refusal]]
 id = "web_secrets"
@@ -1248,7 +1248,7 @@ suite = true
 
 [[capability.limit]]
 name = "Background execution window"
-reason = "iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; macOS uses ProcessInfo.beginActivity without a 30 s cutoff; Android 12+ has no silent equivalent (use WorkManager or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task."
+reason = "iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; macOS uses ProcessInfo.beginActivity without a 30 s cutoff; Android 12+ has no silent equivalent (use JobScheduler or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task."
 
 [capability.cells.ts]
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
@@ -1308,7 +1308,7 @@ reason = "Native stores accept arbitrary sizes bounded only by the system store 
 
 [[capability.limit]]
 name = "Hardware key backing"
-reason = "Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+); Windows TPM keys are a dated gap."
+reason = "Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Windows TPM keys are a dated gap. Call Apple Security or Android Keystore directly for other key types."
 
 [[capability.limit]]
 name = "No web secret store"
@@ -1432,7 +1432,7 @@ suite = true
 
 [[capability.limit]]
 name = "System scheduling"
-reason = "iOS (BGTaskScheduler) and Android (WorkManager, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks (1-minute floor) with closed-app relaunch recorded as a dated gap."
+reason = "iOS (BGTaskScheduler) and Android (JobScheduler, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks with closed-app relaunch recorded as a dated gap."
 
 [[capability.limit]]
 name = "No web background wake"

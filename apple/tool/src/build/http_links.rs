@@ -16,7 +16,7 @@ pub const LIBRARY_BG_OP_STUB: &str = "\
 pub const LIBRARY_SERVICES_HEADER: &str = "\
 typedef struct ExactAppleServicesHooks {\n\
   void (*release_host)(void *);\n\
-  bool (*begin_task)(void *, const uint8_t *, size_t, void *, void (*)(void *, bool), uint64_t *, int64_t *);\n\
+  bool (*begin_task)(void *, const uint8_t *, size_t, void *, void (*)(void *, bool, uint64_t), uint64_t *, int64_t *);\n\
   void (*end_task)(void *, uint64_t);\n\
   const void *(*make_la_context)(void *, uint64_t, uint64_t, uint8_t, const uint8_t *, size_t);\n\
   void (*cancel_la)(void *, uint64_t, uint64_t);\n\

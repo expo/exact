@@ -1,4 +1,4 @@
-use super::{HOST_SOURCES, Path, PathBuf, SelectedPlan, root, strings};
+use super::{root, strings, Path, PathBuf, SelectedPlan, HOST_SOURCES};
 
 pub(super) fn swift_imports(work: &Path) -> Vec<String> {
     strings(&[
@@ -212,7 +212,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
 
 #[test]
 fn only_a_named_sound_can_supply_playback_levels() {
-    use crate::{MacosAppConfig, admit_plan, select::select_for_plan};
+    use crate::{admit_plan, select::select_for_plan, MacosAppConfig};
     use exact_module_schema::local::media::PACKAGE_ID;
     use std::fs;
 
@@ -267,12 +267,10 @@ component App:
         };
         let admission = admit_plan(&plan, app, false);
         if id == "missing" {
-            assert!(
-                admission
-                    .unwrap_err()
-                    .iter()
-                    .any(|r| r.message.contains("playbackLevel needs a sound"))
-            );
+            assert!(admission
+                .unwrap_err()
+                .iter()
+                .any(|r| r.message.contains("playbackLevel needs a sound")));
             continue;
         }
         admission.unwrap();
@@ -286,11 +284,9 @@ component App:
         );
         let config = MacosAppConfig::defaults_for("Note");
         let shared = super::select::dynamic_dev_selection(&config.minimum_os);
-        assert!(
-            !host_sources(&shared, app, false)
-                .iter()
-                .any(|p| p.ends_with("AudioLevel.swift"))
-        );
+        assert!(!host_sources(&shared, app, false)
+            .iter()
+            .any(|p| p.ends_with("AudioLevel.swift")));
         #[cfg(target_os = "macos")]
         super::tests::typecheck_sources(
             &config,
@@ -302,7 +298,7 @@ component App:
 
 #[test]
 fn only_a_poster_links_the_video_image_and_its_overlay() {
-    use crate::{MacosAppConfig, build::emit_links, select::select_for_plan};
+    use crate::{build::emit_links, select::select_for_plan, MacosAppConfig};
 
     let config = MacosAppConfig::defaults_for("Film");
     for (props, poster, overlay) in [
@@ -322,4 +318,25 @@ fn only_a_poster_links_the_video_image_and_its_overlay() {
             assert_eq!(emit_links(&selected).1.contains("vid.showPoster("), poster);
         }
     }
+}
+
+#[test]
+fn macos_library_services_emits_declared_app_group() {
+    use crate::{build::emit_links, select::select_for_plan, MacosAppConfig};
+
+    let manifest = serde_json::json!({
+        "app": { "id": "com.example.shared", "name": "Shared" },
+        "host": { "macos": { "appGroups": ["TEAM123456.shared"] } }
+    });
+    let mut config = MacosAppConfig::parse_json(&manifest.to_string(), "Shared").unwrap();
+    config.app_code = true;
+    let plan = contract::compile("component App:\n  view:\n    text \"hi\"\n").unwrap();
+    let mut selected = select_for_plan(&plan, &config, true);
+    selected.archive_plan.app_code = true;
+    selected.archive_plan.app_services.files = true;
+    let (_, swift) = emit_links(&selected);
+    assert!(
+        swift.contains(r#"func exactLibraryAppGroupId() -> String? { "TEAM123456.shared" }"#),
+        "expected declared macOS app group in Links.swift:\n{swift}"
+    );
 }

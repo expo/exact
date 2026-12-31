@@ -6,7 +6,7 @@ use exact_engine_api::Engine;
 pub use exact_library_session::AppLibraries;
 #[cfg(not(exact_app_http))]
 use exact_library_session::NoNetwork;
-use exact_library_session::{Libraries as SessionLibraries, abi};
+use exact_library_session::{abi, Libraries as SessionLibraries};
 use std::sync::Arc;
 
 pub(super) struct Libraries {
@@ -152,8 +152,8 @@ impl Libraries {
                 };
                 #[cfg(not(exact_app_http))]
                 let (make_http, closes) = (NoNetwork, ());
-                let grants_owned = grants.to_owned();
-                let cfg = config.clone();
+                let prepared =
+                    crate::library_services::PreparedAppleServices::new(grants, &config)?;
                 let targets = staged_targets.clone();
                 let make = move |replies: exact_library_session::Replies| {
                     targets
@@ -161,13 +161,7 @@ impl Libraries {
                         .unwrap_or_else(|e| e.into_inner())
                         .push(replies.clone());
                     let base = make_http(replies.clone());
-                    crate::library_services::compose_apple_services_full(
-                        base,
-                        replies,
-                        &grants_owned,
-                        &cfg,
-                    )
-                    .expect("valid Apple Step 5a service grants")
+                    prepared.compose(base, replies)
                 };
                 Ok((make, closes))
             })?;

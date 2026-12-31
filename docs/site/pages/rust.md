@@ -333,7 +333,7 @@ How long code can run after the app leaves the foreground depends on the host:
 | --- | --- | --- |
 | iOS | The system suspends the process within a few seconds unless a finish task is active | Calls [`UIApplication.beginBackgroundTask`](https://developer.apple.com/documentation/uikit/uiapplication/beginbackgroundtask(withname:expirationhandler:)), granting roughly 30 seconds; delivers `Event::TaskExpiring(id)` before suspension. Drop or call `task.end()` as soon as work finishes |
 | macOS | The process continues running, though App Nap can throttle or terminate idle processes | Calls [`ProcessInfo.beginActivity`](https://developer.apple.com/documentation/foundation/processinfo/beginactivity(options:reason:)) to keep work running until `task.end()` |
-| Android 12+ | No silent equivalent to `beginBackgroundTask` exists | Refused with `E_UNSUPPORTED`. Schedule deferred work through `exact_app::background` (WorkManager) or use a foreground service for user-visible work |
+| Android 12+ | No silent equivalent to `beginBackgroundTask` exists | Refused with `E_UNSUPPORTED`. Schedule deferred work through `exact_app::background` (`JobScheduler`) or use a foreground service for user-visible work |
 | Web | Fires `Background` and `Foreground` from `visibilitychange` and `pagehide`; tabs are throttled or discarded when hidden | Refused with `E_UNSUPPORTED` |
 
 ## Keep secrets and hardware keys
@@ -356,7 +356,13 @@ secrets::delete_with("api.token", &opts).await?;
 
 - **Accessibility (`Accessible`):** `AfterFirstUnlockThisDeviceOnly` (default), `AfterFirstUnlock`, `WhenUnlockedThisDeviceOnly`, `WhenUnlocked`, `WhenPasscodeSetThisDeviceOnly`.
 - **Unlock policy (`UnlockPolicy`):** `None`, `UserPresence`, `BiometryAny`, `BiometryCurrentSet`, `DevicePasscode`, paired with custom `prompt` words (`LAContext.localizedReason` on Apple, `BiometricPrompt` on Android). On iOS, biometric unlock policies require `apple.permissions.NSFaceIDUsageDescription` in `app.json`, and `.access_group(...)` requires `host.ios.keychainGroups`; `exact check` names any missing grant or setting before a build starts.
-- **Hardware keys (`secrets::keys`):** `make`, `public_key`, `sign` (ECDSA-SHA256), `decrypt` (ECIES on Apple Secure Enclave), `agree` (ECDH P-256), and `delete`. Keys stay inside Secure Enclave on Apple and Android Keystore (StrongBox when present, otherwise TEE; ECDH requires Android 12 / API 31+) on Android.
+- **Hardware keys (`secrets::keys`):** `make`, `public_key`, `sign` (ECDSA-SHA256), `decrypt` (ECIES on Apple Secure Enclave; returns `E_UNSUPPORTED` on Android, where you use `agree` with AES-GCM), `agree` (ECDH P-256), and `delete`. Keys stay inside Secure Enclave on Apple and Android Keystore (StrongBox when present, otherwise TEE; ECDH requires Android 12 / API 31+, and biometry-only ECDH requires Android 16 QPR2 / API 36.1+) on Android.
+- **Other key types:** `exact_app::secrets::keys` offers only P-256, the curve common to Apple Secure Enclave and Android StrongBox/TEE. For RSA, Ed25519, or other platform key types, call the host API directly from `app.rs`:
+
+```rust
+// Apple (Security.framework): SecKeyCreateRandomKey(attrs_dict, &mut cf_err)
+// Android (JNI via exact_app): KeyPairGenerator.getInstance("RSA", "AndroidKeyStore").generateKeyPair()
+```
 - **Web:** Refused at build time because browsers have no OS keychain or secure hardware key API.
 - **Tests:** `exact test` uses an isolated per-test store bridged with `stored secret`, `expect stored secret ... none`, and `fail secret`, plus in-memory P-256 hardware keys that persist across `reload`.
 
@@ -384,7 +390,7 @@ while let Some(change) = watcher.next().await {
 - **`files::asset` and `files::asset_string`** read bundled files under `assets/`.
 - **`files::watch(path, recursive)`** delivers OS file-change events (`FSEvents`/`kqueue` on Apple, `inotify` on Linux and Android).
 - **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a per-opening worker pool on native hosts (and inline on the web) and wakes the turn when done.
-- **`files::private`** (`read`, `write`, `delete`, `list`) works identically on native hosts (`dirs.data`) and on the web (backed by the browser's Origin Private File System, `navigator.storage.getDirectory()`).
+- **`files::private`** (`read`, `write`, `remove`, `list`) works identically on native hosts (`dirs.data/private`) and on the web (backed by the browser's Origin Private File System, `navigator.storage.getDirectory()`).
 
 ## Run work in the background
 

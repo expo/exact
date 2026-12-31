@@ -74,7 +74,20 @@ impl OsTimerScheduler {
     /// Schedules timer `id` to fire after `delay` with nanosecond resolution.
     pub fn set(&self, id: u64, delay: Duration) {
         if delay.is_zero() {
-            (self.on_fire)(id);
+            let closed = {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(due) = state.by_id.remove(&id) {
+                    let was_first = state.next_due() == Some(due);
+                    state.by_due.remove(&(due, id));
+                    if was_first {
+                        self.backend.sync_deadline(state.next_due());
+                    }
+                }
+                state.closed
+            };
+            if !closed {
+                (self.on_fire)(id);
+            }
             return;
         }
         let due = Instant::now() + delay;

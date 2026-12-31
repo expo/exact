@@ -8,8 +8,10 @@ import {
   asBytes,
   copyWorkOut,
   createOpfsStore,
+  decodeExports,
   handleWebFileWork,
   isWhole,
+  scheduleChunkedTimeout,
 } from './services.mjs';
 
 const LIBRARY_SIZE = 44;
@@ -304,33 +306,6 @@ class Events {
   }
 }
 
-function decodeExports(bytes) {
-  const reader = new Reader(bytes);
-  try {
-    if (reader.u8() !== TAG_LIST) return null;
-    const count = reader.u32();
-    if (count > reader.left()) return null;
-    const result = new Array(count);
-    for (let i = 0; i < count; i++) {
-      if (reader.u8() !== TAG_LIST || reader.u32() !== 3) return null;
-      if (reader.u8() !== TAG_NUMBER) return null;
-      const kind = reader.f64();
-      let isFunction;
-      if (kind === EXPORT_SOURCE) isFunction = false;
-      else if (kind === EXPORT_FUNCTION) isFunction = true;
-      else return null;
-      if (reader.u8() !== TAG_TEXT) return null;
-      const name = reader.text();
-      if (reader.u8() !== TAG_TEXT) return null;
-      const digest = reader.text();
-      result[i] = Object.freeze({ function: isFunction, name, digest });
-    }
-    return reader.left() === 0 ? Object.freeze(result) : null;
-  } catch {
-    return null;
-  }
-}
-
 function decodeWork(records, views) {
   if (records.byteLength === 0) return [];
   const reader = new Reader(records);
@@ -593,7 +568,7 @@ export function inspectModule(module) {
     throw new Error('the library gave no exports');
   }
   const exportsBytes = new Uint8Array(buf, exportsPtr, exportsLen).slice();
-  const exports = decodeExports(exportsBytes);
+  const exports = decodeExports(exportsBytes, EXPORT_SOURCE, EXPORT_FUNCTION);
   if (!exports) throw new Error("the library's exports do not decode");
   const functions = exports.filter((entry) => entry.function);
   if (functions.length !== functionCount) {
@@ -774,6 +749,7 @@ export function start(module, services) {
           && opening.number === message.token.opening
           && opening.requests.delete(message.token.request)
         ) {
+          opening.assetAborts.delete(message.token.request);
           const p = message.payload;
           if (message.kind === EVENT_LIFE_TASK_RESULT) {
             opening.events.lifeTaskResult(
@@ -842,6 +818,7 @@ export function start(module, services) {
       live: true,
       calls: new Map(),
       requests: new Map(),
+      assetAborts: new Map(),
       timers: new Map(),
       monoStartMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       lastRequest: 0,
@@ -985,6 +962,23 @@ export function start(module, services) {
     FILE_PRIVATE_LIST,
   };
 
+  function armTimer(state, timerId, call, delayMs) {
+    const openingNum = state.number;
+    const entry = { call, handle: null };
+    state.timers.set(timerId, entry);
+    scheduleChunkedTimeout(
+      delayMs,
+      () => !closed && opening === state && state.timers.get(timerId) === entry,
+      (handle) => {
+        entry.handle = handle;
+      },
+      () => {
+        inbox.push({ type: 'timer_fired', opening: openingNum, timerId });
+        scheduleMicrotask();
+      },
+    );
+  }
+
   function startWorkItem(state, item, events) {
     switch (item.kind) {
       case WORK_ANSWER:
@@ -1053,16 +1047,8 @@ export function start(module, services) {
           const call = state.calls.get(item.call);
           if (!call || call.resolve === null) return;
         }
-        const openingNum = state.number;
         const delayMs = item.delaySecs * 1000 + item.delayNanos / 1e6;
-        const onFire = () => {
-          if (closed) return;
-          inbox.push({ type: 'timer_fired', opening: openingNum, timerId: item.timerId });
-          scheduleMicrotask();
-        };
-        const handle = setTimeout(onFire, delayMs);
-        handle?.unref?.();
-        state.timers.set(item.timerId, { call: item.call, handle });
+        armTimer(state, item.timerId, item.call, delayMs);
         break;
       }
       case WORK_TIMER_CLEAR: {
@@ -1075,6 +1061,7 @@ export function start(module, services) {
       }
       case WORK_LIFE_BEGIN_TASK: {
         state.lastRequest = item.request;
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         replies.giveService(token, EVENT_LIFE_TASK_RESULT, {
@@ -1088,6 +1075,7 @@ export function start(module, services) {
         break;
       case WORK_SECRET: {
         state.lastRequest = item.request;
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         replies.giveService(token, EVENT_SECRET_RESULT, {
@@ -1099,13 +1087,21 @@ export function start(module, services) {
       }
       case WORK_FILE: {
         state.lastRequest = item.request;
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
-        handleWebFileWork(opfs, hostServices, replies, token, item, FILE_IDS);
+        let signal;
+        if (item.action === FILE_ASSET && typeof AbortController === 'function') {
+          const ac = new AbortController();
+          state.assetAborts.set(item.request, ac);
+          signal = ac.signal;
+        }
+        handleWebFileWork(opfs, hostServices, replies, token, item, FILE_IDS, signal);
         break;
       }
       case WORK_BG: {
         state.lastRequest = item.request;
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         if (item.action === BG_AVAILABILITY) {
@@ -1253,6 +1249,11 @@ export function start(module, services) {
       for (const [request, callId] of [...state.requests.entries()]) {
         if (dropped.has(callId)) {
           state.requests.delete(request);
+          const ac = state.assetAborts.get(request);
+          if (ac) {
+            state.assetAborts.delete(request);
+            ac.abort();
+          }
           hostServices.stop({ opening: state.number, request });
         }
       }
@@ -1273,6 +1274,10 @@ export function start(module, services) {
     const state = opening;
     if (state === null) return;
     opening = null;
+    for (const ac of state.assetAborts.values()) {
+      ac.abort();
+    }
+    state.assetAborts.clear();
     for (const request of state.requests.keys()) {
       hostServices.stop({ opening: state.number, request });
     }

@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 #endif
 
 final class ExpireBox: @unchecked Sendable {
-  typealias Callback = @convention(c) (UnsafeMutableRawPointer?, Bool) -> Void
+  typealias Callback = @convention(c) (UnsafeMutableRawPointer?, Bool, UInt64) -> Void
   private let lock = NSLock()
   private var ctx: UnsafeMutableRawPointer?
   private let cb: Callback
@@ -29,9 +29,25 @@ final class ExpireBox: @unchecked Sendable {
     }
   }
 
-  func fire() { if let raw = take() { cb(raw, true) } }
-  func disarm() { _ = take() }
-  deinit { if let raw = take() { cb(raw, false) } }
+  func fire(taskId: UInt64) { if let raw = take() { cb(raw, true, taskId) } }
+  deinit { if let raw = take() { cb(raw, false, 0) } }
+}
+
+/// Platform hook pair for iOS `UIApplication.beginBackgroundTask(withName:expirationHandler:)`,
+/// shared between live UIKit and host unit tests so expiration grace wait and pre-registration
+/// races are tested on the exact same state machine.
+struct IosBgDriver: @unchecked Sendable {
+  let begin: (String, @escaping @Sendable () -> Void) -> (rawId: Int, remainingSeconds: Double)?
+  let remainingSeconds: @Sendable () -> Double
+  let end: @Sendable (Int) -> Void
+}
+
+private final class IosBgTaskState: @unchecked Sendable {
+  let cond = NSCondition()
+  var rawId: Int? = nil
+  var ended = false
+  var endedWithSystem = false
+  var endSystem: (@Sendable (Int) -> Void)?
 }
 
 private struct AuthEntry {
@@ -103,32 +119,45 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
   private let mainCond = NSCondition()
   private weak var presenter: AnyObject?
   private var closed = false
+  private var lifeClosed = false
   private var lifePusher: UnsafeMutableRawPointer?
   private var nextTaskId: UInt64 = 0
   private var nextLeaseId: UInt64 = 0
   private var observers: [NSObjectProtocol] = []
   private var activeAuth: [AuthEntry] = []
   private var activePickers: [PickKey: PickContinuation] = [:]
-  private var activeLeases: [UInt64: URL] = [:]
+  private var activeLeases: [UInt64: (url: URL, accessed: Bool)] = [:]
+  private var iosTasks: [UInt64: IosBgTaskState] = [:]
 
-  #if canImport(UIKit)
-    private var uiTasks: [UInt64: UIBackgroundTaskIdentifier] = [:]
-  #elseif canImport(AppKit)
+  #if canImport(AppKit)
     private var activities: [UInt64: NSObjectProtocol] = [:]
     private var macBgTasks: [String: NSBackgroundActivityScheduler] = [:]
+    private var macBgSources: [String: String] = [:]
     private var memorySource: DispatchSourceMemoryPressure?
   #endif
 
   public init(presenter: AnyObject? = nil) { self.presenter = presenter }
   deinit { stop() }
 
+  #if canImport(AppKit)
+    var hasActiveMemorySource: Bool { lock.withLock { memorySource != nil } }
+  #endif
+
   func attachLifePusher(_ pusher: UnsafeMutableRawPointer) {
-    lifeLock.withLock {
-      if closed { exact_library_life_free(pusher) } else { lifePusher = pusher }
+    let attached: Bool = lifeLock.withLock {
+      guard !lifeClosed else { return false }
+      lifePusher = pusher
+      return true
+    }
+    guard attached else {
+      exact_library_life_free(pusher)
+      return
     }
     startLifeObserver { [weak self] kind, taskId in
       self?.lifeLock.withLock {
-        if let p = self?.lifePusher { exact_library_push_life(p, kind, taskId) }
+        if let self, !self.lifeClosed, let p = self.lifePusher {
+          exact_library_push_life(p, kind, taskId)
+        }
       }
     }
   }
@@ -146,27 +175,24 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
         (NSApplication.didBecomeActiveNotification, 1),
         (NSApplication.didResignActiveNotification, 2),
       ]
-      let src = DispatchSource.makeMemoryPressureSource(
-        eventMask: [.warning, .critical], queue: .global(qos: .utility))
-      src.setEventHandler { deliver(3, 0) }
-      src.resume()
-      lock.withLock { memorySource = src }
     #else
       let pairs: [(Notification.Name, UInt8)] = []
     #endif
-    let added = pairs.map { name, kind in
-      nc.addObserver(forName: name, object: nil, queue: nil) { _ in deliver(kind, 0) }
-    }
     lock.withLock {
-      if closed {
-        for obs in added { nc.removeObserver(obs) }
-        #if canImport(AppKit)
-          memorySource?.cancel()
-          memorySource = nil
-        #endif
-      } else {
-        observers.append(contentsOf: added)
+      guard !closed else { return }
+      for (name, kind) in pairs {
+        let obs = nc.addObserver(forName: name, object: nil, queue: nil) { _ in deliver(kind, 0) }
+        observers.append(obs)
       }
+      #if canImport(AppKit)
+        if memorySource == nil {
+          let src = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical], queue: .global(qos: .utility))
+          src.setEventHandler { deliver(3, 0) }
+          memorySource = src
+          src.resume()
+        }
+      #endif
     }
   }
 
@@ -199,37 +225,158 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     return out
   }
 
-  public func beginBackgroundTask(
-    name: String, onExpiring: @escaping @Sendable (UInt64) -> Void
+  /// Longest safe wait inside UIKit's background-task expiration handler.
+  ///
+  /// Apple UIKit documentation (`UIApplication.beginBackgroundTask(withName:expirationHandler:)`,
+  /// `UIApplication.backgroundTimeRemaining`, and "Extending your app's background execution
+  /// time"): the system invokes `expirationHandler` on the main thread shortly before remaining
+  /// background time reaches 0 (typically ~5 s remaining on iOS) and terminates the app if
+  /// `endBackgroundTask(_:)` is not called before time runs out. Leaving a 1 s margin for UIKit
+  /// teardown (capped at 4 s) gives app code the longest safe window to finish cleanly.
+  static func safeExpirationWaitSeconds(remainingSeconds rem: Double) -> TimeInterval {
+    if !rem.isFinite || rem >= 1e9 {
+      return 4.0
+    }
+    if rem <= 0 {
+      return 0.0
+    }
+    if rem <= 1.0 {
+      return rem * 0.5
+    }
+    return min(rem - 1.0, 4.0)
+  }
+
+  func beginIosBackgroundTask(
+    name: String,
+    onExpiring: @escaping @Sendable (UInt64) -> Void,
+    driver: IosBgDriver
   ) -> (taskId: UInt64, remainingMs: UInt64?)? {
+    let state = IosBgTaskState()
+    state.endSystem = driver.end
+    // Register `state` in `iosTasks[id]` BEFORE calling `driver.begin` so an expiration handler
+    // firing before `begin` returns still finds the task and ensures `rawId` is ended.
     let id: UInt64? = lock.withLock {
       guard !closed else { return nil }
       nextTaskId += 1
-      return nextTaskId
+      let assigned = nextTaskId
+      iosTasks[assigned] = state
+      return assigned
     }
     guard let id else { return nil }
-    #if canImport(UIKit)
-      let started: (UIBackgroundTaskIdentifier, UInt64?)? = runOnMainAbortable { [weak self] in
-        let uiId = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-          onExpiring(id)
-          self?.endBackgroundTask(id)
+
+    let started = driver.begin(name) { [weak self] in
+      onExpiring(id)
+      let waitSec = Self.safeExpirationWaitSeconds(remainingSeconds: driver.remainingSeconds())
+      let deadline = Date(timeIntervalSinceNow: waitSec)
+      state.cond.lock()
+      while !state.ended {
+        if waitSec <= 0 || !state.cond.wait(until: deadline) {
+          break
         }
-        let rem = UIApplication.shared.backgroundTimeRemaining
-        let remainingMs = (rem.isFinite && rem >= 0 && rem < 1e9) ? UInt64(rem * 1000.0) : nil
-        return (uiId, remainingMs)
       }
-      guard let (uiId, remainingMs) = started, uiId != .invalid else { return nil }
-      let ok = lock.withLock {
-        guard !closed else { return false }
-        uiTasks[id] = uiId
-        return true
+      state.ended = true
+      let idToEnd: Int?
+      if let raw = state.rawId, !state.endedWithSystem {
+        state.endedWithSystem = true
+        idToEnd = raw
+      } else {
+        idToEnd = nil
       }
-      if !ok {
-        DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(uiId) }
-        return nil
+      state.cond.unlock()
+      _ = self?.lock.withLock { self?.iosTasks.removeValue(forKey: id) }
+      if let idToEnd {
+        driver.end(idToEnd)
       }
-      return (id, remainingMs)
+    }
+
+    guard let (rawId, rem) = started else {
+      _ = lock.withLock { iosTasks.removeValue(forKey: id) }
+      state.cond.lock()
+      state.ended = true
+      state.cond.broadcast()
+      state.cond.unlock()
+      return nil
+    }
+
+    let hostClosed = lock.withLock { closed }
+    var endNow = false
+    state.cond.lock()
+    state.rawId = rawId
+    if (state.ended || hostClosed) && !state.endedWithSystem {
+      state.ended = true
+      state.endedWithSystem = true
+      endNow = true
+    }
+    state.cond.broadcast()
+    state.cond.unlock()
+
+    if endNow {
+      _ = lock.withLock { iosTasks.removeValue(forKey: id) }
+      driver.end(rawId)
+      if hostClosed { return nil }
+    }
+    let remainingMs = (rem.isFinite && rem >= 0 && rem < 1e9) ? UInt64(rem * 1000.0) : nil
+    return (id, remainingMs)
+  }
+
+  private func finishIosTaskState(_ state: IosBgTaskState) {
+    state.cond.lock()
+    state.ended = true
+    let idToEnd: Int?
+    let endFn = state.endSystem
+    if let raw = state.rawId, !state.endedWithSystem {
+      state.endedWithSystem = true
+      idToEnd = raw
+    } else {
+      idToEnd = nil
+    }
+    state.cond.broadcast()
+    state.cond.unlock()
+    if let idToEnd, let endFn {
+      endFn(idToEnd)
+    }
+  }
+
+  public func beginBackgroundTask(
+    name: String, onExpiring: @escaping @Sendable (UInt64) -> Void
+  ) -> (taskId: UInt64, remainingMs: UInt64?)? {
+    #if canImport(UIKit)
+      final class AppBox: @unchecked Sendable {
+        var app: UIApplication?
+      }
+      let appBox = AppBox()
+      let driver = IosBgDriver(
+        begin: { [weak self] taskName, handler in
+          guard let self else { return nil }
+          return self.runOnMainAbortable {
+            let app = UIApplication.shared
+            appBox.app = app
+            let uiId = app.beginBackgroundTask(withName: taskName, expirationHandler: handler)
+            guard uiId != .invalid else { return nil }
+            return (uiId.rawValue, app.backgroundTimeRemaining)
+          } ?? nil
+        },
+        remainingSeconds: {
+          if Thread.isMainThread {
+            return MainActor.assumeIsolated { UIApplication.shared.backgroundTimeRemaining }
+          }
+          return -1.0
+        },
+        end: { raw in
+          // `UIApplication.endBackgroundTask(_:)` is `NS_SWIFT_NONISOLATED` (safe from any thread),
+          // so calling it on the captured `UIApplication` works even while the main thread waits
+          // inside `expirationHandler`.
+          appBox.app?.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: raw))
+        }
+      )
+      return beginIosBackgroundTask(name: name, onExpiring: onExpiring, driver: driver)
     #elseif canImport(AppKit)
+      let id: UInt64? = lock.withLock {
+        guard !closed else { return nil }
+        nextTaskId += 1
+        return nextTaskId
+      }
+      guard let id else { return nil }
       let token = ProcessInfo.processInfo.beginActivity(
         options: [.userInitiated, .suddenTerminationDisabled, .automaticTerminationDisabled],
         reason: name)
@@ -244,16 +391,21 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
       }
       return (id, nil)
     #else
-      return (id, nil)
+      let id: UInt64? = lock.withLock {
+        guard !closed else { return nil }
+        nextTaskId += 1
+        return nextTaskId
+      }
+      return id.map { ($0, nil) }
     #endif
   }
 
   public func endBackgroundTask(_ id: UInt64) {
-    #if canImport(UIKit)
-      if let uiId = lock.withLock({ uiTasks.removeValue(forKey: id) }), uiId != .invalid {
-        DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(uiId) }
-      }
-    #elseif canImport(AppKit)
+    if let state = lock.withLock({ iosTasks.removeValue(forKey: id) }) {
+      finishIosTaskState(state)
+      return
+    }
+    #if canImport(AppKit)
       if let token = lock.withLock({ activities.removeValue(forKey: id) }) {
         ProcessInfo.processInfo.endActivity(token)
       }
@@ -337,15 +489,15 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     #endif
     let url = try URL(
       resolvingBookmarkData: data, options: opts, relativeTo: nil, bookmarkDataIsStale: &stale)
-    _ = url.startAccessingSecurityScopedResource()
+    let accessed = url.startAccessingSecurityScopedResource()
     let leaseId: UInt64? = lock.withLock {
       guard !closed else { return nil }
       nextLeaseId += 1
-      activeLeases[nextLeaseId] = url
+      activeLeases[nextLeaseId] = (url, accessed)
       return nextLeaseId
     }
     guard let leaseId else {
-      url.stopAccessingSecurityScopedResource()
+      if accessed { url.stopAccessingSecurityScopedResource() }
       throw NSError(
         domain: "ExactFiles", code: 2, userInfo: [NSLocalizedDescriptionKey: "session closed"])
     }
@@ -353,8 +505,9 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
   }
 
   public func releasePicked(leaseId: UInt64) {
-    lock.withLock { activeLeases.removeValue(forKey: leaseId) }?
-      .stopAccessingSecurityScopedResource()
+    if let entry = lock.withLock({ activeLeases.removeValue(forKey: leaseId) }), entry.accessed {
+      entry.url.stopAccessingSecurityScopedResource()
+    }
   }
 
   func startPick(
@@ -424,6 +577,12 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
   }
 
   private func finishPick(key: PickKey, continuation: PickContinuation, urls: [URL]?) {
+    #if canImport(UIKit)
+      continuation.controller = nil
+      continuation.delegate = nil
+    #elseif canImport(AppKit)
+      continuation.panel = nil
+    #endif
     let removed = lock.withLock {
       guard activePickers[key] === continuation else { return false }
       activePickers.removeValue(forKey: key)
@@ -511,27 +670,57 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
       action: UInt8, taskId: String, source: String, earliestMs: Int64,
       invoke: @escaping @Sendable (String) -> Void
     ) -> String? {
+      let recurringKey = "r:\(taskId)"
+      let oneShotKey = "o:\(taskId)"
       if action == 3 {
-        lock.withLock { macBgTasks.removeValue(forKey: taskId) }?.invalidate()
+        let removed: [NSBackgroundActivityScheduler] = lock.withLock {
+          macBgSources.removeValue(forKey: taskId)
+          return [
+            macBgTasks.removeValue(forKey: recurringKey),
+            macBgTasks.removeValue(forKey: oneShotKey),
+          ].compactMap { $0 }
+        }
+        for s in removed { s.invalidate() }
         return nil
       }
-      guard lock.withLock({ !closed }) else { return "session closed" }
+
+      let resolvedSource: String? = lock.withLock {
+        guard !closed else { return nil }
+        if action == 1 {
+          guard !source.isEmpty else { return "" }
+          macBgSources[taskId] = source
+          return source
+        }
+        return source.isEmpty ? (macBgSources[taskId] ?? "") : source
+      }
+      guard let resolvedSource else { return "session closed" }
+      guard !resolvedSource.isEmpty else {
+        return "background task `\(taskId)` is not registered"
+      }
+
+      let key = action == 1 ? recurringKey : oneShotKey
+      let suffix = action == 1 ? "bg.\(taskId)" : "bg.once.\(taskId)"
       let sched = NSBackgroundActivityScheduler(
-        identifier: "\(Bundle.main.bundleIdentifier ?? "dev.exact.app").bg.\(taskId)")
+        identifier: "\(Bundle.main.bundleIdentifier ?? "dev.exact.app").\(suffix)")
       sched.qualityOfService = .utility
       sched.repeats = action == 1
       let sec = max(1.0, Double(earliestMs > 0 ? earliestMs : 60_000) / 1000.0)
       sched.interval = sec
       sched.tolerance = min(sec * 0.2, 60.0)
-      let prev = lock.withLock { () -> NSBackgroundActivityScheduler? in
-        guard !closed else { return nil }
-        defer { macBgTasks[taskId] = sched }
-        return macBgTasks[taskId]
+      let (inserted, prev): (Bool, NSBackgroundActivityScheduler?) = lock.withLock {
+        guard !closed else { return (false, nil) }
+        let old = macBgTasks[key]
+        macBgTasks[key] = sched
+        return (true, old)
       }
+      guard inserted else { return "session closed" }
       prev?.invalidate()
-      sched.schedule { completion in
+      sched.schedule { [weak self] completion in
+        guard let self, self.lock.withLock({ !self.closed }) else {
+          return completion(.finished)
+        }
         if sched.shouldDefer { return completion(.deferred) }
-        invoke(source)
+        invoke(resolvedSource)
         completion(.finished)
       }
       return nil
@@ -540,26 +729,29 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
 
   public func stop() {
     let pusher = lifeLock.withLock {
+      lifeClosed = true
       defer { lifePusher = nil }
       return lifePusher
     }
-    let (obs, auth, pickers, leases, tasks):
-      ([NSObjectProtocol], [LAContext], [PickContinuation], [URL], [Any]) = lock.withLock {
+    let (obs, auth, pickers, leases, pendingIos, tasks):
+      (
+        [NSObjectProtocol], [LAContext], [PickContinuation], [(url: URL, accessed: Bool)],
+        [IosBgTaskState], [Any]
+      ) = lock.withLock {
         closed = true
         defer {
           observers.removeAll()
           activeAuth.removeAll()
           activePickers.removeAll()
           activeLeases.removeAll()
+          iosTasks.removeAll()
         }
-        #if canImport(UIKit)
-          defer { uiTasks.removeAll() }
-          let t: [Any] = Array(uiTasks.values)
-        #elseif canImport(AppKit)
+        #if canImport(AppKit)
           memorySource?.cancel()
           memorySource = nil
           for sched in macBgTasks.values { sched.invalidate() }
           macBgTasks.removeAll()
+          macBgSources.removeAll()
           defer { activities.removeAll() }
           let t: [Any] = Array(activities.values)
         #else
@@ -567,7 +759,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
         #endif
         return (
           observers, activeAuth.compactMap(\.context), Array(activePickers.values),
-          Array(activeLeases.values), t
+          Array(activeLeases.values), Array(iosTasks.values), t
         )
       }
     mainCond.lock()
@@ -577,12 +769,9 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     if let pusher { exact_library_life_free(pusher) }
     for ctx in auth { ctx.invalidate() }
     dismissPickers(pickers, reason: "E_CANCELLED:session closed")
-    for url in leases { url.stopAccessingSecurityScopedResource() }
-    #if canImport(UIKit)
-      for case let uiId as UIBackgroundTaskIdentifier in tasks where uiId != .invalid {
-        DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(uiId) }
-      }
-    #elseif canImport(AppKit)
+    for entry in leases where entry.accessed { entry.url.stopAccessingSecurityScopedResource() }
+    for state in pendingIos { finishIosTaskState(state) }
+    #if canImport(AppKit)
       for case let token as NSObjectProtocol in tasks {
         ProcessInfo.processInfo.endActivity(token)
       }
@@ -660,13 +849,13 @@ func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyO
       if let ptr { Unmanaged<ExactLibraryServicesHost>.fromOpaque(ptr).takeRetainedValue().stop() }
     },
     begin_task: { ptr, namePtr, nameLen, expireCtx, onExpire, outId, outRem in
-      guard let host = hostFrom(ptr), let onExpire else { return false }
+      guard let onExpire else { return false }
       let box = ExpireBox(expireCtx, onExpire)
+      guard let host = hostFrom(ptr) else { return false }
       guard
         let res = host.beginBackgroundTask(
-          name: decodeUtf8(namePtr, nameLen), onExpiring: { _ in box.fire() })
+          name: decodeUtf8(namePtr, nameLen), onExpiring: { taskId in box.fire(taskId: taskId) })
       else {
-        box.disarm()
         return false
       }
       outId?.pointee = res.taskId

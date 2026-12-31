@@ -5,23 +5,63 @@
 package exact.android
 
 import android.app.Activity
+import android.app.job.JobParameters
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
+import android.os.PersistableBundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyProperties
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.security.Key
+import java.security.KeyFactorySpi
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.KeyPairGeneratorSpi
+import java.security.KeyStore
+import java.security.KeyStoreSpi
+import java.security.PrivateKey
+import java.security.Provider
+import java.security.PublicKey
+import java.security.SecureRandom
+import java.security.Security
+import java.security.Signature
+import java.security.cert.Certificate
+import java.security.interfaces.ECPublicKey
+import java.security.spec.AlgorithmParameterSpec
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.KeySpec
+import java.util.Collections
+import java.util.Date
+import java.util.Enumeration
+import java.util.IdentityHashMap
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.KeyAgreement
+import javax.crypto.KeyAgreementSpi
+import javax.crypto.KeyGenerator
+import javax.crypto.KeyGeneratorSpi
+import javax.crypto.SecretKey
 import kotlin.concurrent.thread
 
 private object ProbeNative {
@@ -46,6 +86,13 @@ private class FakeActivity(rootDir: File) : Activity() {
     override fun getContentResolver(): ContentResolver = appCtx.contentResolver
     override fun isFinishing(): Boolean = false
     override fun isDestroyed(): Boolean = false
+    override fun getString(resId: Int): String = when (resId) {
+        android.R.string.cancel -> "Abbrechen"
+        android.R.string.dialog_alert_title -> "Achtung"
+        else -> super.getString(resId)
+    }
+    override fun getApplicationInfo(): ApplicationInfo = ApplicationInfo().apply { label = "MeineApp" }
+    override fun <T> getSystemService(serviceClass: Class<T>): T? = appCtx.getSystemService(serviceClass)
 
     @Deprecated("test double")
     override fun startActivityForResult(intent: Intent?, requestCode: Int) {
@@ -59,6 +106,7 @@ private class FakeAppContext(private val root: File) : Context() {
     private val files = File(root, "files").apply { mkdirs() }
     private val cache = File(root, "cache").apply { mkdirs() }
     private val noBackup = File(root, "nobackup").apply { mkdirs() }
+    private val bioMgr = BiometricManager()
     private val resolver = object : ContentResolver() {
         override fun takePersistableUriPermission(uri: Uri, modeFlags: Int) = Unit
     }
@@ -68,6 +116,185 @@ private class FakeAppContext(private val root: File) : Context() {
     override fun getCacheDir(): File = cache
     override fun getNoBackupFilesDir(): File = noBackup
     override fun getContentResolver(): ContentResolver = resolver
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> getSystemService(serviceClass: Class<T>): T? =
+        if (serviceClass == BiometricManager::class.java) bioMgr as T else null
+}
+
+private class StubCert(private val pub: PublicKey) : Certificate("X.509") {
+    override fun getEncoded(): ByteArray = pub.encoded
+    override fun verify(key: PublicKey?) {}
+    override fun verify(key: PublicKey?, sigProvider: String?) {}
+    override fun toString(): String = "StubCert"
+    override fun getPublicKey(): PublicKey = pub
+}
+
+private object FakeKeyStoreState {
+    val secrets = ConcurrentHashMap<String, SecretKey>()
+    val pairs = ConcurrentHashMap<String, KeyPair>()
+    val infos: MutableMap<Key, KeyInfo> = Collections.synchronizedMap(IdentityHashMap())
+    val genCounts = ConcurrentHashMap<String, AtomicInteger>()
+    @Volatile var genDelayMs: Long = 20L
+
+    fun reset() {
+        secrets.clear()
+        pairs.clear()
+        infos.clear()
+        genCounts.clear()
+        genDelayMs = 20L
+    }
+
+    fun recordGen(alias: String) {
+        genCounts.computeIfAbsent(alias) { AtomicInteger(0) }.incrementAndGet()
+        val d = genDelayMs
+        if (d > 0) Thread.sleep(d)
+    }
+
+    fun keyInfoOf(spec: KeyGenParameterSpec): KeyInfo = KeyInfo(
+        spec.isUserAuthenticationRequired,
+        spec.userAuthenticationValidityDurationSeconds,
+        spec.userAuthenticationType,
+        spec.isInvalidatedByBiometricEnrollment,
+        true,
+        if (spec.isStrongBoxBacked) {
+            KeyProperties.SECURITY_LEVEL_STRONGBOX
+        } else {
+            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
+        },
+    )
+}
+
+class FakeAndroidKeyStoreSpi : KeyStoreSpi() {
+    override fun engineGetEntry(alias: String, protParam: KeyStore.ProtectionParameter?): KeyStore.Entry? {
+        FakeKeyStoreState.pairs[alias]?.let {
+            return KeyStore.PrivateKeyEntry(it.private, arrayOf(StubCert(it.public)))
+        }
+        FakeKeyStoreState.secrets[alias]?.let {
+            return KeyStore.SecretKeyEntry(it)
+        }
+        return null
+    }
+
+    override fun engineGetKey(alias: String, password: CharArray?): Key? =
+        FakeKeyStoreState.secrets[alias] ?: FakeKeyStoreState.pairs[alias]?.private
+
+    override fun engineGetCertificateChain(alias: String): Array<Certificate>? =
+        FakeKeyStoreState.pairs[alias]?.let { arrayOf(StubCert(it.public)) }
+
+    override fun engineGetCertificate(alias: String): Certificate? =
+        FakeKeyStoreState.pairs[alias]?.let { StubCert(it.public) }
+
+    override fun engineGetCreationDate(alias: String): Date = Date()
+    override fun engineSetKeyEntry(alias: String, key: Key, password: CharArray?, chain: Array<Certificate>?) {}
+    override fun engineSetKeyEntry(alias: String, key: ByteArray, chain: Array<Certificate>?) {}
+    override fun engineSetCertificateEntry(alias: String, cert: Certificate) {}
+    override fun engineDeleteEntry(alias: String) {
+        FakeKeyStoreState.secrets.remove(alias)
+        FakeKeyStoreState.pairs.remove(alias)
+    }
+    override fun engineAliases(): Enumeration<String> =
+        Collections.enumeration(FakeKeyStoreState.secrets.keys + FakeKeyStoreState.pairs.keys)
+    override fun engineContainsAlias(alias: String): Boolean =
+        FakeKeyStoreState.secrets.containsKey(alias) || FakeKeyStoreState.pairs.containsKey(alias)
+    override fun engineSize(): Int = FakeKeyStoreState.secrets.size + FakeKeyStoreState.pairs.size
+    override fun engineIsKeyEntry(alias: String): Boolean = engineContainsAlias(alias)
+    override fun engineIsCertificateEntry(alias: String): Boolean = false
+    override fun engineGetCertificateAlias(cert: Certificate): String? = null
+    override fun engineStore(stream: OutputStream?, password: CharArray?) {}
+    override fun engineLoad(stream: InputStream?, password: CharArray?) {}
+}
+
+class FakeAesKeyGenSpi : KeyGeneratorSpi() {
+    private lateinit var spec: KeyGenParameterSpec
+    override fun engineInit(random: SecureRandom?) {}
+    override fun engineInit(params: AlgorithmParameterSpec, random: SecureRandom?) {
+        spec = params as KeyGenParameterSpec
+    }
+    override fun engineInit(keysize: Int, random: SecureRandom?) {}
+    override fun engineGenerateKey(): SecretKey {
+        FakeKeyStoreState.recordGen(spec.keystoreAlias)
+        val gen = KeyGenerator.getInstance("AES", "SunJCE")
+        gen.init(if (spec.keySize > 0) spec.keySize else 256)
+        val key = gen.generateKey()
+        FakeKeyStoreState.secrets[spec.keystoreAlias] = key
+        FakeKeyStoreState.infos[key] = FakeKeyStoreState.keyInfoOf(spec)
+        return key
+    }
+}
+
+class FakeRsaKeyPairGenSpi : KeyPairGeneratorSpi() {
+    private lateinit var spec: KeyGenParameterSpec
+    override fun initialize(keysize: Int, random: SecureRandom?) {}
+    override fun initialize(params: AlgorithmParameterSpec, random: SecureRandom?) {
+        spec = params as KeyGenParameterSpec
+    }
+    override fun generateKeyPair(): KeyPair {
+        FakeKeyStoreState.recordGen(spec.keystoreAlias)
+        val gen = KeyPairGenerator.getInstance("RSA", "SunRsaSign")
+        gen.initialize(if (spec.keySize > 0) spec.keySize else 2048)
+        val kp = gen.generateKeyPair()
+        FakeKeyStoreState.pairs[spec.keystoreAlias] = kp
+        FakeKeyStoreState.infos[kp.private] = FakeKeyStoreState.keyInfoOf(spec)
+        return kp
+    }
+}
+
+class FakeEcKeyPairGenSpi : KeyPairGeneratorSpi() {
+    private lateinit var spec: KeyGenParameterSpec
+    override fun initialize(keysize: Int, random: SecureRandom?) {}
+    override fun initialize(params: AlgorithmParameterSpec, random: SecureRandom?) {
+        spec = params as KeyGenParameterSpec
+    }
+    override fun generateKeyPair(): KeyPair {
+        FakeKeyStoreState.recordGen(spec.keystoreAlias)
+        val gen = KeyPairGenerator.getInstance("EC", "SunEC")
+        gen.initialize(spec.algorithmParameterSpec ?: ECGenParameterSpec("secp256r1"))
+        val kp = gen.generateKeyPair()
+        FakeKeyStoreState.pairs[spec.keystoreAlias] = kp
+        FakeKeyStoreState.infos[kp.private] = FakeKeyStoreState.keyInfoOf(spec)
+        return kp
+    }
+}
+
+class FakeKeyFactorySpi : KeyFactorySpi() {
+    override fun engineGeneratePublic(keySpec: KeySpec): PublicKey =
+        throw UnsupportedOperationException()
+    override fun engineGeneratePrivate(keySpec: KeySpec): PrivateKey =
+        throw UnsupportedOperationException()
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : KeySpec?> engineGetKeySpec(key: Key, keySpec: Class<T>): T {
+        if (keySpec == KeyInfo::class.java) {
+            return (FakeKeyStoreState.infos[key] ?: throw IllegalArgumentException("no KeyInfo")) as T
+        }
+        throw UnsupportedOperationException()
+    }
+    override fun engineTranslateKey(key: Key): Key = key
+}
+
+class FakeEcdhKeyAgreementSpi : KeyAgreementSpi() {
+    private val delegate = KeyAgreement.getInstance("ECDH", "SunEC")
+    override fun engineInit(key: Key, random: SecureRandom?) = delegate.init(key, random)
+    override fun engineInit(key: Key, params: AlgorithmParameterSpec?, random: SecureRandom?) =
+        delegate.init(key, params, random)
+    override fun engineDoPhase(key: Key, lastPhase: Boolean): Key? = delegate.doPhase(key, lastPhase)
+    override fun engineGenerateSecret(): ByteArray = delegate.generateSecret()
+    override fun engineGenerateSecret(sharedSecret: ByteArray, offset: Int): Int =
+        delegate.generateSecret(sharedSecret, offset)
+    override fun engineGenerateSecret(algorithm: String): SecretKey =
+        delegate.generateSecret(algorithm)
+}
+
+@Suppress("DEPRECATION")
+private class FakeAndroidKeyStoreProvider : Provider("AndroidKeyStore", 1.0, "JVM test provider") {
+    init {
+        put("KeyStore.AndroidKeyStore", FakeAndroidKeyStoreSpi::class.java.name)
+        put("KeyGenerator.AES", FakeAesKeyGenSpi::class.java.name)
+        put("KeyPairGenerator.RSA", FakeRsaKeyPairGenSpi::class.java.name)
+        put("KeyPairGenerator.EC", FakeEcKeyPairGenSpi::class.java.name)
+        put("KeyFactory.EC", FakeKeyFactorySpi::class.java.name)
+        put("KeyFactory.RSA", FakeKeyFactorySpi::class.java.name)
+        put("KeyAgreement.ECDH", FakeEcdhKeyAgreementSpi::class.java.name)
+    }
 }
 
 private fun check(cond: Boolean, msg: String) {
@@ -98,12 +325,35 @@ object LibraryServicesTest {
     @JvmStatic
     fun main(args: Array<String>) {
         System.load(args[0])
+        if (Security.getProvider("AndroidKeyStore") == null) {
+            Security.insertProviderAt(FakeAndroidKeyStoreProvider(), 1)
+        }
         val root = File(args[1]).apply { mkdirs() }
         testBgCancelHandleConcurrency()
         testLifePusherSynchronization()
         testPromptControllerScopedCancellation()
         testSafPickerCancellationAndRotation(root)
         testAssetPathValidation(root)
+
+        val failures = ArrayList<String>()
+        fun runNew(name: String, block: () -> Unit) {
+            try {
+                block()
+                println("PASS: $name")
+            } catch (t: Throwable) {
+                println("FAIL: $name -> ${t.javaClass.simpleName}: ${t.message}")
+                failures.add("$name: ${t.message}")
+            }
+        }
+        runNew("concurrentKeyCreation") { testConcurrentKeyCreation(root) }
+        runNew("concurrentSecretWritesSameKey") { testConcurrentSecretWritesSameKey(root) }
+        runNew("hardwareKeySignReadsKeyInfo") { testHardwareKeySignReadsKeyInfo(root) }
+        runNew("hardwareKeyAgreeBiometryCryptoObject") { testHardwareKeyAgreeBiometryCryptoObject(root) }
+        runNew("promptUsesLocalizedSystemStrings") { testPromptUsesLocalizedSystemStrings(root) }
+        runNew("backgroundServiceRejectedStartCleansCancel") { testBackgroundServiceRejectedStartCleansCancel(root) }
+        if (failures.isNotEmpty()) {
+            throw AssertionError("Failed checks:\n" + failures.joinToString("\n"))
+        }
         println("LibraryServicesTest passed")
     }
 
@@ -266,5 +516,235 @@ object LibraryServicesTest {
             }
             check(threw, "invalid asset path `$bad` was not rejected with E_INVALID")
         }
+    }
+
+    private fun testConcurrentKeyCreation(root: File) {
+        FakeKeyStoreState.reset()
+        val dir = File(root, "conc-keys").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val act = FakeActivity(dir)
+        val prompts = AndroidPromptController(act.applicationContext, { act }, { false })
+        val secrets = AndroidNativeSecrets(act.applicationContext, prompts)
+
+        // 1. Concurrent AES key creation across 8 threads must generate the key once and preserve all values.
+        val barrier = CyclicBarrier(8)
+        val errs = Collections.synchronizedList(ArrayList<Throwable>())
+        val threads = (0 until 8).map { i ->
+            thread {
+                try {
+                    barrier.await(2, TimeUnit.SECONDS)
+                    secrets.write("k$i", "val-$i".toByteArray(), accessible = 0, unlockPolicy = 0)
+                } catch (t: Throwable) {
+                    errs.add(t)
+                }
+            }
+        }
+        threads.forEach { it.join(5000) }
+        check(errs.isEmpty(), "concurrent AES writes threw: $errs")
+        val aesGens = FakeKeyStoreState.genCounts["exact.app.secrets.default"]?.get() ?: 0
+        check(aesGens == 1, "AES key must be generated once, was generated $aesGens times")
+        for (i in 0 until 8) {
+            val got = secrets.read("k$i", ScopeKey(1, i.toLong()), 0, "")
+            check(got != null && String(got) == "val-$i", "secret k$i was corrupted or lost")
+        }
+
+        // 2. Concurrent RSA wrap key creation across 4 threads must generate the RSA key once.
+        val rsaBarrier = CyclicBarrier(4)
+        val rsaErrs = Collections.synchronizedList(ArrayList<Throwable>())
+        val rsaThreads = (0 until 4).map { i ->
+            thread {
+                try {
+                    rsaBarrier.await(2, TimeUnit.SECONDS)
+                    secrets.write("r$i", "rval-$i".toByteArray(), accessible = 0, unlockPolicy = 2)
+                } catch (t: Throwable) {
+                    rsaErrs.add(t)
+                }
+            }
+        }
+        rsaThreads.forEach { it.join(10000) }
+        check(rsaErrs.isEmpty(), "concurrent RSA writes threw: $rsaErrs")
+        val rsaGens = FakeKeyStoreState.genCounts["exact.app.secrets.rsa.p2"]?.get() ?: 0
+        check(rsaGens == 1, "RSA wrap key must be generated once, was generated $rsaGens times")
+    }
+
+    private fun testConcurrentSecretWritesSameKey(root: File) {
+        FakeKeyStoreState.reset()
+        FakeKeyStoreState.genDelayMs = 0L
+        val dir = File(root, "conc-same-secret").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val act = FakeActivity(dir)
+        val prompts = AndroidPromptController(act.applicationContext, { act }, { false })
+        val secrets = AndroidNativeSecrets(act.applicationContext, prompts)
+        // Warm up AES key first so this test isolates concurrent writes to one secret.
+        secrets.write("shared", "init".toByteArray(), accessible = 0, unlockPolicy = 0)
+
+        val sameErrs = Collections.synchronizedList(ArrayList<Throwable>())
+        val sameBarrier = CyclicBarrier(8)
+        val validPayloads = (0 until 8).map { i -> "payload-$i-" + "x".repeat(4096) }.toSet()
+        val sameThreads = (0 until 8).map { i ->
+            val bytes = ("payload-$i-" + "x".repeat(4096)).toByteArray()
+            thread {
+                try {
+                    sameBarrier.await(2, TimeUnit.SECONDS)
+                    repeat(60) {
+                        secrets.write("shared", bytes, accessible = 0, unlockPolicy = 0)
+                    }
+                } catch (t: Throwable) {
+                    sameErrs.add(t)
+                }
+            }
+        }
+        sameThreads.forEach { it.join(5000) }
+        check(sameErrs.isEmpty(), "concurrent writes to one secret collided: ${sameErrs.firstOrNull()}")
+        val finalVal = secrets.read("shared", ScopeKey(1, 99), 0, "")?.let { String(it) }
+        check(finalVal in validPayloads, "final shared secret value invalid: $finalVal")
+        val leftoverTmps = File(act.noBackupFilesDir, "exact.app.secrets")
+            .listFiles { f -> f.name.startsWith(".tmp-") }?.size ?: 0
+        check(leftoverTmps == 0, "leftover temp files: $leftoverTmps")
+    }
+
+    private fun testHardwareKeySignReadsKeyInfo(root: File) {
+        FakeKeyStoreState.reset()
+        FakeKeyStoreState.genDelayMs = 0L
+        BiometricPrompt.resetProbe()
+        BiometricPrompt.autoSucceed = true
+        Handler.runImmediate = true
+        try {
+            val act = FakeActivity(File(root, "hw-sign").apply { mkdirs() })
+            val prompts = AndroidPromptController(act.applicationContext, { act }, { false })
+            val keys = AndroidHardwareKeys(prompts)
+
+            // Biometry-only key (unlockPolicy=2), signed with unlockPolicy=0 -> must read KeyInfo and prompt with CryptoObject(Signature).
+            val bioInfo = keys.make("bio_sign", unlockPolicy = 2, requireStrongBox = false)
+            val data = "hello-sign".toByteArray()
+            val sig = keys.sign("bio_sign", data, ScopeKey(1, 1), unlockPolicy = 0, promptWords = "")
+            check(BiometricPrompt.authCalls == 1, "sign with unlockPolicy=0 on auth-bound key must prompt once, got ${BiometricPrompt.authCalls}")
+            check(BiometricPrompt.lastCryptoObject?.signature != null, "biometry-only sign must pass CryptoObject(Signature)")
+            check(BiometricPrompt.lastAuthenticators == BiometricManager.Authenticators.BIOMETRIC_STRONG, "expected BIOMETRIC_STRONG")
+            check(sig.isNotEmpty() && bioInfo.publicKeyX963.size == 65, "expected non-empty signature")
+
+            // Timed UserPresence key (unlockPolicy=1), signed with unlockPolicy=0 -> must read KeyInfo and prompt without CryptoObject.
+            BiometricPrompt.resetProbe()
+            BiometricPrompt.autoSucceed = true
+            keys.make("up_sign", unlockPolicy = 1, requireStrongBox = false)
+            val sig2 = keys.sign("up_sign", data, ScopeKey(1, 2), unlockPolicy = 0, promptWords = "")
+            check(BiometricPrompt.authCalls == 1, "sign with unlockPolicy=0 on UserPresence key must prompt once, got ${BiometricPrompt.authCalls}")
+            check(BiometricPrompt.lastCryptoObject == null, "timed UserPresence sign must not wrap CryptoObject")
+            check(
+                BiometricPrompt.lastAuthenticators == (BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL),
+                "expected BIOMETRIC_STRONG | DEVICE_CREDENTIAL, got ${BiometricPrompt.lastAuthenticators}",
+            )
+            check(sig2.isNotEmpty(), "expected signature")
+        } finally {
+            Handler.runImmediate = false
+            BiometricPrompt.resetProbe()
+        }
+    }
+
+    private fun testHardwareKeyAgreeBiometryCryptoObject(root: File) {
+        FakeKeyStoreState.reset()
+        FakeKeyStoreState.genDelayMs = 0L
+        BiometricPrompt.resetProbe()
+        BiometricPrompt.autoSucceed = true
+        Handler.runImmediate = true
+        try {
+            val act = FakeActivity(File(root, "hw-agree").apply { mkdirs() })
+            val prompts = AndroidPromptController(act.applicationContext, { act }, { false })
+            val keys = AndroidHardwareKeys(prompts)
+
+            // Create peer key and biometry-only local key.
+            val peerInfo = keys.make("peer_k", unlockPolicy = 0, requireStrongBox = false)
+            keys.make("bio_agree", unlockPolicy = 2, requireStrongBox = false)
+
+            // Calling agree with unlockPolicy=0 on a biometry-only key must prompt with CryptoObject(KeyAgreement).
+            val shared = keys.agree("bio_agree", peerInfo.publicKeyX963, ScopeKey(1, 1), unlockPolicy = 0, promptWords = "")
+            check(BiometricPrompt.authCalls == 1, "agree on biometry-only key must prompt once, got ${BiometricPrompt.authCalls}")
+            check(BiometricPrompt.lastCryptoObject?.keyAgreement != null, "biometry-only agree must pass CryptoObject(KeyAgreement)")
+            check(shared.size == 32, "expected 32-byte P-256 ECDH secret, got ${shared.size}")
+
+            // On Android versions without BiometricPrompt.CryptoObject(KeyAgreement) (API < 36.1),
+            // refuse with E_UNSUPPORTED and a clear message explaining the requirement.
+            val legacyKeys = AndroidHardwareKeys(prompts, cryptoObjectClass = Any::class.java)
+            val err = try {
+                legacyKeys.agree("bio_agree", peerInfo.publicKeyX963, ScopeKey(1, 2), unlockPolicy = 0, promptWords = "")
+                null
+            } catch (e: ServiceCallException) {
+                e
+            }
+            check(err != null && err.code == "E_UNSUPPORTED", "expected E_UNSUPPORTED without CryptoObject(KeyAgreement), got $err")
+            check(
+                err!!.message?.contains("36.1") == true && err.message?.contains("KeyAgreement") == true,
+                "expected clear API 36.1 KeyAgreement message, got `${err.message}`",
+            )
+        } finally {
+            Handler.runImmediate = false
+            BiometricPrompt.resetProbe()
+        }
+    }
+
+    private fun testPromptUsesLocalizedSystemStrings(root: File) {
+        BiometricPrompt.resetProbe()
+        BiometricPrompt.autoSucceed = true
+        BiometricManager.nextPromptMessage = "Identität bestätigen"
+        Handler.runImmediate = true
+        try {
+            val act = FakeActivity(File(root, "loc-prompt").apply { mkdirs() })
+            val ctrl = AndroidPromptController(act.applicationContext, { act }, { false })
+
+            // Blank promptWords + BIOMETRIC_STRONG -> system promptMessage + localized Cancel.
+            ctrl.authenticate(ScopeKey(1, 1), unlockPolicy = 2, promptWords = "", cryptoObject = null)
+            check(
+                BiometricPrompt.lastTitle?.toString() == "Identität bestätigen",
+                "expected localized BiometricManager promptMessage, got `${BiometricPrompt.lastTitle}`",
+            )
+            check(
+                BiometricPrompt.lastNegativeText?.toString() == "Abbrechen",
+                "expected localized android.R.string.cancel (`Abbrechen`), got `${BiometricPrompt.lastNegativeText}`",
+            )
+            check(BiometricPrompt.lastDescription == null, "blank promptWords should leave description null")
+
+            // When BiometricManager.getStrings returns null (or older API), fall back to app label (not English literal).
+            BiometricPrompt.resetProbe()
+            BiometricPrompt.autoSucceed = true
+            BiometricManager.nextPromptMessage = null
+            ctrl.authenticate(ScopeKey(1, 2), unlockPolicy = 2, promptWords = "", cryptoObject = null)
+            check(
+                BiometricPrompt.lastTitle?.toString() == "MeineApp",
+                "expected localized app label fallback (`MeineApp`), got `${BiometricPrompt.lastTitle}`",
+            )
+            check(
+                BiometricPrompt.lastNegativeText?.toString() == "Abbrechen",
+                "expected localized cancel fallback, got `${BiometricPrompt.lastNegativeText}`",
+            )
+
+            // Explicit promptWords should not be duplicated into both title and description.
+            BiometricPrompt.resetProbe()
+            BiometricPrompt.autoSucceed = true
+            ctrl.authenticate(ScopeKey(1, 3), unlockPolicy = 2, promptWords = "Sign transfer", cryptoObject = null)
+            check(BiometricPrompt.lastTitle?.toString() == "Sign transfer", "expected explicit prompt title")
+            check(BiometricPrompt.lastDescription == null, "explicit promptWords must not be duplicated into description")
+        } finally {
+            Handler.runImmediate = false
+            BiometricManager.nextPromptMessage = null
+            BiometricPrompt.resetProbe()
+        }
+    }
+
+    private fun testBackgroundServiceRejectedStartCleansCancel(root: File) {
+        val beforeLive = ProbeNative.bgLiveCount()
+        val svc = LibraryBackgroundService()
+        svc.appContext = FakeAppContext(File(root, "bg-svc").apply { mkdirs() })
+        // Shut down executor first, then simulate an incoming onStartJob racing with onDestroy.
+        svc.onDestroy()
+        val extras = PersistableBundle().apply { putString("source", "sync") }
+        val params = JobParameters(42, extras)
+        val started = svc.onStartJob(params)
+        check(!started, "rejected onStartJob must return false")
+        check(svc.finishedCount == 1 && svc.lastWantsReschedule, "rejected onStartJob must call jobFinished(params, true)")
+        check(ProbeNative.bgLiveCount() == beforeLive, "rejected onStartJob leaked native BgCancelHandle")
     }
 }

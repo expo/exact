@@ -230,6 +230,57 @@ export function isWhole(n) {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n < 9e15 && Math.trunc(n) === n;
 }
 
+const MAX_TIMEOUT_MS = 0x7fffffff;
+
+/**
+ * Arms a timer that may exceed JavaScript's 32-bit signed `setTimeout` limit (~24.8 days),
+ * re-arming in chunks until `delayMs` elapses while `isLive()` stays true.
+ */
+export function scheduleChunkedTimeout(delayMs, isLive, onHandle, onFire) {
+  const step = (remainingMs) => {
+    const slice = Math.min(remainingMs, MAX_TIMEOUT_MS);
+    const next = remainingMs - slice;
+    const handle = setTimeout(() => {
+      if (!isLive()) return;
+      if (next > 0) {
+        step(next);
+        return;
+      }
+      onFire();
+    }, slice);
+    handle?.unref?.();
+    onHandle(handle);
+  };
+  step(Math.max(0, delayMs));
+}
+
+export function decodeExports(bytes, exportSource, exportFunction) {
+  const reader = new Reader(bytes);
+  try {
+    if (reader.u8() !== TAG_LIST) return null;
+    const count = reader.u32();
+    if (count > reader.left()) return null;
+    const result = new Array(count);
+    for (let i = 0; i < count; i++) {
+      if (reader.u8() !== TAG_LIST || reader.u32() !== 3) return null;
+      if (reader.u8() !== TAG_NUMBER) return null;
+      const kind = reader.f64();
+      let isFunction;
+      if (kind === exportSource) isFunction = false;
+      else if (kind === exportFunction) isFunction = true;
+      else return null;
+      if (reader.u8() !== TAG_TEXT) return null;
+      const name = reader.text();
+      if (reader.u8() !== TAG_TEXT) return null;
+      const digest = reader.text();
+      result[i] = Object.freeze({ function: isFunction, name, digest });
+    }
+    return reader.left() === 0 ? Object.freeze(result) : null;
+  } catch {
+    return null;
+  }
+}
+
 const BATCH_SIZE = 16;
 const VIEW_SIZE = 16;
 
@@ -345,8 +396,15 @@ export function createOpfsStore() {
       const dir = await walkDir(parts.slice(0, -1), true);
       const fh = await dir.getFileHandle(parts[parts.length - 1], { create: true });
       const writable = await fh.createWritable();
-      await writable.write(data);
-      await writable.close();
+      try {
+        await writable.write(data);
+        await writable.close();
+      } catch (err) {
+        if (typeof writable.abort === 'function') {
+          await writable.abort().catch(() => {});
+        }
+        throw err;
+      }
     },
 
     async remove(rel) {
@@ -393,7 +451,7 @@ export function createOpfsStore() {
 }
 
 /** Dispatches a `WORK_FILE` record on the web (OPFS private storage, bundled assets, refusals). */
-export function handleWebFileWork(opfs, hostServices, replies, token, item, ids) {
+export function handleWebFileWork(opfs, hostServices, replies, token, item, ids, signal) {
   const fail = (code, message) => {
     replies.giveService(token, ids.EVENT_FILE_RESULT, { ok: false, code, message });
   };
@@ -445,7 +503,7 @@ export function handleWebFileWork(opfs, hostServices, replies, token, item, ids)
           return;
         }
         const url = new URL(`assets/${parts.join('/')}`, base);
-        fetch(url)
+        fetch(url, signal ? { signal } : undefined)
           .then(async (res) => {
             if (!res.ok) {
               fail('E_NOT_FOUND', `asset ${item.arg} returned HTTP ${res.status}`);

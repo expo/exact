@@ -1,10 +1,10 @@
 //! Unit/host integration tests for Android compiled app-code Step 5a services (LLP 1279 step 5).
 
 use super::*;
-use exact_app::{Error, Instant, background, files, life, secrets};
+use exact_app::{background, files, life, secrets, Error, Instant};
 use exact_library_session::{
-    Carrier, LifeEvent, NoNetwork,
     services::{NativeFileBackend, NativeSecretBackend},
+    Carrier, LifeEvent, NoNetwork,
 };
 use exact_service_files::{
     AppFolders, DirAssetBackend, FileError, PickRequest, PickedBackend, PickedItem,
@@ -14,7 +14,7 @@ use exact_service_secrets::native::{
     GrantedSecrets, NativeSecretStore, SecretError, SecretOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, mpsc};
+use std::sync::{mpsc, Mutex};
 
 #[derive(Default)]
 struct AndroidTestSecrets(Mutex<BTreeMap<String, Vec<u8>>>);
@@ -247,7 +247,7 @@ fn android_host_services_timers_life_secrets_files_and_workmanager_headless_wake
     assert_eq!(ask(&carrier, "timers"), "true:true");
     let refusal = ask(&carrier, "life_refuses_bg_task");
     assert!(refusal.starts_with("E_UNSUPPORTED:"), "{refusal}");
-    assert!(refusal.contains("WorkManager"), "{refusal}");
+    assert!(refusal.contains("JobScheduler"), "{refusal}");
     assert!(refusal.contains(ANDROID_BEGIN_BG_TASK_REFUSAL), "{refusal}");
 
     assert_eq!(ask(&carrier, "secrets"), "len=81920:sig=true:ecdh=true");
@@ -301,8 +301,8 @@ fn android_host_services_timers_life_secrets_files_and_workmanager_headless_wake
 #[test]
 fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_failure() {
     use exact_library_session::services::LifeBackend;
-    use std::sync::Condvar;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Condvar;
 
     struct BlockingSecrets {
         entered: mpsc::Sender<(u64, u64)>,
@@ -540,12 +540,10 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
             let _ = crash_tx.send(a);
         },
     );
-    assert!(
-        crash_rx
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap()
-            .is_err()
-    );
+    assert!(crash_rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .is_err());
     assert!(secrets_store.state.lock().unwrap().1.contains(&(op2, 0)));
     assert!(picker.state.lock().unwrap().1.contains(&(op2, 0)));
     assert!(released.lock().unwrap().contains(&lease2));

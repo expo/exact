@@ -11,16 +11,17 @@ use std::future::Future;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use crate::{Error, runtime};
+    use crate::{runtime, Error};
     use std::any::Any;
     use std::collections::VecDeque;
-    use std::future::{Future, poll_fn};
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::future::{poll_fn, Future};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::sync::{Arc, Condvar, Mutex};
     use std::task::{Poll, Waker};
     use std::thread::JoinHandle;
+    use std::time::Duration;
 
-    const MAX_WORKERS: usize = 4;
+    const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
     type Job = Box<dyn FnOnce() + Send + 'static>;
 
@@ -51,19 +52,25 @@ mod native {
         }
 
         pub(crate) fn submit(&mut self, job: Job) -> Result<(), std::io::Error> {
+            self.threads.retain(|h| !h.is_finished());
             let (lock, cv) = &*self.queue;
-            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-            let need_worker = q.idle == 0 && self.threads.len() < MAX_WORKERS;
-            q.jobs.push_back(job);
-            drop(q);
-            if need_worker {
-                let shared = self.queue.clone();
-                let handle = std::thread::Builder::new()
-                    .name("exact-blocking".into())
-                    .spawn(move || worker_loop(shared))?;
-                self.threads.push(handle);
+            {
+                let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if q.idle > q.jobs.len() {
+                    q.jobs.push_back(job);
+                    drop(q);
+                    cv.notify_one();
+                    return Ok(());
+                }
             }
-            cv.notify_one();
+            // No idle worker available: spawn a fresh worker handing `job` directly so concurrent
+            // blocking calls run concurrently without an artificial cap and failed spawns leave no
+            // orphaned job in `q.jobs`.
+            let shared = self.queue.clone();
+            let handle = std::thread::Builder::new()
+                .name("exact-blocking".into())
+                .spawn(move || worker_loop(shared, job))?;
+            self.threads.push(handle);
             Ok(())
         }
 
@@ -80,25 +87,35 @@ mod native {
         }
     }
 
-    fn worker_loop(shared: Arc<(Mutex<Queue>, Condvar)>) {
+    fn worker_loop(shared: Arc<(Mutex<Queue>, Condvar)>, first_job: Job) {
+        first_job();
         let (lock, cv) = &*shared;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            let job = {
-                let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-                loop {
-                    if let Some(job) = q.jobs.pop_front() {
-                        break Some(job);
-                    }
-                    if q.closed {
-                        break None;
-                    }
-                    q.idle += 1;
-                    q = cv.wait(q).unwrap_or_else(|e| e.into_inner());
-                    q.idle -= 1;
-                }
-            };
-            let Some(job) = job else { break };
-            job();
+            if let Some(job) = q.jobs.pop_front() {
+                drop(q);
+                job();
+                q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+            if q.closed {
+                break;
+            }
+            q.idle += 1;
+            let (guard, timeout) = cv
+                .wait_timeout(q, IDLE_TIMEOUT)
+                .unwrap_or_else(|e| e.into_inner());
+            q = guard;
+            q.idle -= 1;
+            if let Some(job) = q.jobs.pop_front() {
+                drop(q);
+                job();
+                q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+            if q.closed || timeout.timed_out() {
+                break;
+            }
         }
     }
 
@@ -138,9 +155,56 @@ mod native {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::Pool;
-#[cfg(not(target_arch = "wasm32"))]
 pub use native::blocking;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::Pool;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::native::Pool;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    #[test]
+    fn blocking_pool_runs_more_than_four_jobs_concurrently() {
+        let mut pool = Pool::new();
+        let parties = 6usize;
+        let state = Arc::new((Mutex::new((0usize, 0usize)), Condvar::new()));
+        for _ in 0..parties {
+            let shared = state.clone();
+            pool.submit(Box::new(move || {
+                let (lock, cv) = &*shared;
+                let mut g = lock.lock().unwrap();
+                g.0 += 1;
+                if g.0 >= parties {
+                    cv.notify_all();
+                } else {
+                    let (guard, _) = cv
+                        .wait_timeout_while(g, Duration::from_millis(500), |s| s.0 < parties)
+                        .unwrap();
+                    g = guard;
+                }
+                if g.0 >= parties {
+                    g.1 += 1;
+                    cv.notify_all();
+                }
+            }))
+            .unwrap();
+        }
+        let (lock, cv) = &*state;
+        let g = lock.lock().unwrap();
+        let (g, _) = cv
+            .wait_timeout_while(g, Duration::from_secs(2), |s| s.1 < parties)
+            .unwrap();
+        let finished = g.1;
+        drop(g);
+        pool.shutdown();
+        assert_eq!(
+            finished, parties,
+            "all {parties} blocking jobs must run concurrently without hitting an artificial thread cap"
+        );
+    }
+}
 
 /// Runs `work` off the turn thread on native hosts (inline on `wasm32`) and wakes the turn on
 /// completion.

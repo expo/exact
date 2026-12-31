@@ -11,10 +11,10 @@ use exact_core_engine::Capability;
 use exact_engine_api::{Call, Engine};
 #[cfg(not(exact_local_calls))]
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
-use exact_library_session::Libraries;
 #[cfg(exact_app_http)]
 use exact_library_session::network::MakeClient;
-pub use exact_library_session::{AppLibraries, abi};
+use exact_library_session::Libraries;
+pub use exact_library_session::{abi, AppLibraries};
 use std::sync::Arc;
 #[cfg(exact_app_http)]
 use std::sync::OnceLock;
@@ -200,8 +200,8 @@ impl Session {
                 };
                 #[cfg(not(exact_app_http))]
                 let (make_http, closes) = (exact_library_session::NoNetwork, ());
-                let grants_owned = grants.to_owned();
-                let cfg = config.clone();
+                let prepared =
+                    crate::library_services::PreparedAndroidServices::new(grants, &config)?;
                 let targets = staged_targets.clone();
                 let make = move |replies: exact_library_session::Replies| {
                     targets
@@ -209,13 +209,7 @@ impl Session {
                         .unwrap_or_else(|e| e.into_inner())
                         .push(replies.clone());
                     let base = make_http(replies.clone());
-                    crate::library_services::compose_android_services_full(
-                        base,
-                        replies,
-                        &grants_owned,
-                        &cfg,
-                    )
-                    .expect("valid Android Step 5a service grants")
+                    prepared.compose(base, replies)
                 };
                 Ok((make, closes))
             })?;

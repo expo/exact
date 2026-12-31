@@ -29,6 +29,8 @@ import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -214,6 +216,18 @@ internal class AndroidPromptController(
         }
     }
 
+    private fun resolveTitle(uiCtx: Context, authenticators: Int, promptWords: String): String {
+        if (promptWords.isNotBlank()) return promptWords
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val bm = appContext.getSystemService(BiometricManager::class.java)
+            val msg = bm?.getStrings(authenticators)?.promptMessage?.toString()
+            if (!msg.isNullOrBlank()) return msg
+        }
+        val appLabel = uiCtx.applicationInfo?.loadLabel(uiCtx.packageManager)?.toString()
+        if (!appLabel.isNullOrBlank()) return appLabel
+        return uiCtx.getString(android.R.string.dialog_alert_title)
+    }
+
     fun authenticate(
         scope: ScopeKey,
         unlockPolicy: Int,
@@ -232,7 +246,15 @@ internal class AndroidPromptController(
             signal.cancel()
             throw ServiceCallException("E_CANCELLED", "session closed")
         }
-        val title = promptWords.ifBlank { "Confirm your identity" }
+        val authenticators = when {
+            cryptoObject != null -> BiometricManager.Authenticators.BIOMETRIC_STRONG
+            unlockPolicy == 2 || unlockPolicy == 3 -> BiometricManager.Authenticators.BIOMETRIC_STRONG
+            unlockPolicy == 4 -> BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            else -> BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        }
+        val title = resolveTitle(uiCtx, authenticators, promptWords)
+        val cancelLabel = uiCtx.getString(android.R.string.cancel)
         mainHandler.post {
             if (isClosed() || signal.isCanceled) {
                 future.completeExceptionally(ServiceCallException("E_CANCELLED", "authentication cancelled"))
@@ -240,18 +262,10 @@ internal class AndroidPromptController(
             }
             try {
                 val builder = BiometricPrompt.Builder(uiCtx).setTitle(title)
-                if (promptWords.isNotBlank()) builder.setDescription(promptWords)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val authenticators = when {
-                        cryptoObject != null -> BiometricManager.Authenticators.BIOMETRIC_STRONG
-                        unlockPolicy == 2 || unlockPolicy == 3 -> BiometricManager.Authenticators.BIOMETRIC_STRONG
-                        unlockPolicy == 4 -> BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                        else -> BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                            BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                    }
                     builder.setAllowedAuthenticators(authenticators)
                     if (authenticators == BiometricManager.Authenticators.BIOMETRIC_STRONG) {
-                        builder.setNegativeButton("Cancel", appContext.mainExecutor) { _, _ ->
+                        builder.setNegativeButton(cancelLabel, appContext.mainExecutor) { _, _ ->
                             future.completeExceptionally(
                                 ServiceCallException("E_USER_CANCELLED", "user cancelled authentication"),
                             )
@@ -262,7 +276,7 @@ internal class AndroidPromptController(
                     if (cryptoObject == null && (unlockPolicy == 1 || unlockPolicy == 4)) {
                         builder.setDeviceCredentialAllowed(true)
                     } else {
-                        builder.setNegativeButton("Cancel", appContext.mainExecutor) { _, _ ->
+                        builder.setNegativeButton(cancelLabel, appContext.mainExecutor) { _, _ ->
                             future.completeExceptionally(
                                 ServiceCallException("E_USER_CANCELLED", "user cancelled authentication"),
                             )
@@ -301,6 +315,10 @@ internal class AndroidPromptController(
         }
         try {
             return future.get()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            signal.cancel()
+            throw ServiceCallException("E_CANCELLED", "authentication interrupted")
         } catch (e: java.util.concurrent.ExecutionException) {
             throw (e.cause as? ServiceCallException)
                 ?: ServiceCallException("E_AUTH_FAILED", e.cause?.message ?: "authentication failed")
@@ -321,6 +339,7 @@ internal class AndroidNativeSecrets(
 ) {
     private val dir = File(context.noBackupFilesDir, "exact.app.secrets").apply { mkdirs() }
     private val rng = SecureRandom()
+    private val keyLocks = ConcurrentHashMap<String, Any>()
 
     private fun aesAlias(whenUnlocked: Boolean): String =
         if (whenUnlocked) "exact.app.secrets.unlocked" else "exact.app.secrets.default"
@@ -335,58 +354,66 @@ internal class AndroidNativeSecrets(
     private fun getOrCreateAesKey(alias: String, whenUnlocked: Boolean): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }
-        val builder = KeyGenParameterSpec.Builder(
-            alias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-        if (whenUnlocked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            builder.setUnlockedDeviceRequired(true)
+        synchronized(keyLocks.computeIfAbsent(alias) { Any() }) {
+            ks.load(null)
+            (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+            val builder = KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+            if (whenUnlocked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                builder.setUnlockedDeviceRequired(true)
+            }
+            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                .apply { init(builder.build()) }
+                .generateKey()
         }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-            .apply { init(builder.build()) }
-            .generateKey()
     }
 
     private fun getOrCreateRsaWrapKey(policy: Int): KeyStore.PrivateKeyEntry {
         val alias = rsaAlias(policy)
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(alias, null) as? KeyStore.PrivateKeyEntry)?.let { return it }
-        val builder = KeyGenParameterSpec.Builder(
-            alias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setKeySize(2048)
-            .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA1)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
-            .setUserAuthenticationRequired(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            when (policy) {
-                2 -> {
-                    builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-                    builder.setInvalidatedByBiometricEnrollment(false)
+        synchronized(keyLocks.computeIfAbsent(alias) { Any() }) {
+            ks.load(null)
+            (ks.getEntry(alias, null) as? KeyStore.PrivateKeyEntry)?.let { return it }
+            val builder = KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setKeySize(2048)
+                .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA1)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
+                .setUserAuthenticationRequired(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                when (policy) {
+                    2 -> {
+                        builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                        builder.setInvalidatedByBiometricEnrollment(false)
+                    }
+                    3 -> {
+                        builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                        builder.setInvalidatedByBiometricEnrollment(true)
+                    }
+                    4 -> builder.setUserAuthenticationParameters(15, KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                    else -> builder.setUserAuthenticationParameters(
+                        15,
+                        KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                    )
                 }
-                3 -> {
-                    builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-                    builder.setInvalidatedByBiometricEnrollment(true)
-                }
-                4 -> builder.setUserAuthenticationParameters(15, KeyProperties.AUTH_DEVICE_CREDENTIAL)
-                else -> builder.setUserAuthenticationParameters(
-                    15,
-                    KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
-                )
+            } else {
+                @Suppress("DEPRECATION")
+                builder.setUserAuthenticationValidityDurationSeconds(if (policy == 2 || policy == 3) -1 else 15)
             }
-        } else {
-            @Suppress("DEPRECATION")
-            builder.setUserAuthenticationValidityDurationSeconds(if (policy == 2 || policy == 3) -1 else 15)
+            val gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
+            gen.initialize(builder.build())
+            gen.generateKeyPair()
+            ks.load(null)
+            return ks.getEntry(alias, null) as KeyStore.PrivateKeyEntry
         }
-        val gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
-        gen.initialize(builder.build())
-        gen.generateKeyPair()
-        ks.load(null)
-        return ks.getEntry(alias, null) as KeyStore.PrivateKeyEntry
     }
 
     fun write(key: String, value: ByteArray, accessible: Int, unlockPolicy: Int) {
@@ -419,9 +446,19 @@ internal class AndroidNativeSecrets(
             out.toByteArray()
         }
         val target = fileFor(key)
-        val tmp = File(dir, ".tmp-${target.name}")
-        tmp.writeBytes(blob)
-        check(tmp.renameTo(target)) { "atomic rename failed for $key" }
+        val tmp = File.createTempFile(".tmp-${target.name}-", ".part", dir)
+        try {
+            tmp.writeBytes(blob)
+            Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
+        }
     }
 
     fun read(key: String, scope: ScopeKey, unlockPolicy: Int, promptWords: String): ByteArray? {
@@ -481,13 +518,21 @@ internal class AndroidNativeSecrets(
     }
 }
 
+internal data class KeyAuthInfo(
+    val required: Boolean,
+    val perUseCrypto: Boolean,
+    val policy: Int,
+)
+
 /**
  * Hardware-backed P-256 keys in `AndroidKeyStore`, preferring StrongBox (`setIsStrongBoxBacked`)
- * with TEE fallback. Queries `KeyInfo` directly so `hardwareBacked` and `strongBox` survive restarts.
+ * with TEE fallback. Queries `KeyInfo` directly so `hardwareBacked`, `strongBox`, and unlock
+ * requirements survive restarts.
  */
 internal class AndroidHardwareKeys(
     private val prompts: AndroidPromptController,
     private val aliasPrefix: String = "exact.app.key.",
+    private val cryptoObjectClass: Class<*> = BiometricPrompt.CryptoObject::class.java,
 ) {
     private fun alias(name: String): String = "$aliasPrefix$name"
 
@@ -504,6 +549,54 @@ internal class AndroidHardwareKeys(
             Pair(info.isInsideSecureHardware, false)
         }
     }.getOrDefault(Pair(true, false))
+
+    private fun inspectAuth(priv: PrivateKey): KeyAuthInfo? = runCatching {
+        val kf = KeyFactory.getInstance(priv.algorithm, "AndroidKeyStore")
+        val info = kf.getKeySpec(priv, KeyInfo::class.java)
+        if (!info.isUserAuthenticationRequired) {
+            return@runCatching KeyAuthInfo(required = false, perUseCrypto = false, policy = 0)
+        }
+        val perUseCrypto = info.userAuthenticationValidityDurationSeconds <= 0
+        val invalidated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            info.isInvalidatedByBiometricEnrollment
+        } else {
+            true
+        }
+        val policy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val authType = info.userAuthenticationType
+            val bio = (authType and KeyProperties.AUTH_BIOMETRIC_STRONG) != 0
+            val cred = (authType and KeyProperties.AUTH_DEVICE_CREDENTIAL) != 0
+            when {
+                bio && !cred -> if (invalidated) 3 else 2
+                cred && !bio -> 4
+                else -> 1
+            }
+        } else {
+            if (perUseCrypto) {
+                if (invalidated) 3 else 2
+            } else {
+                1
+            }
+        }
+        KeyAuthInfo(required = true, perUseCrypto = perUseCrypto, policy = policy)
+    }.getOrNull()
+
+    private class KeyAgreementCryptoSupport(
+        private val ctor: java.lang.reflect.Constructor<*>,
+        private val getter: java.lang.reflect.Method,
+    ) {
+        fun wrap(agreement: KeyAgreement): BiometricPrompt.CryptoObject =
+            ctor.newInstance(agreement) as BiometricPrompt.CryptoObject
+
+        fun unwrap(crypto: BiometricPrompt.CryptoObject): KeyAgreement? =
+            getter.invoke(crypto) as? KeyAgreement
+    }
+
+    private fun keyAgreementCryptoSupport(): KeyAgreementCryptoSupport? = runCatching {
+        val ctor = cryptoObjectClass.getConstructor(KeyAgreement::class.java)
+        val getter = cryptoObjectClass.getMethod("getKeyAgreement")
+        KeyAgreementCryptoSupport(ctor, getter)
+    }.getOrNull()
 
     fun make(name: String, unlockPolicy: Int, requireStrongBox: Boolean): AndroidKeyInfo {
         val keyAlias = alias(name)
@@ -580,15 +673,19 @@ internal class AndroidHardwareKeys(
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val entry = ks.getEntry(alias(name), null) as? KeyStore.PrivateKeyEntry
             ?: throw ServiceCallException("E_NOT_FOUND", "key `$name` not found")
+        val keyAuth = inspectAuth(entry.privateKey)
+        val needPrompt = (keyAuth?.required == true) || unlockPolicy != 0
+        val effectivePolicy = if (unlockPolicy != 0) unlockPolicy else (keyAuth?.policy ?: 0)
+        val perUseCrypto = keyAuth?.perUseCrypto ?: (unlockPolicy == 2 || unlockPolicy == 3)
         val sig = Signature.getInstance("SHA256withECDSA")
-        if (unlockPolicy == 2 || unlockPolicy == 3) {
+        if (perUseCrypto) {
             sig.initSign(entry.privateKey)
-            val authed = prompts.authenticate(scope, unlockPolicy, promptWords, BiometricPrompt.CryptoObject(sig))
+            val authed = prompts.authenticate(scope, effectivePolicy, promptWords, BiometricPrompt.CryptoObject(sig))
             val s = authed?.signature ?: sig
             s.update(data)
             return s.sign()
         }
-        if (unlockPolicy != 0) prompts.authenticate(scope, unlockPolicy, promptWords, null)
+        if (needPrompt) prompts.authenticate(scope, effectivePolicy, promptWords, null)
         sig.initSign(entry.privateKey)
         sig.update(data)
         return sig.sign()
@@ -607,10 +704,27 @@ internal class AndroidHardwareKeys(
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val entry = ks.getEntry(alias(name), null) as? KeyStore.PrivateKeyEntry
             ?: throw ServiceCallException("E_NOT_FOUND", "key `$name` not found")
-        if (unlockPolicy != 0) prompts.authenticate(scope, unlockPolicy, promptWords, null)
+        val keyAuth = inspectAuth(entry.privateKey)
+        val needPrompt = (keyAuth?.required == true) || unlockPolicy != 0
+        val effectivePolicy = if (unlockPolicy != 0) unlockPolicy else (keyAuth?.policy ?: 0)
+        val perUseCrypto = keyAuth?.perUseCrypto ?: (unlockPolicy == 2 || unlockPolicy == 3)
         val ecParams = (entry.certificate.publicKey as ECPublicKey).params
         val peerPub = decodeX963(peerPublicKeyX963, ecParams)
         val agreement = KeyAgreement.getInstance("ECDH", "AndroidKeyStore")
+        if (perUseCrypto) {
+            // BiometricPrompt.CryptoObject(KeyAgreement) was added in Android 16 QPR2 (API 36.1).
+            val support = keyAgreementCryptoSupport()
+                ?: throw ServiceCallException(
+                    "E_UNSUPPORTED",
+                    "Android Keystore ECDH with a biometry-only key requires BiometricPrompt.CryptoObject(KeyAgreement), available on Android 16 QPR2 (API 36.1) or later; create the key with UserPresence or None on earlier Android versions",
+                )
+            agreement.init(entry.privateKey)
+            val authed = prompts.authenticate(scope, effectivePolicy, promptWords, support.wrap(agreement))
+            val authedAgreement = authed?.let(support::unwrap) ?: agreement
+            authedAgreement.doPhase(peerPub, true)
+            return authedAgreement.generateSecret()
+        }
+        if (needPrompt) prompts.authenticate(scope, effectivePolicy, promptWords, null)
         agreement.init(entry.privateKey)
         agreement.doPhase(peerPub, true)
         return agreement.generateSecret()
@@ -700,6 +814,10 @@ internal class AndroidAppFiles(private val context: Context) {
 
     fun releaseLease(leaseId: Long) {
         leases.remove(leaseId)
+    }
+
+    fun close() {
+        leases.clear()
     }
 }
 
@@ -793,6 +911,7 @@ internal class LibraryServicesHost(
         if (!closed.compareAndSet(false, true)) return
         activityRef = null
         prompts.cancelAll()
+        files.close()
         val pending = ArrayList(activePickers.values)
         activePickers.clear()
         for (p in pending) {
@@ -947,7 +1066,14 @@ internal class LibraryServicesHost(
                 future.complete(encodeError("E_UNAVAILABLE", t.message ?: "cannot launch document picker"))
             }
         }
-        return future.get()
+        return try {
+            future.get()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            encodeError("E_CANCELLED", "picker interrupted")
+        } finally {
+            activePickers.remove(reqCode, pending)
+        }
     }
 
     private fun cancelPick(opening: Long, request: Long) {

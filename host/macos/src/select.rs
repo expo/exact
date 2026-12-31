@@ -7,10 +7,10 @@ use exact_apple_tool::selection::appkit::{
 };
 use exact_apple_tool::selection::sized_control;
 use exact_apple_tool::{
-    build::{CapturedInputs, CoreArchivePlan, native_views::local, scene_catalogue},
+    build::{native_views::local, scene_catalogue, CapturedInputs, CoreArchivePlan},
     selection,
 };
-use exact_core_plan::{AdmissionHost, BindingKey, presentation};
+use exact_core_plan::{presentation, AdmissionHost, BindingKey};
 use exact_plan::{EventKind, Plan};
 use exact_scene::Role;
 use exact_schema::PropId::{
@@ -86,6 +86,7 @@ macro_rules! selection_flags {
             pub(crate) default_world: String,
             pub(crate) world_selector: String,
             pub(crate) embedded_session: bool,
+            pub(crate) app_group: Option<String>,
             pub captured: Option<CapturedInputs>,
             $(pub $flag: bool,)*
             pub no_std: bool,
@@ -1134,6 +1135,7 @@ pub(crate) fn select_with_modules(
     widget_values: bool,
 ) -> SelectedPlan {
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
+    s.app_group = config.app_group.clone();
     if s.fades {
         let (named, view) = exact_apple_tool::build::timelines(plan);
         s.timelines = named || view;
