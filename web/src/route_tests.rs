@@ -424,40 +424,38 @@ component App
 "##
     );
     let (_temp, mut request) = super::regressions_tests::fixture(&source);
-    request.development = false;
+    for development in [false, true] {
+        request.development = development;
 
-    let build = |threads| {
-        let mut census = census::Census::default();
-        std::rc::Rc::get_mut(&mut census.publication_work)
-            .unwrap()
-            .available_threads = Some(8);
-        census.jobs.limit = std::num::NonZeroUsize::new(threads);
-        let publication = prepare_recorded(&request, &mut census).unwrap();
-        assert!(census.route_cases.len() >= 25);
-        assert_eq!(census.publication_work.native_route_invariants.get(), 1);
-        if threads > 1 {
-            assert!(!census
-                .publication_work
-                .projection_threads
-                .borrow()
-                .contains(&std::thread::current().id()));
-        }
+        let build = |threads| {
+            let mut census = census::Census::default();
+            std::rc::Rc::get_mut(&mut census.publication_work)
+                .unwrap()
+                .available_threads = Some(8);
+            census.jobs.limit = std::num::NonZeroUsize::new(threads);
+            let publication = prepare_recorded(&request, &mut census).unwrap();
+            assert!(census.route_cases.len() >= 25);
+            let work = &census.publication_work;
+            assert_eq!(
+                work.native_route_invariants.get(),
+                usize::from(!development)
+            );
+            let workers = work.projection_threads.borrow();
+            assert!(!workers.contains(&std::thread::current().id()));
+            assert_eq!(workers.len(), if threads == 1 { 0 } else { threads });
+            publication
+        };
+        let par = build(4);
+        let seq = build(1);
         assert_eq!(
-            census.publication_work.projection_threads.borrow().len(),
-            if threads == 1 { 0 } else { threads }
+            par.files, seq.files,
+            "parallel and sequential files must be byte-identical"
         );
-        publication
-    };
-    let par = build(4);
-    let seq = build(1);
-    assert_eq!(
-        par.files, seq.files,
-        "parallel and sequential files must be byte-identical"
-    );
-    assert_eq!(par.statuses, seq.statuses);
-    assert_eq!(par.closure, seq.closure);
-    assert_eq!(par.static_route_reasons, seq.static_route_reasons);
-    assert_eq!(par.long_list_hints, seq.long_list_hints);
+        assert_eq!(par.statuses, seq.statuses);
+        assert_eq!(par.closure, seq.closure);
+        assert_eq!(par.static_route_reasons, seq.static_route_reasons);
+        assert_eq!(par.long_list_hints, seq.long_list_hints);
+    }
 }
 
 #[cfg(debug_assertions)]

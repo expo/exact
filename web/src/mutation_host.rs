@@ -543,6 +543,7 @@ pub(super) fn transaction_with_requests(
 
 const LARGE_TABLE: usize = 128 * 1024;
 
+#[derive(Clone)]
 pub(crate) struct Inspector {
     declarations: String,
     asset: Option<String>,
@@ -578,7 +579,7 @@ impl Inspector {
     pub(crate) fn publish(
         self,
         files: &mut BTreeMap<String, Vec<u8>>,
-        scripts: BTreeMap<std::sync::Arc<String>, Vec<&str>>,
+        scripts: BTreeMap<std::sync::Arc<String>, Vec<String>>,
         reader: bool,
     ) {
         fn asset(files: &mut BTreeMap<String, Vec<u8>>, tag: &str, js: String) -> String {
@@ -622,7 +623,7 @@ impl Inspector {
                 }
             }
             for file in documents {
-                let html = files.get_mut(file).expect("projected document");
+                let html = files.get_mut(&file).expect("projected document");
                 html.reserve_exact(table.len() + script.len() + crate::output::DOCUMENT_END.len());
                 html.extend_from_slice(table.as_bytes());
                 html.extend_from_slice(script.as_bytes());

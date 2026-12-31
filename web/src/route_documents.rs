@@ -1,4 +1,4 @@
-//! Projects each route of a publication to its document. A release build of
+//! Projects each route of a publication to its document. A build of
 //! many routes splits them across threads. Each thread owns a plan and census.
 //! Results merge in route order.
 
@@ -63,6 +63,8 @@ pub(crate) struct Out {
     pub(crate) local_sites: Vec<bool>,
     /// The documents that can keep early presses or choices (`project_early`).
     pub(crate) early: BTreeSet<String>,
+    /// Equal scripts can come from different workers. Group them before choosing shared files.
+    pub(crate) development_scripts: BTreeMap<Arc<String>, Vec<String>>,
 }
 
 /// What only the sequential projection reads.
@@ -238,7 +240,6 @@ pub(crate) fn project(
         without_drawing,
         readers,
     } = alone;
-    let mut development_scripts = BTreeMap::<Arc<String>, Vec<&str>>::new();
     let mut tab_cache = BTreeMap::new();
     let mut list_hint_cache = list_hint::Cache::default();
     let can_share_url_reader =
@@ -654,10 +655,10 @@ pub(crate) fn project(
         let lang = texts::document(plan, census.lang.as_deref().filter(|_| !picker));
         // Group the finished scripts. Control hooks and launch code can differ by route.
         if census.defer_activation() {
-            development_scripts
+            out.development_scripts
                 .entry(std::mem::take(&mut page.activation))
                 .or_default()
-                .push(file);
+                .push(file.clone());
         }
         if !viewport.is_empty() {
             page.html.insert_str(0, &viewport);
@@ -799,13 +800,6 @@ pub(crate) fn project(
         }
         out.files.insert(file.clone(), html.into_bytes());
     }
-    if let Some(inspector) = census.inspector.take() {
-        inspector.publish(
-            &mut out.files,
-            development_scripts,
-            plan.facts.replies.enabled(),
-        );
-    }
     Ok(())
 }
 
@@ -820,6 +814,13 @@ pub(crate) fn project_early(
     without_drawing: Option<&plan::Plan<'_>>,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
+    if let Some(inspector) = census.inspector.take() {
+        inspector.publish(
+            &mut out.files,
+            std::mem::take(&mut out.development_scripts),
+            plan.facts.replies.enabled(),
+        );
+    }
     out.finish_styles(census);
     let mut early = std::mem::take(&mut out.early);
     let reported = |needs: &control::Needs| needs.early_presses.is_some();
@@ -940,7 +941,7 @@ pub(crate) fn project_again(
     Ok(())
 }
 
-/// Only independent release documents can run on different threads.
+/// Only independent documents can run on different threads.
 pub(crate) fn threads(
     plan: &plan::Plan<'_>,
     census: &census::Census,
@@ -961,7 +962,7 @@ pub(crate) fn threads(
     }
     let sequential = shared.routes.len() < 16
         || shared.edit_measure
-        || shared.options.development
+        || shared.options.development && !census.shares_view()
         || shared.options.fragment.is_some()
         || census.embed.is_some()
         || snapshot
@@ -1003,7 +1004,25 @@ pub(crate) fn project_parallel(
     threads: usize,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
+    // The first development document supplies the sites and inspector for every script.
+    let first = usize::from(shared.options.development);
+    if first != 0 {
+        let mut project_run = |docs, census: &mut census::Census| {
+            let alone = Alone {
+                snapshot: None,
+                without_drawing: None,
+                readers: &mut Default::default(),
+            };
+            project(shared, plan, census, docs, alone, out)
+        };
+        project_run(&routes[..first], census)?;
+        if census.inspector.is_none() {
+            return project_run(&routes[first..], census);
+        }
+    }
+    let routes = &routes[first..];
     let facts = plan.facts.worker();
+    let inspector = &census.inspector;
     let worker_census = census.worker();
     let raw: &exact_plan::Plan = plan;
     let (expansions, moved) = (plan.expansions, plan.moved);
@@ -1040,6 +1059,9 @@ pub(crate) fn project_parallel(
                     let locations = routes::CheckedLocations::checked(checked_locations.clone());
                     plan.locations = Some(&locations);
                     let mut census = worker_census();
+                    census.inspector.clone_from(inspector);
+                    // The route workers already use the available jobs.
+                    census.jobs.limit = Some(std::num::NonZeroUsize::MIN);
                     #[cfg(test)]
                     {
                         census.publication_work = plan.facts.publication_work.clone();
@@ -1067,7 +1089,7 @@ pub(crate) fn project_parallel(
     census.jobs.record("project", results.len());
     for (index, result) in results.into_iter().enumerate() {
         let (part, delta) = result?;
-        census.merge_worker(delta, index * chunk);
+        census.merge_worker(delta, first + index * chunk);
         out.merge(part);
     }
     Ok(())
@@ -1105,5 +1127,11 @@ impl Out {
             *seen |= selected;
         }
         self.early.extend(part.early);
+        for (script, documents) in part.development_scripts {
+            self.development_scripts
+                .entry(script)
+                .or_default()
+                .extend(documents);
+        }
     }
 }
