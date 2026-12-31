@@ -285,7 +285,7 @@ fn hover_reports_the_crossing_pointer() {
     assert_eq!(app.text("log"), "mouse");
     for bad in [
         "",
-        "20,20,40,130,0,0,97",
+        "20,20,40,130,0,0,49",
         "20,20,40,130,0,0,16",
         "20,20,40,130,0,0,1,2",
     ] {
@@ -340,6 +340,59 @@ fn hover_leave_reaches_only_a_mounted_handler() {
         if delivered {
             expected.push_str(&format!("false {buttons};"));
         }
+        assert_eq!(app.text("log"), expected);
+    }
+}
+
+#[cfg(all(
+    exact_android_canvas,
+    exact_event_facts,
+    exact_context_events,
+    exact_pointer_events
+))]
+#[test]
+fn contact_facts_reach_the_card_and_hover_names_the_card_itself() {
+    let plan = contract::compile(r#"component App:
+  state log = ""
+  action drag(e: PointerEvent):
+    log = `${e.target} ${e.width} ${e.height} ${e.movementX} ${e.movementY} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")}`
+  action over(inside: bool, e: PointerEvent):
+    log = `${e.target} ${e.width} ${e.movementX} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")}`
+  view:
+    column:
+      box id="card" testId="pad" width=160 height=80 hover=over pointerdown=drag pointermove=drag pointerup=drag contextmenu=drag:
+        box id="handle" width=60 height=40
+      text log testId="log"
+"#).unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    for bad in ["0,9,0,0", "6,NaN,0,0", "6,9,1,0", "6,9,0", "6,9,0,0,0"] {
+        assert!(!app.send(pad, DOWN, &format!("10,10,10,10,0.5,1,16|{bad}")));
+    }
+    for (kind, sample, expected) in [
+        (
+            NativeEvent::HoverEnter,
+            "10,10,10,10,0,0,384",
+            "card 1 0 true true",
+        ),
+        (
+            DOWN,
+            "10,10,10,10,0.5,1,80|6,9,0,0",
+            "handle 6 9 0 0 true false false",
+        ),
+        (
+            MOVE,
+            "13,8,13,8,0.5,1,400|5,7,3,-2",
+            "card 5 7 3 -2 false true true",
+        ),
+        (UP, "13,8,13,8,0,0,16", "card 1 1 0 0 false false false"),
+        (
+            NativeEvent::Contextmenu,
+            "10,10,10,10,0,0,464|6,9,0,0",
+            "handle 6 9 0 0 true true true",
+        ),
+    ] {
+        assert!(app.send(pad, kind, sample), "{kind:?}");
         assert_eq!(app.text("log"), expected);
     }
 }

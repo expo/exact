@@ -128,11 +128,14 @@ pub(super) fn parse_core_gesture_commit(
     parse_commit(kind, value, edge, names, false, |_| Vec::new())
 }
 
+const ANDROID_FACTS: bool = cfg!(all(exact_android_canvas, exact_event_facts));
+
 struct PointerFacts {
     hit: Option<[f64; 2]>,
     holder: Option<u32>,
     moved: [f64; 2],
-    diameter: f64,
+    size: [f64; 2],
+    scroll_lock: bool,
     flags: u8,
 }
 
@@ -146,9 +149,9 @@ impl PointerFacts {
         let mut fields = touch
             .split(',')
             .map(|v| v.parse::<f64>().ok().filter(|v| (*v as f32).is_finite()));
-        self.diameter = fields.next()??;
+        self.size = [fields.next()??; 2];
         self.moved = [fields.next()??, fields.next()??];
-        if self.diameter <= 0. || matches!(kind, PointerDown | Contextmenu) && self.moved != [0.; 2]
+        if self.size[0] <= 0. || matches!(kind, PointerDown | Contextmenu) && self.moved != [0.; 2]
         {
             return None;
         }
@@ -197,8 +200,24 @@ fn parse_commit(
                 return None;
             }
             let mut moved = [0.; 2];
-            let mut holder = None;
+            let mut size = [1.; 2];
             let mut value = value;
+            if ANDROID_FACTS && !hover {
+                if let Some((sample, contact)) = value.split_once('|') {
+                    let [width, height, dx, dy] = parse_n(contact, 4)?.try_into().ok()?;
+                    if ![width, height, dx, dy].into_iter().all(pixel)
+                        || width <= 0.
+                        || height <= 0.
+                        || matches!(kind, PointerDown | Contextmenu) && [dx, dy] != [0.; 2]
+                    {
+                        return None;
+                    }
+                    size = [width, height];
+                    moved = [dx, dy];
+                    value = sample;
+                }
+            }
+            let mut holder = None;
             if cfg!(exact_host_appkit) && exact_core_plan::EVENT_FACTS {
                 if value.len() > 256 {
                     return None;
@@ -275,25 +294,27 @@ fn parse_commit(
             } else {
                 [x, y]
             };
+            // Four modifiers, two device bits, Caps Lock, Num Lock and (on Android) Scroll Lock.
+            let max_flags = if ANDROID_FACTS {
+                511.
+            } else if cfg!(exact_host_appkit) {
+                255.
+            } else if hover && !android_hover
+                || cfg!(exact_touch_facts) && (contact || kind == Contextmenu)
+            {
+                111.
+            } else {
+                47.
+            };
             if !nums[..4].iter().copied().all(pixel)
                 || !(0.0..=1.0).contains(&pressure)
-                || !(0.0..=255.0).contains(&flags)
+                || !(0.0..=max_flags).contains(&flags)
                 || flags.fract() != 0.0
             {
                 return None;
             }
-            // Four modifier bits, then the device, then Caps Lock and Num Lock.
-            let flags = flags as u8;
-            let max_flags = if hover && !android_hover
-                || cfg!(exact_touch_facts) && (contact || kind == Contextmenu)
-            {
-                111
-            } else {
-                47
-            };
-            if !cfg!(exact_host_appkit) && flags > max_flags {
-                return None;
-            }
+            let scroll_lock = flags >= 256.;
+            let flags = flags as u16 as u8;
             let device = (flags >> 4) & 3;
             let pointer = *["mouse", "touch", "pen"].get(usize::from(device))?;
             let button = match (kind, buttons) {
@@ -302,7 +323,7 @@ fn parse_commit(
                 }
                 (Contextmenu, 0.0) if device != 0 => -1.0,
                 _ if device != 0
-                    && !(cfg!(exact_host_appkit) && device == 2)
+                    && !((cfg!(exact_host_appkit) || ANDROID_FACTS) && device == 2)
                     && (kind == Contextmenu || !cfg!(exact_pointer_events)) =>
                 {
                     return None
@@ -338,10 +359,13 @@ fn parse_commit(
                 None
             });
             let facts = PointerFacts {
-                hit: holder.is_none().then_some([x, y]),
+                hit: (holder.is_none()
+                    && (!ANDROID_FACTS || matches!(kind, PointerDown | Contextmenu)))
+                .then_some([x, y]),
                 holder,
                 moved,
-                diameter: 1.,
+                size,
+                scroll_lock,
                 flags,
             };
             #[cfg(exact_touch_facts)]
@@ -650,7 +674,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn pointer_fields(&self, target: Target, facts: PointerFacts) -> Vec<Value> {
         #[cfg(not(exact_core_no_std))]
-        if cfg!(exact_touch_facts) || cfg!(exact_host_appkit) && exact_core_plan::EVENT_FACTS {
+        if ANDROID_FACTS
+            || cfg!(exact_touch_facts)
+            || cfg!(exact_host_appkit) && exact_core_plan::EVENT_FACTS
+        {
             let session = self.session.as_ref().expect("mounted target");
             let node = facts.holder.unwrap_or(target.node);
             let inner = || Self::event_target(&self.view, session, node, facts.hit);
@@ -659,7 +686,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .optional_fields("PointerEvent")
                 .filter_map(|name| match name {
                     "isPrimary" | "characterRange" | "samples" => None,
-                    "width" | "height" => Some(Value::Number(facts.diameter)),
+                    "width" => Some(Value::Number(facts.size[0])),
+                    "height" => Some(Value::Number(facts.size[1])),
+                    r#"getModifierState("ScrollLock")"# if ANDROID_FACTS => {
+                        Some(Value::Bool(facts.scroll_lock))
+                    }
                     _ => Some(session.pointer_field(name, inner, facts.moved, facts.flags)),
                 })
                 .collect();

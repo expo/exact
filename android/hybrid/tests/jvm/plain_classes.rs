@@ -69,6 +69,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
         "PageKeyframesStubKt.class",
+        "PointerFactsStubKt.class",
         "PointerInputStubKt.class",
         "NativeSlotsStubKt.class",
         "SlottedChildStub.class",

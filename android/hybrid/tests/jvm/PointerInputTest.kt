@@ -96,7 +96,7 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
     /** [second] is the place of a finger with the id 1. [first] is the id of the finger at [x], [y]. */
     fun touch(
         action: Int, x: Int, y: Int, first: Int = 0, second: Pair<Int, Int>? = null, button: Int = 0,
-        flags: Int = 0, pen: Float? = null, keys: Int = 0,
+        flags: Int = 0, pen: Float? = null, keys: Int = 0, size: Pair<Float, Float>? = null,
     ) {
         time += 20
         val event = MotionEvent.obtain(1L, time, action, x * 2f, y * 2f, keys)
@@ -104,6 +104,7 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
         if (second != null) event.set("setSecondForTest", int to 1, float to second.first * 2f, float to second.second * 2f)
         event.set("setButtonForTest", int to button)
         event.set("setFlagsForTest", int to flags)
+        if (size != null) event.set("setSizeForTest", float to size.first, float to size.second)
         if (pen != null) event.set("setToolForTest", int to MotionEvent.TOOL_TYPE_STYLUS, float to pen)
         check(canvas.onTouchEvent(event) || action != MotionEvent.ACTION_DOWN) { "the canvas left a touch to others" }
         event.recycle()
@@ -202,6 +203,15 @@ internal fun testPointerInput(create: (SceneState, (Int) -> Unit, PointerReport)
     show()
     val held = "$TALK $DOWN 20.0,20.0,40.0,130.0,0.5,1,16"
     val taken = "$TALK $CANCEL 20.0,20.0,40.0,130.0,0,0,16"
+    touch(MotionEvent.ACTION_DOWN, 40, 130, keys = android.view.KeyEvent.META_CAPS_LOCK_ON, size = 18f to 12f)
+    touch(MotionEvent.ACTION_MOVE, 43, 128, keys = android.view.KeyEvent.META_NUM_LOCK_ON or android.view.KeyEvent.META_SCROLL_LOCK_ON, size = 14f to 10f)
+    touch(MotionEvent.ACTION_CANCEL, 43, 128)
+    expect(
+        "contact in dp and lock changes",
+        "$TALK $DOWN 20.0,20.0,40.0,130.0,0.5,1,80|6.0,9.0,0.0,0.0",
+        "$TALK $MOVE 23.0,18.0,43.0,128.0,0.5,1,400|5.0,7.0,3.0,-2.0",
+        "$TALK $CANCEL 23.0,18.0,43.0,128.0,0,0,400|5.0,7.0,0.0,0.0",
+    )
     holds(held)
     fingers(held)
     interruptions(held, taken)
@@ -216,13 +226,13 @@ private fun PointerRig.holds(held: String) {
     move(41, 130)
     up(42, 131)
     expect(
-        "hold and release, and one report for a place", held, "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16",
-        "$TALK $UP 22.0,21.0,42.0,131.0,0,0,16", "press $TALK",
+        "hold and release, and one report for a place", held, "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16|1.0,1.0,1.0,0.0",
+        "$TALK $UP 22.0,21.0,42.0,131.0,0,0,16|1.0,1.0,1.0,1.0", "press $TALK",
     )
     down(40, 130)
     move(300, 130)
     up(300, 130)
-    val along = "$TALK $MOVE 280.0,20.0,300.0,130.0,0.5,1,16"
+    val along = "$TALK $MOVE 280.0,20.0,300.0,130.0,0.5,1,16|1.0,1.0,260.0,0.0"
     expect("the page takes a sideways finger too", held, along, "$TALK $CANCEL 280.0,20.0,300.0,130.0,0,0,16")
     scene.nodes.getValue(TALK).motion = CanvasMotion(0, 0, 3, 0f, 0f, 1f, null)
     down(40, 130)
@@ -236,7 +246,7 @@ private fun PointerRig.holds(held: String) {
     move(40, 90)
     up(40, 90)
     expect(
-        "hold and scroll", held, "$TALK $MOVE 20.0,-10.0,40.0,100.0,0.5,1,16", "$TALK $CANCEL 20.0,-10.0,40.0,100.0,0,0,16",
+        "hold and scroll", held, "$TALK $MOVE 20.0,-10.0,40.0,100.0,0.5,1,16|1.0,1.0,0.0,-30.0", "$TALK $CANCEL 20.0,-10.0,40.0,100.0,0,0,16",
     )
     scene.nodes.getValue(PAGE).scrollY = 0f
 
@@ -291,8 +301,8 @@ private fun PointerRig.interruptions(held: String, taken: String) {
     interrupt("an element that leaves", held) { update(card = false) }
     show()
     interrupt("an update that changes nothing", held, "$TALK $UP 20.0,20.0,40.0,130.0,0,0,16", "press $TALK") { update() }
-    val moved = "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16"
-    interrupt("a move after a whole scene", held, moved, "$TALK $UP 20.0,20.0,40.0,130.0,0,0,16", "press $TALK") {
+    val moved = "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16|1.0,1.0,1.0,0.0"
+    interrupt("a move after a whole scene", held, moved, "$TALK $UP 20.0,20.0,40.0,130.0,0,0,16|1.0,1.0,-1.0,0.0", "press $TALK") {
         update()
         move(41, 130)
     }
@@ -333,7 +343,7 @@ private fun PointerRig.targets() {
     move(40, 230)
     up(40, 230)
     expect(
-        "touch-action=\"none\"", "$PAD $DOWN 20.0,30.0,40.0,330.0,0.5,1,16", "$PAD $MOVE 20.0,-70.0,40.0,230.0,0.5,1,16",
+        "touch-action=\"none\"", "$PAD $DOWN 20.0,30.0,40.0,330.0,0.5,1,16", "$PAD $MOVE 20.0,-70.0,40.0,230.0,0.5,1,16|1.0,1.0,0.0,-100.0",
         "$PAD $UP 20.0,-70.0,40.0,230.0,0,0,16",
     )
     requireHybridEquals(0f, scrolled, "the page stays")
@@ -352,7 +362,7 @@ private fun PointerRig.tools() {
     touch(MotionEvent.ACTION_MOVE, 41, 130, pen = 1.5f)
     touch(MotionEvent.ACTION_CANCEL, 41, 130, pen = 0f)
     expect(
-        "a pen", "$TALK $DOWN 20.0,20.0,40.0,130.0,0.25,1,33", "$TALK $MOVE 21.0,20.0,41.0,130.0,1.0,1,32",
+        "a pen", "$TALK $DOWN 20.0,20.0,40.0,130.0,0.25,1,33", "$TALK $MOVE 21.0,20.0,41.0,130.0,1.0,1,32|1.0,1.0,1.0,0.0",
         "$TALK $CANCEL 21.0,20.0,41.0,130.0,0,0,32",
     )
     touch(MotionEvent.ACTION_DOWN, 40, 130, button = MotionEvent.BUTTON_PRIMARY)
