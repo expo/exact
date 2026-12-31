@@ -320,8 +320,11 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
   for(let i=1,col=0;i<cols.length;i++){
     const spec=/*split-asks{*/routeSplitSpec(stack[i-1]/*field-panes{*/,panes/*}else{*//*}field-panes*/)/*}else{*/routeSplits[stack[i-1][1]]/*}split-asks*/;
     if(col<2&&spec&&/*split-reader{*/routeSplitOpen(spec,w,fold)/*}else{*/(fold||w>=spec[1])/*}split-reader*/){
-      const above=stack[i][1],below=stack[i-1][1];
-      if(routeRows.find(r=>r.name===above)?.anc?.includes(routeRows.findIndex(r=>r.name===below)))col++;
+      let row=routeRows.find(r=>r.name===stack[i][1]);
+      for(let n=routeRows.length;n--&&row?.up!=null;){
+        row=routeRows[row.up];
+        if(row.name===stack[i-1][1]){col++;break;}
+      }
     }
     cols[i]=col;
   }
