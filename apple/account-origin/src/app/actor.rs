@@ -19,7 +19,7 @@ struct Transport {
 }
 
 struct Body {
-    _relay: PendingHop<()>,
+    _task: PendingHop<()>,
     parts: mpsc::Receiver<Vec<u8>>,
     chunk: Cursor<Vec<u8>>,
 }
@@ -95,11 +95,11 @@ impl HttpTransport for Transport {
                 )?;
                 let body: Box<dyn Read> = match reader {
                     Some(reader) if status != 401 => {
-                        let (parts, relay) = reader.recv().map_err(|_| stopped())?;
-                        let hop = HttpCalls::start(&self.calls, || relay, |_| {})
+                        let (parts, task) = reader.recv().map_err(|_| stopped())?;
+                        let hop = HttpCalls::start(&self.calls, || task, |_| {})
                             .map_err(CarrierError::Transport)?;
                         Box::new(Body {
-                            _relay: hop,
+                            _task: hop,
                             parts,
                             chunk: Cursor::default(),
                         })

@@ -8,12 +8,9 @@ use std::os::unix::net::UnixStream;
 #[path = "../../src/url_session/relay.rs"]
 mod relay;
 
-pub(super) fn pin(
-    mut request: Request,
-    done: SendDone,
-) -> Option<(Request, SendDone, u16, Option<UnixStream>)> {
+pub(super) fn pin(mut request: Request, done: SendDone) -> Option<(Request, SendDone, u16)> {
     let Some(peer) = request.peer else {
-        return Some((request, done, 0, None));
+        return Some((request, done, 0));
     };
     let Ok((proxy, cancel)) = route(&mut request, peer) else {
         done(Answer::Failed {
@@ -22,7 +19,11 @@ pub(super) fn pin(
         });
         return None;
     };
-    Some((request, done, proxy, Some(cancel)))
+    let finish = move |answer| {
+        drop(cancel);
+        done(answer);
+    };
+    Some((request, Box::new(finish), proxy))
 }
 
 fn route(request: &mut Request, peer: SocketAddr) -> std::io::Result<(u16, UnixStream)> {

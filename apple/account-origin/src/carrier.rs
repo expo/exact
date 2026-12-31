@@ -23,7 +23,7 @@ pub struct Request {
     #[cfg(feature = "account-actor")]
     pub peer: Option<std::net::SocketAddr>,
     #[cfg(feature = "account-actor")]
-    pub stream: Option<exact_auth_door::ActorBody>,
+    pub stream: Option<(exact_auth_door::ActorBody, Box<dyn Send>)>,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,

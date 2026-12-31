@@ -111,7 +111,7 @@ impl Carrier for Host {
 
     fn send(&self, request: Request, done: SendDone) {
         #[cfg(feature = "account-actor")]
-        let (request, done, proxy, relay) = match crate::route::pin(request, done) {
+        let (request, done, proxy) = match crate::route::pin(request, done) {
             Some(hop) => hop,
             None => return,
         };
@@ -121,8 +121,6 @@ impl Carrier for Host {
                 done: Some(done),
                 #[cfg(feature = "account-actor")]
                 proxy,
-                #[cfg(feature = "account-actor")]
-                relay,
                 #[cfg(feature = "account-actor")]
                 stream: request
                     .stream
@@ -391,8 +389,6 @@ use reader::Stream;
 
 struct Pending {
     done: Option<SendDone>,
-    #[cfg(feature = "account-actor")]
-    relay: Option<std::os::unix::net::UnixStream>,
     #[cfg(feature = "account-actor")]
     stream: Option<Stream>,
     #[cfg(feature = "account-actor")]

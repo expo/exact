@@ -973,7 +973,7 @@ heard!.release!(heard!.context)
         headers: vec![],
         body: vec![],
     };
-    let (request, done, port, _relay) = route::pin(request, Box::new(|_| {})).unwrap();
+    let (request, done, port) = route::pin(request, Box::new(|_| {})).unwrap();
     assert_ne!(port, 0);
     let hello = std::thread::spawn(move || {
         let (mut socket, _) = target.accept().unwrap();

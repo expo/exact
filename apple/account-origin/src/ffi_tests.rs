@@ -107,8 +107,6 @@ fn an_answer_carries_its_headers_and_a_redirect_reaches_the_door() {
             #[cfg(feature = "account-actor")]
             proxy: 1234,
             #[cfg(feature = "account-actor")]
-            relay: None,
-            #[cfg(feature = "account-actor")]
             stream: None,
         };
         let done = Box::into_raw(Box::new(CarrierRequest(None, pending))).cast();

@@ -1,17 +1,21 @@
 //! Each URLSession delegate owns one producer. Only the door releases the head
-//! to the actor. The reader then owns the relay until EOF or cancellation.
+//! to the actor. The reader then owns the task until EOF or cancellation.
 use super::*;
 use std::sync::mpsc::{sync_channel, SyncSender};
 
 pub(super) struct Stream {
     channel: exact_auth_door::ActorBody,
+    task: Option<Box<dyn Send>>,
     parts: Option<SyncSender<Vec<u8>>>,
     bearer: Vec<u8>,
     held: Vec<u8>,
 }
 
 impl Stream {
-    pub(super) fn new(channel: exact_auth_door::ActorBody, headers: &[(String, String)]) -> Self {
+    pub(super) fn new(
+        (channel, task): (exact_auth_door::ActorBody, Box<dyn Send>),
+        headers: &[(String, String)],
+    ) -> Self {
         let bearer = headers.iter().find_map(|(name, value)| {
             name.eq_ignore_ascii_case("Authorization")
                 .then(|| value.strip_prefix("Bearer "))
@@ -19,6 +23,7 @@ impl Stream {
         });
         Self {
             channel,
+            task: Some(task),
             parts: None,
             bearer: bearer.unwrap_or_default().as_bytes().to_vec(),
             held: Vec::new(),
@@ -96,8 +101,8 @@ pub unsafe extern "C" fn exact_account_origin_part(
     let read = status != 401;
     if read {
         let (parts, body) = sync_channel(4);
-        let relay = pending.relay.take().unwrap();
-        if stream.channel.send((body, Box::new(relay))).is_err() {
+        let task = stream.task.take().unwrap();
+        if stream.channel.send((body, task)).is_err() {
             answer(Answer::Failed {
                 kind: FailureKind::Refused,
                 message: "Account request cancelled".into(),
@@ -117,7 +122,10 @@ pub unsafe extern "C" fn exact_account_origin_part(
 #[test]
 fn a_split_bearer_interrupts_the_body_before_its_prefix_leaves_the_host() {
     let (channel, _) = std::sync::mpsc::channel();
-    let mut stream = Stream::new(channel, &[("Authorization".into(), "Bearer abcdef".into())]);
+    let mut stream = Stream::new(
+        (channel, Box::new(())),
+        &[("Authorization".into(), "Bearer abcdef".into())],
+    );
     let (parts, body) = sync_channel(4);
     stream.parts = Some(parts);
     assert!(stream.write(b"hello ab"));
@@ -132,7 +140,7 @@ fn a_split_bearer_interrupts_the_body_before_its_prefix_leaves_the_host() {
 }
 
 #[test]
-fn the_head_releases_the_reader_and_cancelling_it_closes_the_relay() {
+fn the_head_releases_the_reader_and_cancelling_it_drops_the_task() {
     use std::io::Read;
     use std::os::unix::net::UnixStream;
     let (relay, mut peer) = UnixStream::pair().unwrap();
@@ -142,8 +150,7 @@ fn the_head_releases_the_reader_and_cancelling_it_closes_the_relay() {
     let pending = Pending {
         done: Some(Box::new(move |answer| send.send(answer).unwrap())),
         proxy: 0,
-        relay: Some(relay),
-        stream: Some(Stream::new(channel, &[])),
+        stream: Some(Stream::new((channel, Box::new(relay)), &[])),
     };
     let done = Box::into_raw(Box::new(CarrierRequest(None, pending))).cast();
     // SAFETY: One serial delegate borrows the request until its terminal callback.

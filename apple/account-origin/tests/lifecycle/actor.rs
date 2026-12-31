@@ -734,11 +734,8 @@ function follow(): AsyncIterator<number> {
             assert!(request.headers.iter().any(|(k, _)| k == "Authorization"));
             let (parts, body) = std::sync::mpsc::sync_channel(4);
             let (closed, stopped) = std::sync::mpsc::channel::<()>();
-            request
-                .stream
-                .unwrap()
-                .send((body, Box::new(closed)))
-                .unwrap();
+            let (stream, task) = request.stream.unwrap();
+            stream.send((body, Box::new((task, closed)))).unwrap();
             done(response(vec![], vec![]));
             for n in 1..=3 {
                 parts.send(vec![b'x']).unwrap();
@@ -754,6 +751,7 @@ function follow(): AsyncIterator<number> {
                 stopped.recv_timeout(Duration::from_secs(10)),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
             ));
+            assert!(host.carrier.cancels().contains(&request.id));
             // A pending read may still take the last bytes buffered by the delegate.
             let _ = parts.send(b"late".to_vec());
             drop(parts);
