@@ -13,7 +13,7 @@ use std::{
 };
 
 use exact_engine_carrier::contents;
-use exact_module_schema::local::linked;
+use exact_module_schema::local::{linked, variant::selected};
 
 /// A save only wakes the next metadata scan. The timer still covers nested
 /// and external inputs, deletions, unavailable watches and dropped events.
@@ -455,9 +455,24 @@ impl InputWatch {
             std::mem::swap(&mut self.seen, &mut self.scratch);
             self.remember();
             manual = false;
+            // Do not replace a running variant or its published page while its declaration is missing.
+            if let Some(why) = undeclared_variant(&self.root) {
+                eprintln!("exact dev: {why}");
+                return;
+            }
             build(self);
         }
     }
+}
+
+/// A build reports any other mistake in `app.json`.
+fn undeclared_variant(root: &Path) -> Option<String> {
+    let name = contract::variant()?;
+    let json = match fs::read(root.join("app.json")) {
+        Ok(raw) => serde_json::from_slice(&raw).ok()?,
+        Err(_) => serde_json::Value::Null,
+    };
+    selected(&json["variants"], &name).err()
 }
 
 fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {

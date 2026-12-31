@@ -14,13 +14,16 @@ use std::{
 
 mod instances;
 mod pictures;
-use {instances::Instances, pictures::Kept};
+use {
+    instances::{Instances, Room},
+    pictures::Kept,
+};
 
 pub const PAGE_WGSL: &str = include_str!("page.wgsl");
 
 const STRIDE: u32 = 108;
-/// How many vectors hold the places of a page. Every device's uniform buffers hold this many
-/// after the viewport.
+/// How many vectors hold the places of a page's instances, or of as many as have no more. Every
+/// device's uniform buffers hold this many after the viewport.
 const PLACES: usize = 1023;
 const UNIFORM: u64 = 16 * (1 + PLACES as u64);
 /// A pass can take its places from any multiple of this in the uniform buffer.
@@ -176,7 +179,8 @@ impl Shadow {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Shows {
     None,
-    Atlas,
+    /// By its index in the atlas.
+    Atlas(usize),
     Picture(RasterKey),
     /// What was drawn of a fade, by its index in the page.
     Fade(usize),
@@ -226,12 +230,12 @@ pub(crate) struct Mark {
     pub hash: u64,
 }
 
-/// The texture that a range of instances shows a part of: a picture by its handle, or a sheet by its
-/// index. `Any` is for those that show none, which draw with whatever texture is bound.
+/// The texture that a range of instances shows a part of: a picture by its handle, or a texture of the
+/// atlas or a sheet by its index. `Any` is for those that show none, which draw with whatever texture is bound.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Texels {
     Any,
-    Atlas,
+    Atlas(usize),
     Picture(u32),
     Sheet(usize),
 }
@@ -294,11 +298,12 @@ pub struct Renderer {
     /// The instance buffer's handle and how many quads it holds. A larger list takes a new
     /// buffer, because a destroyed handle cannot be used again.
     buffer: Option<(u32, u32)>,
+    next_buffer: u32,
     ready: bool,
     pub(crate) atlas: Atlas,
-    /// The handle and side of the atlas's texture. A texture, its view and the bind group that
-    /// shows it share one handle.
-    texture: Option<(u32, u32)>,
+    /// The handle and side of each of the atlas's textures. A texture, its view and the bind group that
+    /// shows it to the first room share one handle.
+    textures: Vec<(u32, u32)>,
     pictures: QuickMap<RasterKey, Kept>,
     /// How many times [`Self::forget`] was called.
     forgets: u64,
@@ -306,10 +311,12 @@ pub struct Renderer {
     /// The number of what [`Self::show`] was given last, which no other renderer's has.
     pub(crate) drawing: u64,
     pub(crate) groups: Vec<Group>,
-    /// The groups that the page draws in, and those with rounded clips that cut them, in the
-    /// order of the uniform buffer.
-    slots: Vec<usize>,
-    rounds: Vec<usize>,
+    /// All instances, in one room unless the places of the page are more than a uniform buffer holds.
+    rooms: Vec<Room>,
+    /// The uniform buffer of each room: its handle, and its bytes as last written.
+    uniforms: Vec<(u32, Vec<u8>)>,
+    /// The bind group that shows a texture to a room after the first.
+    binds: QuickMap<(usize, u32), u32>,
     pub(crate) chunks: Vec<Chunk>,
     pub(crate) covers: Vec<Cover>,
     pub(crate) marks: Vec<Mark>,
@@ -325,8 +332,6 @@ pub struct Renderer {
     returned: Vec<u32>,
     /// An empty frame that holds memory.
     spare: Frame,
-    /// The uniform buffer's bytes as last written.
-    uniform: Vec<u8>,
 }
 
 /// The use of a texture that the CPU writes.
@@ -424,16 +429,18 @@ impl Renderer {
             packs: false,
             from: 0,
             buffer: None,
+            next_buffer: first_handle,
             ready: false,
             atlas: Atlas::new(SIDES[0]),
-            texture: None,
+            textures: vec![],
             pictures: QuickMap::default(),
             forgets: 0,
             next_texture: first_handle,
             drawing: 0,
             groups: vec![],
-            slots: vec![],
-            rounds: vec![],
+            rooms: vec![Room::default()],
+            uniforms: vec![],
+            binds: QuickMap::default(),
             chunks: vec![],
             covers: vec![],
             marks: vec![],
@@ -444,7 +451,6 @@ impl Renderer {
             instances: None,
             returned: vec![],
             spare: EMPTY,
-            uniform: vec![],
         }
     }
 
@@ -483,8 +489,8 @@ impl Renderer {
         shown.collect()
     }
 
-    /// Draws `page` from the next frame on. Fails, and then draws no page, when it has too many
-    /// groups or its glyphs and vectors are more than the largest atlas holds.
+    /// Draws `page` from the next frame on. Fails, and then draws no page, when more rounded boxes cut
+    /// one thing than a uniform buffer holds, or when a mask is larger than a texture.
     pub fn show(&mut self, page: &Page) -> Result<(), String> {
         self.drawing = DRAWINGS.fetch_add(1, Ordering::Relaxed);
         self.chunks.clear();
@@ -494,23 +500,10 @@ impl Renderer {
         self.instances = None;
         self.groups.clone_from(&page.groups);
         let made = self.instances(page)?;
-        self.slots = made.slots;
-        self.rounds.clear();
-        let mut seen = vec![false; page.groups.len()];
-        for slot in &self.slots {
-            let around = |group: &usize| Some(page.groups[*group].within);
-            self.rounds.extend(
-                std::iter::successors(Some(*slot), around)
-                    .take_while(|group| *group != 0 && !std::mem::replace(&mut seen[*group], true))
-                    .filter(|group| page.groups[*group].corners != Corners::default()),
-            );
+        if made.rooms.iter().any(|room| room.places() > PLACES) {
+            return Err("more rounded boxes in each other cut one thing than the uniform renderer has room for; fix: take rounded corners from some of them".into());
         }
-        let (cut, round) = (self.slots.len(), self.rounds.len());
-        if 2 * cut + 4 * round > PLACES {
-            return Err(format!(
-                "the page has {cut} boxes that scroll or cut their content and {round} that are rounded, more than the uniform renderer has room for; fix: draw this page with the platform's renderer",
-            ));
-        }
+        self.rooms = made.rooms;
         self.chunks = made.chunks;
         self.covers = made.covers;
         self.marks = made.marks;
@@ -538,10 +531,6 @@ impl Renderer {
         let mut seen = QuickSet::default();
         near.retain(|(_, key)| seen.insert(*key));
         near.into_iter().map(|(_, key)| key).collect()
-    }
-
-    fn handle<K>(&self) -> Handle<K> {
-        Handle::new(self.first_handle, 1)
     }
 
     /// The frame that clears `target` to `background`, an opaque colour, and draws the page
@@ -620,7 +609,7 @@ impl Renderer {
         for index in std::mem::take(&mut self.outgrown) {
             destroy(frame, index);
         }
-        let texture = self.texture(frame);
+        self.make_textures(frame);
         for (place, mask) in std::mem::take(&mut self.masks) {
             let bytes = append(frame, &mask.coverage);
             let region = Rect {
@@ -629,8 +618,8 @@ impl Renderer {
                 width: mask.width,
                 height: mask.height,
             };
-            let write =
-                Command::WriteTexture(Handle::new(texture, 1), region, bytes, mask.width, 0);
+            let texture = Handle::new(self.textures[place.texture].0, 1);
+            let write = Command::WriteTexture(texture, region, bytes, mask.width, 0);
             frame.commands.push(write);
         }
         if let Some(data) = self.instances.take().filter(|data| !data.is_empty()) {
@@ -692,25 +681,29 @@ impl Renderer {
         frame: &mut Frame,
         tiles: Vec<(Handle<TextureView>, [u32; 2], Vec<Placed>, Pass)>,
     ) {
-        let vectors = 1 + 2 * self.slots.len() + 4 * self.rounds.len();
-        let step = (16 * vectors as u64).next_multiple_of(STEP);
-        // The buffer has room for all that begin in its first half.
+        let vectors = self.rooms.iter().map(|room| 1 + room.places()).max();
+        let step = (16 * vectors.unwrap_or(1) as u64).next_multiple_of(STEP);
+        // Each buffer has room for all that begin in its first half.
         if !self.packs || tiles.len() < 2 || (tiles.len() as u64 - 1) * step > UNIFORM {
             for (view, sides, within, pass) in tiles {
                 self.encode(frame, view, sides.map(|side| side as f32), &within, pass);
             }
             return;
         }
+        self.make_uniforms(frame);
         for (nth, (_, sides, within, _)) in tiles.iter().enumerate() {
-            let places = self.places(sides.map(|side| side as f32), within);
-            let bytes = append(frame, &places);
-            frame.commands.push(Command::WriteBuffer {
-                buffer: self.handle(),
-                offset: nth as u64 * step,
-                bytes,
-            });
-            if nth == 0 {
-                self.uniform = places;
+            for room in 0..self.rooms.len() {
+                let places = self.places(room, sides.map(|side| side as f32), within);
+                let bytes = append(frame, &places);
+                let uniform = &mut self.uniforms[room];
+                frame.commands.push(Command::WriteBuffer {
+                    buffer: Handle::new(uniform.0, 1),
+                    offset: nth as u64 * step,
+                    bytes,
+                });
+                if nth == 0 {
+                    uniform.1 = places;
+                }
             }
         }
         for (nth, (view, sides, _, pass)) in tiles.into_iter().enumerate() {
@@ -723,6 +716,7 @@ impl Renderer {
 
     pub(crate) fn draw_sheets(&mut self, frame: &mut Frame, screen: [f32; 2], sheets: Vec<Draws>) {
         self.make_sheets(frame, sheets.len(), screen.map(|side| side as u32));
+        self.bind_rooms(frame);
         for (sheet, draws) in sheets.into_iter().enumerate().rev() {
             let view = Handle::new(self.sheets[sheet].0, 1);
             self.draw_into(frame, view, [0; 4], Some(screen), draws);
@@ -807,12 +801,11 @@ impl Renderer {
         let Some((buffer, holds)) = self.buffer else {
             return;
         };
-        let (mut bound, mut with, mut has_buffer) = (None, None, false);
+        let (mut bound, mut shown, mut with, mut has_buffer) = (None, None, None, false);
         let buffer = Handle::new(buffer, 1);
-        let atlas = self.texture.map_or(0, |(index, _)| index);
         let named = |texels| match texels {
             Texels::Any => None,
-            Texels::Atlas => Some(atlas),
+            Texels::Atlas(nth) => Some(self.textures[nth].0),
             Texels::Picture(index) => Some(index),
             Texels::Sheet(sheet) => Some(self.sheets[sheet].0),
         };
@@ -822,53 +815,128 @@ impl Renderer {
             }
             // A box takes the texture that is bound, or else the first one that will be.
             let next = || draws.iter().find_map(|(texels, ..)| named(*texels));
-            let texture = named(texels).or(bound).or_else(next).unwrap_or(atlas);
+            let texture = named(texels).or(bound).or_else(next);
+            let texture = texture.unwrap_or(self.textures[0].0);
+            bound = Some(texture);
             reads.push(texture);
             let (pipeline, vertices) = part.drawn();
             if with.replace(pipeline) != Some(pipeline) {
                 commands.push(Command::SetPipeline(Handle::new(self.kit + pipeline, 1)));
             }
-            if bound.replace(texture) != Some(texture) {
-                let group = Handle::new(texture, 1);
-                commands.push(match self.packs {
-                    true => Command::SetBindGroupOffsets(0, group, vec![self.from]),
-                    false => Command::SetBindGroup(0, group),
-                });
+            for (group, Range { start, end }) in self.in_rooms(texture, start..end) {
+                if shown.replace(group) != Some(group) {
+                    let group = Handle::new(group, 1);
+                    commands.push(match self.packs {
+                        true => Command::SetBindGroupOffsets(0, group, vec![self.from]),
+                        false => Command::SetBindGroup(0, group),
+                    });
+                }
+                let instances = if self.base_instance {
+                    if !std::mem::replace(&mut has_buffer, true) {
+                        let bytes = u64::from(holds * STRIDE);
+                        commands.push(Command::SetVertexBuffer(0, buffer, 0, bytes));
+                    }
+                    Span { start, end }
+                } else {
+                    let [offset, bytes] =
+                        [start, end - start].map(|count| u64::from(count * STRIDE));
+                    commands.push(Command::SetVertexBuffer(0, buffer, offset, bytes));
+                    Span {
+                        start: 0,
+                        end: end - start,
+                    }
+                };
+                commands.push(Command::Draw(
+                    Span {
+                        start: 0,
+                        end: vertices,
+                    },
+                    instances,
+                ));
             }
-            let instances = if self.base_instance {
-                if !std::mem::replace(&mut has_buffer, true) {
-                    let bytes = u64::from(holds * STRIDE);
-                    commands.push(Command::SetVertexBuffer(0, buffer, 0, bytes));
-                }
-                Span { start, end }
-            } else {
-                let [offset, bytes] = [start, end - start].map(|count| u64::from(count * STRIDE));
-                commands.push(Command::SetVertexBuffer(0, buffer, offset, bytes));
-                Span {
-                    start: 0,
-                    end: end - start,
-                }
-            };
-            commands.push(Command::Draw(
-                Span {
-                    start: 0,
-                    end: vertices,
-                },
-                instances,
-            ));
         }
     }
 
-    /// What the shader reads of the places of the groups on a target of this size.
-    fn places(&self, screen: [f32; 2], placed: &[Placed]) -> Vec<u8> {
-        let mut now = Vec::with_capacity(self.uniform.len());
+    /// The parts of a range of instances that are in one room each, with the bind group that shows the
+    /// texture there.
+    fn in_rooms(
+        &self,
+        texture: u32,
+        Range { start, end }: Range<u32>,
+    ) -> impl Iterator<Item = (u32, Range<u32>)> {
+        let after = self.rooms.partition_point(|room| room.first <= start);
+        let rooms = after - 1..self.rooms.len();
+        let rooms = rooms.take_while(move |room| self.rooms[*room].first < end);
+        rooms.map(move |room| {
+            let next = self.rooms.get(room + 1).map_or(end, |next| next.first);
+            let group = match room {
+                0 => texture,
+                _ => self.binds[&(room, texture)],
+            };
+            (group, start.max(self.rooms[room].first)..end.min(next))
+        })
+    }
+
+    /// Makes the bind groups that show every texture to each room after the first, and ends those that
+    /// show one that has ended.
+    fn bind_rooms(&mut self, frame: &mut Frame) {
+        if self.rooms.len() == 1 && self.binds.is_empty() {
+            return;
+        }
+        let atlas = self.textures.iter().map(|(index, _)| *index);
+        let sheets = self.sheets.iter().map(|(index, _)| *index);
+        let pictures = self.pictures.values().filter(|kept| kept.is_made());
+        let pictures = pictures.map(|kept| kept.texture);
+        let mut textures: Vec<u32> = atlas.chain(sheets).chain(pictures).collect();
+        textures.sort_unstable();
+        let rooms = self.rooms.len();
+        let ended = self.binds.extract_if(|(room, texture), _| {
+            *room >= rooms || textures.binary_search(texture).is_err()
+        });
+        let mut ended: Vec<u32> = ended.map(|(_, group)| group).collect();
+        ended.sort_unstable();
+        let end = |group| Command::Destroy(Kind::BindGroup, Handle::new(group, 1));
+        frame.commands.extend(ended.into_iter().map(end));
+        for room in 1..rooms {
+            for texture in &textures {
+                if self.binds.contains_key(&(room, *texture)) {
+                    continue;
+                }
+                let group = self.next_texture;
+                self.next_texture += 1;
+                self.binds.insert((room, *texture), group);
+                frame.commands.push(self.bind(group, *texture, room));
+            }
+        }
+    }
+
+    /// Makes a bind group that shows a texture to a room.
+    fn bind(&self, group: u32, texture: u32, room: usize) -> Command {
+        let uniform = Handle::new(self.uniforms[room].0, 1);
+        let resources = [
+            BindingResource::Buffer(uniform, 0, UNIFORM),
+            BindingResource::Texture(Handle::new(texture, 1)),
+        ];
+        let bindings = (0..).zip(resources);
+        let bindings = bindings.map(|(binding, resource)| Binding { binding, resource });
+        Command::CreateBindGroup(
+            Handle::new(group, 1),
+            Handle::new(self.kit, 1),
+            bindings.collect(),
+        )
+    }
+
+    /// What the shader reads of the places of a room's groups on a target of this size.
+    fn places(&self, room: usize, screen: [f32; 2], placed: &[Placed]) -> Vec<u8> {
+        let Room { slots, rounds, .. } = &self.rooms[room];
+        let mut now = Vec::with_capacity(self.uniforms[room].1.len());
         let mut write = |values: [f32; 4]| now.extend(values.iter().flat_map(|v| v.to_le_bytes()));
         write([screen[0], screen[1], 0., 0.]);
         let mut starts = vec![0.; placed.len()];
-        for (nth, round) in self.rounds.iter().enumerate() {
-            starts[*round] = (2 * self.slots.len() + 4 * nth) as f32;
+        for (nth, round) in rounds.iter().enumerate() {
+            starts[*round] = (2 * slots.len() + 4 * nth) as f32;
         }
-        for slot in &self.slots {
+        for slot in slots {
             let Placed {
                 offset,
                 clip,
@@ -878,7 +946,7 @@ impl Renderer {
             write([offset[0], offset[1], starts[round], 0.]);
             write(clip);
         }
-        for round in &self.rounds {
+        for round in rounds {
             let Corners { x, y } = self.groups[*round].corners;
             let Placed { edges, next, .. } = placed[*round];
             for part in [edges, x, y, [starts[next], 0., 0., 0.]] {
@@ -888,24 +956,27 @@ impl Renderer {
         now
     }
 
-    /// Writes what differs from the uniform buffer's present bytes.
+    /// Writes what differs from the present bytes of the uniform buffers.
     pub(crate) fn place(&mut self, frame: &mut Frame, screen: [f32; 2], placed: &[Placed]) {
-        let now = self.places(screen, placed);
-        self.uniform.resize(now.len(), 0xff);
-        let differs =
-            |at: &usize| now[at * 16..at * 16 + 16] != self.uniform[at * 16..at * 16 + 16];
-        let vectors = 0..now.len() / 16;
-        let Some(first) = vectors.clone().find(differs) else {
-            return;
-        };
-        let last = vectors.rev().find(differs).unwrap_or(first);
-        let bytes = append(frame, &now[first * 16..last * 16 + 16]);
-        frame.commands.push(Command::WriteBuffer {
-            buffer: self.handle(),
-            offset: first as u64 * 16,
-            bytes,
-        });
-        self.uniform = now;
+        self.make_uniforms(frame);
+        for room in 0..self.rooms.len() {
+            let now = self.places(room, screen, placed);
+            let (buffer, bytes) = &mut self.uniforms[room];
+            bytes.resize(now.len(), 0xff);
+            let differs = |at: &usize| now[at * 16..at * 16 + 16] != bytes[at * 16..at * 16 + 16];
+            let vectors = 0..now.len() / 16;
+            let Some(first) = vectors.clone().find(differs) else {
+                continue;
+            };
+            let last = vectors.rev().find(differs).unwrap_or(first);
+            *bytes = now;
+            let bytes = append(frame, &bytes[first * 16..last * 16 + 16]);
+            frame.commands.push(Command::WriteBuffer {
+                buffer: Handle::new(*buffer, 1),
+                offset: first as u64 * 16,
+                bytes,
+            });
+        }
     }
 
     /// The uppermost box among `instances` that covers the screen.
@@ -992,7 +1063,7 @@ impl Renderer {
             };
             let texels = match chunk.shows {
                 Shows::None => Some(Texels::Any),
-                Shows::Atlas => Some(Texels::Atlas),
+                Shows::Atlas(nth) => Some(Texels::Atlas(nth)),
                 Shows::Picture(key) => {
                     let known = self.pictures.get(&key);
                     known.map(|kept| Texels::Picture(kept.texture))
@@ -1046,7 +1117,8 @@ impl Renderer {
     }
 
     /// The page's instances, with a place in the atlas for every mask. An atlas that is full starts
-    /// again, with twice the side while it can grow, holding these masks alone.
+    /// again, with twice the side while it can grow, holding these masks alone. One of the largest side
+    /// that does not hold them has more textures.
     fn instances<'a>(&mut self, page: &'a Page) -> Result<Instances<'a>, String> {
         if self.atlas.masks.is_empty() {
             let has_mask = |item: &&Item| !matches!(item, Item::Quad(_) | Item::Image(_));
@@ -1056,34 +1128,41 @@ impl Renderer {
         }
         let [.., largest] = SIDES;
         let next = largest.min(self.atlas.side * 2);
-        let mut sides = SIDES.into_iter().filter(|side| *side >= next);
+        let one = self.atlas.textures() == 1;
+        let mut sides = SIDES.into_iter().filter(|side| one && *side >= next);
         loop {
             if let Some(made) = Instances::of(page, &mut self.atlas, &mut self.masks) {
+                self.atlas.close();
                 return Ok(made);
             }
             self.masks.clear();
-            let side = sides.next();
-            self.atlas = Atlas::new(side.unwrap_or(next));
-            if side.is_none() {
-                return Err("the glyphs and vectors of this page are more than the largest atlas holds; fix: draw this page with the platform's renderer".into());
+            let failed = self.atlas.is_open();
+            self.atlas = match sides.next() {
+                Some(side) => Atlas::new(side),
+                None => Atlas::open(largest),
+            };
+            if failed {
+                return Err("a letter or a part of a vector is larger than a texture of the uniform renderer; fix: draw this page with the platform's renderer".into());
             }
         }
     }
 
-    /// The handle of the atlas's texture, made again when the atlas has grown.
-    fn texture(&mut self, frame: &mut Frame) -> u32 {
+    /// Makes the atlas's textures, again when the atlas has grown.
+    fn make_textures(&mut self, frame: &mut Frame) {
         let used = !self.atlas.masks.is_empty();
         let side = if used { self.atlas.side } else { 1 };
-        match self.texture {
-            Some((index, made)) if made == side => return index,
-            Some((index, _)) => destroy(frame, index),
-            None => {}
+        let count = self.atlas.textures();
+        let same = self.textures.first().is_some_and(|(_, made)| *made == side);
+        let kept = if same { count } else { 0 };
+        for (index, _) in self.textures.drain(kept.min(self.textures.len())..) {
+            destroy(frame, index);
         }
-        let index = self.next_texture;
-        self.next_texture += 1;
-        self.texture = Some((index, side));
-        self.create_texture(frame, index, [side; 2], Format::R8Unorm, WRITTEN, None);
-        index
+        while self.textures.len() < count {
+            let index = self.next_texture;
+            self.next_texture += 1;
+            self.textures.push((index, side));
+            self.create_texture(frame, index, [side; 2], Format::R8Unorm, WRITTEN, None);
+        }
     }
 
     /// Makes a texture, its view and the bind group that shows it.
@@ -1111,20 +1190,7 @@ impl Renderer {
         frame.commands.extend(initial);
         frame.commands.extend([
             Command::CreateTextureView(view, Handle::new(index, 1)),
-            Command::CreateBindGroup(
-                Handle::new(index, 1),
-                Handle::new(self.kit, 1),
-                vec![
-                    Binding {
-                        binding: 0,
-                        resource: BindingResource::Buffer(self.handle(), 0, UNIFORM),
-                    },
-                    Binding {
-                        binding: 1,
-                        resource: BindingResource::Texture(view),
-                    },
-                ],
-            ),
+            self.bind(index, index, 0),
         ]);
     }
 
@@ -1138,8 +1204,8 @@ impl Renderer {
                 .commands
                 .push(Command::Destroy(Kind::Buffer, Handle::new(index, 1)));
         }
-        // The uniform buffer has the first handle.
-        let index = self.buffer.map_or(self.first_handle, |(index, _)| index) + 1;
+        let index = self.next_buffer;
+        self.next_buffer += 1;
         let holds = count.next_power_of_two().max(64);
         self.buffer = Some((index, holds));
         frame.commands.push(Command::CreateBuffer(
@@ -1152,14 +1218,24 @@ impl Renderer {
         Handle::new(index, 1)
     }
 
-    fn create(&self, frame: &mut Frame) {
-        frame.commands.push(Command::CreateBuffer(
-            self.handle(),
-            BufferDesc {
-                size: UNIFORM << u32::from(self.packs),
-                usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
-            },
-        ));
+    /// Makes the uniform buffers of the rooms that have none.
+    fn make_uniforms(&mut self, frame: &mut Frame) {
+        while self.uniforms.len() < self.rooms.len() {
+            let buffer = self.next_buffer;
+            self.next_buffer += 1;
+            self.uniforms.push((buffer, vec![]));
+            frame.commands.push(Command::CreateBuffer(
+                Handle::new(buffer, 1),
+                BufferDesc {
+                    size: UNIFORM << u32::from(self.packs),
+                    usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
+                },
+            ));
+        }
+    }
+
+    fn create(&mut self, frame: &mut Frame) {
+        self.make_uniforms(frame);
         if self.kit == self.first_handle {
             Self::make(frame, self.key, self.format, self.kit, self.packs);
         }

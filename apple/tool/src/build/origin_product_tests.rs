@@ -914,7 +914,7 @@ fn build_seed(app: &str, origin: bool, out: &Path, edit: &LinkEdit<'_>) -> Resul
     )
 }
 
-fn build_seed_of(
+pub(super) fn build_seed_of(
     app: &str,
     source: &Path,
     origin: bool,

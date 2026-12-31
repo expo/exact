@@ -24,7 +24,7 @@ fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> Strin
 
 #[test]
 fn runners_that_lack_a_rule_have_a_different_protocol() {
-    for rule in ["setMode", "hover records"] {
+    for rule in ["setMode", "hover records", "popover panels and submenus"] {
         let mut earlier = STANDARD.to_vec();
         earlier.retain(|&entry| entry != rule);
         for runner in [Runner::Plain, Runner::Standard] {

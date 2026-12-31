@@ -237,6 +237,7 @@ impl Uniform {
             links: &made.links,
             faded: &faded,
             looks: &self.looks,
+            role: &roles(palette),
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
@@ -296,13 +297,18 @@ impl Uniform {
     }
 }
 
+/// The light and the dark form of a colour of the platform's, which this palette has for one of them.
+fn roles(palette: Palette) -> impl Fn(u32) -> Option<[u32; 2]> + Copy {
+    move |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    }
+}
+
 /// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
 fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     let scene = host.snapshot();
-    let role = |role| {
-        let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
-    };
+    let role = roles(palette);
     let mut looks = uniform::hovered(scene, role);
     for (node, meta) in &host.companion().nodes {
         if let Some(held) = meta.held.as_deref() {

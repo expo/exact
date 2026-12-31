@@ -180,11 +180,14 @@ pub fn protocol_routes(app: &Path) -> Result<BTreeMap<String, String>, String> {
 
 pub(super) fn read_manifest(app: &Path) -> Result<Value, String> {
     let path = app.join("app.json");
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Value::Null);
-    }
-    serde_json::from_slice(&fs::read(child(app, "app.json")?).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    let mut json = if path.try_exists().map_err(|e| e.to_string())? {
+        let bytes = fs::read(child(app, "app.json")?).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
+    } else {
+        Value::Null
+    };
+    super::variant::apply_variant(&mut json)?;
+    Ok(json)
 }
 
 fn routes(manifest: &Value) -> Result<BTreeMap<String, String>, String> {
