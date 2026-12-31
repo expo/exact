@@ -217,23 +217,28 @@ impl Delivery {
             if !has_stream_files(&root, &name)? {
                 let lock = self.transaction()?;
                 match record::read_boot(&self.root, self.owner) {
-                    Err(Error::StoreOwner) => {}
+                    Ok(None) if self.checkpoint_owner()?.is_some_and(|o| o != self.owner) => {}
+                    Err(Error::StoreOwner) => {
+                        // A damaged boot owner alone must never reset trust floors.
+                        let owner = self.checkpoint_owner()?.ok_or(Error::MissingTrust)?;
+                        record::read_boot(&self.root, owner)?.ok_or(Error::LaunchRecord)?;
+                    }
                     result => return Ok((lock, result?)),
                 }
-                // Keep the original stream in place. A damaged boot owner alone
-                // must never give the current stream fresh trust floors.
-                let (checkpoint, _) = record::Checkpoint::read::<TrustCheckpoint>(
-                    &self.root.join("trust.json"),
-                    record::TRUST_BYTES,
-                )?
-                .ok_or(Error::MissingTrust)?;
-                record::read_boot(&self.root, checkpoint.owner)?.ok_or(Error::LaunchRecord)?;
                 root.ensure(&name)?;
             }
             self.root.push(name);
         }
         let lock = self.transaction()?;
         Ok((lock, record::read_boot(&self.root, self.owner)?))
+    }
+
+    fn checkpoint_owner(&self) -> Result<Option<BlobDigest>> {
+        let path = self.root.join("trust.json");
+        Ok(
+            record::Checkpoint::read::<TrustCheckpoint>(&path, record::TRUST_BYTES)?
+                .map(|(checkpoint, _)| checkpoint.owner),
+        )
     }
 
     fn embedded_boot(&self) -> BootRecord {

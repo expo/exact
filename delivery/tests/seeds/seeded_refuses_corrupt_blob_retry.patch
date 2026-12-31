@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -1124,7 +1124,7 @@
+@@ -1129,7 +1129,7 @@
          };
          match verify_blob(file, blob) {
              Ok(()) => Ok(true),

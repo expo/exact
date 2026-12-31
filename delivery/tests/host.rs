@@ -76,9 +76,11 @@ mod host_session {
         plan: &[u8],
     ) -> ReleaseId {
         let signed = fixture.signed(sequence, &fixture.manifest(&[("main.plan", plan)]));
-        let (id, missing) = session
-            .stage_metadata_json(&metadata(&signed), NOW)
-            .unwrap();
+        stage_signed(session, &signed, plan)
+    }
+
+    fn stage_signed(session: &mut HostSession, signed: &Signed, plan: &[u8]) -> ReleaseId {
+        let (id, missing) = session.stage_metadata_json(&metadata(signed), NOW).unwrap();
         assert_eq!(missing, vec![common::blob(plan)]);
         session
             .stage_blob_reader(id, missing[0].sha256, plan)
@@ -228,6 +230,53 @@ mod host_session {
         assert!(!app.dir.path().join("blobs").exists());
         app.root.domain = first;
         assert_eq!(app.open().quarantined().unwrap()[0].release, bad);
+    }
+
+    #[test]
+    fn a_foreign_checkpoint_alone_reserves_the_original_store() {
+        let mut app = Fixture::new();
+        drop(app.open());
+        let root = app.dir.path();
+        let trust = app.trust();
+        for name in ["record.json", "initialized"] {
+            std::fs::remove_file(root.join(name)).unwrap();
+        }
+        app.root.domain = "second.app".into();
+        assert_eq!(asset(&installed(&app, 1, b"two")), b"two");
+        assert!(!root.join("record.json").exists());
+        assert_eq!(app.trust(), trust);
+    }
+
+    #[test]
+    fn retirement_respects_the_healthy_updates_writes() {
+        let mut app = Fixture::new();
+        let pinned = installed(&app, 1, b"one");
+        switch(&mut app, "second.app");
+        app.root.domain = "third.app".into();
+        // Install recovery that can read both versions before migrating.
+        for (sequence, plan, writes) in [(1, b"bridge".as_slice(), SCHEMA), (2, b"new", SCHEMA + 1)]
+        {
+            let mut session = launch(&app);
+            let mut manifest = app.manifest(&[("main.plan", plan)]);
+            manifest.schema.max_read = SCHEMA + 1;
+            manifest.schema.writes = writes;
+            let signed = app.signed(sequence, &manifest);
+            let id = stage_signed(&mut session, &signed, plan);
+            session.activate(id, || Some(NOW)).unwrap();
+            drop(session);
+            // Keep the original stream pinned until the migration.
+            if sequence == 1 {
+                healthy(&mut launch(&app));
+            }
+        }
+        drop(pinned);
+        let mut current = launch(&app);
+        assert_eq!(asset(&current), b"new");
+        healthy(&mut current);
+        assert!(
+            app.dir.path().join("blobs").exists(),
+            "keep incompatible stream"
+        );
     }
 
     #[test]

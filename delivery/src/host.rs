@@ -221,7 +221,7 @@ impl HostSession {
                 launch
             }
         };
-        let _ = store.update_history(false);
+        let _ = store.update_history(None);
         let generation = pinned.unwrap_or_else(|| store.open_generation(launch.active))?;
         let marker = CrashMarkerSlot::default();
         if let Some(id) = launch.boot_id {
@@ -367,7 +367,7 @@ impl HostSession {
                 .first_pixel_ms
                 .is_some_and(|first| now_ms.saturating_sub(first) >= STABILITY_MS)
         {
-            let _ = self.store.maintain_bundle();
+            let _ = self.store.maintain_bundle(self.launch.active);
         }
         Ok(())
     }

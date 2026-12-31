@@ -27,20 +27,21 @@ fn save_history(path: &Path, recent: &mut Vec<Stream>) -> Result<()> {
 }
 
 impl Delivery {
-    pub(crate) fn maintain_bundle(&mut self) -> Result<()> {
+    pub(crate) fn maintain_bundle(&mut self, active: ActiveRelease) -> Result<()> {
         if self.bundle.is_none() {
             return Ok(());
         }
         let collection = self.prune_unreferenced();
-        collection.and(self.update_history(true))
+        collection.and(self.update_history(Some(active)))
     }
 
-    pub(crate) fn update_history(&self, healthy: bool) -> Result<()> {
+    pub(crate) fn update_history(&self, healthy: Option<ActiveRelease>) -> Result<()> {
         let Some(base) = &self.bundle else {
             return Ok(());
         };
         let _lock = self.transaction()?;
-        if self.boot_record()?.binary != self.binary {
+        let boot = self.boot_record()?;
+        if boot.binary != self.binary || healthy.is_some_and(|active| active != boot.selection()) {
             return Ok(());
         }
         let history = base.join("recent.json");
@@ -56,7 +57,7 @@ impl Delivery {
         };
         // An upgrade changes the embedded fallback even when the app exits
         // before first pixel. Only a healthy launch can change recency.
-        if !healthy {
+        if healthy.is_none() {
             if let Some(entry) = recent
                 .iter_mut()
                 .find(|s| s.owner == self.owner && **s != current)
@@ -74,12 +75,13 @@ impl Delivery {
         // Only retire streams observed healthy by this host. Never infer recency
         // from timestamps, version strings or directory names.
         if recent.len() > 2 {
+            let writes = boot
+                .active
+                .map_or(self.embedded.writes, |r| r.schema.writes);
             let previous = recent[1].owner;
             let before = recent.len();
             recent.retain(|s| {
-                s.owner == self.owner
-                    || s.owner == previous
-                    || s.retire(base, self.embedded.writes).is_err()
+                s.owner == self.owner || s.owner == previous || s.retire(base, writes).is_err()
             });
             if recent.len() != before {
                 save_history(&history, &mut recent)?;
