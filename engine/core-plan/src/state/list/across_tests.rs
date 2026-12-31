@@ -387,3 +387,38 @@ fn a_change_of_direction_keeps_the_first_visible_item() {
         assert!(cards.len() < 20 && cards.contains(&(1500, 1500. * 104., 96.)));
     }
 }
+
+#[test]
+fn three_cards_fit_the_content_width_and_keep_the_reading_key() {
+    let source = strip(
+        500,
+        r#"height=96 gap=10 estimated-item-width="fit(3)" padding-inline=10 box-sizing="border-box""#,
+        r#"view width="100%" height=96"#,
+    ).replace("width=390", r#"width="100%""#);
+    let mut s = boot(&source);
+    let id = s.target("strip").unwrap();
+    let resize = |s: &mut Session, width, at| {
+        s.resize_roots(&[id], Constraints::new(width * 64, 250 * 64))
+            .unwrap();
+        settle(s, id, at)
+    };
+    resize(&mut s, 340, 0.);
+    assert_eq!(
+        items(&s, id)[..3],
+        [(0, 10., 100.), (1, 120., 100.), (2, 230., 100.)]
+    );
+    let at = settle(&mut s, id, 22035.);
+    assert_eq!(at, 22035.);
+    let at = resize(&mut s, 400, at);
+    assert_eq!(at, 26035.);
+    assert_eq!(s.window_position(id), Some((at, 497. * 130.)));
+    let cards = items(&s, id);
+    assert!(cards.len() < 20);
+    assert!(cards.contains(&(200, 26010., 120.)));
+    let at = settle(&mut s, id, at + 90.);
+    let at = resize(&mut s, 340, at);
+    assert!(
+        (22010. ..22110.).contains(&at),
+        "card 200 left the port at {at}"
+    );
+}
