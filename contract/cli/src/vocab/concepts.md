@@ -891,8 +891,8 @@ component App
 - For a status outside 200–299, a nonempty top-level string `reason` supplies both
   `code` and `reason`. Add `refusal "error"` to try `error` second, or a JSON Pointer such as
   `refusal "/error/code"` for a nested member. An `api` sets a default that a source can
-  override or clear with `refusal none`. Without a matching string, `code` is `"error"` and
-  `reason` is `""`.
+  override or clear with `refusal none`. Without a matching string, `reason` is `""`;
+  `code` is `"unknown"` for a mutation answered 502 or 504, otherwise `"error"`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
   `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that

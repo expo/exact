@@ -1150,8 +1150,9 @@ api store:
 fn why(failure: Failure?) -> string = match failure {
   case none => "",
   case some(f) => match f.code {
-    case "offline" => "No connection to the server. Check your network and try again.",
-    case "timeout" => "The server took too long to answer. Try again.",
+    case "offline" => f.reason == "" ? "The request was not applied. Check your connection and try again." : `The server refused this (${f.reason}).`,
+    case "unknown" => "The write may have reached the server. Check before trying again.",
+    case "timeout" => "The server took too long to answer. Check before trying again.",
     case "not_available" => "This is not available right now.",
     case _ => f.reason != "" ? `The server refused this (${f.reason}).` : `This did not work (${f.code}). Try again later.`,
   },
@@ -1171,7 +1172,7 @@ component App:
   view:
     column(gap=8):
       input(value=name, input=edit, aria-label="Name")
-      button(failed(added) ? "Try again" : "Add", press=save, disabled=pending(added))
+      button("Add", press=save, disabled=pending(added))
       if failed(added):
         text(`We could not confirm that this was saved. ${why(failure(added))}`, role="alert", aria-live="assertive")
       if current(items):
@@ -1184,9 +1185,9 @@ component App:
         button("Load again", press=reload)
 ```
 
-Copy `why` into your app, and add a `case` for each code that your server sends. `failed(added)` alone does not say whether the network or the server is at fault, so one sentence for every failure hides the reason from the person and from you. `refusal "error"` makes the server's own code, as in `{"error":"not_available"}`, the `code` and the `reason`. Exact has [six codes of its own](#limit-how-long-a-request-may-take).
+Copy `why` into your app, and add a `case` for each code that your server sends. `failed(added)` alone does not say whether the network or the server is at fault, so one sentence for every failure hides the reason from the person and from you. `refusal "error"` makes the server's own code, as in `{"error":"not_available"}`, the `code` and the `reason`. Exact has [seven codes of its own](#limit-how-long-a-request-may-take).
 
-A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
+A write can get no answer, for example without a connection. `failed(added)` is then true until a new send, a successful answer or an explicit assignment clears it, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and check the server's state after `unknown` or `timeout` before offering to send the write again.
 
 - A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object, without any that only a `header` names), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
 - For an HTTP error like `{"error":"not_available"}`, add `refusal "error"` to the source. For `{"error":{"code":"not_available"}}`, add the JSON Pointer `refusal "/error/code"`. The first nonempty string in the top-level `reason` or the declared field supplies both `code` and `reason`. Exact checks `reason` first. An `api` can set a default for its sources. A source can replace it or clear it with `refusal none`.
@@ -1475,7 +1476,7 @@ component App:
 
 - The limit covers the whole request, from when it leaves until the last byte of the answer arrives. The smallest is 100.
 - At the limit the request fails with the code `timeout`. The last answer stays, and a reply that comes later is ignored.
-- The `code` of `failure(names)` (read with `match failure(names)` or `failure(names)?.code`) is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
+- The `code` of `failure(names)` (read with `match failure(names)` or `failure(names)?.code`) is one of these, or the server's own code: `offline` (a read lost its connection, or Exact proves that no server has the write), `unknown` (a write may have reached the server), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
 - After a `shape` failure, the `message` of `failure(names)` says where the answer differs, in a native app and on the web. On the web it is empty when a server rendered the page with that answer.
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
@@ -1885,13 +1886,13 @@ The clauses of a mutation go under it in this order: `queue` or `parallel`, `ref
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again. For a switch, which should answer every press at once, see [Show a change before the server has it](#show-a-change-before-the-server-has-it).
 - Give a write's source a [`timeout`](#limit-how-long-a-request-may-take), or on the web a write that never gets an answer stays pending.
 
-After a `timeout` or a lost connection, you don't know whether the server made the write. It may have, or may still be working on it.
+For a mutation over a declared HTTP source, only Exact's own `offline`, with an empty `reason`, proves that no server has the write: none received all of it, or the only server that did refused it with 401 without applying it. A function in `app.ts` or compiled code can throw `offline` with an empty `reason`; this gives no proof. A lost connection gives `unknown`: the server may have made the write or may still be working on it. A 502 or 504 response without the server's own reason also gives `unknown`. After `unknown` or `timeout`, check the server's state before repeating the write. A resource still reports a lost connection as `offline`. On the web, only rejection of `fetch` itself can prove the write unsent, and only when `navigator.onLine` was false just before the request started. A signed-in page may wait before `fetch`, so it reports `unknown` even when the write was not sent.
 
 - Say "We could not confirm that this was saved", not that it failed.
 - `refreshes` asks at once, so its answer can show the state from before the write landed. It is not proof either way.
 - Send again only if the server ignores a repeat. Put an id in the request that stays the same each time you send that write, and have the server skip an id it has seen.
 - A late reply never reaches a newer send.
-- In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
+- In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or after a lost connection. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
 

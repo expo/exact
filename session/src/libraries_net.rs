@@ -147,9 +147,19 @@ impl HttpInbox {
         };
         let extra_credits = self.early_credits.remove(&key).unwrap_or(0);
         match reply {
-            Reply::Failed { message, .. } => vec![(
+            Reply::Failed { kind, message } => vec![(
                 live.on_event,
-                HopEvent::Failed(HopError::new(classify_test_error(&message), message)),
+                HopEvent::Failed(HopError::new(
+                    match kind {
+                        exact_engine_api::FailureKind::Network => NetErrorKind::NoConnection,
+                        exact_engine_api::FailureKind::Unsent => NetErrorKind::Unsent,
+                        exact_engine_api::FailureKind::Timeout => NetErrorKind::Timeout,
+                        exact_engine_api::FailureKind::Refused => NetErrorKind::RefusedByGrant,
+                        exact_engine_api::FailureKind::Status => NetErrorKind::HttpStatus,
+                        exact_engine_api::FailureKind::Decode => NetErrorKind::Protocol,
+                    },
+                    message,
+                )),
             )],
             Reply::Response {
                 status,
@@ -312,25 +322,6 @@ impl HttpInbox {
         self.live.clear();
         self.streams.clear();
         self.early_credits.clear();
-    }
-}
-
-fn classify_test_error(msg: &str) -> NetErrorKind {
-    let lower = msg.to_ascii_lowercase();
-    if lower.contains("timed out") || lower.contains("timeout") {
-        NetErrorKind::Timeout
-    } else if lower.contains("tls") || lower.contains("certificate") {
-        NetErrorKind::Tls
-    } else if lower.contains("dns") || lower.contains("name not found") {
-        NetErrorKind::NameNotFound
-    } else if lower.contains("offline")
-        || lower.contains("refused")
-        || lower.contains("connection")
-        || lower.contains("unreachable")
-    {
-        NetErrorKind::NoConnection
-    } else {
-        NetErrorKind::Other
     }
 }
 
@@ -1226,4 +1217,44 @@ fn load_transfers(path: &Path) -> BTreeMap<String, StoredRecord> {
         );
     }
     map
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    #[test]
+    fn a_scripted_failure_reaches_compiled_app_code_with_its_kind() {
+        use exact_engine_api::FailureKind;
+        for (kind, expected) in [
+            (FailureKind::Network, NetErrorKind::NoConnection),
+            (FailureKind::Unsent, NetErrorKind::Unsent),
+            (FailureKind::Timeout, NetErrorKind::Timeout),
+            (FailureKind::Refused, NetErrorKind::RefusedByGrant),
+            (FailureKind::Status, NetErrorKind::HttpStatus),
+            (FailureKind::Decode, NetErrorKind::Protocol),
+        ] {
+            for path in ["write", "timeout", "dns", "tls", "refused"] {
+                let url = format!("https://fixture.example/{path}");
+                let reply = crate::test_driver::Failure::Fetch(kind).reply(&url);
+                let mut inbox = HttpInbox::default();
+                inbox.live.insert(
+                    (1, 1),
+                    LiveHop {
+                        owner: 0,
+                        on_event: Arc::new(|_| {}),
+                        dest: HopDest::Stream,
+                        tag: 0,
+                        report_progress: false,
+                        stream_body: None,
+                    },
+                );
+                let events = inbox.deliver_reply((1, 1), reply, None, 0.);
+                let [(_, HopEvent::Failed(error))] = &events[..] else {
+                    panic!("expected a failure")
+                };
+                assert_eq!(error.kind, expected, "{kind:?} at {url}");
+            }
+        }
+    }
 }

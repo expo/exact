@@ -99,7 +99,7 @@ export function holdRequests(){
       if(bare){
         bare.done=true;
         if(!failure)await send();
-        else reject(failure.kind==='Timeout'?new DOMException(failure.message,'TimeoutError'):new TypeError(failure.message));
+        else reject(Object.assign(failure.kind==='Timeout'?new DOMException(failure.message,'TimeoutError'):new TypeError(failure.message),{kind:failure.kind}));
       }else if(failure)document.body.sessionHost.reply(ticket,failure);
       else send();
       do await painted();while(requests().some(w=>w.ticket===ticket));

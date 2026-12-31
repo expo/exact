@@ -33,7 +33,7 @@ This document collects what standards, platforms, research and working code say,
 
 | Interruption | Built | Designed, not built | Found in neither |
 |---|---|---|---|
-| Connection drops | Five kinds of failure. `exact verify` fails each request, and delivers replies late, twice and out of order | A durable operation with the outcome `unknown` (LLP 1172.000 E13) | Which failures prove that a request was not sent |
+| Connection drops | Six kinds of failure. `Unsent` proves no server has the request; a lost write reports `unknown`. `exact verify` fails each request, and delivers replies late, twice and out of order | A durable operation with the outcome `unknown` (LLP 1172.000 E13) | Host mappings that prove a request was not sent |
 | The system ends the app | `persist`. On Android, a write waits until `persist` values are on disk. Screens return on iOS and Android | An outbox, outcomes that survive a relaunch, and tests that end the app suddenly (LLP 1172.009 E15, LLP 1209.000 D1 and §3) | A case in `exact verify` that ends the app in the middle of a write |
 | Update, then rollback | Return to the last good release after two failed launches. Publishing checks collections and shared `persist` states in both directions | Migrations (LLP 1172.014 E4) | — |
 | Sign-out | Late replies are dropped. Collections and, in some apps, `persist` values are kept per account | Waiting writes are kept, and counted for the person before sign-out (LLP 1209.000 D1) | — |
@@ -41,7 +41,7 @@ This document collects what standards, platforms, research and working code say,
 
 Two facts in the code matter most:
 
-- `FailureKind` in `engine/api/src/lib.rs` has `Network`, `Timeout`, `Refused`, `Status` and `Decode`. `Network` covers both a name that did not resolve and a reset after the server had the request.
+- `FailureKind` in `engine/api/src/lib.rs` has `Network`, `Timeout`, `Refused`, `Status`, `Decode` and `Unsent`. `Unsent` requires proof that no server has the request: none received all of it, or the only server that did refused it with 401. `Network` leaves the write unknown. Hosts still report `Network` unless they can prove otherwise.
 - A `persist` record reads fields by name, including nested records. New fields take defaults, `none` or `[]`; an unreadable value starts from the declared value ([Data](../docs/site/pages/data.md)). Preparation compares both plans and refuses a shared state that either release cannot read. An installed host built before this rule still needs an equal shape.
 
 ## Not sent, or unknown
@@ -58,7 +58,7 @@ Two facts in the code matter most:
 | A reset, a timeout or a cut reply after the first byte | Unknown | [Apple QA1941](https://developer.apple.com/library/archive/qa/qa1941/_index.html) describes this case with a bank transfer |
 | `502` or `504` | Unknown. A gateway answered, not the server | [RFC 9110 §15.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6) |
 
-A connectivity API cannot stand in for this table. Apple says to attempt the connection and not to check first ([Network framework talk](https://developer.apple.com/videos/play/tech-talks/111378/)). Android's `VALIDATED` describes the [last check](https://developer.android.com/reference/android/net/NetworkCapabilities#NET_CAPABILITY_VALIDATED), and `navigator.onLine` is [only a hint](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine).
+A connectivity API cannot stand in for this table. Apple says to attempt the connection and not to check first ([Network framework talk](https://developer.apple.com/videos/play/tech-talks/111378/)). Android's `VALIDATED` describes the [last check](https://developer.android.com/reference/android/net/NetworkCapabilities#NET_CAPABILITY_VALIDATED), and `navigator.onLine` is [only a hint](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine). Here the browser also rejects `fetch` itself: with no network, no other device has the request. A server on the same machine is the exception.
 
 ### The transport repeats writes
 
@@ -279,7 +279,7 @@ The first is true only if the server honours the key, so the test server needs a
 In order of value for effort:
 
 1. **Never let a transport repeat a write.** Android's transports [no longer do](#the-transport-repeats-writes). `URLSession` may still repeat a `PUT` or a `DELETE`, and a browser may repeat a write. Test the other hosts with the same server, which closes a kept connection after reading the request.
-2. **Split `Network` into "not sent" and "unknown"**, using the table above. Report "unknown" whenever a host cannot tell. Each later step depends on this.
+2. **Map host failures to `Unsent` only with proof**, using the table above. A mutation reports `unknown` whenever a host cannot tell. Each later step depends on this.
 3. **Keep `persist` state through an update.** Named reads and the plan comparison cover compatible record changes. Migrations remain unbuilt.
 4. **Build the durable operation** of LLP 1172.000 E13 as a word that an author can write. The author declares the write, how to ask what became of it, how long its key lasts, and whether success may be shown early. Exact makes the key, saves the record, sends, asks again after a relaunch, and exposes the states in the table under [What the person sees](#what-the-person-sees).
 5. **Add the grid to `exact verify`**, then run the same grid on hosts that end real processes, including a physical phone with little memory.

@@ -589,13 +589,34 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         return Ok(runtime);
     }
 
+    let writes = !plan.mutations.is_empty();
+    let write = if plan.resources.is_empty() {
+        "true"
+    } else {
+        "entry.mutation!==undefined"
+    };
+    if writes {
+        runtime = runtime.replace(
+            "Network:'offline'",
+            &format!("Unsent:'offline',Network:{write}?'unknown':'offline'"),
+        );
+    }
+    if !writes && plan.facts.development {
+        runtime = runtime.replace("Network:'offline'", "Unsent:'offline',Network:'offline'");
+    }
     let fallback = !plan.refusals.is_empty();
     if template.contains("/*request.decode*/") {
         let arg = if fallback { ",source" } else { "" };
         let message = "source+': HTTP '+reply.status+' from '+origin";
         runtime.patch(
             &format!("['error',{message},'']"),
-            &format!("httpFailure(reply.body,{message}{arg})"),
+            &format!(
+                "httpFailure(reply.body,{message}{arg}{})",
+                pick(
+                    writes,
+                    format!(",{write}&&[502,504].includes(reply.status)?\"unknown\":\"error\"")
+                )
+            ),
         )?;
     } else {
         let arg = if fallback { ",resource.source" } else { "" };
@@ -622,7 +643,13 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     // The decoders already carry the reader when a source selects its answer with `pointer`.
     runtime.push_if(paths && !has_pointers(plan), POINTER);
     let failure = select_template(include_str!("http-failure.js"), "refusal-path", paths);
-    runtime.push_str(&select_template(&failure, "refusal", fallback));
+    let mut failure = select_template(&failure, "refusal", fallback);
+    if writes {
+        failure = failure
+            .replacen("){", ",code){", 1)
+            .replace("reason||'error'", "reason||code");
+    }
+    runtime.push_str(&failure);
     Ok(runtime)
 }
 
