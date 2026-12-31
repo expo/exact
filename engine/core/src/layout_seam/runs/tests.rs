@@ -1,7 +1,16 @@
+extern crate std;
 use super::*;
 use crate::layout_seam::tests::MockDriver;
 use crate::style_ir::{Direction, Display, StylePropId as P, StyleValue as V};
 use crate::CoreSession;
+
+std::thread_local! {
+    static PLACES: core::cell::Cell<bool> = const { core::cell::Cell::new(true) };
+}
+
+pub(super) fn places_room() -> bool {
+    PLACES.get()
+}
 
 /// A paragraph with an element that holds an empty text, "b", a hidden text and "c".
 fn paragraph(outer: &[(P, V)]) -> (CoreSession, SlotId, SlotId) {
@@ -229,4 +238,44 @@ fn an_image_in_a_paragraph_has_its_width_in_front_of_a_word_joiner() {
     assert_eq!(runs(&s).last().unwrap().1, [20., 0.]);
     s.turn(|t| t.remove(image)).unwrap();
     assert_eq!(runs(&s).last().unwrap().0, "e");
+}
+
+/// Such a host measures the letters alone and gets no padding with the bounds. The runs still have
+/// the room, for the lines that Exact breaks.
+#[test]
+fn a_host_that_places_no_room_gets_what_it_gets_without_padding() {
+    let sides = [
+        (P::PAD_LEFT, V::Length(8 * 64)),
+        (P::PAD_RIGHT, V::Length(4 * 64)),
+    ];
+    let seen = |s: &CoreSession, root| {
+        let mut runs = Runs::default();
+        (s.layout.collect_descendant_runs(root, 0, &mut runs)).unwrap();
+        let list = runs.list.clone();
+        let texts = alloc::rc::Rc::new(core::cell::RefCell::new(Vec::new()));
+        let measured = texts.clone();
+        let platform = points::PlatformText(alloc::rc::Rc::new(move |request| {
+            let mut texts = measured.borrow_mut();
+            texts.extend(request.runs.iter().map(|r| String::from(r.text)));
+            [10., 20., 15.]
+        }));
+        let font = MeasureFont {
+            size: font_size(LayoutKind::Text, &ComputedStyle::default()),
+            typography: None,
+            runs: Some(&list),
+        };
+        platform.unwrapped("", font, i32::MAX).unwrap();
+        let padding = runs.rooms.iter().map(|(id, _)| {
+            let row = s.layout.row(*id).unwrap();
+            (row.extended(None, &s.layout)).map_or([0; 4], |e| e.bounds.padding)
+        });
+        (texts.take(), padding.collect::<Vec<_>>(), list[1].room)
+    };
+    PLACES.set(false);
+    let (padded, root, _) = paragraph(&sides);
+    let (texts, padding, room) = seen(&padded, root);
+    PLACES.set(true);
+    assert_eq!(texts, ["a", "b", "c", "e"]);
+    assert_eq!(padding, [[0; 4]; 4]);
+    assert_eq!(room, [10., 0.]);
 }
