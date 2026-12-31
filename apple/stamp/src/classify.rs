@@ -895,6 +895,7 @@ fn classify_native_key(
     let (kind, detail) = match key {
         "quiet_push_when_shown" if value == false => return,
         "frame_health" if !manifest.frame_health_core() => return,
+        "renderer" if value == "platform" => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
         "color_scheme_dark" if value.get("icons").is_none() => return,
         "worlds" | "surfaces" if value.as_object().is_some_and(|m| m.is_empty()) => return,
