@@ -1275,8 +1275,20 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     guard kind != 2, let (name, image) = shown else { return }
     let above = sequence(first: self as NSView, next: \.superview)
     guard let host = host ?? above.first(where: { $0 is SessionView }) as? SessionView
-    else { return }
+    else { return Self.unplaced.add(self) }
     giveMacUniform(host, name, image)
+  }
+
+  /// Views that had a picture for the uniform renderer while they were on no page.
+  private static let unplaced = NSHashTable<SceneImageView>.weakObjects()
+
+  /// Gives the pictures of a page's views that had them before they were on it.
+  static func givePictures(to host: SessionView) {
+    guard unplaced.count > 0 else { return }
+    for view in unplaced.allObjects where host.views[view.nodeId] === view {
+      unplaced.remove(view)
+      view.givePicture(to: host)
+    }
   }
 
   func applyImageLayer() {

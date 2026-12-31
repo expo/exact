@@ -750,6 +750,8 @@ mod release;
 #[path = "build_ios/icons.rs"]
 mod icons;
 
+#[path = "build_ios/share_hosts.rs"]
+mod share_hosts;
 #[path = "build_ios/signing.rs"]
 mod signing;
 #[path = "build_ios/standalone.rs"]

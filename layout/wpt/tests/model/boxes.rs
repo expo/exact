@@ -25,6 +25,7 @@ impl Resolved {
             hypothetical_inline: false,
             margin_trim: None,
             size_containment: None,
+            column_part: None,
             flex_item_keywords: FlexItemKeywords::default(),
             basis_keyword: None,
             size_keywords: [None; 2],

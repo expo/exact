@@ -220,6 +220,8 @@ final class UniformTests: XCTestCase {
       try colour(at: corner, of: XCUIScreen.main.screenshot().image), "ffffff",
       "past the round corner of a page")
     try spins()
+    // The simulator has no camera, so the host turns the button off.
+    try expect("Scan", "999999", "in a button that is off")
     try groups()
     try copies()
     app.buttons["untitle"].tap()
