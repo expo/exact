@@ -2432,6 +2432,8 @@ The web, iOS, Android, Linux and macOS support reordering within a vertical list
 
 On the web, focus the grip and press Space or Enter to lift the row. Up and Down move it, and the list scrolls with it. Left and Right move it to the list before or after it in the same `reorderGroup`; in a grid, each arrow moves the tile that way. Space or Enter drops the row. Escape or Tab puts it back. Exact takes Space and Enter on a grip, so a `keydown` on the grip does not receive them. A screen reader says nothing about the place of the row while it moves. In the `reorderdrop` action, write the new place to a [live region](accessibility.md#announce-a-result).
 
+On Linux, Tab goes through the page in the order that you wrote it, and each grip is one stop. Press Space on a grip to lift its row. Up and Down move it, and Left and Right move it to another list of the same `reorderGroup`. Space or Enter drops it, and Escape or Tab puts it back. Enter or a click on a grip opens a menu with Move up and Move down.
+
 In a standalone iOS or macOS app, use the same action to reorder a [sideways list](#long-and-grouped-lists). Give each clip its own width. The estimate is for clips the list has yet to measure.
 
 ```text

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 mod family;
 mod menus;
 mod styles;
-use menus::{Menus, MENU};
+use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
@@ -371,13 +371,14 @@ const STANDARD: &[&str] = &[
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
-pub(crate) fn digest(runner: Runner) -> String {
-    runner_digest(runner, STANDARD)
+pub(crate) fn digest(runner: Runner, decorations: bool) -> String {
+    runner_digest(runner, STANDARD, decorations)
 }
 
-fn runner_digest(_runner: Runner, standard: &[&str]) -> String {
+fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> String {
+    let fields = if decorations { "field decorations" } else { "" };
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}{fields}");
     #[cfg(feature = "video")]
     let lists = if _runner == Runner::Video {
         format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
@@ -414,20 +415,6 @@ fn literal<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str>
     let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
     let found = bindings.find(|b| b.is_prop(prop))?;
     found.direct_text(plan).map(str::trim)
-}
-
-/// Whether the element is a hint that `interestfor` opens.
-fn hint(plan: &Plan, node: &NodesRow, named: &BTreeSet<&str>) -> bool {
-    let text = |prop| literal(plan, node, prop);
-    text(PropId::Id).is_some_and(|id| named.contains(id))
-        && match text(PropId::Popover) {
-            Some("manual") => text(PropId::AccessibilityRole) == Some("tooltip"),
-            kind => kind == Some("hint"),
-        }
-}
-
-fn placed(plan: &Plan, node: &NodesRow) -> bool {
-    literal(plan, node, PropId::MenuPlacement) == Some("status")
 }
 
 impl Report<'_> {
@@ -606,6 +593,13 @@ impl Report<'_> {
                     for name in names {
                         let name = name.unwrap_or("untyped");
                         self.controls |= !["button", "submit"].contains(&name);
+                        if kind == NodeType::TextInput
+                            && !matches!(name, "text" | "search" | "email" | "url" | "tel")
+                            && exact_core_plan::node_bindings(self.plan, node)
+                                .any(|b| b.is_prop(PropId::Decorations))
+                        {
+                            self.refuse(format!("Windows cannot draw `decorations` on a `{name}` input. Remove `decorations` or use a plain `textarea`."), Some(site));
+                        }
                         if name == "password" && hears(&[EventKind::Compositionstart]) {
                             self.refuse("Windows disables composition in a password field. Remove `compositionstart` and handle `input` instead.".into(), Some(site));
                         }
@@ -664,9 +658,19 @@ impl Report<'_> {
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if binding.is_prop(PropId::Decorations) {
+                if kind != NodeType::TextInput {
+                    self.refuse("Windows draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web.".into(), Some(site));
+                } else if let Err(reason) = exact_core_link::check_node_decorations(
+                    self.plan,
+                    node,
+                    exact_core_plan::AdmissionHost::Portable,
+                ) {
+                    self.refuse(reason, Some(site));
+                }
+                continue;
+            }
             if canvas && binding.is_prop(PropId::InputMode) {
-                // This hint opens a software keyboard on Android. The Windows drawer
-                // keeps receiving physical keys in either mode.
                 let modes = exact_core_plan::literal_values(self.plan, &binding);
                 let supported = |value: &Value| {
                     value.as_str().is_some_and(|s| {
@@ -800,13 +804,7 @@ impl Report<'_> {
                         self.refuse(CHORD.into(), Some(site));
                     }
                 }
-                Some(PropId::Decorations) => self.refuse(
-                    "Windows does not support `decorations`. Omit it or target the web, iOS or macOS. Android supports it on plain fields."
-                        .into(),
-                    Some(site),
-                ),
-                // The compiler adds this table to a field with `decorations`.
-                Some(PropId::DecorationStyles) => (),
+                Some(PropId::Decorations | PropId::DecorationStyles) => (),
                 Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.
@@ -1486,7 +1484,13 @@ fn runners_with_different_admission_rules_have_different_protocols() {
         let mut earlier = STANDARD.to_vec();
         earlier.retain(|&rule| rule != extra);
         for runner in [Runner::Plain, Runner::Standard] {
-            assert_ne!(digest(runner), runner_digest(runner, &earlier), "{extra}");
+            for decorations in [false, true] {
+                assert_ne!(
+                    digest(runner, decorations),
+                    runner_digest(runner, &earlier, decorations),
+                    "{extra}"
+                );
+            }
         }
     }
 }

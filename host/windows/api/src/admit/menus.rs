@@ -1,5 +1,5 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
-use super::{hint, literal, placed, Report};
+use super::{literal, Report};
 use exact_core_plan::{node_bindings, AdmissionSite, BindingKey};
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_schema::{NodeType, PositionArea, PropId};
@@ -46,6 +46,20 @@ fn button(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type == NodeType::Pressable as u8
         || node.node_type == NodeType::Control as u8
             && literal(plan, node, PropId::Type) == Some("button")
+}
+
+/// Whether the element is a hint that `interestfor` opens.
+pub(super) fn hint(plan: &Plan, node: &NodesRow, named: &BTreeSet<&str>) -> bool {
+    let text = |prop| literal(plan, node, prop);
+    text(PropId::Id).is_some_and(|id| named.contains(id))
+        && match text(PropId::Popover) {
+            Some("manual") => text(PropId::AccessibilityRole) == Some("tooltip"),
+            kind => kind == Some("hint"),
+        }
+}
+
+fn placed(plan: &Plan, node: &NodesRow) -> bool {
+    literal(plan, node, PropId::MenuPlacement) == Some("status")
 }
 
 fn menu(plan: &Plan, node: &NodesRow) -> bool {
