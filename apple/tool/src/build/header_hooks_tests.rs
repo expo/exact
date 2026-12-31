@@ -197,6 +197,35 @@ component App:
         if !attr.is_empty() {
             assert_eq!(plan.route_inspectors[0].route.0, 2);
         }
+        assert!(crate::selection::inspector_widths(&plan).is_empty());
+        if !attr.is_empty() {
+            let sized = contract::compile(
+                &source.replace("detents=", "width=320 minPane=260 maxPane=420 detents="),
+            )
+            .unwrap();
+            assert_eq!(
+                crate::selection::inspector_widths(&sized)
+                    .contains("case 3: return (320, 260, 420)"),
+                selected
+            );
+            for window_host in [false, true] {
+                let hooks = SwiftHooks {
+                    inspector_widths: crate::selection::inspector_widths(&sized),
+                    window_host,
+                    ..Default::default()
+                };
+                let mut out = String::new();
+                hooks.emit(&mut out);
+                assert_eq!(
+                    out.contains("func inspectorWidth("),
+                    selected && window_host
+                );
+            }
+            assert_eq!(
+                exact_apple_stamp::classify::unlinked_inspector_width(&sized).is_some(),
+                selected
+            );
+        }
         let invalid = source.replace(r#"detents="large""#, r#"detents="bogus""#);
         assert_eq!(contract::compile(&invalid).unwrap_err().id, "route-detents");
         let implicit = source.replace(r#" detents="large""#, "");
