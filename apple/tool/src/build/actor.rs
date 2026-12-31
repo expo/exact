@@ -22,6 +22,48 @@ pub fn check_module(
     app_bytecode::resolve(map.compiled_app_root(), plan, map, !release, false).map(drop)
 }
 
+/// Check the app's actor with all its declared sources. The sample has its own
+/// root, so none of the resulting bytecode belongs in the preview bundle.
+pub fn check_preview(
+    app: &Path,
+    manifest: &contract::Manifest,
+    host: &str,
+    sample: &exact_plan::Plan,
+) -> Result<(), String> {
+    let actor = manifest.data_actor();
+    if actor.is_empty() {
+        return Ok(());
+    }
+    let entry = app.join("app.contract");
+    let compiled = contract::compile_path_ported_for_target(&entry, host).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| format!("[{}] {}", e.id, e.message))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
+    let (plan, map) = match &compiled {
+        contract::PortCompiled::Ordinary(plan, map) => (plan, map),
+        contract::PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
+    };
+    let code = app_bytecode::resolve(app, plan, map, true, false)?;
+    let calls = exact_core_plan::app_source_names(sample)
+        .filter(|name| actor.iter().any(|s| s == name))
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>();
+    if !calls.is_empty() {
+        let names = calls.join(", ");
+        let needs =
+            if super::app_socket(code.as_deref(), &actor) || super::app_http(code.as_deref()) {
+                "the app's network client"
+            } else {
+                "the app's session actor"
+            };
+        return Err(format!("This preview needs {needs} for {names}. Pass sample data to the component or run `exact dev {host}` without --preview to use the live source."));
+    }
+    Ok(())
+}
+
 /// Link the app of `exact dev ios` that no prebuilt host runs. The next build in `out` keeps the
 /// executable while nothing that the link reads changes.
 pub fn link_interactive(app: &Path, out: &Path) -> super::Result<Product> {

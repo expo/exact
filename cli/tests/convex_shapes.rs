@@ -1214,6 +1214,66 @@ fn apple_previews_correct_the_missing_types_once() {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn preview_tasks() -> TempDir {
+    let app = guide("Let Exact write the shapes", "app.contract")
+        .replace("text task.text", "TaskRow(label=task.text)");
+    let (_, sample) = GUIDE.split_once("**Preview a task offline.**").unwrap();
+    let (_, sample) = sample.split_once("```text\n").unwrap();
+    let (row, _) = sample.split_once("```").unwrap();
+    tasks(&format!("{app}\n{row}\npreview \"Live\":\n  App()\n"))
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds the macOS and iOS preview hosts with EXACT_SIM"]
+fn apple_previews_build_the_offline_task_row() {
+    let app = preview_tasks();
+    let entry = app.path().join("app.contract");
+    let report = contract::verify_previews_path_json(&entry, Some("Task row"), None).unwrap();
+    assert_eq!(report["previews"][0]["a11y_tree"][0]["label"], "Buy apples");
+    for host in ["macos", "ios"] {
+        let mut args = ["dev", host, "--once", "--preview", "Task row"]
+            .map(String::from)
+            .to_vec();
+        if host == "ios" {
+            args.extend(["--sim".into(), std::env::var("EXACT_SIM").unwrap()]);
+        }
+        let built = exact_cli::run(&args, app.path());
+        assert_eq!(built.verdict, Verdict::Pass, "{host}: {}", said(&built));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_previews_check_the_actor_before_isolating_the_sample() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = preview_tasks();
+    for host in ["macos", "ios"] {
+        let run = |name| {
+            let args = ["dev", host, "--once", "--preview", name].map(String::from);
+            said(&exact_cli::run(&args, app.path()))
+        };
+        backend(&app, &TASKS.replacen("text: string", "title: string", 1));
+        let stale = run("Task row");
+        assert!(
+            stale.contains("`text` is now `title: string`"),
+            "{host}: {stale}"
+        );
+        backend(&app, TASKS);
+        let live = run("Live");
+        assert!(
+            live.contains("`tasks`")
+                && live.contains("`add`")
+                && live.contains("network client")
+                && live.contains("sample"),
+            "{host}: {live}"
+        );
+    }
+}
+
 /// Ends the server also when the test fails.
 struct Server(std::process::Child);
 

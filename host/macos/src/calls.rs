@@ -94,6 +94,10 @@ pub(crate) fn compile_mapped(
     widgets: Option<&exact_apple_tool::mac_widgets::MacWidgets>,
 ) -> Result<Provider, MacosAdmissionRefusal> {
     use exact_apple_tool::build::native_views::local;
+    if map.is_some_and(|m| m.preview_launch().is_some()) && !exact_core_plan::has_app_sources(plan)
+    {
+        return Ok(Provider::default());
+    }
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");

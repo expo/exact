@@ -373,6 +373,11 @@ fn compile_presentation(
 ) -> Result<PresentedApp, BuildError> {
     let resources = crate::resources::plan(app_dir, release).map_err(BuildError::Admission)?;
     let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
+    let manifest = contract::Manifest::read(app_dir)?;
+    if preview.is_some() {
+        exact_apple_tool::build::actor::check_preview(app_dir, &manifest, "macos", &plan)
+            .map_err(BuildError::Admission)?;
+    }
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_build_plan(
             full,
@@ -393,7 +398,7 @@ fn compile_presentation(
         release,
     );
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
-    let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
+    let used = manifest.check_assets(app_dir, "macos", &plan);
     used.map_err(BuildError::Admission)?;
     let packages =
         local::macos_mapped(&plan, app_dir, Some(&map)).map_err(BuildError::Admission)?;
