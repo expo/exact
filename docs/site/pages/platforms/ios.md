@@ -286,6 +286,10 @@ For a GPU canvas declared in `surfaces`, iOS shows the view behind transparent p
 
 For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. The Simulator runs only development builds, so measure drawing speed on a device with `exact build ios --sdk device --release`.
 
+Leave `.exact` out when you copy or back up an app's folder, as in `rsync -a --exclude .exact app/ copy/`. Exact makes it again. Xcode's compile cache in it holds sparse files: they take little room there, but `rsync -a` fills their holes, and for one app the copy took 38 GB.
+
+Only one build at a time can use `.exact/dev-ios/standalone`. If another holds it, such as one that went on after its terminal closed, `exact dev ios` stops and names the process. Wait until that build ends, or stop it with `kill` and the number.
+
 Exact links at every build for other apps with a canvas and for apps with a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
 
 ### Build a standalone Simulator app

@@ -1429,10 +1429,11 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bo
     }
     let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
     let table = crate::sanitize::escape_inline_script(&urls);
+    let root = crate::embed_build::root(plan);
     let guard = base.replacen(
         "return s;}",
         &format!(
-            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'{root}'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
     );
