@@ -35,6 +35,11 @@ void exact_uniform_fonts(void *view, void *context,
 // a size in the engine's lines of glyphs. Null for a font of the platform.
 const void *exact_uniform_own_font(uint32_t face, uint32_t size);
 
+// Says how to get the CALayer of the view that shows a node, which `layer` returns, or null. The view
+// calls it with `context` during exact_uniform_refresh, for a node that the platform shows itself and
+// that the page paints something over.
+void exact_uniform_views(void *view, void *context, void *(*layer)(void *, uint32_t));
+
 // Gives the picture that the scene names by `source`, a CGImage, which the view retains. Threads of the
 // view decode it for each size that it is shown in. Replaces the last one.
 void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void *image);

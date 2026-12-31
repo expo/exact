@@ -23,6 +23,7 @@ use objc2_quartz_core::CALayer;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    ffi::c_void,
     sync::{Arc, Mutex},
     thread::JoinHandle,
 };
@@ -65,7 +66,8 @@ struct Surface {
     /// has changed since.
     changed: bool,
     lowered: Option<(Scheme, f32)>,
-    /// The parts that views of their own show, in paint order.
+    /// What views of their own show and what is in this part is over, in paint order: other parts, and
+    /// nodes that the host shows itself.
     apart: Vec<u32>,
     /// The pictures that it waits for.
     asked: HashSet<RasterKey>,
@@ -91,6 +93,19 @@ impl Scroller {
     }
 }
 
+/// The host's views. `layer` gives the layer of the view that shows a node, or null.
+pub struct Views {
+    pub context: *mut c_void,
+    pub layer: unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void,
+}
+
+impl Views {
+    fn layer(&self, node: u32) -> Option<Retained<CALayer>> {
+        // SAFETY: The host gives a layer that it holds.
+        unsafe { Retained::retain((self.layer)(self.context, node).cast()) }
+    }
+}
+
 /// When to refresh a part that nothing changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Again {
@@ -108,6 +123,7 @@ pub struct View {
     pictures: Pictures,
     texts: Texts,
     fonts: Option<Fonts>,
+    views: Option<Views>,
     workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
     /// What parts that ended drew with, for the next parts.
@@ -301,6 +317,7 @@ impl View {
             pictures: Pictures::default(),
             texts: Texts::default(),
             fonts: None,
+            views: None,
             workers: Workers::start(wanted_soon),
             surfaces: HashMap::from([(PAGE, Surface::open(tiles, root.clone(), root))]),
             spare: vec![],
@@ -420,6 +437,10 @@ impl View {
 
     pub fn fonts(&mut self, fonts: Fonts) {
         self.fonts = Some(fonts);
+    }
+
+    pub fn views(&mut self, views: Views) {
+        self.views = Some(views);
     }
 
     /// Takes what the revision's new lines have in the platform's fonts.
@@ -648,6 +669,7 @@ impl View {
             };
             match self.texts.read(&self.scene, part) {
                 Ok(mut read) => {
+                    read.raise();
                     if links {
                         self.mark(&mut read, scheme);
                     }
@@ -714,7 +736,11 @@ impl View {
             let (x, y, ..) = scene.window_frame(node)?;
             Some((layer, whole, [x + shift[0], y + shift[1]].map(f64::from)))
         };
-        let whole = |node| surfaces.get(node).map(|part| part.whole.clone());
+        let views = &self.views;
+        let whole = |node: &u32| match surfaces.get(node) {
+            Some(part) => Some(part.whole.clone()),
+            None => views.as_ref()?.layer(*node),
+        };
         let parts: Vec<_> = surfaces[&top].apart.iter().map(whole).collect();
         let surface = surfaces.get_mut(&top).expect("a part that is shown");
         surface.placed = false;

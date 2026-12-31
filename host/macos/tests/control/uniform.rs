@@ -41,6 +41,8 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         // is always dark: its ground, a text and a border in it, and a light part in that. The last ones are
         // over the scroller: a box, and a panel with a scroller, a text field and a box over both. A symbol
         // is between them. After them, what is in a box with a material, and over it.
+        // Then a box over a symbol, a scroller over that box, a box over a symbol in the scroller, a box over
+        // both, and a symbol in it.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -67,6 +69,11 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 (175, 115),
                 (175, 150),
                 (212, 150),
+                (170, 195),
+                (190, 190),
+                (200, 210),
+                (208, 215),
+                (220, 195),
             ];
             let colours = [
                 card,
@@ -92,6 +99,11 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 blue,
                 green,
                 blue,
+                red,
+                blue,
+                red,
+                blue,
+                green,
             ];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };

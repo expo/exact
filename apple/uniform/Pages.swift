@@ -91,6 +91,7 @@ typealias UniformFont =
       guard $0.count > 0, let bytes = $0.baseAddress else { return }
       exact_uniform_drawings(view, bytes.assumingMemoryBound(to: UInt8.self), $0.count)
     }
+    exact_uniform_views(view, Unmanaged.passUnretained(self).toOpaque(), uniformViewLayer)
     // The link holds this object until `close`.
     link = uniformLink(host, self, #selector(step))
     link?.isPaused = true
@@ -359,6 +360,20 @@ typealias UniformFont =
   let continued = view.subviews.lazy.compactMap { $0 as? PlatformContinuation }.first
   return continued?.contentView
 }
+
+/// The layer of the view that shows a node, for the pages that `context` is.
+private let uniformViewLayer:
+  @convention(c) (UnsafeMutableRawPointer?, UInt32) -> UnsafeMutableRawPointer? = { context, node in
+    let pages = UInt(bitPattern: context)
+    let layer = MainActor.assumeIsolated {
+      let pages = UnsafeRawPointer(bitPattern: pages).map {
+        Unmanaged<UniformPages>.fromOpaque($0).takeUnretainedValue()
+      }
+      let layer = pages?.host?.views[node].flatMap(uniformLayer)
+      return UInt(bitPattern: layer.map { Unmanaged.passUnretained($0).toOpaque() })
+    }
+    return UnsafeMutableRawPointer(bitPattern: layer)
+  }
 
 /// A state of an element, as `exact_uniform_state` numbers it.
 enum UniformState: UInt32 {

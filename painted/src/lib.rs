@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod inset;
 mod line_inks;
+mod over;
 
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
