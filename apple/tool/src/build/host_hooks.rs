@@ -78,8 +78,34 @@ impl SwiftHooks {
         }
     }
 
-    pub(in crate::build) fn checks_plan(&self) -> bool {
+    fn checks_plan(&self) -> bool {
         self.delivery == DeliveryHooks::View && !self.resident
+    }
+
+    pub(in crate::build) fn link_update_check(
+        &self,
+        core: bool,
+        plan: &exact_plan::Plan,
+        header: &mut String,
+        registry: &mut String,
+    ) -> Result<(), String> {
+        if !self.checks_plan() {
+            return Ok(());
+        }
+        // The shared catalogue exports the deferred constructor but no plan inspector.
+        if !core && !self.worker_engine && !self.canvas {
+            registry.push_str("func deliveryStageRefusal(_ plan: Data) -> String? { deliverySessionRefusal(plan) }\n");
+            return Ok(());
+        }
+        header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+        let kinds = if self.canvas {
+            exact_core_link::kinds(plan)?.join(" ")
+        } else {
+            String::new()
+        };
+        writeln!(registry, "private let deliveryCanvasKinds = {kinds:?}").unwrap();
+        registry.push_str(include_str!("../../../delivery/swift/PlanCheck.swift"));
+        Ok(())
     }
 
     pub(in crate::build) fn checks_script(&self) -> bool {
@@ -447,7 +473,6 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         swift_sources! { out;
             self.checks_plan() => [
                 include_str!("../../../delivery/swift/StageCheck.swift"),
-                include_str!("../../../delivery/swift/PlanCheck.swift"),
                 swift(
                     self.canvas || self.worker_engine,
                     "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
@@ -820,4 +845,54 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.field, "resetRecycledInput(_ id: UInt32, _ view: UIView)";
         }
     }
+}
+
+#[test]
+fn delivery_checks_the_plan_before_starting_each_standalone_session() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Today\"\n").unwrap();
+
+    let checks = |hooks: SwiftHooks| {
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        let session = links.contains("func deliverySessionRefusal(");
+        assert_eq!(links.contains("func deliveryAdmitsStage("), session);
+        for core in [false, true] {
+            let mut header = String::new();
+            let mut registry = String::new();
+            hooks
+                .link_update_check(core, &plan, &mut header, &mut registry)
+                .unwrap();
+            let inspect = session && (core || hooks.canvas || hooks.worker_engine);
+            assert_eq!(header.contains("exact_apple_check_update("), inspect);
+            assert_eq!(registry.contains("exact_apple_check_update("), inspect);
+            assert_eq!(registry.contains("func deliveryStageRefusal("), session);
+        }
+        session
+    };
+    let view = || SwiftHooks {
+        delivery: DeliveryHooks::View,
+        ..SwiftHooks::default()
+    };
+    assert!(checks(view()));
+    assert!(checks(SwiftHooks {
+        window_host: true,
+        in_app_abi: true,
+        ..view()
+    }));
+    assert!(!checks(SwiftHooks::default()));
+    assert!(!checks(SwiftHooks {
+        delivery: DeliveryHooks::Origin,
+        ..SwiftHooks::default()
+    }));
+    for canvas in [false, true] {
+        assert!(checks(SwiftHooks {
+            worker_engine: !canvas,
+            canvas,
+            ..view()
+        }));
+    }
+    assert!(!checks(SwiftHooks {
+        resident: true,
+        ..view()
+    }));
 }

@@ -388,46 +388,6 @@ fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
     assert!(styled.contains("($0.transitions & 16) == 0 && ($0.transitions & 8) != 0"));
 }
 
-#[test]
-fn delivery_checks_the_plan_before_starting_each_standalone_session() {
-    use super::super::{DeliveryHooks, SwiftHooks};
-
-    let checks = |hooks: SwiftHooks| {
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        let session = links.contains("func deliverySessionRefusal(");
-        assert_eq!(links.contains("func deliveryAdmitsStage("), session);
-        assert_eq!(links.contains("exact_apple_check_update("), session);
-        session
-    };
-    let view = || SwiftHooks {
-        delivery: DeliveryHooks::View,
-        ..SwiftHooks::default()
-    };
-    assert!(checks(view()));
-    assert!(checks(SwiftHooks {
-        window_host: true,
-        in_app_abi: true,
-        ..view()
-    }));
-    assert!(!checks(SwiftHooks::default()));
-    assert!(!checks(SwiftHooks {
-        delivery: DeliveryHooks::Origin,
-        ..SwiftHooks::default()
-    }));
-    for canvas in [false, true] {
-        assert!(checks(SwiftHooks {
-            worker_engine: !canvas,
-            canvas,
-            ..view()
-        }));
-    }
-    assert!(!checks(SwiftHooks {
-        resident: true,
-        ..view()
-    }));
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn routed_haptic_update_selects_one_release_for_every_window() {
