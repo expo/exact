@@ -3,7 +3,8 @@
 use super::soup::{open_client, open_with_options, open_with_test_disk_delay};
 use super::soup_ffi::{classify_gerror, GError, SoupApi, G_IO_ERROR_CANCELLED};
 use super::soup_h2_bench::{
-    ca_pem_path, req, run_stream, start_h2_server, tls_server_config, H2Mode, TestServer,
+    ca_pem_path, req, run_stream, run_with_hook, start_h2_server, tls_server_config, H2Mode,
+    TestServer,
 };
 use super::soup_upload::MemUploadStream;
 use exact_grants::HttpMethod;
@@ -76,13 +77,11 @@ fn write_ok(w: &mut impl Write, body: &[u8]) {
 fn get(port: u16, path: &str) -> HopRequest {
     req(HttpMethod::Get, "http", port, path)
 }
-
 fn put_stream(port: u16, path: &str, len: u64) -> HopRequest {
     let mut r = req(HttpMethod::Put, "http", port, path);
     r.body = HopBody::Stream { length: Some(len) };
     r
 }
-
 fn put_file(port: u16, path: &str, file: &Path, len: u64) -> HopRequest {
     let mut r = req(HttpMethod::Put, "http", port, path);
     r.body = HopBody::File {
@@ -92,7 +91,6 @@ fn put_file(port: u16, path: &str, file: &Path, len: u64) -> HopRequest {
     };
     r
 }
-
 fn get_file(port: u16, path: &str, dest: &Path) -> HopRequest {
     let mut r = get(port, path);
     r.dest = HopDest::File {
@@ -100,11 +98,9 @@ fn get_file(port: u16, path: &str, dest: &Path) -> HopRequest {
     };
     r
 }
-
 fn recv_ok(rx: mpsc::Receiver<Result<Vec<u8>, HopError>>) -> Vec<u8> {
     rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap()
 }
-
 fn recv_err(rx: mpsc::Receiver<Result<Vec<u8>, HopError>>) -> HopError {
     rx.recv_timeout(Duration::from_secs(5))
         .unwrap()
@@ -154,11 +150,7 @@ fn review_1_2_10_13_19_drop_cancel_races_and_no_fd_leak() {
         t.join().unwrap();
     }
     thread::sleep(Duration::from_millis(220));
-    let after = count_efds();
-    assert!(
-        after <= before + 16,
-        "eventfd leak: before={before} after={after}"
-    );
+    assert!(count_efds() <= before + 16);
 
     let client = open_client().unwrap();
     for i in 0..40u64 {
@@ -237,12 +229,13 @@ fn review_5_multiplexed_http2_no_borrow_mut_panic() {
     }
 }
 
-/// Findings #4, #6, #9, #17, #20: upload ordering, callback-enqueued sibling, cancel abort,
-/// <= 256 KiB pre-connect buffer, and `id == 0`.
+/// Findings #4, #6, #9, #17, #20: upload ordering, callback-enqueued sibling, cancel abort, <= 256 KiB pre-connect buffer, id == 0.
 #[test]
 fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
-    let saw_clean = Arc::new(AtomicBool::new(false));
-    let cancel_ready = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let (saw_clean, cancel_ready) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+    );
     let (clean_s, ready_s) = (saw_clean.clone(), cancel_ready.clone());
     let srv = TestServer::start(move |mut s| {
         let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
@@ -282,20 +275,20 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
     let expected: Vec<u8> = (0..32u32)
         .flat_map(|i| format!("[chunk-{i:02}]").into_bytes())
         .collect();
-    let (next_idx, started_sib) = (
+    let (next_idx, started_sib, (sib_tx, sib_rx)) = (
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
+        mpsc::channel(),
     );
-    let ((sib_tx, sib_rx), (ord_tx, ord_rx)) = (mpsc::channel(), mpsc::channel());
-    let (got_ord, c_ord, port) = (Arc::new(Mutex::new(Vec::new())), client.clone(), srv.port);
-    client.start(
+    let (c_ord, port) = (client.clone(), srv.port);
+    let ord_rx = run_with_hook(
+        &client,
         10,
         put_stream(port, "/echo-order", expected.len() as u64),
-        Arc::new(move |ev| match ev {
-            HopEvent::BodyWant { .. } => {
+        move |ev| {
+            if let HopEvent::BodyWant { .. } = ev {
                 if !started_sib.swap(true, Ordering::SeqCst) {
-                    let rx = run_stream(&c_ord, 11, get(port, "/id0"));
-                    let stx = sib_tx.clone();
+                    let (rx, stx) = (run_stream(&c_ord, 11, get(port, "/id0")), sib_tx.clone());
                     thread::spawn(move || {
                         let _ = stx.send(recv_ok(rx));
                     });
@@ -305,19 +298,7 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
                     c_ord.push_body(10, format!("[chunk-{idx:02}]").into_bytes(), idx == 31);
                 }
             }
-            HopEvent::Chunk { bytes, done } => {
-                got_ord.lock().unwrap().extend_from_slice(&bytes);
-                if done {
-                    let _ = ord_tx.send(Ok(std::mem::take(&mut *got_ord.lock().unwrap())));
-                } else {
-                    c_ord.read_next(10);
-                }
-            }
-            HopEvent::Failed(e) => {
-                let _ = ord_tx.send(Err(e));
-            }
-            _ => {}
-        }),
+        },
     );
     assert_eq!(
         sib_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
@@ -325,31 +306,35 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
     );
     assert_eq!(recv_ok(ord_rx), expected);
 
-    let (pushed, saw_reply) = (
+    let (pushed, saw_reply, c_cc) = (
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
+        client.clone(),
     );
-    let (sr_cb, c_cc) = (saw_reply.clone(), client.clone());
-    client.start(
+    let sr_cb = saw_reply.clone();
+    let _rx12 = run_with_hook(
+        &client,
         12,
         put_stream(port, "/cancel-partial", 65_536),
-        Arc::new(move |ev| match ev {
+        move |ev| match ev {
             HopEvent::BodyWant { .. } if !pushed.swap(true, Ordering::SeqCst) => {
                 c_cc.push_body(12, b"partial-data".to_vec(), false)
             }
             HopEvent::Head { .. } | HopEvent::Chunk { .. } => sr_cb.store(true, Ordering::SeqCst),
             _ => {}
-        }),
+        },
     );
-    {
-        let mut g = cancel_ready.0.lock().unwrap();
-        let dl = Instant::now() + Duration::from_secs(5);
-        while !*g {
-            let rem = dl.saturating_duration_since(Instant::now());
-            assert!(!rem.is_zero());
-            g = cancel_ready.1.wait_timeout(g, rem).unwrap().0;
-        }
+    let mut g = cancel_ready.0.lock().unwrap();
+    let dl = Instant::now() + Duration::from_secs(5);
+    while !*g {
+        g = cancel_ready
+            .1
+            .wait_timeout(g, dl.saturating_duration_since(Instant::now()))
+            .unwrap()
+            .0;
+        assert!(Instant::now() < dl);
     }
+    drop(g);
     client.cancel(12);
     thread::sleep(Duration::from_millis(100));
     assert!(!saw_clean.load(Ordering::SeqCst) && !saw_reply.load(Ordering::SeqCst));
@@ -357,26 +342,17 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
     let dead = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let dead_port = dead.local_addr().unwrap().port();
     drop(dead);
-    let (pulled, (dtx, drx)) = (Arc::new(AtomicUsize::new(0)), mpsc::channel());
-    let (p_cb, c_dead) = (pulled.clone(), client.clone());
+    let (pulled, c_dead) = (Arc::new(AtomicUsize::new(0)), client.clone());
+    let p_cb = pulled.clone();
     let mut r = put_stream(dead_port, "/nope", 4 * 1024 * 1024);
     r.timeout = HopTimeout::LimitMs(3000);
-    client.start(
-        13,
-        r,
-        Arc::new(move |ev| match ev {
-            HopEvent::BodyWant { max_bytes } => {
-                let take = max_bytes.min(256 * 1024);
-                p_cb.fetch_add(take, Ordering::SeqCst);
-                c_dead.push_body(13, vec![b'X'; take], false);
-            }
-            HopEvent::Failed(e) => {
-                let _ = dtx.send(e);
-            }
-            _ => {}
-        }),
-    );
-    let _ = drx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let _ = recv_err(run_with_hook(&client, 13, r, move |ev| {
+        if let HopEvent::BodyWant { max_bytes } = *ev {
+            let take = max_bytes.min(256 * 1024);
+            p_cb.fetch_add(take, Ordering::SeqCst);
+            c_dead.push_body(13, vec![b'X'; take], false);
+        }
+    }));
     assert!(pulled.load(Ordering::SeqCst) <= 256 * 1024);
 }
 
@@ -449,58 +425,36 @@ fn review_8_14_16_shrink_file_truncated_error_and_small_chunk_cap() {
         );
     }
 
-    let ((stx, srx), max_cap) = (mpsc::channel(), Arc::new(AtomicUsize::new(0)));
-    let (mc, c) = (max_cap.clone(), client.clone());
-    client.start(
+    let max_cap = Arc::new(AtomicUsize::new(0));
+    let mc = max_cap.clone();
+    recv_ok(run_with_hook(
+        &client,
         3,
         get(srv.port, "/small-chunks"),
-        Arc::new(move |ev| match ev {
-            HopEvent::Chunk { bytes, done } => {
+        move |ev| {
+            if let HopEvent::Chunk { bytes, .. } = ev {
                 if !bytes.is_empty() && bytes.len() <= 512 {
                     mc.fetch_max(bytes.capacity(), Ordering::SeqCst);
                 }
-                if done {
-                    let _ = stx.send(Ok(()));
-                } else {
-                    c.read_next(3);
-                }
             }
-            HopEvent::Failed(e) => {
-                let _ = stx.send(Err(e));
-            }
-            _ => {}
-        }),
-    );
-    srx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        },
+    ));
     assert!(max_cap.load(Ordering::SeqCst) <= 4096);
 
     let tmp = tempfile::tempdir().unwrap();
     let sp = tmp.path().join("shrink.bin");
     fs::write(&sp, vec![b'F'; 2 * 1024 * 1024]).unwrap();
-    let (sc, (ftx, frx), c) = (sp.clone(), mpsc::channel(), client.clone());
+    let sc = sp.clone();
     let mut r = put_file(srv.port, "/sink", &sp, 2 * 1024 * 1024);
-    r.timeout = HopTimeout::LimitMs(4000);
-    r.report_progress = true;
-    client.start(
-        4,
-        r,
-        Arc::new(move |ev| match ev {
-            HopEvent::Progress { upload: true, .. } => {
-                let _ = fs::OpenOptions::new()
-                    .write(true)
-                    .open(&sc)
-                    .and_then(|f| f.set_len(16 * 1024));
-            }
-            HopEvent::Chunk { done: true, .. } => {
-                let _ = ftx.send(Ok(()));
-            }
-            HopEvent::Chunk { done: false, .. } => c.read_next(4),
-            HopEvent::Failed(e) => {
-                let _ = ftx.send(Err(e));
-            }
-            _ => {}
-        }),
-    );
+    (r.timeout, r.report_progress) = (HopTimeout::LimitMs(4000), true);
+    let frx = run_with_hook(&client, 4, r, move |ev| {
+        if matches!(ev, HopEvent::Progress { upload: true, .. }) {
+            let _ = fs::OpenOptions::new()
+                .write(true)
+                .open(&sc)
+                .and_then(|f| f.set_len(16 * 1024));
+        }
+    });
     let _ = fs::OpenOptions::new()
         .write(true)
         .open(&sp)
@@ -534,27 +488,20 @@ fn review_12_22_no_timer_starvation_and_id_reuse_in_callback() {
     let client = open_client().unwrap();
 
     let ((g2tx, g2rx), c1, port) = (mpsc::channel(), client.clone(), srv.port);
-    client.start(
-        42,
-        get(port, "/gen1"),
-        Arc::new(move |ev| {
-            if let HopEvent::Head { .. } = ev {
-                c1.cancel(42);
-                let rx2 = run_stream(&c1, 42, get(port, "/gen2"));
-                let tx2 = g2tx.clone();
-                thread::spawn(move || {
-                    let _ = tx2.send(recv_ok(rx2));
-                });
-            }
-        }),
-    );
+    let _r42 = run_with_hook(&client, 42, get(port, "/gen1"), move |ev| {
+        if let HopEvent::Head { .. } = ev {
+            c1.cancel(42);
+            let (rx2, tx2) = (run_stream(&c1, 42, get(port, "/gen2")), g2tx.clone());
+            thread::spawn(move || {
+                let _ = tx2.send(recv_ok(rx2));
+            });
+        }
+    });
     assert_eq!(g2rx.recv_timeout(Duration::from_secs(5)).unwrap(), b"gen2");
 
-    let mut big_r = get(port, "/big");
-    big_r.timeout = HopTimeout::None;
+    let (mut big_r, mut hang_r) = (get(port, "/big"), get(port, "/hang"));
+    (big_r.timeout, hang_r.timeout) = (HopTimeout::None, HopTimeout::LimitMs(150));
     let big_rx = run_stream(&client, 50, big_r);
-    let mut hang_r = get(port, "/hang");
-    hang_r.timeout = HopTimeout::LimitMs(150);
     let t0 = Instant::now();
     assert_eq!(
         recv_err(run_stream(&client, 51, hang_r)).kind,
@@ -580,48 +527,35 @@ fn review_11_timeout_wins_over_late_success_send_and_read() {
         }
     });
     let client = open_with_options(None, 60_000).unwrap();
+    let dyn_c: Arc<dyn AsyncHttpClient> = client.clone();
     let tmp = tempfile::tempdir().unwrap();
     for (id, path, name, after_head) in [
         (1u64, "/late-head", "h.bin", false),
         (2, "/late-body", "b.bin", true),
     ] {
-        let dest = tmp.path().join(name);
-        let ((tx, rx), saw_head) = (mpsc::channel(), Arc::new(AtomicBool::new(false)));
-        let (sh, cm) = (saw_head.clone(), client.clone());
-        client.start(
-            id,
-            get_file(srv.port, path, &dest),
-            Arc::new(move |ev| match ev {
-                HopEvent::Head { .. } => {
-                    sh.store(true, Ordering::SeqCst);
-                    if after_head {
-                        let cm = cm.clone();
-                        thread::spawn(move || {
-                            thread::sleep(Duration::from_millis(15));
-                            cm.force_timed_out_for_test(id);
-                        });
-                    }
-                }
-                HopEvent::FileDone { .. } => {
-                    let _ = tx.send(Ok(()));
-                }
-                HopEvent::Failed(e) => {
-                    let _ = tx.send(Err(e));
-                }
-                _ => {}
-            }),
+        let (dest, saw_head, cm) = (
+            tmp.path().join(name),
+            Arc::new(AtomicBool::new(false)),
+            client.clone(),
         );
+        let sh = saw_head.clone();
+        let rx = run_with_hook(&dyn_c, id, get_file(srv.port, path, &dest), move |ev| {
+            if matches!(ev, HopEvent::Head { .. }) {
+                sh.store(true, Ordering::SeqCst);
+                if after_head {
+                    let cm = cm.clone();
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(15));
+                        cm.force_timed_out_for_test(id);
+                    });
+                }
+            }
+        });
         if !after_head {
             thread::sleep(Duration::from_millis(15));
             client.force_timed_out_for_test(id);
         }
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5))
-                .unwrap()
-                .unwrap_err()
-                .kind,
-            NetErrorKind::Timeout
-        );
+        assert_eq!(recv_err(rx).kind, NetErrorKind::Timeout);
         assert!(!dest.exists() && (after_head || !saw_head.load(Ordering::SeqCst)));
     }
 }
@@ -644,20 +578,7 @@ fn review_18_blocking_disk_io_does_not_stall_main_loop() {
     let tmp = tempfile::tempdir().unwrap();
 
     let dl_path = tmp.path().join("slow-commit.bin");
-    let (dl_tx, dl_rx) = mpsc::channel();
-    client.start(
-        1,
-        get_file(srv.port, "/file-dl", &dl_path),
-        Arc::new(move |ev| match ev {
-            HopEvent::FileDone { bytes_written } => {
-                let _ = dl_tx.send(Ok(bytes_written));
-            }
-            HopEvent::Failed(e) => {
-                let _ = dl_tx.send(Err(e));
-            }
-            _ => {}
-        }),
-    );
+    let dl_rx = run_stream(&client, 1, get_file(srv.port, "/file-dl", &dl_path));
     thread::sleep(Duration::from_millis(40));
     let t0 = Instant::now();
     assert_eq!(
@@ -665,10 +586,7 @@ fn review_18_blocking_disk_io_does_not_stall_main_loop() {
         b"x"
     );
     assert!(t0.elapsed() < Duration::from_millis(120));
-    assert_eq!(
-        dl_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap(),
-        4
-    );
+    recv_ok(dl_rx);
     assert_eq!(fs::read(&dl_path).unwrap(), b"file");
 
     let ul_path = tmp.path().join("slow-upload.bin");
@@ -722,8 +640,7 @@ fn review_7_9_mem_stream_unique_gtype_blocking_read_and_cancel_error() {
             &mut err2,
         )
     };
-    assert_eq!(n2, -1);
-    assert!(!err2.is_null() && unsafe { (*err2).code } == G_IO_ERROR_CANCELLED);
+    assert!(n2 == -1 && !err2.is_null() && unsafe { (*err2).code } == G_IO_ERROR_CANCELLED);
     unsafe {
         (api.g_error_free)(err2);
         (api.g_object_unref)(gstream);

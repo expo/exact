@@ -42,12 +42,14 @@ pub(super) fn tls_server_config(alpn: &[&[u8]]) -> Arc<ServerConfig> {
         CertificateDer::from(LEAF_DER.to_vec()),
         CertificateDer::from(CA_DER.to_vec()),
     ];
-    let key = PrivateKeyDer::try_from(LEAF_KEY_DER.to_vec()).unwrap();
     let mut cfg = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
-        .with_single_cert(certs, key)
+        .with_single_cert(
+            certs,
+            PrivateKeyDer::try_from(LEAF_KEY_DER.to_vec()).unwrap(),
+        )
         .unwrap();
     cfg.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     Arc::new(cfg)
@@ -70,11 +72,11 @@ impl TestServer {
         );
         let (acc_s, stop_s, h) = (accepted.clone(), stop.clone(), Arc::new(handler));
         let handle = thread::spawn(move || {
-            for incoming in listener.incoming() {
+            for inc in listener.incoming() {
                 if stop_s.load(Ordering::Relaxed) {
                     break;
                 }
-                if let Ok(s) = incoming {
+                if let Ok(s) = inc {
                     acc_s.fetch_add(1, Ordering::Relaxed);
                     let _ = s.set_nodelay(true);
                     let h = h.clone();
@@ -116,10 +118,12 @@ pub(super) fn req(method: HttpMethod, scheme: &str, port: u16, path: &str) -> Ho
     }
 }
 
-pub(super) fn run_stream(
+/// Runs `r` on `client`, forwarding every event to `on_ev` and automatically collecting chunks/completion.
+pub(super) fn run_with_hook(
     client: &Arc<dyn AsyncHttpClient>,
     id: u64,
     r: HopRequest,
+    on_ev: impl Fn(&HopEvent) + Send + Sync + 'static,
 ) -> mpsc::Receiver<Result<Vec<u8>, HopError>> {
     let ((tx, rx), body, c) = (
         mpsc::channel(),
@@ -129,22 +133,36 @@ pub(super) fn run_stream(
     client.start(
         id,
         r,
-        Arc::new(move |ev| match ev {
-            HopEvent::Chunk { bytes, done } => {
-                body.lock().unwrap().extend_from_slice(&bytes);
-                if done {
-                    let _ = tx.send(Ok(std::mem::take(&mut *body.lock().unwrap())));
-                } else {
-                    c.read_next(id);
+        Arc::new(move |ev| {
+            on_ev(&ev);
+            match ev {
+                HopEvent::Chunk { bytes, done } => {
+                    body.lock().unwrap().extend_from_slice(&bytes);
+                    if done {
+                        let _ = tx.send(Ok(std::mem::take(&mut *body.lock().unwrap())));
+                    } else {
+                        c.read_next(id);
+                    }
                 }
+                HopEvent::FileDone { .. } => {
+                    let _ = tx.send(Ok(Vec::new()));
+                }
+                HopEvent::Failed(e) => {
+                    let _ = tx.send(Err(e));
+                }
+                _ => {}
             }
-            HopEvent::Failed(e) => {
-                let _ = tx.send(Err(e));
-            }
-            _ => {}
         }),
     );
     rx
+}
+
+pub(super) fn run_stream(
+    client: &Arc<dyn AsyncHttpClient>,
+    id: u64,
+    r: HopRequest,
+) -> mpsc::Receiver<Result<Vec<u8>, HopError>> {
+    run_with_hook(client, id, r, |_| {})
 }
 
 #[derive(Clone, Copy)]
@@ -199,7 +217,7 @@ fn serve_h2_conn(mut s: StreamOwned<ServerConnection, TcpStream>, mode: H2Mode) 
     let mut pre = [0u8; 24];
     if s.read_exact(&mut pre).is_err()
         || &pre != b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-        || h2_write(&mut s, 0x04, 0, 0, &[0, 3, 0, 0, 0, 128]).is_err()
+        || h2_write(&mut s, 4, 0, 0, &[0, 3, 0, 0, 0, 128]).is_err()
         || s.flush().is_err()
     {
         return;
@@ -221,7 +239,7 @@ fn serve_h2_conn(mut s: StreamOwned<ServerConnection, TcpStream>, mode: H2Mode) 
                     }
                     let take = rem.min(16_384).min(cwin as usize).min(sw as usize);
                     let done = take == rem;
-                    if h2_write(&mut s, 0x00, u8::from(done), sid, &blk[..take]).is_err() {
+                    if h2_write(&mut s, 0, u8::from(done), sid, &blk[..take]).is_err() {
                         return;
                     }
                     cwin -= take as i64;
@@ -242,7 +260,7 @@ fn serve_h2_conn(mut s: StreamOwned<ServerConnection, TcpStream>, mode: H2Mode) 
             break;
         };
         match ft {
-            0x04 if fl & 1 == 0 => {
+            4 if fl & 1 == 0 => {
                 for c in p.chunks_exact(6) {
                     if u16::from_be_bytes([c[0], c[1]]) == 4 {
                         let v = i64::from(u32::from_be_bytes([c[2], c[3], c[4], c[5]]));
@@ -252,16 +270,16 @@ fn serve_h2_conn(mut s: StreamOwned<ServerConnection, TcpStream>, mode: H2Mode) 
                         iwin = v;
                     }
                 }
-                if h2_write(&mut s, 0x04, 1, 0, &[]).is_err() || s.flush().is_err() {
+                if h2_write(&mut s, 4, 1, 0, &[]).is_err() || s.flush().is_err() {
                     return;
                 }
             }
-            0x06 if fl & 1 == 0 => {
-                if h2_write(&mut s, 0x06, 1, 0, &p).is_err() || s.flush().is_err() {
+            6 if fl & 1 == 0 => {
+                if h2_write(&mut s, 6, 1, 0, &p).is_err() || s.flush().is_err() {
                     return;
                 }
             }
-            0x08 if p.len() == 4 => {
+            8 if p.len() == 4 => {
                 let inc = i64::from(u32::from_be_bytes(p[..4].try_into().unwrap()) & 0x7fff_ffff);
                 if sid == 0 {
                     cwin += inc;
@@ -269,10 +287,10 @@ fn serve_h2_conn(mut s: StreamOwned<ServerConnection, TcpStream>, mode: H2Mode) 
                     *swins.entry(sid).or_insert(iwin) += inc;
                 }
             }
-            0x01 => match mode {
+            1 => match mode {
                 H2Mode::OneByte => {
-                    if h2_write(&mut s, 0x01, 4, sid, &[0x88]).is_err()
-                        || h2_write(&mut s, 0x00, 1, sid, b"x").is_err()
+                    if h2_write(&mut s, 1, 4, sid, &[0x88]).is_err()
+                        || h2_write(&mut s, 0, 1, sid, b"x").is_err()
                         || s.flush().is_err()
                     {
                         return;
@@ -282,16 +300,21 @@ fn serve_h2_conn(mut s: StreamOwned<ServerConnection, TcpStream>, mode: H2Mode) 
                     multi.push(sid);
                     if multi.len() == target {
                         for &st in &multi {
-                            if h2_write(&mut s, 0x01, 4, st, &[0x88]).is_err() {
+                            if h2_write(&mut s, 1, 4, st, &[0x88]).is_err() {
                                 return;
                             }
                         }
                         let _ = s.flush();
                         for r in 0..4u8 {
                             for &st in &multi {
-                                let c = format!("s{st}-r{r};");
-                                if h2_write(&mut s, 0x00, u8::from(r == 3), st, c.as_bytes())
-                                    .is_err()
+                                if h2_write(
+                                    &mut s,
+                                    0,
+                                    u8::from(r == 3),
+                                    st,
+                                    format!("s{st}-r{r};").as_bytes(),
+                                )
+                                .is_err()
                                 {
                                     return;
                                 }
@@ -302,14 +325,14 @@ fn serve_h2_conn(mut s: StreamOwned<ServerConnection, TcpStream>, mode: H2Mode) 
                     }
                 }
                 H2Mode::Large(total) => {
-                    if h2_write(&mut s, 0x01, 4, sid, &[0x88]).is_err() {
+                    if h2_write(&mut s, 1, 4, sid, &[0x88]).is_err() {
                         return;
                     }
                     swins.entry(sid).or_insert(iwin);
                     rem_map.insert(sid, total);
                 }
             },
-            0x07 => break,
+            7 => break,
             _ => {}
         }
     }
@@ -378,13 +401,12 @@ fn serve_h1<S: Read + Write>(stream: S, big_len: usize, blk: &[u8]) {
 #[test]
 #[ignore = "interleaved loopback/TLS/HTTP2 benchmark vs direct libsoup; run --release -- --ignored --nocapture"]
 fn bench_linux_soup_vs_direct_loopback_tls_h2() {
-    let big = 64 * 1024 * 1024usize;
-    let blk = Arc::new(vec![b'L'; 256 * 1024]);
+    let (big, blk) = (64 * 1024 * 1024usize, Arc::new(vec![b'L'; 256 * 1024]));
     let (b1, b2, tls_cfg) = (blk.clone(), blk.clone(), tls_server_config(&[b"http/1.1"]));
     let h1_srv = TestServer::start(move |s| serve_h1(s, big, &b1));
     let tls_srv = TestServer::start(move |tcp| {
-        if let Ok(conn) = ServerConnection::new(tls_cfg.clone()) {
-            serve_h1(StreamOwned::new(conn, tcp), big, &b2);
+        if let Ok(c) = ServerConnection::new(tls_cfg.clone()) {
+            serve_h1(StreamOwned::new(c, tcp), big, &b2);
         }
     });
     let (h2_1b, h2_64m) = (
@@ -456,12 +478,12 @@ fn bench_linux_soup_vs_direct_loopback_tls_h2() {
     };
 
     let exact_get = |scheme: &str, port: u16, path: &str, expect: usize| -> f64 {
-        let (id, (tx, rx), got) = (
+        let (id, got, t0) = (
             next_id.fetch_add(1, Ordering::Relaxed) as u64,
-            mpsc::channel(),
             Arc::new(AtomicUsize::new(0)),
+            Instant::now(),
         );
-        let (gc, c, t0) = (got.clone(), exact.clone(), Instant::now());
+        let (gc, c, (tx, rx)) = (got.clone(), exact.clone(), mpsc::channel());
         exact.start(
             id,
             req(HttpMethod::Get, scheme, port, path),
@@ -487,11 +509,17 @@ fn bench_linux_soup_vs_direct_loopback_tls_h2() {
 
     let ul_chunk = vec![b'U'; 256 * 1024];
     let direct_ul = || -> f64 {
-        let url_c = CString::new(format!("https://127.0.0.1:{}/upload", tls_srv.port)).unwrap();
-        let t0 = Instant::now();
+        let (url_c, t0) = (
+            CString::new(format!("https://127.0.0.1:{}/upload", tls_srv.port)).unwrap(),
+            Instant::now(),
+        );
         let (rd, wr) = create_nonblocking_pipe(1024 * 1024).unwrap();
-        let gs = unsafe { (api.g_unix_input_stream_new)(rd.into_raw_fd(), 1) };
-        let msg = unsafe { (api.soup_message_new)(c"PUT".as_ptr(), url_c.as_ptr()) };
+        let (gs, msg) = unsafe {
+            (
+                (api.g_unix_input_stream_new)(rd.into_raw_fd(), 1),
+                (api.soup_message_new)(c"PUT".as_ptr(), url_c.as_ptr()),
+            )
+        };
         unsafe {
             (api.soup_message_add_flags)(
                 msg,
@@ -535,9 +563,8 @@ fn bench_linux_soup_vs_direct_loopback_tls_h2() {
     };
 
     let exact_ul = || -> f64 {
-        let (id, (tx, rx), sent, c, t0) = (
+        let (id, sent, c, t0) = (
             next_id.fetch_add(1, Ordering::Relaxed) as u64,
-            mpsc::channel(),
             Arc::new(AtomicUsize::new(0)),
             exact.clone(),
             Instant::now(),
@@ -546,28 +573,16 @@ fn bench_linux_soup_vs_direct_loopback_tls_h2() {
         r.body = HopBody::Stream {
             length: Some(big as u64),
         };
-        exact.start(
-            id,
-            r,
-            Arc::new(move |ev| match ev {
-                HopEvent::BodyWant { max_bytes } => {
-                    let prev = sent.load(Ordering::Relaxed);
-                    if prev < big {
-                        let take = max_bytes.min(big - prev);
-                        sent.store(prev + take, Ordering::Relaxed);
-                        c.push_body(id, vec![b'U'; take], prev + take == big);
-                    }
+        let rx = run_with_hook(&exact, id, r, move |ev| {
+            if let HopEvent::BodyWant { max_bytes } = *ev {
+                let prev = sent.load(Ordering::Relaxed);
+                if prev < big {
+                    let take = max_bytes.min(big - prev);
+                    sent.store(prev + take, Ordering::Relaxed);
+                    c.push_body(id, vec![b'U'; take], prev + take == big);
                 }
-                HopEvent::Chunk { done: true, .. } => {
-                    let _ = tx.send(Ok(()));
-                }
-                HopEvent::Chunk { done: false, .. } => c.read_next(id),
-                HopEvent::Failed(e) => {
-                    let _ = tx.send(Err(e));
-                }
-                _ => {}
-            }),
-        );
+            }
+        });
         rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
         t0.elapsed().as_secs_f64() * 1e6
     };
@@ -592,10 +607,7 @@ fn bench_linux_soup_vs_direct_loopback_tls_h2() {
         ds.sort_by(f64::total_cmp);
         es.sort_by(f64::total_cmp);
         let (dm, em) = (ds[ds.len() / 2], es[es.len() / 2]);
-        println!(
-            "[SOUP_INTERLEAVED] {label} direct={dm:.1}us exact={em:.1}us ratio={:.2}% delta={:+.1}us new_conns={}",
-            (em / dm) * 100.0, em - dm, acc.load(Ordering::Relaxed) - before
-        );
+        println!("[SOUP_INTERLEAVED] {label} direct={dm:.1}us exact={em:.1}us ratio={:.2}% delta={:+.1}us new_conns={}", (em / dm) * 100.0, em - dm, acc.load(Ordering::Relaxed) - before);
     };
 
     for (label, scheme, port, path, len, rounds, acc) in [
