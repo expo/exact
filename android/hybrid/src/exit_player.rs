@@ -13,7 +13,7 @@ const CHANNELS: [(Property, usize, usize); 4] = [
     (Property::Opacity, 5, 1),
 ];
 
-/// Over a forward entrance only the first interval changes. Otherwise the target is
+/// Over a forward entrance only the interval at the turn changes. Otherwise the target is
 /// what the live box shows, including the current position of a drag timeline.
 struct Return {
     delay: f64,
@@ -25,7 +25,7 @@ struct Return {
 enum Target {
     Live,
     To(Value),
-    From(Value),
+    From { value: Value, skipped: f64 },
 }
 
 fn declares(anim: &Animation, property: Property) -> bool {
@@ -67,18 +67,34 @@ fn interval(
         let track = a
             .keyframes
             .track(property, Value::scalar(0.), false, &a.easing);
-        let offset = track[1].0;
+        // A negative delay can skip whole intervals. At a shared offset the
+        // last stop supplies the easing into the next distinct stop.
+        let age = (-a.delay).max(0.);
+        let next = track.partition_point(|stop| stop.0 * a.duration <= age);
+        let Some(&(offset, _, end)) = track.get(next) else {
+            // An instantaneous entrance can still be waiting for its start.
+            return (a.delay > 0.).then(|| Return {
+                delay: a.delay,
+                duration: 0.,
+                easing: Easing::Linear,
+                target: Target::Live,
+            });
+        };
+        let (previous, easing, from) = track[next - 1];
         let explicit = a.keyframes.0.iter().any(|frame| {
             frame.offset == offset && frame.values.iter().any(|(p, _)| *p == property)
         });
         return Some(Return {
-            delay: a.delay,
-            duration: offset * a.duration,
-            easing: track[0].1.clone(),
+            delay: a.delay.max(0.),
+            duration: offset * a.duration - age,
+            easing: easing.clone(),
             target: if explicit {
-                Target::To(track[1].2)
+                Target::To(end)
             } else {
-                Target::From(track[0].2)
+                Target::From {
+                    value: from,
+                    skipped: age - previous * a.duration,
+                }
             },
         });
     }
@@ -183,21 +199,23 @@ impl Exit {
         }
     }
 
-    pub fn turn(&mut self, wire: &str, seconds: f64) -> bool {
-        let Ok(motion) = decode_base64_wire(wire) else {
-            return false;
-        };
-        if self.address.is_none() || self.address != motion.exit_address {
-            return false;
+    pub fn turn(&mut self, wire: Option<&str>, seconds: f64) -> bool {
+        let mut enters = Vec::new();
+        if let Some(wire) = wire {
+            let Ok(motion) = decode_base64_wire(wire) else {
+                return false;
+            };
+            if self.address.is_none() || self.address != motion.exit_address {
+                return false;
+            }
+            if !motion.timeline.is_some_and(|t| t.consumer != 0) {
+                enters.extend(motion.enter.iter().map(crate::keyframes::animation));
+            }
         }
         let Some(start) = self.sample(seconds) else {
             return false;
         };
         self.start = start;
-        let mut enters = Vec::new();
-        if !motion.timeline.is_some_and(|t| t.consumer != 0) {
-            enters.extend(motion.enter.iter().map(crate::keyframes::animation));
-        }
         self.returning = std::array::from_fn(|i| {
             interval(
                 &self.exits,
@@ -235,10 +253,24 @@ impl Exit {
                 live[i] = match track.target {
                     Target::Live => start + p * (live[i] - start),
                     Target::To(end) => start + p * (resolve(end) - start),
-                    // The entrance already interpolates to the underlying value.
-                    // Replace only the contribution from its authored first stop.
-                    Target::From(_) if seconds <= track.delay => start,
-                    Target::From(from) => live[i] + (1. - p) * (start - resolve(from)),
+                    Target::From { .. } if seconds <= track.delay => start,
+                    // An implicit end is the underlying style. The live player is already
+                    // interpolating toward it, possibly further along after a negative delay.
+                    Target::From { value, skipped } => {
+                        let from = resolve(value);
+                        if skipped == 0. {
+                            live[i] + (1. - p) * (start - from)
+                        } else {
+                            let phase = (skipped + seconds) / (skipped + track.duration);
+                            let progress = track.easing.progress(phase);
+                            let end = if progress == 0. {
+                                live[i]
+                            } else {
+                                from + (live[i] - from) / progress
+                            };
+                            start + p * (end - start)
+                        }
+                    }
                 };
             }
         }
@@ -343,7 +375,7 @@ mod tests {
         let mut first = Exit::play(&wire(&[]), size, rest).unwrap();
         let at = [40., 0., 0.8, 0.8, 12., 0.6];
         assert_eq!(first.sample(0.8), Some(at));
-        assert!(first.turn(&wire(&[]), 0.8));
+        assert!(first.turn(None, 0.8));
         let mut moving = rest;
         moving[0] = 20.;
         assert_eq!(first.back(0.4, size, moving).unwrap()[0], 30.);
@@ -355,7 +387,7 @@ mod tests {
         let mut next = Exit::play(&wire(&[]), size, half).unwrap();
         next.carry(&first, 0.4);
         assert_eq!(next.sample(0.), Some(half));
-        assert!(next.turn(&wire(&[]), 0.1));
+        assert!(next.turn(None, 0.1));
         assert!(next.back(0.49, size, rest).is_some());
         assert!(next.back(0.5, size, rest).is_none());
 
@@ -370,7 +402,7 @@ mod tests {
             ..leave.clone()
         };
         let mut delayed = Exit::play(&wire(&[]), size, rest).unwrap();
-        assert!(delayed.turn(&wire(&[appear]), 0.8));
+        assert!(delayed.turn(Some(&wire(&[appear])), 0.8));
         assert_eq!(delayed.back(0.1, size, rest).unwrap()[5], 0.6);
         assert_eq!(delayed.back(0.25, size, rest).unwrap()[5], 0.8);
         assert_eq!(
@@ -384,9 +416,85 @@ mod tests {
             ..EMPTY
         });
         let mut implicit = Exit::play(&wire(&[]), size, rest).unwrap();
-        assert!(implicit.turn(&wire(&[from]), 0.8));
+        assert!(implicit.turn(Some(&wire(&[from.clone()])), 0.8));
         let mut live = rest;
         live[5] = 0.5;
         assert_eq!(implicit.back(0.2, size, live).unwrap()[5], 0.8);
+
+        let mut late = Exit::play(&wire(&[]), size, rest).unwrap();
+        let entry = WireAnim {
+            delay_ms: -500.,
+            duration_ms: 1000.,
+            ..from
+        };
+        assert!(late.turn(Some(&wire(&[entry.clone()])), 0.8));
+        assert_eq!(late.back(0., size, live).unwrap()[5], 0.6);
+        live[5] = 0.75;
+        assert_eq!(late.back(0.25, size, live).unwrap()[5], 0.8);
+
+        let mut held = Exit::play(&wire(&[]), size, rest).unwrap();
+        let steps = WireAnim {
+            delay_ms: -100.,
+            easing: WireEasing::Steps {
+                count: 2,
+                position: 1,
+            },
+            ..entry
+        };
+        assert!(held.turn(Some(&wire(&[steps])), 0.8));
+        live[5] = 0.;
+        assert_eq!(held.back(0.2, size, live).unwrap()[5], 0.6);
+    }
+
+    #[test]
+    fn a_return_uses_the_time_left_to_the_next_entrance_stop() {
+        let stop = |offset, opacity| WireStop {
+            opacity: Some(opacity),
+            offset,
+            ..EMPTY
+        };
+        let leave = WireAnim {
+            delay_ms: 0.,
+            duration_ms: 2000.,
+            ..animation(stop(1., 0.))
+        };
+        let wire = |enter: &[WireAnim]| {
+            crate::keyframes::wire::encode_base64_addressed(
+                enter,
+                std::slice::from_ref(&leave),
+                None,
+                Some(b"tip"),
+            )
+            .unwrap()
+        };
+        let rest = [0., 0., 1., 1., 0., 1.];
+        let size = [80., 32.];
+        let back = |delay_ms, duration_ms, stops| {
+            let mut exit = Exit::play(&wire(&[]), size, rest).unwrap();
+            let enter = WireAnim {
+                delay_ms,
+                duration_ms,
+                stops,
+                ..animation(EMPTY)
+            };
+            assert!(exit.turn(Some(&wire(&[enter])), 0.8));
+            move |at| exit.back(at, size, rest).map(|pose| pose[5])
+        };
+        let to = stop(1., 1.);
+        let instant = back(100., 0., vec![to.clone()]);
+        assert_eq!(instant(0.099), Some(0.6));
+        assert_eq!(instant(0.1), None);
+        assert_eq!(instant(0.101), None);
+        let mut first = stop(0., 0.);
+        first.easing = Some(WireEasing::EaseIn);
+        let duplicate = back(0., 1000., vec![first, stop(0., 0.25), to.clone()]);
+        assert_eq!(duplicate(0.), Some(0.6));
+        assert_eq!(duplicate(0.5), Some(0.8));
+        for stops in [vec![to.clone()], vec![stop(0.25, 0.), to.clone()]] {
+            let elapsed = back(-500., 1000., stops);
+            assert_eq!(elapsed(0.), Some(0.6));
+            assert_eq!(elapsed(0.25), Some(0.8));
+            assert_eq!(elapsed(0.5), None);
+        }
     }
 }

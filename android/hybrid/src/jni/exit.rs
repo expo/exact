@@ -52,7 +52,8 @@ pub unsafe extern "C" fn Java_exact_android_ExitNative_address(
 session_jni!(Java_exact_android_ExitNative_turn(
     env, exit: &mut Exit, wire: JString, seconds: JDouble,
 ) -> JBoolean, fallback(0) {
-    exit.turn(&read_jstring(env, wire), seconds).into()
+    let entry = (!wire.is_null()).then(|| read_jstring(env, wire));
+    exit.turn(entry.as_deref(), seconds).into()
 });
 
 // The live pose in, the returning pose out.

@@ -13,10 +13,11 @@ internal val SceneState.exits get() = ExitMotionStub
 internal object ExitMotionStub {
     var view: ExactCanvasView? = null
     var sheet: ((SceneNode) -> ExactCanvasView?)? = null
+    val resuming get() = false
     val running get() = false
     val recording get() = false
     fun plays(id: Int) = false
-    fun arrive(scene: SceneState, node: SceneNode, program: String) {}
+    fun arrive(scene: SceneState, node: SceneNode, program: String?, buf: ByteBuffer) {}
     fun visual(id: Int): GestureController.TransformState? = null
     fun forEachReturning(visit: (Int) -> Unit) {}
     fun read(scene: SceneState, buf: ByteBuffer) {}

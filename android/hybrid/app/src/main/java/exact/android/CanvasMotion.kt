@@ -188,10 +188,7 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val rotate = if (turns) buf.float else 0f
         check(rotate.isFinite())
         val keyframes = if (KEYFRAMES && style and 128 != 0) readUtf8(buf) else null
-        if (EXIT_MOTION) {
-            val row = if (exitOnly) readUtf8(buf) else keyframes
-            if (row != null) exits.arrive(this, node, row)
-        }
+        if (EXIT_MOTION && (exitOnly || keyframes != null)) exits.arrive(this, node, keyframes, buf)
         val program = readProgram(buf, style, keyframes)
         val empty = (!LIST_TRANSITIONS || style and 1024 == 0) && kind == 0 && policy == 0 && scale == 1f && scaleY == 1f && timing == null && tx == 0f && ty == 0f &&
             opacity == null && translate == null && rotateTiming == null && immediate == 0

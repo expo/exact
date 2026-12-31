@@ -1062,7 +1062,10 @@ internal class ExactFieldHost(
                 edit.portScaleY = placement.portScaleY
             }
         }
-        if (NODE_TRANSFORMS && (edit.fieldScale != placement.scale || edit.fieldScaleY != placement.scaleY)) {
+        if (NODE_TRANSFORMS && (edit.fieldScale != placement.scale || edit.fieldScaleY != placement.scaleY ||
+            EXIT_MOTION && edit.rotation != placement.turn)
+        ) {
+            if (EXIT_MOTION) edit.rotation = placement.turn
             edit.fieldScale = placement.scale
             edit.fieldScaleY = placement.scaleY
             if (!edit.backPreview) edit.applyFieldScale()

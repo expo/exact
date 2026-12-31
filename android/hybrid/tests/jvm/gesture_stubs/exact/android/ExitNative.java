@@ -26,7 +26,7 @@ public final class ExitNative {
     }
 
     public static boolean turn(long handle, String wire, double seconds) {
-        return seconds == 0.8 && wire.equals("row");
+        return seconds == 0.8 && (wire == null || wire.equals("row"));
     }
 
     public static boolean back(long handle, double seconds, double width, double height, double[] out) {

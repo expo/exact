@@ -64,9 +64,13 @@ final class ExitMotionTest {
     }
 
     private void leave(String program, int parent, int[] children, int... gone) {
+        leaveRow(program, parent, children, gone[0], gone);
+    }
+
+    private void leaveRow(String program, int parent, int[] children, int owner, int... gone) {
         var buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
         byte[] looks = program.getBytes();
-        buf.putLong(2).putInt(0).put((byte) 3).putInt(1).putInt(gone[0]).putInt(looks.length).put(looks);
+        buf.putLong(scene.getRevision() + 1).putInt(0).put((byte) 3).putInt(1).putInt(gone[0]).putInt(owner).putInt(looks.length).put(looks);
         buf.putInt(1).putInt(1).putInt(gone.length);
         for (int id : gone) buf.putInt(id);
         buf.putInt(0).putInt(1).putInt(parent).put((byte) MASK_CHILDREN).putInt(children.length);
@@ -539,8 +543,8 @@ final class ExitMotionTest {
     /** A frame that ends in its list of exits, and says that there are so many of them. */
     private void breaks(int count, int length, int live, String why) {
         var buf = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
-        buf.putLong(2).putInt(0).put((byte) 3).putInt(count).putInt(3).putInt(1).put((byte) '5');
-        buf.putInt(4).putInt(length);
+        buf.putLong(2).putInt(0).put((byte) 3).putInt(count).putInt(3).putInt(3).putInt(1).put((byte) '5');
+        buf.putInt(4).putInt(4).putInt(length);
         try {
             scene.applyDelta(java.util.Arrays.copyOf(buf.array(), buf.position()));
         } catch (IllegalStateException refused) {
@@ -611,7 +615,7 @@ final class ExitMotionTest {
         }
     }
 
-    private static void aListReturnsTheItemAroundTheRow() {
+    private static void aListReturnsTheRowInsideItsItem() {
         var trial = new ExitMotionTest();
         trial.leave("fade", 2, new int[]{4}, 3);
         trial.at(800);
@@ -619,12 +623,69 @@ final class ExitMotionTest {
         item.setRole(ROLE_LISTITEM);
         item.setMountedAt$main(trial.scene.getRevision() + 1);
         trial.scene.getNodes().get(2).setChildren(new int[]{8, 4});
-        trial.mount(9, 8, "row", false);
+        trial.mount(9, 8, "row", true);
+        trial.turn(9, 15, 15);
         same(0, pictures(trial.at(800)).size(), "the item replaced its picture");
-        same(0.6f, trial.canvas.gestureTransform$main(8).getOpacityOverride(), "the item returns");
-        same(null, trial.canvas.gestureTransform$main(9), "the row does not fade twice");
+        var row = trial.canvas.gestureTransform$main(9);
+        same(12f, row.getRotateDeg(), "the row replaces its own angle during the return");
+        same(0.6f, row.getOpacityOverride(), "the row returns");
+        same(null, trial.canvas.gestureTransform$main(8), "the item does not also move");
+        trial.leaveRow("fade", 2, new int[]{4}, 9, 8, 9);
+        same(java.util.Arrays.toString(new double[]{50, 20, 40, 0, 0.8f, 0.8f, 12, 0.6f}),
+                ExitNative.started, "the row leaves again from the displayed pose");
+        trial.gone(2900, "the item finished");
+    }
+
+    private static void hostedViewsFollowTheReturn() {
+        var fields = new Fields();
+        var trial = fields.trial;
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.mount(7, 2, "row", false);
+        fields.field(5, 7, 0, 0);
+        trial.scene.getNodes().get(7).setChildren(new int[]{5});
+        var edit = fields.host.bindings.get(5).getView();
+        var video = trial.node(6, 7, 0, 0, 50, 20);
+        var alpha = new java.util.ArrayList<Float>();
+        trial.canvas.setVideoTransformListener$main(() -> {
+            var frame = VideoGeometryKt.projectMediaGeometry(trial.scene, video, 0, 1, trial.canvas::gestureTransform$main);
+            alpha.add(frame.getAlpha());
+            return Unit.INSTANCE;
+        });
+        var active = new java.util.ArrayList<Boolean>();
+        trial.canvas.setNativeViewTransformListener$main(() -> {
+            active.add(trial.canvas.hasActiveGestureTransforms$main());
+            return Unit.INSTANCE;
+        });
+        trial.at(800);
+        same(0.6f, edit.getAlpha(), "the field returns with its panel");
+        same(12f, edit.getRotation(), "the editor turns with its panel");
+        trial.canvas.getAx$main().setStale(false);
+        trial.at(1200);
+        same(true, trial.canvas.getAx$main().getStale(), "accessibility reads the new geometry");
+        same(0.8f, edit.getAlpha(), "the field follows the fade");
+        same(0.9f, edit.getScaleX(), "the field follows the scale");
         trial.at(1600);
-        same(0, ExitNative.live, "the item finished");
+        same(1f, edit.getAlpha(), "the field finishes with the panel");
+        same(0f, edit.getRotation(), "the editor ends upright");
+        same(List.of(0.6f, 0.8f, 1f), alpha, "video follows the panel through its last frame");
+        same(List.of(true, true, false), active, "hosted views follow through the last frame");
+    }
+
+    private static void aTimedMountCanReturnAgain() {
+        var trial = new ExitMotionTest();
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.mount(3, 2, "@1800:row", true);
+        same(0, pictures(trial.at(800)).size(), "the session start leaves the address intact");
+        same(1, ExitNative.live, "one player after the first turn");
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(1600);
+        trial.mount(3, 2, "@2600:row", true);
+        same(0, pictures(trial.at(1600)).size(), "the next mount takes the new exit");
+        same(1, ExitNative.live, "one player after the second turn");
+        trial.at(2400);
+        same(0, ExitNative.live, "no player after the return");
     }
 
     private static void aNewParentCannotTakeThePicture() {
@@ -691,7 +752,9 @@ final class ExitMotionTest {
         staysInItsListOverAField();
         passesOverTheFieldsOfItsList();
         returnsFromTheDepartingPose();
-        aListReturnsTheItemAroundTheRow();
+        aListReturnsTheRowInsideItsItem();
+        hostedViewsFollowTheReturn();
+        aTimedMountCanReturnAgain();
         aNewParentCannotTakeThePicture();
         clearsEachCanvas();
         refusesABrokenFrame();

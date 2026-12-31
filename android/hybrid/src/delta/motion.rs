@@ -15,19 +15,20 @@ pub(super) fn encode_motion(
 ) {
     use exact_scene::{KeyframeAnim, NativeEvent};
     const KEYFRAMES: bool = cfg!(exact_android_keyframes);
-    const EXITS: bool = cfg!(exact_exit_motion);
+    #[cfg(exact_exit_motion)]
+    let mut addresses = std::collections::BTreeMap::new();
 
     let mut keys = BTreeSet::new();
     if let Some(rev) = patch {
         keys.extend(rev.transforms.iter().map(|row| row.node));
         keys.extend(rev.gestures.iter().map(|row| row.node));
-        if KEYFRAMES || EXITS {
+        if KEYFRAMES {
             keys.extend(rev.keyframe_anims.iter().map(|row| row.node));
         }
         for r in &rev.removals {
             if r.table == Table::Transform as u32
                 || r.table == Table::Gesture as u32
-                || (KEYFRAMES || EXITS) && r.table == Table::KeyframeAnim as u32
+                || KEYFRAMES && r.table == Table::KeyframeAnim as u32
             {
                 keys.insert(r.key as u32);
             }
@@ -36,16 +37,36 @@ pub(super) fn encode_motion(
     for &(id, mask) in nodes {
         if (patch.is_none() || mask == MASK_ALL)
             && (snapshot.row::<Transform>(id).is_some()
-                || (KEYFRAMES || EXITS) && snapshot.row::<KeyframeAnim>(id).is_some()
                 || snapshot
                     .row::<Gesture>(id)
                     .is_some_and(|(g, _)| g.target_depth > 0))
         {
             keys.insert(id);
         }
-        // The colour scheme of a box comes and goes with its paint.
-        if KEYFRAMES && mask & MASK_PAINT != 0 && snapshot.row::<KeyframeAnim>(id).is_some() {
-            keys.insert(id);
+        if (KEYFRAMES || cfg!(exact_exit_motion)) && mask & MASK_PAINT != 0 {
+            let Some((row, _wire)) = snapshot.row::<KeyframeAnim>(id) else {
+                continue;
+            };
+            // The colour scheme of a box comes and goes with its paint.
+            if KEYFRAMES && row.flags & anim_flag::HAS_ENTER != 0 {
+                keys.insert(id);
+            }
+            // Only a mount in a patch can resume a picture. The canvas already
+            // has the exit tracks, so send just the occurrence address.
+            #[cfg(exact_exit_motion)]
+            if patch.is_some()
+                && mask == MASK_ALL
+                && row.flags & anim_flag::HAS_EXIT != 0
+                && row.flags & anim_flag::HAS_ENTER == 0
+            {
+                if let Some(address) = exact_scene::motion::decode_base64_wire(_wire)
+                    .ok()
+                    .and_then(|motion| motion.exit_address)
+                {
+                    keys.insert(id);
+                    addresses.insert(id, address);
+                }
+            }
         }
     }
     #[cfg(any(test, exact_android_drag_timelines))]
@@ -81,14 +102,15 @@ pub(super) fn encode_motion(
             }
             _ => (0, 0),
         };
-        let keyframes = (snapshot.row::<KeyframeAnim>(id)).filter(|(row, _)| {
-            KEYFRAMES && row.flags & anim_flag::HAS_ENTER != 0
-                || EXITS && row.flags & anim_flag::HAS_EXIT != 0
-        });
-        let enters = keyframes.is_some_and(|(row, _)| row.flags & anim_flag::HAS_ENTER != 0);
+        let keyframes = (snapshot.row::<KeyframeAnim>(id))
+            .filter(|(row, _)| KEYFRAMES && row.flags & anim_flag::HAS_ENTER != 0);
+        #[cfg(exact_exit_motion)]
+        let address = addresses.get(&id);
+        #[cfg(not(exact_exit_motion))]
+        let address: Option<&Vec<u8>> = None;
         let transform = snapshot.row::<Transform>(id);
         let t = transform.map(|(t, _)| *t);
-        let t = if enters {
+        let t = if keyframes.is_some() {
             Some(observed(t.unwrap_or(Transform {
                 node: id,
                 scale: 1.,
@@ -131,8 +153,8 @@ pub(super) fn encode_motion(
             | opacity.map_or(0, |t| flag(t.opacity_timing.curve, 4))
             | translate.map_or(0, |t| flag(t.translate_timing.curve, 8))
             | rotate.map_or(0, |t| flag(t.rotate_timing.curve, 64))
-            // The exit alone supplies identity without selecting an entrance player.
-            | keyframes.map_or(0, |_| if enters { 128 } else { 2048 })
+            | keyframes.map_or(0, |_| 128)
+            | address.map_or(0, |_| 2048)
             | none.map_or(0, |_| 512)
             | list.map_or(0, |_| 1024);
         push_u32(buf, flags);
@@ -171,6 +193,10 @@ pub(super) fn encode_motion(
             #[cfg(any(test, exact_android_animation_start))]
             let wire = timed.as_deref().unwrap_or(wire);
             push_str(buf, wire);
+        }
+        if let Some(bytes) = address {
+            push_u32(buf, bytes.len() as u32);
+            buf.extend_from_slice(bytes);
         }
         if let Some((t, functions)) = list {
             if none.is_none() {

@@ -75,7 +75,7 @@ class ExactCanvasView(
         }
     }
     internal fun hasActiveGestureTransforms(): Boolean =
-        gestures.hasActiveTransforms() || SCROLL_ZOOM && scene.anyZoomed()
+        gestures.hasActiveTransforms() || SCROLL_ZOOM && scene.anyZoomed() || EXIT_MOTION && scene.exits.resuming
     internal fun hiddenReorderRowId(): Int = gestures.hiddenReorderRowId
     private var nativeTransformListener: (() -> Unit)? = null
     private var videoTransformListener: (() -> Unit)? = null
