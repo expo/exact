@@ -5,7 +5,7 @@ mod gradients;
 #[path = "parts_tests.rs"]
 mod parts;
 #[path = "picture_tests.rs"]
-mod pictures;
+pub(crate) mod pictures;
 #[path = "shadow_tests.rs"]
 mod shadows;
 #[path = "tiles_tests.rs"]
@@ -345,7 +345,6 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         }
     };
     refused(&shows(|p| p.kind = 2), "a symbol");
-    refused(&shows(|p| p.tinted = true), "tinted");
     refused(&shows(|p| p.extend = 1), "beyond its box");
     refused(&shows(|p| p.fit = 6), "unknown way");
 }

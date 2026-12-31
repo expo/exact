@@ -269,6 +269,7 @@ echo "app$rustflags""#
         "text_line_ink",
         "scroll_clip",
         "hover_look",
+        "key_routes",
     ] {
         let [plain, with] = [0, 1].map(|value| run(name, value));
         let flag = format!("--cfg exact_{name}");
@@ -1045,6 +1046,7 @@ has_text_language=0
 has_text_line_ink=0
 has_scroll_clip=0
 has_hover_look=0
+has_key_routes=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0

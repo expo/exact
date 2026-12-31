@@ -1209,6 +1209,10 @@ pub(super) fn link(
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
+        if hooks.animation_start {
+            header += &format!("double {prefix}clock_origin(void *);\n");
+            registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
+        }
         if own.config.uikit.delivery_check {
             if worker_engine || canvas {
                 header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";

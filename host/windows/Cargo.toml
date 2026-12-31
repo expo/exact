@@ -437,6 +437,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+exact-engine-api = { path = "../../engine/api" }
 exact-gpu-surface = { path = "../../gpu/surface", features = ["test-files"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse"] }
 display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
