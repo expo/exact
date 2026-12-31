@@ -155,6 +155,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
+        font_leading: exact_core_plan::font_leading(plan),
         text_language: exact_core_plan::text_language(plan),
         text_size_limit: exact_core_plan::text_size_limit(plan),
         decoration_ink: exact_core_plan::decoration_ink(plan),
@@ -483,6 +484,11 @@ fn link_product<const EMIT: bool>(
         host,
         AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Gtk
     );
+    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && (reach == Reach::Development || exact_core_plan::font_leading(p))
+    {
+        out.push_str(exact_plan::code_links::FONT_LEADING);
+    }
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }

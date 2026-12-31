@@ -3,24 +3,29 @@
 //! The session asks calls and gives replies from any thread. The library's thread turns them into
 //! batches of events, and starts the work that the library returns. No other thread enters the library.
 mod batch;
+mod net_ops;
 mod opening;
 mod service_ops;
 mod table;
 
 pub use exact_library_abi as abi;
 use exact_plan::Value;
+pub use net_ops::{
+    is_write_http, HttpBodySpec, HttpOpenRequest, HttpResponseSpec, HttpStreamEvent,
+    TransferEventWire, TransferReply, TransferRequest, WsConnectRequest, WsEventWire,
+};
 pub use service_ops::{
-    BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply, FileRequest, LifeEvent,
-    LifeTaskReply, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
-    ServiceReply, refuse_unsupported_service,
+    refuse_unsupported_service, BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply,
+    FileRequest, LifeEvent, LifeTaskReply, SecretOptionsWire, SecretReply, SecretRequest,
+    ServiceError, ServiceOp, ServiceReply,
 };
 use std::{
     ffi::c_void,
     fmt,
     sync::{
-        Arc,
         atomic::{AtomicU64, AtomicUsize, Ordering},
-        mpsc::{Sender, channel},
+        mpsc::{channel, Sender},
+        Arc,
     },
     thread::JoinHandle,
 };
@@ -206,7 +211,7 @@ impl fmt::Debug for Request {
 
 impl Request {
     fn writes(&self) -> bool {
-        !self.method.eq_ignore_ascii_case("GET") && !self.method.eq_ignore_ascii_case("HEAD")
+        is_write_http(&self.method, &self.headers)
     }
 }
 
@@ -253,6 +258,9 @@ pub(crate) enum Message {
     Ask(Asked),
     Drop(u64),
     Reply(Token, Result<Reply, String>),
+    HttpStream(Token, HttpStreamEvent),
+    TransferEvent(Option<u64>, TransferEventWire),
+    WsEvent(u64, u64, WsEventWire),
     TimerFired(u64, u64),
     Life(Option<u64>, LifeEvent),
     FileChanged(u64, FileChangeEvent),
@@ -273,14 +281,14 @@ pub(crate) struct Asked {
 /// Tracks messages sent to the carrier worker whose turns have not yet settled (P12: per carrier).
 pub(crate) struct Activity {
     pending: AtomicUsize,
-    on_idle: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_idle: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl Activity {
     pub(crate) fn new(on_idle: Option<Arc<dyn Fn() + Send + Sync>>) -> Arc<Self> {
         Arc::new(Self {
             pending: AtomicUsize::new(0),
-            on_idle,
+            on_idle: std::sync::Mutex::new(on_idle),
         })
     }
 
@@ -293,15 +301,26 @@ impl Activity {
             return;
         }
         if self.pending.fetch_sub(count, Ordering::AcqRel) == count {
-            if let Some(wake) = &self.on_idle {
+            let wake = self
+                .on_idle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(wake) = wake {
                 wake();
             }
         }
     }
 
     pub(crate) fn clear(&self) {
-        if self.pending.swap(0, Ordering::AcqRel) > 0 {
-            if let Some(wake) = &self.on_idle {
+        let had = self.pending.swap(0, Ordering::AcqRel) > 0;
+        let wake = self
+            .on_idle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if had {
+            if let Some(wake) = wake {
                 wake();
             }
         }
@@ -340,9 +359,25 @@ impl Replies {
         self.send(Message::FileChanged(opening, event));
     }
 
-    /// Delivers the reply to a service request (`LIFE_BEGIN_TASK`, `SECRET`, `FILE`, `BG`).
+    /// Delivers the reply to a service request (`LIFE_BEGIN_TASK`, `SECRET`, `FILE`, `BG`, `TRANSFER`).
     pub fn give_service(&self, token: Token, reply: ServiceReply) {
         self.send(Message::ServiceReply(token, reply));
+    }
+
+    /// Delivers one incremental HTTP streaming or file-download event for `token`.
+    pub fn push_http(&self, token: Token, event: HttpStreamEvent) {
+        self.send(Message::HttpStream(token, event));
+    }
+
+    /// Delivers a background transfer progress or completion event to `opening` (or the current
+    /// opening when `None`).
+    pub fn push_transfer_event(&self, opening: Option<u64>, event: TransferEventWire) {
+        self.send(Message::TransferEvent(opening, event));
+    }
+
+    /// Delivers a WebSocket event to `socket` in `opening`.
+    pub fn push_ws(&self, opening: u64, socket: u64, event: WsEventWire) {
+        self.send(Message::WsEvent(opening, socket, event));
     }
 
     fn send(&self, message: Message) {

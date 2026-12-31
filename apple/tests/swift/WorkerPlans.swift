@@ -2,6 +2,7 @@ import Foundation
 
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }
 func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }
+func installLibrarySockets(_ worker: UnsafeMutableRawPointer) -> Bool { true }
 func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?)
   -> AnyObject?
 { NSNull() }

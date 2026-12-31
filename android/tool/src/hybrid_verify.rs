@@ -16,7 +16,7 @@ mod collection;
 pub(crate) mod delivery;
 mod identity;
 pub(crate) mod jni;
-mod manifest;
+pub(crate) mod manifest;
 pub(crate) mod native;
 mod options;
 pub(crate) mod sounds;
@@ -37,8 +37,8 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, GrantSpec, Target};
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, check_vulkan, component_tree, library_background_tree, rtl_locale, rtl_tree,
-    television_tree, xml_file, PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
+    check_cleartext, check_vulkan, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
+    PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
 pub(crate) use options::{app_config, app_manifest, resolve_expectations, HybridExpectation};
 pub use options::{minimum_sdk, parse_verify_hybrid_args, HybridVerifyOptions};
@@ -1416,18 +1416,12 @@ fn verify_folder(
     } else {
         tree
     };
-    let lib_bg = dex_classes.contains("exact.android.LibraryBackgroundService");
-    if let (Some(manifest), Some(app)) = (&expected.manifest, &options.app_dir) {
-        let expected_bg = crate::app_code::present(app)
-            && exact_library_build::services_need(app, &manifest.json).background;
-        reject_if!(lib_bg != expected_bg =>
-            "LibraryBackgroundService in DEX disagrees with compiled app-code background tasks. Rebuild the APK.");
-    }
-    let tree = if lib_bg {
-        library_background_tree(&tree)?
-    } else {
-        tree
-    };
+    let tree = app_code::check_services(
+        tree,
+        &dex_classes,
+        expected.manifest.as_ref().map(|manifest| &manifest.json),
+        options.app_dir.as_deref(),
+    )?;
     let tree = if rtl_locale(&decoded_plan) {
         rtl_tree(&tree)?
     } else {

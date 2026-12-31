@@ -323,10 +323,14 @@ component App
             ))
         });
         assert_eq!([pane, frame], [marked, !marked]);
+        if source == stack {
+            assert!(script.contains("focusFrame:node.closest('[data-route-pane]')?"));
+            assert!(!script.contains("const routeOwner="));
+        }
         let owner = |mark| {
-            script.contains(&format!(
-                "routeOwner=node=>node.closest('[data-route-{mark}]')"
-            ))
+            let test = format!("node.closest('[data-route-{mark}]')?");
+            script.contains(&format!("focusFrame:{test}"))
+                || script.contains(&format!("routeOwner=node=>{test}"))
         };
         assert_eq!(
             owner("frame") || script.contains("getAttribute('data-route-frame')"),
