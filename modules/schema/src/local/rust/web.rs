@@ -5,6 +5,7 @@ use crate::{codegen, local, ModuleSchema, Target};
 use std::{collections::BTreeSet, fs, path::Path};
 
 const WASM: &str = include_str!("../../../../rust-runtime/wasm.rs");
+const WASM_STREAM: &str = include_str!("../../../../rust-runtime/wasm_stream.rs");
 const DECODER: &str = include_str!("../../../../rust-runtime/decoder.rs");
 const TARGET: &str = "wasm32-unknown-unknown";
 /// WebAssembly memory does not shrink, and this one lasts as long as the session.
@@ -46,6 +47,47 @@ extern "C" fn exact_output() -> *const u8 {
 #[unsafe(no_mangle)]
 extern "C" fn exact_output_length() -> usize {
     wasm::output().1
+}
+"#;
+
+/// What follows either entry if the module has a stream.
+const STREAM: &str = r#"
+use module::Json;
+#[allow(dead_code)]
+mod stream;
+"#;
+
+/// What then follows the entry of the provider.
+const STREAMS: &str = r#"mod wasm_stream;
+
+thread_local! {
+    static STREAMS: std::cell::RefCell<wasm_stream::Streams> =
+        const { std::cell::RefCell::new(wasm_stream::Streams::new()) };
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn exact_open(name: usize, id: u32, capacity: u32) -> bool {
+    let lend = STREAMS.with_borrow_mut(|streams| streams.open(id, capacity));
+    let opened = SESSION.with_borrow_mut(|session| session.call_with(name, lend));
+    if !opened {
+        exact_close(id);
+    }
+    opened
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn exact_close(id: u32) {
+    // Keep a refusal only if the close hooks return. A trap has its own reason.
+    let answer = wasm::OUTPUT.take();
+    STREAMS.with_borrow_mut(|streams| streams.close(id));
+    wasm::OUTPUT.set(answer);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn exact_next() -> bool {
+    wasm::OUTPUT.take();
+    let next = STREAMS.with_borrow_mut(|streams| streams.next());
+    next.map(|value| wasm::OUTPUT.set(value)).is_some()
 }
 "#;
 
@@ -112,23 +154,26 @@ pub fn build(schema: &ModuleSchema, app: &Path, cache: &Path) -> Result<Vec<u8>,
     // The web has no files, so `Context` has no folder for them.
     let folder = ["--cfg", "exact_web"].map(String::from);
     let stage = super::desktop::PREFIX;
-    compile(
-        schema,
-        app,
-        cache,
-        (stage, ENTRY, ("wasm.rs", WASM)),
-        &folder,
-    )
+    let (mut entry, mut sources) = (ENTRY.to_owned(), vec![("wasm.rs", WASM)]);
+    if !schema.streams.is_empty() {
+        entry += STREAM;
+        entry += STREAMS;
+        sources.push(("wasm_stream.rs", WASM_STREAM));
+    }
+    compile(schema, app, cache, (stage, &entry, &sources), &folder)
 }
 
 /// Compile the `IMAGE_DECODER` of that provider alone. The page never calls the provider's functions,
 /// so they can name the folder of the app's data, as on other hosts.
 pub fn build_decoder(schema: &ModuleSchema, app: &Path, cache: &Path) -> Result<Vec<u8>, String> {
-    let entry = PICTURES
+    let mut entry = PICTURES
         .replace("MarkLength", &MARK.len().to_string())
         .replace("DecoderMark", MARK);
-    let source = ("decoder.rs", DECODER);
-    let module = compile(schema, app, cache, ("exact_decoder_", &entry, source), &[])?;
+    if !schema.streams.is_empty() {
+        entry += STREAM;
+    }
+    let own = ("exact_decoder_", &*entry, &[("decoder.rs", DECODER)][..]);
+    let module = compile(schema, app, cache, own, &[])?;
     let mut parts = module.windows(MARK.len());
     if !parts.any(|bytes| bytes == MARK.as_bytes()) {
         let slug = local::slug(&schema.package_id)?;
@@ -144,7 +189,7 @@ fn compile(
     schema: &ModuleSchema,
     app: &Path,
     cache: &Path,
-    (prefix, entry, source): (&str, &str, (&str, &str)),
+    (prefix, entry, own): (&str, &str, &[(&str, &str)]),
     arguments: &[String],
 ) -> Result<Vec<u8>, String> {
     let slug = local::slug(&schema.package_id)?;
@@ -152,26 +197,33 @@ fn compile(
         .map_err(|error| format!("{error}. Answer it in modules/{slug}/web/ without {IMPORT}"))?;
     let module = app.join("modules").join(slug);
     let provider = Provider::new(module.join("rust"), super::inputs(&module)?)?;
+    let mut sources = vec![
+        ("api.rs", &*api),
+        ("json.rs", build::JSON),
+        ("later.rs", build::LATER),
+        ("module.rs", build::MODULE),
+        ("picture.rs", build::PICTURE),
+    ];
+    sources.extend(own);
+    let mut arguments = arguments.to_vec();
+    arguments.push(format!("-Clink-arg=--max-memory={MEMORY}"));
+    if !schema.streams.is_empty() {
+        sources.push(("stream.rs", build::STREAM));
+        arguments.extend(["--cfg", "exact_streams"].map(String::from));
+    }
     let built = provider.build(&build::Library {
         // Not the slug alone, because Cargo's folder beside this one is `target`.
         stage: &cache.join(format!("{prefix}{slug}")),
         target: TARGET,
         kind: "cdylib",
         entry,
-        sources: &[
-            ("api.rs", &api),
-            ("json.rs", build::JSON),
-            ("later.rs", build::LATER),
-            ("module.rs", build::MODULE),
-            ("picture.rs", build::PICTURE),
-            source,
-        ],
+        sources: &sources,
         variables: &[
             ("CARGO_PROFILE_RELEASE_STRIP", "symbols".as_ref()),
             ("CARGO_PROFILE_RELEASE_LTO", "fat".as_ref()),
             ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1".as_ref()),
         ],
-        arguments: &[&[format!("-Clink-arg=--max-memory={MEMORY}")], arguments].concat(),
+        arguments: &arguments,
     })?;
     fs::read(&built).map_err(|e| format!("{}: {e}", built.display()))
 }

@@ -852,6 +852,8 @@ impl super::CoreLayoutDriver {
         #[cfg(exact_text_fit)]
         let measurer = style
             .text_fit()
+            // The platform draws the text of a field.
+            .filter(|_| label)
             .and(self.inline.as_ref())
             .and_then(|inline| inline.fits_by.as_ref())
             .unwrap_or(measurer);

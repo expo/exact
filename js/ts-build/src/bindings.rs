@@ -20,6 +20,9 @@ use std::path::{Path, PathBuf};
 /// The one property that a page's modules read from a staged module.
 const STORAGE: &str = "import.meta.storage";
 const STORAGE_LOCAL: &str = "__exact_web_storage";
+/// Staged for what the `browser` field of a package sets to `false`. Bun's own answer to such an
+/// import has no default export.
+const EMPTY: &str = "__exact_empty.cjs";
 
 #[derive(Default)]
 pub(crate) struct Bindings {
@@ -53,11 +56,14 @@ impl Bindings {
         hide_browser: bool,
         linked: &mut Linked,
     ) -> Result<(), BuildError> {
+        let mut packages = BTreeMap::new();
         if hide_browser {
             linked.hide_browser_entries(stage)?;
-        }
-        if self.inject.is_empty() && self.alias.is_empty() {
-            return Ok(());
+        } else {
+            packages = TurnedOff::read(stage)?;
+            if packages.values().any(|package| !package.names.is_empty()) {
+                fs::write(stage.join(EMPTY), "module.exports = {};\n")?;
+            }
         }
         let mut names = BTreeMap::new();
         for &file in &self.inject {
@@ -84,10 +90,17 @@ impl Bindings {
             }
             let text = fs::read_to_string(&path)?;
             let used = |name: &str| text.contains(name.rsplit('.').next().unwrap());
-            if !names.keys().any(|name| used(name)) && !self.alias.iter().any(|(id, _)| used(id)) {
+            let dirs = path.ancestors().skip(1);
+            let package = dirs.map(|dir| Some((dir, packages.get(dir)?)));
+            let package = package.flatten().next();
+            if !names.keys().any(|name| used(name))
+                && !self.alias.iter().any(|(id, _)| used(id))
+                && package.is_none()
+            {
                 continue;
             }
-            match self.rewrite(&path, &rel, &text, &names) {
+            let off = |id: &str| package.is_some_and(|(dir, package)| package.has(dir, &path, id));
+            match self.rewrite(&path, &rel, &text, &names, &off) {
                 Ok(Some((source, map))) => {
                     linked.replace(path, text, source)?;
                     linked.maps.extend(map.map(|map| (rel, map)));
@@ -108,6 +121,7 @@ impl Bindings {
         rel: &str,
         text: &str,
         names: &BTreeMap<String, &'static str>,
+        off: &dyn Fn(&str) -> bool,
     ) -> Result<Option<(String, Option<SourceMap>)>, BuildError> {
         let up = "../".repeat(rel.matches('/').count());
         let address = |file: &str| match up.as_str() {
@@ -121,6 +135,7 @@ impl Bindings {
         }
         let mut uses = Uses {
             alias: &self.alias,
+            off,
             storage: names.contains_key(STORAGE),
             found: Vec::new(),
         };
@@ -148,7 +163,7 @@ impl Bindings {
         let mut imports = String::new();
         if edits.iter().any(|(_, to)| *to == storage) {
             let from = address(names[STORAGE]);
-            imports = format!("\nimport {{ \"{STORAGE}\" as {storage} }} from {from};");
+            imports += &format!("\nimport {{ \"{STORAGE}\" as {storage} }} from {from};");
         }
         for (file, names) in wanted {
             let names = names.into_iter().collect::<Vec<_>>().join(", ");
@@ -197,6 +212,68 @@ impl Bindings {
             map.finish(rel)
         });
         Ok(Some((source, map)))
+    }
+}
+
+/// What the `browser` field of a package sets to `false`.
+struct TurnedOff {
+    names: BTreeSet<String>,
+    main: String,
+}
+
+impl TurnedOff {
+    /// The packages in `stage` with an object in their `browser` field, by their directories. It
+    /// holds for the files below, up to the next such package.
+    fn read(stage: &Path) -> Result<BTreeMap<PathBuf, Self>, BuildError> {
+        let mut files = Vec::new();
+        staged(stage, &mut files, &|path| path.ends_with("package.json"))?;
+        let mut packages = BTreeMap::new();
+        for path in files {
+            let package: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path)?).unwrap_or_default();
+            let Some(entries) = package["browser"].as_object() else {
+                continue;
+            };
+            let off = entries
+                .iter()
+                .filter(|(_, to)| **to == serde_json::json!(false));
+            let off = off.map(|(name, _)| name.trim_start_matches("./").to_owned());
+            let main = package["main"].as_str().unwrap_or("index.js");
+            packages.insert(
+                path.parent().unwrap_or(stage).to_owned(),
+                Self {
+                    names: off.collect(),
+                    main: main.trim_start_matches("./").to_owned(),
+                },
+            );
+        }
+        Ok(packages)
+    }
+
+    /// Whether `file` of the package in `dir` gets nothing for its import `id`.
+    fn has(&self, dir: &Path, file: &Path, id: &str) -> bool {
+        if !id.starts_with('.') {
+            return self.names.contains(id);
+        }
+        let Ok(from) = file.parent().unwrap_or(dir).strip_prefix(dir) else {
+            return false;
+        };
+        let mut parts: Vec<_> = from.iter().map(|part| part.to_string_lossy()).collect();
+        for part in id.split('/') {
+            match part {
+                "" | "." => {}
+                ".." if parts.pop().is_none() => return false,
+                ".." => {}
+                part => parts.push(part.into()),
+            }
+        }
+        let name = match parts.is_empty() {
+            true => self.main.clone(),
+            false => parts.join("/"),
+        };
+        let ends = ["", ".js", ".json", ".mjs", ".cjs", "/index.js"];
+        ends.iter()
+            .any(|end| self.names.contains(&format!("{name}{end}")))
     }
 }
 
@@ -360,6 +437,7 @@ fn free_names(parsed: &ParserReturn<'_>) -> Vec<String> {
 
 struct Uses<'b> {
     alias: &'b [(&'static str, &'static str)],
+    off: &'b dyn Fn(&str) -> bool,
     storage: bool,
     /// Each place, with the staged module of an alias or nothing for the page's storage.
     found: Vec<(Span, Option<&'static str>)>,
@@ -368,7 +446,9 @@ struct Uses<'b> {
 impl Uses<'_> {
     fn specifier(&mut self, id: &StringLiteral<'_>) {
         let alias = self.alias.iter().find(|(from, _)| id.value == *from);
-        self.found.extend(alias.map(|(_, to)| (id.span, Some(*to))));
+        let to = alias.map(|(_, to)| *to);
+        let to = to.or_else(|| id.value.as_str().is_some_and(self.off).then_some(EMPTY));
+        self.found.extend(to.map(|to| (id.span, Some(to))));
     }
 }
 

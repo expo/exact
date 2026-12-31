@@ -66,6 +66,24 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
 
 #[cfg(exact_native)]
 #[test]
+fn a_box_is_in_its_place_until_its_exit_plays() {
+    let shown = |motion: &str| {
+        let page = support::source(&format!(
+            "keyframes fade:\n  to opacity=0\n\ncomponent Page:\n  view:\n    column width=200 height=200:\n      column width=20 height=20 {motion}=\"fade 1s\"\n"
+        ));
+        let read = read(page.snapshot()).unwrap();
+        let unread = read.display.iter().filter_map(|drawing| drawing.unread);
+        (
+            unread.collect::<Vec<_>>(),
+            exact_painted::movers(page.snapshot()).count(),
+        )
+    };
+    assert_eq!(shown("-exact-exit-animation"), (vec![], 0));
+    assert_eq!(shown("animation"), (vec!["an animation"], 1));
+}
+
+#[cfg(exact_native)]
+#[test]
 fn a_box_with_a_transition_moves_only_once_it_is_elsewhere() {
     let movers = |shown: &str| {
         let page = support::source(&format!(
