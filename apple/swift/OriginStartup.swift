@@ -36,7 +36,7 @@ private final class OriginWake: Sendable {
 
 // The writer's thread calls OriginWake.signal and nothing else.
 @MainActor
-final class OriginStartup: UIViewController, UIWindowSceneDelegate {
+class OriginStartup: UIViewController, UIWindowSceneDelegate {
   var window: UIWindow?
   private(set) var mounted: SessionView?
   private var start: OpaquePointer?
@@ -45,7 +45,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   private var automaticRetry: DispatchWorkItem?
   private var usedAutomaticRetry = false
   private var openingViewport: (size: CGSize, font: Float)?
-  private var hasPositiveLayout = false
+  private(set) var hasPositiveLayout = false
   private var pendingReadySession: UnsafeMutableRawPointer?
   private var pendingReadyViewport: (size: CGSize, font: Float)?
   private var refusal: UIStackView?
@@ -101,10 +101,14 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     return (size, font)
   }
 
-  func begin(viewport predicted: (size: CGSize, font: Float)? = nil) {
+  func startAttempt() {
     attempt = wake.advance()
     refusal?.removeFromSuperview()
     refusal = nil
+  }
+
+  func begin(viewport predicted: (size: CGSize, font: Float)? = nil) {
+    startAttempt()
     do {
       let plan =
         originDeliveryPlan(self) ?? Bundle.main.path(forResource: "origin", ofType: "plan") ?? ""
@@ -136,13 +140,28 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     Float(UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
   }
 
-  private func woke(_ token: Int) {
+  func woke(_ token: Int) {
     guard token == attempt else { return }
     if automaticRetry != nil {
       retryAutomatically(token)
     } else {
       pump(token)
     }
+  }
+
+  var identity: UInt64 { 1 }
+  var location: String { "exact3:///" }
+
+  func distribute(_ raw: UnsafeMutableRawPointer, viewport: (size: CGSize, font: Float), id: Int)
+    -> Bool
+  {
+    false
+  }
+
+  func receive(_ raw: UnsafeMutableRawPointer, viewport: (size: CGSize, font: Float)) {
+    pendingReadySession = raw
+    pendingReadyViewport = viewport
+    self.pump(attempt)
   }
 
   private func pump(_ token: Int) {
@@ -180,6 +199,10 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         guard let session, let openingViewport else {
           preconditionFailure("Ready must transfer a session with its opening viewport")
         }
+        if distribute(session, viewport: openingViewport, id: token) {
+          dropStart()
+          return
+        }
         let windowless = openingWithoutWindow(self)
         let area =
           windowless
@@ -200,7 +223,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
           return
         }
         let font = bodyFont
-        let host = SessionView(frame: area, identity: 1, openAtCreation: false)
+        let host = SessionView(frame: area, identity: identity, openAtCreation: false)
         transferOriginDelivery(self, to: host)
         host.session = session
         attachRangeReader(host, session)
@@ -230,7 +253,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         }
         view.addSubview(host)
         host.open(
-          openingShortcut(self, "exact3:///"), launching: true, restoring: takeOriginRecord(self))
+          openingShortcut(self, location), launching: true, restoring: takeOriginRecord(self))
         originStartupWitness(self, "mounted")
         dropStart()
       default:
@@ -243,7 +266,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     }
   }
 
-  private func show(_ message: String, retry: ExactOriginRetry) {
+  func show(_ message: String, retry: ExactOriginRetry) {
     let background = window == nil && openingWithoutWindow(self)
     refuseOrigin(self, message)
     if background { return }
@@ -387,3 +410,5 @@ private func closeOriginDelivery(_: some UIViewController) {}
 @MainActor private func refuseOrigin<T>(_: T, _: String) {}
 @MainActor private func finishPendingModuleTurn<T>(_: T) -> Bool { false }
 @MainActor private func installOriginAppCode<T>(_: T, _: SessionView) {}
+
+func originSceneDelegate<T>(_ type: T.Type) -> AnyClass where T: UIViewController { type }

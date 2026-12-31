@@ -47,6 +47,7 @@ func exact_origin_modules_publish() {}
 func exact_origin_modules_reply() {}
 func exact_origin_modules_retire() {}
 func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}
+func enableListPlacement(_: UnsafeMutableRawPointer) {}
 
 @MainActor
 final class StubState {

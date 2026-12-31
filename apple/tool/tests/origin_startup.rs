@@ -663,3 +663,43 @@ fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]
         Err(failures.join("\n").into())
     }
 }
+
+#[test]
+#[ignore = "opens two local Notebook scenes on a fresh iPad simulator"]
+fn local_notebook_scenes() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let notes = exact_apple_tool::root().join("apps/notes/fixtures/local");
+    fs::copy(notes.join("app.json"), app.path().join("app.json"))?;
+    let source = fs::read_to_string(notes.join("app.contract"))?
+        .replace(
+            "component Notebook:",
+            r#"routes nav:
+  library "/"
+  note "/note"
+component Notebook:
+  state collapsed = false restore
+  action collapse:
+    collapsed = true
+    nav = push(nav, path("note"))"#,
+        )
+        .replace(r#"state opened = """#, r#"state opened = "" restore"#)
+        .replace(
+            "    column gap=8:",
+            r#"    column gap=2:
+      link "New" href="/" target="_blank" testId="new"
+      button "A" press=typeDraft("A") testId="a"
+      button "B" press=typeDraft("B") testId="b"
+      button "Edit A" press=typeTitle("AA") testId="aa"
+      button "Edit B" press=typeTitle("BB") testId="bb"
+      button "Collapse" press=collapse testId="collapse"
+      text opened testId=`selected-${opened}-${collapsed ? "closed" : "open"}`"#,
+        );
+    let path = app.path().join("app.contract");
+    fs::write(&path, source)?;
+    let product = exact_apple_tool::build::build_app_from(RELEASE, "notebook-scenes", &path)?;
+    let mut pad = Simulator::accessory_pad("f3-ipad-local-collection-scenes")?;
+    pad.install(&product)?;
+    let report = pad.launch_once(&product, "scenes.json", &["--local-scenes"])?;
+    assert_eq!(report["result"], "restored", "{report}");
+    Ok(())
+}

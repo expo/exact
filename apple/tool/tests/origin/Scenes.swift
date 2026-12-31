@@ -1,0 +1,122 @@
+import UIKit
+
+@MainActor func observeLocalScenes(_ startup: OriginStartup, _ event: String) {
+  guard event == "mounted", CommandLine.arguments.contains("--local-scenes"),
+    let first = startup as? LocalScene, first.identity == 1,
+    first.window?.windowScene?.delegate === first
+  else { return }
+  Task { @MainActor in
+    let check = LocalNotes()
+    do {
+      try await check.run(first)
+      check.write("restored")
+    } catch {
+      check.write(String(describing: error))
+    }
+  }
+}
+
+@MainActor private struct LocalNotes {
+  struct Failure: Error { let reason: String }
+
+  func write(_ result: String) {
+    let file = URL.documentsDirectory.appendingPathComponent("scenes.json")
+    try! JSONEncoder().encode(["result": result]).write(to: file, options: .atomic)
+  }
+
+  func wait(_ reason: String, _ ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(15)
+    while !ready() {
+      guard ContinuousClock.now < deadline else { throw Failure(reason: reason) }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+  }
+
+  func ids(_ scene: LocalScene) -> [String] {
+    scene.mounted?.testIdentifiers.names.values.map(\.value) ?? []
+  }
+
+  func press(_ scene: LocalScene, _ name: String) throws {
+    guard let page = scene.mounted, let snapshot = page.snapshot,
+      let id = page.testIdentifiers.names.first(where: { $0.value.value == name })?.key,
+      let node = snapshot.node(id)
+    else { throw Failure(reason: "Missing \(name) in \(ids(scene))") }
+    page.dispatchPress(id, generation: node.generation, snapshot: snapshot)
+  }
+
+  func rows(_ scene: LocalScene) -> [String] {
+    ids(scene).filter { $0.hasPrefix("open-") }.sorted()
+  }
+
+  func run(_ first: LocalScene) async throws {
+    try await wait("first read") { ids(first).contains("add") }
+    try press(first, "new")
+    func other() -> LocalScene? {
+      UIApplication.shared.connectedScenes.compactMap { $0.delegate as? LocalScene }
+        .first { $0 !== first }
+    }
+    try await wait("second scene") { other().map { ids($0).contains("add") } == true }
+    let second = other()!
+    for (scene, draft) in [(first, "a"), (second, "b")] {
+      try press(scene, draft)
+      try press(scene, "add")
+    }
+    let both = [first, second]
+    try await wait("two adds") { both.allSatisfy { rows($0) == ["open-A", "open-B"] } }
+    for (scene, name) in [(first, "A"), (second, "B")] {
+      try press(scene, "open-" + name)
+      try press(scene, name.lowercased() + name.lowercased())
+    }
+    try press(first, "save")
+    try press(second, "save")
+    let saved = ["open-AA", "open-BB"]
+    try await wait("two saves") { both.allSatisfy { rows($0) == saved } }
+    try press(second, "collapse")
+    guard let windowScene = second.window?.windowScene,
+      let record = second.stateRestorationActivity(for: windowScene),
+      let selection = ids(second).first(where: { $0.hasSuffix("-closed") }),
+      !ids(first).contains(selection)
+    else { throw Failure(reason: "missing independent selection") }
+    second.sceneDidDisconnect(windowScene)
+    let fresh = LocalScene()
+    let window = UIWindow(windowScene: windowScene)
+    window.rootViewController = fresh
+    fresh.window = window
+    window.makeKeyAndVisible()
+    defer { window.windowScene = nil }
+    try await wait("fresh window") { ids(fresh).contains("selected--open") }
+    guard fresh.mounted?.restoreWindowActivity(record) == true else {
+      throw Failure(reason: "record refused")
+    }
+    try await wait("restored selection, route and rows") {
+      guard let raw = fresh.mounted?.session else { return false }
+      return ids(fresh).contains(selection) && rows(fresh) == saved
+        && stringBytes { exact_session_url(raw, $0) } == "/note"
+    }
+    try press(first, "done")
+    try press(first, "a")
+    try press(first, "add")
+    first.sceneDidDisconnect(first.window!.windowScene!)
+    let expected = ["open-A"] + saved
+    try await wait("departing edit") { rows(fresh) == expected }
+    fresh.sceneDidDisconnect(windowScene)
+
+    // Disconnect before the main queue can deliver the opening writer's wake.
+    func reopen() -> LocalScene {
+      let scene = LocalScene()
+      scene.window = window
+      window.rootViewController = scene
+      window.layoutIfNeeded()
+      scene.view.layoutIfNeeded()
+      return scene
+    }
+    let leaving = reopen()
+    guard leaving.hasPositiveLayout, leaving.mounted == nil else {
+      throw Failure(reason: "missed the opening attempt")
+    }
+    leaving.sceneDidDisconnect(windowScene)
+    let returning = reopen()
+    defer { returning.sceneDidDisconnect(windowScene) }
+    try await wait("reopened store") { rows(returning) == expected }
+  }
+}
