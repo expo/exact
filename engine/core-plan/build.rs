@@ -524,6 +524,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_editor_find)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_hint_size)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_graphemes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
@@ -539,7 +540,9 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_text)");
     if opens_any_plan() {
+        println!("cargo:rustc-cfg=exact_list_text");
         println!("cargo:rustc-cfg=exact_list_selection");
         println!("cargo:rustc-cfg=exact_list_primary");
     }
@@ -657,6 +660,9 @@ fn main() {
     }
     if !selected.restoration_state {
         tables.retain(|t| t["name"] != "restoration_state");
+    }
+    if !selected.kept_mutations {
+        tables.retain(|t| t["name"] != "kept_mutations");
     }
     if !selected.surface_colors {
         tables.retain(|t| t["name"] != "surface_colors");

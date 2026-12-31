@@ -1162,10 +1162,18 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
 }"#];
         }
         if selected.search_tokens() {
-            swift_sources!(swift; selected.spaced_field => [
-                "private class MacTokenCellBase: MacHeaderSearchCell, MacSpacedCell {\n", SPACING, "}\n"
+            swift_sources!(swift; selected.spaced_field || selected.archive_plan.hint_size => [
+                "private class MacTokenCellBase: MacHeaderSearchCell",
+                optional(selected.spaced_field, ", MacSpacedCell"), " {\n",
+                optional(selected.spaced_field, SPACING),
+                optional(selected.archive_plan.hint_size, r"  override func endEditing(_ text: NSText) {
+    (text as? NSTextView)?.textContainerInset.height = 0
+    super.endEditing(text)
+  }
+"), "}\n"
             ] else "private typealias MacTokenCellBase = MacHeaderSearchCell\n");
         }
+        swift_sources!(swift; selected.archive_plan.hint_size => [include_str!("../swift/HintSize.swift")]);
         swift_sources!(swift; selected.spaced_field => [include_str!("../swift/FieldSpacing.swift")]
             else "@MainActor @inline(__always) func spaceMacEditor(_ view: NSView) {}\n");
         // A secure cell wraps even in single line mode, which hides the caret below a short field.
@@ -1196,16 +1204,13 @@ pub(crate) fn asks_before_edits(field: &str) -> String {
 
 fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
     emit_field_cells(selected, swift);
-    swift.push_str(
-        r#"struct MacFieldHints {
+    swift_sources!(swift; true => [r#"struct MacFieldHints {
   let placeholder: String
   let coloured, light, dark, secure, multiple: UInt32
   let correctionOff, spellingOff, substitutionsOff: UInt32
   var contentSizing: UInt32 = 0
   var returnKey: UInt32 = 0
-}
-"#,
-    );
+"#, optional(selected.archive_plan.hint_size, "  var hintSize: CGFloat = 0\n"), "}\n"]);
     hooks! { swift, selected.native_hints;
         "macFieldInsets(_ snapshot: Snapshot, _ id: UInt32) -> NSEdgeInsets" => [r#"{
   guard let row: ExactSceneFieldInsets = snapshot.row(id, .fieldinsets) else { return NSEdgeInsets() }
@@ -1222,17 +1227,21 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   edges.right -= min(max(0, clip.right), CGFloat(value.credit.right))
 }
 "#]);
-    hooks! { swift, selected.field && selected.native_hints;
-        "snapshotFieldHints(_ snapshot: Snapshot, _ id: UInt32) -> MacFieldHints?" => [r#"{
+    swift_sources!(swift; selected.field && selected.native_hints => [
+        r#"func snapshotFieldHints(_ snapshot: Snapshot, _ id: UInt32) -> MacFieldHints? {
   guard let row: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return nil }
   let placeholder = snapshot.sideText(id, .fieldhints)
   return MacFieldHints(
     placeholder: placeholder, coloured: row.coloured, light: row.light, dark: row.dark,
     secure: row.secure, multiple: row.multiple, correctionOff: row.correction_off, spellingOff: row.spelling_off,
-    substitutionsOff: row.substitutions_off, contentSizing: row.content_sizing, returnKey: row.returnkey)
-}"#], "nil";
-    }
+    substitutionsOff: row.substitutions_off, contentSizing: row.content_sizing, returnKey: row.returnkey"#, optional(selected.archive_plan.hint_size, ", hintSize: CGFloat((row.editor_events >> 9) & 127)"), r#")
+}
+"#] else "@inline(__always) func snapshotFieldHints(_ snapshot: Snapshot, _ id: UInt32) -> MacFieldHints? { nil }\n");
 
+    let size = optional(
+        selected.archive_plan.hint_size,
+        ", size: hints?.hintSize ?? 0",
+    );
     let confirm_from_field =
         selected.field && selected.archive_plan.header_default && selected.nav_chrome;
     swift_sources! { swift;
@@ -1328,7 +1337,7 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
     field.applyMacAlignment(alignment)
     applyMacFieldBox(field, node, snapshot, dark)
     field.textColor = color
-    field.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
+    field.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark"#, size, r#")
     (field as? SceneTextField)?.fieldHints = hints
 "#,
         optional(selected.search_tokens(), r#"    if let search = field as? MacTokenSearch {
@@ -1364,12 +1373,12 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
     if hasValue, macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
-    area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
+    area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark"#, size, r#")
     smoothMacEditor(area, area)
 "#,
         optional(selected.archive_plan.field_decorations, "    paintMacField(area, area)\n"),
         optional(selected.archive_plan.font_smoothing, "    area.placeholderField?.needsDisplay = true\n"),
-        optional(selected.growing_textarea, "    area.applyGrowingEditor(ts, grows: growing)\n"),
+        optional(selected.growing_textarea, &format!("    area.applyGrowingEditor(ts, grows: growing{size})\n")),
         r#"  }
   if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }
   let element = scroll?.textArea ?? view

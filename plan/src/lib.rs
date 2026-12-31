@@ -40,6 +40,8 @@ mod dials;
 mod family_name;
 mod fetch_body;
 mod functions;
+#[cfg(exact_kept_mutations)]
+mod kept_mutations;
 mod lives;
 mod looks;
 mod mutation_failures;
@@ -72,6 +74,7 @@ pub use family_name::is_css_family_name;
 #[cfg(exact_functions)]
 pub use functions::{reads_only_arguments, FunctionForm, MAX_FUNCTION_DEPTH};
 pub use refusal::{CodeError, PlanError, MAX_SITE_DEPTH};
+pub use sources::OPERATION_MARKER;
 pub use units::Units;
 pub use unsettled::is_literal;
 
@@ -562,6 +565,8 @@ impl Plan {
         code: &mut code_pool::CodeReader<'_>,
         defer_catalogs: bool,
     ) -> Result<(), PlanError> {
+        #[cfg(exact_kept_mutations)]
+        self.validate_kept_mutations(code)?;
         self.validate_unsettled_in(code)?;
         self.validate_list_maxima()?;
         self.validate_page_target()?;

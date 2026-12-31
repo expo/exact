@@ -1,6 +1,6 @@
 //! Run the production window policy with deliberately reordered deliveries.
 #![cfg(target_os = "macos")]
-mod screen;
+use crate::screen;
 
 const POLICY: &str = include_str!("../orientationlock/OrientationPolicy.swift");
 const CHECK: &str = r#"

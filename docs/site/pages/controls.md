@@ -391,16 +391,14 @@ A border needs a style. As in CSS, `border-width=1 border-color="-exact-separato
 
 On macOS a field without a `height` is as tall as AppKit draws it, with its border: 24 points at the default size, and more with a larger font. A `textarea` has room for its `rows` inside its border. A `padding` above or below a field shares the room of the border, so a small one changes nothing. With a look of its own, a field is as tall as its line and its padding.
 
-On iOS and macOS an `input` without a `height` keeps the line of its own font whatever it holds, as in a browser, so the page does not move while a person types. Thai vowel and tone marks, stacked Tibetan letters and Arabic with vowel marks can be taller than that line. The field shows them past its line, in the text and in the placeholder. Give it a `padding` to keep them inside its border:
+On iOS and macOS, a single-line text input without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line. Give the field enough `padding` to keep them inside its border. On iOS, use the same font size for the placeholder and the input. A larger placeholder can clip tall marks, as can `input type="search"` with the native appearance.
 
 ```contract
 component App:
   state name = ""
-  action typeName(v: string):
-    name = v
   view:
     column padding=16:
-      input value=name input=typeName placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
+      input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
@@ -501,12 +499,15 @@ In standalone iOS and macOS apps, leave out `line-height` in a plain text area t
 
 ```contract
 component App:
-  state note = "One\nปู่ฎุ๋  بَّْٰٓ\nthree"
+  state name = "بَّْٰٓ"
+  state note = "ปู่ฎุ๋  بَّْٰٓ  Tiếng Việt  🧩"
   view:
-    textarea bind=note aria-label="Note" field-sizing="content" font-size=16
+    column gap=24 padding=24:
+      input bind=name aria-label="Name" font-size=40 padding=24
+      textarea bind=note aria-label="Note" font-size=16 height=24 padding=4
 ```
 
-For a fixed height, allow enough space after padding for the tallest line. If that line won’t fit, the editor keeps its original height and marks can clip. With Poppins loaded, the emoji can make the middle line taller here. The editor scrolls inside its 72 px box.
+A fixed text area scrolls inside its box. Even when the padding leaves less room than one line needs, you can scroll to see its highest and lowest marks. To see them all at once, increase the height or use `field-sizing="content"`. With Poppins loaded, the emoji can make the middle line taller here.
 
 ```contract
 component App:
@@ -1180,6 +1181,27 @@ component App:
 ```
 
 On Android, Linux and Windows, use `role="toolbar"` in place of `role="group"` in the example above.
+
+On the web, a modal dialog can remove the focused toolbar button that opened it. When the dialog closes, the next available button gets focus. If you removed the last button, focus moves back one. In this example, press Enter on Italic and then on Remove. Underline gets focus. Choose Keep instead to return to Italic. To send focus elsewhere, call `focus(id)` after `close("confirm")` in the action.
+
+```contract
+component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  state pending: string? = none
+  action ask(tool: string):
+    pending = some(tool)
+  action remove:
+    tools = tools.filter(tool => some(tool) != pending)
+    close("confirm")
+  view:
+    column:
+      row role="toolbar" aria-label="Formatting":
+        for tool in tools key=tool:
+          button tool press=ask(tool)
+      dialog id="confirm" bind=pending aria-label="Remove this tool?":
+        button "Remove" press=remove
+        button "Keep" commandfor="confirm" command="close"
+```
 
 On Android, Tab enters at the last button you focused. If Material has scrolled that button out of view, Tab enters at the first visible button instead. In a grid or a row of `role="tab"` buttons inside a `role="tablist"`, a selected member takes priority and scrolls into view. Arrows move focus without pressing a button. Press Enter to choose it. A second Tab leaves the group.
 

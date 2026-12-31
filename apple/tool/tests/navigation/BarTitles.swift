@@ -13,9 +13,22 @@ final class BarPageView: UIView {
   }
 }
 
-@MainActor var shownInSheet = true
+enum ScenePresentation: UInt32 { case push, sheet, fullscreen }
+
+struct ExactSceneEntry {
+  var visit: UInt64
+  var node: UInt32
+  var outlet: UInt32
+  var column: UInt32
+  var modal_group: UInt32 = 0
+  var presentation: UInt32 = 0
+}
+
+@MainActor var barPresentation = ScenePresentation.sheet
 @MainActor func groundEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
-  ExactSceneEntry(visit: 2, node: id, outlet: 1, column: 0, modal_group: shownInSheet ? 1 : 0)
+  ExactSceneEntry(
+    visit: 2, node: id, outlet: 1, column: 0, modal_group: barPresentation == .push ? 0 : 1,
+    presentation: barPresentation.rawValue)
 }
 
 // The harness links Chrome without the rest of the text presenter.
@@ -261,13 +274,18 @@ extension ChromeBarItemsMain {
     check(
       faces(.black, .dark).allSatisfy { $0?.backgroundColor == .black && white($0) == nil },
       "an opaque bar kept the title of the other scheme")
-    shownInSheet = false
+    barPresentation = .push
     check(
       faces(.black).allSatisfy { $0?.backgroundColor != .black },
       "a page outside a sheet coloured its bar")
     check(
       faces(.black).allSatisfy { white($0) == nil },
       "an opaque bar outside a sheet has the system's title")
+    barPresentation = .fullscreen
+    check(
+      faces(.black).allSatisfy { $0?.backgroundColor != .black && white($0) == nil },
+      "a fullscreen page changed its opaque bar")
+    barPresentation = .push
     if #available(iOS 26, *) {
       // UIKit draws a large title over the page and not over the bar.
       snap.chromes[20]?.title_mode = 1
@@ -280,7 +298,7 @@ extension ChromeBarItemsMain {
     let pushed = faces(.black)
     check(
       onPage.allSatisfy { white(pushed[$0]) == 1 }, "a dark pushed page must have a light title")
-    shownInSheet = true
+    barPresentation = .sheet
     snap.chromes[20] = own
     _ = faces(paper ?? .clear, .unspecified)
     page.view.backgroundColor = paper

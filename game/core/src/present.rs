@@ -136,7 +136,10 @@ pub(crate) struct Scopes {
     ordering_reads: std::cell::Cell<u64>,
     sequence_published: bool,
     epoch: u64,
+    #[cfg(not(all(test, debug_assertions)))]
     staging: exact_game_store::Staging<Run>,
+    #[cfg(all(test, debug_assertions))]
+    staging: prepare_tests::CountedStaging,
     active: Vec<usize>,
     since: Revision,
     pub(crate) settings: Option<Settings>,
@@ -191,16 +194,15 @@ pub(crate) struct Run {
     key_used: usize,
     /// A value it staged has a destructor, run after publication.
     drops: bool,
-    /// Its first `declared` keys were its scope's when it last published, and this
-    /// run has declared the same keys in the same places so far.
     published: bool,
-    same: bool,
+    /// Unconsumed rows up to `declared` still form a distinct published suffix.
+    aligned: bool,
     declared: usize,
 }
 
 impl Run {
     fn retains_keys(&self) -> bool {
-        self.same && self.used == self.declared
+        self.aligned && self.keys.is_empty() && self.used == self.declared
     }
 
     pub fn new(scope: (u32, u32)) -> Run {
@@ -233,7 +235,7 @@ impl Run {
         let interrupted = std::mem::replace(&mut self.interrupted, true);
         #[cfg(all(test, debug_assertions))]
         let used = self.used;
-        let at = self.declare_instance(scope, L::ID, || Box::new(Buffer::<L>(None)));
+        let at = self.declare_instance(scope, L::ID, looks, || Box::new(Buffer::<L>(None)));
         #[cfg(all(test, debug_assertions))]
         if self.declaration_seed == 3 && at < used {
             self.interrupted = interrupted;
@@ -401,6 +403,7 @@ pub struct Present<'a> {
     proof_breaks: Option<Vec<Entity>>,
     turn: usize,
     fixed: bool,
+    global_edits: u8,
 }
 
 impl Present<'_> {
@@ -616,7 +619,11 @@ impl Present<'_> {
             .set(recorder.aborted.get() || run.interrupted);
         std::mem::swap(&mut *recorder.reads.borrow_mut(), &mut run.reads);
         self.work.add(Count::LookRowsWritten, run.used as u64);
-        self.scopes.drops |= self.scopes.staging[stage].drops;
+        self.scopes.drops |= run.drops;
+        if !run.retains_keys() {
+            run.discard_indexed_suffix();
+            self.global_edits = self.global_edits.saturating_add(1);
+        }
         self.work.add(Count::ScopesRerun, 1);
         self.report.scopes_rerun += 1;
     }
@@ -648,9 +655,19 @@ impl Present<'_> {
         run.live = live;
         run.interrupted = false;
         run.scope = (group as u32, key);
-        (run.same, run.declared, run.published) = (run.published, run.used, false);
+        (run.aligned, run.declared, run.published) = (run.published, run.used, false);
+        #[cfg(all(test, debug_assertions))]
+        if run.declaration_seed != 0 {
+            run.aligned = false;
+        }
         run.used = 0;
-        run.index = Declarations::default();
+        if let Some(index) = &mut run.index.0 {
+            if key == u32::MAX && run.aligned && index.repeated {
+                index.repeated = false;
+            } else {
+                run.index = Declarations::default();
+            }
+        }
         // A run that aborted keeps what it staged until a cleanup clears it.
         run.drops &= !forget;
         self.scopes.drops |= run.drops;

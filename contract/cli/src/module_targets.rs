@@ -235,6 +235,9 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = kept_mutation_refusal(plan, target, map) {
+        return Err(vec![error]);
+    }
     check_platform(plan, None, target)?;
     if map.is_none()
         && !matches!(target, "ios" | "macos")
@@ -426,6 +429,9 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = kept_mutation_refusal(plan, target, None) {
+        return Err(vec![error]);
+    }
     if target != "ios" && plan.publishes_handoff() {
         return Err(vec![name_error(
             "route-handoff-target",

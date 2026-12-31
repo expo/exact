@@ -96,12 +96,11 @@ extension ExactMacAppDelegate {
       guard name == "center" || near(shown[0].box.minX, width("Run ", body))
       else { fatalError("\(name) starts at \(shown[0])") }
     }
-    guard let reader = MacParagraph.reader(paragraph("reader")),
-      reader.string == "Run exact check and then exact build macos --release now"
-    else { fatalError("the reader lost its text") }
-    let view = paragraph("reader")
-    guard reader.textStorage!.isEqual(to: view.readerText(view.label!))
-    else { fatalError("the reader takes its unchanged text again") }
+    guard MacParagraph.reader(paragraph("reader")) == nil,
+      paragraph("reader").accessibilityString(
+        for: paragraph("reader").accessibilityVisibleCharacterRange())
+        == "Run exact check and then exact build macos --release now"
+    else { fatalError("the selectable paragraph lost its text") }
     for name in ["reader", "trimmed"] {
       guard hasLetters(name) else { fatalError("the pills of \(name) hide its text") }
     }
@@ -112,9 +111,7 @@ extension ExactMacAppDelegate {
     guard trimmed.count == 1, near(trimmed[0].box.height, large.ascender - large.descender)
     else { fatalError("a trimmed paragraph cuts its pill: \(trimmed)") }
     let ink = paragraph("trimmed")
-    guard let pill = ink.trimInk, let letters = MacParagraph.reader(ink)?.layer,
-      pill.zPosition < letters.zPosition
-    else { fatalError("a trimmed paragraph paints its pill over its text") }
+    guard let pill = ink.trimInk else { fatalError("a trimmed paragraph has no room for its pill") }
     guard pill.frame.maxY >= ink.bounds.height - large.descender
     else { fatalError("the pill has no room below the baseline: \(pill.frame)") }
 
@@ -260,12 +257,13 @@ extension ExactMacAppDelegate {
       paragraph("padded").accessibilityValue() as? String == words
         || paragraph("padded").accessibilityLabel() == words
     else { fatalError("a padded paragraph says something else") }
-    guard let padded = MacParagraph.reader(paragraph("padded-reader")),
-      padded.accessibilityValue() == words
-    else { fatalError("a padded reader says something else") }
-    padded.setSelectedRange(NSRange(location: 0, length: padded.string.utf16.count))
+    let padded = paragraph("padded-reader")
+    guard padded.accessibilityValue() as? String == words || padded.accessibilityLabel() == words
+    else { fatalError("a padded selectable paragraph says something else") }
+    padded.setAccessibilitySelectedTextRange(padded.accessibilityVisibleCharacterRange())
     let board = NSPasteboard(name: NSPasteboard.Name("exact-padded"))
-    guard padded.writeSelection(to: board, types: [.string]),
+    guard padded.accessibilitySelectedText() == words,
+      host.editorData.pageReader!.writeSelection(to: board, types: [.string]),
       board.string(forType: .string) == words
     else { fatalError("a padded reader copies \(board.string(forType: .string) ?? "nothing")") }
     board.releaseGlobally()

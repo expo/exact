@@ -17,6 +17,8 @@ use exact_core_regions::template::{
 };
 use exact_plan::{strings::MAX_STRING, NodesId};
 
+#[cfg(any(exact_list_selection, exact_list_text))]
+mod evaluate;
 mod feedback;
 pub(crate) use feedback::WindowReader;
 pub(in crate::state) mod forest;
@@ -25,6 +27,8 @@ mod generations;
 mod invalidation;
 pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
+#[cfg(exact_list_text)]
+pub use words::{HeldRows, RowText};
 mod nodes;
 mod place;
 mod placement;
@@ -35,6 +39,8 @@ mod section;
 mod selection;
 mod tall;
 mod visible;
+#[cfg(exact_list_text)]
+mod words;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
