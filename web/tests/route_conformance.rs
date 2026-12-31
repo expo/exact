@@ -1262,8 +1262,44 @@ fn refused_href_keeps_the_turn_and_recovers() {
     for initial in ["first", ""] {
         let plan = compile_source(&source.replace("first", initial));
         let mut engine = exact_core_link::boot(&plan, 1, Default::default(), Column::Web).unwrap();
-        for action in [0, 1, 0] {
+        let check = |engine: &exact_core_plan::Session, count, expected: Option<&str>| {
+            assert_eq!(
+                engine.slot_by_name("count"),
+                Some(&exact_plan::Value::Number(count))
+            );
+            let link = engine.target("chat-link").unwrap();
+            let row = engine.reader().get(link).unwrap();
+            let href = row
+                .properties
+                .owned(exact_core::scene_delta::StringProperty::Href)
+                .unwrap();
+            assert_eq!(href.as_deref(), expected);
+        };
+        check(&engine, 0., (!initial.is_empty()).then_some("/chat/first"));
+        for (action, count, expected) in [(0, 1., None), (1, 2., Some("/chat/next")), (0, 3., None)]
+        {
             engine.action(ActionsId(action), &[]).unwrap();
+            check(&engine, count, expected);
         }
     }
+}
+
+#[test]
+fn bounded_numeric_href_needs_no_refusal_handler() {
+    let (_, js) = build_app_js(
+        "numeric",
+        r#"{"app":{"id":"test.numeric","name":"Numeric"}}"#,
+        r#"component App:
+  state id = 1
+  action next:
+    id = id + 1
+  view:
+    column:
+      link href=`https://example.org/chat/${id}`:
+        text "Chat"
+      button "Next" press=next
+"#,
+    );
+    assert!(js.contains("example.org/chat/"));
+    assert!(!js.contains("href:null"));
 }

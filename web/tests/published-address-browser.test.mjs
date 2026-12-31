@@ -838,24 +838,39 @@ component App:
     id = value
   view:
     column:
+      text:
+        text "Inline" href=path("chat", id) testId="inline"
+      link href=(id == "東京" ? id : path("chat", id)) testId="other":
+        column:
+          text "Other"
       link href=path("chat", id) testId="chat":
         text "Chat"
       button "Restore" press=change("東京")
       button "Clear" press=change("")
       text top(nav).url testId="address"
 `, '/', async page => {
+    const inline = await page.getByTestId('inline').elementHandle();
+    expect(await inline.evaluate(node => node.localName)).toBe('a');
+    const other = page.getByTestId('other');
     const chat = page.getByTestId('chat');
     for (const button of [null, 'Clear']) {
       if (button) await press(page, button);
       expect(await chat.textContent()).toBe('Chat');
+      expect(await inline.getAttribute('href')).toBeNull();
+      expect(await other.getAttribute('data-exact-away')).toBeNull();
+      expect(await chat.getAttribute('data-exact-local')).toBeNull();
       expect(await chat.getAttribute('href')).toBeNull();
       expect(await page.getByRole('link', {name: 'Chat'}).count()).toBe(0);
       await press(page, 'Restore');
+      expect(await other.getAttribute('data-exact-away')).toBe('0');
+      expect(await chat.getAttribute('data-exact-local')).toBe('0');
+      expect(await inline.getAttribute('href')).toBe('/chat/%E6%9D%B1%E4%BA%AC');
       expect(await chat.getAttribute('href')).toBe('/chat/%E6%9D%B1%E4%BA%AC');
     }
     await chat.click();
     expect(new URL(page.url()).pathname).toBe('/chat/%E6%9D%B1%E4%BA%AC');
-  }, [], {}, browser);
+  }, [], {'app.json': JSON.stringify({app: {id: 'test.paths', name: 'Paths'},
+    web_routes: {external_paths: ['/outside']}})}, browser);
 }
 
 for (const browser of ['chromium', 'firefox', 'webkit']) {

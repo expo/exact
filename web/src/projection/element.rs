@@ -193,7 +193,7 @@ pub(super) fn open(
         nodes::element(kind, node.props).map_err(needs)?
     };
     let tag = match node.is_inline_run() {
-        true => nodes::inline_run(tag, node.props.str(PropId::Href).is_some()),
+        true => nodes::inline_run(tag, props::has_prop(plan, site.0 as usize, PropId::Href)),
         false => tag,
     };
     let row = row_markup

@@ -363,6 +363,12 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
             // Keep named targets above even when the row contributes no dialog properties.
+            if prop(PropId::ContextPopover).is_some()
+                && props.string(StringProperty::Href).is_none()
+                && super::publication::binds_href(&self.plan, site.declaration)
+            {
+                return Ok(entry);
+            }
             let press = site.press;
             // A plain menuitem can have a press handler and no carried attributes.
             if columns.map_or_else(

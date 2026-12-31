@@ -79,7 +79,34 @@ pub(crate) use exact_plan_analysis::arguments::forward;
 pub(crate) fn may_refuse_href(plan: &Plan, code: exact_plan::Code) -> bool {
     crate::active::walk(plan, vec![code])
         .iter()
-        .any(|op| crate::expr::can_refuse(plan, op))
+        .any(|op| match op.op {
+            Opcode::Concat => crate::expr::Helper::CheckedConcat.needed(plan),
+            _ => crate::expr::can_refuse(plan, op),
+        })
+}
+
+pub(crate) fn guard_href(
+    plan: &Plan,
+    site: usize,
+    code: exact_plan::Code,
+    routed: bool,
+    attrs: String,
+) -> String {
+    let report = if plan.facts.development {
+        format!("console.warn('Unset href on node {site}',String(e));")
+    } else {
+        String::new()
+    };
+    let mut clear = String::from("href:null");
+    if routed {
+        if opens_unmatched(plan) && unmatched_link(plan, code) {
+            clear.push_str(",'data-exact-away':null");
+        }
+        if !plan.facts.route_options.external_paths.is_empty() {
+            clear.push_str(",'data-exact-local':null");
+        }
+    }
+    format!("...(()=>{{try{{return {{{attrs}}}}}catch(e){{{report}return {{{clear}}}}}}})()")
 }
 
 /// The attributes of a link with a computed address, and whether the browser may have to open it.

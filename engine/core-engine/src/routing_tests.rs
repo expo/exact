@@ -1237,6 +1237,18 @@ component App:
         for (name, linked) in [("one", enabled), ("two", true)] {
             let node = h.node(name);
             assert_eq!(h.scene.row::<exact_scene::Href>(node).is_some(), linked);
+            if !linked {
+                let mask = exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
+                let flags = h.scene.item(node).unwrap().node.flags;
+                let role = h.scene.role(node);
+                let press = h.apply(&Op::Press(name));
+                assert_eq!(
+                    (role, flags & mask),
+                    (Some(exact_scene::Role::None), 0),
+                    "{press}"
+                );
+                assert!(press.contains("Dropped"), "{press}");
+            }
             assert_eq!(h.scene.role(node) == Some(exact_scene::Role::Link), linked);
         }
     }

@@ -4615,6 +4615,7 @@ dependencies = [
  "cssparser 0.37.0",
  "exact-canvas",
  "exact-color",
+ "exact-core",
  "exact-core-engine",
  "exact-core-eval",
  "exact-core-link",
