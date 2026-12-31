@@ -377,7 +377,17 @@ fn package_source(app: &Path) -> PathBuf {
     let plan = android::compile(app, None, true).unwrap();
     let assets = android::stage(app, app, &plan).unwrap();
     let apk = app.join("app.apk");
-    let sizes = package_hybrid_to(None, app, &apk, Some(&plan), Some(&assets)).unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let sizes = package_in(
+        None,
+        app,
+        &apk,
+        Some(&plan),
+        Some(&assets),
+        false,
+        local.path(),
+    )
+    .unwrap();
     // The rows of its streams count with the plan.
     let rows = fs::metadata(assets.join("assets/event-streams")).map_or(0, |file| file.len());
     assert_eq!(sizes.plan, plan.encode().len() as u64 + rows);
@@ -999,7 +1009,8 @@ fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
     let pack = app.join("pack");
     source_pack(app, &pack);
     let output = app.join("signed.apk");
-    let build = || package_hybrid_to(Some(&pack), app, &output, None, None);
+    let local = tempfile::tempdir().unwrap();
+    let build = || package_in(Some(&pack), app, &output, None, None, false, local.path());
     build().unwrap();
     let original = fs::read(&output).unwrap();
     fs::write(
@@ -1016,15 +1027,19 @@ fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
 #[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn relinking_hello_requires_restage_when_the_minimum_changes() {
     let tmp = checkout_build_dir();
-    let app = tmp.path().join("Hello app");
-    fs::create_dir(&app).unwrap();
-    write_app(&app, r#"text "Hello world""#);
-    let config = app.join("app.json");
-    let default: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    let output = app.join("signed.apk");
+    let local = tmp.path().join("Local AppData");
+    let sdk = Sdk::for_verification(None).unwrap();
+    let mut signers = Vec::new();
     let mut stale_calls = Vec::new();
     SIGNING.take();
     for api in [29, 30] {
+        let app = tmp.path().join(format!("Hello app {api}"));
+        fs::create_dir(&app).unwrap();
+        write_app(&app, r#"text "Hello world""#);
+        let config = app.join("app.json");
+        let default: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        let output = app.join("signed.apk");
         let select = |api: u32| {
             let mut manifest = default.clone();
             if api != 29 {
@@ -1041,9 +1056,18 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
             let plan = android::compile(&app, Some(&pack), true).unwrap();
             let dir = tempfile::tempdir_in(&app).unwrap();
             let assets = android::stage(&app, dir.path(), &plan).unwrap();
-            package_hybrid_to(Some(&pack), &app, &output, Some(&plan), Some(&assets))
+            package_in(
+                Some(&pack),
+                &app,
+                &output,
+                Some(&plan),
+                Some(&assets),
+                false,
+                &local,
+            )
         };
         build(api).unwrap();
+        signers.push(test_signer(&sdk, &output).unwrap());
         let expected: &[_] = if api == 29 {
             &["keytool", "apksigner"]
         } else {
@@ -1060,6 +1084,8 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
         );
         assert_eq!(fs::read(&output).unwrap(), original);
     }
+    assert_eq!(signers[0], signers[1]);
+    assert!(local.join("exact/android/debug.keystore").is_file());
     assert!(stale_calls.is_empty(), "{stale_calls:?}");
 }
 
@@ -1129,6 +1155,16 @@ fn relink_writes_the_arabic_layout_flag() {
     manifest::check_languages(&plan, &tree, true, &tools).unwrap();
 }
 
+fn test_signer(sdk: &Sdk, apk: &Path) -> Result<String> {
+    let certs = run(
+        sdk.command(&sdk.apksigner)
+            .args(["verify", "--print-certs"])
+            .arg(apk),
+        "verify test APK",
+    )?;
+    game::signer(&certs)
+}
+
 #[test]
 #[ignore = "requires ANDROID_HOME, JAVA_HOME and Android build tools"]
 fn align_hybrid_keeps_one_private_test_key_across_build_folders() {
@@ -1159,13 +1195,7 @@ fn align_hybrid_keeps_one_private_test_key_across_build_folders() {
         .unwrap();
         align(&sdk, &dir).unwrap();
         let apk = sign_test_apk(&sdk, &dir, &local)?;
-        let certs = run(
-            sdk.command(&sdk.apksigner)
-                .args(["verify", "--print-certs"])
-                .arg(apk),
-            "verify test APK",
-        )?;
-        game::signer(&certs)
+        test_signer(&sdk, &apk)
     };
     let first = build("first checkout").unwrap();
     assert_eq!(first, build("second checkout").unwrap());
@@ -1277,32 +1307,41 @@ fn test_key_refuses_invalid_paths_before_signing() {
 }
 
 #[test]
-#[cfg(unix)]
 fn test_key_refuses_links_before_writing_to_their_targets() {
-    use std::os::unix::fs::symlink;
-
     for component in ["exact", "exact/android", "exact/android/debug.keystore"] {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("elsewhere");
         let link = root.path().join(component);
         fs::create_dir_all(link.parent().unwrap()).unwrap();
-        if !component.ends_with("keystore") {
-            fs::create_dir(&target).unwrap();
-        }
-        symlink(&target, &link).unwrap();
+        fs::create_dir(&target).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        #[cfg(windows)]
+        assert!(Command::new("cmd.exe")
+            .current_dir(root.path())
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(component.replace('/', "\\"))
+            .arg("elsewhere")
+            .status()
+            .unwrap()
+            .success());
+        let original = fs::read_link(&link).unwrap();
         assert!(refused_key(root.path()).contains("debug.keystore"));
-        assert_eq!(fs::read_link(link).unwrap(), target);
-        assert!(!target.exists() || fs::read_dir(target).unwrap().next().is_none());
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+        fs::remove_dir(&target).unwrap();
+        assert!(refused_key(root.path()).contains("debug.keystore"));
+        assert_eq!(fs::read_link(&link).unwrap(), original);
+        assert!(!target.exists());
     }
 }
 
 #[test]
 #[cfg(windows)]
-fn test_key_needs_no_permission_to_change_ownership() {
+fn test_key_staging_does_not_inherit_the_cache_permissions() {
     let root = tempfile::tempdir().unwrap();
     assert!(Command::new("icacls.exe")
         .arg(root.path())
-        .args(["/deny", "*S-1-1-0:(OI)(CI)(WO)"])
+        .args(["/deny", "*S-1-1-0:(OI)(CI)(WO,WDAC)"])
         .status()
         .unwrap()
         .success());
@@ -1313,6 +1352,8 @@ fn test_key_needs_no_permission_to_change_ownership() {
             fs::create_dir(&nested).unwrap();
             fs::write(nested.join("file"), b"private").unwrap();
             fs::write(key, b"key").unwrap();
+            // The single user grant is still inherited until publication.
+            assert!(crate::build::key_access::open(key).is_err());
             Ok(())
         },
         |key| {

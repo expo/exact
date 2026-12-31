@@ -674,19 +674,19 @@ pub(crate) fn keep_key(keystore: &Path, make: impl FnOnce(&Path) -> Result<()>) 
 
     let parent = keystore.parent().ok_or("Missing keystore directory")?;
     #[cfg(unix)]
-    let stage = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent);
+    let made = io(
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent),
+        "stage the development key",
+    )?;
     #[cfg(windows)]
-    let stage = tempfile::tempdir_in(parent);
-    let made = io(stage, "stage the development key")?;
-    #[cfg(windows)]
-    key_access::restrict(made.path(), true)?;
+    let made = key_access::stage(parent)?;
     // GetShortPathNameW needs the directory that exists before keytool runs.
     let key = crate::sdk::tool_path(made.path())?.join("development.p12");
     make(&key)?;
     #[cfg(windows)]
-    key_access::restrict(&key, false)?;
+    key_access::protect_key(&key)?;
     #[cfg(unix)]
     io(
         fs::set_permissions(&key, fs::Permissions::from_mode(0o600)),

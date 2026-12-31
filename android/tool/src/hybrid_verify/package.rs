@@ -34,6 +34,21 @@ pub(crate) fn package(
     assets: Option<&Path>,
     installed: bool,
 ) -> Result<HybridSizes> {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    package_in(stage, app, output, plan, assets, installed, &local)
+}
+
+fn package_in(
+    stage: Option<&Path>,
+    app: &Path,
+    output: &Path,
+    plan: Option<&Plan>,
+    assets: Option<&Path>,
+    installed: bool,
+    local: &Path,
+) -> Result<HybridSizes> {
     let (ref sdk, _) = crate::hybrid_sdk(stage.is_none())?;
     let parent = output.parent().ok_or("Missing APK output directory")?;
     let scratch = io(tempfile::tempdir_in(parent), "create APK staging directory")?;
@@ -72,13 +87,7 @@ pub(crate) fn package(
         crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;
     }
     opts.from_host_jars = from_host_jars;
-    #[cfg(not(test))]
-    let local = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    #[cfg(test)]
-    let local = parent.join("Local AppData");
-    opts.apk = sign_test_apk(sdk, dir, &local)?;
+    opts.apk = sign_test_apk(sdk, dir, local)?;
     let sizes = verify_hybrid_apk(&opts)?;
     if let (None, Some(export)) = (stage, std::env::var_os("EXACT_ANDROID_EXPORT")) {
         export_host(dir, Path::new(&export))?;
@@ -99,7 +108,11 @@ fn sign_test_apk(sdk: &Sdk, dir: &Path, local: &Path) -> Result<PathBuf> {
 
 // Hold each directory open while the signer uses the key by name.
 fn key_directory(path: &Path) -> Result<fs::File> {
-    io(fs::create_dir_all(path), "create Android key directory")?;
+    if let Err(error) = fs::create_dir(path) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(format!("create Android key directory: {error}"));
+        }
+    }
     #[cfg(windows)]
     {
         crate::build::key_access::directory(path)
@@ -131,6 +144,7 @@ fn with_test_key(
     let cache = exact.join("android");
     let key = cache.join("debug.keystore");
     let run = || {
+        io(fs::create_dir_all(local), "open LOCALAPPDATA")?;
         let _exact = key_directory(&exact)?;
         let _android = key_directory(&cache)?;
         match key.symlink_metadata() {

@@ -77,7 +77,7 @@ Exact keeps your Windows test key in `%LOCALAPPDATA%\exact\android\debug.keystor
 apksigner verify --print-certs .exact/build/android/app.apk
 ```
 
-Keep `exact` and `android` as ordinary folders under `%LOCALAPPDATA%`. Exact refuses links and junctions there. Your account must own the key file. In **Properties → Security → Advanced**, the file should have just one permission entry, granting your account at least Read access.
+Keep `exact` and `android` as ordinary folders under `%LOCALAPPDATA%`. Exact refuses links and junctions there. Your account must own the key file. In **Properties → Security → Advanced**, check that inheritance is disabled and the only permission entry grants your account at least Read access.
 
 If Exact refuses the key, it leaves the file in place. Check its permissions or restore the original file. If you lose the key or the installed app used a temporary key, back up the app’s data before uninstalling it. Android requires an uninstall to switch keys.
 
