@@ -94,7 +94,13 @@ extension ExactMacAppDelegate {
         attached() && view("panel")?.superview?.bounds.width == dragged
       }
       resize(sidebar + 261 + divider.dividerThickness)
-      until("inspector left no space for detail") { host.routeSheets.front != nil }
+      until("inspector left no space for detail") {
+        host.routeSheets.front != nil && !host.routeSheets.transitioning
+      }
+      resize(900)
+      until("lost width after sheet fallback") {
+        attached() && view("panel")?.superview?.bounds.width == dragged
+      }
       resize(390, 430)
       until("compact inspector did not use the large sheet") {
         guard let sheet = host.routeSheets.front?.contentView else { return false }
