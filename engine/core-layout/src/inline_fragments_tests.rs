@@ -5,7 +5,7 @@ use exact_core::{
 };
 
 /// Every character is as wide as its font size. Says whether its glyphs show every text.
-struct Square(bool);
+pub(super) struct Square(pub(super) bool);
 
 impl Shaper for Square {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
@@ -157,7 +157,8 @@ fn a_paragraph_that_the_host_measures_has_no_parts() {
     }
     .session();
     let driver = attach_shaper(driver_all_tier2(), Rc::new(RefCell::new(Square(false)))).unwrap();
-    session.set_layout_driver(Some(with_typography(driver).unwrap()));
+    let driver = with_run_fragments(with_typography(driver).unwrap()).unwrap();
+    session.set_layout_driver(Some(driver));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
@@ -250,10 +251,14 @@ fn a_line_that_is_cut_in_its_middle_has_no_parts() {
 
 /// Two runs of 64 and 96.
 fn wednesdays(rules: &[(StylePropId, StyleValue)]) -> [(f32, f32); 2] {
+    two_runs(["Wedn", "esdays"], rules)
+}
+
+fn two_runs(words: [&str; 2], rules: &[(StylePropId, StyleValue)]) -> [(f32, f32); 2] {
     let (mut session, root) = label_session_with(Square(true));
     let text = label(&mut session, root, "", rules.iter().copied());
-    label(&mut session, text, "Wedn", []);
-    label(&mut session, text, "esdays", []);
+    label(&mut session, text, words[0], []);
+    label(&mut session, text, words[1], []);
     let placed = session.run_fragments(text, &|_| true).unwrap();
     let [first, second] = &placed[..] else {
         panic!("{placed:?} {rules:?}")
@@ -299,4 +304,134 @@ fn runs_follow_the_lines_of_a_text_that_is_a_flex_container() {
         [(20., 84.), (84., 180.)]
     );
     assert_eq!(wednesdays(&[width, flex, align]), [(0., 64.), (64., 160.)]);
+}
+
+/// Every letter is 16 wide.
+#[test]
+fn a_run_holds_its_padding_and_what_stands_beside_those_in_it() {
+    use exact_core::style_ir::StylePropId as P;
+    let px = |points: i32| StyleValue::Length(points * 64);
+    let one = StyleValue::Factor(1f32.to_bits());
+    let border = |side, style| [(side, one), (style, StyleValue::Keyword(2))];
+    let left = border(P::BORDER_WIDTH_LEFT, P::BORDER_STYLE_LEFT);
+    let right = border(P::BORDER_WIDTH_RIGHT, P::BORDER_STYLE_RIGHT);
+    let rtl = [(P::DIRECTION, StyleValue::Direction(Direction::Rtl))];
+    let (mut session, root) = label_session_with(Square(true));
+    let mut parts =
+        |rules: &[_], build: &dyn Fn(&mut exact_core::CoreSession, SlotId) -> Vec<SlotId>| {
+            let text = label(&mut session, root, "", rules.iter().copied());
+            let picked = build(&mut session, text);
+            let placed = session
+                .run_fragments(text, &|id| picked.contains(&id))
+                .unwrap();
+            let parts = placed.into_iter().map(|(id, parts)| {
+                let parts = parts.iter().map(|f| (f.x, f.x + f.width, f.start, f.end));
+                (
+                    picked.iter().position(|p| *p == id).unwrap(),
+                    parts.collect::<Vec<_>>(),
+                )
+            });
+            parts.collect::<Vec<_>>()
+        };
+    let pads = [(P::PAD_LEFT, px(8)), (P::PAD_RIGHT, px(4))];
+    let edges = [&pads[..], &left, &right].concat();
+
+    // The border is around it, and the next word after that.
+    let one = parts(&[], &|s, text| {
+        label(s, text, "a", []);
+        let run = label(s, text, "bc", edges.iter().copied());
+        vec![run, label(s, text, "d", [])]
+    });
+    let wanted = [
+        (0, vec![(17., 61., true, true)]),
+        (1, vec![(62., 78., true, true)]),
+    ];
+    assert_eq!(one, wanted);
+
+    // Each end is on one line alone.
+    let two = parts(&[], &|s, text| vec![label(s, text, "ab cde fgh", pads)]);
+    assert_eq!(
+        two,
+        [(0, vec![(0., 104., true, false), (0., 52., false, true)])]
+    );
+
+    // An element that nobody picks is in the one around it, and one around it is not in the element.
+    let nested = parts(&[], &|s, text| {
+        let far = label(s, text, "", pads);
+        let outer = label(s, far, "", edges.iter().copied());
+        label(s, outer, "a", edges.iter().copied());
+        let inner = label(s, outer, "b", edges.iter().copied());
+        vec![outer, inner]
+    });
+    let wanted = [
+        (0, vec![(9., 81., true, true)]),
+        (1, vec![(48., 76., true, true)]),
+    ];
+    assert_eq!(nested, wanted);
+
+    // An image is a run without a part of its own.
+    let image = parts(&[], &|s, text| {
+        let run = label(s, text, "", pads);
+        let site = text_site([]);
+        let made = s.turn(|t| {
+            let id = t.layout_node("", Some(run), LayoutKind::Image, Default::default(), site)?;
+            t.set_style_value(id, P::WIDTH, Some(StyleOperand::Value(px(12))))?;
+            Ok(id)
+        });
+        label(s, run, "a", []);
+        vec![run, made.unwrap()]
+    });
+    assert_eq!(image, [(0, vec![(0., 40., true, true)])]);
+
+    // A run that an ellipsis cuts ends at the edge of the box, and one after it is not shown.
+    let cut = parts(&super::ellipsis::ONE_LINE, &|s, text| {
+        let run = label(s, text, "abcdefghijk", edges.iter().copied());
+        vec![run, label(s, text, "l", pads)]
+    });
+    assert_eq!(cut, [(0, vec![(1., 165., true, false)])]);
+
+    let mirrored = parts(&rtl, &|s, text| {
+        let run = label(s, text, "\u{5d0}\u{5d1}", edges.iter().copied());
+        vec![run, label(s, text, "\u{5d2}", [])]
+    });
+    let wanted = [
+        (0, vec![(120., 164., true, true)]),
+        (1, vec![(103., 119., true, true)]),
+    ];
+    assert_eq!(mirrored, wanted);
+}
+
+/// A last line of 96 stands at the right of 120. The ellipsis takes 16, so the line begins 8 after
+/// the padding of 8.
+#[test]
+fn runs_follow_letters_that_make_room_for_an_ellipsis() {
+    use exact_core::style_ir::StylePropId as P;
+    let width = (P::WIDTH, StyleValue::Length(136 * 64));
+    let sides = [P::PAD_LEFT, P::PAD_RIGHT].map(|side| (side, StyleValue::Length(8 * 64)));
+    let right = (P::TEXT_ALIGN, StyleValue::Keyword(3));
+    let border = (P::BOX_SIZING, StyleValue::Keyword(1));
+    for (lines, words, wanted) in [
+        (1, ["Wedn", "es days"], [(16., 80.), (80., 112.)]),
+        (2, ["Wedn es ", "days x more"], [(16., 128.), (16., 112.)]),
+    ] {
+        let clamp = (P::LINE_CLAMP, StyleValue::Integer(lines));
+        let rules = [clamp, width, sides[0], sides[1], right, border];
+        assert_eq!(two_runs(words, &rules), wanted, "{lines}");
+    }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "with_run_fragments"))]
+fn a_host_that_reads_the_parts_without_asking_for_them_stops() {
+    let mut session = exact_core::CoreSession::new(1);
+    let driver = attach_shaper(driver_all_tier2(), Rc::new(RefCell::new(Square(false)))).unwrap();
+    session.set_layout_driver(Some(driver));
+    let space = Constraints::new(165 * 64, 600 * 64);
+    let root = session
+        .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+        .unwrap();
+    let text = label(&mut session, root, "", []);
+    let run = label(&mut session, text, "abc", []);
+    let placed = session.run_fragments(text, &|id| id == run);
+    assert_eq!(placed, Err(exact_core::CoreFault::InvalidPhase));
 }

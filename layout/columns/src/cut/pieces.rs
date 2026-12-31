@@ -902,6 +902,7 @@ impl Pieces<'_, '_> {
         let mut piece = (*frag).clone();
         drop(frag);
         piece.overflow.height = extent - piece.overflow.y;
+        piece.provisional = Some(EstimateRevision::PART);
         let id = self.ctx.arena.insert(piece);
         self.inserted.push(id);
         Ok(id)
@@ -926,15 +927,7 @@ impl Pieces<'_, '_> {
             let child = self.ctx.arena.borrow(placed.fragment);
             let style = self.ctx.tree.style(child.node);
             crate::include_baselines(baselines, &child, style, placed.offset.y);
-            let rect = child.overflow_for_parent(style);
-            overflow = union(
-                overflow,
-                LayoutRect {
-                    x: rect.x + placed.offset.x,
-                    y: rect.y + placed.offset.y,
-                    ..rect
-                },
-            );
+            overflow = crate::include_overflow(overflow, &child, style, placed.offset);
         }
         overflow
     }
@@ -1455,6 +1448,7 @@ impl Pieces<'_, '_> {
         }
         let id = self.ctx.arena.insert(Fragment {
             index,
+            provisional: Some(EstimateRevision::PART),
             size,
             children: children.into(),
             end_margin_strut,

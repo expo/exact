@@ -250,7 +250,7 @@ macro_rules! call_h {
     }};
 }
 
-fn eval_module_fn(vm: &mut Vm, source: &str, name: &str) -> JsValue {
+pub(super) fn eval_module_fn(vm: &mut Vm, source: &str, name: &str) -> JsValue {
     let bc = ibex_compile::compile_source(
         source,
         &ibex_compile::CompileOptions {

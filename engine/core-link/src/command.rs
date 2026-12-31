@@ -86,6 +86,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-gradients", link::plan_uses_gradient),
     ("--has-haptic-commands", features::haptic_commands_required),
     ("--has-head", link::plan_uses_head),
+    ("--has-hint-size", native_tables::hint_size),
     ("--has-hit-slop", link::plan_uses_hit_slop),
     ("--has-hover-look", features::hover_looks),
     ("--has-hrefs", link::plan_uses_hrefs),
@@ -245,6 +246,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video", link::plan_uses_video),
     ("--has-video-alpha", native_tables::stacked_video),
     ("--has-video-controls", link::plan_uses_video_controls),
+    ("--has-video-cuts", native_tables::video_cuts),
     ("--has-video-part", |plan| {
         native_tables::video_parts(plan).next().is_some()
     }),

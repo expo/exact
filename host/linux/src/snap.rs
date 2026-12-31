@@ -11,6 +11,8 @@ struct Area {
     align: u8,
     /// `scroll-snap-stop="always"`.
     always: bool,
+    #[cfg(feature = "scroll-rests")]
+    node: u32,
 }
 
 #[derive(Clone, Default)]
@@ -18,6 +20,9 @@ pub struct Stops {
     mandatory: bool,
     padding: [f64; 2],
     areas: Vec<Area>,
+    /// The content continues to the left.
+    #[cfg(feature = "scroll-rests")]
+    leftward: bool,
 }
 
 impl Stops {
@@ -72,6 +77,26 @@ impl Stops {
         })
     }
 
+    /// The element that the port rests on at `value`. Of two that are as near, it is the first
+    /// along the axis.
+    #[cfg(feature = "scroll-rests")]
+    pub fn element(&self, value: f64, page: f64, upper: f64) -> Option<u32> {
+        let first = |area: &Area| match self.leftward {
+            true => -(area.start + area.size),
+            false => area.start,
+        };
+        let near = self.areas.iter().filter_map(|area| {
+            let away = (self.rest(area, value, page, upper)? - value).abs();
+            Some((away, first(area), area.node))
+        });
+        let (away, _, node) = near.min_by(|a, b| {
+            let order = a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
+            order.then(a.2.cmp(&b.2))
+        })?;
+        let room = self.room(page);
+        (room > 0. && (self.mandatory || away <= room / 3.)).then_some(node)
+    }
+
     // Same range projection and tie break as the native SnapAreas reader.
     pub fn destination(&self, value: f64, page: f64, upper: f64) -> f64 {
         self.nearest(value, page, upper, |_| true).unwrap_or(value)
@@ -96,7 +121,6 @@ impl Stops {
 
     /// Where `scrollBy` from `from` to `wanted` rests: at a stop ahead, never back at `from`.
     /// With no stop in reach, `proximity` leaves it at `wanted`.
-    #[cfg(feature = "pointing")]
     pub fn moved(&self, from: f32, wanted: f32, page: f64, upper: f64) -> Option<f32> {
         let ahead = |at: f64| (at as f32 - from) * (wanted - from) > 0.;
         let stop = self.nearest(wanted.into(), page, upper, ahead);
@@ -104,6 +128,16 @@ impl Stops {
             .map(|at| at as f32)
             .or_else(|| (!self.mandatory).then_some(wanted))?;
         Some(self.held(from.into(), rest.into(), page, upper) as f32)
+    }
+
+    /// Whether the stops reach as far as `wanted`. A list that builds only the items near its port
+    /// knows no others.
+    #[cfg(feature = "desktop")]
+    pub fn reach(&self, from: f64, wanted: f64, page: f64, upper: f64) -> bool {
+        let way = (wanted - from).signum();
+        let rests = |area| self.rest(area, wanted, page, upper);
+        let mut places = self.areas.iter().filter_map(rests);
+        places.any(|at| way * (at - wanted) >= 0.)
     }
 
     /// Where a step from `from` to `wanted` rests. A step that would fall back goes on to the
@@ -146,6 +180,10 @@ pub fn stops(
     if !x && !y {
         return axes;
     }
+    #[cfg(feature = "scroll-rests")]
+    {
+        axes[0].leftward = port.rtl;
+    }
     let [top, right, bottom, left] = port.padding.map(|n| n as f64 / 64.);
     axes[0].padding = [left, right];
     axes[1].padding = [top, bottom];
@@ -182,6 +220,8 @@ pub fn stops(
                             size: len.into(),
                             align,
                             always: snap.always,
+                            #[cfg(feature = "scroll-rests")]
+                            node: child,
                         });
                     }
                 }

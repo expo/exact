@@ -410,6 +410,21 @@ pub(crate) fn open_document(
     html
 }
 
+/// The page for an address that no document has, in an app that declares none.
+pub(crate) fn not_found(manifest: &serde_json::Value, lang: &str, head: &str) -> Vec<u8> {
+    let mut page = Page::default();
+    let rows = manifest.pointer("/host/web/head");
+    if rows
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        page.app_head = head.to_owned();
+    }
+    page.html.push_str("<h1>Not found</h1>");
+    let page = open_document("Not found", (lang, false), &page, ("", "", ""), "", false);
+    (page + DOCUMENT_END).into_bytes()
+}
+
 #[cfg(test)]
 pub(crate) fn publish(
     out: &Path,

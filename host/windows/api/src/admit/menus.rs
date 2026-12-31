@@ -1,7 +1,8 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
 use exact_core_plan::{node_bindings, AdmissionSite, BindingKey};
-use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
+use exact_plan::{bytecode::instructions_of, BindingsRow, NodesId, NodesRow, Opcode, Plan, StrId};
+use exact_plan_analysis::arguments::{forward, stack_effect};
 use exact_schema::{NodeType, PositionArea, PropId};
 use std::collections::BTreeSet;
 
@@ -24,14 +25,62 @@ pub(super) const MENU: &[PropId] = {
 pub(super) struct Menus<'a> {
     /// Those that icons in the notification area open.
     icons: BTreeSet<&'a str>,
-    /// Those that buttons in the page open.
+    /// Those that buttons in the page and actions open.
     page: BTreeSet<&'a str>,
     /// A menu row names this submenu.
     submenus: BTreeSet<&'a str>,
-    /// A button in the page computes the name, as each row of a list does.
+    /// A button in the page or an action computes the name, as each row of a list does.
     computed: bool,
-    /// The menus and panels that buttons on the page can open.
+    /// The menus and panels that buttons on the page and actions can open.
     roots: BTreeSet<NodesId>,
+}
+
+/// `showPopover`, `togglePopover` or `hidePopover` in an action.
+#[derive(Default)]
+struct Command<'a> {
+    hides: bool,
+    /// `None` is a computed name.
+    target: Option<&'a str>,
+    /// `None` is a computed name, or no source.
+    source: Option<&'a str>,
+}
+
+fn commands(plan: &Plan) -> Vec<Command<'_>> {
+    let mut found = Vec::new();
+    let popover = |name: &str| matches!(name, "showPopover" | "togglePopover" | "hidePopover");
+    if !plan.strings.iter().any(popover) {
+        return found;
+    }
+    // The literal text of each value on the stack. Paths that meet with different texts leave none.
+    let join = |stack: &mut Vec<Option<&str>>, other: Vec<Option<&str>>| {
+        let pairs = stack.iter_mut().zip(other);
+        pairs.for_each(|(text, other)| *text = text.filter(|text| Some(*text) == other));
+        Some(())
+    };
+    for row in plan.actions.iter() {
+        let code = instructions_of(plan.code_at(row.body)).map(Result::ok);
+        let read = forward(code, join, |stack, ins| {
+            let (taken, left) = stack_effect(plan, ins)?;
+            let first = stack.len().checked_sub(taken)?;
+            let text = || plan.str(StrId(ins.args[0] as u32));
+            if ins.op == Opcode::Command && popover(text()) {
+                let argument = |at: usize| stack.get(first + at).copied().flatten();
+                found.push(Command {
+                    hides: text() == "hidePopover",
+                    target: argument(0),
+                    source: argument(1),
+                });
+            }
+            stack.truncate(first);
+            stack.extend(left.then(|| (ins.op == Opcode::Str).then(text)));
+            Some(())
+        });
+        // Code that cannot be followed can name any popover.
+        if read.is_none() {
+            found.push(Command::default());
+        }
+    }
+    found
 }
 
 fn bound(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
@@ -90,6 +139,12 @@ impl<'a> Menus<'a> {
                 None => menus.computed = true,
             }
         }
+        for command in commands(plan).iter().filter(|c| !c.hides) {
+            match command.target {
+                Some(id) => drop(menus.page.insert(id)),
+                None => menus.computed = true,
+            }
+        }
         for (index, node) in plan.nodes.iter().enumerate() {
             if matches!(
                 literal(plan, &node, PropId::Popover),
@@ -128,15 +183,20 @@ impl<'a> Menus<'a> {
     /// Whether some element is a popover that a button can name by `id`, or by a computed one. A
     /// computed `id` of a menu can be any name.
     fn named(&self, plan: &Plan, id: Option<&str>, submenu: bool) -> bool {
-        let mut roots = self.roots.iter().map(|&root| plan.node(root));
         (!submenu && id.is_some_and(|id| self.icons.contains(id)))
-            || roots.any(|root| {
-                (!submenu || menu(plan, &root))
-                    && match literal(plan, &root, PropId::Id) {
-                        Some(own) => id.is_none_or(|id| id == own),
-                        None => bound(plan, &root, PropId::Id),
-                    }
-            })
+            || self.on_page(plan, id, submenu)
+    }
+
+    /// The same for the popovers of the page alone.
+    fn on_page(&self, plan: &Plan, id: Option<&str>, submenu: bool) -> bool {
+        let mut roots = self.roots.iter().map(|&root| plan.node(root));
+        roots.any(|root| {
+            (!submenu || menu(plan, &root))
+                && match literal(plan, &root, PropId::Id) {
+                    Some(own) => id.is_none_or(|id| id == own),
+                    None => bound(plan, &root, PropId::Id),
+                }
+        })
     }
 }
 
@@ -159,6 +219,26 @@ impl Report<'_> {
             NodeType::Text => !around(self.plan, node).any(|n| button(self.plan, &n)),
             NodeType::View | NodeType::ScrollView => self.acts(node),
             _ => !button(self.plan, node),
+        }
+    }
+
+    /// Whether each popover command names a popover and, as its source, an element of the page.
+    pub(super) fn popover_commands(&mut self) {
+        let plan = self.plan;
+        let has = |id: &str| {
+            plan.nodes
+                .iter()
+                .any(|node| match literal(plan, &node, PropId::Id) {
+                    Some(own) => own == id,
+                    None => bound(plan, &node, PropId::Id),
+                })
+        };
+        for command in commands(plan) {
+            if !self.menus.on_page(plan, command.target, false) {
+                self.refuse(TARGET.into(), None);
+            } else if command.source.is_some_and(|id| !has(id)) {
+                self.refuse(SOURCE.into(), None);
+            }
         }
     }
 
@@ -246,7 +326,19 @@ const TITLE: &str =
     "Windows shows a `title` only for a button with `-exact-menu=\"status\"`. Use `aria-label` to name an element.";
 
 const POPOVER: &str =
-    "On Windows, give a panel an `id` and `popover=\"auto\"` or `popover=\"manual\"` and name it in a button's `popovertarget`. A system menu needs `popover=\"auto\"` and `role=\"menu\"`. To close one, use `popovertargetaction=\"hide\"`.";
+    "On Windows, give a panel an `id` and `popover=\"auto\"` or `popover=\"manual\"` and name it in a button's `popovertarget` or in `showPopover`. A system menu needs `popover=\"auto\"` and `role=\"menu\"`. To close one, use `popovertargetaction=\"hide\"`.";
+
+const TARGET: &str =
+    "On Windows, give `showPopover`, `togglePopover` and `hidePopover` the `id` of an element with `popover=\"auto\"` or `popover=\"manual\"`. They do not act on the menu of an icon in the notification area.";
+
+const SOURCE: &str =
+    "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
+
+pub(super) const PART_OF_SOURCE: &str =
+    "Windows opens a popover beside the whole element that `source` names. Remove `sourceRect`, `selectionStart` and `selectionEnd`, or put the `id` on a smaller element.";
+
+pub(super) const TOGGLE: &str =
+    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a `dialog`, a hint and the menu of a status icon.";
 
 const SUBMENU: &str =
     "On Windows, a submenu needs a button without a `press` in a page menu. Give its `popovertarget` the literal id of another `role=\"menu\"` popover. Keep the menu of a status icon flat.";

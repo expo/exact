@@ -79,9 +79,11 @@ pub(super) fn bake_target_name(target: &str) -> Result<&'static str> {
     match target {
         "aarch64-apple-ios-sim" => Ok("ios-sim"),
         "aarch64-apple-ios" => Ok("ios"),
+        "aarch64-apple-tvos-sim" => Ok("tvos-sim"),
+        "aarch64-apple-tvos" => Ok("tvos"),
         "aarch64-apple-darwin" => Ok("macos"),
         other => Err(format!(
-            "unsupported Apple target triple for world baking: {other:?}; supported: aarch64-apple-ios-sim, aarch64-apple-ios, aarch64-apple-darwin"
+            "unsupported Apple target triple for world baking: {other:?}; supported: aarch64-apple-ios-sim, aarch64-apple-ios, aarch64-apple-tvos-sim, aarch64-apple-tvos, aarch64-apple-darwin"
         )
         .into()),
     }

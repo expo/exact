@@ -125,7 +125,8 @@ pub struct ColdObs {
 
 impl ColdObs {
     /// Whether the layout is all that the parent read, and the record holds it.
-    /// Relies on what the fast paths take: no child whose style alone makes its record ineligible.
+    /// Relies on what the fast paths take: only boxes of the tree, so no anonymous text, and none whose
+    /// style alone makes its record ineligible.
     pub(crate) fn reads_only_layout(&self) -> bool {
         !self.ineligible
             && self.content_height == ContentHeight::Unread
@@ -567,6 +568,10 @@ impl<'a> ColdContext<'a> {
                 || !may_change_at_content_height(tree, &self.state.arena, self.root),
             "{node:?} may hold a layout of the general solver"
         );
+        if may && !self.resizes() && self.state.deferred.settling.is_none() {
+            // An edit asks of a few boxes, often new ones: the root can hold far more than they do.
+            return may_change_at_content_height(tree, &self.state.arena, node);
+        }
         may && self.finds_a_change(tree, node)
     }
 

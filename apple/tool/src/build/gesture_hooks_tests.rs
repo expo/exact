@@ -60,6 +60,7 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
             ("LayoutPan.swift", pan),
             ("AxisLayoutPan.swift", pan),
             ("PanSelection.swift", pan),
+            ("DisabledPan.swift", pan),
             ("GestureBridge.swift", bridge),
             ("AppleReorder.swift", bridge),
         ] {
@@ -760,7 +761,7 @@ fn gestures_select_measurement_and_feedback_independently() {
             true,
         ),
         (
-            r#"(n == 1 ? "swipe(left, haptic=both), swipe(right, haptic=both)" : "swipe(left, haptic=both), swipe(right, haptic=none)")"#,
+            r#"(n == 1 ? "swipe(left, haptic=both), swipe(right, haptic=both), simultaneous(0, 1)" : "swipe(left, haptic=both), swipe(right, haptic=none), simultaneous(0, 1)")"#,
             false,
             true,
             true,

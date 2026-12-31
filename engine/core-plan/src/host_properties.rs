@@ -5,6 +5,11 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
+/// Whether an element keeps the focus while it names another as the active one.
+pub fn active_descendants(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityActiveDescendant)
+}
+
 /// Whether one of those elements has a press or a link of its own.
 pub fn pressed_access_actions(plan: &Plan) -> bool {
     use crate::vocab::{NodeType, PropId};
@@ -173,6 +178,11 @@ pub fn access_options(plan: &Plan) -> bool {
         || drag_points(plan)
         || activation_point(plan)
         || button_value(plan)
+}
+
+/// Whether a button names the glass that it shares with its neighbours.
+pub fn glass_unions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::GlassUnion)
 }
 
 /// Whether a keyed list offers a named subset to VoiceOver.

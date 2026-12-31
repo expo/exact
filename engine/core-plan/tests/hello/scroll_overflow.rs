@@ -912,7 +912,27 @@ fn every_native_host_presents_authored_snap_stops() {
 }
 
 #[test]
-fn only_uikit_animates_literal_scroll_positions() {
+fn appkit_and_gtk_contain_vertical_gestures() {
+    use exact_core_plan::AdmissionHost::*;
+    let plan = compile(
+        r#"component App:
+  view:
+    scroll height=100 overscroll-behavior-y="contain":
+      text "Today"
+"#,
+    );
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk, Portable] {
+        let report = exact_core_link::DYNAMIC
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap();
+        let refused = report.missing.contains_key("style.overscroll_behavior_y");
+        let contains = matches!(host, AppKit | Gtk);
+        assert_eq!(refused, !contains, "{:?}", report.missing);
+    }
+}
+
+#[test]
+fn apple_hosts_animate_literal_scroll_positions() {
     use exact_core_plan::AdmissionHost::*;
     for value in ["smooth", "auto"] {
         let source = format!(
@@ -925,7 +945,11 @@ fn only_uikit_animates_literal_scroll_positions() {
         );
         let plan = compile(&source);
         exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-        for host in [AppKit, AndroidCanvas, Gtk, Portable] {
+        let mac = exact_core_link::DYNAMIC
+            .admit_on(AppKit, &plan, |_, _| {})
+            .unwrap();
+        assert!(!mac.missing.contains_key("style.scroll_behavior"));
+        for host in [AndroidCanvas, Gtk, Portable] {
             let report = exact_core_link::DYNAMIC
                 .admit_on(host, &plan, |_, _| {})
                 .unwrap();

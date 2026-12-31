@@ -159,7 +159,7 @@ pub(super) unsafe fn array(env: Env, bytes: &[u8]) -> Object {
     }
 }
 
-fn frame(arrays: Option<Vec<Arc<Vec<u8>>>>, value: Vec<u8>) -> Vec<u8> {
+pub(super) fn frame(arrays: Option<Vec<Arc<Vec<u8>>>>, value: Vec<u8>) -> Vec<u8> {
     let Some(arrays) = arrays else {
         return value;
     };

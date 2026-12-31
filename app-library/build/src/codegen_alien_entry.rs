@@ -452,6 +452,9 @@ fn emit_alien_direct_fn(
                      \x20   0)"
                 )
             }
+            DirectReturnIr::Unit | DirectReturnIr::String => {
+                unreachable!("direct unit/string return not yet enabled for Alien")
+            }
         }
     };
 

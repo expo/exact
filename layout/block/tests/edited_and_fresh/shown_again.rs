@@ -66,6 +66,30 @@ fn a_popup_moved_into_a_hidden_box_enters_the_flow() {
     );
 }
 
+/// The box around the popup is taken out before the popup moves, so the popup is in no box when it
+/// does. A fresh tree moves it first, as a box taken out there takes along what is inside.
+#[test]
+fn a_popup_whose_box_was_taken_out_enters_the_flow() {
+    let [out, moved] = [Edit::Remove(3), Edit::Move(4, 6, 0)];
+    let turns_from = |first: [&Edit; 2]| {
+        let mut turn = first.map(Edit::clone).to_vec();
+        turn.push(Edit::Style(7, shown()));
+        [
+            Edit::AtOnce(turn),
+            Edit::Style(4, shown()),
+            Edit::Style(6, shown()),
+        ]
+    };
+    let (edits, fresh) = (turns_from([&out, &moved]), turns_from([&moved, &out]));
+    for how in [Lay::HandedOver, Lay::Edited, Lay::EditedInSteps] {
+        let edited = turns(&in_width(320), &page(), &edits, how).0;
+        for n in 1..=edits.len() {
+            let fresh = turns(&in_width(320), &page(), &fresh[..n], Lay::Fresh).0;
+            assert_eq!(edited[n], fresh[0], "edit {n}");
+        }
+    }
+}
+
 /// The box in the row is laid out twice, first to find the row's height. The root then declines the
 /// other text for its automatic margin, and the records of the run go. The first layout of the box
 /// must go with them: it holds the text in the popup, which the next edit changes.

@@ -1,6 +1,6 @@
 //! Iterators of the session actor for resources that belong to a screen or to an item of a list.
 use super::script_actor_tests::with_globals;
-use super::script_http_tests::reported_of;
+use super::script_http_tests::{reported_of, reported_on, HTTP};
 
 const SOURCE: &str = r#"
 let starts = 0;
@@ -267,4 +267,56 @@ fn a_list_does_not_start_from_the_open_iterator_of_another() {
   expect text "feeds" == "late1/2, late3/1 false true"
 "#,
     );
+}
+
+#[test]
+fn a_client_follows_its_iterator_beside_a_collection_on_linux() {
+    let app = r#"routes nav:
+  home "/"
+type Note = { id: string, title: string }
+collection saved: Note key id origin:
+  order (id)
+component App:
+  resource feed = notes("a") as shape string else empty()
+  action add:
+    write added = saved.add(Note(title="Oak"))
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text feed testId="feed"
+      button("Add", press=add, testId="add")
+      button("Reset", press=again, testId="reset")
+      list virtualized=true height=200 estimated-item-height=30:
+        for note in saved:
+          text note.title testId="note"
+"#;
+    let tests = r#"test "both":
+  expect text "feed" == "a1/1"
+  tap "add"
+  expect text "note" == "Oak"
+  clock +10
+  expect text "feed" == "a1/2"
+  tap "reset"
+  expect text "feed" == "a1/1"
+  expect text "note" == "Oak"
+  clock +10
+  expect text "feed" == "a1/2"
+  expect no failures
+"#;
+    let rows = reported_on(
+        Some("linux"),
+        HTTP,
+        &[
+            (
+                "app.json",
+                r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#,
+            ),
+            ("app.contract", app),
+            ("app.ts", &with_globals(SOURCE)),
+            ("grants.txt", "net.fetch https://api.example.test"),
+            ("app.test.contract", tests),
+        ],
+    );
+    assert!(rows.len() == 1 && rows[0].2.is_empty(), "{rows:?}");
 }

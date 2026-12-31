@@ -44,6 +44,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",
     },
     AppleOnly {
+        hosts: APPLE,
+        used: exact_core_plan::glass_unions,
+        site: |sites| sites.glass_unions,
+        message: "cannot join the glass of buttons. Remove `-exact-glass-union`, and give the row around them the background",
+    },
+    AppleOnly {
         hosts: (&["macos"], "a macOS"),
         used: |plan| plan.nodes.iter().any(|node| {
             exact_core_plan::literal_text(plan, &node, PropId::TransferEffect) == Some("copyMove")

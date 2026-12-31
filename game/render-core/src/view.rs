@@ -5,9 +5,8 @@ use crate::producer::PixelView;
 use exact_game_core::math::{tan, Lerp, Vec3};
 use exact_game_core::{Camera, Lens};
 
-/// An orthographic lens draws what lies within this many units of the camera's
-/// plane, before it and behind it. `Lens::Orthographic` states no range.
-pub const ORTHOGRAPHIC_DEPTH: f32 = 1000.0;
+/// Default orthographic half-depth in world units.
+pub const ORTHOGRAPHIC_DEPTH: f32 = Lens::ORTHOGRAPHIC_DEPTH;
 
 fn round_ties_away(value: f32) -> f32 {
     if value < 0.0 {
@@ -47,9 +46,20 @@ pub struct ViewMath {
 fn lens(now: Lens, before: Lens, phase: f32) -> Lens {
     let shift = before.shift().lerp(now.shift(), phase);
     match (before, now) {
-        (Lens::Orthographic { height: a, .. }, Lens::Orthographic { height: b, .. }) => {
-            Lens::orthographic(a.lerp(b, phase)).with_shift(shift)
-        }
+        (
+            Lens::Orthographic {
+                height: a,
+                half_depth: from,
+                ..
+            },
+            Lens::Orthographic {
+                height: b,
+                half_depth: to,
+                ..
+            },
+        ) => Lens::orthographic(a.lerp(b, phase))
+            .with_half_depth(from.lerp(to, phase))
+            .with_shift(shift),
         (
             Lens::Perspective {
                 fov_y: a, near: c, ..
@@ -133,7 +143,12 @@ impl ViewMath {
             ]
         };
         let rows = match current_lens {
-            Lens::Orthographic { height, shift, .. } => {
+            Lens::Orthographic {
+                height,
+                half_depth,
+                shift,
+                ..
+            } => {
                 let half = height * 0.5;
                 let zero = |v: f32| {
                     #[cfg(all(test, debug_assertions))]
@@ -149,7 +164,7 @@ impl ViewMath {
                 [
                     row(right, 1.0 / (half * aspect), zero(shift.x)),
                     row(up, 1.0 / half, zero(shift.y)),
-                    row(back, 0.5 / ORTHOGRAPHIC_DEPTH, 0.5),
+                    row(back, 0.5 / half_depth, 0.5),
                     [0.0, 0.0, 0.0, 1.0],
                 ]
             }

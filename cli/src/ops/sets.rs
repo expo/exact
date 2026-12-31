@@ -45,7 +45,7 @@ pub(super) fn run(request: &Request, ios: Option<&dyn PlanCheck>) -> Outcome {
         request.string("fleet-sha256"),
         expect,
         ios,
-        push::plan_needs,
+        push::PLAN_NEEDS,
     );
     let r = match result {
         Ok(r) => r,
@@ -58,6 +58,11 @@ pub(super) fn run(request: &Request, ios: Option<&dyn PlanCheck>) -> Outcome {
     } else {
         "checked"
     };
+    let saved = if r.saved_states {
+        "checked"
+    } else {
+        "not checked"
+    };
     Outcome {
         result: json!({
             "state":state,
@@ -66,11 +71,11 @@ pub(super) fn run(request: &Request, ios: Option<&dyn PlanCheck>) -> Outcome {
             "fleet_sha256":r.fleet_sha256,
             "comparison":r.comparison,
             "bootstrap_provenance":"unverified",
-            "plan_decoding":"pending"
+            "plan_decoding":"pending", "saved_states":if r.saved_states {"checked"} else {"not checked"}
         }),
         text: format!(
             "{state} local set of {} routes, {} excluded. Binary provenance unverified. \
-             Plan decoding pending. Fleet {}. Comparison {}",
+             Plan decoding pending. Saved states {saved}. Fleet {}. Comparison {}",
             r.changed, r.excluded, r.fleet_sha256, r.comparison
         ),
         ..Outcome::default()

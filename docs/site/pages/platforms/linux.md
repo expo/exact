@@ -44,7 +44,7 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 `exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
 
-An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself.
+An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection.
 
 An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
 
@@ -139,6 +139,7 @@ component App:
 - `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
 - An app with a game or a drawing of its own Rust plays no video.
+- [`-exact-video-cuts`](#preview-a-list-of-cuts) joins several parts of one file.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 
@@ -185,6 +186,29 @@ sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.
 ```
 
 Without `gstreamer1.0-libav`, GStreamer can choose OpenH264, which leaves out the last frame of a part. `ended` then comes half a second late.
+
+### Preview a list of cuts
+
+`-exact-video-cuts` plays several parts of one file as if they were one film, with no gap in the picture or the sound. This preview plays seconds 1–5 and 7–10. Trim shortens the second cut, and the new preview goes on close to where the old one was:
+
+```contract
+component App:
+  state cuts = "1:5,7:10"
+  state at = 0
+  state from = 0
+  action tick(second: number):
+    at = second
+  action trim:
+    from = at
+    cuts = "1:5,7:9"
+  view:
+    column:
+      video "assets/character.mp4" -exact-video-cuts=cuts currentTime=from autoplay=true timeupdate=tick width=320 height=180
+      button "Trim" press=trim
+      text `${at} s`
+```
+
+[Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) has the rules for a list. On Linux the video must be a file of the app, written as a literal `src` or a choice of literals. `exact check linux` refuses a web address or a file named by data.
 
 ### Play a stream
 
@@ -426,7 +450,7 @@ component App:
 - A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. `close` runs once, when the document calls `window.close()` or its process ends, and no message follows it. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
 - `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
-- A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). It also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). A page saves no file and reads no file of the computer.
+- A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). It also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). To choose the pages that a web page can open, also on other sites, [decide in its `navigate` action](../contract-grammar.md#decide-where-a-web-page-goes). A page saves no file and reads no file of the computer.
 - `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.

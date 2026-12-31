@@ -229,6 +229,22 @@ pub unsafe fn read_str_arg<'a>(bytes: &'a abi::Bytes) -> Result<&'a str, i32> {
     core::str::from_utf8(slice).map_err(|_| ERR_UTF8)
 }
 
+/// Converts an owned UTF-8 `String` into an `abi::View` owned by Exact until `drop_view`.
+#[inline]
+pub fn string_into_direct_view(text: String) -> abi::View {
+    if text.is_empty() {
+        return abi::View {
+            handle: 0,
+            bytes: abi::Bytes {
+                data: core::ptr::null(),
+                length: 0,
+            },
+        };
+    }
+    let buf = std::sync::Arc::new(crate::table::SlabBuf::from_raw_bytes(text.into_bytes()));
+    crate::table::into_raw_view(buf)
+}
+
 /// # Safety
 /// `pool` must be valid UTF-8 and the `(start, len)` span at `row[offset..offset + 8]` must lie
 /// on UTF-8 character boundaries in `pool`.

@@ -1124,6 +1124,7 @@ impl Lowerer<'_> {
                 if let Some(sites) = &mut self.sites {
                     let first = match prop {
                         PropId::AppRegion => Some(&mut sites.app_region),
+                        PropId::GlassUnion => Some(&mut sites.glass_unions),
                         PropId::AccessibilityDragPoints => Some(&mut sites.drag_points),
                         PropId::AccessibilityDropPoints => Some(&mut sites.drop_points),
                         PropId::AccessibilityActivationPoint => Some(&mut sites.activation_point),

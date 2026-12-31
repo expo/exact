@@ -170,7 +170,7 @@ pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
 /// The function that reads a mutation's answer. app.ts and HTTP can answer the same mutation, so
 /// its caller says which one did.
 fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
-    use crate::resource::sources::{decode_app, sends_app};
+    use crate::resource::sources::{decode_app, sends_app, Marks};
     let row = &plan.mutations[mutation];
     if plan.type_(row.ty).kind == exact_plan::TypeKind::Unit {
         // `null` is an empty option. Unit is `undefined`, so a named mutation that settled reads
@@ -183,7 +183,8 @@ fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
         .into());
     }
     let app = sends_app(plan, mutation).then_some("app");
-    let decode = decode_app(plan, row.ty, plan.str(row.name), app)?;
+    let marks = Marks::sent(plan, mutation)?;
+    let decode = decode_app(plan, row.ty, plan.str(row.name), app, marks)?;
     let takes = choose(decode.contains("$fields("), "(v,app)", "v");
     Ok(format!("{takes}=>{decode}"))
 }

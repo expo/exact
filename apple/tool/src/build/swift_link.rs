@@ -522,6 +522,7 @@ pub(super) fn select_opt_in_hosts(
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
+        backdrop_colour: own.config.backdrop_colour,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
@@ -644,6 +645,8 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    let unions = reloadable || exact_core_plan::glass_unions(plan);
+    sources.swift(unions, "glass/GlassUnions");
     let progressive = dynamic_core || link::plan_uses_progressive_blur(plan);
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
@@ -1206,7 +1209,10 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.background_tasks {
         sources.push(root().join("apple/background/BackgroundHost.swift"));
-        sources.swift(hooks.ibex_carrier, "background/BackgroundIbex");
+        sources.swift(
+            hooks.ibex_carrier && hooks.has_script_background_handlers(),
+            "background/BackgroundIbex",
+        );
         sources.swift(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
@@ -1343,10 +1349,9 @@ pub(super) fn compile_and_link(
         let geometry =
             ctx.app == "scene-admission" || (ctx.canvas_product.is_some() && development);
         sources.swift(geometry, "tool/tests/scene_admission/ScrollGeometry");
-        sources.swift(
-            hooks.scene_admission_acceptance,
-            "tool/tests/scene_admission/Read",
-        );
+        if hooks.scene_admission_acceptance {
+            sources.group("tool/tests/scene_admission", &["Read", "GlassUnion"]);
+        }
         sources.swift(
             hooks.dialog_access_fixture,
             "tool/tests/dialog_access/Witness",

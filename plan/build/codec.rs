@@ -213,7 +213,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
     );
     let _ = writeln!(
         w,
-        "    /// `(table_name, digest)` pairs for every populated optional table in ascending table-id order."
+        "    /// `(name, digest)` of every populated optional table in ascending table-id order, then of the shared code shapes. A host has to agree with each."
     );
     let _ = writeln!(
         w,
@@ -230,6 +230,10 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         "            if (opt & (1u128 << tid)) != 0 {{ out.push((table_id::name(tid as u8), table_id::table_digest(tid as u8))); }}"
     );
     let _ = writeln!(w, "        }}");
+    let _ = writeln!(
+        w,
+        "        if self.shares_code_shapes() {{ out.push(crate::CODE_SHAPES); }}"
+    );
     let _ = writeln!(w, "        out");
     let _ = writeln!(w, "    }}");
     w.push_str(
@@ -314,11 +318,20 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         w,
         "        let (mut w, table_count) = self.encode_header();"
     );
-    let _ = writeln!(w, "        let pool_mask = (!self.strings.is_empty() as u8) | ((!self.code.is_empty() as u8) << 1) | ((!self.data.is_empty() as u8) << 2);");
+    let _ = writeln!(w, "        let shapes = self.code.shapes();");
+    let _ = writeln!(
+        w,
+        "        let shaped = if shapes.is_some() {{ crate::code_pool::SHAPES_BIT }} else {{ 0 }};"
+    );
+    let _ = writeln!(w, "        let pool_mask = (!self.strings.is_empty() as u8) | ((!self.code.is_empty() as u8) << 1) | ((!self.data.is_empty() as u8) << 2) | shaped;");
     let _ = writeln!(w, "        w.u8(pool_mask);");
     let _ = writeln!(w, "        if !self.strings.is_empty() {{ w.u32(self.strings.len() as u32); for s in &self.strings {{ w.string(s); }} }}");
-    let _ = writeln!(w, "        if !self.code.is_empty() {{ w.u32(self.code_len() as u32); w.extend_with(|buf| self.code.write_all(buf)); }}");
+    let _ = writeln!(w, "        if !self.code.is_empty() {{ let code = self.code.stored(); w.u32(code.len() as u32); w.extend_with(|buf| code.write_all(buf)); }}");
     let _ = writeln!(w, "        if !self.data.is_empty() {{ w.u32(self.data.len() as u32); w.bytes(&self.data); }}");
+    let _ = writeln!(
+        w,
+        "        if let Some(shapes) = shapes {{ w.u32(shapes.len() as u32); w.bytes(shapes); }}"
+    );
     write_tables(w, schema, false);
     let _ = writeln!(w, "        w.into_vec()");
     let _ = writeln!(w, "    }}");
@@ -566,13 +579,7 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     );
 
     w.push_str(
-        r#"    /// Borrow the pools and node bytes from a permanent mapping. Bindings
-    /// keep the same dictionary and validation order as in an owned plan.
-    pub(crate) fn decode_admitted_mapped<const ADMITTED: u128>(bytes: &'static [u8]) -> Result<Plan, PlanError> {
-        Self::decode_from_admitted::<ADMITTED, false>(bytes, Some(crate::input::Lending::Pools(bytes)), None, false)
-    }
-
-    const SCHEMA_TABLES: u128 = (1 << table_id::TYPES) | (1 << table_id::FIELDS)
+        r#"    const SCHEMA_TABLES: u128 = (1 << table_id::TYPES) | (1 << table_id::FIELDS)
         | table_id::DEFAULT_MASK | (1 << table_id::SOURCES) | (1 << table_id::SOURCE_PARAMS);
 
     /// Read a GUI plan's strings, type graph and source signatures for a store codec.
@@ -594,12 +601,19 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     }
 
     fn decode_from_admitted<const ADMITTED: u128, const PAGED: bool>(bytes: &[u8], lent: Option<crate::input::Lending>, snapshot: Option<&str>, terminal: bool) -> Result<Plan, PlanError> {
+        Self::decode_tables::<ADMITTED, PAGED>(bytes, lent, snapshot, terminal, false)
+    }
+
+    pub(crate) fn decode_tables<const ADMITTED: u128, const PAGED: bool>(bytes: &[u8], lent: Option<crate::input::Lending>, snapshot: Option<&str>, terminal: bool, defer_catalogs: bool) -> Result<Plan, PlanError> {
         let (mut plan, deferred_code) = Self::read_tables::<ADMITTED, false>(bytes, lent, snapshot, terminal, PAGED)?;
         if let Some(raw) = deferred_code.filter(|_| PAGED) {
-            plan.validate_admitted_in::<ADMITTED>(&mut crate::code_pool::CodeReader::Flat(raw))?;
+            plan.validate_admitted_in::<ADMITTED>(&mut crate::code_pool::CodeReader::Flat(raw), defer_catalogs)?;
             plan.code = crate::code_pool::CodePool::compact(raw);
         } else {
-            plan.validate_admitted::<ADMITTED>()?;
+            plan.validate_admitted_in::<ADMITTED>(&mut plan.code.reader(), defer_catalogs)?;
+        }
+        if defer_catalogs && !plan.locales.is_empty() {
+            plan.strings.catalogs = Some(crate::strings::CatalogChecks::new(plan.locales.len()));
         }
         Ok(plan)
     }
@@ -708,11 +722,12 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     let _ = writeln!(w, "        if snapshot_entry != snapshot.unwrap_or(\"\") {{ return Err(PlanError::WrongEntry); }}");
     let _ = writeln!(w, "        if (surface == \"terminal\") != terminal {{ return Err(PlanError::WrongSurface {{ plan: if surface.is_empty() {{ \"gui\".into() }} else {{ surface.into() }}, host: if terminal {{ \"terminal\" }} else {{ \"gui\" }} }}); }}");
 
-    // Typed pool_mask (bit 0 = strings, bit 1 = code, bit 2 = data; bits 3..=7 reserved 0).
+    // Typed pool_mask (bit 0 = strings, bit 1 = code, bit 2 = data, bit 3 = shapes that the code shares;
+    // bits 4..=7 reserved 0).
     let _ = writeln!(w, "        let pool_mask = r.u8()?;");
     let _ = writeln!(
         w,
-        "        if (pool_mask & !0x07u8) != 0 {{ return Err(PlanError::BadReference {{ table: \"header\", row: 0, field: \"pool_mask\" }}); }}"
+        "        if (pool_mask & !crate::code_pool::POOL_BITS) != 0 {{ return Err(PlanError::BadReference {{ table: \"header\", row: 0, field: \"pool_mask\" }}); }}"
     );
     let _ = writeln!(
         w,
@@ -736,8 +751,19 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
                 None => alloc::borrow::Cow::Owned(bytes.to_vec()),
             })
         };
-        let code = pool(2u8)?.into();
+        let code: crate::code_pool::CodePool = pool(2u8)?.into();
         let data = pool(4u8)?;
+        #[cfg(exact_code_shapes)]
+        let code = if pool_mask & crate::code_pool::SHAPES_BIT != 0 {
+            let shapes = pool(crate::code_pool::SHAPES_BIT)?;
+            let code = match deferred_code.take() {
+                Some(raw) => crate::code_pool::CodePool::compact(raw),
+                None => code,
+            };
+            if SCHEMA_ONLY { code } else { code.with_shapes(shapes)? }
+        } else {
+            code
+        };
 "#,
     );
 
@@ -994,18 +1020,21 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     let _ = writeln!(w, "    /// Validate admitting ONLY the tables set in `ADMITTED` (`LLP 1248` D4): any non-empty unadmitted table fails with [`PlanError::UnadmittedTable`].");
     let _ = writeln!(
         w,
-        "    pub fn validate_admitted<const ADMITTED: u128>(&self) -> Result<(), PlanError> {{ self.validate_admitted_in::<ADMITTED>(&mut self.code.reader()) }}"
+        "    pub fn validate_admitted<const ADMITTED: u128>(&self) -> Result<(), PlanError> {{ self.validate_admitted_in::<ADMITTED>(&mut self.code.reader(), false) }}"
     );
     let _ = writeln!(
         w,
-        "    #[inline(never)]\n    fn validate_admitted_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>) -> Result<(), PlanError> {{"
+        "    #[inline(never)]\n    fn validate_admitted_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, defer_catalogs: bool) -> Result<(), PlanError> {{"
     );
     let _ = writeln!(
         w,
         "        self.validate_header_refs::<{{ table_id::ALL_MASK }}>()?;"
     );
     let _ = writeln!(w, "        self.validate_rows_in::<ADMITTED>(code)?;");
-    let _ = writeln!(w, "        self.validate_base_semantics_in(code)?;");
+    let _ = writeln!(
+        w,
+        "        self.validate_base_semantics_in(code, defer_catalogs)?;"
+    );
     let _ = writeln!(
         w,
         "        if (ADMITTED & table_id::REFUSAL_MASK) != 0 {{ self.validate_refusals()?; }}"
@@ -1027,6 +1056,10 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     let _ = writeln!(
         w,
         "        #[cfg(exact_send_keys)] self.validate_send_keys_in(code)?;"
+    );
+    let _ = writeln!(
+        w,
+        "        #[cfg(exact_skipped_lists)] self.validate_skipped_lists()?;"
     );
     let _ = writeln!(w, "        if (ADMITTED & table_id::FAILURE_MASK) != 0 {{ self.validate_mutation_failures()?; }}");
     let _ = writeln!(

@@ -1,0 +1,11 @@
+--- a/apple/tool/src/build/delivery.rs
++++ b/apple/tool/src/build/delivery.rs
+@@ -540,7 +540,7 @@
+     let needs = ios_needs(plan);
+     let listed = &manifest.linked_capabilities;
+     if !plan.declared_defaults().is_empty()
+-        && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
++        && prior.is_some_and(|plan| !plan.declared_defaults().is_empty())
+     {
+         return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+     }

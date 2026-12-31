@@ -5,8 +5,8 @@
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
 use crate::services::{
-    collect_alien_sources, collect_c_sources, collect_rust_sources,
-    strip_alien_comments_and_strings, strip_comments_and_strings_for,
+    collect_alien_sources, collect_c_sources, collect_manifest_extra_sources, collect_rust_sources,
+    collect_sibling_sources, strip_alien_comments_and_strings, strip_comments_and_strings_for,
 };
 use crate::{detect_all, Language};
 use serde_json::Value as Json;
@@ -84,7 +84,20 @@ fn rust_mod_name(slug: &str) -> String {
     slug.replace('-', "_")
 }
 
-fn upper_camel_name(name: &str) -> String {
+/// UpperCamel type/namespace name for a package slug (`local-auth` -> `LocalAuth`).
+pub(crate) fn package_type_name(slug: &str) -> String {
+    let mut out = String::with_capacity(slug.len());
+    for part in slug.split(['-', '_']) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.push(first.to_ascii_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
+pub(crate) fn upper_camel_name(name: &str) -> String {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return String::new();
@@ -157,9 +170,13 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     let mut rust_code = String::new();
     let mut c_code = String::new();
     let mut alien_code = String::new();
+    let mut swift_code = String::new();
+    let mut kotlin_code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
     let mut has_alien = false;
+    let mut has_swift = false;
+    let mut has_kotlin = false;
     for (lang, path) in entries {
         if let Ok(raw) = fs::read_to_string(&path) {
             match lang {
@@ -178,6 +195,16 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
                     alien_code.push('\n');
                     alien_code.push_str(&strip_alien_comments_and_strings(&raw));
                 }
+                Language::Swift => {
+                    has_swift = true;
+                    swift_code.push('\n');
+                    swift_code.push_str(&strip_comments_and_strings_for(&raw, true));
+                }
+                Language::Kotlin => {
+                    has_kotlin = true;
+                    kotlin_code.push('\n');
+                    kotlin_code.push_str(&strip_comments_and_strings_for(&raw, true));
+                }
                 _ => {}
             }
         }
@@ -191,6 +218,14 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     if has_alien {
         collect_alien_sources(app, &mut alien_code);
     }
+    if has_swift {
+        collect_sibling_sources(app, "swift", "app.swift", &mut swift_code);
+        collect_manifest_extra_sources(app, "swift", &mut swift_code);
+    }
+    if has_kotlin {
+        collect_sibling_sources(app, "kt", "app.kt", &mut kotlin_code);
+        collect_manifest_extra_sources(app, "kotlin", &mut kotlin_code);
+    }
     if !rust_code.is_empty() {
         scan_rust_exact_packages(&rust_code, &mut out);
     }
@@ -200,7 +235,135 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     if !alien_code.is_empty() {
         crate::codegen_alien_packages::scan_alien_exact_packages(&alien_code, &mut out);
     }
+    if !swift_code.is_empty() {
+        scan_swift_exact_packages(&swift_code, &mut out);
+    }
+    if !kotlin_code.is_empty() {
+        scan_kotlin_exact_packages(&kotlin_code, &mut out);
+    }
     out
+}
+
+fn package_for_type_ident(ident: &str) -> Option<&'static str> {
+    PACKAGE_DECLARATIONS
+        .iter()
+        .find_map(|&(pkg, slug, _)| (package_type_name(slug) == ident).then_some(pkg))
+}
+
+fn map_camel_member_to_declared(pkg: &str, camel: &str) -> Option<String> {
+    if pkg == "@exact/location" && camel == "current" {
+        return Some("getCurrentPosition".to_owned());
+    }
+    let text = declaration_json(pkg)?;
+    let doc: Json = serde_json::from_str(text).ok()?;
+    for op in doc["operations"].as_array().into_iter().flatten() {
+        if let Some(name) = op["name"].as_str() {
+            if name == camel {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    if let Some(streams) = doc["streams"].as_object() {
+        for name in streams.keys() {
+            if name == camel {
+                return Some(name.clone());
+            }
+        }
+    }
+    None
+}
+
+fn scan_dot_package_refs(
+    code: &str,
+    prefix: &str,
+    allow_unqualified: bool,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let mut pos = 0;
+    while let Some(rel) = code[pos..].find(prefix) {
+        let hit = pos + rel;
+        if hit > 0 && is_ident_char(code.as_bytes()[hit - 1]) {
+            pos = hit + prefix.len();
+            continue;
+        }
+        let after = hit + prefix.len();
+        if let Some((ty_ident, next)) = read_ident(code, after) {
+            if let Some(pkg) = package_for_type_ident(ty_ident) {
+                let set = out.entry(pkg.to_owned()).or_default();
+                let tail = code[next..].trim_start();
+                if let Some(after_dot) = tail.strip_prefix('.') {
+                    if let Some((member, _)) = read_ident(after_dot, 0) {
+                        if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                            set.insert(decl);
+                        }
+                    }
+                }
+            }
+        }
+        pos = after;
+    }
+
+    if !allow_unqualified {
+        return;
+    }
+    for &(pkg, slug, _) in PACKAGE_DECLARATIONS {
+        let ty = package_type_name(slug);
+        let needle = format!("{ty}.");
+        let mut p = 0;
+        while let Some(rel) = code[p..].find(&needle) {
+            let hit = p + rel;
+            let prev_ok = hit == 0
+                || (!is_ident_char(code.as_bytes()[hit - 1]) && code.as_bytes()[hit - 1] != b'.');
+            let after = hit + needle.len();
+            if prev_ok {
+                if let Some((member, _)) = read_ident(code, after) {
+                    if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                        out.entry(pkg.to_owned()).or_default().insert(decl);
+                    }
+                }
+            }
+            p = after;
+        }
+    }
+}
+
+fn scan_swift_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    let imports_pkg = code.contains("import ExactPackages");
+    scan_dot_package_refs(code, "ExactPackages.", imports_pkg, out);
+}
+
+fn scan_kotlin_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    let wildcard = code.contains("import exact.packages.*");
+    scan_dot_package_refs(code, "exact.packages.", wildcard, out);
+    // Also scan explicit single-package imports (`import exact.packages.Device` + `Device.getInfo()`).
+    let prefix = "import exact.packages.";
+    let mut pos = 0;
+    while let Some(rel) = code[pos..].find(prefix) {
+        let after = pos + rel + prefix.len();
+        if let Some((ty_ident, _)) = read_ident(code, after) {
+            if let Some(pkg) = package_for_type_ident(ty_ident) {
+                let set = out.entry(pkg.to_owned()).or_default();
+                let needle = format!("{ty_ident}.");
+                let mut p = 0;
+                while let Some(r2) = code[p..].find(&needle) {
+                    let hit = p + r2;
+                    let prev_ok = hit == 0
+                        || (!is_ident_char(code.as_bytes()[hit - 1])
+                            && code.as_bytes()[hit - 1] != b'.');
+                    let after2 = hit + needle.len();
+                    if prev_ok {
+                        if let Some((member, _)) = read_ident(code, after2) {
+                            if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                                set.insert(decl);
+                            }
+                        }
+                    }
+                    p = after2;
+                }
+            }
+        }
+        pos = after;
+    }
 }
 
 fn is_ident_char(b: u8) -> bool {

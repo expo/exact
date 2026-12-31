@@ -668,7 +668,7 @@ fn verify_folder(
                 sizes.resources += len;
                 continue;
             }
-            KEEP => {
+            KEEP | crate::app_code_aars::RECEIPT_ASSET => {
                 item.stored_asset("aapt2 -0 .json")?;
                 sizes.resources += len;
                 continue;
@@ -866,7 +866,6 @@ fn verify_folder(
     let resource_inventory = payload(INVENTORY);
     let vectors_bytes = payload(HYBRID_VECTORS);
     let ibc_bytes = payload(HYBRID_IBC);
-    resources.verify(resource_inventory, modules)?;
 
     // Validate canonical contiguous DEX numbering (classes.dex, classes2.dex, ...) and every DEX
     // entry up front, collecting all defined classes (P13 fail-closed).
@@ -875,6 +874,14 @@ fn verify_folder(
     for &(_, dex) in &dex_entries {
         game::collect_dex_classes(dex, &mut dex_classes)?;
     }
+    let kotlin_aars = crate::app_code_aars::parse_and_verify_resources(
+        payload(crate::app_code_aars::RECEIPT_ASSET),
+        options.app_dir.as_deref(),
+        &dex_classes,
+        resources,
+        resource_inventory,
+        modules,
+    )?;
 
     #[cfg(any(windows, test))]
     if options.precompiled_host || options.from_host_jars {
@@ -1110,10 +1117,12 @@ fn verify_folder(
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib)?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
-    assets::check(library_assets, payload(KEEP), |item, hash| {
+    let kaars_assets = kotlin_aars.as_ref().map(|k| &k.assets);
+    let kaars_natives = kotlin_aars.as_ref().map(|k| &k.natives);
+    assets::check_with_extra(library_assets, payload(KEEP), kaars_assets, |item, hash| {
         item.extract(hash)
     })?;
-    native::check(&natives, payload(KEEP), |name, data| {
+    native::check_with_extra(&natives, payload(KEEP), kaars_natives, |name, data| {
         tools.needed(name, data)
     })?;
     let android_dynsym = tools.dynamic_symbols(HYBRID_LIB, android_lib)?;
@@ -1329,7 +1338,6 @@ fn verify_folder(
         options.apk_version(manifest)?.verify(&tree)?;
     }
     native_extraction(&tree)?;
-    check_cleartext(&tree, expected.allow_cleartext)?;
     if draws {
         // An app whose library draws only shaders runs without Vulkan too.
         check_vulkan(
@@ -1367,7 +1375,7 @@ fn verify_folder(
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
         _ => exact_grants::PlainHttp::NONE,
     };
-    native_views::network::verify_with_app_code(
+    crate::app_code_aars::verify_cleartext_and_network(
         &tree,
         &entries,
         ibc_bytes,
@@ -1376,6 +1384,8 @@ fn verify_folder(
             exact_core_plan::native_tables::video_start(&decoded_plan),
         ),
         expected.allow_cleartext,
+        options.app_dir.as_deref(),
+        kotlin_aars.as_ref(),
         |file| tools.compiled_xml(file),
     )?;
     let apk = delivery::Apk {
@@ -1440,7 +1450,7 @@ fn verify_folder(
     let (components, host, aliases) = component_tree(&tree);
     reject_if!(aliases != usize::from(local::notification_clicks(&decoded_plan)) =>
         "The private reminder tap entry must match notificationclick. Rebuild the APK.");
-    native_views::check_release_class(
+    crate::app_code_aars::verify_components_and_services(
         &dex_classes,
         modules,
         resource_inventory,
@@ -1448,6 +1458,7 @@ fn verify_folder(
         components,
         &services,
         payload(KEEP),
+        kotlin_aars.as_ref(),
     )?;
     protocol::verify(&host, HYBRID_ACTIVITY, &routes, &web, document, pushes)?;
 

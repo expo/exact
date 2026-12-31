@@ -3,7 +3,7 @@ use super::client::Client;
 use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
-use crate::{plan::Plan, resource::quote};
+use crate::{plan::Plan, resource::quote, resource::sources};
 use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesId, ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
@@ -23,13 +23,13 @@ use admit::{
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,
     /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
-    pub(super) assets: BTreeMap<String, Vec<u8>>,
+    pub(crate) assets: BTreeMap<String, Vec<u8>>,
     /// The standalone entry includes app.ts.
     pub(crate) typescript: bool,
     pub(crate) local_imports: bool,
@@ -1023,9 +1023,10 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     } else {
         format!("args:()=>[{}]", arguments(plan, row)?)
     };
-    let gates = crate::resource::sources::gates(plan, row)?;
-    let app = crate::resource::sources::app_reply(plan, row);
-    let decode = crate::resource::sources::decode_app(plan, row.ty, plan.str(row.name), app)?;
+    let gates = sources::gates(plan, row)?;
+    let app = sources::app_reply(plan, row);
+    let marks = sources::Marks::of(plan, source_name);
+    let decode = sources::decode_app(plan, row.ty, plan.str(row.name), app, marks)?;
     // Use the same provider lookup as the dispatcher. Loading app.ts does
     // not make package operations exports of that module on a refresh.
     // A page can close this gate. Calls sharing its module also need to
@@ -1276,7 +1277,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     });
     let misfit = crate::resource::sources::misfit(plan);
     let fields = optional(crate::resource::sources::app_records(plan), || {
-        crate::resource::sources::engine_words(plan, crate::resource::sources::APP_FIELDS.into())
+        crate::resource::sources::app_fields(plan)
     });
     // The snapshot restores the inputs with lastKey on a refused turn.
     let reusable = |r: &ResourcesRow| r.each.is_empty() && reuse_inputs(plan, r);

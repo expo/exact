@@ -836,6 +836,8 @@ impl Package<'_> {
             library,
             files,
             link_flags: prep.link_flags,
+            frameworks: Vec::new(),
+            resource_bundles: Vec::new(),
         })
     }
 

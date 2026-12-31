@@ -4,7 +4,7 @@ use crate::ClusterWork;
 use crate::Lamp;
 use exact_game_core::math::{powf, sqrt, tan, Pose, Vec3};
 use exact_game_core::{Camera, Lens};
-use exact_game_render_core::{FrameAt, FrameData, ORTHOGRAPHIC_DEPTH};
+use exact_game_render_core::{FrameAt, FrameData};
 pub(crate) const CELLS: usize = 16 * 9 * 24;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Light {
@@ -60,18 +60,21 @@ impl Projection {
                 shift,
                 false,
             ),
-            Lens::Orthographic { height, shift, .. } => (
-                -ORTHOGRAPHIC_DEPTH,
-                ORTHOGRAPHIC_DEPTH,
-                height * 0.5,
+            Lens::Orthographic {
+                height,
+                half_depth,
                 shift,
-                true,
-            ),
+                ..
+            } => (-half_depth, half_depth, height * 0.5, shift, true),
             _ => unreachable!(),
         };
         let ends = std::array::from_fn(|i| {
-            if ortho {
+            if ortho && far == Lens::ORTHOGRAPHIC_DEPTH {
+                // Preserve the default slice boundaries bit for bit.
                 near + (far - near) * i as f32 / 24.0
+            } else if ortho {
+                // A large half-depth can overflow when doubled.
+                far * ((i as f32 - 12.) / 12.)
             } else {
                 near * powf(far / near, i as f32 / 24.0)
             }

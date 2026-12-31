@@ -76,7 +76,44 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
 
 pub(crate) use exact_plan_analysis::arguments::forward;
 
-/// The attributes of a link with a computed address, and whether the browser can have to open it.
+pub(crate) fn may_refuse_href(plan: &Plan, code: exact_plan::Code, value: &str) -> bool {
+    crate::active::walk(plan, vec![code])
+        .iter()
+        .any(|op| match op.op {
+            // Only the checked lowering throws. Other bindings can import the same helper.
+            Opcode::Concat => value.contains("$concat("),
+            _ => crate::expr::can_refuse(plan, op),
+        })
+}
+
+pub(crate) fn guard_href(
+    plan: &Plan,
+    site: usize,
+    code: exact_plan::Code,
+    routed: bool,
+    attrs: String,
+) -> String {
+    let report = if plan.facts.development {
+        format!("console.warn('Unset href on node {site}',String(e));")
+    } else {
+        String::new()
+    };
+    let mut clear = String::from("href:null");
+    if routed {
+        if opens_unmatched(plan) && unmatched_link(plan, code) {
+            clear.push_str(",'data-exact-away':null");
+        }
+        if !plan.facts.route_options.external_paths.is_empty() {
+            clear.push_str(",'data-exact-local':null");
+        }
+    }
+    // Mirror Trap::refused. URL validation and other traps still cancel the turn.
+    let refusal =
+        "/^(PathParameter:|StringTooLong$|ValueToo(Large|Deep)$|RangeCount$|IterationLimit$)/";
+    format!("...(()=>{{try{{return {{{attrs}}}}}catch(e){{if(!{refusal}.test(e.message))throw e;{report}return {{{clear}}}}}}})()")
+}
+
+/// The attributes of a link with a computed address, and whether the browser may have to open it.
 pub(crate) fn link(plan: &Plan, code: exact_plan::Code, value: &str) -> (String, bool) {
     let away = opens_unmatched(plan) && unmatched_link(plan, code);
     let (helper, marks, href) = if away {
@@ -1023,10 +1060,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let root = format!("r.querySelector('[data-k=n{root}]')");
     let adaptive = !plan.route_splits.is_empty();
     let split = plan.facts.split_navigation;
-    let frames = plan
-        .nodes
-        .iter()
-        .enumerate()
+    let sites = || plan.nodes.iter().enumerate();
+    let frames = sites()
         .filter(|(_, node)| visit_row(plan, node).is_some() || single_visit(plan, node))
         .map(|(site, _)| format!("[data-k^='n{site}[']"))
         .collect::<Vec<_>>();
@@ -1178,17 +1213,19 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "stamp-skip", !slots.is_empty());
     let mut index = Default::default();
     let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut index);
-    let dialogs = framed
-        && plan.nodes.iter().enumerate().any(|(site, node)| {
-            props::dialog(plan, &node)
-                && mounts.can_mount_through(exact_plan::NodesId(site as u32), |id| {
-                    !entry_frame(plan, &plan.node(id))
-                })
-        });
+    let outside = |id| !entry_frame(plan, &plan.node(id));
+    let above = |i| mounts.can_mount_through(exact_plan::NodesId(i as u32), outside);
+    let popover = framed
+        && (0..plan.nodes.len()).any(|i| props::has_prop(plan, i, PropId::Popover) && above(i));
+    let keep = popover || framed && sites().any(|(i, node)| props::dialog(plan, &node) && above(i));
     // With blur handlers the old panes are still mounted. Otherwise the list can already be
     // the top pane when Back decides whether to leave its control focused.
     let source = select_template(&source, "split-return", native && split);
-    let source = select_template(&source, "page-dialog", dialogs);
+    // :is() ignores an unknown :popover-open. Match :focus so a nested field still blurs.
+    let widgets = popover && (has_href(plan) || crate::press_keys::selected(plan));
+    let source = select_template(&source, "popover-widgets", widgets);
+    let source = select_template(&source, "page-popover", popover);
+    let source = select_template(&source, "page-overlay", keep);
     // A pending request has no state for the next Back. Look up its new destination only
     // if it is still on screen at the end of the task.
     let source = select_template(&source, "native-pop", native);
@@ -1229,7 +1266,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "visit-frame", framed);
     // The templates use explicit statement boundaries. Authored strings enter after this step.
     let source: String = source.lines().map(str::trim).collect();
-    const OVERLAY: &str = "||Array.from(r.querySelectorAll('dialog[open],:popover-open,[role=menu]:not([popover])')).some(routeVisible)";
+    const OVERLAY: &str = "||[...r.querySelectorAll(':is(dialog[open],:popover-open),[role=menu]:not([popover])')].some(routeVisible)";
     const EMBED_MODAL: &str = "||!!(typeof document==='object'&&document.querySelector?.('dialog:modal')&&!r.closest?.('dialog:modal'))";
     let arrival_overlay = [pick(overlay, OVERLAY), pick(embed, EMBED_MODAL)].concat();
     // A navigationSplit push moves focus into the detail. Adaptive columns

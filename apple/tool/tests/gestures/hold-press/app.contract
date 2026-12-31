@@ -29,6 +29,8 @@ component App:
         button "Swipe left" press=tap
       column gesture="swipe(right, knee=64, commit=110)" swiperight=swipe:
         button "Swipe right" press=tap
+      column gesture="swipe(left, knee=64, commit=0)" swipeleft=swipe:
+        button "Both" press=tap gesture="long-press(duration=0.5)" longpress=hold
       button "Read totals" press=readTotals
       button "Talk" press=talk aria-keyshortcuts="Meta+Shift+S"
       text `Counts ${clicks} opens ${opens}` testId="counts"

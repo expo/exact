@@ -72,9 +72,13 @@ mod mount;
 mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
+#[cfg(feature = "pointer-events")]
+mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+#[cfg(feature = "scroll-rests")]
+mod rests;
 pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
@@ -82,10 +86,14 @@ pub(crate) use mount::Request;
 #[cfg(feature = "status-item")]
 pub mod bar;
 pub(crate) mod pointer;
+#[cfg(feature = "share")]
+mod share;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 #[cfg(feature = "custom-sidebar")]
 mod sidebar;
+#[cfg(feature = "share")]
+pub use share::{can_share, Share};
 mod stage;
 #[cfg(feature = "status-item")]
 pub mod status;
@@ -110,10 +118,10 @@ pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
-#[cfg(feature = "slider")]
-pub use calls::SliderValue;
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
+#[cfg(feature = "pointer-events")]
+pub use pan::{Pace, Place};
 #[cfg(feature = "slider")]
 pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
@@ -122,7 +130,12 @@ pub use pointer::TOUCH_SLOP;
 #[cfg(feature = "web-links")]
 pub enum Launch<'a> {
     Web(&'a str),
-    File { path: &'a str, title: &'a str },
+    File {
+        path: &'a str,
+        title: &'a str,
+    },
+    #[cfg(feature = "share")]
+    Share(Box<Share>),
 }
 
 /// What carries the plan's HTTP work.
@@ -163,6 +176,17 @@ pub trait Http {
     /// A device or network request can return its answer from another thread.
     fn submit(&mut self, work: &exact_engine_api::Work<Capability>, answer: HttpAnswer) {
         answer.give(self.fetch(&work.method, &work.url, &work.body));
+    }
+
+    /// Fetch the picture that the declared `source` answers.
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(
+        &mut self,
+        work: &exact_engine_api::Work<Capability>,
+        answer: HttpAnswer,
+        _source: &str,
+    ) {
+        self.submit(work, answer);
     }
 
     fn fetch(&mut self, _: &str, url: &str, _: &[u8]) -> Reply {
@@ -336,6 +360,9 @@ pub struct Host<
     /// What the texts were told, in an app with a `truncationchange` action.
     #[cfg(feature = "text-cuts")]
     cuts: Option<Box<exact_core_engine::Cuts>>,
+    /// The movement of the scrollers, in an app that hears it.
+    #[cfg(feature = "scroll-rests")]
+    rests: Option<Box<rests::Rests>>,
     /// The revision applied and not yet presented.
     unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
@@ -637,6 +664,34 @@ impl<
         exact_core_plan::access_actions(self.engine.plan())
     }
 
+    /// Those of `nodes` that keep the focus while they name an active element.
+    #[cfg(feature = "places")]
+    pub fn active_descendants(
+        &self,
+        nodes: impl Iterator<Item = u32>,
+    ) -> Vec<exact_core_engine::ActiveDescendant> {
+        (self.companion).active_descendants(&self.snapshot, nodes)
+    }
+
+    /// Whether an element of the app has `aria-activedescendant`.
+    #[cfg(feature = "places")]
+    pub fn has_active_descendants(&self) -> bool {
+        exact_core_plan::active_descendants(self.engine.plan())
+    }
+
+    /// Open or close the list of a field with `role="combobox"`, by the keys that such a field takes
+    /// (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/). The focus alone can open it.
+    #[cfg(feature = "places")]
+    pub fn unfold(&mut self, node: u32, open: bool) -> Result<(), String> {
+        if open && self.focus() != Some(node) {
+            self.set_focus(Some(node));
+            return Ok(());
+        }
+        let key = if open { "ArrowDown" } else { "Escape" };
+        self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+        Ok(())
+    }
+
     /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
     #[cfg(feature = "places")]
     pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {
@@ -713,7 +768,7 @@ impl<
     /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
     /// makes another frame due, and a fast sender would never let the display return.
     fn settle_shown(&mut self) -> Result<(), String> {
-        self.settle_with(false, false)
+        self.settle_with(false, false, 0)
     }
 
     fn drain_input(&mut self) {
@@ -725,14 +780,16 @@ impl<
     }
 
     pub(crate) fn settle_from(&mut self, press: bool) -> Result<(), String> {
-        self.settle_with(press, true)
+        self.settle_with(press, true, 0)
     }
 
-    fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
+    fn settle_with(&mut self, press: bool, streams: bool, clicks: usize) -> Result<(), String> {
+        #[cfg(feature = "reminder-clicks")]
+        let mut clicks = clicks;
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         let mut activated = press;
-        for turn in 0..64 {
+        for turn in 0..64 + clicks {
             let press = std::mem::take(&mut activated);
             self.drain_input();
             #[cfg(feature = "picture-cache")]
@@ -767,7 +824,7 @@ impl<
             }
             let called = !calls.is_empty();
             #[cfg(feature = "data-actor")]
-            let called = self.run_actor(&mut calls, streams && turn == 0) || called;
+            let called = self.run_actor(&mut calls, press, streams && turn == 0) || called;
             // No display of this host has a motion sensor.
             #[cfg(feature = "motion-answer")]
             let called = {
@@ -814,7 +871,12 @@ impl<
             // What a function answered at once is here already; the rest arrives later.
             // A stream can send faster than the page settles, so each settling takes its
             // values once.
-            let mail = self.take_mail(streams && turn == 0);
+            let mail = self.take_mail(streams && (turn == 0 || clicks != 0));
+            // A reply can precede a launch click. Only clicks advance the first frame.
+            #[cfg(feature = "reminder-clicks")]
+            if clicks != 0 {
+                clicks = clicks.saturating_sub(Mail::launch_clicks(&mail));
+            }
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
             #[cfg(any(feature = "web-reads", feature = "reads"))]
@@ -891,11 +953,16 @@ impl<
                     item.headers.truncate(item.headers.len() - 2);
                 }
                 let limit = self.engine.request_limit(&item.capability);
+                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "picture-cache")]
-                if self.submit_cached_picture(&item, limit) {
+                if item.capability.picture.is_some() {
+                    if let Some(exact_core_engine::HttpOwner::Resource(source)) =
+                        self.engine.http_owner(&item.capability)
+                    {
+                        self.http.submit_picture(&item, answer, source);
+                    }
                     continue;
                 }
-                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
                     let owner = single
@@ -920,6 +987,8 @@ impl<
                 self.preview_file(&commands);
                 self.open_url(&commands);
             }
+            #[cfg(feature = "share")]
+            self.share(&commands);
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
             }
@@ -929,6 +998,9 @@ impl<
             // before taking a revision, without waiting for workers or a new wake.
             #[cfg(any(feature = "web-reads", feature = "reads"))]
             if pictures_only {
+                continue;
+            }
+            if cfg!(feature = "reminder-clicks") && clicks != 0 {
                 continue;
             }
             // `take` leaves later changes in the engine while a frame waits.
@@ -946,6 +1018,10 @@ impl<
                     self.follow_dialogs();
                     if let Some(dialogs) = &mut self.dialogs {
                         dialogs.closed.clear();
+                    }
+                    #[cfg(feature = "status-item")]
+                    if self.tell_popovers()? {
+                        continue;
                     }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
@@ -1096,6 +1172,10 @@ impl<
         self.calls_asked += 1;
         self.asked.insert(self.calls_asked, call.capability.clone());
         let answer = Answer::to(self.calls_asked, self.mailbox.clone());
+        #[cfg(feature = "share")]
+        if call.source == exact_plan::SHARE_SEND {
+            return self.send_share(&call.args, answer);
+        }
         #[cfg(any(test, feature = "services"))]
         let answer = {
             let mut answer = answer;

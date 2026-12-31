@@ -287,10 +287,13 @@ while let Some(chunk) = resp.chunk().await? {
 }
 ```
 
-- **Streaming uploads:** attach `.body_channel()` (chunked transfer encoding on HTTP/1.1, streaming frames on HTTP/2) or `.body_channel_len(total)` to push chunks through `BodySender::send` and `BodySender::close` on demand. On native hosts, request and response streaming run full-duplex when the server answers while reading; on the web, browser `fetch` requires HTTP/2 or HTTP/3 and half-duplex streaming.
+- **Streaming uploads:** `let (tx, body) = http::body_channel();` returns a sender and a stream. Pass the stream to the request with `.body_stream(body)`. In a separate task started with `spawn`, push each chunk with `tx.send(chunk).await` and finish with `tx.close()`. If you know the size in bytes, use `http::body_channel_len(total)` instead.
+  - `tx.send` waits until the request is opened and the host asks for more bytes, so awaiting it before the request's own `.send()` or `.open()` never finishes.
+  - On macOS, iOS and Linux, your code can read the response while the upload is still running, if the server answers that early. On Android this holds for HTTPS and for uploads of unknown length when `HttpEngine` is available.
+  - On Windows, on the web and for other streaming uploads on Android, the upload finishes before the response arrives. On the web, a streaming upload also needs HTTP/2 or HTTP/3.
 - **Direct file uploads and downloads:** `.body_file(path)`, `.body_file_range(path, offset, len)`, and `.save_to_file(path).await?` transfer straight between disk and the network without copying bytes through your library (staging downloads to a temporary file and replacing the destination atomically on 2xx; non-2xx replies leave any existing destination file untouched). On the web, paths name files in `files::private` (OPFS).
 - **Foreground progress:** attach `.on_progress(|p| ...)` on `send()`, `open()`, or `save_to_file()` to receive `http::Progress { upload, bytes_done, bytes_total }` samples as request bytes go out and response bytes arrive.
-- **Structured errors:** `http::Error::kind()` classifies failures across every host (`Timeout`, `NoConnection`, `NameNotFound`, `Tls`, `RefusedByGrant`, `Cancelled`, `HttpStatus`, `InvalidInput`, `Protocol`, `Other`).
+- **Structured errors:** `http::Error::kind()` classifies failures across every host (`Timeout`, `NoConnection`, `NameNotFound`, `Tls`, `RefusedByGrant`, `Cancelled`, `HttpStatus`, `InvalidInput`, `Protocol`, `Other`, `Unsent`).
 - **Background transfers:** `http::background_download(url, dest).id(id).start()`, `http::background_upload(url, src).id(id).start()`, `http::background_transfers()`, `http::background_transfer(id)`, `http::cancel_background_transfer(id)`, `http::forget_background_transfer(id)`, and `http::transfer_events()` continue downloads and uploads while the app is suspended and are refused on the web:
   - **Host daemons:** Apple uses `URLSessionConfiguration.background` (`nsurlsessiond`) wired into `application(_:handleEventsForBackgroundURLSession:completionHandler:)` so finished transfers collect results and wake `onBackgroundTransfer` if exported; Android uses `JobScheduler` (`LibraryTransferService`) resuming interrupted downloads with `Range` and `If-Range`, and supporting `.user_initiated(title)` for API 34+ [user-initiated data transfer jobs](https://developer.android.com/develop/background-work/background-tasks/uidt) with a notification (chosen over `DownloadManager` because `JobScheduler` supports both downloads and uploads into app-private storage, arbitrary headers, upload replies, and per-hop grant checks); Linux and Windows persist journals and resume downloads when the app runs again.
   - **Redirects:** foreground requests and Android/desktop background transfers check `net.fetch` grants and strip cross-origin credentials on every redirect hop. Apple background `URLSession` transfers follow redirects inside `nsurlsessiond` while the app is suspended, so grant checks apply only to the initial request URL on Apple background transfers.
@@ -307,7 +310,7 @@ On the web, the browser sends the request, so your server must [allow the page's
 
 ## WebSockets
 
-Declare each WebSocket origin under `grants` in `app.json` (`"net.websocket wss://chat.example.com"`). Sockets belong to the library opening rather than to one call, carry no fixed socket-count or message-size cap on native hosts, and close automatically when the person signs out or the app reloads:
+Declare each WebSocket origin under `grants` in `app.json` (`"net.websocket wss://chat.example.com"`). Sockets belong to the library opening rather than to one call, close automatically when the person signs out or the app reloads, and have no fixed limit on their number on native hosts. An incoming message has no fixed size limit there either, except 64 MiB on Android:
 
 ```rust
 use exact_app::socket::{self, Message};
@@ -316,14 +319,13 @@ let sock = socket::connect("wss://chat.example.com/live")
     .header("X-Client", "exact")
     .protocol("chat.v1")
     .await?;
-let (tx, mut rx) = sock.split();
+let (tx, rx) = sock.split();
 tx.send_text("hello").await?;
-while let Some(msg) = rx.next().await? {
+while let Some(msg) = rx.recv().await? {
     match msg {
         Message::Text(text) => handle_text(text),
         Message::Binary(bytes) => handle_bytes(bytes),
-        Message::Ping(payload) => tx.send_pong(payload).await?,
-        Message::Pong(_) => {}
+        Message::Ping(_) | Message::Pong(_) => {}
     }
 }
 tx.close(1000, "done").await?;
@@ -337,7 +339,23 @@ tx.close(1000, "done").await?;
 
 On macOS, iOS, Android, Linux, and Windows, `app.rs` can open raw TCP and UDP clients and servers through `std::net` or an async runtime such as `tokio` in `Cargo.toml`, bridging results into turns with `exact_app::blocking`, `exact_app::channel`, `wake`, and `exact_app::life()` to close or reopen sockets across background transitions. Raw TCP and UDP sockets are refused on the web.
 
-In `app.test.contract`, test streaming HTTP replies with `answer fetch ... parts [text "...", delay 50, text "..."]` and WebSockets with `answer socket "wss://..." protocol "..." { send "...", expect "...", close 4001 "..." }`.
+In `app.test.contract`, `answer fetch` can give a reply in `parts`, and `answer socket` plays the server of a WebSocket. Each `at` is a time in milliseconds, counted from the start of the reply or from the opening of the socket. In this test, `load` and `connect` are buttons that call `app.rs`, and `reply` is a text that shows the whole streamed reply:
+
+```contract-test
+answer fetch "https://api.example.com/stream" with 200 parts [at 0 "one-", at 50 "two"]
+answer socket "wss://chat.example.com/live" with [at 0 "hi"] close 1000 at 500
+
+test "The app reads the stream and says hello":
+  tap "load"
+  clock +50
+  expect text "reply" == "one-two"
+  tap "connect"
+  expect sent "wss://chat.example.com/live" == "hello"
+```
+
+`clock +50` delivers the part that is due at 50. If a separate call reads that part, put the `clock` step before the `tap` that starts the call. `expect sent` checks the last message that the app sent to an address with this prefix.
+
+See [Answer a request from compiled app code](testing.md#answer-a-request-from-compiled-app-code) for the other request steps, and [Answer a WebSocket from TypeScript](testing.md#answer-a-websocket-from-typescript) for the other forms of `answer socket` and `expect sent`.
 
 ## Timers, clock and randomness
 
@@ -780,7 +798,7 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
-- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, the web, and `exact test`.
+- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`.
 - **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
 
 ### Publishing to app stores
@@ -792,5 +810,5 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 ### Platform and packaging limits
 
 - Prebuilt host packs (`--host-pack`) on Apple hosts and Windows cannot link compiled app code; omit `--host-pack` to build from source.
-- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android, on Windows, and on Linux beside compiled code, and 2D `export_draw!` canvases on macOS).
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android and Windows, and 2D `export_draw!` canvases on macOS).
 - `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs from an installed Exact toolchain without a source checkout.

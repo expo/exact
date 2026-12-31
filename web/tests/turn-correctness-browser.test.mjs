@@ -224,7 +224,7 @@ async function signup(evaluate,refuse=false){
  if(await evaluate('!pageErrors.length&&posts.length===2')){
   await evaluate("click('nav-home')");
   await ready("pageErrors.length||location.pathname==='/'&&"+(refuse?
-   "get('vip-failure')?.textContent==='offline'":"get('vip-status')?.textContent==='Joined 2'"));
+   "get('vip-failure')?.textContent==='unknown'":"get('vip-status')?.textContent==='Joined 2'"));
   if(!await evaluate('pageErrors.length'))await evaluate('join()');
   await ready("pageErrors.length||get('vip-status')?.textContent==='Joined 3'");
  }
@@ -575,7 +575,7 @@ for(const suffix of ['','-release']){
   // The guard's source is asked when the sign-out request has ended. The last store and message say so.
   const sent=[['POST','/login'],['GET','/login']],done=[reset[0],['message','/login',null,false]];
   expect(await run('pause')).toEqual(['/','true',['home'],'none','/',[],0,[],[]]);
-  expect(await run('sign-out')).toEqual(['/login','false',['home','login'],'offline','/login',
+  expect(await run('sign-out')).toEqual(['/login','false',['home','login'],'unknown','/login',
    [...reset,...done],1,sent,[]]);
   const timer=await run('sign-out',s=>once(s,'if(beforeRoute===','if(true||beforeRoute==='));
   expect(timer).toEqual(['/login','true',['home'],'none','/login',reset,0,[],[]]);
