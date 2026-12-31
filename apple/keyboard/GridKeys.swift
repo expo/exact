@@ -93,7 +93,7 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
     for member in controls {
       guard let view = host.views[member.stop.id] as? UIControl else { continue }
       view.focusGroupIdentifier = identifier
-      if entering && view.canBecomeFocused {
+      if entering && host.focusCandidate(member.stop, scene) != nil {
         // Prefer the first authored button even when the row starts on the right.
         view.focusGroupPriority = UIFocusGroupPriority(
           rawValue: UIFocusGroupPriority.previouslyFocused.rawValue - 1)
@@ -171,7 +171,7 @@ extension SessionView {
       return key
     }
     var inputs = arrows + ends
-    if scene.role(group.id).pageToolbar && scene.node(stop.id)?.kind == SceneKind.button.rawValue {
+    if scene.role(group.id).pageToolbar {
       inputs += [" ", "\r"]
     }
     let keys = inputs.map { command($0, []) }
@@ -197,7 +197,7 @@ extension SessionView {
       next = key.modifierFlags == .control ? group.stops.last : at.after.last
     case _ where scene.role(group.id).pageToolbar:
       if key.input == " " || key.input == "\r" {
-        focusView(stop, scene)?.sendActions(for: .touchUpInside)
+        focusView(stop, scene)?.activateToolbarItem()
         return
       }
       next = group.toolbarArrow(scene, key.input, at, runsLeft)

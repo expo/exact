@@ -343,6 +343,18 @@ fn only_page_toolbars_link_toolbar_keys() {
             false,
             false,
         ),
+        (
+            r#"role="toolbar" toolbarPlacement="bottom" appearance="none""#,
+            true,
+            true,
+            true,
+        ),
+        (
+            r#"role="toolbar" toolbarPlacement="bottom" appearance=(open ? "none" : "auto")"#,
+            true,
+            true,
+            true,
+        ),
         (r#"role="group""#, false, false, true),
         (r#"role="grid""#, false, true, true),
     ] {

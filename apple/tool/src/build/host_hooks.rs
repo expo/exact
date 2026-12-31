@@ -37,6 +37,7 @@ impl SwiftHooks {
         if self.grid_keys && !self.toolbar_keys {
             swift.push_str(
                 r#"extension SceneRole { var pageToolbar: Bool { false } }
+extension UIControl { func activateToolbarItem() {} }
 extension FocusGroup {
   func toolbarArrow(_ scene: Snapshot, _ key: String?, _ at: Around, _ runsLeft: () -> Bool) -> FocusStop? { nil }
 }

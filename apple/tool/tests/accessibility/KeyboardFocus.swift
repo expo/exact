@@ -16,6 +16,17 @@ private final class GridPress: UIPress {
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
+    if step == 23 {
+      guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
+      else { return poll() }
+      if titles != ["Add"] { failures.append("Expected the Add menu") }
+      let window = host.controlWindow
+      host.dispose()
+      if window?.gestureRecognizers?.contains(where: { $0.name == "exact.focus" }) == true {
+        failures.append("Kept the touch observer after disposal")
+      }
+      return finish()
+    }
     guard let window = host.controlWindow, window.isKeyWindow else { return poll() }
     guard UIDevice.current.userInterfaceIdiom == .pad,
       let system = UIFocusSystem.focusSystem(for: window)
@@ -167,6 +178,10 @@ extension AccessibilityChecks {
       press("Italic")
     case 4, 5, 6:
       expect(["Check", "Sound", "Help"][step - 4])
+      let entry = ["Inert", "Transparent", "Blocked"][step - 4]
+      if (control(entry)?.focusGroupPriority ?? .ignored) == .ignored {
+        failures.append("Expected Tab to enter at \(entry)")
+      }
       press("Next")
     case 7:
       expect("Next")
@@ -187,12 +202,15 @@ extension AccessibilityChecks {
         control("Second")?.focusGroupIdentifier == group,
         control("Third")?.focusGroupIdentifier == group,
         control("Top")?.focusGroupIdentifier != group,
-        first.focusGroupPriority.rawValue > UIFocusGroupPriority.ignored.rawValue,
-        first.focusGroupPriority.rawValue < UIFocusGroupPriority.previouslyFocused.rawValue,
         focus("First")
       else {
-        failures.append("Expected one Tab group with First below a remembered member in priority")
+        failures.append("Expected one Tab group for History")
         return finish()
+      }
+      if first.focusGroupPriority.rawValue <= UIFocusGroupPriority.ignored.rawValue
+        || first.focusGroupPriority.rawValue >= UIFocusGroupPriority.previouslyFocused.rawValue
+      {
+        failures.append("Expected Tab to skip hidden and noninteractive controls")
       }
       expectLeft("Second", of: "First")
       move(UIKeyCommand.inputLeftArrow, "Second")
@@ -432,8 +450,11 @@ extension AccessibilityChecks {
     case 20:
       guard let card = control("Card"), focus("Start"), tab("Card") else { return poll() }
       expect("Card")
+      if card.focusGroupIdentifier == nil || card.focusGroupPriority == .ignored {
+        failures.append("Card has no toolbar priority")
+      }
       removedControl = card
-      press("Card")
+      press("Card", key: " ")
     case 21:
       if observer() != nil { failures.append("Kept the observer after removing Card") }
       if removedControl?.layer.animationKeys()?.contains(where: { $0.hasPrefix("exact.hover.") })
@@ -449,15 +470,22 @@ extension AccessibilityChecks {
       if plain !== removedControl || plain.focusEffect == nil {
         failures.append("Expected the recycled card with the system ring")
       }
+      if plain.focusGroupIdentifier != nil || plain.focusGroupPriority != .ignored {
+        failures.append("The recycled card kept its toolbar group")
+      }
       paint("Plain", [255, 0, 0])
       if !focus("Start") || !tab("Finish") { failures.append("Could not focus Finish") }
       expect("Finish")
       paint("Finish", [0, 255, 0])
       line(finishButton, -2, [255, 0, 255])
       if observer() == nil { failures.append("No active look at disposal") }
-      host.dispose()
-      if observer() != nil { failures.append("Kept the touch observer after disposal") }
-      finish()
+      guard focus("More") else {
+        failures.append("Could not focus More")
+        return finish()
+      }
+      step += 1
+      send("\r")
+      poll()
     }
   }
 }

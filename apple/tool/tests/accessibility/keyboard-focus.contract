@@ -88,6 +88,12 @@ component Home(visitId: string):
         button "Remain" press=next
       row gap=10:
         row role="toolbar" aria-label="History" direction="rtl":
+          column inert=(start >= 1):
+            button "Inert" press=next
+          column opacity=(start >= 2 ? 0 : 1):
+            button "Transparent" press=next
+          button "Blocked" pointer-events=(start >= 3 ? "none" : "auto") press=next
+          button "Hidden" display="none" press=next
           button "First" press=next
           button "Unavailable" disabled=true press=next
           button "Second" press=next
@@ -179,13 +185,17 @@ component Deck(visitId: string):
   view:
     column role="group" aria-label="Deck" padding=40 gap=16:
       button "Start" press=add
-      if !hidden:
-        button "Card" appearance="none" width=128 height=48 press=hide background-color="#ff0000":
-          :focus-visible:
-            background-color="#00ff00"
-            outline="4px solid #ff00ff"
-            opacity=0.75
-            scale=0.9
+      row role="toolbar" aria-label="Cards":
+        if !hidden:
+          button "Card" appearance="none" width=128 height=48 press=hide background-color="#ff0000":
+            :focus-visible:
+              background-color="#00ff00"
+              outline="4px solid #ff00ff"
+              opacity=0.75
+              scale=0.9
+        button "More" popovertarget="more"
+      column id="more" role="menu" popover="auto":
+        button "Add" role="menuitem" press=add
       if next:
         button "Plain" appearance="none" width=128 height=48 press=add background-color="#ff0000"
       button "Finish" appearance="none" width=128 height=48 press=add:

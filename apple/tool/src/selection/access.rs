@@ -6,7 +6,7 @@ use super::{
 use exact_core_plan::BindingKey;
 use exact_plan::{BindingsRow, Code, EventKind, Plan};
 use exact_scene::Role;
-use exact_schema::PropId;
+use exact_schema::{PropId, StyleId};
 
 pub(crate) fn access_disabled(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityDisabled])
@@ -151,12 +151,15 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .any(|b| may_name_role(plan, &b, &names))
 }
 
-/// UIKit owns a placed bar. Only a toolbar in the page needs the group reader.
+/// A bottom toolbar with appearance="none" stays in the page.
 pub(crate) fn page_toolbars(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
             .is_some_and(|binding| may_name_role(plan, &binding, &["toolbar"]))
-            && !super::has_prop(plan, &node, PropId::ToolbarPlacement)
+            && (!super::has_prop(plan, &node, PropId::ToolbarPlacement)
+                || super::node_styles(plan, &node).any(|b| {
+                    b.is_style(StyleId::Appearance) && super::may_return_word(plan, &b, "none")
+                }))
     })
 }
 

@@ -832,7 +832,6 @@ extension SessionView {
       }
     #endif
     applyInputGates(gates, snapshot, effectiveInert, inputInert, projectHidden)
-    bindGrids(self, touched, ancestors, oldGrid)
     #if NAV_CHROME
       let paneBarChanged = joining(joins) {
         syncArrangements(self, revision, moved: navChanged) {
@@ -907,6 +906,7 @@ extension SessionView {
     #endif
     refreshFitDetents(self, frameSet, touched)
     applyNativeAppearances(touched, gates)
+    bindGrids(self, touched, ancestors, oldGrid)
     applyRadioGroups(
       self, snapshot, whole, removed,
       whole ? gates : touched.union(gates).union(frameSet).union(orderSet).union(tailSet))
