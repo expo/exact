@@ -78,6 +78,23 @@ extension ExactMacAppDelegate {
         attached() && view("panel")?.superview?.bounds.width == 285
           && view("home")?.bounds.width == sidebar
       }
+      resize(sidebar + 360)
+      let reopened = view("panel")!.superview as! AppRoutePane
+      let divider = reopened.split!
+      until("detail did not narrow") { divider.bounds.width == 360 }
+      divider.setPosition(1, ofDividerAt: 0)
+      window.layoutIfNeeded()
+      let dragged = reopened.bounds.width
+      precondition(dragged >= 358 && dragged <= 359)
+      press("close-panel")
+      until("panel stayed open") { view("panel") == nil }
+      resize(900)
+      press("inspect")
+      until("lost drag to the detail minimum") {
+        attached() && view("panel")?.superview?.bounds.width == dragged
+      }
+      resize(sidebar + 261 + divider.dividerThickness)
+      until("inspector left no space for detail") { host.routeSheets.front != nil }
       resize(390, 430)
       until("compact inspector did not use the large sheet") {
         guard let sheet = host.routeSheets.front?.contentView else { return false }

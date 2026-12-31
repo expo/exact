@@ -208,7 +208,23 @@ component App:
                     .contains("case 3: return (320, 260, 420)"),
                 selected
             );
-            assert!(exact_apple_stamp::classify::unlinked_inspector_width(&sized).is_some());
+            for window_host in [false, true] {
+                let hooks = SwiftHooks {
+                    inspector_widths: crate::selection::inspector_widths(&sized),
+                    window_host,
+                    ..Default::default()
+                };
+                let mut out = String::new();
+                hooks.emit(&mut out);
+                assert_eq!(
+                    out.contains("func inspectorWidth("),
+                    selected && window_host
+                );
+            }
+            assert_eq!(
+                exact_apple_stamp::classify::unlinked_inspector_width(&sized).is_some(),
+                selected
+            );
         }
         let invalid = source.replace(r#"detents="large""#, r#"detents="bogus""#);
         assert_eq!(contract::compile(&invalid).unwrap_err().id, "route-detents");

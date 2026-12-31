@@ -508,7 +508,7 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
-        if !plan.route_inspector_widths.is_empty() {
+        if exact_apple_stamp::classify::unlinked_inspector_width(plan).is_some() {
             out.push(keyed(
                 "table.route_inspector_widths",
                 "Build a standalone Mac app for inspector widths or omit `width`, `minPane` and `maxPane` on the inspector.",

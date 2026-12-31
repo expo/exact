@@ -119,7 +119,9 @@ pub(super) fn emit_initial_detent_hook(
 }
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
-    out.push_str(&hooks.inspector_widths);
+    if hooks.window_host {
+        out.push_str(&hooks.inspector_widths);
+    }
     if hooks.live_routes()
         || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.2.is_some())
     {

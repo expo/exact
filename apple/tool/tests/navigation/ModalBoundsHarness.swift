@@ -356,6 +356,34 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             page.view.subviews.first === sibling && page.view.subviews.last === body,
             "misplaced content on " + direction)
         }
+        host.reportedColumns = [initial, CGRect(x: 140, y: 0, width: 900, height: 700)]
+        columns.layoutColumns(host, outlet: 100)
+        func currentSplit() -> DetailSplit {
+          let nav = columns.nav(outlet: 100, column: 1)!
+          let split = columnContainer(nav) as! DetailSplit
+          split.traitOverrides.horizontalSizeClass = .regular
+          split.view.layoutIfNeeded()
+          return split
+        }
+        let before = currentSplit()
+        check(before.showInfo(info), "missing inspector before fold")
+        before.preferredInspectorColumnWidth = 340
+        before.view.layoutIfNeeded()
+        check(before.panel.view.bounds.width == 340, "resize before fold")
+        collapse([home, compactDetail])
+        check(before.parent == nil, "fold retained the split")
+        installColumns()
+        let after = currentSplit()
+        check(after.showInfo(info) && after.panel.view.bounds.width == 340, "resize lost on fold")
+        after.clear()
+        // A declined presentation can leave a loaded panel with its previous bounds.
+        after.panel.view.bounds.size.width = 310
+        after.entry = info
+        after.clear()
+        check(after.showInfo(info) && after.panel.view.bounds.width == 340, "saved detached width")
+        after.clear()
+        host.reportedColumns = [initial, other]
+        columns.layoutColumns(host, outlet: 100)
         check(editor.becomeFirstResponder(), "editor did not focus")
         editor.setMarkedText("xyz", selectedRange: NSRange(location: 1, length: 1))
         checkEditor("initial focus")

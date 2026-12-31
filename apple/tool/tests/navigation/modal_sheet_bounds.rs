@@ -465,7 +465,11 @@ component App:
             ],
         )
     };
-    let width_seed = collapse_seed("width-seed", "widths[current.route] = width", "()")?;
+    let width_seed = collapse_seed(
+        "width-seed",
+        "InspectorWidths.forHost(host).widths[current.route] = width",
+        "()",
+    )?;
     let gap_seed = collapse_seed(
         "gap-seed",
         "frames[0].maxX == frames[1].minX",

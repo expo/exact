@@ -48,7 +48,7 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
 }
 
 pub fn unlinked_inspector_width(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    (!plan.route_inspector_widths.is_empty()).then_some((
+    (!plan.route_splits.is_empty() && !plan.route_inspector_widths.is_empty()).then_some((
         "table.route_inspector_widths",
         "Build a standalone UIKit app for inspector widths or omit `width`, `minPane` and `maxPane` on the inspector.",
     ))

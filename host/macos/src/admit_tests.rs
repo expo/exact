@@ -513,17 +513,16 @@ fn companion_url_results_need_a_standalone_mac_app() {
 
 #[test]
 fn origin_refuses_inspector_widths() {
-    let plan = contract::compile(
-        r#"routes nav:
+    let source = r#"routes nav:
   home "/" split:
     detail "/detail":
       info "/info" inspector width=320
 component App:
   view:
     text "Home"
-"#,
-    )
-    .unwrap();
+"#;
+    let plan = contract::compile(source).unwrap();
+    let sheet = contract::compile(&source.replace(" split:", ":")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     admit_plan(&plan, dir.path(), false).unwrap();
     let results = [false, true]
@@ -537,4 +536,5 @@ component App:
             "{errors:?}"
         );
     }
+    check_macos_product(&sheet, dir.path(), None, true, false, true, false).unwrap();
 }
