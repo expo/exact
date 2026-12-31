@@ -714,7 +714,7 @@ fn seeded_a_control_that_cannot_keep_the_focus_leaves_its_place_to_tab() {
 fn seeded_a_toolbar_button_that_its_dialog_removes_gives_its_neighbour_the_focus() {
     let mut display = open(
         r##"component App:
-  state tools: string[4] = ["Bold", "Italic", "Code"]
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
   state pending: string? = none
   action ask(tool: string):
     pending = some(tool)
@@ -723,24 +723,24 @@ fn seeded_a_toolbar_button_that_its_dialog_removes_gives_its_neighbour_the_focus
     close("confirm")
   view:
     column:
-      button "Before"
-      row role="toolbar" aria-label="Format":
+      row role="toolbar" aria-label="Formatting":
         for tool in tools key=tool:
           button tool press=ask(tool)
-      dialog id="confirm" bind=pending aria-label="Remove?":
+      dialog id="confirm" bind=pending aria-label="Remove this tool?":
         button "Remove" press=remove
+        button "Keep" commandfor="confirm" command="close"
 "##,
     );
     walk(
         &mut display,
         &[
-            ("Tab", "Before"),
             ("Tab", "Bold"),
             ("ArrowRight", "Italic"),
             ("Enter", "Remove"),
-            ("Enter", "Code"),
+            ("Enter", "Underline"),
+            ("ArrowRight", "Code"),
             ("Enter", "Remove"),
-            ("Enter", "Bold"),
+            ("Enter", "Underline"),
         ],
     );
 }

@@ -136,8 +136,7 @@ impl Groups {
         }
     }
 
-    /// Leads GTK's own search to the place where Tab starts. Returns the widget there that this
-    /// search must pass over.
+    /// Where GTK's own search goes on when nothing has the focus.
     pub(super) fn lead(&self, window: &Window, direction: DirectionType) -> Option<Lead> {
         let start = self.places.borrow_mut().as_mut()?.start.take();
         let (place, widget) = start.filter(|_| GtkWindowExt::focus(window).is_none())?;
@@ -154,6 +153,7 @@ impl Groups {
 
 pub(super) struct Lead {
     pub widget: Widget,
+    /// The search must pass over the widget: it lies on the other side of the place.
     pub passed: bool,
 }
 

@@ -233,7 +233,6 @@ impl Groups {
     ///
     /// GTK moves the focus by the arrows too. One that the group does not use stays on its member.
     fn moves(&self, window: &Window, direction: DirectionType) -> bool {
-        let lead = self.lead(window, direction);
         let focus = GtkWindowExt::focus(window);
         if !matches!(
             direction,
@@ -243,6 +242,7 @@ impl Groups {
             let mut members = shown.iter().flat_map(|g| g.stops.iter().chain(&g.hidden));
             return focus.is_some_and(|f| members.any(|w| *w == f));
         }
+        let lead = self.lead(window, direction);
         let mut passed = self.passed(window);
         passed.extend(lead.as_ref().filter(|l| l.passed).map(|l| l.widget.clone()));
         passed.retain(|w| w.can_focus() && Some(w) != focus.as_ref());

@@ -220,7 +220,8 @@ impl WindowState {
         }
         let turned = self.url != frame.url;
         if turned {
-            self.groups.groups.restart();
+            // Another page starts at its top.
+            self.groups.groups.places.take();
             self.body.vadjustment().set_value(0.);
             self.body.hadjustment().set_value(0.);
             self.url = frame.url;
@@ -352,7 +353,6 @@ impl WindowState {
         let held_groups = &self.groups.groups;
         held_groups.hold(&controls, frame.dialog.is_some());
         let left = held_groups.hold_places(&self.window, &old, &controls);
-        // Another page starts at its top.
         let left = left.filter(|place| !turned || !place.vacant());
         let had = gtk4::prelude::GtkWindowExt::focus(&self.window);
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
