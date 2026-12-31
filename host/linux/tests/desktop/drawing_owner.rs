@@ -180,7 +180,7 @@ fn opened(plan: exact_plan::Plan, facts: DeliveryFacts) -> CoreDrawing {
         column: exact_core_plan::StyleColumn::Neutral,
     };
     let mut core: CoreEngine =
-        CoreEngine::product(plan, 1, inputs, api::delivery::live_links()).unwrap();
+        CoreEngine::product(plan, 1, inputs, api::delivery::live_links(false)).unwrap();
     core.set_delivery(facts);
     let mut engine = CoreDrawing::new(core, DrawSession::new(1).advance(), &["chart"], 1.).unwrap();
     engine.open("/").unwrap();

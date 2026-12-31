@@ -180,7 +180,7 @@ impl Owner {
             (),
             (),
             size,
-            api::delivery::live_links(),
+            api::delivery::live_links(cfg!(feature = "uniform")),
             platform,
         )
         .and_then(|mut host| {
