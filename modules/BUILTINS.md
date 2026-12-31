@@ -1428,8 +1428,8 @@ component App:
 `startTime` and `endTime` play one part of a video on the web, in a
 standalone iOS, Mac or Android app, and in a Linux or
 [Windows app](../docs/site/pages/platforms/windows.md#play-part-of-a-video).
-A character can keep all its moves in one file. In this example the
-character waits in a loop. Press Wave to skip ahead to the wave at 5 seconds.
+In this eight-second clip, the character waits from 0 to 2.5 seconds and
+waves from 5 to 8 seconds.
 
 ```contract
 component App:
@@ -1442,18 +1442,17 @@ component App:
     repeats = true
   action wave:
     from = 5
-    to = 244 / 30
+    to = 8
     repeats = false
   view:
     column:
-      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=320 height=180
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=320 height=80
       button "Wave" press=wave
 ```
 
-The wave starts when the idle part ends. The first `ended` calls `idle`
-while the wave plays, so the character goes back to waiting after the wave.
-At 30 frames per second, the last idle frame is 74. The wave runs from
-frame 150 through frame 243.
+Press Wave while the character waits. At the end of that pass, the player
+skips to second 5 and sends `ended`. The `idle` action queues the return
+to second 0 while the wave plays.
 
 On the web, set the next part early. For one file the browser can load
 its first picture while the current part plays. For an HTTPS URL, serve
@@ -1467,11 +1466,10 @@ and a page with picture-in-picture commands or a video with
 `canStartPictureInPictureAutomaticallyFromInline`, use the same player
 for both parts and seek at a jump.
 
-`startTime` and `endTime` are positions in the file, in seconds. The part starts with the
-picture that the file shows at `startTime` and ends with the last one
-before `endTime`. Without `startTime` the part starts with the file, and
-without `endTime` it ends with it. Do not add `controls`, because they
-show the whole file.
+`startTime` and `endTime` are positions in the file, in seconds.
+The first picture is the one at `startTime`. The last is the one just
+before `endTime`. Omit either bound to use the start or end of the file.
+Leave out `controls` because they show the whole file.
 
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
@@ -1485,8 +1483,12 @@ if the start is negative or the resulting part is empty.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
-  Before any other part, the last frame can stay for a frame or two. On
-  Android it stays until the player has found the new place, also in a loop.
+  For a jump in a local file, standalone iOS and Mac apps prepare the
+  next part while this one plays. Choose it early enough for the player
+  to decode its first picture. A late choice, a repeat or a jump in a
+  network video can hold the last frame while the player seeks.
+  On the web the last frame can stay for a frame or two. On Android it
+  stays until the player has found the new place, also in a loop.
   Linux goes on without a cut, unless you set the part in the last quarter
   second of a loop.
 - To start the new part at once, also call `fastSeek` with a time in it.

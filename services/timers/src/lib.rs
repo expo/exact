@@ -73,7 +73,8 @@ impl SystemClock {
             }
         };
         let mono = self.origin.elapsed();
-        let random = include_random.then(|| random_seed().expect("the system's random source answers"));
+        let random =
+            include_random.then(|| random_seed().expect("the system's random source answers"));
         ClockSnapshot {
             wall_secs,
             wall_nanos,
