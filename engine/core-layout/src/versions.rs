@@ -19,7 +19,7 @@ enum Stand {
 #[derive(Clone, Copy)]
 struct Version {
     stand: Stand,
-    /// The natural width with the margins.
+    /// The natural width with the margins, in which a percentage is zero.
     width: LayoutUnit,
     /// The epoch of its contents when `width` was read, or `None` where it has to be read again.
     read: Option<Epoch>,
@@ -91,6 +91,23 @@ impl CoreLayoutDriver {
                     || content.map(LengthValue::Keyword).contains(&size));
             if !given {
                 out.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+            }
+            // A percentage would be of the box, whose own width comes from this one. It counts as in
+            // an intrinsic contribution (CSS Sizing 3 §5.2.1).
+            let table = self.job.tree().calc_table();
+            let none = |value: &mut LengthValue| {
+                if value.reads_basis(table) {
+                    *value = LengthValue::Auto;
+                }
+            };
+            none(&mut out.min_size[0]);
+            none(&mut out.max_size[0]);
+            for value in &mut out.padding {
+                if value.reads_basis(table) {
+                    let zero = resolve_lengths([*value], [Some(LayoutUnit::ZERO)], table);
+                    let px = zero.ok().and_then(|[px]| px).unwrap_or_default();
+                    *value = LengthValue::Px(px.to_f64() as f32);
+                }
             }
         }
     }
@@ -203,9 +220,7 @@ impl CoreLayoutDriver {
                 continue;
             }
             let versions = self.versions_of(key);
-            let Some(last) = versions.len().checked_sub(1) else {
-                continue;
-            };
+            let last = versions.len().saturating_sub(1);
             let room = self.content_width(key);
             let mut waits = false;
             for &(id, key) in &versions[..last] {
@@ -218,8 +233,9 @@ impl CoreLayoutDriver {
                     waits = true;
                     continue;
                 }
-                if version.stand == Stand::Measured {
-                    version.width = self.natural_width(id, key, room)?;
+                // Once for each measurement, so a width that follows the box's own ends here.
+                if version.stand == Stand::Measured && version.read.is_none() {
+                    version.width = self.natural_width(id, key)?;
                     version.read = Some(self.job.tree().epoch(key));
                     self.versions_mut().of.insert(id, version);
                 }
@@ -307,14 +323,10 @@ impl CoreLayoutDriver {
         })
     }
 
-    fn natural_width(
-        &self,
-        id: SlotId,
-        key: NodeKey,
-        room: LayoutUnit,
-    ) -> Result<LayoutUnit, CoreFault> {
+    fn natural_width(&self, id: SlotId, key: NodeKey) -> Result<LayoutUnit, CoreFault> {
         let tree = self.job.tree();
-        let margins = resolve_lengths(tree.style(key).margin, [Some(room); 4], tree.calc_table())
+        let zero = [Some(LayoutUnit::ZERO); 4];
+        let margins = resolve_lengths(tree.style(key).margin, zero, tree.calc_table())
             .map_err(|_| CoreFault::OutOfBounds)?;
         let size = self
             .nodes

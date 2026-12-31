@@ -2,7 +2,7 @@
 // A box shows the first of its children that fits its width, or else the last one. Its own natural
 // width is that of the first child, so its width never depends on the choice.
 const root=/*root*/null,name='data-exact-view-that-fits',shown='data-exact-fits',apart='dialog,[popover]',known=new Map(),
-  sizes=new ResizeObserver(()=>refit([...known.keys()].filter(moved)));
+  sizes=new ResizeObserver(()=>refit([...known.keys()].filter(moved),requestAnimationFrame));
 // Forgets the changes that this script makes. A page that never changes has no need of it.
 let settle=()=>{};
 const px=value=>parseFloat(value)||0;
@@ -28,8 +28,13 @@ function choose(box,at){
 function fit(boxes){
   const levels=[];
   for(const box of boxes)(levels[depth(box)]??=[]).push({box});
-  const order=levels.filter(Boolean).reverse();
-  for(const {box} of order.flat())box.setAttribute(name,'measure');
+  // A box in a version that is not on screen gets its boxes when the box around it measures. One
+  // that is hidden for another reason has none.
+  const order=levels.filter(Boolean).map(level=>{
+    level=level.filter(({box})=>box.getClientRects().length);
+    for(const {box} of level)box.setAttribute(name,'measure');
+    return level;
+  }).reverse();
   // The width of a box inside a version counts for that version.
   for(const level of order){
     for(const item of level){
@@ -58,16 +63,18 @@ function fit(boxes){
     }
   }
 }
-function refit(boxes){
-  boxes=boxes.filter(box=>box.isConnected);
+function refit(boxes,observing=now=>now()){
+  // A choice can show or hide the boxes inside the versions, so they choose with it.
+  const changed=new Set(boxes);
+  boxes=[...known.keys()].filter(box=>box.isConnected&&(changed.has(box)||boxes.some(outer=>outer.contains(box))));
   if(!boxes.length)return;
-  // Sizes that this changes are observed again in the next frame, after the browser has delivered these.
+  // The browser reports an error for a size that changes while it delivers sizes, so those are observed
+  // again in the next frame.
   sizes.disconnect();
-  const visible=boxes.filter(box=>box.getClientRects().length);
-  if(visible.length)fit(visible);
+  fit(boxes);
   for(const box of boxes)known.set(box,around(box));
   settle();
-  requestAnimationFrame(observe);
+  observing(observe);
 }
 function observe(){
   for(const box of known.keys())if(box.isConnected)sizes.observe(box);
@@ -93,7 +100,8 @@ const loading=()=>document.fonts.ready.then(all);
 document.fonts.addEventListener('loading',loading);
 if(document.fonts.status==='loading')loading();
 // The natural size of an image is known when it has loaded.
-root.addEventListener('load',({target})=>refit([...known.keys()].filter(box=>box.contains(target))),true);
+const loaded=({target})=>refit([...known.keys()].filter(box=>box.contains(target)));
+root.addEventListener('load',loaded,true);
 /*added*/
 find();
 }

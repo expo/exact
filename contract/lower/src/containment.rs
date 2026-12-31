@@ -68,11 +68,7 @@ pub(crate) fn check_content_visibility(
 
 /// The build decides which boxes choose among their children, and only a block has the
 /// containment that keeps its width independent of the choice (LLP 1186.009).
-pub(crate) fn check_view_that_fits(
-    tag: &str,
-    a: &Attr,
-    attrs: &[Attr],
-) -> Result<(), LowerError> {
+pub(crate) fn check_view_that_fits(tag: &str, a: &Attr, attrs: &[Attr]) -> Result<(), LowerError> {
     let name = &a.name;
     if name != "-exact-view-that-fits" {
         return Ok(());
@@ -86,15 +82,17 @@ pub(crate) fn check_view_that_fits(
     }
     let view = tags::tag(tag).is_some_and(|tag| tag.node_type == NodeType::View);
     let display = attrs.iter().rfind(|a| a.name == "display");
-    let block = display.is_none_or(
-        |a| matches!(&a.value, Expr::Str(word, _) if matches!(word.as_str(), "block" | "none")),
-    );
+    let block = display.is_none_or(|a| {
+        crate::components_frames::style_results(&a.value)
+            .into_iter()
+            .all(|e| matches!(e, Expr::Str(word, _) if matches!(word.as_str(), "block" | "none")))
+    });
     if view && block && tags::flex_container(tag, attrs).is_none() {
         return Ok(());
     }
     err(
         "lower-attr-tag",
-        format!("`{name}` works on a block only; put the versions in a `view` of their own, without a `display`"),
+        format!("`{name}` works on a block only; put the versions in a `view` of their own, with no `display` but `block` or `none`"),
         a.span,
     )
 }

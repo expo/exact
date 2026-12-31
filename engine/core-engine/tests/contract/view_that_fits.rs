@@ -330,3 +330,161 @@ component Counter:
         ],
     );
 }
+
+#[test]
+fn a_box_without_versions_has_no_width_of_its_own() {
+    let mut app = App::open(
+        r#"component App:
+  state both = true
+  state one = true
+  action toggle:
+    both = !both
+  action drop:
+    one = !one
+  action empty:
+    both = !both
+    one = !one
+  view:
+    view:
+      button "t" press=toggle testId="toggle"
+      button "d" press=drop testId="drop"
+      button "e" press=empty testId="empty"
+      row width=60:
+        view -exact-view-that-fits="horizontal" testId="box" flex-shrink=0:
+          view width=100 height=10 testId="first" display=(one ? "block" : "none")
+          if both:
+            view width=20 height=10 testId="second"
+"#,
+    );
+    let shown = |app: &mut App| (app.shown(&["first"]).len(), app.width("box"));
+    assert_eq!(shown(&mut app), (1, 100.));
+    app.press("empty");
+    assert_eq!(shown(&mut app), (0, 0.));
+    app.press("empty");
+    assert_eq!(shown(&mut app), (1, 100.));
+    app.press("toggle");
+    assert_eq!(shown(&mut app), (1, 100.));
+    app.press("drop");
+    assert_eq!(shown(&mut app), (0, 0.));
+    app.press("toggle");
+    assert_eq!(app.shown(&["first", "second"]), ["second"]);
+    assert_eq!(app.width("box"), 20.);
+    app.press("toggle");
+    app.press("drop");
+    assert_eq!(shown(&mut app), (1, 100.));
+}
+
+#[test]
+fn a_box_with_padding_and_no_room_shows_a_version_without_a_width() {
+    let mut app = App::open(
+        r#"component App:
+  view:
+    view:
+      view -exact-view-that-fits="horizontal" width=10 padding=10 box-sizing="border-box":
+        view width=0 height=10 testId="first"
+        view width=20 height=10 testId="second"
+"#,
+    );
+    let node = app.node("first");
+    assert!(!app.scene.display_none(node));
+}
+
+#[test]
+fn a_percentage_does_not_count_for_the_width_of_a_version() {
+    // It would be of the box, whose width comes from the version.
+    for style in [
+        r#"margin-left="100%""#,
+        r#"margin-left="-150%""#,
+        r#"padding-left="100%""#,
+        r#"min-width="150%""#,
+        r#"max-width="50%""#,
+        r#"max-width="calc(100px - 100%)""#,
+        r#"height="100%" aspect-ratio="2""#,
+    ] {
+        let mut app = App::open(&format!(
+            r#"component App:
+  view:
+    view:
+      row width=5000:
+        view -exact-view-that-fits="horizontal" testId="box":
+          view {style} testId="first":
+            view width=100 height=10
+          view width=20 height=10 testId="second"
+"#
+        ));
+        assert_eq!(app.width("box"), 100., "{style}");
+        assert_eq!(app.shown(&["second"]), [""; 0], "{style}");
+    }
+}
+
+#[test]
+fn a_width_that_follows_its_own_box_is_read_once() {
+    // The box is as tall as it is wide, and its version as wide as the height that the box leaves.
+    let mut app = App::open(
+        r#"component App:
+  view:
+    view:
+      row width=500 align-items="flex-start":
+        view -exact-view-that-fits="horizontal" aspect-ratio="1" testId="box":
+          view height="calc(100px - 100%)" aspect-ratio="1" testId="first"
+          view width=20 height=10 testId="second"
+"#,
+    );
+    assert_eq!(app.width("box"), 100.);
+}
+
+#[test]
+fn a_version_can_follow_the_last_one() {
+    let mut app = App::open(
+        r#"component App:
+  state more = false
+  action add:
+    more = !more
+  view:
+    view:
+      button "a" press=add testId="add"
+      view width=50:
+        view -exact-view-that-fits="horizontal":
+          view width=100 height=10 testId="first"
+          view width=80 height=10 testId="second"
+          if more:
+            view width=20 height=10 testId="third"
+"#,
+    );
+    assert_eq!(app.shown(&["first", "second"]), ["second"]);
+    app.press("add");
+    assert_eq!(app.shown(&["first", "second", "third"]), ["third"]);
+    app.press("add");
+    assert_eq!(app.shown(&["first", "second"]), ["second"]);
+}
+
+#[test]
+fn a_box_that_was_away_chooses_when_it_comes_back() {
+    let mut app = App::open(
+        r#"component App:
+  state there = false
+  state wide = 200
+  action toggle:
+    there = !there
+  action narrow:
+    wide = 50
+  view:
+    view:
+      button "t" press=toggle testId="toggle"
+      button "n" press=narrow testId="narrow"
+      view width=wide:
+        view -exact-view-that-fits="horizontal" display=(there ? "block" : "none"):
+          view width=100 height=10 testId="first"
+          view width=20 height=10 testId="second"
+"#,
+    );
+    let widths = |app: &mut App| [app.width("first"), app.width("second")];
+    assert_eq!(widths(&mut app), [0., 0.]);
+    app.press("toggle");
+    assert_eq!(widths(&mut app), [100., 0.]);
+    app.press("toggle");
+    app.press("narrow");
+    assert_eq!(widths(&mut app), [0., 0.]);
+    app.press("toggle");
+    assert_eq!(widths(&mut app), [0., 20.]);
+}

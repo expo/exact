@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
-import { publishedPage } from './support/browser.mjs';
+import { publishedPage, webPublisher } from './support/browser.mjs';
 
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
 // A box of 200 px stands in for the glyphs, whose widths differ between hosts.
@@ -177,3 +177,112 @@ test('a version keeps its scroll offset while the box is measured', () => open('
   await press(page, 'broad');
   expect(await shown(page, 'full', 'short')).toEqual(['full']);
 }), 60000);
+test('a stylesheet that narrows the box in the frame of another change counts in that frame', () => open('same-frame', kept, [], async page => {
+  await frames(page);
+  const painted = await page.evaluate(() => new Promise(done => {
+    const full = document.querySelector('[data-testid="full"]'), box = full.parentElement;
+    const sheet = document.createElement('style');
+    sheet.textContent = `#${box.parentElement.id = 'narrowed'}{width:100px!important}`;
+    requestAnimationFrame(() => box.append(document.createComment('')));
+    requestAnimationFrame(() => {
+      document.head.append(sheet);
+      // The task after this frame reads what the frame painted.
+      const after = new MessageChannel();
+      after.port1.onmessage = () => done(['full', 'short'].filter(id => document.querySelector(`[data-testid="${id}"]`).getClientRects().length));
+      after.port2.postMessage(0);
+    });
+  }));
+  expect(painted).toEqual(['short']);
+}), 60000);
+
+const nested = last => `component App:
+  state wide = 200
+  state first = 150
+  state there = true
+  action narrow:
+    wide = 100
+  action broad:
+    wide = 200
+  action shrink:
+    first = 60
+  action grow:
+    first = 150
+  action toggle:
+    there = !there
+  view:
+    column:
+${['narrow', 'broad', 'shrink', 'grow', 'toggle'].map(id => `      button "${id}" press=${id} testId="to-${id}"\n`).join('')}      view width=wide:
+        view -exact-view-that-fits="horizontal" display=(there ? "block" : "none"):
+          view width=180 height=10 testId="full"
+          view -exact-view-that-fits="horizontal":
+            view width=first height=10 testId="wide"
+            view height=10 testId="narrow"
+${last ? '          view height=10 testId="last"\n' : ''}`;
+for (const [name, last, steps] of [
+  ['between two others', true, [
+    ['narrow', 'last'], ['shrink', 'wide'], ['grow', 'last'], ['shrink', 'wide'], ['broad', 'full'], ['grow', 'full'],
+    ['narrow', 'last'], ['toggle', ''], ['shrink', ''], ['toggle', 'wide'],
+  ]],
+  ['at the end', false, [
+    ['narrow', 'narrow'], ['broad', 'full'], ['shrink', 'full'], ['narrow', 'wide'], ['broad', 'full'], ['grow', 'full'],
+    ['narrow', 'narrow'], ['toggle', ''], ['shrink', ''], ['toggle', 'wide'],
+  ]],
+]) test(`a box in a version that is not on screen is measured and has chosen when it appears, ${name}`, () => open(`nested-${last}`, nested(last), [], async page => {
+  const ids = ['full', 'wide', 'narrow', ...last ? ['last'] : []];
+  // Each different set of versions that was in a painted frame.
+  await page.evaluate(ids => {
+    window.seen = [];
+    const frame = () => {
+      const now = ids.filter(id => document.querySelector(`[data-testid="${id}"]`).getClientRects().length).join();
+      if (now !== seen.at(-1)) seen.push(now);
+      requestAnimationFrame(frame);
+    };
+    frame();
+  }, ids);
+  await frames(page);
+  const versions = ['full'];
+  for (const [to, version] of steps) {
+    await press(page, to);
+    expect((await shown(page, ...ids)).join(), to).toBe(version);
+    if (version !== versions.at(-1)) versions.push(version);
+  }
+  expect(await page.evaluate(() => seen)).toEqual(versions);
+}), 60000);
+
+test('an embedded module that has ended leaves no listener', async () => {
+  const app = join(work, 'embed'), site = join(app, 'out');
+  mkdirSync(app);
+  writeFileSync(join(app, 'app.contract'), kept);
+  writeFileSync(join(app, 'app.json'), '{"app":{"name":"Fits","id":"org.example.fits"}}');
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed', '--history', 'memory']);
+  expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+  const page = await browser.newPage();
+  try {
+    await page.route('https://app.test/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      return path === '/'
+        ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><div></div>' })
+        : route.fulfill({ path: join(site, path) });
+    });
+    await page.goto('https://app.test/');
+    const [mounted, ended] = await page.evaluate(async () => {
+      const root = document.querySelector('div'), loads = new Set();
+      const proto = EventTarget.prototype, { addEventListener, removeEventListener } = proto;
+      proto.addEventListener = function (type, run, options) {
+        if (type === 'load' && options === true) loads.add(run);
+        addEventListener.call(this, type, run, options);
+      };
+      proto.removeEventListener = function (type, run, options) {
+        loads.delete(run);
+        removeEventListener.call(this, type, run, options);
+      };
+      const app = await (await import('/index.js')).mount(root);
+      const before = loads.size;
+      app.destroy();
+      return [before, loads.size];
+    });
+    expect([mounted > 0, ended]).toEqual([true, 0]);
+  } finally {
+    await page.context().close();
+  }
+}, 60000);

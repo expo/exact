@@ -14,7 +14,7 @@ pub(crate) const SCRIPT: BoxScript = BoxScript {
         boxes.observe(root,{childList:true,subtree:true,characterData:true,attributes:true});\
         boxes.observe(document.documentElement,{attributeFilter:['style','class']});\
         settle=()=>boxes.takeRecords();",
-    ended: "known.clear();sizes.disconnect();boxes.disconnect();document.fonts.removeEventListener('loading',loading);",
+    ended: "known.clear();sizes.disconnect();boxes.disconnect();document.fonts.removeEventListener('loading',loading);root.removeEventListener('load',loaded,true);",
 };
 
 /// Until the script has chosen, a box shows its first child. The script then gives the attribute

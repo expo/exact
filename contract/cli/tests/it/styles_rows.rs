@@ -1261,6 +1261,10 @@ fn only_a_block_can_show_the_first_version_that_fits_and_its_value_is_written_ou
         ("", format!("view {fits}")),
         ("", format!("section {fits}")),
         ("", format!("view display=\"block\" {fits}")),
+        (
+            "",
+            format!("view display=(on ? \"block\" : \"none\") {fits}"),
+        ),
         ("", "view -exact-view-that-fits=\"none\"".into()),
         (style, "view class=Fits".into()),
     ] {
@@ -1273,12 +1277,12 @@ fn only_a_block_can_show_the_first_version_that_fits_and_its_value_is_written_ou
         (
             "",
             format!("view display=\"flex\" {fits}"),
-            "without a `display`",
+            "no `display` but `block` or `none`",
         ),
         (
             "",
             format!("view display=(on ? \"grid\" : \"block\") {fits}"),
-            "without a `display`",
+            "no `display` but `block` or `none`",
         ),
         (
             style,
