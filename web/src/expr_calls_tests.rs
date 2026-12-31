@@ -167,6 +167,16 @@ fn seeded_bounded_path_segment_elides_runtime_string_and_segment_checks() {
     let dynamic_page = crate::expr_tests::build(&dynamic).unwrap();
     assert!(dynamic_page.contains("PathParameter:"));
     assert!(dynamic_page.contains("$fits"));
+
+    // A byte bound can remove extent checks, but the segment may still be invalid.
+    for (other, needs_limit) in [(r#""🍒""#, false), ("seg", true)] {
+        let segment = format!(r#"(next > 1 ? "é" : {other})"#);
+        let page =
+            crate::expr_tests::build(&dynamic.replace(", seg)", &format!(", {segment})"))).unwrap();
+        assert!(page.contains("PathParameter:"));
+        assert_eq!(page.contains("$checkedText"), needs_limit);
+        assert_eq!(page.contains("$concat"), needs_limit);
+    }
 }
 
 #[test]

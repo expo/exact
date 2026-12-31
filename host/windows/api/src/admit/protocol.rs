@@ -23,13 +23,18 @@ fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> Strin
 }
 
 #[test]
-fn runners_that_refuse_set_mode_have_a_different_protocol() {
-    let mut earlier = STANDARD.to_vec();
-    earlier.retain(|&rule| rule != "setMode");
-    for runner in [Runner::Plain, Runner::Standard] {
-        assert_ne!(
-            digest(runner, false),
-            runner_digest(runner, &earlier, false)
-        );
+fn runners_that_lack_a_rule_have_a_different_protocol() {
+    for rule in ["setMode", "hover records"] {
+        let mut earlier = STANDARD.to_vec();
+        earlier.retain(|&entry| entry != rule);
+        for runner in [Runner::Plain, Runner::Standard] {
+            for decorations in [false, true] {
+                assert_ne!(
+                    digest(runner, decorations),
+                    runner_digest(runner, &earlier, decorations),
+                    "{rule}"
+                );
+            }
+        }
     }
 }
