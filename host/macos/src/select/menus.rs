@@ -2,6 +2,21 @@
 
 use super::*;
 
+pub(super) fn menu_shortcuts(plan: &Plan, nav_chrome: bool, bar_placement: bool) -> bool {
+    let command_arrow = |keys: &str| {
+        let keys = keys.to_ascii_lowercase();
+        let modifiers = ["meta+", "cmd+", "command+"];
+        let arrow = keys.contains("arrow")
+            || keys.contains(['\u{f700}', '\u{f701}', '\u{f702}', '\u{f703}']);
+        arrow && modifiers.iter().any(|m| keys.contains(m))
+    };
+    (nav_chrome && (selection::header_shortcuts(plan) || bar_placement))
+        || plan.bindings.iter().any(|b| {
+            b.is_prop(PropId::AccessibilityKeyShortcuts)
+                && b.direct_text(plan).is_none_or(command_arrow)
+        })
+}
+
 // A permanent non-button rules out the whole row. An optional one can disappear.
 pub(super) fn toolbar_groups(plan: &Plan) -> bool {
     use exact_apple_stamp::popovers::last_prop;
