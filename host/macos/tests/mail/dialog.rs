@@ -363,3 +363,14 @@ fn beforeunload_reviews_close_and_quit() {
         include_str!("UnloadWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "asks a kept AppKit window to close and its app to quit"]
+fn beforeunload_kept_window() {
+    exercise_list_fixture(
+        false,
+        "UnloadKept",
+        &include_str!("unload.contract").replace("    cancelClose()\n", ""),
+        include_str!("UnloadWindow.swift"),
+    );
+}

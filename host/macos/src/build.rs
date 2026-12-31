@@ -276,6 +276,9 @@ pub fn embedded_swift_mapped(
     map: Option<&contract::SourceMap>,
     out: &Path,
 ) -> Result<EmbeddedSwift, String> {
+    reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
+        || exact_core_plan::calls_command(plan, "cancelClose") =>
+        "Remove beforeunload and cancelClose() from the embedded session. They require one standalone window.");
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;

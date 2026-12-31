@@ -915,6 +915,25 @@ fn macos_checker<'a>(
                 r#"With host.macos.window.trafficLights set to false, add app-region="drag" to a box in every window view so the window can move."#.into(),
             ));
         }
+        let guarded =
+            exact_core_plan::native_tables::root_before_unload(plan).map_err(|reason| {
+                vec![keyed(
+                    "handlers.event.beforeunload",
+                    format!("macOS {reason}. Put beforeunload on the outer column, row or box."),
+                )]
+            })?;
+        if guarded
+            && (is_origin
+                || account
+                || config.workspace.is_some()
+                || select_for_plan(plan, config, release).multi_window
+                || exact_core_link::plan_restarts_session(plan))
+        {
+            return Err(vec![keyed("handlers.event.beforeunload", "macOS needs one standalone window for beforeunload. Remove the handler from a workspace, collection, account or app that opens windows or restarts its session.")]);
+        }
+        if !guarded && exact_core_plan::calls_command(plan, "cancelClose") {
+            return Err(vec![keyed("command.cancelClose", "macOS needs beforeunload on a permanent root view to use cancelClose(). Add the listener or remove cancelClose().")]);
+        }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
             .admit_document(plan, !is_origin)
@@ -953,25 +972,6 @@ fn macos_checker<'a>(
                 ))
             })
             .clone()?;
-        let guarded =
-            exact_core_plan::native_tables::root_before_unload(plan).map_err(|reason| {
-                vec![keyed(
-                    "handlers.event.beforeunload",
-                    format!("macOS {reason}. Put beforeunload on the outer column, row or box."),
-                )]
-            })?;
-        if guarded
-            && (is_origin
-                || account
-                || config.workspace.is_some()
-                || select_for_plan(plan, config, release).multi_window
-                || exact_core_link::plan_restarts_session(plan))
-        {
-            return Err(vec![keyed("handlers.event.beforeunload", "macOS needs one standalone window for beforeunload. Remove the handler from a workspace, collection, account or app that opens windows or restarts its session.")]);
-        }
-        if !guarded && exact_core_plan::calls_command(plan, "cancelClose") {
-            return Err(vec![keyed("command.cancelClose", "macOS needs beforeunload on a permanent root view to use cancelClose(). Add the listener or remove cancelClose().")]);
-        }
         if check_links && !is_origin {
             let selected = select_for_plan(plan, config, false);
             refusals.extend(check_list_strip(plan, selected.captured.is_some()).err());

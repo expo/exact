@@ -62,6 +62,10 @@ struct MacWindowPage {
 }
 
 pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    hooks! { swift, selected.archive_plan.mac_before_unload;
+        @MainActor "retireMacUnload(_ host: SessionView)" =>
+            "MacUnloadReview.retire(host)";
+    }
     if selected.archive_plan.mac_before_unload {
         hooks! { swift, selected.clock;
             @MainActor "advanceMacQuitClock(_ host: SessionView)" =>

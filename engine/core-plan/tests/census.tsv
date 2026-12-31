@@ -48,9 +48,9 @@ portable	plan	koma	app	0	0
 native	plan	koma	app	2	2	node.Head=1 prop.headTitle=1
 plan	live-video	app	0	0
 portable	default	plan	local-chat	app	4	10	command.copyText=1 command.saveFile=6 command.setRangeText=2 handlers.event.beforeunload=1
-portable	appkit	plan	local-chat	app	2	2	command.copyText=1 handlers.event.beforeunload=1
+portable	appkit	plan	local-chat	app	1	1	command.copyText=1
 native	default	plan	local-chat	app	6	12	command.copyText=1 command.saveFile=6 command.setRangeText=2 handlers.event.beforeunload=1 node.Head=1 prop.headTitle=1
-native	appkit	plan	local-chat	app	4	4	command.copyText=1 handlers.event.beforeunload=1 node.Head=1 prop.headTitle=1
+native	appkit	plan	local-chat	app	3	3	command.copyText=1 node.Head=1 prop.headTitle=1
 plan	navigation-forms	app	0	0
 plan	notes	app	0	0
 plan	notes/document	app	0	0
@@ -67,9 +67,9 @@ plan	sdui-demo	app	0	0
 plan	section-index	app	0	0
 plan	sentry	app	0	0
 portable	default	plan	sheet	app	4	4	command.copyText=1 command.saveFile=1 command.setRangeText=1 handlers.event.beforeunload=1
-portable	appkit	plan	sheet	app	2	2	command.copyText=1 handlers.event.beforeunload=1
+portable	appkit	plan	sheet	app	1	1	command.copyText=1
 native	default	plan	sheet	app	6	6	command.copyText=1 command.saveFile=1 command.setRangeText=1 handlers.event.beforeunload=1 node.Head=1 prop.headTitle=1
-native	appkit	plan	sheet	app	4	4	command.copyText=1 handlers.event.beforeunload=1 node.Head=1 prop.headTitle=1
+native	appkit	plan	sheet	app	3	3	command.copyText=1 node.Head=1 prop.headTitle=1
 plan	shop	app	0	0
 plan	stocktake	app	0	0
 plan	studio	app	0	0
@@ -783,7 +783,7 @@ missing	command.copyText	5	7
 default	missing	command.saveFile	4	10
 default	missing	handlers.event.error	4	5
 default	missing	command.setRangeText	2	3
-missing	handlers.event.beforeunload	2	2
+default	missing	handlers.event.beforeunload	2	2
 default	missing	handlers.event.pointercancel	2	2
 default	missing	handlers.event.pointerdown	2	2
 default	missing	handlers.event.pointerup	2	2

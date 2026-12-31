@@ -49,3 +49,64 @@ fn beforeunload_requires_a_permanent_root_in_one_standalone_window() {
         admit_plan(&contract::compile(&nested).unwrap(), Path::new("."), false).unwrap_err();
     assert!(format!("{errors:?}").contains("permanent root"));
 }
+
+#[test]
+fn beforeunload_requires_ownership_of_the_window_and_session() {
+    use exact_macos::admit::check_macos_product;
+    let source = include_str!("../mail/unload.contract");
+    let app = tempfile::tempdir().unwrap();
+    let refused = |source: &str, origin, account, reason: &str| {
+        let plan = contract::compile(source).unwrap();
+        let errors =
+            check_macos_product(&plan, app.path(), None, origin, account, true, true).unwrap_err();
+        assert!(format!("{errors:?}").contains(reason), "{errors:?}");
+    };
+    refused(source, true, false, "one standalone window");
+    refused(source, false, true, "one standalone window");
+    refused(
+        &source.replace(" beforeunload=before", ""),
+        false,
+        false,
+        "command.cancelClose",
+    );
+    for command in ["openWindow", "restartSession"] {
+        let routed = format!(
+            "routes nav:\n  home \"/\"\n{}",
+            source.replace(
+                "dirty = false\n  view:",
+                &format!("dirty = false\n    {command}(path(\"home\"))\n  view:")
+            )
+        );
+        refused(&routed, false, false, "one standalone window");
+    }
+    let manifest = serde_json::json!({"host":{"macos":{"workspace":{
+        "panes":["source","items","detail"], "dividers":["left","right"],
+        "documentField":"body","documentTitle":"title","rows":"rows"
+    }}}});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    refused(source, false, false, "one standalone window");
+}
+
+#[test]
+fn embedded_session_cannot_review_application_quit() {
+    let source = include_str!("../mail/unload.contract");
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    for source in [
+        source.replace("    cancelClose()\n", ""),
+        source.replace(" beforeunload=before", ""),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let out = app.path().join("host");
+        let error = exact_macos::build::embedded_swift(app.path(), &plan, &out).unwrap_err();
+        assert!(
+            error.contains("beforeunload") && error.contains("cancelClose"),
+            "{error}"
+        );
+        assert!(!out.exists());
+    }
+}

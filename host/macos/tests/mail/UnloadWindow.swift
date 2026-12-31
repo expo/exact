@@ -2,12 +2,15 @@ extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView else { fatalError("missing primary window") }
+    func check(_ passed: Bool, _ message: String = "", line: Int = #line) {
+      if !passed { fatalError("window review at line \(line) \(message)") }
+    }
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(20)
       while !ready() {
-        precondition(Date() < deadline, label)
+        check(Date() < deadline, label)
         window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
     func press(_ name: String) {
@@ -17,24 +20,57 @@ extension ExactMacAppDelegate {
       }
     }
     until("first frame") { host.firstFrameTime != nil }
+    let snapshot = host.snapshot
+    host.snapshot = nil
+    check(allowsMacClose(window), "no mounted scene to review")
+    host.snapshot = snapshot
+    let id = host.testIds.first { $0.value == "draft" }!.key
+    let field = host.views[id] as! NSTextField
+    check(window.makeFirstResponder(field))
+    let editor = field.currentEditor() as! NSTextView
+    editor.insertText("edited", replacementRange: editor.selectedRange())
     window.performClose(nil)
-    precondition(!host.retired)
+    check(window.isVisible && !host.retired, "close missed the draft")
     press("stay")
     var replies: [Bool] = []
+    let options = Bundle.main.object(forInfoDictionaryKey: "ExactWindow") as? [String: Any]
+    if options?["keepRunning"] as? Bool == true {
+      check(!macDefersQuit)
+      window.orderOut(nil)
+      check(reviewMacQuit { replies.append($0) } == .terminateCancel)
+      check(window.isVisible && replies.isEmpty)
+      press("stay")
+      press("save")
+      check(applicationShouldTerminate(NSApp) == .terminateNow)
+      window.performClose(nil)
+      until("clean close hides") { !window.isVisible }
+      showMacWindow(window)
+      let sheet = NSWindow()
+      window.beginSheet(sheet)
+      check(window.attachedSheet === sheet)
+      MacUnloadReview.answer(host, true)
+      until("dismiss sheet and hide") { window.sheets.isEmpty && !window.isVisible }
+      check(!host.retired)
+      return
+    }
+    check(macDefersQuit)
     for approve in [false, true] {
       let count = replies.count
-      precondition(reviewMacQuit { replies.append($0) } == .terminateLater)
+      check(reviewMacQuit { replies.append($0) } == .terminateLater)
       press(approve ? "finish" : "stay")
       let deadline = Date().addingTimeInterval(10)
       while replies.count == count {
-        precondition(Date() < deadline, "missing quit reply")
+        check(Date() < deadline, "missing quit reply")
         _ = RunLoop.main.run(mode: .modalPanel, before: deadline)
       }
-      precondition(replies.count == count + 1 && replies.last == approve && !host.retired)
+      check(replies.count == count + 1 && replies.last == approve && !host.retired)
     }
-    press("save")
-    precondition(applicationShouldTerminate(NSApp) == .terminateNow)
-    window.performClose(nil)
-    until("clean close") { host.retired }
+    check(reviewMacQuit { replies.append($0) } == .terminateLater)
+    check(!allowsMacClose(window))
+    window.close()
+    check(host.retired && host.workspaceStorage == nil)
+    check(replies == [false, true, false], "retirement left quit pending")
+    host.teardownForTermination()
+    check(replies.count == 3)
   }
 }

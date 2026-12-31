@@ -17,6 +17,7 @@
     -> NSApplication.TerminateReply
   {
     guard !asking, reply == nil else { return .terminateCancel }
+    guard host.snapshot != nil else { return .terminateNow }
     asking = true
     defer { asking = false }
     guard host.commitActiveFieldDraft(), let session = host.session,
@@ -67,14 +68,29 @@
     return reply == nil ? .terminateCancel : .terminateLater
   }
 
+  static func retire(_ host: SessionView) {
+    guard let review = host.workspaceStorage as? MacUnloadReview else { return }
+    host.workspaceStorage = nil
+    review.finish(false)
+  }
+
+  private func finish(_ approved: Bool) {
+    modalPump?.invalidate()
+    modalPump = nil
+    let completion = reply
+    reply = nil
+    completion?(approved)
+  }
+
   static func answer(_ host: SessionView, _ approve: Bool) {
-    if let review = host.workspaceStorage as? MacUnloadReview, let reply = review.reply {
-      review.modalPump?.invalidate()
-      review.modalPump = nil
-      review.reply = nil
-      reply(approve)
-    } else if approve, let window = host.window as? ExactWindow, !hideMacWindowIfKept(window) {
-      window.close()
+    let review = host.workspaceStorage as? MacUnloadReview
+    // A synchronous close in an allowed handler already has a delegate close in progress.
+    guard !host.retired, review?.asking != true else { return }
+    if let review, review.reply != nil {
+      review.finish(approve)
+    } else if approve, let window = host.window as? ExactWindow {
+      for sheet in window.sheets { window.endSheet(sheet) }
+      if !hideMacWindowIfKept(window) { window.close() }
     }
   }
 }
