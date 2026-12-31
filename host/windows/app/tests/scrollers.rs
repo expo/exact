@@ -521,6 +521,11 @@ component Entry(id: number, edit: action(number)):
 fn edit(display: &mut Display<Standard>, text: &str) -> u32 {
     let (x, y) = middle(display, "field-5");
     press(display, x, y);
+    type_on(display, text)
+}
+
+/// Type at the end of the field that has the focus.
+fn type_on(display: &mut Display<Standard>, text: &str) -> u32 {
     let active = display.forms().active.expect("a focused field");
     let mut draft = Draft::new(active.face.field, &active.published);
     let end = draft.text().encode_utf16().count();
@@ -561,13 +566,15 @@ fn a_kept_row_goes_on_outside_the_port() {
         "nothing of the field shows"
     );
     assert_eq!(display.host.text("typed-5").unwrap(), "Typed 1");
+    type_on(&mut display, "d");
+    assert_eq!(display.host.text("typed-5").unwrap(), "Typed 2");
 
     // Rows in front leave the field alone.
     act(&mut display, &watch, "Add");
     assert_eq!(display.host.focus(), Some(field));
     send(&mut display, Input::Wheel(50, 100, -9000.));
     assert_eq!(display.host.find("field-5"), Some(field));
-    assert_eq!(display.host.field_text(field), "abc");
+    assert_eq!(display.host.field_text(field), "abcd");
     assert_eq!(display.forms().active.unwrap().face.field, edited);
 
     // A kept row that the data drops goes, and no other row takes its field or its focus.
@@ -576,6 +583,24 @@ fn a_kept_row_goes_on_outside_the_port() {
     act(&mut display, &watch, "Remove");
     assert_eq!(display.host.find("row-5"), None);
     assert_eq!(rows(&display), kept - 1);
+    assert_eq!(display.host.focus(), None);
+}
+
+#[test]
+fn a_kept_row_beside_its_list_takes_no_press() {
+    let short = EDITED.replace("height=240", "height=40");
+    let mut display = open(&short.replace("KEEP", "keep-mounted=[8]"));
+    assert_eq!(display.host.find("field-7"), None, "row 8 stands apart");
+    // The window has room where the row would show below the list.
+    let [x, y, w, h] = bounds(&display, "field-8");
+    let (x, y) = (x + w / 2, y + h / 2);
+    assert!(y < SIZE.1 as i32);
+    let empty = pixel(&display, 380, y);
+    assert_eq!(
+        colours(&display, [0, y - h / 2, 380, h]),
+        [(empty, 380 * h as usize)]
+    );
+    press(&mut display, x, y);
     assert_eq!(display.host.focus(), None);
 }
 

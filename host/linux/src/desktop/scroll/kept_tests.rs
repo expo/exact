@@ -1,7 +1,10 @@
 //! A row that `keep-mounted` names lives on outside its list's port (LLP 1172.002 E3).
 use super::keyed_tests::{port_of, press};
 use super::*;
-use crate::desktop::layers::tests::{in_window, labelled, Hand};
+use crate::desktop::layers::{
+    bounds,
+    tests::{in_window, labelled, Hand},
+};
 
 /// The row whose field has the focus is kept. `Typed` counts the edits of its own row.
 const PAGE: &str = r#"component App
@@ -159,6 +162,33 @@ fn seeded_an_ordinary_row_starts_again() {
             port.vadjustment().set_value(0.);
             settles(&hand, &port, &[]).await;
             assert!(labelled(port.upcast_ref(), "Typed 3").is_none());
+            hand.0.close();
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_kept_row_beside_its_list_takes_no_press() {
+    let page = PAGE
+        .replace("height=240", "height=40")
+        .replace("KEEP", "keep-mounted=[9]");
+    in_window(
+        "scroll::kept_tests::seeded_a_kept_row_beside_its_list_takes_no_press",
+        contract::compile(&page).unwrap(),
+        async {
+            let hand = Hand::opened("Row 0").await;
+            let port = port_of(&hand, "Row 0");
+            hand.eventually(|_| built(port.upcast_ref()).contains(&9))
+                .await;
+            assert!(!built(port.upcast_ref()).contains(&8), "row 9 stands apart");
+            // The window has room where the row would show below the list.
+            let row = labelled(port.upcast_ref(), "Row 9").unwrap();
+            let [x, y, w, h] = bounds(&row, &hand.0).unwrap().map(f64::from);
+            let (x, y) = (x + w / 2., y + h / 2.);
+            assert!(y < f64::from(hand.0.height()));
+            let hit = hand.0.pick(x, y, gtk4::PickFlags::DEFAULT).unwrap();
+            assert!(!hit.is_ancestor(&port), "{hit:?}");
             hand.0.close();
         },
     );

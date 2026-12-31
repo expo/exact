@@ -228,3 +228,29 @@ fn seeded_a_pager_builds_the_pages_near_its_port() {
         },
     );
 }
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_strip_keeps_the_card_that_it_names() {
+    in_window(
+        "scroll::strip_tests::seeded_a_strip_keeps_the_card_that_it_names",
+        page("keep-mounted=[40]"),
+        async {
+            let hand = Hand::opened("Card 0").await;
+            let port = port_of(&hand, "Card 0");
+            rests(&hand, &port, 0, 0, 100).await;
+            press(&hand, "Enter");
+            rests(&hand, &port, 40, (PORT - 100) / 2, 100).await;
+            hand.focused("Field").await;
+            let field = gtk4::prelude::GtkWindowExt::focus(&hand.0);
+            press(&hand, "Start");
+            rests(&hand, &port, 1500, 0, 100).await;
+            assert!(built(port.upcast_ref()).contains(&40));
+            assert_eq!(gtk4::prelude::GtkWindowExt::focus(&hand.0), field);
+            press(&hand, "Enter");
+            rests(&hand, &port, 40, (PORT - 100) / 2, 100).await;
+            assert_eq!(gtk4::prelude::GtkWindowExt::focus(&hand.0), field);
+            hand.0.close();
+        },
+    );
+}
