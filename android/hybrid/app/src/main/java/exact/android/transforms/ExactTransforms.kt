@@ -163,15 +163,15 @@ internal class ExactTransforms {
 
     fun dy(node: SceneNode): Float = dy(node, 0f)
 
-    fun dy(node: SceneNode, density: Float): Float {
+    fun dy(node: SceneNode, density: Float, canvas: ExactCanvasView? = null): Float {
         val y = authoredDy(node)
         if (node.scrollFlags.toInt() and 128 == 0) return y
-        return y + (sticky?.get(node.id)?.stickyOffset(node, density) ?: 0f)
+        return y + (sticky?.get(node.id)?.stickyOffset(node, density, canvas) ?: 0f)
     }
 
     // LLP 1263.004 D1. Measure the natural top in the nearest port, but
     // limit travel in the immediate parent's coordinates.
-    private fun SceneState.stickyOffset(node: SceneNode, density: Float): Float {
+    private fun SceneState.stickyOffset(node: SceneNode, density: Float, canvas: ExactCanvasView?): Float {
         var parent = nodeById(node.parentId) ?: return 0f
         val bottom = if (parent.isScrollable) parent.contentHeight else parent.shownHeight
         val travel = (bottom - node.shownHeight - node.shownY).coerceAtLeast(0f)
@@ -179,8 +179,17 @@ internal class ExactTransforms {
         repeat(MAX_SCENE_DEPTH) {
             if (parent.isScrollable) {
                 val scroll = shownScrollY(parent)
-                // The canvas translates the port by whole pixels. Input uses layout units.
-                val edge = if (density > 0f) (scroll * density).roundToInt() / density else scroll
+                // PixelGrid.scrolled keeps fractional placement and rounds only the drag.
+                // Uniform and a viewport with a native overlay round the whole offset.
+                val edge = when {
+                    density == 0f -> scroll
+                    canvas == null || canvas.nodeHasRenderOverlay(parent.id) ||
+                        (BOX_LISTS && transforms.list(parent.id) != null) -> (scroll * density).roundToInt() / density
+                    else -> {
+                        val drag = parent.inputToken?.scroll?.y ?: 0.0
+                        (scroll - drag + (drag * density).roundToInt() / density.toDouble()).toFloat()
+                    }
+                }
                 return (edge - top).coerceIn(0f, travel)
             }
             top += parent.shownY

@@ -23,7 +23,7 @@ internal class ExactTransforms {
     fun dx(@Suppress("UNUSED_PARAMETER") node: SceneNode): Float = 0f
     fun authoredDy(@Suppress("UNUSED_PARAMETER") node: SceneNode): Float = 0f
     @Suppress("UNUSED_PARAMETER")
-    fun dy(node: SceneNode, density: Float): Float = 0f
+    fun dy(node: SceneNode, density: Float, canvas: ExactCanvasView? = null): Float = 0f
     fun dy(@Suppress("UNUSED_PARAMETER") node: SceneNode): Float = 0f
     fun txPct(@Suppress("UNUSED_PARAMETER") id: Int): Float = 0f
     fun tyPct(@Suppress("UNUSED_PARAMETER") id: Int): Float = 0f

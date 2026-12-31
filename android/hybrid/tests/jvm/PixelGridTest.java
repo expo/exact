@@ -341,6 +341,10 @@ public final class PixelGridTest {
             port.setScrollY(offset / density);
             same(held, page.draw(false), "steady across a fractional scroll");
         }
+        for (int step = 1; step <= 8; step++) {
+            CanvasTouchMathKt.moveScroll(port, 0, (100.75f + step * 0.375f) / density);
+            same(held, page.draw(true), "steady during a drag after placement");
+        }
         sticky(page, false);
         near(0, scene.getTransforms$main().dy(group), "unpin the mounted box");
         sticky(page, true);
