@@ -68,7 +68,7 @@ impl Server {
     }
 
     /// The heights of the segments that the player has asked for, in order.
-    fn heights(&self) -> Vec<u32> {
+    pub fn heights(&self) -> Vec<u32> {
         let asked = self.asked.lock().unwrap();
         let heights = asked.iter().filter_map(|path| {
             let file = path.rsplit('/').next()?.strip_suffix(".ts")?;

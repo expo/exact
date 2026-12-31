@@ -1,5 +1,5 @@
 //! A window that plays what a local server names: two clips, and one on a server that the app
-//! does not name.
+//! does not read.
 use super::{stream_tests::Server, View};
 use crate::desktop::{
     layers::tests::{in_app, Hand},
@@ -42,13 +42,13 @@ component App:
             if clip.url == "":
               text clip.id
             else:
-              video clip.url poster=clip.poster playbackRate=2 paused=paused muted=true object-fit="contain" playing=ran(clip.id) ended=over(clip.id) error=broke(clip.id) width=256 height=100
+              video clip.url poster=clip.poster playbackRate=2 paused=paused muted=true -exact-video-start="best" object-fit="contain" playing=ran(clip.id) ended=over(clip.id) error=broke(clip.id) width=256 height=100
 "##;
 
 const RED: [u8; 3] = [255, 0, 0];
 
-/// The feed of a turn names another address for the second clip. Its third is on a server that
-/// the app does not name, and twenty rows of words follow.
+/// The feed of a turn. The second clip is a file in the first turn and a stream in the next one. The
+/// third is on a server that the app does not read, and twenty rows of words follow.
 fn data(server: &str, file: &str) -> Option<(&'static str, Vec<u8>)> {
     if file == "red.png" {
         let mut file = Vec::new();
@@ -60,10 +60,16 @@ fn data(server: &str, file: &str) -> Option<(&'static str, Vec<u8>)> {
         return Some(("image/png", file));
     }
     let (turn, other) = file.split_once('/')?;
-    let row = |id: String, url: String| serde_json::json!({ "id": id, "url": url, "poster": format!("{server}/data/red.png") });
+    let poster = format!("{server}/data/red.png");
+    let row =
+        |id: String, url: String| serde_json::json!({ "id": id, "url": url, "poster": poster });
+    let second = match turn {
+        "1" => "b/numbers.mp4",
+        _ => "turned/master.m3u8",
+    };
     let mut rows = vec![
         row("A".into(), format!("{server}/a/numbers.mp4")),
-        row("B".into(), format!("{server}/b{turn}/numbers.mp4")),
+        row("B".into(), format!("{server}/{second}")),
         row("C".into(), format!("http://{other}/numbers.mp4")),
     ];
     rows.extend((1..=20).map(|n| row(format!("Row {n}"), String::new())));
@@ -172,8 +178,14 @@ async fn use_feed(server: Server, other: Server) {
     hand.eventually(|_| videos(&hand).is_empty() && players() == 0)
         .await;
 
+    // The stream lists 1080p first, which the box is too small for.
+    let heights = server.heights();
+    assert!(
+        heights.contains(&360) && !heights.contains(&1080),
+        "{heights:?}"
+    );
     let asked = server.asked.lock().unwrap().clone();
-    for path in ["/a/numbers.mp4", "/b1/numbers.mp4", "/b2/numbers.mp4"] {
+    for path in ["/a/numbers.mp4", "/b/numbers.mp4"] {
         assert!(asked.iter().any(|p| p == path), "{path}: {asked:?}");
     }
     assert!(other.asked.lock().unwrap().is_empty());
@@ -183,7 +195,7 @@ async fn use_feed(server: Server, other: Server) {
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_a_list_plays_the_addresses_of_its_data_and_stops_what_leaves() {
-    let (server, other) = (Server::with(0, data), Server::with(0, data));
+    let (server, other) = (Server::with(2, data), Server::with(2, data));
     let source = FEED.replace("SERVER", &server.address);
     let source = source.replace("OTHER", other.address.strip_prefix("http://").unwrap());
     let plan = contract::compile(&source).unwrap();
