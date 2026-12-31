@@ -217,6 +217,8 @@ internal class PlatformAutoHold private constructor(
     }
 
     companion object {
+        // A table that a direct function made belongs to no session, and the collector reports a
+        // phantom only while something keeps the phantom itself.
         private val nativeLock = Any()
         private val nativeRefQueue = ReferenceQueue<PlatformAutoHold>()
         private val nativePhantoms = HashSet<NativeSlabPhantom>()
