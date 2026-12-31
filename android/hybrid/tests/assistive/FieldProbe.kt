@@ -44,7 +44,7 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
     val size = FloatArray(3)
     val measurer = TextMeasurer(density)
     measurer.measure(node.text, node.fontSize, 400, 0, false, 0f, 0f, false, 120f, 1, size)
-    fun checkLine(hints: FieldHints, height: Float = size[1] + hints.top + hints.bottom): EditText {
+    fun checkLine(hints: FieldHints, height: Float = size[1] + hints.top + hints.bottom, hintSize: Int = 0): EditText {
         val edit = layout(hints, height)
         // Leave space beyond the frame so the reference never clips an overhanging accent.
         fun frame() = Bitmap.createBitmap(edit.width, edit.height + 2 * edit.lineHeight, Bitmap.Config.ARGB_8888)
@@ -56,7 +56,9 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
         edit.background.draw(reference)
         // The editor reports the text baseline even when it draws the placeholder.
         val value = node.text.ifEmpty { node.placeholder }
-        reference.drawText(value, hints.left * density, edit.baseline.toFloat(), edit.paint)
+        val paint = android.graphics.Paint(edit.paint)
+        if (node.text.isEmpty() && hintSize > 0) paint.textSize = hintSize * density
+        reference.drawText(value, hints.left * density, edit.baseline.toFloat(), paint)
         if (edit.scrollY != 0 || !actual.sameAs(expected)) {
             errors += "Input ink '$value' at density=$density hints=$hints frame=${edit.height} line=${edit.layout.height} scroll=${edit.scrollY}"
         }
@@ -191,6 +193,21 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
     val unpadded = checkLine(FieldHints(0, 0), 40f).baseline
     if (checkLine(padded, 40f).baseline != unpadded) errors += "Short hint changed the baseline at density=$density"
     checkLine(padded, 48f)
+    for (body in listOf(16f, 22f)) {
+        node.fontSize = body
+        val origin = layout(FieldHints(0, 0), 48f).baseline
+        // Chrome with Roboto in a 48px field, without padding or border.
+        val baselinePx = if (body == 16f) 30 else 32
+        if (density == 1f) check(abs(origin - baselinePx) <= 1) { "Body $body baseline $origin" }
+        for (hint in listOf(12, 28, 0)) {
+            for (value in listOf("", "H", "")) {
+                node.text = value
+                val edit = checkLine(FieldHints(hint shl 25, 0), 48f, hint)
+                check(edit.baseline == origin && edit.height == (48 * density).roundToInt())
+            }
+        }
+    }
+    node.fontSize = 14f
     node.placeholder = ""
 
     node.radiusTL = 8f

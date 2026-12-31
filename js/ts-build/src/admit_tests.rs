@@ -190,31 +190,27 @@ fn stateless_counts_runtime_keys_without_rewriting_the_bundle() {
 }
 
 #[test]
-fn stateless_keeps_app_and_unmapped_refusals() {
+fn confined_app_and_generated_keys_share_the_app_count() {
     let inputs = ["node_modules/pkg/index.js", "app.ts"];
     for mapping in ["AAAA;ACAA", "AAAA;A", "AAAA;"] {
         let map = serde_json::json!({"version":3,"sources":inputs,"mappings":mapping}).to_string();
-        let check = |confined| {
+        let check = |publication| {
             super::admit(
                 "const n = 1;\no[key];",
                 &map,
                 &inputs,
                 Default::default(),
                 &Default::default(),
-                confined,
+                publication,
             )
-            .err()
-            .unwrap()
-            .message
         };
-        assert_eq!(
-            check(super::Publication::Stateless),
-            check(super::Publication::Shared)
-        );
-        assert_eq!(
-            check(super::Publication::Actor),
-            check(super::Publication::Shared)
-        );
+        use super::Publication::*;
+        for publication in [Stateless, Actor] {
+            assert_eq!(check(publication).unwrap().1.runtime_keys["app"], 1);
+        }
+        for publication in [Shared, SharedActor] {
+            assert!(check(publication).is_err());
+        }
     }
 }
 

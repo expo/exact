@@ -886,20 +886,36 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
-For a long feed, put the keyed loop in the component and pass the messages as a prop. Set a positive height in points directly on the list, as in `height=88`, so the two feeds can share the list body. Each keeps its own scroll position, even when both show a message with the same key.
+For a long feed, put the keyed loop in the component. The feeds share one body, and each keeps its own scroll position, even when both show a message with the same key. The list needs a height that ends it:
+
+- `flex=1 min-height=0` or `height="100%"` fills what the parent leaves, such as the space between a header and a composer.
+- `height=88` is the same for every feed.
+- `height=height` reads a prop. A string such as `"40vh"` can come from the call as a literal, or as a choice between literals. A string that is itself held in a state gives every feed a copy of its own.
+
+An `if` at the root can choose between them, and then the body is shared from the fourth use on. Every use gets a copy of its own when the list has `max-height="none"` and no `height`, which lets it scroll with the page on the web, or when a prop sets the `height` of a list that scrolls sideways.
 
 ```contract
 component App:
+  state draft = ""
   view:
-    column:
+    column height="100dvh":
+      text "Inbox"
       Feed(messages=["Hello", "Lunch?", "See you at two"])
-      Feed(messages=["Hello", "On my way", "Running late"])
+      input aria-label="Message" bind=draft
+      Feed(messages=["Hello", "On my way"], height="132px")
+      Feed(messages=["Draft one", "Draft two"], height="132px")
+      Feed(messages=["Welcome"], height="25%")
 
-component Feed(messages: string[]):
+component Feed(messages: string[], height: string = ""):
   view:
-    list(virtualized=true, height=88, estimated-item-height=44):
-      for message in messages key=message:
-        text(message, height=44)
+    if height == "":
+      list(virtualized=true, flex=1, min-height=0, estimated-item-height=44):
+        for message in messages key=message:
+          text(message, height=44)
+    else:
+      list(virtualized=true, height=height, estimated-item-height=44):
+        for message in messages key=message:
+          text(message, height=44)
 ```
 
 ### Let a disclosure decide when to show its body
@@ -1039,12 +1055,14 @@ A router is a value. An action moves to another screen by assigning a new router
 | `push(nav, location)` | Adds a screen unless its URL is already on top. `push(nav, path(...), result=action)` names the action that receives a choice from `back(nav, result=value)`. |
 | `back(nav)` | Removes the top screen if there is a screen below it. `back(nav, result=value)` can also [return a choice](navigation.md#return-a-choice-from-a-sheet) to the screen that opened it. |
 | `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, the location must match the root route. |
-| `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. Without tabs, the first of them is the first route in the table. |
+| `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. Without tabs, the first of them is the first route in the table. For a sign-in or sign-out only: it also clears every [`restore` state](data.md#keep-a-value-with-its-window). |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
 | `select(nav, tab)` | Shows a tab. |
 
-Use `reset` when a person signs in or out. In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer. `reset` does not stop a mutation of the root, so [set it to `none`](sign-in.md#drop-the-answer-to-a-write-at-sign-out) in the sign-out.
+Use `reset` only when a person signs in or out. It clears what the last person left, not just the stack. Every [`restore` state](data.md#keep-a-value-with-its-window) gets its declared value again, such as a search, a selection or a setting, also if it has nothing to do with the screens. To move to another part of the app, such as another folder, use `go`, `replace`, `back` or `push`, which leave these states alone.
+
+In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer. `reset` does not stop a mutation of the root, so [set it to `none`](sign-in.md#drop-the-answer-to-a-write-at-sign-out) in the sign-out.
 
 `reset` also sets every resource back to its `else` value and asks again if its `when` still holds, so nothing that the last person loaded stays on the screen. An answer from the build is asked for again too.
 

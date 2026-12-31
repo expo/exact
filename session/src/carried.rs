@@ -792,7 +792,8 @@ fn compile_ts_module(
     } else {
         " with public settings".into()
     };
-    // This entry is refused already, for its first reason. The tools can find the others.
+    // The full build can bundle a lazy import, trap a browser read or bind
+    // the runtime key checks. Keep the standalone error if the tools are absent.
     if build.is_none() {
         if let Some(why) = alone {
             return Err(why);
@@ -833,7 +834,6 @@ fn compile_ts_module(
     .map_err(|e| format!("compile app.ts{reason}: {e}"));
     match (bytes, alone) {
         (Err(why), Some(first)) if why.contains(TOOLS_MISSING) => Err(first),
-        (Ok(_), Some(first)) => Err(first),
         (bytes, _) => bytes,
     }
 }
