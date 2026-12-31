@@ -276,6 +276,9 @@ pub struct Part<'a> {
     /// stay in their place on the page. The page around such a part has its shadow, because UIKit's view
     /// cuts off what is outside of the box. None where no view shows a material.
     pub materials: Option<&'a [u32]>,
+    /// Whether the pages of a navigation in `apart` are under all else in their outlet but what a negative
+    /// `z-index` puts behind it. UIKit's view of a navigation is, and covers the whole outlet.
+    pub pages_under: bool,
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
     /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
@@ -340,6 +343,8 @@ fn both(a: Frame, b: Frame) -> Frame {
 #[derive(Default)]
 struct Accum<'a> {
     part: Part<'a>,
+    /// The pages that are under the rest of their outlet, and what is around them in it.
+    under: Vec<u32>,
     display: Vec<Drawing>,
     covered: Vec<u32>,
     layers: Vec<u32>,
@@ -519,6 +524,20 @@ impl Accum<'_> {
         } else {
             let text = s.row::<Text>(node).map(|(_, text)| text.clone());
             self.draw(s, item, kind, within, text);
+        }
+        let under = |node: &u32| self.under.contains(node);
+        if !self.under.is_empty() && item.children.iter().any(under) {
+            let mut children = item.children.to_vec();
+            children.sort_by_key(|node| match under(node) {
+                true => (0, false),
+                false => (
+                    s.row::<exact_scene::PaintOrder>(*node)
+                        .map_or(0, |(row, _)| row.rank),
+                    true,
+                ),
+            });
+            let mut children = children.into_iter();
+            return children.try_for_each(|child| self.read(s, child, inside));
         }
         let (mut few, mut many) = ([(0, 0); 16], Vec::new());
         match s.rank_children(&item.children, &mut few, &mut many) {
@@ -1243,6 +1262,14 @@ pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
         part,
         ..Accum::default()
     };
+    if part.pages_under {
+        let entries = s.rows::<exact_scene::Entry>().values().map(|(row, _)| row);
+        for page in entries.filter(|row| part.apart.contains(&row.node)) {
+            let around = std::iter::successors(Some(page.node), |&node| s.parent(node));
+            acc.under
+                .extend(around.take_while(|node| *node != page.outlet));
+        }
+    }
     match part.top {
         None => {
             acc.display.reserve(s.node_count());

@@ -179,6 +179,7 @@ final class UniformTests: XCTestCase {
     app.buttons["titled"].tap()
     XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
     try expect("Under", "ff0000", "under a navigation bar")
+    try expect("Orange", "ffa500", "beside the pages")
     try spins()
     try groups()
     app.buttons["untitle"].tap()
