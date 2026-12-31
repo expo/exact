@@ -44,7 +44,12 @@ impl Stream {
             .find(|&n| block.ends_with(&self.bearer[..n]))
             .unwrap_or(0);
         self.held = block.split_off(block.len() - keep);
-        block.is_empty() || parts.send(block).is_ok()
+        if block.len() <= 64 * 1024 {
+            return block.is_empty() || parts.send(block).is_ok();
+        }
+        block
+            .chunks(64 * 1024)
+            .all(|part| parts.send(part.to_vec()).is_ok())
     }
 
     pub(super) fn finish(self) {

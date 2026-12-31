@@ -227,10 +227,10 @@ impl Actor {
                 vm.resume_read(&ticket, !more);
                 if !more {
                     if let Some(i) = self.pending.iter().position(|(id, _)| *id == ticket) {
-                        self.pending
-                            .swap_remove(i)
-                            .1
-                            .finish(failure("Actor read cancelled"));
+                        let (_, mut job) = self.pending.swap_remove(i);
+                        // The pump woken by finish must already see the request as cancelled.
+                        job.reader = None;
+                        job.finish(failure("Actor read cancelled"));
                     }
                 }
             }
