@@ -76,14 +76,17 @@ pub fn convex_signatures(
     if !snapshot.work.convex {
         return Ok(None);
     }
-    // `bun check` writes no declarations.
-    let checker = Tools::tsc(&Tools::directory()?)?;
+    let checker = Tools::resolve_checker()?;
+    let bun = check::is_bun(&checker);
     let stage = snapshot.path().canonicalize()?;
     let source = fs::read_to_string(stage.join("app.ts"))?;
     let names: Vec<_> = names
         .iter()
         .filter(|name| check::export_offset(&source, name).is_some())
         .collect();
+    if names.is_empty() {
+        return Ok(Some(BTreeMap::new()));
+    }
     let mut types = String::from("export {};\n");
     for (name, declarations) in [
         ("exact-http.d.ts", crate::ACTOR_HTTP_TYPES),
@@ -99,28 +102,49 @@ pub fn convex_signatures(
     for (i, name) in names.iter().enumerate() {
         let key = serde_json::json!(name);
         harness.push_str(&format!("export const s{i} = signature(app[{key}]);\n"));
+        if bun {
+            // Bun writes no declarations. A tuple makes it print the index and type in
+            // one diagnostic, even when a non-function export has signature `never`.
+            harness.push_str(&format!("const s{i}_: never = [{i}, s{i}] as const;\n"));
+        }
     }
     fs::write(stage.join(ENTRY), harness)?;
     let mut config = check::config(&snapshot.work, &["app.contract.d.ts", ENTRY]);
-    let options = config["compilerOptions"].as_object_mut().expect("options");
-    options.remove("noEmit");
-    options.extend(
-        [
-            ("declaration", serde_json::json!(true)),
-            ("emitDeclarationOnly", true.into()),
-            ("noErrorTruncation", true.into()),
-            ("rootDir", ".".into()),
-            ("outDir", OUT.into()),
-        ]
-        .map(|(key, value)| (key.to_owned(), value)),
-    );
+    config["compilerOptions"]["noErrorTruncation"] = true.into();
+    if !bun {
+        let options = config["compilerOptions"].as_object_mut().expect("options");
+        options.remove("noEmit");
+        options.extend(
+            [
+                ("declaration", serde_json::json!(true)),
+                ("emitDeclarationOnly", true.into()),
+                ("rootDir", ".".into()),
+                ("outDir", OUT.into()),
+            ]
+            .map(|(key, value)| (key.to_owned(), value)),
+        );
+    }
     fs::write(stage.join("__exact_tsconfig.json"), config.to_string())?;
     let mut command = Command::new(&checker);
+    if bun {
+        command.args(["check", "--no-script", "--all", "--no-pretty"]);
+    }
     command.args(["-p", "__exact_tsconfig.json"]);
     let ran = command.current_dir(&stage).output();
-    ran.map_err(|error| crate::cannot_start(&checker, error))?;
-    let out = stage.join(OUT).join(ENTRY).with_extension("d.ts");
-    let text = fs::read_to_string(out)?;
+    let ran = ran.map_err(|error| crate::cannot_start(&checker, error))?;
+    let text = if bun {
+        printed(&String::from_utf8_lossy(&ran.stdout), names.len()).ok_or_else(|| {
+            let why = String::from_utf8_lossy(&ran.stderr);
+            let reason = format!(
+                "Could not read Convex signatures from `bun check` (requires Bun 1.4.5 or later). {}",
+                why.trim()
+            );
+            check::checker_refusal("toolchain.execute", reason.trim_end())
+        })?
+    } else {
+        let out = stage.join(OUT).join(ENTRY).with_extension("d.ts");
+        fs::read_to_string(out)?
+    };
     let mut read = declared(&text);
     Ok(Some(
         names
@@ -134,6 +158,28 @@ pub fn convex_signatures(
             })
             .collect(),
     ))
+}
+
+/// Require one result for every export. A missing or changed diagnostic cannot silently
+/// leave a shape unchecked.
+fn printed(errors: &str, count: usize) -> Option<String> {
+    let mut types = vec![None; count];
+    for line in errors.lines() {
+        let Some((place, text)) = line.split_once(": error TS2322: Type '[") else {
+            continue;
+        };
+        if place.split_once('(').map(|(file, _)| file) != Some(ENTRY) {
+            continue;
+        }
+        let text = text.strip_suffix("]' is not assignable to type 'never'.")?;
+        let (index, ty) = text.split_once(", ")?;
+        *types.get_mut(index.parse::<usize>().ok()?)? = Some(ty);
+    }
+    let mut declarations = String::new();
+    for (i, ty) in types.into_iter().enumerate() {
+        declarations.push_str(&format!("export declare const s{i}: {};\n", ty?));
+    }
+    Some(declarations)
 }
 
 /// The parameters and the answer of each `declare const` in `text`.
@@ -269,6 +315,18 @@ fn defined(ty: &TSType<'_>, text: &str) -> (Type, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bun_must_report_every_signature() {
+        let one = "__exact_signatures.ts(1,7): error TS2322: Type '[0, never]' is not assignable to type 'never'.";
+        assert_eq!(
+            printed(one, 1).unwrap(),
+            "export declare const s0: never;\n"
+        );
+        for output in ["", "check failed", one] {
+            assert!(printed(output, 2).is_none());
+        }
+    }
 
     #[test]
     fn a_declaration_reads_as_contract_types() {

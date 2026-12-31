@@ -160,7 +160,8 @@ component App:
 ```
 
 - Without `max-width`, a text in a box with `align-items="flex-start"` is as wide as its longest word. A text that its box stretches, as a `column` does by default, needs no `max-width`. In a `row`, give the text `min-width=0`.
-- Without `overflow-wrap`, the word runs past the edge of the text on the web. iOS and macOS break it there.
+- Without `overflow-wrap`, the word runs past the edge of the text on the web. iOS, macOS and Android break it there.
+- On the web and Android, `overflow-wrap="break-word"` on the root covers every text of the app. iOS refuses it there, so an app that also runs on iOS writes it on each `text` that can hold a long word.
 - `overflow-wrap="anywhere"` needs neither `max-width` nor `min-width`. `exact dev macos` compiles another host for it, which takes a few minutes the first time.
 
 ### Change a style with the width of the window
@@ -327,7 +328,7 @@ Each child is one version. Write the widest first, and put the parts of one vers
 - Only the version on screen is drawn, takes presses and focus, and is read by a screen reader. If the focus is in a version that goes away, it is lost.
 - All versions stay mounted, so a counter, a typed text or a request in one keeps its state while another is on screen. This differs from `if`, which starts anew. Keep state that two versions share in the component around them.
 - The box is as wide as an empty `view` would be: in a column or a `view` it fills the line. Where a box takes its width from its contents, as in a `row`, that is the width of the first version. It gets narrower if there is less room, and it never follows the choice.
-- Write the value as a literal, on a `view`. `row`, `column` and a `view` with `display="flex"` or `"grid"` refuse it. The box can be hidden with `display=(open ? "block" : "none")`. A `dialog`, a `popover` and a child with `display="none"` are not versions.
+- Write the value as a literal, on a `view`. `row`, `column` and a `view` with `display="flex"` or `"grid"` refuse it. A `table`, `thead`, `tbody`, `tfoot` and `tr` refuse it too: put it on a `view` and give each version its own `table`. The box can be hidden with `display=(open ? "block" : "none")`. A `dialog`, a `popover` and a child with `display="none"` are not versions.
 - On the web, a page without scripts shows the first version. Widgets, watch apps and terminal apps refuse it by name.
 
 ### Shrink a text to its box
@@ -487,9 +488,7 @@ component App:
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-Use both attributes on the web, on iOS and macOS, and on Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
-
-If you set `"renderer": "uniform"` in `app.json`, the stand-in does not show on Linux. Remove `renderer` to use it there.
+Use both attributes on the web, on iOS and macOS, and on Android. Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
 ### Layer gradients behind a container
 
@@ -772,7 +771,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field | `color`, and `font-size` on the web |
+| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -982,6 +981,8 @@ component App:
 On iOS these labels measure 20 and 21 points at Large and 29 and 32 points at the first accessibility size. Changing the text size remeasures both labels. The reference style supplies only the scaling curve. The face keeps its weight and line metrics, and a fallback face gets the same point size. On macOS the labels keep their base sizes. For other targets use a fixed size or a named style such as `font-size="-exact-title2"`.
 
 `exact check` for the web, iOS or Android warns once when most of an app's text sizes, and at least 10, are plain numbers (`lower-fixed-text`). It names the first one. A size that has to stay, as in a badge of a fixed width, can say so with `font-size="14px"`.
+
+It also warns once about buttons with a `height` that is a plain number from 20 to 63 around a title that grows with the reader's text (`lower-fixed-height`). Write `min-height=46` in place of `height=46`, and the button grows with its title. A button with only an icon and a square one are not named. A height that has to stay can say so with `height="46px"`.
 
 To scale a word with its split column, write `text "東京駅" font-size="clamp(28px, 15cqw, 96px)"`. At 400 points wide the column gives the word a size of 60 points. At 600 it gives 90. Use `vw` when the window should set the size. Without a fixed pane width, `cqw` falls back to the viewport.
 
