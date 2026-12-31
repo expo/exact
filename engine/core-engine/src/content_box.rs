@@ -1,9 +1,11 @@
 //! What the layout made of an element: its content box for `resize`, and whether its text is cut for
 //! `truncationchange`.
 use super::*;
+#[cfg(any(exact_geometry_observers, feature = "intersections"))]
 use exact_core::scene_delta::TextNode;
 
 /// The left, top, width and height of the content box, from the corner of the padding box.
+#[cfg(any(exact_geometry_observers, feature = "intersections"))]
 pub(crate) fn measure(core: &exact_core::CoreSession, row: &TextNode) -> [f32; 4] {
     let [_, _, width, height] = core.host_frame(row);
     let [top, right, bottom, left] = core
@@ -24,6 +26,7 @@ pub(crate) fn measure(core: &exact_core::CoreSession, row: &TextNode) -> [f32; 4
 }
 
 /// The width, the height and a `DOMRectReadOnly`.
+#[cfg(any(exact_geometry_observers, feature = "intersections"))]
 pub(crate) fn arguments(content: [f32; 4]) -> [Value; 3] {
     let [x, y, w, h] = content.map(f64::from);
     let rect = [x, y, w, h, y, x + w, y + h, x].map(Value::Number);

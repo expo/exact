@@ -179,29 +179,34 @@ fn seeded_worker_reports_a_cut_text_and_a_window_resize() {
     assert_eq!(shown, [false, true, false]);
 }
 
-/// The guide's page in a real window, narrow and then wide.
+/// The guide's page, 200 px and 600 px wide in a real window, which is never as narrow as 200 px.
 #[cfg(feature = "commands")]
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_window_offers_the_full_text_only_while_it_is_cut() {
     use crate::desktop::layers::tests::{in_window, labelled, Hand};
+    let source = GUIDE.replace("padding=16", "padding=16 width=\"50%\"");
+    assert_ne!(source, GUIDE);
     in_window(
         "worker::tests::cuts::seeded_window_offers_the_full_text_only_while_it_is_cut",
-        contract::compile(GUIDE).unwrap(),
+        contract::compile(&source).unwrap(),
         async {
             let hand = loop {
                 glib::timeout_future(Duration::from_millis(20)).await;
                 let window = Window::list_toplevels().pop().and_downcast::<Window>();
-                if let Some(window) = window {
+                if let Some(window) = window.filter(|window| window.width() > 0) {
                     break Hand(window);
                 }
             };
-            let offers = |hand: &Hand| labelled(hand.0.upcast_ref(), "Show full meaning").is_some();
-            for (width, more) in [(200, true), (600, false), (200, true)] {
+            for (width, more) in [(400, true), (1200, false), (400, true)] {
                 hand.0.set_default_size(width, 400);
                 let deadline = Instant::now() + Duration::from_secs(20);
-                while hand.0.width() != width || offers(&hand) != more {
+                loop {
+                    let offer = labelled(hand.0.upcast_ref(), "Show full meaning");
                     let now = hand.0.width();
+                    if now == width && offer.is_some() == more {
+                        break;
+                    }
                     assert!(
                         Instant::now() < deadline,
                         "{width} ({now}): expected {more}"

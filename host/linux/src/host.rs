@@ -105,26 +105,9 @@ pub(crate) use window::WindowFacts;
 
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
+#[cfg(feature = "slider")]
+pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
-
-/// Committed form state and the increments used by the keyboard.
-#[cfg(feature = "slider")]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SliderValue {
-    pub value: f64,
-    pub min: f64,
-    pub max: f64,
-    pub small_change: f64,
-    pub large_change: f64,
-}
-
-#[cfg(feature = "slider")]
-impl SliderValue {
-    /// Core snaps accepted values to the step.
-    pub fn accepts(self, value: f64) -> bool {
-        value.is_finite() && (self.min..=self.max).contains(&value)
-    }
-}
 
 /// What a press asks another application to open.
 #[cfg(feature = "web-links")]
