@@ -142,9 +142,10 @@ private final class MacGlassUnionView: NSView {
 }
 
 @MainActor func settleMacGlassUnions(
-  _ host: SessionView, _ revision: Revision, _ scene: Snapshot, _ placed: Set<UInt32>
+  _ host: SessionView, _ revision: Revision, _ scene: Snapshot, _ touched: Set<UInt32>,
+  _ placed: Set<UInt32>
 ) {
-  let changed = placed.union(glassUnionChanges(revision))
+  let changed = touched.union(placed).union(glassUnionChanges(revision))
   let unions = MacGlassUnions.on(host)
   guard unions != nil || changed.contains(where: { MacGlassUnions.key(scene, $0) != nil })
   else { return }

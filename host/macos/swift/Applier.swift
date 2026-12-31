@@ -703,7 +703,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     syncMacListShadows(self, snapshot, placementIds)
-    settleMacGlassUnions(self, revision, snapshot, touched.union(placementIds))
+    settleMacGlassUnions(self, revision, snapshot, touched, placementIds)
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
@@ -1495,7 +1495,3 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}
-@inline(__always) private func settleMacGlassUnions<T>(
-  _: T, _: Revision, _: Snapshot, _: Set<UInt32>
-) {}
-@inline(__always) func macSharesGlass<T>(_: T, _: UInt32) -> Bool { false }

@@ -1468,6 +1468,11 @@ final class SessionView: SessionViewBase {
 }
 
 @inline(__always) private func closeMacGlassUnions<T>(_: T) {}
+@inline(__always) func settleMacGlassUnions<T>(
+  _: T, _: Revision, _: Snapshot, _: Set<UInt32>, _: Set<UInt32>
+) {}
+@inline(__always) func macSharesGlass<T>(_: T, _: UInt32) -> Bool { false }
+
 @inline(__always) private func canvasCommand(_: some NSView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
 
