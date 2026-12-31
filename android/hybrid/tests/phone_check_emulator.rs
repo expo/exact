@@ -106,7 +106,7 @@ impl OwnedEmulator {
         let sys_rel = format!("system-images/{target}/{tag}/arm64-v8a/");
         assert!(
             sdk.join(&sys_rel).is_dir(),
-            "install the Android 36 Google APIs arm64 image at {}",
+            "install the Android 36.1 Google Play arm64 image or the Android 36 Google APIs arm64 image at {}",
             sdk.join(&sys_rel).display()
         );
 
@@ -423,8 +423,7 @@ fn tap(serial: &str, x: i32, y: i32) {
 }
 
 fn tap_button(serial: &str, id: &str, label_substr: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let mut swiped = false;
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         let nodes = dump_tree(serial);
         let found = find_by_id(&nodes, id).or_else(|| {
@@ -437,23 +436,24 @@ fn tap_button(serial: &str, id: &str, label_substr: &str) {
             tap(serial, x, y);
             return;
         }
-        if !swiped {
-            let _ = adb(
-                serial,
-                &[
-                    "shell", "input", "swipe", "540", "1700", "540", "700", "250",
-                ],
-            );
-            swiped = true;
-        } else {
-            let _ = adb(
-                serial,
-                &[
-                    "shell", "input", "swipe", "540", "700", "540", "1700", "250",
-                ],
-            );
-            swiped = false;
+        if nodes.is_empty() || dismiss_system_anr(serial, &nodes) {
+            continue;
         }
+        // Both direct wake buttons follow all the numbered probes. Until one is
+        // visible, another dump of the same screen is no reason to reverse direction.
+        let at_end = ["bg-refresh", "bg-process"]
+            .iter()
+            .any(|id| find_by_id(&nodes, id).is_some_and(|node| node.has_area()));
+        let (from, to) = if at_end {
+            ("700", "1700")
+        } else {
+            ("1700", "700")
+        };
+        let (ok, _, err) = adb(
+            serial,
+            &["shell", "input", "swipe", "540", from, "540", to, "250"],
+        );
+        assert!(ok, "scroll to {id}: {err}");
         thread::sleep(Duration::from_millis(300));
     }
     let last = dump_tree(serial);
@@ -650,6 +650,8 @@ fn phone_check_runs_every_service_on_android_emulator() {
     eprintln!("ANDROID timers: TIMERS OK | {timers}");
     results.push(format!("timers: TIMERS OK | {timers}"));
 
+    let (ok, _, err) = adb(serial, &["logcat", "-b", "events", "-c"]);
+    assert!(ok, "clear activity events: {err}");
     let (ok, _, err) = adb(serial, &["shell", "input", "keyevent", "KEYCODE_HOME"]);
     assert!(ok, "press Home: {err}");
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -670,7 +672,7 @@ fn phone_check_runs_every_service_on_android_emulator() {
     }
     // Resume the existing backgrounded ExactActivity (same as tapping its launcher icon) so
     // onStop -> Background and onStart -> Foreground arrive on the same session.
-    let _ = adb(
+    let (ok, out, err) = adb(
         serial,
         &[
             "shell",
@@ -686,6 +688,7 @@ fn phone_check_runs_every_service_on_android_emulator() {
             ACTIVITY,
         ],
     );
+    assert!(ok, "resume ExactActivity: {out}\n{err}");
     tap_button(serial, "life", "2. App Life");
     let life2 = wait_status(serial, "LIFE OK", Duration::from_secs(20));
     let seen = life2.split("seen=[").nth(1).unwrap_or("");
@@ -835,7 +838,11 @@ fn phone_check_runs_every_service_on_android_emulator() {
     // Probe 7: Background Tasks -> JobScheduler registration -> `cmd jobscheduler run -f` -> BG WOKE OK
     // Note: the 1ms one-shot request may already wake and complete before probe 7 returns, so
     // accept either BG REGISTERED OK or BG WOKE OK initially, then force the periodic jobId too.
-    tap_button(serial, "background", "7. Background");
+    tap_button(
+        serial,
+        "background",
+        "7. Register & Inspect Background Tasks",
+    );
     let (bg_status, bg_reg) = wait_any_status(
         serial,
         &["BG REGISTERED OK", "BG WOKE OK"],
@@ -883,7 +890,11 @@ fn phone_check_runs_every_service_on_android_emulator() {
         "LibraryBackgroundService did not log `{expected_done}`"
     );
 
-    tap_button(serial, "background", "7. Background");
+    tap_button(
+        serial,
+        "background",
+        "7. Register & Inspect Background Tasks",
+    );
     let bg_woke = wait_status(serial, "BG WOKE OK", Duration::from_secs(20));
     assert!(
         bg_woke.contains("refresh@"),

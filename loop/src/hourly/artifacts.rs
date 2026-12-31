@@ -675,6 +675,7 @@ owns_output() {
  # An override inside an owned directory keeps this row's writes isolated.
  case "$resolved" in "$private_root"*) return 0;; esac
  [ "$resolved" = "${carrier_output-}" ] && return 0
+ case "$resolved" in */app-code/*/cargo/) owns_session_product "$resolved" && return 0;; esac
  case "$resolved" in */rust-core/*) owns_session_product "$resolved" && return 0;; esac
  [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ] || return 1
  case "$resolved" in
