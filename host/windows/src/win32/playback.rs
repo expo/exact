@@ -56,6 +56,7 @@ impl Playback {
         let opened = Arc::downgrade(&signal);
         let state = Arc::new(Mutex::new(State::default()));
         state.lock().unwrap().timed = timed;
+        state.lock().unwrap().seekable = seekable;
         let shared = state.clone();
         let wake = Arc::new(wake);
         scope.spawn(move || {
@@ -419,20 +420,20 @@ impl Player {
             return Ok(());
         }
         if self.paused != paused {
-            if paused {
+            let notify = if paused {
                 self.player.Pause()?;
+                let mut state = shared.lock().unwrap();
+                state.running(self.load, false) && !state.minimized
             } else if desired() == Some(settings) {
-                if !State::start(shared, self.load, || self.player.Play())? {
+                let Some(notify) = State::start(shared, self.load, || self.player.Play())? else {
                     return Ok(());
-                }
+                };
+                notify
             } else {
                 return Ok(());
-            }
+            };
             self.paused = paused;
-            if paused {
-                shared.lock().unwrap().running(self.load, false);
-            }
-            if self.reader.is_some() {
+            if notify {
                 wake();
             }
         }

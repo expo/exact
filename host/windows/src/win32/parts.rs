@@ -144,7 +144,8 @@ impl Parts {
         paused: bool,
         wake: &dyn Fn(),
     ) -> Result<()> {
-        let (part, seek) = {
+        let first = self.length == 0;
+        let (part, seek, explicit) = {
             let mut state = shared.lock().unwrap();
             if state.load != load {
                 return Ok(());
@@ -152,9 +153,12 @@ impl Parts {
             let Some(part) = state.part else {
                 return Ok(());
             };
-            (part, state.part_seek())
+            let current = part.current.map(ticks);
+            let changed = current.filter(|_| current != self.current);
+            let (seek, explicit) = state.part_seek(first, changed);
+            self.current = current;
+            (part, seek, explicit)
         };
-        let first = self.length == 0;
         if first {
             self.length = player.PlaybackSession()?.NaturalDuration()?.Duration;
             if self.length <= 0 {
@@ -170,9 +174,6 @@ impl Parts {
                 ends += 1;
             }
         }
-        let current = part.current.map(ticks);
-        let seek = seek.or(current.filter(|_| current != self.current));
-        self.current = current;
         let mut jump = self.select(first, paused, part, seek);
         let mut stop = false;
         if !first && !self.resting && position >= self.limit && jump.is_none() {
@@ -199,7 +200,7 @@ impl Parts {
         let end = joined.unwrap_or(self.span).end;
         if let Some(at) = jump {
             self.resting = stop;
-            if !first || position != at {
+            if !first || position != at || explicit {
                 // A clock that reached its duration restarts at zero. Position
                 // its replacement before the player can deliver another frame.
                 self.clock.Pause()?;
@@ -210,7 +211,7 @@ impl Parts {
                 if state.load != load {
                     return Ok(());
                 }
-                state.part_jump(at, stop, first, seek.is_some());
+                state.part_jump(at, stop, explicit);
                 drop(state);
                 self.clock = clock;
                 self.limit = 0;
@@ -227,7 +228,7 @@ impl Parts {
             if paused && !self.paused {
                 self.clock.Pause()?;
             } else if !paused && (jump.is_some() || self.paused) {
-                resumed = State::start(shared, load, || self.clock.Resume())?;
+                resumed = State::start(shared, load, || self.clock.Resume())?.unwrap_or(false);
             }
         }
         self.paused = paused;
@@ -237,7 +238,9 @@ impl Parts {
             state.resting = self.resting;
             state.boundaries += ends;
             let stopped = (paused || self.resting) && state.running(load, false);
-            if resumed || stopped || ends > 0 || jump.is_some() || state.ready() {
+            if state.ready()
+                || !state.minimized && (resumed || stopped || ends > 0 || jump.is_some())
+            {
                 drop(state);
                 wake();
             }
