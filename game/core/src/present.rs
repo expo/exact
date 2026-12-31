@@ -136,7 +136,10 @@ pub(crate) struct Scopes {
     ordering_reads: std::cell::Cell<u64>,
     sequence_published: bool,
     epoch: u64,
+    #[cfg(not(all(test, debug_assertions)))]
     staging: exact_game_store::Staging<Run>,
+    #[cfg(all(test, debug_assertions))]
+    staging: prepare_tests::CountedStaging,
     active: Vec<usize>,
     since: Revision,
     pub(crate) settings: Option<Settings>,
@@ -618,6 +621,7 @@ impl Present<'_> {
         self.work.add(Count::LookRowsWritten, run.used as u64);
         self.scopes.drops |= run.drops;
         if !run.retains_keys() {
+            run.discard_indexed_suffix();
             self.global_edits = self.global_edits.saturating_add(1);
         }
         self.work.add(Count::ScopesRerun, 1);
@@ -657,7 +661,13 @@ impl Present<'_> {
             run.aligned = false;
         }
         run.used = 0;
-        run.index = Declarations::default();
+        if let Some(index) = &mut run.index.0 {
+            if key == u32::MAX && run.aligned && index.repeated {
+                index.repeated = false;
+            } else {
+                run.index = Declarations::default();
+            }
+        }
         // A run that aborted keeps what it staged until a cleanup clears it.
         run.drops &= !forget;
         self.scopes.drops |= run.drops;

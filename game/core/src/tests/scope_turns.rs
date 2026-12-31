@@ -350,7 +350,7 @@ fn small_declarations(seed: u8) -> bool {
         for run in sim.scopes.staging.iter() {
             builds += run.index_builds;
             if let Some(index) = &run.index.0 {
-                let storage = index.retained_storage();
+                let storage = index.rows.retained_storage();
                 bytes += std::mem::size_of_val(&**index) + storage.0;
                 allocations += 1 + storage.1;
             }

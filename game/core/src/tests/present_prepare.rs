@@ -435,7 +435,7 @@ pub(super) fn staged_bytes(s: &Scopes) -> usize {
             .iter()
             .map(|r| {
                 r.index.0.as_ref().map_or(0, |index| {
-                    std::mem::size_of_val(&**index) + index.retained_storage().0
+                    std::mem::size_of_val(&**index) + index.rows.retained_storage().0
                 }) + r.key_peak.saturating_mul(2).max(8)
                     + r.rows.capacity() * std::mem::size_of::<Declaration>()
                     + r.keys.capacity() * std::mem::size_of::<RowKey>()
@@ -873,44 +873,89 @@ mod values;
 #[path = "present_reads.rs"]
 mod reads;
 
+// Count reads of staging between the last scope and the mutable borrow
+// that orders the batch. An extra pass to find edited globals falls here.
+#[cfg(debug_assertions)]
+#[derive(Clone, Default)]
+pub(super) struct CountedStaging {
+    rows: exact_game_store::Staging<super::Run>,
+    counting: bool,
+    reads: Cell<usize>,
+}
+
+#[cfg(debug_assertions)]
+impl std::ops::Deref for CountedStaging {
+    type Target = exact_game_store::Staging<super::Run>;
+    fn deref(&self) -> &Self::Target {
+        if self.counting {
+            self.reads.set(self.reads.get() + 1);
+        }
+        &self.rows
+    }
+}
+
+#[cfg(debug_assertions)]
+impl std::ops::DerefMut for CountedStaging {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.counting = false;
+        &mut self.rows
+    }
+}
+
 #[cfg(debug_assertions)]
 #[test]
-fn entity_publication_visits_each_active_scope_once_for_commit() {
+fn entity_publication_does_not_scan_active_scopes_for_global_edits() {
     let mut sim = harness();
-    let draw = |w: &Read, p: &mut Present, _: &Settings| {
-        p.each_always::<Member>(w, |e, _, out| {
-            out.look(Seen(e.index));
+    let draw = |sim: &mut Harness| {
+        sim.scopes.reset();
+        drive(sim, |w, p, _| {
+            p.each_always::<Member>(w, |e, _, out| {
+                out.look(Seen(e.index));
+            });
+            p.scopes.staging.reads.set(0);
+            p.scopes.staging.counting = true;
         });
+        (
+            sim.scopes.staging.reads.get(),
+            sim.scopes.work().scope_slots,
+        )
     };
-    drive(&mut sim, draw);
-    let first = sim.scopes.work().scope_slots;
+    let first = draw(&mut sim);
     let arrivals = sim
         .sim
         .edit(|w| (3..24).map(|_| w.spawn(Member)).collect::<Vec<_>>());
-    sim.scopes.reset();
-    drive(&mut sim, draw);
-    let added = sim.scopes.work().scope_slots;
+    let added = draw(&mut sim);
     sim.sim.edit(|w| {
         for entity in arrivals {
             w.despawn(entity);
         }
     });
-    sim.scopes.reset();
-    drive(&mut sim, draw);
-    assert_eq!((first, added, sim.scopes.work().scope_slots), (3, 24, 24));
+    assert_eq!([first, added, draw(&mut sim)], [(0, 3), (0, 24), (0, 24)]);
 }
 
 #[cfg(debug_assertions)]
 #[test]
 fn repeated_looks_preserve_the_published_sequence() {
     for n in [128u32, 1024] {
-        for indexed in [false, true] {
+        for repeats in [1, 2, 3, n + 1] {
+            let first = Cell::new(0u32);
             let mut sim = harness();
             let draw = |_: &Read, p: &mut Present, _: &Settings| {
                 p.global(|out| {
-                    for i in 0..=n {
+                    let last = n - u32::from(repeats == 3 && first.get() == 0);
+                    for i in 0..=last {
                         out.instance(&i).look(Seen(i));
-                        if i == 0 || indexed && (i == 83 || i == n) {
+                        if repeats == 1 && i == 0 || repeats == 3 && [0, 83, n].contains(&i) {
+                            out.instance(&i).look(Seen(n + 1));
+                        }
+                    }
+                    if repeats == 2 {
+                        for i in [first.get(), n] {
+                            out.instance(&i).look(Seen(n + 1));
+                        }
+                    }
+                    if repeats == n + 1 {
+                        for i in 0..=n {
                             out.instance(&i).look(Seen(n + 1));
                         }
                     }
@@ -918,19 +963,26 @@ fn repeated_looks_preserve_the_published_sequence() {
             };
             drive(&mut sim, draw);
             let builds = sim.scopes.staging[0].index_builds;
+            first.set(1);
+            if repeats == 3 {
+                // Append a row beyond the indexed prefix and replace it immediately.
+                sim.scopes.settings = None;
+                drive(&mut sim, draw);
+            }
             sim.scopes.settings = None;
             sim.scopes.reset();
             drive(&mut sim, draw);
             let run = &sim.scopes.staging[0];
             assert_eq!(run.used, n as usize + 1);
             assert_eq!(sim.scopes.work().judgments, 0);
-            assert_eq!(run.index_builds - builds, usize::from(indexed));
+            assert_eq!(sim.scopes.work().lookups, u64::from(n + 1 + repeats));
+            assert_eq!(run.index_builds, builds);
             let replaced = sim
                 .looks
                 .instances::<Seen>()
                 .filter(|(_, v)| v.0 == n + 1)
                 .count();
-            assert_eq!(replaced, if indexed { 3 } else { 1 });
+            assert_eq!(replaced, repeats as usize);
         }
     }
 }
