@@ -27,24 +27,21 @@ pub fn render_info_plist_with_fonts(
     has_bundled_fonts: bool,
 ) -> Result<String, String> {
     let mut titles = String::new();
-    menu_titles(
-        &mut titles,
-        "ExactMenuTitles",
-        &config.lang,
-        !config.documents.is_empty(),
-    );
+    menu_titles(&mut titles, "ExactMenuTitles", &config.lang, config);
     render(config, has_bundled_fonts, &titles, &[])
 }
 
 /// The standard menu titles in `lang`, unless they are the English ones.
-fn menu_titles(xml: &mut String, key: &str, lang: &str, packages: bool) {
+fn menu_titles(xml: &mut String, key: &str, lang: &str, config: &MacosAppConfig) {
     let titles = crate::menu_titles::for_language(lang);
     if !titles.is_empty() {
         writeln!(xml, "  <key>{}</key>\n  <dict>", xml_escape(key)).unwrap();
         for (name, title) in titles {
-            string_entry(xml, name, title);
+            if *name != "Zoom" || config.has_ideal_size() {
+                string_entry(xml, name, title);
+            }
         }
-        if packages {
+        if !config.documents.is_empty() {
             for (name, title) in crate::menu_titles::package_titles(lang) {
                 string_entry(xml, name, title);
             }
@@ -58,7 +55,7 @@ fn localized_menu_titles(
     xml: &mut String,
     plan: &exact_plan::Plan,
     tables: &[&str],
-    packages: bool,
+    config: &MacosAppConfig,
 ) {
     let translated = |table: &&str| !crate::menu_titles::for_language(table).is_empty();
     if !tables.iter().any(translated) {
@@ -71,7 +68,7 @@ fn localized_menu_titles(
     xml.push_str("  </array>\n");
     xml.push_str("  <key>ExactMenuTitles</key>\n  <dict>\n");
     for table in tables {
-        menu_titles(xml, table, table, packages);
+        menu_titles(xml, table, table, config);
     }
     xml.push_str("  </dict>\n");
     if plan.chooses_locale() {
@@ -129,10 +126,9 @@ pub(crate) fn render_plan_plist(
             string_entry(&mut menus, key, value);
         }
     }
-    let documents = !config.documents.is_empty();
     match crate::menu_titles::languages(plan, &config.lang).as_slice() {
-        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang, documents),
-        tables => localized_menu_titles(&mut menus, plan, tables, documents),
+        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang, config),
+        tables => localized_menu_titles(&mut menus, plan, tables, config),
     }
     let mut config = config.clone();
     packages.list_service_types(&mut config.info_keys);
@@ -390,15 +386,24 @@ pub(crate) fn bundle_entitlements_with_extra(
 fn menu_titles_keep_the_whole_table_name_for_language_matching() {
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let mut xml = String::new();
-    localized_menu_titles(&mut xml, &plan, &["en", "fr"], true);
+    let plain_config = MacosAppConfig::defaults_for("sample");
+    let mut plain = String::new();
+    menu_titles(&mut plain, "ExactMenuTitles", "ja", &plain_config);
+    let config = MacosAppConfig::parse_json(
+        r#"{"host":{"macos":{
+            "document":{"name":"Lesson","type":"org.example.lesson","extension":"lesson"},
+            "window":{"idealWidth":900,"idealHeight":700}
+        }}}"#,
+        "sample",
+    )
+    .unwrap();
+    localized_menu_titles(&mut xml, &plan, &["en", "fr"], &config);
     assert!(xml.is_empty());
-    localized_menu_titles(&mut xml, &plan, &["en", "ja-u-hc-h23"], true);
+    localized_menu_titles(&mut xml, &plan, &["en", "ja-u-hc-h23"], &config);
     assert!(!xml.contains("CFBundleLocalizations"));
     assert!(xml.contains("<string>ja-u-hc-h23</string>"));
     assert!(xml.contains("<key>ja-u-hc-h23</key>"));
-    let mut plain = String::new();
-    menu_titles(&mut plain, "ExactMenuTitles", "ja", false);
-    for title in ["新規", "複製", "保存した状態に戻す…"] {
+    for title in ["新規", "複製", "保存した状態に戻す…", "拡大／縮小"] {
         assert!(!plain.contains(&format!("<string>{title}</string>")));
         assert!(
             xml.contains(&format!("<string>{title}</string>")),

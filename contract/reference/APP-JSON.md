@@ -1562,12 +1562,25 @@ Admission refuses the setting in an app without a Swift module. See [how to save
 
 ### macOS window size
 
-All four dimensions in `host.macos.window` measure the content area in points. A standard title bar takes additional space above it.
+The dimensions in `host.macos.window` measure the content area in points. A standard title bar takes additional space above it.
 
 - `width` and `height` set the main window's opening size. They default to 900 by 640.
 - `minWidth` and `minHeight` set the minimum size for the main window. They default to 320 by 240. A window opened by name, including Settings, uses the same values unless its entry in `named` sets its own `minWidth` or `minHeight`.
+- `idealWidth` and `idealHeight` set the size for **Window → Zoom**. Omit both to keep the system default. Zoom fits the window inside the current display’s visible area. Choose Zoom again to return to the previous size and position.
 
-Each dimension must be positive. The minimum width and height cannot exceed the corresponding opening dimensions.
+Each dimension must be positive. The minimum must fit both the opening size and any ideal size.
+
+This window opens at 600 by 500 points and zooms to 900 by 700. You can still resize it wider.
+
+```json
+{
+  "host": {
+    "macos": {
+      "window": { "width": 600, "height": 500, "idealWidth": 900, "idealHeight": 700 }
+    }
+  }
+}
+```
 
 To give Settings its own content size, add this object under `host.macos.window` and open it with `link href="/settings" target="settings"`.
 
@@ -1579,7 +1592,7 @@ To give Settings its own content size, add this object under `host.macos.window`
 }
 ```
 
-Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
+Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. After inheritance, a named window must have both ideal dimensions or neither. Settings still disables Zoom. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
 When you reopen a [named window](../../docs/site/pages/windows.md#window-size-and-relaunch), including Settings, Exact restores its position and size from when the window closed or the app quit. The minimum dimensions still apply. Exact skips saving a window in full screen, a window in a tab group or one that closes before its first page appears. It ignores a saved frame that lies entirely outside the visible area of every connected display.
 
