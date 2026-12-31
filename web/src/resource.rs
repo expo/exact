@@ -1004,12 +1004,8 @@ impl<'a> NodeContext<'a> {
             press = crate::modules::handler(plan, &h, event, press)?;
             if node.handlers.len > 1 {
                 let mut event = events::node_event(plan, node_id, h.event);
-                if scope.flat
-                    && shape.is_none()
-                    && plan.facts.release_single_session
-                    && !plan.facts.tx_split
-                    && !census.data_regions
-                {
+                let shares = shape.is_none() && !census.data_regions;
+                if scope.flat && shares && crate::shapes::shares_literals(plan) {
                     event = census.view_functions.literal(&event);
                 }
                 let focus = std::mem::take(&mut within);

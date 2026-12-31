@@ -1140,8 +1140,7 @@ fn a_provider_without_module_addresses_publishes_none_of_modules_web() {
 
 #[test]
 fn editing_the_app_module_keeps_the_client_shell_script() {
-    let (_temp, mut request) = crate::regressions_tests::fixture(
-        r#"routes nav:
+    const SOURCE: &str = r#"routes nav:
   home "/"
     item "/items/:id"
 component App:
@@ -1150,13 +1149,26 @@ component App:
     column:
       text top(nav).url
       text title
-"#,
-    );
+"#;
+    let (_temp, mut request) = crate::regressions_tests::fixture(SOURCE);
     request.development = false;
     let dir = request.app.join("modules/web");
     fs::create_dir_all(&dir).unwrap();
+    // A request with constant arguments leaves in a script of its own.
+    let feed = "source feed() -> Item:\n  url \"https://api.example/feed\"\n";
+    let asks = SOURCE
+        .replace(
+            "component",
+            &format!("type Item = {{ id: string }}\n{feed}component"),
+        )
+        .replace(
+            "  view:",
+            "  resource item = feed() as shape Item else empty()\n  view:",
+        )
+        + "      text item.id\n";
     // Threads project the documents of a site with many entries.
-    for entries in [0, 20] {
+    for (source, entries) in [(SOURCE, 0), (SOURCE, 20), (asks.as_str(), 0)] {
+        fs::write(request.app.join("app.contract"), source).unwrap();
         let urls: Vec<_> = (0..entries).map(|i| format!("/items/{i}")).collect();
         let manifest = serde_json::json!({
             "app": {"id": "dev.exact.test", "name": "Test"},
@@ -1186,6 +1198,8 @@ component App:
             for (_, html) in pages {
                 let html = std::str::from_utf8(html).unwrap();
                 assert!(html.contains(&script));
+                let early = html.contains("<script data-exact-route-requests>");
+                assert_eq!(early, source != SOURCE);
                 assert!(html.contains(&format!(r#" data-exact-module="/{module}""#)));
                 count += 1;
             }

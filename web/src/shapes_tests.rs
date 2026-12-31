@@ -472,6 +472,37 @@ fn repeated_converters_keep_each_argument_and_its_own_result() {
 }
 
 #[test]
+fn a_release_page_writes_the_converter_of_its_records_once() {
+    let mut source = String::from(
+        r#"type Reading = { channel: number, label: string }
+component App:
+  state tick = 0
+  mutation result as shape number
+  action update:
+    if tick == 0:
+      send result = submit(Reading(channel=0, label="Start"))
+"#,
+    );
+    for i in 1..60 {
+        source.push_str(&format!(
+            "    elif tick == {i}:\n      send result = submit(Reading(channel={i}, label=\"Room {i}\"))\n"
+        ));
+    }
+    // Only a page with at least 48 rows or elements shares its literals.
+    source.push_str(
+        "  view:\n    column:\n      button \"Send\" press=update\n      \
+         for i in range(48) key=i:\n        text i.toString()\n",
+    );
+    let app = app(&source);
+    let submit = "type Reading = { channel: number, label: string };\n\
+        export function submit(r: Reading): number { return r.channel; }\n";
+    std::fs::write(app.path().join("app.ts"), submit).unwrap();
+    let page = document(&app, false);
+    assert_eq!(page.matches(r#""label":v[1]"#).count(), 1);
+    assert!(page.contains("Room 59") && !page.contains('\0'));
+}
+
+#[test]
 fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
     let body = format!(
         r#"var $0=routeLocal(7,k).value+1;
