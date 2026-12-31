@@ -775,6 +775,8 @@ impl Program {
             ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             #[cfg(feature = "surfaces")]
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "controls")]
+            ("showPicker", 1) => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
             #[cfg(feature = "motion")]

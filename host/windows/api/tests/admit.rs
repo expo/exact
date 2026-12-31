@@ -825,19 +825,30 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         app,
         "Windows does not run `reload` with these arguments yet."
     );
-    let picker = refused(&plan(
-        r#"component App:
-  action choose:
-    showPicker("docs")
-  view:
-    column:
-      button "Import" press=choose
-      input id="docs" type="file" aria-label="Documents"
-"#,
-    ));
-    assert!(picker.contains("command.showPicker"), "{picker}");
     let zoom = using("setPageZoom(1.5)");
     assert_eq!(zoom, "Windows does not run the command `setPageZoom` yet.");
+}
+
+#[test]
+fn show_picker_opens_a_file_input_alone() {
+    let page = |ids: &str, input: &str| {
+        plan(&format!(
+            "component App:\n  state more = false\n  action choose:\n    showPicker({ids})\n  view:\n    column:\n      button \"Import\" press=choose\n      {input}\n      input id=\"day\" type=\"color\" value=\"#123456\" aria-label=\"Tint\"\n"
+        ))
+    };
+    let file = "input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"";
+    let runner = admit(&page("\"docs\"", file), &App::default());
+    assert_eq!(runner.unwrap(), Runner::Standard);
+    let select =
+        "select id=\"docs\" value=\"a\" aria-label=\"Kind\":\n        option \"A\" value=\"a\"";
+    for (ids, input) in [
+        ("\"docs\"", select),
+        ("\"day\"", file),
+        ("more ? \"docs\" : \"day\"", select),
+    ] {
+        let message = refused(&page(ids, input));
+        assert!(message.contains("`input type=\"file\"`"), "{message}");
+    }
 }
 
 /// The plain program names few of the characters that a person types.
