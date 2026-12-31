@@ -34,6 +34,8 @@ impl Frame {
 #[derive(Default)]
 pub(super) struct FrameData {
     leaves: Cell<bool>,
+    /// The last Tab that the page got. It can leave the page later, without a key.
+    key: RefCell<Option<Event>>,
 }
 
 #[glib::object_subclass]
@@ -67,8 +69,14 @@ impl WidgetImpl for FrameData {
         if self.leaves.replace(true) {
             return false;
         }
+        let key = self.key.take();
         window.emit_by_name::<()>("move-focus", &[&direction]);
         self.leaves.set(false);
+        // Another page needs the key to reach its first or last field.
+        if let Some(key) = key.filter(|_| page(&window).is_some() && !self.holds_focus(&window)) {
+            #[allow(deprecated)] // GTK has no other call for this.
+            WidgetExt::display(&window).put_event(&key);
+        }
         true
     }
 }
@@ -82,6 +90,13 @@ impl FrameData {
 /// The page that has the focus.
 fn page(window: &Window) -> Option<Widget> {
     GtkWindowExt::focus(window).filter(|w| w.parent().is_some_and(|w| w.is::<Frame>()))
+}
+
+/// Keep the key that `page` gets.
+fn keep(page: &Widget, key: Option<Event>) {
+    if let Some(frame) = page.parent().and_downcast::<Frame>() {
+        frame.imp().key.replace(key);
+    }
 }
 
 /// The direction of a key that moves the focus.
@@ -101,32 +116,17 @@ fn direction(key: Key, modifiers: ModifierType) -> Option<DirectionType> {
 
 /// Give a page the key that brings the focus to it, which then goes to its first or last field.
 pub(super) fn traversal(window: &Window) {
-    // The last Tab of a page. WebKit moves the focus out of the page later, without a key.
-    let passed = Rc::new(RefCell::new(None::<Event>));
-    let next = passed.clone();
-    window.connect_focus_widget_notify(move |window| {
-        if GtkWindowExt::focus(window).is_none() {
-            return;
-        }
-        if let Some(event) = next.take().filter(|_| page(window).is_some()) {
-            #[allow(deprecated)] // GTK has no other call for this.
-            WidgetExt::display(window).put_event(&event);
-        }
-    });
-    let pointer = gtk4::GestureClick::builder().button(0).build();
-    pointer.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    let pressed = passed.clone();
-    pointer.connect_pressed(move |_, _, _, _| drop(pressed.take()));
-    window.add_controller(pointer);
     // Below the window, so that an action of the app that hears the key can cancel it, even when
     // the first page appears after the window opens.
     if let Some(content) = window.child() {
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        keys.connect_key_pressed(move |keys, key, _, modifiers| {
+        keys.connect_key_pressed(|keys, key, _, modifiers| {
             let window = keys.widget().and_then(|w| w.root().and_downcast());
-            let leaves = direction(key, modifiers).and(window.as_ref().and_then(page));
-            passed.replace(leaves.and(keys.current_event()));
+            if let Some(page) = window.as_ref().and_then(page) {
+                let tab = direction(key, modifiers).and(keys.current_event());
+                keep(&page, tab);
+            }
             glib::Propagation::Proceed
         });
         content.add_controller(keys);
@@ -141,6 +141,7 @@ pub(super) fn traversal(window: &Window) {
         let before = page(&window);
         window.emit_by_name::<()>("move-focus", &[&direction]);
         if let Some(page) = page(&window).filter(|page| Some(page) != before.as_ref()) {
+            keep(&page, keys.current_event());
             keys.forward(&page);
         }
         glib::Propagation::Stop

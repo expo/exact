@@ -62,6 +62,8 @@ pub(super) struct Shown {
     hidden: Vec<Widget>,
     /// The member that had the focus last. A group behind a dialog keeps it.
     last: Option<Node>,
+    /// A dialog covers the group.
+    behind: bool,
 }
 
 impl Shown {
@@ -96,6 +98,9 @@ pub(super) struct Groups {
     pub(super) places: places::Places,
     #[cfg(test)]
     pub scans: Cell<usize>,
+    /// Searches for the last member of a group that shows again.
+    #[cfg(test)]
+    pub returns: Cell<usize>,
 }
 
 impl Groups {
@@ -162,6 +167,7 @@ impl Groups {
             let before = old.iter().position(|g| node(g.owner) == node(owner));
             let before = before.map(|at| old.swap_remove(at));
             let last = before.as_ref().and_then(|g| g.last);
+            let behind = !native.widget.is_sensitive();
             let mut next = Shown {
                 owner,
                 keys,
@@ -170,9 +176,13 @@ impl Groups {
                 hidden: group.hidden.iter().map(widget).collect(),
                 group,
                 last,
+                behind,
             };
             // Its `visibility` can have hidden the last member behind a dialog.
-            if let (Some(before), Some(at)) = (&before, last) {
+            let returns = before.as_ref().filter(|g| g.behind && !behind);
+            if let (Some(before), Some(at)) = (returns, last) {
+                #[cfg(test)]
+                self.returns.set(self.returns.get() + 1);
                 if next.position(at).is_none() {
                     next.last = before
                         .nearest(at, |at| next.position(*at).is_some())
@@ -181,11 +191,12 @@ impl Groups {
             }
             // A group behind a dialog has no stops. The last ones tell the neighbour of a member
             // that goes.
-            shown.push(match before.filter(|_| !native.widget.is_sensitive()) {
+            shown.push(match before.filter(|_| behind) {
                 Some(before) => Shown {
                     owner,
                     keys,
                     rtl,
+                    behind,
                     ..before
                 },
                 None => next,

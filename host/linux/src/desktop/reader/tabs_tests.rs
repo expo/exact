@@ -37,6 +37,7 @@ const COLUMNS: &str = r#"component App:
             button "Two"
           column width=240:
             button "Three"
+            iframe id="bare" "/bare.html" sandbox="allow-scripts" message=heard width="100%"
             iframe id="inner" "/inner.html" sandbox="allow-scripts" message=heard width="100%"
             button "Four"
 "#;
@@ -46,6 +47,10 @@ const FIELDS: &str = r#"<style>body{margin:0;height:60px}input{display:block;hei
 let count = 0;
 const tell = field => parent.postMessage(`NAME-${field} ${++count}`, "*");
 </script>"#;
+
+/// Runs scripts and has nothing that takes the focus, so Tab passes over it.
+const BARE: &str =
+    "<style>body{margin:0;height:60px}</style>Words<script>document.title = 1</script>";
 
 /// Press a key until the focus has been at each of `stops`. A field of a document is one of the
 /// names that end with `-A` or `-B`, and "plain" is the document without a control.
@@ -77,6 +82,7 @@ async fn visits(window: &Window, key: &str, stops: &[&str]) {
 fn tab_goes_through_documents_in_the_order_of_the_page() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("plain.html"), MAIL).unwrap();
+    std::fs::write(root.path().join("bare.html"), BARE).unwrap();
     for name in ["one", "two", "inner"] {
         let page = FIELDS.replace("NAME", name);
         std::fs::write(root.path().join(format!("{name}.html")), page).unwrap();
@@ -116,9 +122,9 @@ fn tab_goes_through_documents_in_the_order_of_the_page() {
             .downcast::<gtk4::Button>()
             .unwrap()
             .emit_clicked();
-        until("the document of the dialog", || {
+        until("the documents of the dialog", || {
             let shown = readers(&window);
-            shown.len() == 4 && shown.iter().all(|w| w.height() == 60)
+            shown.len() == 5 && shown.iter().all(|w| w.height() == 60)
         })
         .await;
         around(&["One", "Two", "Three", "inner-A", "inner-B", "Four", "Back"]).await;
