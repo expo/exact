@@ -246,7 +246,8 @@ impl Window {
         let Region::Ready(crop) = receipt::region(&held, id, rect)? else {
             return Ok(None);
         };
-        self.on_desktop(held.window, move |hwnd| Ok(picture(hwnd, crop)))
+        let drawn = (!held.bitmap).then(|| self.data.path().join("picture"));
+        self.on_desktop(held.window, move |hwnd| Ok(picture(hwnd, crop, drawn)))
             .unwrap_or_else(|why| Err(unread(&why)))
             .map(Some)
     }
@@ -256,8 +257,9 @@ fn unread(why: &str) -> Problem {
     Problem::Incomplete(format!("Windows gave no picture of the window: {why}"))
 }
 
-/// Copy a part of the client area as the window's own bitmap has it, with its child windows.
-fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, Problem> {
+/// Copy a part of the client area as the window's own bitmap has it, with its child windows. `drawn` is the
+/// file with what is under these, of a window whose bitmap lacks it.
+fn picture(hwnd: HWND, crop: Crop, drawn: Option<PathBuf>) -> Result<Shot, Problem> {
     let failed = |what: &str| unread(&format!("{what}: {}", io::Error::last_os_error()));
     // SAFETY: `on_desktop` has checked the window and gives this thread to the copy alone. The
     // bitmap outlives the slice, and each object is freed once.
@@ -291,11 +293,19 @@ fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, Problem> {
                 PrintWindow(hwnd, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0 && GdiFlush() != 0;
             let shot = if printed {
                 let (width, height) = (width as usize, height as usize);
-                let rows = std::slice::from_raw_parts(bits.cast::<u32>(), width * height);
-                receipt::cut(rows, width, crop).map(|rgb| Shot {
-                    width: crop.size.0,
-                    rgb,
-                })
+                let rows = std::slice::from_raw_parts_mut(bits.cast::<u32>(), width * height);
+                let whole = drawn.map_or(Ok(()), |file| {
+                    let drawn = fs::read(file).map_err(|e| e.to_string())?;
+                    let children = Children::of(hwnd)?;
+                    receipt::under(rows, width, &drawn, |x, y| children.cover(x, y))
+                });
+                whole
+                    .map_err(|why| unread(&why))
+                    .and_then(|()| receipt::cut(rows, width, crop))
+                    .map(|rgb| Shot {
+                        width: crop.size.0,
+                        rgb,
+                    })
             } else {
                 Err(failed("PrintWindow"))
             };
@@ -305,6 +315,55 @@ fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, Problem> {
         DeleteObject(bitmap);
         DeleteDC(dc);
         shot
+    }
+}
+
+/// The part of a client area that child windows show.
+struct Children(HRGN);
+
+impl Children {
+    /// # Safety
+    /// The window outlives the call.
+    unsafe fn of(hwnd: HWND) -> Result<Self, String> {
+        unsafe extern "system" fn add(child: HWND, all: LPARAM) -> windows_sys::core::BOOL {
+            let all = all as HRGN;
+            let mut edges = RECT::default();
+            if IsWindowVisible(child) == 0 || GetWindowRect(child, &mut edges) == 0 {
+                return 1;
+            }
+            let mut corner = POINT {
+                x: edges.left,
+                y: edges.top,
+            };
+            ScreenToClient(GetAncestor(child, GA_ROOT), &mut corner);
+            let own = CreateRectRgn(0, 0, 0, 0);
+            if GetWindowRgn(child, own) == RGN_ERROR {
+                let (width, height) = (edges.right - edges.left, edges.bottom - edges.top);
+                SetRectRgn(own, 0, 0, width, height);
+            }
+            OffsetRgn(own, corner.x, corner.y);
+            CombineRgn(all, all, own, RGN_OR);
+            DeleteObject(own);
+            1
+        }
+        let all = CreateRectRgn(0, 0, 0, 0);
+        if all.is_null() {
+            return Err(io::Error::last_os_error().to_string());
+        }
+        EnumChildWindows(hwnd, Some(add), all as LPARAM);
+        Ok(Self(all))
+    }
+
+    fn cover(&self, x: usize, y: usize) -> bool {
+        // SAFETY: The region is this value's own.
+        unsafe { PtInRegion(self.0, x as i32, y as i32) != 0 }
+    }
+}
+
+impl Drop for Children {
+    fn drop(&mut self) {
+        // SAFETY: As above.
+        unsafe { DeleteObject(self.0) };
     }
 }
 

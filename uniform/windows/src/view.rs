@@ -233,6 +233,58 @@ impl<P: Encoded> View<P> {
     /// Draws what changed, if the window takes a frame. Whether to call it again soon though no frame of the
     /// host comes. Fails when the GPU draws no more: another view can then take the place of this one.
     pub fn refresh(&mut self) -> Result<bool, String> {
+        self.receive();
+        // A window can be too small for a pixel.
+        self.changed &= self.has_pixels();
+        if self.changed && self.host.is_ready(0)? {
+            let scrolled = |node: u32| self.scrolled.get(&node).copied().unwrap_or_default();
+            let (of, stages, turned) =
+                ((self.size, self.scale), &mut self.stages, &mut self.turned);
+            let lacks = self.host.show(of, stages, turned, &scrolled)?;
+            self.ask(lacks);
+            self.changed = false;
+        }
+        Ok(self.waits() || self.changed)
+    }
+
+    /// The pixels that the window shows, each `[r, g, b, a]`, without its child windows, and how many a row has.
+    /// None while it waits for one of its pictures.
+    pub fn picture(&mut self) -> Result<Option<(u32, Vec<u8>)>, String> {
+        self.receive();
+        if !self.has_pixels() {
+            return Ok(Some((0, vec![])));
+        }
+        let scrolled = |node: u32| self.scrolled.get(&node).copied().unwrap_or_default();
+        let (of, stages, turned) = ((self.size, self.scale), &mut self.stages, &mut self.turned);
+        let (pixels, lacks) = self.host.picture(of, stages, turned, &scrolled)?;
+        self.ask(lacks);
+        Ok((!self.waits()).then_some((self.size.width, pixels)))
+    }
+
+    fn has_pixels(&self) -> bool {
+        self.size.width != 0 && self.size.height != 0 && !self.stages.is_empty()
+    }
+
+    /// Whether pictures that it shows are being decoded.
+    fn waits(&self) -> bool {
+        let mut all = self.stages.iter().chain(&self.turned);
+        all.any(|stage| !stage.asked.is_empty())
+    }
+
+    /// Has the pictures decoded that a frame lacks.
+    fn ask(&mut self, lacks: Vec<(Level, Vec<RasterKey>)>) {
+        for (level, wanted) in lacks {
+            let mut all = self.stages.iter_mut().chain(&mut self.turned);
+            let there = wanted.iter().filter(|key| self.workers.has(key));
+            if let Some(stage) = all.find(|stage| stage.level == level) {
+                stage.asked.extend(there);
+            }
+            self.workers.ask(wanted);
+        }
+    }
+
+    /// Takes the pictures that are decoded.
+    fn receive(&mut self) {
         let (host, stages, turned) = (&mut self.host, &mut self.stages, &mut self.turned);
         self.workers.give(GIVEN, |key, pixels| {
             let all = stages.iter_mut().chain(turned.iter_mut());
@@ -244,26 +296,6 @@ impl<P: Encoded> View<P> {
                 }
             }
         });
-        // A window can be too small for a pixel.
-        self.changed &= self.size.width != 0 && self.size.height != 0 && !stages.is_empty();
-        if self.changed && host.is_ready(0)? {
-            let scrolled = |node: u32| self.scrolled.get(&node).copied().unwrap_or_default();
-            let of = (self.size, self.scale);
-            for (level, wanted) in host.show(of, stages, turned, &scrolled)? {
-                let mut all = stages.iter_mut().chain(turned.iter_mut());
-                let there = wanted.iter().filter(|key| self.workers.has(key));
-                if let Some(stage) = all.find(|stage| stage.level == level) {
-                    stage.asked.extend(there);
-                }
-                self.workers.ask(wanted);
-            }
-            self.changed = false;
-        }
-        let waits = stages
-            .iter()
-            .chain(turned.iter())
-            .any(|stage| !stage.asked.is_empty());
-        Ok(waits || self.changed)
     }
 
     /// Waits at most `ms` until the window takes another frame, or for the next refresh if it does already.
