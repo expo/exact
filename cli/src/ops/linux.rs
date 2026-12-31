@@ -711,6 +711,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::videos::used(plan)
         || api::reads_with_headers(plan)
         || api::reads_formats(plan)
+        || plan.takes_event_record(exact_plan::EventKind::Contextmenu, 0)
         || exact_core_plan::uses_motion_results(plan)
 }
 

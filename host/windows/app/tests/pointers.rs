@@ -1080,5 +1080,52 @@ fn seeded_a_context_menu_says_where_and_how_it_was_asked() {
             "off 8,23 30,20 2 0 0 mouse",
             "after a scroll"
         );
+        // The button lies from -3 to 17, and a key asks in the part that shows.
+        send(&mut display, [Context(None, NONE, PointerType::Mouse)]);
+        assert_eq!(
+            display.host.text("log").unwrap(),
+            "open 30,11.5 52,8.5 -1 0 0 mouse"
+        );
+    }
+}
+
+#[test]
+fn seeded_a_waiting_context_menu_does_not_reach_a_replacement() {
+    let source = |after: &str| {
+        format!(
+            r#"component App:
+  state log = "none"
+  state old = true
+  action ask(what: string):
+    log = what
+  action change:
+    old = false
+  view:
+    column align-items="start" width=200 height=200:
+      if old:
+        box width=100 height=40 contextmenu=ask("old")
+      if !old:
+        {after}
+      text log testId="log" position="absolute" top=140 left=0
+      button press=change testId="change" position="absolute" top=180 left=0 width=40 height=20:
+        text "x"
+"#
+        )
+    };
+    let bodies = [
+        r#"box width=100 height=40 contextmenu=ask("new")"#,
+        r#"box width=60 height=30 contextmenu=ask("new")"#,
+    ];
+    for body in bodies {
+        let mut display = open(&source(body));
+        let waiting = Context(Some((20, 20)), NONE, PointerType::Mouse);
+        let late = display.targets().capture(waiting);
+        let change = display.host.find("change").unwrap();
+        display.host.set_focus(Some(change));
+        send(&mut display, [Stroke("Enter", NONE, false)]);
+        assert!(display.deliver(late, |frame, _| Ok(frame)).unwrap());
+        assert_eq!(display.host.text("log").unwrap(), "none", "{body}");
+        send(&mut display, [waiting]);
+        assert_eq!(display.host.text("log").unwrap(), "new", "{body}");
     }
 }

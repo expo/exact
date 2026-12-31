@@ -180,10 +180,9 @@ pub(super) fn watch_context(
             }
             let touch = pointer == PointerType::Touch;
             let hit = picked?;
-            let path = std::iter::successors(Some(hit.clone()), |w| w.parent());
-            let outside = widget.parent();
-            let mut inside = path.take_while(|w| Some(w) != outside.as_ref());
-            if touch && inside.any(|w| named(&w, gesture::HOLDS)) {
+            // As on Android, a gesture around the menu keeps the finger too.
+            let mut path = std::iter::successors(Some(hit.clone()), |w| w.parent());
+            if touch && path.any(|w| named(&w, gesture::HOLDS)) {
                 return None;
             }
             gesture::claim(gesture, &hit);
@@ -252,7 +251,9 @@ pub(super) fn watch_context(
             // A field is inside the widget of its element.
             let mut around = std::iter::successors(Some(focus.clone()), |w| w.parent());
             let (node, shown) = around.find_map(|w| Some((native::node(&w)?.0, w)))?;
-            let middle = native::aim::bounds(&shown)?.center();
+            // A control that is scrolled away keeps its menu.
+            let visible = native::aim::viewport(&window).and_then(|page| visible(&shown, &page));
+            let middle = visible.or_else(|| native::aim::bounds(&shown))?.center();
             // A browser reports no modifier for Shift+F10 either.
             let mut at = crate::Held::NONE.release([middle.x(), middle.y()], None, 1);
             at.modifiers = native::aim::locks(WidgetExt::display(&owner).default_seat());
@@ -290,15 +291,20 @@ pub(in crate::desktop) fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> 
     Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
 }
 
-/// Where `widget` lies in `root`, while some of it shows in every port around it.
-fn showing(widget: &Widget, root: &Widget) -> Option<[i32; 4]> {
+/// The part of `widget` in `root` that every port around it shows.
+fn visible(widget: &Widget, root: &Widget) -> Option<graphene::Rect> {
     let around = std::iter::successors(widget.parent(), |w| w.parent()).take_while(|w| w != root);
     let ports = around.filter(|w| w.overflow() == gtk4::Overflow::Hidden);
     let mut shown = widget.compute_bounds(root)?;
     for port in ports.chain([root.clone()]) {
         shown = shown.intersection(&port.compute_bounds(root)?)?;
     }
-    (widget.is_mapped() && shown.area() > 0.).then(|| bounds(widget, root))?
+    (widget.is_mapped() && shown.area() > 0.).then_some(shown)
+}
+
+/// Where `widget` lies in `root`, while some of it shows in every port around it.
+fn showing(widget: &Widget, root: &Widget) -> Option<[i32; 4]> {
+    visible(widget, root).and_then(|_| bounds(widget, root))
 }
 
 /// Give the focus back, with the caret where it was in a field.

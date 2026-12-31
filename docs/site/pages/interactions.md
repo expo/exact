@@ -912,7 +912,7 @@ Without a bound menu, macOS runs the `contextmenu` action of the text itself and
 
 On macOS, selectable text without a `contextmenu` action of its own runs the closest one around it, such as that of its row. Selectable text without a `contextPopover` of its own opens the closest menu named around it. When the action comes from an element around the text, the system text menu stays closed, even without a bound menu or `preventDefault()`. When neither the text nor anything around it has an action or a bound menu, the system text menu opens.
 
-On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. A held finger does the same as a right click and does not press the button under it. An element with a `long-press(…)` gesture keeps the finger. An app with live activities, signed updates, server regions or a game cannot use `contextmenu` or `contextPopover`. Put the actions on buttons there. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
+On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. A held finger does the same as a right click and does not press the button under it. An element with a `long-press(…)` gesture keeps a finger on it and on everything inside it. An app with live activities, signed updates, server regions or a game cannot use `contextmenu` or `contextPopover`. Put the actions on buttons there. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
@@ -958,7 +958,7 @@ The outer column fills the window, so `clientX` and `clientY` also count from it
 |---|---|---|---|
 | The right button | 2 | `"mouse"` or `"pen"` | The pointer |
 | A held finger | -1 | `"touch"` | The finger |
-| The Menu key or Shift+F10 | -1 | `"mouse"` | The middle of the element with the keyboard focus, which is also the `target` |
+| The Menu key or Shift+F10 | -1 | `"mouse"` | The middle of what shows of the element with the keyboard focus, which is also the `target` |
 
 `pressure`, `movementX` and `movementY` are 0 on Linux and Windows, and `isPrimary` is false. A key reports no `shiftKey`. `buttons` is 2 for a right click on Linux, which asks when the button goes down. It is 0 on Windows, which [asks when the button comes up](https://learn.microsoft.com/windows/win32/menurc/wm-contextmenu).
 

@@ -32,7 +32,7 @@ const MENUS: &str = r#"component App:
 
 async fn holds(hand: &Hand, place: [f32; 2]) {
     touch(hand, gdk::EventType::TouchBegin, FINGER, place).await;
-    glib::timeout_future(std::time::Duration::from_millis(900)).await;
+    glib::timeout_future(std::time::Duration::from_millis(1000)).await;
     touch(hand, gdk::EventType::TouchEnd, FINGER, place).await;
 }
 
@@ -93,9 +93,18 @@ async fn ask_for_menus() {
     at(&hand, 0., [40., 190.], &["click", "3"]).await;
     let deep = "page deep 40,190 40,190 2 2 0 mouse false false; ";
     logs(&hand, deep).await;
+    cleared(&hand).await;
+    // A key asks at the middle of what shows of the button.
+    assert!(button("Deep").grab_focus());
+    port.vadjustment().set_value(120.);
+    hand.eventually(|_| native::aim::bounds(&button("Deep")).is_some_and(|b| b.y() == 154.))
+        .await;
+    hand.key("Menu").await;
+    logs(&hand, "page deep 50,184 50,184 -1 0 0 mouse false false; ").await;
+    cleared(&hand).await;
     at(&hand, 0., [310., 320.], &["click", "3"]).await;
     let fixed = "page fixed 310,320 310,320 2 2 0 mouse false false; ";
-    logs(&hand, &format!("{deep}{fixed}")).await;
+    logs(&hand, fixed).await;
     cleared(&hand).await;
     // A field keeps its own menu.
     let note = labelled(hand.0.upcast_ref(), "note").unwrap();
@@ -112,4 +121,63 @@ fn seeded_a_context_menu_says_how_it_was_asked_in_a_real_window() {
     let name =
         "contacts::tests::menus::seeded_a_context_menu_says_how_it_was_asked_in_a_real_window";
     in_window(name, contract::compile(MENUS).unwrap(), ask_for_menus());
+}
+
+// GTK holds for half a second, so a menu would come before these gestures.
+const HELD: &str = r#"component App:
+  state log = ""
+  action ask(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.pointerType}; `
+  action hold(what: string):
+    log = `${log}hold ${what}; `
+  action pan(vx: number, vy: number):
+    log = log
+  action clear:
+    log = ""
+  view:
+    column width=400 height=600 contextmenu=ask("page"):
+      column width=200 height=60 gesture="long-press(duration=0.7); pan; sequence(0, 1)" longpress=hold("row") panrelease=pan:
+        text "Row"
+      column width=200 height=60 gesture="long-press(duration=0.7); pan; sequence(0, 1)" longpress=hold("both") panrelease=pan contextmenu=ask("both"):
+        text "Both"
+      column width=200 height=60 gesture="long-press(duration=0.7); pan; sequence(0, 1)" longpress=hold("outer") panrelease=pan:
+        box width=100 height=40 contextmenu=ask("inner")
+      column width=200 height=60 gesture="long-press(duration=0.7); pan; sequence(0, 1)" longpress=hold("card") panrelease=pan:
+        text "Card"
+        box position="fixed" top=300 left=300 width=60 height=60:
+          text "Fixed"
+      column position="fixed" top=400 left=200 width=100 height=60 gesture="long-press(duration=0.7); pan; sequence(0, 1)" longpress=hold("away") panrelease=pan:
+        text "Away"
+      button "Clear" press=clear width=100 height=30
+      text `Log ${log}.`
+"#;
+
+async fn hold_where_a_gesture_does() {
+    let hand = Hand::opened("Row").await;
+    for (place, said) in [
+        ([150., 30.], "hold row; "),
+        ([150., 90.], "hold both; "),
+        ([50., 140.], "hold outer; "),
+        // GTK gives the card no finger that is on its fixed box.
+        ([330., 350.], "page touch; "),
+        ([280., 430.], "hold away; "),
+    ] {
+        holds(&hand, place).await;
+        logs(&hand, said).await;
+        cleared(&hand).await;
+    }
+    // A right click does not wait, so it still asks.
+    at(&hand, 0., [50., 140.], &["click", "3"]).await;
+    logs(&hand, "inner mouse; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_context_menu_says_nothing_where_a_gesture_holds() {
+    let name = "contacts::tests::menus::seeded_a_context_menu_says_nothing_where_a_gesture_holds";
+    let plan = contract::compile(HELD).unwrap();
+    in_app(name, plan, hold_where_a_gesture_does(), |app, plan| {
+        start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
 }
