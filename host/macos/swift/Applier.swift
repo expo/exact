@@ -284,6 +284,7 @@ extension SessionView {
     let unpaired = macTokenFields(snapshot, removed)
     accessibilityRoots += try snapshot.apply(revision)
     pruneMacURLQueries(self, snapshot, removed, whole)
+    textMounts.alone.removeAll(keepingCapacity: true)
     applyMacUniform(self, revision, snapshot)
     defer { showMacUniform(self) }
     // A view that changed under another page took its inert state.
@@ -409,6 +410,7 @@ extension SessionView {
       }
       set.formUnion(unpaired)
       set.formUnion(macTokenFields(snapshot, set))
+      addMacParagraphs(self, snapshot, &set)
       // Even unchanged frames depend on the absolute pixel grid. A fractional
       // move can change a local edge at any depth below a mounted view.
       if newScale {
@@ -483,7 +485,7 @@ extension SessionView {
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
           || macTemplateScale(snapshot, id) != nil
-          ? .view : snapshot.tier(node)
+          ? .view : macDrawsBoxAlone(self, snapshot, node) ? .nothing : snapshot.tier(node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
         !(node.kind == SceneKind.box.rawValue && snapshot.firstChild(id) != nil
@@ -1206,6 +1208,8 @@ extension SessionView {
         text: rawText, font: font,
         lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil,
         alignment: macTextAlignment(ts),
+        // Zero is a text with no authored direction, whose first letter decides.
+        direction: NSWritingDirection(rawValue: Int(clampInfo.direction) - 1) ?? .natural,
         decoration: clampInfo.decoration, spacing: clampInfo.spacing,
         lineHeight: clampInfo.line_height_set != 0 ? CGFloat(clampInfo.line_height) : nil,
         clamp: Int(clampInfo.clamp),
@@ -1399,6 +1403,12 @@ private let axRoles: [SceneRole: MacAXRole] = [
 /// The texts that have a view although the renderer draws them.
 struct MacTextMounts {
   var all = false, nodes = Set<UInt32>()
+  /// What was found of each paragraph of the scene that is shown.
+  var alone: [UInt32: Bool] = [:]
+  /// The texts without views that had a link when they were last looked at.
+  var linked: Set<UInt32> = []
+  /// Whether Tab was used, which goes through the links.
+  var stops = false
 }
 
 @inline(__always) private func previewFont(_: some NSView) -> Float? { nil }

@@ -16,6 +16,7 @@ use crate::{
 use compute::compute;
 pub(crate) use controls::{field_metrics, select_size};
 use exact_layout::*;
+use exact_layout_block::BlockMarginTrim;
 pub(crate) use grid_tracks::grid_area_parent;
 use inline_spacing::css_whitespace;
 use std::{
@@ -25,6 +26,7 @@ use std::{
 
 mod baseline;
 mod boxes;
+mod columns;
 mod compute;
 mod containment;
 mod controls;
@@ -94,8 +96,9 @@ struct Resolved {
     hidden: bool,
     positioned: bool,
     hypothetical_inline: bool,
-    margin_trim: Option<exact_layout_block::BlockMarginTrim>,
+    margin_trim: Option<BlockMarginTrim>,
     size_containment: Option<SizeContainment>,
+    column_part: Option<columns::Part>,
     flex_item_keywords: FlexItemKeywords,
     basis_keyword: Option<SizeKeyword>,
     size_keywords: [Option<SizeKeyword>; 2],
@@ -117,6 +120,7 @@ struct Resolved {
 mod trim;
 
 pub struct Case {
+    pub anchors: crate::anchors::Queries,
     tree: SimpleTree,
     quirks_percentage_heights: bool,
     buttons: BTreeSet<NodeKey>,
@@ -156,7 +160,8 @@ pub fn convert_with_overrides(
     overrides: &BTreeMap<usize, BTreeMap<String, String>>,
     faces: &mut FaceSizes,
 ) -> Result<Case, String> {
-    let mut styles = compute(doc, doc_path, files, overrides)?;
+    let mut anchors = crate::anchors::Queries::default();
+    let mut styles = compute(doc, doc_path, files, overrides, &mut anchors)?;
     grid_tracks::validate_placement_edits(doc, &styles)?;
     let mut tree = SimpleTree::default();
     let mut computed: Vec<parity::Computed> = Vec::new();
@@ -169,21 +174,32 @@ pub fn convert_with_overrides(
         let parent_id = doc.elements[index].parent;
         let parent = parent_id.map(|id| &computed[id]);
         let mut style = styles[index].compute_with_columns(parent, &mut tree.calc)?;
+        let document_box = matches!(doc.elements[index].name.as_str(), "html" | "body");
         if style.style.position == Position::Sticky
-            && (matches!(doc.elements[index].name.as_str(), "html" | "body")
+            && (document_box
                 || matches!(styles[index].display, Display::Inline | Display::Contents)
                 || style.style.margin.contains(&LengthValue::Auto))
         {
             return Err("sticky placement".into());
         }
         if doc.inline_call
-            && matches!(doc.elements[index].name.as_str(), "html" | "body")
+            && document_box
             && !matches!(
                 style.text.white_space,
                 WhiteSpace::Normal | WhiteSpace::Nowrap
             )
         {
             return Err("script with trailing preserved whitespace".into());
+        }
+        if document_box
+            && !anchors.is_empty()
+            && !doc.checks_during_parse()
+            && matches!(
+                styles[index].margin_trim,
+                Some(BlockMarginTrim::End | BlockMarginTrim::Both)
+            )
+        {
+            return Err("anchor harness geometry".into());
         }
         if index == 0
             && (style.style.margin != [LengthValue::Px(0.); 4]
@@ -272,8 +288,11 @@ pub fn convert_with_overrides(
     fieldset::prepare(doc, &styles, &mut computed)?;
     let generated = before_boxes.iter().any(Option::is_some);
     let formatted = first_line::prepare(doc, &styles, &computed, generated, &tree.calc)?;
+    anchors.validate(doc, &computed, generated)?;
     let intrinsic_boxes = styles.iter().any(|s| s.intrinsic_box.is_some());
-    let mut independent_text = if intrinsic_boxes {
+    let mut independent_text = if styles.iter().any(|s| s.column_part.is_some()) {
+        columns::labels(doc, &styles, &computed, generated)?
+    } else if intrinsic_boxes {
         containment::intrinsic_boxes(doc, &styles, &mut computed, &before_boxes)?
     } else if doc.elements.iter().any(|node| node.name == "select") {
         controls::selects(doc, &styles, &mut computed, &mut leaves, generated)?
@@ -383,6 +402,7 @@ pub fn convert_with_overrides(
                 || style.writing.mode == WritingMode::VerticalRl)
     });
     Ok(Case {
+        anchors,
         tree,
         quirks_percentage_heights: doc.quirks,
         buttons,

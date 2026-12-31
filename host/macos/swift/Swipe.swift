@@ -131,7 +131,8 @@
 
   func offsetWritten(_ scroll: SceneScrollView) {
     guard let row, let host = scroll.host else { return }
-    if abs(scroll.contentView.scrollPosition.x + row.left - row.closed) < 1 {
+    let x = scroll.lineWheel?.target.x ?? scroll.contentView.scrollPosition.x
+    if abs(x + row.left - row.closed) < 1 {
       detach(scroll)
     } else {
       if let previous = host.swipePresentation.click?.opened, previous !== scroll {

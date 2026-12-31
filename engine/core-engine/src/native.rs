@@ -84,17 +84,45 @@ pub(super) struct DialogEntry {
 /// The dialogs a projection holds, kept by node so a revision updates the rows it changes.
 #[derive(Clone, Default)]
 pub(super) struct Dialogs {
+    /// What an edit without a row of its own gives, until a revision settles the edit.
+    pub(super) waiting: Vec<(u32, DialogEntry)>,
     #[cfg(test)]
     pub refuse_rebuild: bool,
     roots: BTreeMap<u32, DialogRoot>,
     ids: BTreeMap<u32, String>,
     targets: NamedNodes,
     parts: BTreeMap<u32, (Properties, bool)>,
+    /// The elements whose command, menu or description names an id, by that id.
+    named: NamedNodes,
     /// The elements that offer a list as their details, by the id of the list.
     #[cfg(exact_invokers)]
     offers: NamedNodes,
     #[cfg(exact_popover_anchor)]
     names: BTreeMap<u32, anchors::Names>,
+}
+
+/// The ids by which a row's properties name other elements.
+fn named_ids(props: &Properties) -> Vec<String> {
+    let mut ids = Vec::new();
+    let Some(columns) = props.carried() else {
+        return ids;
+    };
+    for &(id, _) in columns.rows() {
+        let list = [
+            PropId::AccessibilityActions as u16,
+            PropId::AccessibilityDetails as u16,
+        ]
+        .contains(&id);
+        let names =
+            dialog_prop(id) && ![PropId::Popover as u16, PropId::Command as u16].contains(&id);
+        if let (true, Some(Value::Str(value))) = (names, columns.get(id)) {
+            value.with_str(|value| match list {
+                true => ids.extend(value.split_ascii_whitespace().map(String::from)),
+                false => ids.push(value.into()),
+            });
+        }
+    }
+    ids
 }
 
 #[cfg(exact_invokers)]
@@ -361,6 +389,15 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
 }
 
 impl Dialogs {
+    /// Takes what waited for this revision, or forgets it if none settles the edits it is from.
+    pub fn settle(&mut self, is_settled: bool) {
+        for (node, entry) in core::mem::take(&mut self.waiting) {
+            if is_settled {
+                self.apply(node, entry);
+            }
+        }
+    }
+
     /// The node's held facts replaced by its entry.
     pub fn apply(&mut self, node: u32, entry: DialogEntry) {
         self.remove(node);
@@ -375,6 +412,9 @@ impl Dialogs {
             #[cfg(exact_invokers)]
             for id in offered_lists(&part.0) {
                 self.offers.entry(id).or_default().insert(node);
+            }
+            for id in named_ids(&part.0) {
+                self.named.entry(id).or_default().insert(node);
             }
             self.parts.insert(node, part);
         }
@@ -398,15 +438,22 @@ impl Dialogs {
         self.ids.len() != self.targets.len()
     }
 
+    /// Whether a command, a menu or a description of a published element names this id. No
+    /// other id matters to what an element opens, does or says.
+    pub fn names(&self, id: &str) -> bool {
+        self.named.contains_key(id)
+    }
+
     pub fn touches_dialog_binding(&self, node: u32, update: Option<&TextNode>) -> bool {
-        // When several nodes share an id, a reorder can change the first match.
+        let held = self.ids.get(&node);
+        let unnamed = !held.is_some_and(|id| self.names(id));
         let same_target = match update.and_then(|row| row.properties.string(StringProperty::Id)) {
-            Some(id) => id.with_str(|name| {
-                self.targets
-                    .get(name)
-                    .is_some_and(|nodes| nodes.len() == 1 && nodes.contains(&node))
+            // When several nodes share an id, a reorder can change the first match.
+            Some(id) => id.with_str(|id| {
+                unnamed && !self.names(id)
+                    || held.is_some_and(|held| held == id && self.targets[id].len() == 1)
             }),
-            None => !self.ids.contains_key(&node),
+            None => unnamed,
         };
         !same_target
             || self.roots.contains_key(&node)
@@ -432,9 +479,12 @@ impl Dialogs {
 
     pub fn remove(&mut self, node: u32) {
         self.roots.remove(&node);
-        let _part = self.parts.remove(&node);
+        let part = self.parts.remove(&node);
+        for id in part.iter().flat_map(|(props, _)| named_ids(props)) {
+            remove_named_node(&mut self.named, Some(id), node);
+        }
         #[cfg(exact_invokers)]
-        for id in _part.iter().flat_map(|(props, _)| offered_lists(props)) {
+        for id in part.iter().flat_map(|(props, _)| offered_lists(props)) {
             remove_named_node(&mut self.offers, Some(id), node);
         }
         #[cfg(exact_popover_anchor)]
@@ -471,7 +521,7 @@ impl Dialogs {
     }
 
     /// A dialog's title and actions can depend on any other descendant.
-    /// A changed id can retarget a command or menu outside the delta.
+    /// A changed id can retarget a command or menu outside the delta that names it.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if self.turns(scene, node) {
             return false;
@@ -486,20 +536,18 @@ impl Dialogs {
         if self.names.get(&node) != next.and_then(|e| e.names.as_ref()) {
             return false;
         }
-        if (UIKIT_BAR_MENUS || self.ids.len() != self.targets.len())
-            && next
-                .and_then(|e| e.part.as_ref())
-                .and_then(|(p, _)| menus::context_id(p))
-                .is_some_and(|id| {
-                    self.parts
-                        .get(&node)
-                        .and_then(|(p, _)| menus::context_id(p))
-                        != Some(id)
-                })
-        {
-            return false;
+        let context = |part: Option<&(Properties, bool)>| menus::context_id(&part?.0);
+        if let Some(id) = context(next.and_then(|e| e.part.as_ref())) {
+            // An id that nothing named before can come or go in the same change.
+            if !id.with_str(|id| self.names(id))
+                || (UIKIT_BAR_MENUS || self.ids.len() != self.targets.len())
+                    && context(self.parts.get(&node)) != Some(id)
+            {
+                return false;
+            }
         }
-        if self.ids.get(&node) != next.and_then(|e| e.id.as_ref())
+        let (held, id) = (self.ids.get(&node), next.and_then(|e| e.id.as_ref()));
+        if held != id && held.into_iter().chain(id).any(|id| self.names(id))
             || next.is_some_and(|e| e.root.is_some())
             || self.in_dialog(scene, node)
                 && (next.is_none() || !self.suppression_checkbox(scene, node))

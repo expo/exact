@@ -426,6 +426,30 @@ impl ColumnTable for HashMap<NodeKey, Rc<ColumnRecord>> {
     }
 }
 
+/// Placement rules that can change with the layout offer even when the
+/// column width and height stay the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnPlacement {
+    NaturalSequential,
+    DefiniteSequential,
+    BalancedTracks { pair: bool },
+    Standard,
+}
+
+/// Inputs to a column cut that can change while the track size stays fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColumnCutContext {
+    /// Rollback can restore a style older than the last recorded cut.
+    pub style_epoch: Epoch,
+    pub placement: ColumnPlacement,
+    pub parent_display: Option<crate::Display>,
+    /// A sibling beyond the recorded cut can prevent a flex row from dividing.
+    pub parallel_row: Option<NodeKey>,
+    /// A different limit can move a constrained block to another column
+    /// even when the balanced height stays the same.
+    pub constrained_maximum: Option<LayoutUnit>,
+}
+
 /// What a multi-column container's last layout cut, kept so the next
 /// layout of the same container can take back the columns an edit left
 /// alone. A cache, never a source of truth: a solver takes a column back
@@ -440,6 +464,7 @@ pub struct ColumnRecord {
     pub content: FragmentId,
     pub column_width: LayoutUnit,
     pub block_size: LayoutUnit,
+    pub context: ColumnCutContext,
     pub columns: Vec<RecordedColumn>,
 }
 

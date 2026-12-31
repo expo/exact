@@ -365,6 +365,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         self.across.insert(scroller, saved);
         self.stale = true;
+        #[cfg(feature = "scroll-rests")]
+        self.note_move(scroller);
         along && self.report_offset(scroller, next, most)
     }
 
@@ -388,6 +390,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             return false;
         }
         self.scroll.insert(scroller, next);
+        #[cfg(feature = "scroll-rests")]
+        self.note_move(scroller);
         // Static rows and their input targets share one rounded translation.
         let same = !self.stale && !self.awaiting_display && before.round() == next.round();
         match &mut self.presented {
@@ -397,7 +401,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         along && self.report_offset(scroller, next, most)
     }
 
-    fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
+    pub(super) fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
+        #[cfg(feature = "scroll-rests")]
+        self.note_report(scroller, next, most);
         if !self.posted
             && self.unshown.is_none()
             && self.engine.move_quiet_window(scroller, f64::from(next))

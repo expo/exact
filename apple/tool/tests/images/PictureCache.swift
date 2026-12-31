@@ -57,3 +57,57 @@ release!()
 let end = Date().addingTimeInterval(10)
 while loader.decodedBytes > 0 && Date() < end { RunLoop.main.run(mode: .default, before: end) }
 precondition(loader.decodedBytes == 0 && pictures.expired(name))
+
+// Drive both request paths through the delegate, returning to the original URL.
+func answerRedirect(_ reader: ImageLoader, _ task: URLSessionDataTask) {
+  let url = task.originalRequest!.url!
+  let session = reader.session
+  let delegate = reader.delegate
+  for next in [url.appendingPathComponent("away"), url] {
+    let moved = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: nil)!
+    delegate.urlSession(
+      session, task: task, willPerformHTTPRedirection: moved, newRequest: URLRequest(url: next)
+    ) { precondition($0 != nil) }
+  }
+  let status = url.path == "/picture" ? 200 : 304
+  let response = HTTPURLResponse(
+    url: url, statusCode: status, httpVersion: nil, headerFields: ["Cache-Control": "max-age=600"])!
+  delegate.urlSession(session, dataTask: task, didReceive: response) { _ in }
+  if status == 200 { delegate.urlSession(session, dataTask: task, didReceive: png) }
+  delegate.urlSession(session, task: task, didCompleteWithError: nil)
+}
+
+func checkRedirect(_ path: String) {
+  let url = URL(string: "https://\(UUID().uuidString).test/\(path)")!
+  let cache = loader.diskCache
+  defer { cache.remove(url) }
+  let stale = HTTPURLResponse(
+    url: url, statusCode: 200, httpVersion: nil,
+    headerFields: ["Cache-Control": "max-age=0", "ETag": "old"])!
+  let small = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { _ in }
+  cache.store(url, response: stale, data: small)
+  let old = cache.lookup(url)!
+  loader.revalidateBackground(url, existing: old)
+  precondition(cache.lookup(url)!.meta.maxAgeMs == 0, "background refreshed stale metadata")
+  for _ in 0..<(path == "picture" ? 2 : 1) {
+    var done = false
+    loader.load(url, pixels: ImagePixels.whole, fit: 2) { result in
+      switch result {
+      case .success(let image):
+        precondition(path == "picture" && image.natural.width >= 24, "revived stale picture")
+      case .failure(let error):
+        precondition((error as NSError).code == 304, "decoded stale bytes: \(error)")
+        precondition(loader.flights[url] == nil, "scheduled an empty decode")
+      }
+      done = true
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while !done && Date() < deadline { RunLoop.main.run(mode: .default, before: deadline) }
+    precondition(done)
+    loader.trimDecodedCache(to: 0)
+    let entry = cache.lookup(url)!
+    precondition(entry.data == old.data && entry.meta.maxAgeMs == 0, "redirect replaced disk entry")
+  }
+}
+checkRedirect("picture")
+checkRedirect("empty")

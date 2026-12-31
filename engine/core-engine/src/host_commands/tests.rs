@@ -274,6 +274,7 @@ mod modal_blur {
     }
 
     #[test]
+    #[cfg(any(exact_native, exact_engine_development))]
     fn escape_is_no_press_and_can_use_an_earlier_one() {
         for pressed in [false, true] {
             let mut host = open(r#"showPicker("files")"#);

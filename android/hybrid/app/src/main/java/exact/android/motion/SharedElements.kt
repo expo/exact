@@ -382,6 +382,12 @@ internal class SharedElements {
     fun hides(node: SceneNode) =
         flying && (paging || node.animatingLayout) && node.id in flights || hidden.isNotEmpty() && node.id in hidden
 
+    /** Visits the elements whose own place stays empty. */
+    fun forEachHidden(scene: SceneState, visit: (Int) -> Unit) {
+        if (!flying && hidden.isEmpty()) return
+        for (id in flights.keys + hidden) if (scene.nodeById(id)?.let(::hides) == true) visit(id)
+    }
+
     /**
      * The element's picture. Until that is decoded, the picture that its name showed last. On the way to a smaller
      * box, the larger one, which stays sharp.

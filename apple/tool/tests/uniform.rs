@@ -11,9 +11,9 @@ use std::fs;
 /// and over it, on a page that a push brings in and that could scroll, in a part of it that is always
 /// dark, on a page with a navigation bar, in a list of many groups, in a dialog, while a button is
 /// held, and after a press on the page. UIKit selects in a text that a person may select, and follows
-/// its links, and a copied picture of an element has what it shows. A second app does not extend under
-/// the system's bars: there UIKit moves what is beside the pages, and a page that a list fills, for the
-/// navigation's bar.
+/// its links, a copied picture of an element has what it shows, and a button that UIKit turns off is
+/// fainter. A second app does not extend under the system's bars: there UIKit moves what is beside the
+/// pages, and a page that a list fills, for the navigation's bar.
 #[test]
 #[ignore = "builds a UIKit product and drives it on a fresh simulator"]
 fn the_drawing_is_where_the_views_are() -> Result<()> {
