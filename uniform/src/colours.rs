@@ -40,17 +40,21 @@ impl Default for Colours<'_> {
 }
 
 /// [`Colours::of`] and [`Colours::all`] for a scene that itself says which parts have a scheme of their
-/// own. `role` gives the light and the dark form of a colour of the platform's by its number.
+/// own. `role` gives the light and the dark form of a colour of the platform's for a node, by its number.
 pub fn in_scene<'a>(
     scene: &'a Snapshot,
-    role: impl Fn(u32) -> Option<[u32; 2]> + 'a,
+    role: impl Fn(u32, u32) -> Option<[u32; 2]> + 'a,
 ) -> (
     impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + 'a,
     bool,
 ) {
     let last = Cell::new((0, None));
     let of = move |node, _, number, own| {
-        let pair = if number == 0 { own } else { role(number)? };
+        let pair = if number == 0 {
+            own
+        } else {
+            role(node, number)?
+        };
         if last.get().0 != node {
             last.set((node, dark(scene, node)));
         }

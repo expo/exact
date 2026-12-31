@@ -28,7 +28,7 @@ pub(crate) use emit::{
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 #[path = "derive_direct.rs"]
 mod direct;
-use direct::{item_or_derive, row_field, row_scalar, status_test};
+use direct::{item_or_fallback, row_field, row_scalar, status_test};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -940,11 +940,10 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && settled_root(plan, load.args[0] as usize));
         let direct_row = release_scalar
             && (field || direct || joined && row_scalar(plan, d.body, &mut 64))
-            || joined
-                && !thunk
+            || !thunk
                 && frames
                 && !crate::expr::Helper::ListSteps.needed(plan)
-                && item_or_derive(plan, d.body)
+                && item_or_fallback(plan, d.body, joined)
             || joined
                 && release_scalar
                 && frames

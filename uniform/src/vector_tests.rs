@@ -403,3 +403,50 @@ fn a_vector_without_its_drawing_is_refused() {
     let why = lower(&[drawing], &[], &none, &some, Scheme::Light, 1.).unwrap_err();
     assert!(why.contains("no drawing"), "{why}");
 }
+
+#[test]
+fn a_symbol_is_drawn_in_its_colour_where_the_host_gives_its_drawing() {
+    let mut outline = half();
+    outline.nodes = vec![node(None, 1., Some(shape(Paint::Current)))];
+    outline.align = Align::Fit(1, 1);
+    let bytes = try_encode(&outline).unwrap();
+    let mut vectors = Vectors::default();
+    vectors.symbol("box", |name| {
+        (name == "box").then(|| Drawing::read(&bytes).unwrap())
+    });
+    vectors.symbol("none", |_| None);
+    vectors.symbol("box", |_| panic!("it is known"));
+    let symbol = |name: &str, tint, scheme| {
+        let mut drawing = crate::tests::boxed(Default::default());
+        drawing.rectangle = (2., 3., 20., 10.);
+        drawing.figure = Some(Box::new(Figure::Picture(exact_painted::Picture {
+            kind: 2,
+            source: name.into(),
+            fit: 0,
+            tint,
+            extend: 0,
+        })));
+        let page = lower(&[drawing], &[], &Pictures::default(), &vectors, scheme, 1.).unwrap();
+        assert!(page.lacks.is_empty());
+        drawn(page)
+    };
+    let tint = Some([0xff0000ff, 0x00ff00ff]);
+    // The left half of ten by ten pixels in the middle of its box.
+    let place = [7, 3, 5, 10];
+    assert_eq!(
+        symbol("box", tint, Scheme::Light),
+        [([255, 0, 0, 255], place)]
+    );
+    assert_eq!(
+        symbol("box", tint, Scheme::Dark),
+        [([0, 255, 0, 255], place)]
+    );
+    // Without a colour it has the colour of a text without one.
+    assert_eq!(
+        symbol("box", None, Scheme::Light),
+        [([0, 0, 0, 255], place)]
+    );
+    for shown_by_the_host in ["none", "other"] {
+        assert_eq!(symbol(shown_by_the_host, tint, Scheme::Light), []);
+    }
+}

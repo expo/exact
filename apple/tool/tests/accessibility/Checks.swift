@@ -87,6 +87,22 @@ final class AccessibilityChecks {
     }
     guard snapshot.header.revision > waitingFor, host.acknowledgement == nil, host.failure == nil
     else { return poll() }
+    if CommandLine.arguments.contains("--scroll-status") {
+      let ports = host.views.values.compactMap { $0 as? UIScrollView }
+      guard let scroll = ports.first(where: { $0.contentSize.width >= 960 }),
+        let list = ports.first(where: { $0.contentSize.height == 270 })
+      else { return poll() }
+      let delegate = scroll.delegate as? UIScrollViewAccessibilityDelegate
+      let statuses = [0, 2, 1, 3].map { page in
+        scroll.contentOffset = CGPoint(x: page * 240, y: 0)
+        return delegate?.accessibilityScrollStatus?(for: scroll) ?? ""
+      }
+      list.contentOffset = CGPoint(x: 0, y: 180)
+      let reader = list.delegate as? UIScrollViewAccessibilityDelegate
+      let row = reader?.accessibilityScrollStatus?(for: list) ?? ""
+      records.append(["statuses": statuses, "row": row])
+      return finish()
+    }
     if CommandLine.arguments.contains("--list-menu") {
       return MainActor.assumeIsolated { checkListActions(self, host, snapshot) }
     }

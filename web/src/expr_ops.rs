@@ -41,10 +41,10 @@ pub(super) fn lower_ops(
     // own final check at the split, before the next arm can reuse that space.
     let check = std::cell::Cell::new(0..0);
     let mut joins: Vec<Join> = vec![];
-    let mut found_at = None;
     let mut indexed = None;
     // Open callbacks remember the caller's stack and the start of their statements.
-    let mut callbacks: Vec<(usize, Slots, String, usize, Option<usize>)> = vec![];
+    type Query = Option<(usize, printer::FilterQuery)>;
+    let mut callbacks: Vec<(usize, Slots, String, usize, Option<usize>, Query)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
     // that calls this pure body.
     let transactional = scope.turns || scope.fn_arity == 0 && transactional(plan);
@@ -139,7 +139,8 @@ pub(super) fn lower_ops(
     let mut remaining = ops.iter().enumerate().peekable();
     'ops: while let Some((at, i)) = remaining.next() {
         scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
-        let mut close_branches = || -> Checked<bool> {
+        let mut consumed = None;
+        let mut close_branches = || -> Checked<()> {
             loop {
                 if joins
                     .last()
@@ -287,7 +288,7 @@ pub(super) fn lower_ops(
                     }
                 } else if callbacks.last().is_some_and(|c| c.0 == i.pc) {
                     check.take(); // A callback owns its own checks.
-                    let (_, caller, call, start, predicate) = callbacks.pop().unwrap();
+                    let (_, caller, call, start, predicate, query) = callbacks.pop().unwrap();
                     let filter = predicate.is_some();
                     let end = at;
                     let body = pop(&mut stack)?;
@@ -320,7 +321,8 @@ pub(super) fn lower_ops(
                                 plan, ops, range, &call, at, &body.js, reads,
                             ) {
                                 stack.push(hit);
-                                return Ok(true);
+                                consumed = Some(test.pc);
+                                return Ok(());
                             }
                         }
                     }
@@ -344,14 +346,19 @@ pub(super) fn lower_ops(
                         // Run the callback even when its result is discarded.
                         checked(&mut result, &mut statements);
                     }
+                    if let Some((last, query)) = query {
+                        result = query.result(result);
+                        consumed = Some(last);
+                    }
                     stack.push(result);
                 } else {
-                    return Ok(false);
+                    return Ok(());
                 }
             }
         };
-        if close_branches()? {
-            remaining.nth(1); // The predicate consumed the length, limit and comparison.
+        close_branches()?;
+        if let Some(last) = consumed {
+            while remaining.next_if(|(_, op)| op.pc <= last).is_some() {}
             continue;
         }
         // An inline wrapper can start at the same instruction as its first call.
@@ -581,53 +588,40 @@ pub(super) fn lower_ops(
                             return Ok(Some(hit));
                         }
                     }
-                    let list = source.js;
-                    // A materialized range must keep its original evaluation point.
-                    let call = if scope.page {
-                        format!("$each({list},{},", i.op == Opcode::Filter)
-                    } else if counted {
-                        Helper::ListMap.require(plan);
-                        let filter = u8::from(i.op == Opcode::Filter);
-                        format!("$map($step,{list},{filter},")
-                    } else if plan.facts.development {
-                        Helper::ListSteps.require(plan);
-                        format!("$each({list},{},", i.op == Opcode::Filter)
-                    } else if i.op == Opcode::Filter {
-                        found_at = printer::find_first(plan, &ops[at + 1..], id as usize)
-                            .filter(|&pc| pc < boundary);
-                        if found_at.is_some() {
-                            format!("{list}.find(")
-                        } else {
-                            format!("{list}.filter(")
-                        }
-                    } else if let Some(count) = ops[..at]
-                        .last()
-                        .filter(|op| op.op == Opcode::Call && op.args[0] == Stdlib::Range as u64)
-                        .and_then(|_| list.strip_prefix("$range(")?.strip_suffix(')'))
-                    {
-                        let helpers = &plan.facts.expr_helpers;
-                        helpers.set(helpers.get().with_mapped_range());
-                        format!("$range({count},")
+                    let filter = i.op == Opcode::Filter;
+                    let end = id as usize;
+                    let query = if filter && !scope.page && !plan.facts.development {
+                        let body = &ops[at + 1..];
+                        printer::filter_query(plan, body, end, boundary, counted, locals.len())
                     } else {
-                        format!("{list}.map(")
+                        None
                     };
-                    let predicate = (i.op == Opcode::Filter).then_some(at + 1);
-                    let at = locals.len();
+                    let call = printer::list_callback(
+                        plan,
+                        &ops[..at],
+                        &source.js,
+                        filter,
+                        scope.page,
+                        counted,
+                        query.map(|(_, query)| query),
+                    );
+                    let local = locals.len();
                     locals.push(Entry {
                         style_type: source.style_type,
                         empty: source.empty,
-                        ..entry(format!("a{at}"), false)
+                        ..entry(format!("a{local}"), false)
                     });
                     locals.push(Entry {
                         style_type: Some(StyleType::Number),
-                        ..entry(format!("a{}", at + 1), true)
+                        ..entry(format!("a{}", local + 1), true)
                     });
                     callbacks.push((
-                        id as usize,
+                        end,
                         std::mem::take(&mut stack),
                         call,
                         statements.len(),
-                        predicate,
+                        filter.then_some(at + 1),
+                        query,
                     ));
                     None
                 }
@@ -748,6 +742,23 @@ pub(super) fn lower_ops(
                         _ => plan.type_(TypesId(id)).fields.len as usize,
                     };
                     let values = stack.split_off(stack.len().checked_sub(n).ok_or("list items")?);
+                    // A comparison consumes two records of the same type. If no other
+                    // arm can supply the right one, compare the scalar fields directly.
+                    if i.op == Opcode::Record
+                        && n == 1
+                        && values[0].scalar
+                        && !scope.page
+                        && !scope.string_choices
+                        && ops.get(at + 1).is_some_and(|next| {
+                            matches!(next.op, Opcode::Eq | Opcode::Ne)
+                                && !joins.last().is_some_and(|j| j.end == next.pc)
+                                && !callbacks.last().is_some_and(|c| c.0 == next.pc)
+                        })
+                    {
+                        let left = pop(&mut stack)?;
+                        stack.push(left.project(plan, 0));
+                        return Ok(values.into_iter().next());
+                    }
                     if i.op == Opcode::Record
                         && n > 1
                         && scope.authored_data.live()
@@ -1044,17 +1055,6 @@ pub(super) fn lower_ops(
                         checked(&mut index, &mut statements);
                     }
                     Some(index)
-                }
-                Opcode::Call if found_at == Some(i.pc) => {
-                    if id == Stdlib::At as u32 {
-                        pop(&mut stack)?;
-                    }
-                    let value = pop(&mut stack)?;
-                    Some(Entry {
-                        option: true,
-                        style_type: value.selected_type(),
-                        ..entry(format!("({}??null)", value.js), false)
-                    })
                 }
                 Opcode::Call if id == Stdlib::RangeFrame as u32 => {
                     let end = pop(&mut stack)?.js;

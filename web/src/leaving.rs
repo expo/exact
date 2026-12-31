@@ -33,6 +33,8 @@ pub(crate) struct Held {
     pub steps: bool,
     /// The hold can last through the whole commit of a route.
     pub routed: bool,
+    /// A form can own a row or surround an embedded app.
+    forms: bool,
 }
 
 fn holds_state(plan: &Plan, site: usize, node: &NodesRow) -> bool {
@@ -120,6 +122,13 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
     let mut held = Held {
         steps: media || crate::head::enabled(plan) || crate::routes::split::selected(plan),
         routed: plan.router.is_some(),
+        forms: plan.facts.route_options.hosted
+            || plan.facts.mounted_refs
+            || plan.facts.modules.has_views()
+            || plan
+                .handlers
+                .iter()
+                .any(|h| h.event == exact_plan::EventKind::Submit),
         ..Held::default()
     };
     for (site, node) in plan.view_nodes() {
@@ -275,6 +284,12 @@ pub(crate) fn wire(
     )?;
     hold.patch("/*steps*/", pick(held.steps, STEPS))?;
     if compares {
+        if held.forms {
+            hold.patch(
+                "parent=parent.parentNode",
+                "parent=Reflect.get(Node.prototype,'parentNode',parent)",
+            )?;
+        }
         hold.patch("/*rows*/", pick(held.rows, UNDO_ROWS))?;
     }
     if held.rows {

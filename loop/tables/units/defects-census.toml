@@ -75,6 +75,7 @@ paths = [
     "app-library/carrier/tests",
     "app-library/kotlin/fixture/tests",
     "app-library/kotlin/web/tests",
+    "app-library/session",
     "app-library/swift/fixture/tests",
     "app-library/web/tests",
     "apps/caltrain/harness/tests",

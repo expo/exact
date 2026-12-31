@@ -28,6 +28,7 @@ component Drawn:
         box height=24 border="8px solid" border-color="-exact-system-yellow"
         box height=40 color-scheme="light" background-color="-exact-label"
         box height=20 background-color="-exact-background"
+      image "symbol:sf/square.fill" position="absolute" top=60 left=170 width=40 height=40 alt="" color="#00ff00"
       button testId="open" command="show-modal" commandfor="more":
         text "Open"
       dialog id="more" aria-label="More" testId="more" width=200 height=100:

@@ -298,6 +298,14 @@ internal object NativeViewOcclusionAndLifecycleTest {
             punch(Canvas(), 5, 1f, 100f, 40f)
             canvas.edges.recording = false
         }
+        addNode(scene, 6, parentId = 1).bgColor = -1
+        page.children = intArrayOf(2, 3, 4, 6)
+        scene.nativeViewTopologySeq++
+        scene.nativeViewLayoutSeq++
+        host.sync(failClosed = true)
+        val (row, top) = (0 until root.childCount).map(root::getChildAt).filterIsInstance<NativeViewport>()
+        requireEquals(View.VISIBLE, row.container.visibility, "a view behind the canvas under an opaque box")
+        requireEquals(View.GONE, top.container.visibility, "an overlay under an opaque box")
         host.onDestroy()
     }
 

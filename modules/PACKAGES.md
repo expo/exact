@@ -2902,17 +2902,19 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
-On Android and the web, set `frameRate` to the preview rate you prefer
-in frames per second. Omit it for the camera default. Android chooses the
-nearest upper limit available at the preview size and prefers the highest
-minimum on a tie. The web asks the browser for an ideal rate. You can
-change the rate while the preview runs. During recording, the recorder
-chooses the rate. The latest preview request takes effect when it stops.
+On iOS, Android and the web, set `frameRate` to the preview rate you prefer
+in frames per second. Omit it for the camera default. On iOS the camera
+keeps the preview size and uses the closest rate its formats support at
+that size. Android chooses the nearest upper limit available at the
+preview size and prefers the highest minimum on a tie. The web asks the
+browser for an ideal rate. You can change the rate while the preview runs.
+During recording, the recorder chooses the rate. The latest preview
+request takes effect when it stops.
 
 `settingschange` reports the picture size and nominal rate when the camera
-opens and when the rate changes. The web also reports video size changes.
-Resizing the view alone crops or scales the same picture. Omit both
-`frameRate` and `settingschange` on iOS.
+opens, when you switch lenses and when the rate changes. On iOS and the
+web it also reports changes in picture size. Resizing the view alone
+crops or scales the same picture.
 
 ```contract
 use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
@@ -2939,7 +2941,10 @@ component App:
         text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
 ```
 
-The example shows zero for an unknown rate. On Android,
+The example shows zero for an unknown rate. On iOS, `settings.frameRate`
+comes from the active camera’s minimum frame duration. The list shows
+the size and rate ranges available for video output. For example, a
+15–60 range at 1280 × 720 includes 24 fps. On Android,
 `settings.frameRate` is the upper limit of the current exposure range,
 or `none` if the camera gives no range. `settings.facingMode` is the
 direction the camera reports. A browser may omit it even when the app
@@ -5058,7 +5063,7 @@ component App:
   view:
     column:
       text "お茶を飲む"
-      button "Open card" press=checkPair
+      button "Translate" press=checkPair
       if status == "supported":
         button "Set up" press=prepare
       text translation
@@ -5072,13 +5077,14 @@ is unavailable for the pair or the OS is too old.
 Call `prepareTranslation` from a press. Only this operation can request
 a download. It returns the current status, which can still be `supported`
 during a download. If setup fails or the reader declines, keep Set up
-available. Check again when the card opens.
+available. Check `translationStatus` again when you show the text.
 
 `translate` uses only installed languages. If a language disappears,
 the mutation fails without a prompt. `TranslatedText` contains the
-supplied `id` and the translated `text`. For a list of cards, use a
-fresh ID per visit, clear the previous translation when switching cards
-and display a reply only if its ID matches the current visit.
+supplied `id` and the translated `text`. The example uses `"tea"` because
+it always translates the same sentence. If the text or language pair can
+change, clear the previous translation and use a fresh ID for each request.
+Display a reply only if its ID matches the current request.
 
 ### `@exact/webview`
 

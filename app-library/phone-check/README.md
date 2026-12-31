@@ -13,6 +13,28 @@ On startup, it runs every probe that needs no person and asks for no permission 
 7. **Background Tasks** — reports `background::availability()`, registers refresh (`bgRefresh`) and processing (`bgProcess`) tasks, schedules a refresh request, and prints any headless wake timestamps recorded in `files::private`.
 8. **Document Picker** — opens the system document picker (`UIDocumentPickerViewController` on iOS, Storage Access Framework `ACTION_OPEN_DOCUMENT` on Android), activates the returned bookmark/URI lease via `files::open_picked`, reads its contents through standard Rust file I/O (or detached POSIX fd on Android), and releases the lease.
 
+## Run the daily checks locally
+
+Run these commands from the repository root on an Apple silicon Mac. Each test
+creates its own device and deletes it after the run. The iOS test uses Xcode
+and an installed iOS simulator runtime.
+
+```sh
+cargo test -p exact-apple-tool --test phone_check_simulator -- --ignored --nocapture
+```
+
+For Android, install the Android Emulator and an arm64 system image for
+Android 36.1 with Google Play or Android 36 with Google APIs. The test builds
+a release APK with the local CLI.
+
+```sh
+cargo test -p exact-android --test phone_check_emulator -- --ignored --nocapture
+```
+
+The separate macOS benchmark measures timer lateness and secret reads.
+Running it writes to the login keychain. To compile it without running it, use
+`cargo build -p exact-library-session --example bench_services --features timers,secrets`.
+
 ## Build and install
 
 From the repository root:
