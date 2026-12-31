@@ -298,6 +298,7 @@ pub(super) fn account_archive<'a>(
         pointer_titles: hooks.pointer_titles,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        glass_unions: hooks.glass_unions,
         window_rotors: hooks.window_rotors,
         route_motion: hooks.route_motion,
         accessibility_actions: hooks.accessibility_actions,
@@ -349,6 +350,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.glass_unions
         || hooks.route_motion
         || selected.keyboard_context
         || selected.suggestions
@@ -444,6 +446,7 @@ pub(super) fn command(
         (hooks.pointer_titles, "-titles", "exact_pointer_titles"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.glass_unions, "-glass-unions", "exact_glass_unions"),
         (hooks.window_rotors, "-window-rotors", "exact_window_rotors"),
         (hooks.route_motion, "-route-motion", "exact_route_motion"),
         (

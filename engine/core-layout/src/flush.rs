@@ -312,6 +312,7 @@ impl CoreLayoutDriver {
         system_spacing! { self.space_columns(text, slices).await?; }
         *self.measurer.borrow_mut() = text.clone();
         self.flush_dirty_buttons();
+        self.follow_letters();
         self.summarize_measured_text(slices).await?;
         self.asked.host.set(0);
         let mut root_specs = core::mem::take(&mut self.root_specs);

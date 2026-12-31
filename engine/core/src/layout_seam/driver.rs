@@ -368,7 +368,7 @@ impl super::LayoutRow {
             {
                 flags |= (width as u8) << 4;
             }
-            #[cfg(exact_host_appkit)]
+            #[cfg(any(exact_host_appkit, target_os = "linux"))]
             if let Some(StyleValue::Keyword(value)) =
                 style.extension(StylePropId::OVERSCROLL_BEHAVIOR_Y)
             {

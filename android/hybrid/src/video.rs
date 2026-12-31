@@ -97,7 +97,11 @@ pub(crate) fn encode_video_tail(
     buf.extend_from_slice(&(upserts.len() as u32).to_le_bytes());
     for (id, (row, src)) in upserts {
         buf.extend_from_slice(&id.to_le_bytes());
-        buf.extend_from_slice(&(row.flags | heard(id)).to_le_bytes());
+        let flags = row.flags;
+        // Android already uses bit 13 for timeupdate on both audio and video.
+        #[cfg(exact_video_cuts)]
+        let flags = (flags & !(1 << 13)) | ((flags & (1 << 13)) << 1);
+        buf.extend_from_slice(&(flags | heard(id)).to_le_bytes());
         // Wire fit matches `SceneVideoMedia.fit`: 0 = default (contain),
         // 1 = fill, 2 = contain, 3 = cover, 4 = none, 5 = scale-down.
         buf.push(row.fit as u8);

@@ -211,6 +211,7 @@ fn admits(event: EventKind, name: &str) -> bool {
             event,
             E::Contextmenu
                 | E::Press
+                | E::Pointerdowncapture
                 | E::Pointerdown
                 | E::Pointerup
                 | E::Pointercancel

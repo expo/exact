@@ -97,6 +97,15 @@ impl BalancedLines {
                 }
                 self.breaks_read = end;
             }
+            // The padding of an inline can end a line before the space at its start, and a newline can
+            // go to a line of its own. No break is listed at these places.
+            for end in self.greedy.iter().map(|line| line.bytes.end) {
+                if let Err(at) = self.candidates.binary_search_by_key(&end, |b| b.byte()) {
+                    let added = BreakPoint::new(end, BreakKind::Soft);
+                    self.candidates.insert(at, added);
+                    self.forced.insert(at, self.forced[at]);
+                }
+            }
             let candidates = &self.candidates;
             let forced = &self.forced;
             let search = self.search.get_or_insert_with(|| {

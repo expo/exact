@@ -422,6 +422,8 @@ pub(super) enum WindowUpdate {
 
 #[cfg(all(exact_native, exact_host_appkit))]
 enum InputReceipt {
+    #[cfg(exact_mac_reader)]
+    Page(u64, u32),
     Menu(u64),
     #[cfg(exact_mac_toolbar_changes)]
     Toolbar(u64),
@@ -468,10 +470,20 @@ impl WorkerCore {
             meta.appkit.probe_backs -= u32::from(self.requests.probe_press);
         }
         if let Event::Shown { input, .. } = &event {
-            if let Event::Native { kind, request, .. } = **input {
+            if let Event::Native {
+                kind,
+                request,
+                target: _target,
+                ..
+            } = **input
+            {
                 use exact_scene::NativeEvent;
                 let request = (request != 0).then_some(request);
                 match kind {
+                    #[cfg(exact_mac_reader)]
+                    NativeEvent::Navigate if request.is_some_and(|r| r >> 63 != 0) => {
+                        receipt = request.map(|r| InputReceipt::Page(r, _target.node));
+                    }
                     NativeEvent::Contextmenu => receipt = request.map(InputReceipt::Menu),
                     // Form controls use the low word for their scene kind.
                     #[cfg(exact_mac_toolbar_changes)]
@@ -494,14 +506,9 @@ impl WorkerCore {
             }
         }
         let verdict = self.post(event);
-        if verdict == Verdict::Queued {
-            self.requests.receipt = receipt;
-        } else {
-            self.finish_press(verdict);
-            #[cfg(exact_mac_toolbar_changes)]
-            if let Some(InputReceipt::Toolbar(request)) = receipt {
-                self.publish_updates([WindowUpdate::Toolbar(request, false)]);
-            }
+        self.requests.receipt = receipt;
+        if verdict != Verdict::Queued {
+            self.finish_window_input(verdict);
         }
         verdict
     }
@@ -615,21 +622,21 @@ impl WorkerCore {
 
     pub(super) fn finish_window_input(&mut self, verdict: Verdict) {
         self.finish_press(verdict);
+        let delivered = verdict == Verdict::Accepted;
         match self.requests.receipt.take() {
+            #[cfg(exact_mac_reader)]
+            Some(InputReceipt::Page(request, node)) => self.answer_page(request, node, delivered),
             Some(InputReceipt::Menu(request)) => {
-                self.requests.menu = (verdict == Verdict::Accepted).then_some(request);
+                self.requests.menu = delivered.then_some(request);
             }
             #[cfg(exact_mac_toolbar_changes)]
             Some(InputReceipt::Toolbar(request)) => {
-                self.publish_updates([WindowUpdate::Toolbar(
-                    request,
-                    verdict == Verdict::Accepted,
-                )]);
+                self.publish_updates([WindowUpdate::Toolbar(request, delivered)]);
             }
             None => {}
         }
         let decision = self.loaded.engine.native_decision();
-        if decision.request > self.requests.last_close {
+        if decision.request >> 63 == 0 && decision.request > self.requests.last_close {
             self.requests.last_close = decision.request;
             self.publish_updates([WindowUpdate::Decision(decision)]);
         }

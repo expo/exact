@@ -795,6 +795,37 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 - A child can have its own `state`, `derive` and `action`. Under a `for`, each row has its own copy, which stays with the row's key when the list changes order and goes away with the row.
 - To show one card at a time, write `Card(id=selected, title=title) key=selected`. Editing the title keeps the child's state and the deadline of a `mount` task. Changing `selected` starts the whole subtree afresh, even when you return to a previous card. Use a string, finite number or Boolean for the key.
 
+You can supply arguments when you pass an action. In `Timeout(onDone=reset([], none))`, the parent supplies both arguments, so the child calls `onDone()`. Declare the types on `reset` so the compiler knows what the empty list and option can hold. This works whether a button or a task calls the child's action.
+
+After five seconds the timer clears the tags and the note. Pressing “Restart timer” before then changes the key, cancels the old timer and starts another five-second timer.
+
+```contract
+component App:
+  state revision = 0
+  state tags = ["work"]
+  state note = some("Call back")
+  action restart:
+    revision = revision + 1
+  action reset(items: string[], message: string?):
+    tags = items
+    note = message
+  view:
+    column:
+      text `Tags: ${tags.length}, ${note ?? "no note"}`
+      button "Restart timer" press=restart
+      Timeout(onDone=reset([], none)) key=revision
+
+component Timeout(onDone: action()):
+  state fired = false
+  task clear mount:
+    after(5000, finish)
+  action finish:
+    fired = true
+    onDone()
+  view:
+    text (fired ? "Cleared" : "Waiting")
+```
+
 An action can pass a prop to another action in the same component. Each pad reads its own `gain`. Press the first button and its label changes to 6. The second stays at 0 until you press it, then shows 15.
 
 ```contract
@@ -1009,6 +1040,57 @@ component ToggleItem(value: string, label: string):
 
 The bindings reach only matching injects in the content drawn by `children`. Other names come from the caller as usual. A `provide:` in the group serves the group's own view. If the caller or another component's slot already supplies a name, rename the binding and the matching inject. Inside nested groups of the same component, items use the nearest group.
 
+To share a collection across screens, wrap `outlet` in a component that owns the read and the save. Render `children` directly so the screens stay directly under `main`. The owner stays mounted across visits. Keep each draft on its screen.
+
+The owner exposes the answer and the save action through `slot:`. Each screen injects only what it uses. An injected string carries the value of the answer. Declare `refreshes` on the owner’s mutation so either screen can request a save and the owner refreshes once when it succeeds.
+
+```contract
+routes nav:
+  home "/" Home
+  other "/other" Other
+
+source read() -> string:
+  url "https://notes.example/read"
+source write() -> string:
+  url "https://notes.example/save"
+  method "POST"
+
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      Collection():
+        outlet
+
+component Collection:
+  resource latest = read() as shape string
+  mutation saved as shape string refreshes latest
+  action save:
+    send saved = write()
+  slot:
+    latest = latest
+    save = save
+  view:
+    children
+
+component Home:
+  inject:
+    latest: string
+    save: action()
+  view:
+    column:
+      button latest press=save
+      link "Other" href="/other"
+
+component Other:
+  inject:
+    latest: string
+    save: action()
+  view:
+    button latest press=save
+```
+
 ### Copy components into an app
 
 A registry can supply source files, the design tokens they read and the data words they use. To keep the example in the app, move both child components to `ui/toggles.contract` and start `app.contract` with `use ToggleGroup, ToggleItem from "./ui/toggles.contract"`.
@@ -1056,7 +1138,7 @@ component Recipe(name: string):
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
 - To edit a draft on a second screen, indent its route under the editor. In the editor, [provide](#provide-and-inject) the draft and its edit action. In the second screen, inject them as `draft: string` and `change: action(string)`, then write `input value=draft input=change aria-label="Meaning"`. Open it with `nav = push(nav, path("meaning"))`. For a link, set `navigate=follow` on the navigation root and have `follow(url: string)` call `nav = push(nav, url)` to stay in the same session. Each edit reaches the editor immediately. Back keeps the draft until the editor itself closes.
 - The outlet uses the parent’s bindings when the child or a component inside it needs an input that has no default and no other provider. The parent must be able to open on its own. If a push or replacement opens the child without its parent immediately below it, the child gets a fresh draft. It uses the editor’s query defaults and cannot edit a card farther down the stack.
-- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep resources that read another resource in the root, and [tasks](#timers) there or [on the screen](#pause-while-a-page-is-covered) (`syntax-child-request-place`, `syntax-child-request-state`).
+- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, local or root state, or the value of an earlier resource on the same screen. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Run [tasks](#timers) in the root or [on the screen](#pause-while-a-page-is-covered).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound render=build` shows a "Page not found" screen for a path that no route matches. `notfound render=build MyNotFound` shows your own component. The web needs `render=build` on this line. Without the line, the app opens no screen for such a path, and the web answers with a plain "Not found".
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -1275,7 +1357,7 @@ A request that follows a form field, such as a search, can live in the root toge
 
 A component can also ask with its own state in three places:
 
-- On a [route's screen](#routes-and-overlays), unless the request also reads another resource.
+- On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can read the value of `item`, but it cannot use `current(item)`, `pending(item)`, `failed(item)` or `failure(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
@@ -2203,6 +2285,8 @@ On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that
 
 ### Pause while a page is covered
 
+A component with a `slot` can own a timer. For example, put a dialog frame inside the screen’s `column`. Declare the frame’s `state`, `action` and `task` together and render the caller’s content with `children`. If the frame is the screen’s only top-level call and Exact reports `syntax-child-request-place`, put the task on the screen itself or call the frame inside a layout element.
+
 A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 
 ```contract
@@ -2371,7 +2455,7 @@ Call `setLocale("de")` in an action to choose German. A native app keeps the cho
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`, which has the texts and the formats of that language. It keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS, Android and a GNOME desktop, times also follow the person’s 12- or 24-hour setting.
 
@@ -2395,6 +2479,58 @@ component App:
 When an action succeeds, a web page saves its last choice. The tab keeps its language when it reloads, whatever other tabs choose. A new tab normally starts in the language last chosen in this app. A new window that `openWindow` can reuse starts in the language of the tab that opened it. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. A saved choice takes precedence over the browser language. If storage is blocked, the choice lasts until the page reloads. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 
 If the page reads `clock.resolvedLocale` or `clock.direction`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
+
+#### An address for each language
+
+To publish a page at an address for each language, put the tag in the path and the text in [data](#data-from-a-file-at-build-time). One route and one screen then serve every language:
+
+```json terms.json
+[
+  { "tag": "en", "title": "Terms", "body": "Use it well." },
+  { "tag": "de", "title": "Bedingungen", "body": "Nutze es gut." }
+]
+```
+
+```contract
+type Terms = {
+  tag: string,
+  title: string,
+  body: string,
+}
+
+data terms: Terms[] from "./terms.json"
+
+routes nav:
+  home "/" render=build HomePage
+  legal "/:tag/terms" render=build pages=terms.map(t => t.tag) LegalPage
+  notfound render=build
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:
+  view:
+    main:
+      for page in terms key=page.tag:
+        link page.title href=path("legal", page.tag) lang=page.tag
+
+component LegalPage(tag: string):
+  derive page = terms.find(t => t.tag == tag)
+  view:
+    match page:
+      none:
+        text "Page missing"
+      some(page):
+        main lang=page.tag:
+          h1 page.title
+          text page.body
+```
+
+The build writes `en/terms/index.html` and `de/terms/index.html`, each with the text of its own language. A page with live content, such as a button, also loads a script with the whole data file, so keep long texts on pages without it.
+
+The path does not choose the table that `t` reads. The HTML has the base text of a `t` call at every address, and the open page follows the browser language or `setLocale`.
 
 #### The language of a section
 

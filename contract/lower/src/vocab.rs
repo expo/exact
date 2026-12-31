@@ -86,6 +86,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-action" => Some(
             "Designate one visible button with a press action. Use `page-next` or `magic-tap` on iOS, or `escape` on iOS and macOS.",
         ),
+        "-exact-glass-union" => Some(
+            "On iOS and macOS, sibling buttons that give the same name share one glass shape: `button \"Next\" buttonStyle=\"glass\" -exact-glass-union=\"pages\"`. The shape stays one when a button is disabled, and takes its new size when one comes or goes. `\"none\"` joins nothing. The name counts among the children of one element, so each row can use it again.",
+        ),
         "-exact-rotor" => Some(
             "On iOS and macOS, offer a named subset of a list in row order. The list can use `virtualized=true`. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
         ),

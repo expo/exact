@@ -129,6 +129,9 @@ extension SessionView {
           fullDesired.append(carrier)
         }
         if let background = fieldMaterials[nid] { fullDesired.append(background) }
+        if let glass = macGlassUnion(self, before: nid), glass.superview === parent {
+          fullDesired.append(glass)
+        }
         fullDesired.append(v)
       }
       if current.elementsEqual(fullDesired, by: ===) { continue }
@@ -187,3 +190,4 @@ extension SessionView {
 }
 
 @inline(__always) func nativeSlot<T>(_: T, _: UInt32, _: NSView, _: inout CGRect) -> NSView? { nil }
+@inline(__always) private func macGlassUnion<T>(_: T, before _: UInt32) -> NSView? { nil }
