@@ -320,7 +320,7 @@ With `automatic`, minimized windows, tabs and document windows count as open. Pa
 
 ### Open at login
 
-On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a menu bar app without a helper. If macOS needs approval, offer a button to open Login Items in System Settings.
+On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a standalone menu bar app without a helper, or in an app with a [collection](../data.md) or an account. If macOS needs approval, offer a button to open Login Items in System Settings.
 
 ```contract
 use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
@@ -343,6 +343,8 @@ component App:
 ```
 
 When the app becomes active again, `login` reflects the person's choice in System Settings. Use `login.launchedAtLogin` to decide whether to show your usual startup content. A person can open the app by hand even when `login.enabled` is true.
+
+The setting belongs to the Mac. It works before a person signs in, and signing out leaves it alone.
 
 ### Let people arrange the window's toolbar
 
