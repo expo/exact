@@ -1128,7 +1128,7 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 | `pinch(min-delta=0.05)` | `pinch`, `pinchrelease` on [the web, Android, iOS and macOS](#pinch-a-grid-or-a-map) | Scale, x, y |
 | `rotate(min-deg=5)` | None yet | |
 
-On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. On the web, a gesture inside a button does not run when the button has a `gesture` of its own, so put the `long-press` on the button.
+On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. The button can also be inside an element with a `swipe` or a `pan`: a hold runs `longpress`, and a drag moves the element.
 
 On Linux, put a sequence such as `gesture="long-press(duration=0.3); pan; sequence(0, 1)"` and the `longpress` handler on a container inside the button, such as a `column`. A hold there runs `longpress` without pressing the button, and a tap still presses it. Linux refuses a `gesture` on the button itself, and a `long-press` without the `pan` and `sequence(0, 1)`.
 

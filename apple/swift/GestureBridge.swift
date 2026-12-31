@@ -686,7 +686,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
           return bridge === self ? inner ?? self : nil
         }
         guard mine && bridge.registration.pressOnly else {
-          return drags || inner === self ? self : nil
+          return drags ? inner ?? self : inner === self ? self : nil
         }
         if inner == nil { inner = bridge }
       }

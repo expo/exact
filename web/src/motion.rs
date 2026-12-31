@@ -189,6 +189,8 @@ pub(crate) struct Motion {
     reorder: bool,
     tap_position: bool,
     pinch: bool,
+    /// More than one element has a gesture, so one can be inside another.
+    nested: bool,
     photo_geometry: bool,
     photo_release: bool,
     percent_knee: bool,
@@ -448,6 +450,7 @@ impl Motion {
         let mut motion = std::mem::take(&mut census.motion);
         for node in plan.nodes.iter().filter(|n| regions::emitted_node(plan, n)) {
             let gesture = has_gesture(plan, &node);
+            motion.nested |= gesture && motion.surface;
             motion.surface |= gesture;
             motion.wasm |= gesture
                 || bindings(plan, &node)
@@ -557,6 +560,7 @@ impl Motion {
                 ),
                 ("tap", motion.tap_position),
                 ("pinch", motion.pinch),
+                ("nested", motion.pinch || motion.nested),
                 // Inside a choice of `tiles`.
                 ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
