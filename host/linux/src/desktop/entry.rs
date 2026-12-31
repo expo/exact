@@ -422,8 +422,7 @@ pub fn run_headless_background_at(
         code_http,
         crate::app_code::AppIdentity::new(&app.id, app.dev),
     )?;
-    let empty_args = exact_plan::Value::list(Vec::new()).to_bytes();
-    app_code.run_source_blocking(source, &empty_args, std::time::Duration::from_secs(600))?;
+    app_code.run_headless(source)?;
     Ok(HeadlessBackground::Done)
 }
 

@@ -598,11 +598,17 @@ impl AppCode {
         })
     }
 
-    /// Runs a single declared source headlessly (for `--background <source>` launches without a
-    /// window), blocking until the source answers or `timeout` elapses.
+    /// Runs one background task, `--background <source>`. No window opens, so the code sees an
+    /// app in the background.
+    pub fn run_headless(&mut self, source: &str) -> Result<Value, String> {
+        self.life_pusher.set_window_active(false);
+        self.run_source_blocking(source, &[], std::time::Duration::from_secs(600))
+    }
+
+    /// Runs one declared source and blocks until it answers or `timeout` elapses.
     ///
     /// A source that returns a `Table<Record>` (`Reply::CalledTable`) yields `Ok(Value::Unit)`,
-    /// because headless background runs have no UI consumer for rendered table rows.
+    /// because a caller without a screen has no consumer for rendered table rows.
     pub fn run_source_blocking(
         &mut self,
         source: &str,
@@ -612,7 +618,6 @@ impl AppCode {
         if self.libraries.owner(source).is_none() {
             return Err(format!("No compiled app source named `{source}`"));
         }
-        self.life_pusher.set_window_active(false);
         let wake_flag = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
         let wake_ref = wake_flag.clone();
         let mb = Arc::new(Mailbox::default());

@@ -178,6 +178,9 @@ pub fn verify_life_focus(app: &mut AppCode) {
     app.window_active(true);
     assert_eq!(call_text(app, "lifeStatus", vec![]), "foreground");
     assert_eq!(call_text(app, "probeBgTask", vec![]), "life-ok");
+    let headless = app.run_headless("lifeStatus").unwrap();
+    assert_eq!(headless, Value::from("background"));
+    app.window_active(true);
 }
 
 pub fn verify_secrets_roundtrip(built: &BuiltSuiteApp, has_tpm: bool, after_save: impl FnOnce()) {

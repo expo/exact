@@ -114,12 +114,7 @@ fn run(
             let Some(app_code) = _page.app_code.as_mut() else {
                 return Err("This app has no compiled app code for --background".into());
             };
-            let empty_args = exact_plan::Value::list(Vec::new()).to_bytes();
-            app_code.run_source_blocking(
-                source,
-                &empty_args,
-                std::time::Duration::from_secs(600),
-            )?;
+            app_code.run_headless(source)?;
             Ok(())
         }
         (_, Runner::Plain) => open(plan, app, (), dev),
