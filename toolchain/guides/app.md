@@ -354,7 +354,7 @@ Ship a new Mac executable once to enable repeated checks. With
 Mac wakes and about every 15 minutes while open. Each interval varies
 from 13½ to 16½ minutes to spread requests across the origin. Checks
 pause while offline or in Low Power Mode and resume when both conditions
-clear.
+clear. A local test server at `127.0.0.1` or `::1` also works offline.
 
 For example, leave sequence 1 open and publish sequence 2 with the
 commands above. The next check downloads and verifies sequence 2 while

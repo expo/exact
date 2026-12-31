@@ -132,6 +132,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         source
             .replace("exact_delivery_report_unhealthy(", "reportWithReopenFault(")
             .replace("810...990", "1...1")
+            .replace("timer.schedule(", "recordDeadline(")
             .replace("NWPathMonitor()", "TestPath()")
             .replace(
                 "ProcessInfo.processInfo.isLowPowerModeEnabled",
@@ -215,6 +216,12 @@ fn seeded_swift_host_mutations_are_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let redirect = "    failure = Self.err(\"delivery fetch refused HTTP redirect (\\(response.statusCode))\")\n    completionHandler(nil)\n    task.cancel()\n";
     for (name, from, to, refused) in [
+        (
+            "keeps_polling_when_blocked",
+            "timer.schedule(deadline: .distantFuture)",
+            "",
+            Some(-87),
+        ),
         (
             "deinit_waits_on_its_queue",
             "  deinit {\n    cancelGate.cancelAll()",
@@ -311,7 +318,9 @@ fn seeded_swift_host_mutations_are_refused() {
 const SCHEDULE_TEST: &str = r#"
 private final class TestPath {
   enum Status { case satisfied, unsatisfied }
-  var status = Status.satisfied
+  var status = Status.unsatisfied
+  var deadline: DispatchTime?
+  var simulateTimer = false
   var lowPower = false
   var pathUpdateHandler: ((TestPath) -> Void)?
   func start(queue: DispatchQueue) { pathUpdateHandler?(self) }
@@ -319,37 +328,56 @@ private final class TestPath {
 }
 
 extension MacDeliverySchedule {
+  private func recordDeadline(deadline: DispatchTime) {
+    path.deadline = deadline
+    if !path.simulateTimer { timer.schedule(deadline: deadline) }
+  }
+
   static func verifySchedule() -> Bool {
     let queue = DispatchQueue(label: "Schedule test")
     let calls = Box()
     let schedule = queue.sync {
-      let schedule = MacDeliverySchedule(queue: queue) { calls.sequence += 1 }
-      schedule.timer.setEventHandler {}
+      let origin = URL(string: "https://updates")!
+      let schedule = MacDeliverySchedule(queue: queue, origin: origin) { calls.sequence += 1 }
+      schedule.path.simulateTimer = true
       return schedule
+    }
+    func network(_ status: TestPath.Status) {
+      queue.sync {
+        schedule.path.status = status
+        schedule.path.pathUpdateHandler?(schedule.path)
+      }
+    }
+    func power(_ low: Bool) {
+      queue.sync { schedule.path.lowPower = low }
+      NotificationCenter.default.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
     }
     func wake() {
       NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
     }
-    return withExtendedLifetime(schedule) {
+    func expect(_ count: UInt64, armed: Bool) -> Bool {
       queue.sync {
-        schedule.path.status = .unsatisfied
-        schedule.path.pathUpdateHandler?(schedule.path)
+        guard let deadline = schedule.path.deadline else { return false }
+        return calls.sequence == count && (deadline != .distantFuture) == armed
       }
-      wake()
-      guard queue.sync(execute: { calls.sequence == 1 }) else { return false }
-      queue.sync {
-        schedule.path.lowPower = true
-        schedule.path.status = .satisfied
-        schedule.path.pathUpdateHandler?(schedule.path)
-      }
-      wake()
-      guard queue.sync(execute: { calls.sequence == 1 }) else { return false }
-      queue.sync { schedule.path.lowPower = false }
-      NotificationCenter.default.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
-      guard queue.sync(execute: { calls.sequence == 2 }) else { return false }
-      wake()
-      return queue.sync { calls.sequence == 3 }
     }
+    network(.satisfied)
+    guard expect(1, armed: true) else { return false }
+    network(.unsatisfied)
+    guard expect(1, armed: false) else { return false }
+    wake()
+    guard expect(1, armed: false) else { return false }
+    network(.satisfied)
+    guard expect(2, armed: true) else { return false }
+    power(true)
+    guard expect(2, armed: false) else { return false }
+    wake()
+    guard expect(2, armed: false) else { return false }
+    power(false)
+    power(false)
+    guard expect(3, armed: true) else { return false }
+    wake()
+    return expect(4, armed: true)
   }
 }
 func verifySchedule() -> Bool { MacDeliverySchedule.verifySchedule() }

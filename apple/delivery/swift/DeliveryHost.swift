@@ -95,6 +95,10 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     return true
   }
 
+  static func isLoopback(_ url: URL) -> Bool {
+    url.host == "127.0.0.1" || url.host == "::1"
+  }
+
   static func validateOriginURL(_ url: URL) throws {
     guard let scheme = url.scheme, let host = url.host, !host.isEmpty else {
       throw Self.err("invalid delivery origin URL")
@@ -105,7 +109,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     if asciiEquals(scheme, "https") {
       return
     }
-    if asciiEquals(scheme, "http") && (host == "127.0.0.1" || host == "::1") {
+    if asciiEquals(scheme, "http") && isLoopback(url) {
       return
     }
     throw Self.err("delivery URL must use HTTPS (or literal loopback HTTP for local testing)")
@@ -843,7 +847,7 @@ public final class DeliveryHost: @unchecked Sendable {
     queue.async { [weak self] in self?.beginCheck() }
   }
 
-  // The first pixel and manual requests share this latch on the delivery queue.
+  // Scheduled and manual requests share this latch on the delivery queue.
   private func beginCheck() {
     guard firstPixelRequested, status != .checking, let h = raw, let origin else { return }
     status = .checking
@@ -889,8 +893,8 @@ public final class DeliveryHost: @unchecked Sendable {
       self.healthTimer = work
       self.queue.asyncAfter(deadline: .now() + Self.stabilityDelaySeconds, execute: work)
       #if os(macOS)
-        if self.origin != nil {
-          self.schedule = MacDeliverySchedule(queue: self.queue) { [weak self] in
+        if let origin = self.origin {
+          self.schedule = MacDeliverySchedule(queue: self.queue, origin: origin) { [weak self] in
             self?.beginCheck()
           }
         }
@@ -1076,10 +1080,11 @@ public final class DeliveryHost: @unchecked Sendable {
     private let timer: DispatchSourceTimer
     private let check: @Sendable () -> Void
     private var online = false
+    private var lowPower = false
     private var wake: NSObjectProtocol?
     private var power: NSObjectProtocol?
 
-    init(queue: DispatchQueue, check: @escaping @Sendable () -> Void) {
+    init(queue: DispatchQueue, origin: URL, check: @escaping @Sendable () -> Void) {
       self.check = check
       timer = DispatchSource.makeTimerSource(queue: queue)
       timer.setEventHandler { [weak self] in self?.tick() }
@@ -1092,7 +1097,12 @@ public final class DeliveryHost: @unchecked Sendable {
       power = NotificationCenter.default.addObserver(
         forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: nil
       ) { [weak self] _ in
-        queue.async { [weak self] in self?.tick() }
+        queue.async { [weak self] in self?.tick(powerNotification: true) }
+      }
+      if BoundedDeliveryFetcher.isLoopback(origin) {
+        online = true
+        tick()
+        return
       }
       path.pathUpdateHandler = { [weak self] path in
         guard let self else { return }
@@ -1104,8 +1114,11 @@ public final class DeliveryHost: @unchecked Sendable {
       path.start(queue: queue)
     }
 
-    private func tick() {
-      guard online, !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+    private func tick(powerNotification: Bool = false) {
+      let limited = ProcessInfo.processInfo.isLowPowerModeEnabled
+      if powerNotification && limited == lowPower { return }
+      lowPower = limited
+      guard online, !lowPower else {
         timer.schedule(deadline: .distantFuture)
         return
       }
