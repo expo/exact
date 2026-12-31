@@ -401,7 +401,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                 Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
                 #[cfg(any(not(exact_core_product), exact_box_transforms))]
                 Declaration::TransformList(list) => format!(
-                    "TransformList(exact_core_plan::paint::BoxList {{ text: alloc::borrow::Cow::Borrowed({:?}), matrix: {:?} }}.into())", list.text, list.matrix
+                    "TransformList(exact_core_plan::paint::BoxList {{ text: alloc::borrow::Cow::Borrowed({:?}), matrix: exact_core_plan::paint::BoxMatrix::{:?} }}.into())", list.text, list.matrix
                 ),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0

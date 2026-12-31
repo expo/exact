@@ -1211,3 +1211,46 @@ console.log(JSON.stringify({ ok: true }));
     let parsed: Value = serde_json::from_slice(&output.stdout).expect("json verdict");
     assert_eq!(parsed["ok"], json!(true));
 }
+
+#[test]
+fn path_choice_in_the_engine() {
+    use exact_core_plan::{ActionError, Trap};
+    use exact_plan::{ActionsId, Opcode, Stdlib, Value};
+
+    const SOURCE: &str = include_str!("path-choice.contract");
+    let run = |source: &str, guarded: bool| {
+        let plan = compile_source(source);
+        let mut engine = exact_core_link::boot(&plan, 1, Default::default(), Column::Web).unwrap();
+        for (tab, value, expected) in [
+            (1., "a b", Some("/red/a%20b")),
+            (2., "東京", Some("/blue/%E6%9D%B1%E4%BA%AC")),
+            (3., "42", (!guarded).then_some("/gold/42")),
+            (1., "", None),
+            (2., "a/b", Some("/blue/a%2Fb")),
+            // Contract repairs the lone UTF-16 unit left by slice.
+            (3., "😀", Some("/gold/%EF%BF%BD")),
+        ] {
+            let before = engine.slot(plan.router.unwrap()).cloned();
+            let result = engine.action(ActionsId(0), &[Value::Number(tab), Value::str(value)]);
+            if let Some(url) = expected {
+                result.unwrap();
+                let (routes, state) = engine.route().unwrap();
+                let router = routes.router(state).unwrap();
+                assert_eq!(router.tabs[0].stack.last().unwrap().url, url);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(ActionError::Trap(Trap::PathParameter { .. }))
+                ));
+                assert_eq!(engine.slot(plan.router.unwrap()), before.as_ref());
+            }
+        }
+        exact_plan::bytecode::instructions(plan.code(plan.actions[0].body))
+            .map(Result::unwrap)
+            .filter(|op| op.op == Opcode::Call && op.args[0] == Stdlib::EncodeRouteSegment as u64)
+            .count()
+    };
+    assert_eq!(run(SOURCE, false), 1);
+    let reserved = SOURCE.replace("    gold ", "    special \"/gold/42\"\n    gold ");
+    assert_eq!(run(&reserved, true), 3);
+}
