@@ -254,7 +254,33 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
-    if delivery && selected.archive_plan.update_refusals {
+    let relaunch = delivery && selected.archive_plan.mac_relaunch;
+    if relaunch {
+        swift.push_str(include_str!("../swift/Relaunch.swift"));
+        swift_sources!(swift; selected.multi_window => [r#"
+@MainActor private func reopenAuxiliary(_ app: ExactMacAppDelegate, _ saved: RelaunchWindow) {
+  guard let handle = app.appHandle else { return }
+  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
+  app.windowRegistryStorage = registry
+  registry.appHandle = handle
+  let window = registry.openAuxiliaryWindow(
+    planData: app.planData, url: app.defaultStartURL, title: macAppName, size: saved.frame.size,
+    targetId: saved.name.isEmpty ? nil : "exact:window:" + saved.name,
+    reuse: false, epoch: exact_app_auth_epoch(handle), present: false, prepare: saved.prepare)
+  saved.show(window)
+}
+"#] else "private func reopenAuxiliary(_: ExactMacAppDelegate, _: RelaunchWindow) {}\n");
+    } else {
+        swift.push_str(
+            r#"
+@inline(__always) func requestMacRelaunch(_: SessionView) {}
+let macRestoringUpdate = false
+@inline(__always) func reopenMacUpdate(_: ExactMacAppDelegate) -> Bool { false }
+@inline(__always) func macRelaunchAfterQuit(_: ExactMacAppDelegate) -> (() -> Void)? { nil }
+"#,
+        );
+    }
+    if relaunch || delivery && selected.archive_plan.update_refusals {
         selected
             .archive_plan
             .link_checks(selected.session_prefix(), header, swift);
@@ -827,6 +853,38 @@ fn only_a_mac_app_reading_refusals_links_and_admits_the_reader() {
         );
         if reads {
             assert!(stage(&installed, update).contains("update_refusals"));
+        }
+    }
+}
+
+#[test]
+fn relaunch_requires_the_installed_command_even_with_other_window_commands() {
+    let source = r#"component App:
+  action restart:
+    relaunch()
+  view:
+    button "Restart" press=restart
+"#;
+    let config = crate::MacosAppConfig::defaults_for("reader");
+    let feature = "host.macos.v1.core.mac_relaunch";
+    let update = recorded(source, false);
+    let mut installed = update.clone();
+    assert!(installed.remove(feature));
+    assert!(stage(&installed, update).contains(feature));
+    for (source, enabled) in [
+        (source.to_owned(), true),
+        (source.replace("relaunch", "focus"), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        assert!(selected.window_commands);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_mac_relaunch")),
+            enabled
+        );
+        for delivery in [false, true] {
+            let (_, swift) = super::emit_with_updates(&selected, delivery, false, false);
+            assert_eq!(swift.contains("let next = Process()"), enabled && delivery);
         }
     }
 }

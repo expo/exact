@@ -362,9 +362,31 @@ clear. A local test server at `127.0.0.1` or `::1` also works offline.
 
 For example, leave sequence 1 open and publish sequence 2 with the
 commands above. The next check downloads and verifies sequence 2 while
-sequence 1 keeps running. Once the update is staged, quit and reopen the
-app to run sequence 2, even offline. The executable and any helpers stay
-in the installed bundle.
+sequence 1 keeps running. The next launch runs sequence 2, even offline.
+The executable and any helpers stay in the installed bundle.
+
+To offer a restart as soon as the update is ready, include `relaunch()`
+in the standalone Mac app you ship with `delivery.json`.
+
+```contract
+type Release = { staged: bool, seq: number }
+
+component App:
+  resource release = exactDelivery() as shape Release
+  action restart:
+    relaunch()
+  view:
+    column:
+      text `Running release ${release.seq}`
+      if release.staged:
+        button "Restart to update" press=restart
+```
+
+With no update staged, the call does nothing. Otherwise macOS asks the
+app to quit. Cancelling leaves the current windows open and the update
+ready. Approving reopens the installed app with the windows in place.
+Mark a window's state with `restore` to bring it back with the window.
+The same startup checks and rollback apply as on a normal launch.
 
 If the check names a missing feature such as `host.macos.v1.tooltips`,
 remove the change or ship a new executable. A refusal at this step leaves

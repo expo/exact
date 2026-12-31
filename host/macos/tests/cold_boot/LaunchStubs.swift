@@ -4,6 +4,8 @@
 @MainActor func addMacListDelete(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
 @MainActor func finishMacStreams() {}
+func reopenMacUpdate(_: ExactMacAppDelegate) -> Bool { false }
+func macRelaunchAfterQuit(_: ExactMacAppDelegate) -> (() -> Void)? { nil }
 @MainActor func installMacWorkspace(_ win: ExactWindow, _ view: SessionView) {}
 @MainActor func closeAuxiliarySessions(_ app: ExactMacAppDelegate) {}
 @MainActor func createMacExactApp(_ plan: Data) -> UnsafeMutableRawPointer? { nil }

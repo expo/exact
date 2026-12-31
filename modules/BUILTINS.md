@@ -530,6 +530,10 @@ leaves any earlier selection in place. `staged` tells you whether a
 different release is selected. `seq` identifies the running release,
 with zero for the embedded app.
 
+On a standalone Mac app with `delivery.json`, call [`relaunch()`](../toolchain/guides/app.md#sign-a-mac-update)
+when `staged` is true. The app can cancel the quit. If it approves, the
+installed app opens the selected release and restores its windows.
+
 Android and macOS refuse `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
 
 ```contract
@@ -620,8 +624,8 @@ release reaches the app.
 | `version`, `buildNumber` | `string` | The installed app or web publication | |
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
-| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with the refusal reader. Otherwise `false`, including on the web | |
-| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS without the refusal reader | Web |
+| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with `relaunch()` or the refusal reader. Otherwise `false`, including on the web | |
+| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS without either `relaunch()` or the refusal reader | Web |
 | `refusedReason` | `string` | Why the device last refused an update | Web |
 | `refusedSeq` | `number` | Sequence of the refused update, or 0 if unknown | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |

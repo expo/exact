@@ -94,9 +94,11 @@ struct MacPickerFocus {
         else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
     let windows = selected.multi_window && !selected.origin;
     let restoration = selected.archive_plan.restoration_state;
-    if restoration {
-        swift_sources!(swift; selected.archive_plan.development => ["let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n"]
-            else "let macRestoreWindows = true\n");
+    let window_records = restoration || selected.archive_plan.mac_relaunch;
+    if window_records {
+        swift_sources!(swift; !restoration => ["let macRestoreWindows = false\n"]
+            else if selected.archive_plan.development { "let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n" }
+            else { "let macRestoreWindows = true\n" });
         if selected.account.is_some() {
             header.push_str("bool exact_account_view_waiting_for_login(void *);\n");
             swift.push_str("let waitingForLogin = exact_account_view_waiting_for_login\n");
@@ -152,7 +154,7 @@ struct MacPickerFocus {
     } else {
         swift.push_str(include_str!("../swift/NoWindowRecord.swift"));
     }
-    if !restoration || !selected.worker_engine {
+    if !window_records || !selected.worker_engine {
         swift.push_str(include_str!("../swift/NoWorkerRecord.swift"));
     }
     let retains_window = selected.account.is_some()

@@ -442,6 +442,16 @@ Each window observes the delegate's check and stops observing when it retires.
 Only the primary window starts the check. The `mac_push` test serves a damaged
 file for a signed update, relaunches and then serves the intact file.
 
+A standalone Mac app with `delivery.json` can call `relaunch()`. Its signed
+capability selects the command and the observer of `staged` and `seq`.
+Only a staged release requests termination. AppKit reviews the quit as
+usual. Cancellation drops the request. At approved termination the host
+captures the open windows and their fenced navigation and state records
+(LLP 1212.000 D4). After clean shutdown it starts the installed executable
+with a private, single-use copy of those records. Ordinary launch selection
+and recovery still apply. The installed-app checks `relaunch_after_cancel`
+and `relaunch_windows` use a signed release from a loopback origin.
+
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.

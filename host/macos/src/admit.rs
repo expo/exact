@@ -241,6 +241,12 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH)
+        && (is_origin || account || !contract::delivery_file(app_dir).is_file())
+    {
+        let key = "command.relaunch";
+        refusals.insert(key.to_owned(), keyed(key, "For relaunch(), build a standalone Mac app with signed updates. Add delivery.json beside app.contract or remove relaunch()."));
+    }
     if exact_core_plan::native_tables::popover_range(plan) {
         use exact_apple_stamp::popovers::unique_range_source;
         let valid = exact_core_plan::native_tables::range_sources(plan).is_some_and(|sources| {
