@@ -41,7 +41,7 @@ data class ImageDemandSpec(
     val widthPx: Int,
     val heightPx: Int,
     val fit: Int,
-    val priority: Int,
+    var priority: Int,
 ) : ImageSizeTarget() {
     /** How far from the screen its nearest box is, in CSS pixels. */
     var away = 0f
@@ -76,6 +76,8 @@ class ImageStore(
     private var chosenAt: Float? = null
     /** How many bytes the pixels take of each picture of the scene that was downloaded, or 0 if that is not known. */
     private val loaded = ConcurrentHashMap<String, Int>()
+    /** Those of the scene that [follow] can take, or null if the whole scene has to be looked at. */
+    internal var boxes: PictureBoxes? = null
     /** What the cache dropped. Where the host draws the page, nothing takes it from here, so this does not keep it. */
     private val dropped = ConcurrentLinkedQueue<Pair<String, WeakReference<Bitmap>>>()
     /** What [getUnlessGiven] finds, during [looking]. */
@@ -259,14 +261,12 @@ class ImageStore(
 
     /**
      * Trigger prefetch/fetches directly from committed scene delta nodes and cancel retired URLs. [revision] is the
-     * scene's if [liveSpecs] has every image that it can show, or else -1.
+     * scene's if [liveSpecs] has every image that it can show, or else -1. Returns whether those far away are all downloaded.
      */
-    fun syncSceneNodes(liveSpecs: List<ImageDemandSpec>, revision: Long, scrolled: Float = 0f) {
-        if (shutdown.get()) return
+    fun syncSceneNodes(liveSpecs: List<ImageDemandSpec>, revision: Long, scrolled: Float = 0f): Boolean {
+        if (shutdown.get()) return false
         complete = revision
-        // Of equal priority the last one asked for is first, and the cache drops first what was asked for first.
-        // `sortedByDescending` would box two numbers for each comparison, at every few frames of a scroll.
-        val specs = liveSpecs.sortedWith { a, b -> b.away.compareTo(a.away) }
+        val specs = farthestFirst(liveSpecs)
         chosenAt = if (choose(specs)) null else scrolled
         if (IMAGE_EVENTS && beginTargets()) scheduleBatch()
         val liveUrls = liveSpecs.mapTo(HashSet(liveSpecs.size)) { it.url }
@@ -290,6 +290,7 @@ class ImageStore(
         loaded.keys.retainAll(liveUrls)
         if (IMAGE_DATA) failures.pruneInline(liveUrls)
         if (IMAGE_SIZES) sizes?.beginScene(liveUrls)
+        var isKnown = true
         for (spec in specs) {
             if (spec.url.isEmpty()) continue
             val key = if (spec.url.startsWith("exact-vec:")) {
@@ -303,10 +304,31 @@ class ImageStore(
                 continue
             }
             if (IMAGE_SIZES && spec.measureId != 0) sizes?.demand(spec.measureId, key)
-            if (!requestIfNeeded(key, if (spec.decodes) spec.priority else HTTP_PRIORITY_LOW, spec)) complete = -1L
+            if (!request(spec, key) && !spec.isNear) isKnown = false
         }
         if (IMAGE_SIZES && sizes?.endScene() == true) scheduleBatch()
         if (notifyScheduled.get()) complete = -1L
+        return isKnown
+    }
+
+    /** Does what is left to do after a scroll, if [syncSceneNodes] returned true for these [specs]: only near ones can lack something. */
+    fun follow(specs: List<ImageDemandSpec>, revision: Long, scrolled: Float) {
+        if (shutdown.get()) return
+        complete = revision
+        val near = farthestFirst(specs.filter { it.isNear && !it.url.startsWith("exact-vec:") })
+        choose(near)
+        chosenAt = scrolled
+        for (spec in near) request(spec, keyOf(spec))
+        if (notifyScheduled.get()) complete = -1L
+    }
+
+    /** Of equal priority the last one asked for is first, and the cache drops first what was asked for first. */
+    private fun farthestFirst(specs: List<ImageDemandSpec>) = specs.sortedWith { a, b -> b.away.compareTo(a.away) }
+
+    private fun request(spec: ImageDemandSpec, key: ImageCacheKey): Boolean {
+        val isHere = requestIfNeeded(key, if (spec.decodes) spec.priority else HTTP_PRIORITY_LOW, spec)
+        if (!isHere) complete = -1L
+        return isHere
     }
 
     /**
