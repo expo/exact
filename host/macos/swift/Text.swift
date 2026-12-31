@@ -1333,7 +1333,7 @@ class SceneBitmapView: SceneDrawingView {
   }
 
   // Leave two device pixels for antialiasing at the trailing ink edge.
-  func textBitmap(_ right: CGFloat, _ scale: CGFloat, _ space: CGColorSpace, _ pad: CGFloat)
+  func textBitmap(_ right: CGFloat, _ scale: CGFloat, _ space: CGColorSpace, _ pad: CGFloat = 0)
     -> CGContext?
   {
     let full = Int(ceil(bounds.width * scale))
