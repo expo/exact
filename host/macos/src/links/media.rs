@@ -154,14 +154,13 @@ pub(super) fn emit_media_and_vector_links(
   // New rows request images before attachment. Use the same display as recycled rows.
   let drawing = macViewAppearance(imgView.superview == nil ? host : imgView)
   let dark = drawing.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-  let tint: NSColor? =
-    (style?.tint == 1) ? packedNSColor(dark ? (style?.dark ?? 0) : (style?.light ?? 0)) : nil
+  let tint = macImageTint(style, dark)
   let revision = snapshot.header.revision
   let sessionId = snapshot.header.session
   let gen = node.generation
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
-  imgView.symbolPaintConfiguration = symbolPaint(style, tint)
+  imgView.symbolPaintConfiguration = row?.kind == 2 ? symbolPaint(style, tint, source, imgView) : nil
   imgView.userInterfaceLayoutDirection =
     node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : .leftToRight
   {sync}
