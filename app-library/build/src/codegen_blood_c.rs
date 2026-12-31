@@ -26,7 +26,12 @@ fn c_str_lit(s: &str) -> String {
     out
 }
 
-pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -> String {
+pub(super) fn render_bridge_c(
+    ir: &AppIr,
+    export: &ExportDecl,
+    schema_c: &str,
+    pkgs_c: &str,
+) -> String {
     let has_sources = !export.sources.is_empty();
     let mut out = String::from(
         "/* Generated Exact C bridge for app.blood (LLP 1279 D1, D4, D6). Do not edit. */\n\
@@ -36,10 +41,14 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
     out.push_str(
         "static const exact_sch_table *exact_bld_schema_ptr_(void) { return &exact_bld_schema_; }\n\n",
     );
+    if !pkgs_c.is_empty() {
+        out.push_str(pkgs_c);
+        out.push('\n');
+    }
 
     if has_sources {
         out.push_str(
-            "extern uint64_t exact_blood_entry_open(void);\n\
+            "extern uint64_t exact_blood_entry_open(uint64_t rt_h);\n\
              extern void exact_blood_entry_close(uint64_t h);\n\
              extern bool exact_blood_entry_dispatch(\n\
              \x20   uint64_t box_h, uint64_t call_h,\n\
@@ -51,7 +60,15 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
              \x20   uint64_t box_h, uint64_t call_h, uint64_t tag, uint64_t ctx,\n\
              \x20   uint64_t rep_h, uint32_t status, bool ok\n\
              );\n\
-             extern void exact_blood_entry_drop(uint64_t box_h, uint64_t tag, uint64_t ctx);\n\n\
+             extern void exact_blood_entry_drop(uint64_t box_h, uint64_t tag, uint64_t ctx);\n\
+             extern void exact_blood_entry_timer(uint64_t box_h, uint64_t call_h, uint64_t tid, uint64_t tag, uint64_t ctx);\n\
+             extern void exact_blood_entry_life(uint64_t box_h, uint64_t rt_h, uint32_t kind, uint64_t task_id, uint64_t tag, uint64_t ctx);\n\
+             extern void exact_blood_entry_service(uint64_t box_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint64_t rep_h, uint64_t task_id, uint64_t remaining_ms, bool ok, bool has_data, bool has_remaining_ms);\n\
+             extern void exact_blood_entry_http_stream(uint64_t box_h, uint64_t call_h, uint64_t req_id, uint32_t kind, uint32_t flags, uint64_t handle, uint64_t a, uint64_t b, uint64_t tag, uint64_t ctx);\n\
+             extern void exact_blood_entry_transfer(uint64_t box_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint32_t kind, uint64_t handle, bool ok);\n\
+             extern void exact_blood_entry_ws(uint64_t box_h, uint64_t rt_h, uint64_t sock_id, uint32_t kind, uint32_t code, uint64_t handle, uint64_t tag, uint64_t ctx);\n\
+             extern void exact_blood_entry_package(uint64_t box_h, uint64_t rt_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint32_t ev_kind, uint64_t rep_h, bool ok);\n\
+             extern void exact_blood_entry_platform_main(uint64_t box_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint32_t platform_kind, bool ok);\n\n\
              static void exact_bld_release_inputs_from_(exact_bld_app_box_ *box, size_t from) {\n\
              \x20   if (!box) return;\n\
              \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
@@ -80,13 +97,76 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
              \x20   exact_blood_entry_drop(box->box_handle, tag, ctx);\n\
              \x20   exact_bld_check_trap_(box);\n\
              \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\
+             static void exact_bld_dispatch_timer_(exact_bld_app_box_ *box, uint64_t call_h, uint64_t tid, uint64_t tag, uint64_t ctx) {\n\
+             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   exact_blood_entry_timer(box->box_handle, call_h, tid, tag, ctx);\n\
+             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\
+             static void exact_bld_dispatch_life_(exact_bld_app_box_ *box, uint64_t rt_h, uint32_t kind, uint64_t task_id, uint64_t tag, uint64_t ctx) {\n\
+             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   exact_blood_entry_life(box->box_handle, rt_h, kind, task_id, tag, ctx);\n\
+             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\
+             static void exact_bld_dispatch_service_(exact_bld_app_box_ *box, uint64_t call_h, uint64_t tag, uint64_t ctx, uint64_t rep_h, uint64_t task_id, uint64_t remaining_ms, bool ok, bool has_data, bool has_remaining_ms) {\n\
+             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   exact_blood_entry_service(box->box_handle, call_h, tag, ctx, rep_h, task_id, remaining_ms, ok, has_data, has_remaining_ms);\n\
+             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\
+             static void exact_bld_dispatch_http_stream_(exact_bld_app_box_ *box, uint64_t call_h, uint64_t req_id, uint32_t kind, uint32_t flags, uint64_t handle, uint64_t a, uint64_t b, uint64_t tag, uint64_t ctx) {\n\
+             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   exact_blood_entry_http_stream(box->box_handle, call_h, req_id, kind, flags, handle, a, b, tag, ctx);\n\
+             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\
+             static void exact_bld_dispatch_transfer_(exact_bld_app_box_ *box, uint64_t call_h, uint64_t tag, uint64_t ctx, uint32_t kind, uint64_t handle, bool ok) {\n\
+             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   exact_blood_entry_transfer(box->box_handle, call_h, tag, ctx, kind, handle, ok);\n\
+             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\
+             static void exact_bld_dispatch_ws_(exact_bld_app_box_ *box, uint64_t rt_h, uint64_t sock_id, uint32_t kind, uint32_t code, uint64_t handle, uint64_t tag, uint64_t ctx) {\n\
+             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   exact_blood_entry_ws(box->box_handle, rt_h, sock_id, kind, code, handle, tag, ctx);\n\
+             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\
+             static void exact_bld_dispatch_package_(exact_bld_app_box_ *box, uint64_t rt_h, uint64_t call_h, uint64_t tag, uint64_t ctx, uint32_t ev_kind, uint64_t rep_h, bool ok) {\n\
+             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   exact_blood_entry_package(box->box_handle, rt_h, call_h, tag, ctx, ev_kind, rep_h, ok);\n\
+             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
+             }\n\
+             static void exact_bld_dispatch_platform_main_(exact_bld_app_box_ *box, uint64_t call_h, uint64_t tag, uint64_t ctx, uint32_t platform_kind, bool ok) {\n\
+             \x20   if (!box || box->box_handle == 0 || box->trapped) return;\n\
+             \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
+             \x20   exact_bld_active_scope_ = &box->scope;\n\
+             \x20   exact_blood_entry_platform_main(box->box_handle, call_h, tag, ctx, platform_kind, ok);\n\
+             \x20   exact_bld_check_trap_(box);\n\
+             \x20   exact_bld_active_scope_ = prev;\n\
              }\n\n\
              static void exact_bld_app_open_(void *app, exact_runtime *rt) {\n\
-             \x20   (void)rt;\n\
              \x20   exact_bld_app_box_ *box = (exact_bld_app_box_ *)app;\n\
              \x20   exact_bld_scope_ *prev = exact_bld_active_scope_;\n\
              \x20   exact_bld_active_scope_ = &box->scope;\n\
-             \x20   box->box_handle = exact_blood_entry_open();\n\
+             \x20   box->box_handle = exact_blood_entry_open((uint64_t)(uintptr_t)rt);\n\
              \x20   exact_bld_check_trap_(box);\n\
              \x20   exact_bld_active_scope_ = prev;\n\
              }\n\
@@ -153,7 +233,15 @@ pub(super) fn render_bridge_c(ir: &AppIr, export: &ExportDecl, schema_c: &str) -
              ) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; }\n\
              static void exact_bld_dispatch_drop_(exact_bld_app_box_ *a, uint64_t b, uint64_t c) {\n\
              \x20   (void)a; (void)b; (void)c;\n\
-             }\n\n",
+             }\n\
+             static void exact_bld_dispatch_timer_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e) { (void)a; (void)b; (void)c; (void)d; (void)e; }\n\
+             static void exact_bld_dispatch_life_(exact_bld_app_box_ *a, uint64_t b, uint32_t c, uint64_t d, uint64_t e, uint64_t f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; }\n\
+             static void exact_bld_dispatch_service_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, bool h, bool i, bool j) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; }\n\
+             static void exact_bld_dispatch_http_stream_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint32_t d, uint32_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; }\n\
+             static void exact_bld_dispatch_transfer_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint32_t e, uint64_t f, bool g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; }\n\
+             static void exact_bld_dispatch_ws_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint32_t d, uint32_t e, uint64_t f, uint64_t g, uint64_t h) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; }\n\
+             static void exact_bld_dispatch_package_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint32_t f, uint64_t g, bool h) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; }\n\
+             static void exact_bld_dispatch_platform_main_(exact_bld_app_box_ *a, uint64_t b, uint64_t c, uint64_t d, uint32_t e, bool f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; }\n\n",
         );
     }
 

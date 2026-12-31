@@ -13,8 +13,17 @@ const HELP: &str = "app.blood names its sources in a line starting with `pub con
 /// Optional callback/lifecycle hooks declared in `app.blood`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BloodHooks {
+    pub has_app_init_rt: bool,
     pub has_on_http: bool,
     pub has_on_drop: bool,
+    pub has_on_timer: bool,
+    pub has_on_life: bool,
+    pub has_on_service: bool,
+    pub has_on_http_stream: bool,
+    pub has_on_transfer: bool,
+    pub has_on_ws: bool,
+    pub has_on_package: bool,
+    pub has_on_platform_main: bool,
 }
 
 /// Scans `app.blood` for optional callback hooks at column 0.
@@ -23,10 +32,32 @@ pub(crate) fn scan_blood_hooks(text: &str) -> BloodHooks {
     let mut h = BloodHooks::default();
     for line in text.lines() {
         let l = line.trim_end();
-        if l.starts_with("pub fn on_http(") {
+        if let Some(rest) = l.strip_prefix("pub fn app_init(") {
+            if let Some(args) = rest.split(')').next() {
+                if !args.trim().is_empty() {
+                    h.has_app_init_rt = true;
+                }
+            }
+        } else if l.starts_with("pub fn on_http(") {
             h.has_on_http = true;
         } else if l.starts_with("pub fn on_drop(") {
             h.has_on_drop = true;
+        } else if l.starts_with("pub fn on_timer(") {
+            h.has_on_timer = true;
+        } else if l.starts_with("pub fn on_life(") {
+            h.has_on_life = true;
+        } else if l.starts_with("pub fn on_service(") {
+            h.has_on_service = true;
+        } else if l.starts_with("pub fn on_http_stream(") {
+            h.has_on_http_stream = true;
+        } else if l.starts_with("pub fn on_transfer(") {
+            h.has_on_transfer = true;
+        } else if l.starts_with("pub fn on_ws(") {
+            h.has_on_ws = true;
+        } else if l.starts_with("pub fn on_package(") {
+            h.has_on_package = true;
+        } else if l.starts_with("pub fn on_platform_main(") {
+            h.has_on_platform_main = true;
         }
     }
     h

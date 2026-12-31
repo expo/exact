@@ -30,12 +30,13 @@ pub(crate) fn generate_blood_files(
     export: &ExportDecl,
     direct: &AppDirectSurface,
     hooks: BloodHooks,
+    pkgs_c: &str,
 ) -> Result<GeneratedBlood, String> {
     let ir = crate::ir::build(plans, export, direct)?;
     let schema = render_schema_c(&ir, "exact_bld");
     let types_blood = render_types_blood(&ir, &schema.type_ids);
     let entry_blood = render_entry_blood(&ir, export, hooks);
-    let bridge_c = bridge_c::render_bridge_c(&ir, export, &schema.c_code);
+    let bridge_c = bridge_c::render_bridge_c(&ir, export, &schema.c_code, pkgs_c);
     Ok(GeneratedBlood {
         types_blood,
         entry_blood,
@@ -950,21 +951,27 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
          }\n\n",
     );
     if has_sources {
-        out.push_str(
+        let init_stmt = if hooks.has_app_init_rt {
+            "        let inst = app.app_init(rt)"
+        } else {
+            "        let _ = rt\n        let inst = app.app_init()"
+        };
+        let _ = writeln!(
+            out,
             "@export(\"exact_blood_entry_open\")\n\
-             pub fn exact_blood_entry_open() -> u64 {\n\
-             \x20   provide { exact.Host } {\n\
-             \x20       let inst = app.app_init()\n\
-             \x20       match std.hot.try_box_new_shared(move inst) {\n\
+             pub fn exact_blood_entry_open(rt: u64) -> u64 {{\n\
+             \x20   provide {{ exact.Host }} {{\n\
+             {init_stmt}\n\
+             \x20       match std.hot.try_box_new_shared(move inst) {{\n\
              \x20           .Ok(h) => h,\n\
              \x20           .Err(_) => 0,\n\
-             \x20       }\n\
-             \x20   }\n\
-             }\n\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             }}\n\n\
              @export(\"exact_blood_entry_close\")\n\
-             pub fn exact_blood_entry_close(h: u64) {\n\
-             \x20   if h != 0 { let _ = std.hot.try_box_drop<app.App>(h) }\n\
-             }\n\n",
+             pub fn exact_blood_entry_close(h: u64) {{\n\
+             \x20   if h != 0 {{ let _ = std.hot.try_box_drop<app.App>(h) }}\n\
+             }}\n"
         );
 
         let mut tmp = 0;
@@ -1067,6 +1074,130 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
             );
         } else {
             out.push_str("        let _ = (box_h, tag, ctx)\n");
+        }
+        out.push_str("    }\n}\n\n");
+
+        // Optional service / timer / life / streaming / transfer / ws / package / platform hooks.
+        out.push_str(
+            "@export(\"exact_blood_entry_timer\")\n\
+             pub fn exact_blood_entry_timer(box_h: u64, call_h: u64, tid: u64, tag: u64, ctx: u64) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_timer {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_timer(mut inst, exact.Call { raw: call_h }, tid, tag, ctx)\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, call_h, tid, tag, ctx)\n");
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_life\")\n\
+             pub fn exact_blood_entry_life(box_h: u64, rt_h: u64, kind: u32, task_id: u64, tag: u64, ctx: u64) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_life {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_life(mut inst, rt_h, kind, task_id, tag, ctx)\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, rt_h, kind, task_id, tag, ctx)\n");
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_service\")\n\
+             pub fn exact_blood_entry_service(box_h: u64, call_h: u64, tag: u64, ctx: u64, rep_h: u64, task_id: u64, remaining_ms: u64, ok: bool, has_data: bool, has_remaining_ms: bool) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_service {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_service(mut inst, exact.Call { raw: call_h }, tag, ctx, exact.SvcReply { raw: rep_h, task_id: task_id, remaining_ms: remaining_ms, ok: ok, has_data: has_data, has_remaining_ms: has_remaining_ms })\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, call_h, tag, ctx, rep_h, task_id, remaining_ms, ok, has_data, has_remaining_ms)\n");
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_http_stream\")\n\
+             pub fn exact_blood_entry_http_stream(box_h: u64, call_h: u64, req_id: u64, kind: u32, flags: u32, handle: u64, a: u64, b: u64, tag: u64, ctx: u64) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_http_stream {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_http_stream(mut inst, exact.Call { raw: call_h }, req_id, exact.HttpStreamEvent { raw: handle, a: a, b: b, kind: kind, flags: flags }, tag, ctx)\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str(
+                "        let _ = (box_h, call_h, req_id, kind, flags, handle, a, b, tag, ctx)\n",
+            );
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_transfer\")\n\
+             pub fn exact_blood_entry_transfer(box_h: u64, call_h: u64, tag: u64, ctx: u64, kind: u32, handle: u64, ok: bool) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_transfer {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_transfer(mut inst, exact.Call { raw: call_h }, tag, ctx, exact.TransferEvent { raw: handle, kind: kind, ok: ok })\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, call_h, tag, ctx, kind, handle, ok)\n");
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_ws\")\n\
+             pub fn exact_blood_entry_ws(box_h: u64, rt_h: u64, sock_id: u64, kind: u32, code: u32, handle: u64, tag: u64, ctx: u64) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_ws {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_ws(mut inst, rt_h, sock_id, exact.WsEvent { raw: handle, kind: kind, code: code }, tag, ctx)\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, rt_h, sock_id, kind, code, handle, tag, ctx)\n");
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_package\")\n\
+             pub fn exact_blood_entry_package(box_h: u64, rt_h: u64, call_h: u64, tag: u64, ctx: u64, ev_kind: u32, rep_h: u64, ok: bool) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_package {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_package(mut inst, exact.Call { raw: call_h }, tag, ctx, exact.PkgReply { raw: rep_h, rt: rt_h, event_kind: ev_kind, ok: ok })\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, rt_h, call_h, tag, ctx, ev_kind, rep_h, ok)\n");
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_platform_main\")\n\
+             pub fn exact_blood_entry_platform_main(box_h: u64, call_h: u64, tag: u64, ctx: u64, platform_kind: u32, ok: bool) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_platform_main {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_platform_main(mut inst, exact.Call { raw: call_h }, tag, ctx, platform_kind, ok)\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, call_h, tag, ctx, platform_kind, ok)\n");
         }
         out.push_str("    }\n}\n\n");
     }

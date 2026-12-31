@@ -189,25 +189,31 @@ fn blood_target(target: &str) -> Result<Option<&'static str>, String> {
     }
 }
 
-/// Renders combined generated Blood sources for caching digests.
-pub fn blood_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let g = render_blood_all(app, plans)?;
-    Ok(format!(
-        "{}\n// --- ENTRY ---\n{}\n// --- BRIDGE ---\n{}",
-        g.types_blood, g.entry_blood, g.bridge_c
-    ))
-}
-
 fn render_blood_all(
     app: &Path,
     plans: &ContractPlans,
-) -> Result<codegen_blood::GeneratedBlood, String> {
+) -> Result<(codegen_blood::GeneratedBlood, BTreeSet<String>), String> {
     let bld_path = app.join(Language::Blood.file_name());
     let text = fs::read_to_string(&bld_path).map_err(|e| format!("{}: {e}", bld_path.display()))?;
     let decl = direct_blood::parse_blood_export_header(&text)?;
     let hooks = direct_blood::scan_blood_hooks(&text);
     let direct_surface = direct::inspect_lang(app, Language::Blood)?;
-    codegen_blood::generate_blood_files(plans, &decl, &direct_surface, hooks)
+    let used_pkgs: BTreeSet<String> = crate::codegen_packages::scan_compiled_package_refs(app)
+        .into_keys()
+        .collect();
+    let pkgs_c = crate::codegen_packages::render_blood_packages_c(&used_pkgs)?;
+    let gen = codegen_blood::generate_blood_files(plans, &decl, &direct_surface, hooks, &pkgs_c)?;
+    Ok((gen, used_pkgs))
+}
+
+/// Renders combined generated Blood sources for caching digests.
+pub fn blood_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
+    let (g, used_pkgs) = render_blood_all(app, plans)?;
+    let pkgs_bld = crate::codegen_packages::render_packages_blood(&used_pkgs)?;
+    Ok(format!(
+        "{}\n// --- PACKAGES ---\n{}\n// --- ENTRY ---\n{}\n// --- BRIDGE ---\n{}",
+        g.types_blood, pkgs_bld, g.entry_blood, g.bridge_c
+    ))
 }
 
 fn quote_blood_str(s: &str) -> String {
@@ -230,11 +236,24 @@ impl Package<'_> {
         fs::create_dir_all(&src_dir).map_err(|e| format!("{}: {e}", src_dir.display()))?;
         fs::create_dir_all(&inc_dir).map_err(|e| format!("{}: {e}", inc_dir.display()))?;
 
-        let gen = render_blood_all(self.app, plans)?;
-        let sdk_blood = fs::read_to_string(self.root.join("app-library/blood/exact_app.blood"))
+        let (gen, used_pkgs) = render_blood_all(self.app, plans)?;
+        let sdk_blood_raw = fs::read_to_string(self.root.join("app-library/blood/exact_app.blood"))
             .map_err(|e| format!("read exact_app.blood: {e}"))?;
+        let pkg_host_methods =
+            crate::codegen_packages::render_blood_package_host_methods(&used_pkgs)?;
+        let sdk_blood =
+            sdk_blood_raw.replace("    // EXACT_PACKAGE_HOST_METHODS", &pkg_host_methods);
         write_changed(&src_dir.join("exact.blood"), &sdk_blood)?;
         write_changed(&src_dir.join("exact_types.blood"), &gen.types_blood)?;
+        if !used_pkgs.is_empty() {
+            let pkgs_h = crate::codegen_packages::render_packages_c(&used_pkgs)?;
+            write_changed(&inc_dir.join("exact_packages.h"), &pkgs_h)?;
+            let pkgs_bld = crate::codegen_packages::render_packages_blood(&used_pkgs)?;
+            write_changed(&src_dir.join("exact_packages.blood"), &pkgs_bld)?;
+        } else {
+            let _ = fs::remove_file(src_dir.join("exact_packages.blood"));
+            let _ = fs::remove_file(inc_dir.join("exact_packages.h"));
+        }
         write_changed(&src_dir.join("exact_entry.blood"), &gen.entry_blood)?;
         write_changed(&src_dir.join("exact_blood_bridge.c"), &gen.bridge_c)?;
 
@@ -250,6 +269,10 @@ impl Package<'_> {
             (
                 "app-library/blood/exact_blood_bridge.h",
                 "exact_blood_bridge.h",
+            ),
+            (
+                "app-library/blood/exact_blood_services.h",
+                "exact_blood_services.h",
             ),
         ] {
             let text =

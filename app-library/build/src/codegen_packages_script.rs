@@ -718,17 +718,15 @@ pub fn render_packages_blood(used: &BTreeSet<String>) -> Result<String, String> 
                 let _ = writeln!(
                     out,
                     "pub fn {prefix}_{cname}(call: exact.Call, tag: u64, ctx: u64) needs {{ exact.Host }} {{\n\
-                     \x20   exact.package_call_empty(call, {:?}, {:?}, tag, ctx)\n\
-                     }}\n",
-                    pkg.package_id, op.wire_name
+                     \x20   exact.Host.pkg_{prefix}_{cname}(call.raw, tag, ctx)\n\
+                     }}\n"
                 );
             } else {
                 let _ = writeln!(
                     out,
                     "pub fn {prefix}_{cname}(call: exact.Call, args_pv: [u8], tag: u64, ctx: u64) needs {{ exact.Host }} {{\n\
-                     \x20   exact.package_call_raw(call, {:?}, {:?}, args_pv, tag, ctx)\n\
-                     }}\n",
-                    pkg.package_id, op.wire_name
+                     \x20   exact.Host.pkg_{prefix}_{cname}(call.raw, args_pv, tag, ctx)\n\
+                     }}\n"
                 );
             }
         }
@@ -744,9 +742,98 @@ pub fn render_packages_blood(used: &BTreeSet<String>) -> Result<String, String> 
             let _ = writeln!(
                 out,
                 "pub fn {prefix}_{cname}(call: exact.Call, args_pv: [u8], tag: u64, ctx: u64) -> u64 needs {{ exact.Host }} {{\n\
-                 \x20   exact.package_subscribe_raw(call, {:?}, {:?}, args_pv, tag, ctx)\n\
-                 }}\n",
-                pkg.package_id, st.wire_name
+                 \x20   exact.Host.pkg_{prefix}_{cname}(call.raw, args_pv, tag, ctx)\n\
+                 }}\n"
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// Renders the `extern service Host` method declarations injected into `pkg/src/exact.blood` ONLY
+/// for packages in `used` (P9), so Blood app functions need only `needs { exact.Host }`.
+pub fn render_blood_package_host_methods(used: &BTreeSet<String>) -> Result<String, String> {
+    let pkgs = parse_used(used)?;
+    let mut out = String::new();
+    for pkg in &pkgs {
+        let prefix = rust_mod_name(&pkg.slug);
+        for op in &pkg.operations {
+            let cname = c_snake(&op.wire_name);
+            let sym = format!("exact_bld_pkg_{prefix}_{cname}");
+            if op.options.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "    fn pkg_{prefix}_{cname}(call: u64, tag: u64, ctx: u64) = \"{sym}\""
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "    fn pkg_{prefix}_{cname}(call: u64, args_pv: [u8], tag: u64, ctx: u64) = \"{sym}\""
+                );
+            }
+        }
+        for st in &pkg.streams {
+            let cname = c_snake(&st.wire_name);
+            let sym = format!("exact_bld_pkg_{prefix}_{cname}");
+            let _ = writeln!(
+                out,
+                "    fn pkg_{prefix}_{cname}(call: u64, args_pv: [u8], tag: u64, ctx: u64) -> u64 = \"{sym}\""
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// Renders C11 wrappers calling generated `exact_packages.h` ONLY for packages in `used` (P9)
+/// for inclusion inside `src/exact_blood_bridge.c`.
+pub fn render_blood_packages_c(used: &BTreeSet<String>) -> Result<String, String> {
+    let pkgs = parse_used(used)?;
+    if pkgs.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out = String::from("#include \"exact_packages.h\"\n\n");
+    for pkg in &pkgs {
+        let prefix = rust_mod_name(&pkg.slug);
+        for op in &pkg.operations {
+            let cname = c_snake(&op.wire_name);
+            if op.options.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "void exact_bld_pkg_{prefix}_{cname}(uint64_t call_h, uint64_t tag, uint64_t ctx) {{\n\
+                     \x20   exact_call *call = (exact_call *)(uintptr_t)call_h;\n\
+                     \x20   if (!call) return;\n\
+                     \x20   exact_bld_cb_ *cb = (exact_bld_cb_ *)calloc(1, sizeof(*cb));\n\
+                     \x20   if (!cb) abort();\n\
+                     \x20   cb->rt = exact_call_runtime(call); cb->tag = tag; cb->ctx = ctx;\n\
+                     \x20   exact_pkg_{prefix}_{cname}(call, exact_bld_on_pkg_reply_, exact_bld_drop_cb_, cb);\n\
+                     }}"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "void exact_bld_pkg_{prefix}_{cname}(uint64_t call_h, const uint8_t *args, size_t n_args, uint64_t tag, uint64_t ctx) {{\n\
+                     \x20   exact_call *call = (exact_call *)(uintptr_t)call_h;\n\
+                     \x20   if (!call) return;\n\
+                     \x20   exact_bld_cb_ *cb = (exact_bld_cb_ *)calloc(1, sizeof(*cb));\n\
+                     \x20   if (!cb) abort();\n\
+                     \x20   cb->rt = exact_call_runtime(call); cb->tag = tag; cb->ctx = ctx;\n\
+                     \x20   exact_pkg_{prefix}_{cname}(call, args, n_args, NULL, 0u, exact_bld_on_pkg_reply_, exact_bld_drop_cb_, cb);\n\
+                     }}"
+                );
+            }
+        }
+        for st in &pkg.streams {
+            let cname = c_snake(&st.wire_name);
+            let _ = writeln!(
+                out,
+                "uint64_t exact_bld_pkg_{prefix}_{cname}(uint64_t call_h, const uint8_t *args, size_t n_args, uint64_t tag, uint64_t ctx) {{\n\
+                 \x20   exact_call *call = (exact_call *)(uintptr_t)call_h;\n\
+                 \x20   if (!call) return 0u;\n\
+                 \x20   exact_bld_cb_ *cb = (exact_bld_cb_ *)calloc(1, sizeof(*cb));\n\
+                 \x20   if (!cb) abort();\n\
+                 \x20   cb->rt = exact_call_runtime(call); cb->tag = tag; cb->ctx = ctx;\n\
+                 \x20   return exact_pkg_{prefix}_{cname}(call, args, n_args, NULL, 0u, exact_bld_on_pkg_event_, exact_bld_drop_cb_, cb);\n\
+                 }}"
             );
         }
     }

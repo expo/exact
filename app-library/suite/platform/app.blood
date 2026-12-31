@@ -1,7 +1,9 @@
-// Blood gap program for `platform` (LLP 1279 step 5c).
+// Typed Blood 0.0.28 suite program for `platform` (LLP 1279 step 6d).
 namespace app
 
 pub const EXACT_SOURCES: str = "probePlatform"
+
+const TAG_MAIN: u64 = 1
 
 pub struct App {
     pub unused: u32
@@ -12,5 +14,15 @@ pub fn app_init() -> App {
 }
 
 pub fn probePlatform(mut app: App, call: exact.Call) needs { exact.Host } {
-    exact_types.answer_probePlatform(call, "unsupported")
+    exact.platform_main_thread(call, TAG_MAIN, 42)
+}
+
+pub fn on_platform_main(mut app: App, call: exact.Call, tag: u64, ctx: u64, platform_kind: u32, ok: bool) needs { exact.Host } {
+    if tag != TAG_MAIN { return }
+    if !ok {
+        exact.fail(call, "E_UNSUPPORTED", "platform main_thread failed")
+        return
+    }
+    let kind = exact.platform_kind_label(platform_kind)
+    exact_types.answer_probePlatform(call, "platform:${kind}:${ctx}")
 }

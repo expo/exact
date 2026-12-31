@@ -252,6 +252,121 @@ pub fn total(orders: exact_types.OrderRows, least: f64) -> exact_types.Total nee
 
 Failing with `exact.Error` or trapping in a direct function throws a JavaScript error in `app.ts`.
 
+## Services, sockets, packages, and streams
+
+The `exact` namespace exposes host services, streaming HTTP, background transfers, WebSockets, raw loopback TCP/UDP socket primitives on native hosts, platform main-thread handles, streams, and resource refresh over `exact_services.h` and `exact_net.h`. Reference `exact_packages.<pkg>_<op>` to generate typed device package bindings only for the packages your code calls:
+
+- **Timers, clock, and randomness:** `exact.timer_set(call, ms, tag, ctx)` (dispatched to `pub fn on_timer(...)`), `exact.timer_clear(rt, tid)`, `exact.clock_now_ms(rt)`, `exact.clock_mono_ns(rt)`, and `exact.random_bytes(rt, n)` follow `clock +N` in `exact test` and `exact test web`.
+- **App life:** `exact.life_state(rt)`, `exact.life_on_event(rt, tag, ctx)` (dispatched to `pub fn on_life(...)`), `exact.life_begin_task(call, name, tag, ctx)`, and `exact.life_end_task(rt, task_id)`.
+- **Secrets and hardware keys:** `exact.secret_{read, write, write_str, delete}` and `exact.secret_key_{make, public, sign, agree, delete}` deliver replies to `pub fn on_service(...)`, require `secret.keep <key>` in `grants`, and are refused on the web.
+- **Files and background work:** `exact.file_private_{read, write, write_str, remove, list}` and `exact.bg_{availability, register, unregister}` deliver replies to `pub fn on_service(...)`.
+- **Streaming HTTP, transfers, and WebSockets:** `exact.http_open_{stream, body_stream, body_file, body_file_range, save_file}` deliver events to `pub fn on_http_stream(...)`; `exact.transfer_*` delivers replies and events to `pub fn on_transfer(...)`; `exact.ws_*` delivers socket events to `pub fn on_ws(...)`.
+- **Packages, platform handles, streams, and refresh:** `exact_packages.<slug>_<op>` and `exact_packages.<Shape>_decode(reply)` deliver replies to `pub fn on_package(...)`; `exact.platform_main_thread(call, tag, ctx)` delivers `platform_kind` to `pub fn on_platform_main(...)`; `exact.stream_open_{latest, every}` / `stream_emit_*` / `stream_end` stream values to Contract; and `exact.refresh(rt, name)` / `exact.refresh_all(rt)` wakes resources.
+
+This example writes a private file and secret, wakes a resource after a timer, and streams ticks to Contract:
+
+```json app.json
+{
+  "name": "Vault",
+  "app": { "id": "com.example.vault", "name": "Vault" },
+  "grants": ["secret.keep api.token"]
+}
+```
+
+```contract app.contract
+component App:
+  state run = false
+  resource saved = status() as shape string else empty()
+  resource tick = ticks() when run as shape number
+  mutation wrote as shape string
+  action save:
+    send wrote = store("tok-42")
+    run = true
+  view:
+    column:
+      text saved testId="saved"
+      text `${tick}` testId="tick"
+      button "Save" press=save testId="save"
+```
+
+```blood app.blood
+namespace app
+
+pub const EXACT_SOURCES: str = "status, store, ticks"
+
+const TAG_FILE_READ: u64 = 1
+const TAG_SECRET_READ: u64 = 2
+const TAG_FILE_WRITE: u64 = 3
+const TAG_SECRET_WRITE: u64 = 4
+const TAG_REFRESH: u64 = 5
+
+pub struct App {
+    pub note: str
+    pub token: str
+}
+
+pub fn app_init() -> App {
+    App { note: "", token: "" }
+}
+
+pub fn status(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact.file_private_read(call, "note.txt", TAG_FILE_READ, 0)
+}
+
+pub fn store(mut app: App, call: exact.Call, token: str) needs { exact.Host } {
+    app.token = token.clone()
+    exact.file_private_write_str(call, "note.txt", "ready", TAG_FILE_WRITE, 0)
+}
+
+pub fn ticks(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact.stream_open_every(call, 8)
+    exact.stream_emit_f64(call, 1.0)
+    exact.stream_emit_f64(call, 2.0)
+    exact.stream_end(call)
+}
+
+pub fn on_service(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.SvcReply) needs { exact.Host } {
+    let _ = ctx
+    if !reply.ok {
+        exact.fail(call, exact.svc_code(reply), exact.svc_message(reply))
+        return
+    }
+    if tag == TAG_FILE_READ {
+        app.note = if exact.svc_meta_bool(reply) && reply.has_data { exact.svc_data_str(reply) } else { "none" }
+        exact.secret_read(call, "api.token", TAG_SECRET_READ, 0)
+        return
+    }
+    if tag == TAG_SECRET_READ {
+        let tok = if exact.svc_meta_bool(reply) && reply.has_data { exact.svc_data_str(reply) } else { "none" }
+        exact_types.answer_status(call, "${app.note}:${tok}")
+        return
+    }
+    if tag == TAG_FILE_WRITE {
+        exact.secret_write_str(call, "api.token", app.token, TAG_SECRET_WRITE, 0)
+        return
+    }
+    if tag == TAG_SECRET_WRITE {
+        let _ = exact.timer_set(call, 10, TAG_REFRESH, 0)
+    }
+}
+
+pub fn on_timer(mut app: App, call: exact.Call, tid: u64, tag: u64, ctx: u64) needs { exact.Host } {
+    let _ = (tid, ctx)
+    if tag != TAG_REFRESH { return }
+    exact.refresh(exact.call_rt(call), "status")
+    exact_types.answer_store(call, "ok")
+}
+```
+
+```contract-test app.test.contract
+test "stores a file and secret, refreshes, and streams":
+  expect text "saved" == "none:none"
+  tap "save"
+  clock +20
+  expect text "saved" == "ready:tok-42"
+  expect text "tick" == "2"
+```
+
 ## Where it runs
 
 | Host | `app.blood` |

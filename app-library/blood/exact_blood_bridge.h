@@ -752,4 +752,6 @@ void exact_bld_res_free(uint64_t res_h) {
     free(r);
 }
 
+#include "exact_blood_services.h"
+
 #endif

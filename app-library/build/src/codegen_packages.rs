@@ -8,7 +8,10 @@ mod langs;
 mod script;
 
 pub use langs::{render_packages_cpp, render_packages_zig, render_zig_packages_c};
-pub use script::{render_laser_packages_c, render_packages_blood, render_packages_laser};
+pub use script::{
+    render_blood_package_host_methods, render_blood_packages_c, render_laser_packages_c,
+    render_packages_blood, render_packages_laser,
+};
 
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
@@ -1404,6 +1407,39 @@ mod tests {
         assert!(
             lsr_c_status.success(),
             "generated Laser S packages C shim for all 31 packages failed clang -std=c11 -Werror"
+        );
+
+        // Verify the generated Blood C shim for ALL 31 packages passes clang -std=c11 -Werror.
+        let bld_pkgs_c = format!(
+            "#include \"exact_blood_bridge.h\"\n{}\n",
+            render_blood_packages_c(&all).unwrap()
+        );
+        let bld_c_path = cpp_tmp.path().join("exact_bld_pkgs.c");
+        fs::write(&bld_c_path, &bld_pkgs_c).unwrap();
+        let bld_c_status = std::process::Command::new("clang")
+            .args([
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-function",
+                "-Wno-undefined-internal",
+                "-fsyntax-only",
+            ])
+            .arg("-I")
+            .arg(cpp_tmp.path())
+            .arg("-I")
+            .arg(root.join("app-library/abi/include"))
+            .arg("-I")
+            .arg(root.join("app-library/c"))
+            .arg("-I")
+            .arg(root.join("app-library/blood"))
+            .arg(&bld_c_path)
+            .status()
+            .unwrap();
+        assert!(
+            bld_c_status.success(),
+            "generated Blood packages C shim for all 31 packages failed clang -std=c11 -Werror"
         );
 
         // Verify scanner picks up C++, Zig (including import alias), Laser S, and Blood.
