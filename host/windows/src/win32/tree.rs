@@ -132,8 +132,8 @@ struct Root {
     /// Openings that have appeared in the accessible tree, including those now covered.
     exposed: RefCell<std::collections::HashSet<Id>>,
     editor: RefCell<Option<Editor>>,
-    /// The number of [`ACCESSIBLE_ACTIONS`], once an element with actions is read. Windows 10 has
-    /// none, because it takes no list of elements as the value of such a property.
+    /// The number of [`ACCESSIBLE_ACTIONS`], once the tree has an element with actions. Windows 10
+    /// has none, because it takes no list of elements as the value of such a property.
     actions: std::cell::OnceCell<Option<i32>>,
 }
 
@@ -196,16 +196,22 @@ fn options() -> ProviderOptions {
 impl Root {
     fn tree(&self) -> Result<Arc<Tree>> {
         self.live()?;
-        Ok(self.watch.tree())
+        let tree = self.watch.tree();
+        // UI Automation passes on a client's question for this property only once this process has
+        // registered it, so the first call that meets an element with actions does.
+        if tree.has_actions() && self.actions.get().is_none() {
+            let register = || unsafe {
+                let registrar: IUIAutomationRegistrar =
+                    CoCreateInstance(&CUIAutomationRegistrar, None, CLSCTX_INPROC_SERVER).ok()?;
+                registrar.RegisterProperty(&ACCESSIBLE_ACTIONS).ok()
+            };
+            let _ = self.actions.set(register());
+        }
+        Ok(tree)
     }
 
     fn names_actions(&self, id: UIA_PROPERTY_ID) -> bool {
-        let register = || unsafe {
-            let registrar: IUIAutomationRegistrar =
-                CoCreateInstance(&CUIAutomationRegistrar, None, CLSCTX_INPROC_SERVER).ok()?;
-            registrar.RegisterProperty(&ACCESSIBLE_ACTIONS).ok()
-        };
-        *self.actions.get_or_init(register) == Some(id.0)
+        self.actions.get() == Some(&Some(id.0))
     }
 
     fn live(&self) -> Result<()> {

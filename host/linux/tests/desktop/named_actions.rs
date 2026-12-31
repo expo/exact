@@ -122,8 +122,8 @@ fn a_plain_box_a_label_and_a_dialog_offer_what_they_name() {
         text "2"
       text "Words" aria-actions="env clip link"
       button ".env" id="env" press=run
-      button "Clipboard" id="clip" press=run
-      button "Link. Copy" id="link" press=run
+      button "clipboard" id="clip" press=run
+      button "link. Copy" id="link" press=run
       button "Ask" testId="ask" press=ask
       dialog id="note" aria-label="Note":
         text "Inside" aria-actions="leave"
@@ -147,7 +147,7 @@ fn a_plain_box_a_label_and_a_dialog_offer_what_they_name() {
     state.window.present();
     let page: [(&str, &[&str]); 3] = [
         ("Speed", &[".env"]),
-        ("Words", &[".env", "Clipboard.", "Link. Copy"]),
+        ("Words", &[".env", "clipboard.", "link. Copy"]),
         ("Inside", &[]),
     ];
     // The dialog covers the page.
@@ -175,6 +175,22 @@ fn a_plain_box_a_label_and_a_dialog_offer_what_they_name() {
             for action in actions {
                 widget.activate_action(action, None).unwrap();
                 assert_eq!(pressed.try_iter().count(), 1, "{name}: {action}");
+            }
+            // The names share the first part of GTK's own actions, which still work.
+            if let Some(label) = widget.downcast_ref::<Label>() {
+                label.set_selectable(true);
+                label.select_region(0, 0);
+                widget
+                    .activate_action("selection.select-all", None)
+                    .unwrap();
+                assert!(label.selection_bounds().is_some(), "{name}");
+                widget.activate_action("clipboard.copy", None).unwrap();
+                let copied = widget
+                    .clipboard()
+                    .content()
+                    .and_then(|c| c.value(glib::Type::STRING).ok());
+                assert_eq!(copied.unwrap().get::<String>().unwrap(), label.text());
+                widget.clipboard().set_text("");
             }
         }
     }
