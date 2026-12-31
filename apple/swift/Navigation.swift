@@ -1007,7 +1007,6 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       #else
         var target = placed?.0 ?? self
       #endif
-      // An app draws a message over the pages as a sibling after them, in the outlet's own view.
       if placed != nil, let own = views[outlet] { target = own }
       let inserting = nav.view.superview !== target
       if inserting || !tabbedDelta { orderParents.insert(ObjectIdentifier(target)) }
@@ -1053,7 +1052,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             }
           #endif
         }
-        // The stack stands where its pages do among the outlet's other children.
+        // What stands after the pages in the outlet, like a message, is drawn over them.
         let outlet = entryByNode[id]?.outlet ?? id
         guard let nav = navigation[outlet], !tabBarOwnsOutletHook(self, outlet) else { continue }
         if splitColumnCount(outlet) > 1 {

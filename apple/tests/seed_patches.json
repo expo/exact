@@ -2245,7 +2245,7 @@
         "lifts-stack-outside-wrapper"
       ],
       "infrastructure": false,
-      "find": "      #else\n        var target = placed?.0 ?? self\n      #endif\n      // An app draws a message over the pages as a sibling after them, in the outlet's own view.\n      if placed != nil, let own",
+      "find": "      #else\n        var target = placed?.0 ?? self\n      #endif\n      if placed != nil, let own",
       "replace": "      #else\n        var target = seeded(\"lifts-stack-outside-wrapper\") ? self : placed?.0 ?? self\n      #endif\n      if !seeded(\"lifts-stack-outside-wrapper\"), placed != nil, let own"
     },
     {
