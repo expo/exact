@@ -113,6 +113,8 @@ An editable field paints and moves by grapheme cluster. In a textarea, unhandled
 
 The terminal dispatches key presses and repeats. Kitty keyboard flag replies and key releases leave focus unchanged (`kitty_replies_and_releases_do_not_move_focus`).
 
+The plan fixes which actions can pass a key to a parent. Display and authored-test sessions reuse that set until the plan changes. Each key still follows the live focus and its ancestors up to the open dialog. `key_delivery_matches_a_fresh_scan_after_edits` compares the order of delivery with a fresh scan after row edits, a refused turn and a reload that keeps state.
+
 After any bound arguments, a `keydown` action receives the full chord, such as `Control+Space`. Build a `KeyboardEvent` only if the resolved action takes it. Its `key` holds the key without modifiers, including a literal space for `Space`. The modifier flags come from the chord. A chord carries no physical code, repeat flag or composition state, so these fields are empty or false (`a_terminal_key_supplies_the_keyboard_event_an_action_declares`).
 
 In the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#functional-key-definitions), keypad Enter, arrows, Page Up, Page Down, Home, End and Delete act like their main keyboard equivalents. Keypad digits and signs type their text, because some terminals report them in `CSI u` too. The host recognizes both encodings of F1, F2 and F4 and uses `CSI 13 ~` for F3. It ignores unsupported private-use key codes in `CSI u` and preserves private-use text in xterm `modifyOtherKeys` sequences.

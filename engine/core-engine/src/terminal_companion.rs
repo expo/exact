@@ -711,7 +711,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn keep_key(&self, route: &mut Vec<KeyListener>) {
         if route.len() > 1 {
             #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
-            let passes = exact_core_plan::bubbling_keys(&self.plan);
+            let passes = self.view.sites.bubbling_keys();
             #[cfg(not(any(not(exact_core_product), exact_host_appkit, exact_key_routes)))]
             let passes = alloc::collections::BTreeSet::<exact_plan::ActionsId>::new();
             let last = route
