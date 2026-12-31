@@ -661,7 +661,7 @@ pub(super) fn open(
                     if !crate::page_scroll::scrolls(plan, site) =>
                 {
                     page.bound_scroll = true;
-                    if !*live || census.split_regions {
+                    if !*live || census.split_regions || census.data_regions {
                         let axis = if id == PropId::ScrollTop {
                             "top"
                         } else {

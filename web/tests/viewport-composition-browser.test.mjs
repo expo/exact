@@ -246,6 +246,44 @@ ${box}
 `, {}, check, {}, engine);
   }, 60000);
 
+  test(`a scroll box is in place before the modules of its page arrive in ${engine}`, async () => {
+    // Eight local routes share their activation in modules.
+    const names = [...'abcdefgh'];
+    await publications(`routes nav:
+  home "/" render=build
+${names.map(name => `  ${name} "/${name}" render=build`).join('\n')}
+  notfound render=build
+component App:
+${edit}
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button \`Edit \${count}\` press=edit
+      if top(nav).name == "home":
+${box.replace(/^/gm, '  ')}
+${names.map(name => `      if top(nav).name == "${name}":\n        text "Page ${name}"`).join('\n')}
+`, {}, async (page, url, site, development) => {
+      const {promise: released, resolve: release} = Promise.withResolvers();
+      // A development page loads its script before it is ready.
+      if (development) release();
+      await page.route('**/*.js', async route => { await released; await route.continue(); });
+      try {
+        await page.goto(url, {waitUntil:'domcontentloaded'});
+        const box = page.locator('#box');
+        const offsets = () => box.evaluate(node => [node.scrollLeft, node.scrollTop]);
+        expect(await offsets()).toEqual([77, 132]);
+        await box.evaluate(node => node.scrollTo(46, 258));
+        release();
+        await page.getByRole('button', {name:'Edit 0'}).click();
+        await page.getByText('Edit 1').waitFor();
+        expect(await offsets()).toEqual([46, 258]);
+      } finally {
+        release();
+      }
+    }, {}, engine);
+  }, 60000);
+
   test(`a smooth scroll box opens in place for the address of its page in ${engine}`, async () => {
     const smooth = low => box.replace('width=200', 'scroll-behavior="smooth" width=200')
       .replace('scrollTop=132', `scrollTop=(${low} == "low" ? 300 : 40)`).replace(/^/gm, '  ');
@@ -958,8 +996,7 @@ test('an embed with a fixed scheme keeps it inside a page of the other scheme', 
     const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed'], {cwd:root});
     expect(p.exitCode, p.stdout.toString()+p.stderr.toString()).toBe(0);
     server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
-      let path = new URL(request.url).pathname;
-      if (path.startsWith('/item/')) path = '/routes/1.html';
+      const path = new URL(request.url).pathname;
       if (path !== '/') return new Response(Bun.file(resolve(site, path.slice(1))));
       return new Response('<!doctype html><html style="color-scheme:light"><link rel="icon" href="data:,"><div></div>', {headers:{'content-type':'text/html'}});
     }});

@@ -591,7 +591,8 @@ pub(crate) fn project_plan<'p>(
     // Decide after the shared activation. Only a document showing a bound box
     // needs its position in place before the first gesture.
     page.boot.cold &= !page.bound_scroll;
-    if page.bound_scroll && (!live || context.census.split_regions) {
+    let waits = context.census.split_regions || context.census.data_regions;
+    if page.bound_scroll && (!live || waits) {
         // A session keeps a manual scroll where it wants the same offsets. A shell
         // opens for many addresses, so its session can want others: it jumps there.
         let remember = pick(
