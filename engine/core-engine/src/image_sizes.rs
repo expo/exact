@@ -218,7 +218,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Result<(), String> {
         if self.webview_current(session, target, resource, source) {
             let mut kind = "";
-            if event == exact_plan::EventKind::Navigate && texts[0] == "about:blank" {
+            // A web page that follows its links by itself names no type.
+            if event == exact_plan::EventKind::Navigate
+                && (texts[0] == "about:blank" || texts[1].contains('\n'))
+            {
                 (kind, texts[1]) = crate::input::frames::followed(texts[1]);
             }
             let record = crate::input::frames::navigation(0, kind, state, texts);

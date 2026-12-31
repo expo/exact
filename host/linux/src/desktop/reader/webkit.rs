@@ -151,10 +151,23 @@ pub struct Step {
     pub address: String,
     pub gesture: bool,
     pub link: bool,
-    /// It goes through the history.
+    /// It goes through the history, or loads the page again.
     pub history: bool,
+    pub form: bool,
     pub redirect: bool,
     pub get: bool,
+}
+
+impl Step {
+    /// The `navigationType` for an app that decides.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self { redirect: true, .. } => "redirect",
+            Self { gesture: false, .. } => "automatic",
+            Self { form: true, .. } => "form",
+            _ => "push",
+        }
+    }
 }
 
 /// What a server has answered with, and whether it is the page itself.
@@ -472,7 +485,9 @@ impl WebKit {
 
     unsafe fn read(&self, action: gpointer) -> Step {
         const LINK_CLICKED: i32 = 0;
+        const FORM_SUBMITTED: i32 = 1;
         const BACK_FORWARD: i32 = 2;
+        const RELOAD: i32 = 3;
         let kind = (self.webkit_navigation_action_get_navigation_type)(action);
         let request = (self.webkit_navigation_action_get_request)(action);
         let address: Option<String> = from_glib_none((self.webkit_uri_request_get_uri)(request));
@@ -482,7 +497,8 @@ impl WebKit {
             address: address.unwrap_or_default(),
             gesture: from_glib((self.webkit_navigation_action_is_user_gesture)(action)),
             link: kind == LINK_CLICKED,
-            history: kind == BACK_FORWARD,
+            history: matches!(kind, BACK_FORWARD | RELOAD),
+            form: kind == FORM_SUBMITTED,
             redirect: from_glib((self.webkit_navigation_action_is_redirect)(action)),
             get: method.is_none_or(|method| method == "GET"),
         }

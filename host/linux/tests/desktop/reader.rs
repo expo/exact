@@ -32,6 +32,9 @@ fn moving(handlers: &str, moves: bool) -> exact_plan::Plan {
     seen = seen + 1
   action stopped:
     preventDefault()
+  action late:
+    if seen > 1:
+      preventDefault()
   action send:
     postMessage("Hi", "page")
   action again:
@@ -174,8 +177,12 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
         refused(&plan, &format!("`{event}=` only of a web page"));
     }
     refused(&moving(note, true), "This app has none");
-    let stops = check(&format!(r#""{web}" sandbox="" navigate=stopped"#));
-    refused(&stops, "Remove `preventDefault()`");
+    let decides = |handler: &str| check(&format!(r#""{web}" sandbox="" navigate={handler}"#));
+    describe(root, &decides("stopped"), false).unwrap();
+    refused(
+        &decides("late"),
+        "Move `preventDefault()` before any branch",
+    );
     fs::write(root.join("delivery.json"), "{}").unwrap();
     refused(&file, "delivery.json");
     fs::remove_file(root.join("delivery.json")).unwrap();
