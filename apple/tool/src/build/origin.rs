@@ -122,9 +122,8 @@ pub(super) fn admit_compiled(
     match compiled {
         PortCompiled::Ordinary(mut plan, map) => {
             reject_if!(qualify => "origin qualification requires a collection envelope".into());
-            admit_ordinary(&plan)
+            admit_ordinary(&mut plan, &map)
                 .map_err(|why| Failure::finding(why, &["exact", "check", "ios"]))?;
-            crate::admit::select_scroll_views(&mut plan, &map);
             Ok(((plan, map), None))
         }
         PortCompiled::Collection(compiled) => select_collection(source, target, compiled)
@@ -132,13 +131,28 @@ pub(super) fn admit_compiled(
     }
 }
 
-/// Refuse account calls, which only a collection's origin can answer.
-pub fn admit_ordinary(plan: &Plan) -> std::result::Result<(), String> {
+/// Apply the resident build's checks before publishing an ordinary live revision.
+pub fn admit_ios_revision(source: &Path, plan: Plan, map: SourceMap) -> Result<(Plan, SourceMap)> {
+    admit_compiled(
+        PortCompiled::Ordinary(plan, map),
+        source,
+        Target::Resident,
+        false,
+        |errors| Failure::compilation_refusals(errors, &["exact", "check", "ios"]),
+    )
+    .map(|(compiled, _)| compiled)
+}
+
+/// Refuse account calls and select native scroll views for an ordinary iOS plan.
+pub fn admit_ordinary(plan: &mut Plan, map: &SourceMap) -> std::result::Result<(), String> {
     match plan.account_call() {
         Some(source) => Err(format!(
             "On iOS, `{source}()` requires an origin collection with `partition account keep-sealed`. Display its rows in a virtualized list and build the standalone app, or remove the account calls."
         )),
-        None => Ok(()),
+        None => {
+            crate::admit::select_scroll_views(plan, map);
+            Ok(())
+        }
     }
 }
 

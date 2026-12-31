@@ -421,7 +421,8 @@ component HomeRoute(visitId: string):
                       background-color="surface", display="flex", align-items="center"
                     ):
                       text(
-                        c.title, font-size="0.875rem", font-weight=500, white-space="nowrap", color="ink"
+                        c.title, font-size="0.875rem", font-weight=500, white-space="nowrap",
+                        color="ink"
                       )
               for c in home.collections.slice(0, 1) key=c.id:
                 button(
@@ -439,35 +440,47 @@ component HomeRoute(visitId: string):
                     background-color="photo.scrim"
                   ):
                     text(
-                      "FEATURED COLLECTION", font-size="0.75rem", font-weight=600, letter-spacing=0.6,
+                      "FEATURED COLLECTION", font-size="0.75rem", font-weight=600,
+                      letter-spacing=0.6,
                       color="photo.label"
                     )
                     text(
-                      c.title, font-size="1.25rem", font-weight=700, text-wrap="balance", color="photo.label"
+                      c.title, font-size="1.25rem", font-weight=700, text-wrap="balance",
+                      color="photo.label"
                     )
                     text("Shop now", font-size="0.875rem", color="photo.label")
               row(padding-top=28, padding-bottom=12, padding-left=16, padding-right=16):
-                text("Collections", role="heading", aria-level=2, font-size="1.0625rem", font-weight=700)
+                text(
+                  "Collections", role="heading", aria-level=2, font-size="1.0625rem",
+                  font-weight=700
+                )
               scroll(overflow-x="auto", overflow-y="hidden"):
                 row(gap=12, padding-left=16, padding-right=16, align-items="flex-start"):
                   for c, i in home.collections key=c.id:
                     button(
                       press=openCollection(c.handle), testId=`collection-card-${i}`,
-                      aria-label=c.title, appearance="none", flex-shrink=0, width="8.75rem", display="flex",
+                      aria-label=c.title, appearance="none", flex-shrink=0, width="8.75rem",
+                      display="flex",
                       flex-direction="column", gap=8, text-align="start"
                     ):
                       image(
-                        c.image, width="8.75rem", height="10.9375rem", object-fit="cover", border-radius=8,
+                        c.image, width="8.75rem", height="10.9375rem", object-fit="cover",
+                        border-radius=8,
                         background-color="surface", alt=""
                       )
                       text(
-                        c.title, font-size="0.875rem", font-weight=600, line-height="1.125rem", color="ink"
+                        c.title, font-size="0.875rem", font-weight=600, line-height="1.125rem",
+                        color="ink"
                       )
             if home.best.length > 0:
               row(padding-top=28, padding-bottom=12, padding-left=16, padding-right=16):
-                text("Best sellers", role="heading", aria-level=2, font-size="1.0625rem", font-weight=700)
+                text(
+                  "Best sellers", role="heading", aria-level=2, font-size="1.0625rem",
+                  font-weight=700
+                )
               view(
-                display="grid", grid-template-columns="minmax(0, 1fr) minmax(0, 1fr)", column-gap=12,
+                display="grid", grid-template-columns="minmax(0, 1fr) minmax(0, 1fr)",
+                column-gap=12,
                 row-gap=20, padding-left=16, padding-right=16
               ):
                 for p in home.best key=p.id:
@@ -559,13 +572,15 @@ component CollectionRoute(handle: string, visitId: string):
             BackIcon(size=24)
           text(
             collReady ? coll.title : collectionTitle(home.collections, handle), role="heading",
-            aria-level=1, flex=1, min-width=0, text-align="center", font-size="1.0625rem", font-weight=600,
+            aria-level=1, flex=1, min-width=0, text-align="center", font-size="1.0625rem",
+            font-weight=600,
             white-space="nowrap", overflow="hidden", text-overflow="ellipsis"
           )
           view(width=44, height=44)
         if collReady && coll.description != "":
           text(
-            coll.description, padding-top=4, padding-left=16, padding-right=16, font-size="0.875rem",
+            coll.description, padding-top=4, padding-left=16, padding-right=16,
+            font-size="0.875rem",
             line-height="1.25rem", color="muted"
           )
         scroll(overflow-x="auto", overflow-y="hidden", flex-shrink=0):
@@ -584,7 +599,8 @@ component CollectionRoute(handle: string, visitId: string):
                 align-items="center"
               ):
                 text(
-                  s.label, font-size="0.8125rem", font-weight=(selected ? 600 : 500), white-space="nowrap",
+                  s.label, font-size="0.8125rem", font-weight=(selected ? 600 : 500),
+                  white-space="nowrap",
                   color=(selected ? "paper" : "ink")
                 )
         if collReady && !coll.hasNext && coll.rows.length == 0:
@@ -609,7 +625,8 @@ component CollectionRoute(handle: string, visitId: string):
                 else:
                   column(align-items="center", gap=8, padding=16):
                     text(
-                      "Couldn’t load products", font-size="0.9375rem", font-weight=600, text-wrap="balance"
+                      "Couldn’t load products", font-size="0.9375rem", font-weight=600,
+                      text-wrap="balance"
                     )
                     button(
                       press=retryCollection, testId="error-retry", appearance="none", height=40,
@@ -748,14 +765,16 @@ component SearchRoute(visitId: string):
             item-entry(prompt="Enter item code", entered=enterCode, width="100%", height=44)
           text(
             "Search products by name.", padding-top=48, padding-bottom=48, padding-left=32,
-            padding-right=32, text-align="center", font-size="0.9375rem", line-height="1.375rem", color="muted"
+            padding-right=32, text-align="center", font-size="0.9375rem", line-height="1.375rem",
+            color="muted"
           )
         elif searchEmptyAtLimit:
           EmptyProducts()
         elif searchReady:
           text(
             `${found.total} ${found.total == 1 ? "result" : "results"}`, padding-top=4,
-            padding-bottom=8, padding-left=16, padding-right=16, font-size="0.8125rem", color="muted",
+            padding-bottom=8, padding-left=16, padding-right=16, font-size="0.8125rem",
+            color="muted",
             testId="search-count"
           )
           list(
@@ -790,7 +809,8 @@ component SearchRoute(visitId: string):
                 else:
                   column(align-items="center", gap=8, padding=16):
                     text(
-                      "Couldn’t load products", font-size="0.9375rem", font-weight=600, text-wrap="balance"
+                      "Couldn’t load products", font-size="0.9375rem", font-weight=600,
+                      text-wrap="balance"
                     )
                     button(
                       press=retrySearch, testId="error-retry", appearance="none", height=40,
@@ -837,7 +857,8 @@ component CartRoute(visitId: string):
               Icon(name="cart", size=48, stroke=1.25)
             text("Your cart is empty", font-size="1.0625rem", font-weight=700, text-wrap="balance")
             text(
-              "Items you add will appear here.", font-size="0.9375rem", line-height="1.375rem", color="muted"
+              "Items you add will appear here.", font-size="0.9375rem", line-height="1.375rem",
+              color="muted"
             )
             button(
               press=shop, testId="start-shopping", appearance="none", margin-top=8, height=48,
@@ -887,7 +908,10 @@ component CartRoute(visitId: string):
                           color="ink"
                         ):
                           Icon(name="plus", size=16, stroke=2)
-                      text(l.total, font-size="0.9375rem", font-weight=700, testId=`line-total-${l.index}`)
+                      text(
+                        l.total, font-size="0.9375rem", font-weight=700,
+                        testId=`line-total-${l.index}`
+                      )
           column(
             padding=16, gap=12, border-top-width=1, border-top-style="solid",
             border-top-color="divider", background-color="paper"
@@ -895,7 +919,9 @@ component CartRoute(visitId: string):
             row(justify-content="space-between", align-items="baseline"):
               text("Subtotal", font-size="0.9375rem")
               text(cart.subtotal, font-size="1.0625rem", font-weight=700, testId="cart-subtotal")
-            text("Taxes and shipping are calculated at checkout.", font-size="0.8125rem", color="muted")
+            text(
+              "Taxes and shipping are calculated at checkout.", font-size="0.8125rem", color="muted"
+            )
             link(
               href=cart.checkoutUrl, testId="checkout", appearance="none", height=52,
               border-radius=12, background-color="ink", display="flex", align-items="center",

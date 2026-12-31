@@ -162,7 +162,26 @@ component Repro:
       text "x" animation="fadeAway 600ms both"
 ```
 
-Use one literal animation with `from` visible, `to` hidden and `both` fill. You can omit the opacity stops. Use a positive duration and an optional delay of zero or more. Keep `visibility` off the element itself. For a panel that can open again, use the transition above.
+To combine opacity and visibility on iOS and macOS, use just two stops and play one forward fade from visible to hidden with `both` fill. For a panel that can open again, use the transition above.
+
+With visibility alone you can delay a reveal, hide a label partway through and play the sequence backwards. This label stays hidden for the 250 ms delay and the first quarter of the animation. It appears just after 500 ms. The second play runs backwards.
+
+```contract
+keyframes blink:
+  from visibility="hidden"
+  25% visibility="hidden"
+  50% visibility="visible"
+  75% visibility="hidden"
+  to visibility="visible"
+component App:
+  view:
+    column:
+      text "x" animation="blink 1s linear 250ms 2 alternate both"
+```
+
+Set visibility at both ends and at every stop between them. A hidden stop hides the label at that instant. To keep it hidden for an interval, use two consecutive hidden stops.
+
+Use one literal animation with a positive duration, a nonnegative delay and a positive whole number of plays. Choose any direction or fill mode. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out` on the animation. Leave easing off individual stops. Outside the filled interval, the latest `visibility` on the box applies, including a value bound to state. Reduce Motion skips to the end.
 
 On Android, put the delay in the list for closing. Settings takes presses until the slide ends. Pressing it during the slide opens the drawer again and cancels the hide. If you turn off animations during the slide, the drawer finishes closing immediately. Keep the same slide timing in both lists. Use a keyword easing such as `ease` or `linear`.
 

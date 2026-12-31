@@ -4272,7 +4272,7 @@ component App:
 - **Pictures that come back.** The page keeps up to 32 MiB of pictures that no
   image shows any more, or the newest one alone if it is larger. An image that
   returns to such an address needs no second decode.
-- **Embedded apps.** An app built with [`--embed`](../web/REFERENCE.md) loads the
+- **Embedded apps.** An app built with `exact build web --embed` loads the
   decoder from beside its `index.js`, also on a page in another folder or on
   another origin. That origin has to send `Access-Control-Allow-Origin` with the
   app's files. If the page has a `Content-Security-Policy`, allow `blob:` in its
