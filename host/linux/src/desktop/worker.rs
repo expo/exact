@@ -140,6 +140,8 @@ pub(super) struct Control {
     pub photo: Option<raster::Photo>,
     pub multiline: bool,
     pub hidden: bool,
+    /// A button with `aria-actions`.
+    pub acts: bool,
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,

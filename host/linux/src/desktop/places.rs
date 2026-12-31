@@ -135,7 +135,7 @@ impl Spot {
         }
         let on = self.stops && self.widget.is_mapped() && self.widget.is_sensitive();
         let takes = || match self.holds {
-            true => self.widget.is_focusable(),
+            true => native::front(&self.widget).is_focusable(),
             false => within(&self.widget),
         };
         on && !native::concealed(&self.widget) && takes()
@@ -396,7 +396,10 @@ fn walk<'a>(
     let mut entered = Vec::new();
     for spot in spots.filter(|spot| spot.stops) {
         let Spot { widget, holds, .. } = spot;
-        if !widget.is_mapped() || passed.contains(widget) || native::concealed(widget) {
+        if !widget.is_mapped()
+            || passed.contains(native::front(widget))
+            || native::concealed(widget)
+        {
             continue;
         }
         let here = on.filter(|(w, _)| *w == widget || !holds && w.is_ancestor(widget));
@@ -414,7 +417,7 @@ fn walk<'a>(
             entered.push(widget);
             false
         } else {
-            widget.is_focusable() && widget.grab_focus()
+            native::front(&widget).is_focusable() && widget.grab_focus()
         };
         if taken {
             // GTK scrolls over several frames, and a row out of view cannot be lifted.
