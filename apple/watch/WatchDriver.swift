@@ -161,6 +161,9 @@ private func string(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?
     private var handler: (@Sendable () -> Void)?
     private var pending = false
     private var refused = false
+    #if WATCH_APP_SERVICES
+      var servicesDelegate: AnyObject?
+    #endif
 
     func check() throws {
       lock.lock()
@@ -196,7 +199,6 @@ actor WatchDriver {
   #if WATCH_APP_CODE
     private let wake = WatchWake()
   #endif
-  private let servicesDelegate: AnyObject?
   private var session: Session?
   /// The first frame, when `size` let the driver open its session at creation.
   nonisolated let initial: WatchFrame?
@@ -206,31 +208,51 @@ actor WatchDriver {
   ///
   /// With a `size`, the session opens now, so the first frame is ready before the first layout.
   /// If that fails, the session opens on the first `.size` event and reports the error there.
-  init(
-    plan: URL, measure: @escaping ExactStyledMeasure,
-    clock: @escaping @convention(c) () -> Double = { watchClock() },
-    date: @escaping @Sendable () -> Date = { Date() },
-    size: WatchSize? = nil,
-    servicesDelegate: AnyObject? = nil
-  ) {
-    self.plan = plan
-    self.measure = measure
-    self.clock = clock
-    self.date = date
-    self.servicesDelegate = servicesDelegate
-    #if WATCH_APP_CODE
+  #if WATCH_APP_SERVICES
+    init(
+      plan: URL, measure: @escaping ExactStyledMeasure,
+      clock: @escaping @convention(c) () -> Double = { watchClock() },
+      date: @escaping @Sendable () -> Date = { Date() },
+      size: WatchSize? = nil,
+      servicesDelegate: AnyObject? = nil
+    ) {
+      self.plan = plan
+      self.measure = measure
+      self.clock = clock
+      self.date = date
+      self.wake.servicesDelegate = servicesDelegate
       let wake: WatchWake? = self.wake
-    #else
-      let wake: AnyObject? = nil
-    #endif
-    let opened = size.flatMap { size in
-      try? Self.open(
-        plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake,
-        servicesDelegate: servicesDelegate)
+      let opened = size.flatMap { size in
+        try? Self.open(
+          plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake)
+      }
+      session = opened?.session
+      initial = opened?.frame
     }
-    session = opened?.session
-    initial = opened?.frame
-  }
+  #else
+    init(
+      plan: URL, measure: @escaping ExactStyledMeasure,
+      clock: @escaping @convention(c) () -> Double = { watchClock() },
+      date: @escaping @Sendable () -> Date = { Date() },
+      size: WatchSize? = nil
+    ) {
+      self.plan = plan
+      self.measure = measure
+      self.clock = clock
+      self.date = date
+      #if WATCH_APP_CODE
+        let wake: WatchWake? = self.wake
+      #else
+        let wake: AnyObject? = nil
+      #endif
+      let opened = size.flatMap { size in
+        try? Self.open(
+          plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake)
+      }
+      session = opened?.session
+      initial = opened?.frame
+    }
+  #endif
 
   #if WATCH_APP_CODE
     nonisolated func onWake(_ handler: @escaping @Sendable () -> Void) {
@@ -261,8 +283,7 @@ actor WatchDriver {
       let wake: AnyObject? = nil
     #endif
     let opened = try Self.open(
-      plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake,
-      servicesDelegate: servicesDelegate)
+      plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake)
     session = opened.session
     return opened.frame
   }
@@ -270,11 +291,11 @@ actor WatchDriver {
   private static func open(
     plan: URL, size: WatchSize, measure: @escaping ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double, date: @escaping @Sendable () -> Date,
-    wake: AnyObject?, servicesDelegate: AnyObject?
+    wake: AnyObject?
   ) throws -> (session: Session, frame: WatchFrame) {
     let session = try Session(
       data: Data(contentsOf: plan), size: size, measure: measure, clock: clock, date: date,
-      wake: wake, servicesDelegate: servicesDelegate)
+      wake: wake)
     guard let frame = try session.take() else {
       throw WatchRefusal("Missing initial scene. Supply a compiled entry with a root view.")
     }
@@ -302,7 +323,7 @@ private final class Session {
   init(
     data: Data, size: WatchSize, measure: ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double, date: @escaping () -> Date,
-    wake: AnyObject?, servicesDelegate: AnyObject?
+    wake: AnyObject?
   ) throws {
     guard
       let handle = data.withUnsafeBytes({
@@ -362,12 +383,11 @@ private final class Session {
         }
       #endif
       #if WATCH_APP_SERVICES
-        guard let installedServices = installLibraryServices(calls, servicesDelegate) else {
+        guard let installedServices = installLibraryServices(calls, watchWake.servicesDelegate)
+        else {
           throw WatchRefusal("Cannot install watch services.")
         }
         servicesHost = installedServices
-      #else
-        _ = servicesDelegate
       #endif
       #if !WATCH_IBEX
         guard exact_app_libraries_install(calls, exact_app_libraries()) else {
@@ -375,7 +395,6 @@ private final class Session {
         }
       #endif
     #elseif WATCH_IBEX
-      _ = servicesDelegate
       carrier = data.withUnsafeBytes { plan in
         code.withUnsafeBytes { input in
           exact_ibex_carrier_create(
@@ -387,7 +406,7 @@ private final class Session {
       let reason = string { exact_ibex_carrier_error(carrier, $0) }
       if !reason.isEmpty { throw WatchRefusal(reason) }
     #else
-      _ = (wake, servicesDelegate)
+      _ = wake
     #endif
     guard exact_watch_clock(raw, clock), setTime(), exact_session_open(raw, "/", 1) else {
       throw WatchRefusal(string { exact_session_error(raw, $0) })

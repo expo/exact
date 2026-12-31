@@ -26,21 +26,39 @@ private final class WatchModel: ObservableObject {
 
   /// The session opens at the screen's size, so the first `body` draws the first frame. The
   /// layout's size follows as a resize.
-  init(servicesDelegate: AnyObject? = nil) {
-    let bounds = WKInterfaceDevice.current().screenBounds
-    let size = WatchSize(
-      width: Float(bounds.width), height: Float(bounds.height),
-      font: Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 17)))
-    driver = WatchDriver(
-      plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText,
-      size: size, servicesDelegate: servicesDelegate)
-    #if WATCH_APP_CODE
-      driver.onWake { [weak self] in
-        Task { @MainActor in self?.post(.library) }
-      }
-    #endif
-    frame = driver.initial
-  }
+  #if WATCH_APP_SERVICES
+    init(servicesDelegate: AnyObject? = nil) {
+      let bounds = WKInterfaceDevice.current().screenBounds
+      let size = WatchSize(
+        width: Float(bounds.width), height: Float(bounds.height),
+        font: Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 17)))
+      driver = WatchDriver(
+        plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText,
+        size: size, servicesDelegate: servicesDelegate)
+      #if WATCH_APP_CODE
+        driver.onWake { [weak self] in
+          Task { @MainActor in self?.post(.library) }
+        }
+      #endif
+      frame = driver.initial
+    }
+  #else
+    init() {
+      let bounds = WKInterfaceDevice.current().screenBounds
+      let size = WatchSize(
+        width: Float(bounds.width), height: Float(bounds.height),
+        font: Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 17)))
+      driver = WatchDriver(
+        plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText,
+        size: size)
+      #if WATCH_APP_CODE
+        driver.onWake { [weak self] in
+          Task { @MainActor in self?.post(.library) }
+        }
+      #endif
+      frame = driver.initial
+    }
+  #endif
 
   func setActive(_ active: Bool) {
     cues.active = active
@@ -113,13 +131,19 @@ private final class WatchModel: ObservableObject {
 }
 
 private struct WatchContent: View {
-  @StateObject private var model: WatchModel
+  #if WATCH_APP_SERVICES
+    @StateObject private var model: WatchModel
+  #else
+    @StateObject private var model = WatchModel()
+  #endif
   @Environment(\.scenePhase) private var phase
   @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
 
-  init(servicesDelegate: AnyObject? = nil) {
-    _model = StateObject(wrappedValue: WatchModel(servicesDelegate: servicesDelegate))
-  }
+  #if WATCH_APP_SERVICES
+    init(servicesDelegate: AnyObject? = nil) {
+      _model = StateObject(wrappedValue: WatchModel(servicesDelegate: servicesDelegate))
+    }
+  #endif
 
   var body: some View {
     GeometryReader { geometry in
