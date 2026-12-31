@@ -1419,3 +1419,11 @@ fn gesture_edges_describe_the_ios_literal() {
         assert!(text.contains(word), "{text}");
     }
 }
+
+#[test]
+fn row_look_names_the_count_prominences() {
+    let out = stdout(&vocab(&["-exact-row-look"]));
+    for word in ["standard", "increased", "decreased"] {
+        assert!(out.contains(word), "{out}");
+    }
+}

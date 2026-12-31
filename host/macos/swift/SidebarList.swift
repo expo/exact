@@ -63,12 +63,14 @@ import AppKit
   func windowFocusChanged(_ host: SessionView) {
     updateFocus()
     guard let scene = host.snapshot else { return }
-    for list in lists {
-      let badges = scene.subtree([list]).filter { id in
-        filledCount(scene, id, scene.row(id, .paint))
-      }
-      if !badges.isEmpty { host.refreshAppearances(in: badges) }
+    for list in columns.keys { refreshCounts(host, scene, list) }
+  }
+
+  private func refreshCounts(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) {
+    let badges = scene.subtree([list]).filter { id in
+      filledCount(scene, id, scene.row(id, .paint))
     }
+    if !badges.isEmpty { host.refreshAppearances(in: badges) }
   }
 
   func countColours(
@@ -78,7 +80,7 @@ import AppKit
     guard !host.isWindowKey, filledCount(scene, id, paint) else { return }
     var parent = UInt32(exactly: scene.parent(id))
     while let node = parent {
-      if let site: ExactSceneSite = scene.row(node, .site), site.grouped_edges & (1 << 13) != 0 {
+      if columns[node] != nil {
         break
       }
       parent = UInt32(exactly: scene.parent(node))
@@ -119,12 +121,15 @@ import AppKit
       else {
         if let column = columns.removeValue(forKey: list) {
           column.clear()
+          if !host.isWindowKey && lists.contains(list) { refreshCounts(host, scene, list) }
           host.keyViewLoopDirty = true
         }
         continue
       }
+      let entering = columns[list] == nil
       let column = columns[list] ?? MacSidebarColumn()
       columns[list] = column
+      if entering && !host.isWindowKey { refreshCounts(host, scene, list) }
       column.display(host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry))
     }
     guard let edges else { return }

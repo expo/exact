@@ -16,7 +16,11 @@ fn look(node: &Node) -> Option<&Expr> {
     if tag != "text" {
         return None;
     }
-    attrs.iter().find(|a| a.name == ROW_LOOK).map(|a| &a.value)
+    let mut value = &attrs.iter().find(|a| a.name == ROW_LOOK)?.value;
+    while let Expr::Typed(inner, ..) = value {
+        value = inner;
+    }
+    Some(value)
 }
 
 fn prominence(node: &Node) -> Option<&str> {
@@ -137,26 +141,32 @@ pub(super) fn badge(node: &Node, host: Option<&str>) -> Option<Node> {
 /// `exactPage().platform` counts only on the hosts that show it. Without a `host` the place
 /// must be right on each of them.
 pub(crate) fn refusals(ex: &Expanded, file: &File, host: Option<&str>) -> Vec<LowerError> {
-    let mut has_count = false;
-    for node in Node::walk(&ex.root.view) {
-        if let Some(value) = look(node) {
-            has_count |= text(node);
-            if !matches!(value, Expr::Str(..)) {
-                return vec![LowerError {
-                    id: "lower-count",
-                    message: "Write Count prominence as a literal, `\"increased\"` or `\"decreased\"`, or omit it. To change it, choose between calls with `if`.".into(),
-                    span: value.span(),
-                }];
-            }
-        }
-    }
-    if !has_count {
+    if !Node::walk(&ex.root.view).any(|node| look(node).is_some()) {
         return Vec::new();
     }
     let hosts = host.as_ref().map_or(&PLATFORMS[..], std::slice::from_ref);
     let mut out: Vec<LowerError> = Vec::new();
     for host in hosts {
         let view = platform_view(file, &ex.root, host, &PLATFORMS);
+        for node in Node::walk(&view) {
+            let Node::Element { instance, .. } = node else {
+                continue;
+            };
+            let Some(value) = look(node) else { continue };
+            if matches!(value, Expr::Str(..))
+                || ex.instances[*instance as usize].component != "Count"
+            {
+                continue;
+            }
+            let span = value.span();
+            if !out.iter().any(|error| error.span == span) {
+                out.push(LowerError {
+                    id: "lower-count",
+                    message: "Write Count prominence as a literal, `\"increased\"` or `\"decreased\"`, or omit it. To change it, choose between calls with `if`.".into(),
+                    span,
+                });
+            }
+        }
         let mut found = BTreeMap::new();
         walk(&view, At::Page, &file.styles, &mut found);
         for (instance, placed) in found {

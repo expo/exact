@@ -99,24 +99,11 @@ extension ExactMacAppDelegate {
     check(frame.height == 32 && frame.minX == 10 && frame.width == 240, "a row at \(frame)")
     check(view("chevron-0") == nil, "a disclosure in a sidebar")
 
-    if expectsWorker {
-      until("direct cards URL") { view("cards-page") != nil }
-      check(selects(2), "no selection on direct open")
-      checkEditor()
-    } else {
-      check(effects(host, .selection).isEmpty, "a selection without a page beside the list")
+    func darkScheme() -> Bool {
+      let scope: ExactSceneColourScope? = host.snapshot?.row(row(2).nodeId, .colourscope)
+      return scope.map { $0.scheme & 3 == 2 } == true
     }
-
-    // Clicks and window activation both affect the selected row.
-    click(row(2))
-    until("click") { selects(2) }
-    let plate = effects(host, .selection)[0]
-    check(window.firstResponder === list.flippedDoc, "a click focuses the list")
-    func emphasized(_ active: Bool) -> Bool {
-      plate.isEmphasized == active && row(2).appearance?.name == (active ? .darkAqua : .aqua)
-        && macViewIsDark(view("title-2")!) == active
-    }
-    func checkCounts() {
+    func checkCounts(folded: Bool = false) {
       let scene = host.snapshot!
       for i in 1...3 {
         let link = row(i)
@@ -138,8 +125,52 @@ extension ExactMacAppDelegate {
         let context =
           "row \(i), key \(host.isWindowKey), edges \(site?.grouped_edges ?? 0), pixel \(middle[0])"
         check(filled == (i == 2), "count backing for \(context)")
-        check(red == (i == 2 && host.isWindowKey), "count colour for \(context)")
+        let vivid = host.isWindowKey || folded
+        if i == 2 {
+          let pixels = (0..<bitmap.pixelsHigh).flatMap { y in
+            (0..<bitmap.pixelsWide).map { x in
+              bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            }
+          }
+          let bright = vivid || darkScheme()
+          check(
+            pixels.contains {
+              $0.alphaComponent > 0.45
+                && (bright ? $0.greenComponent > 0.8 : $0.greenComponent < 0.2)
+            }, "count ink for \(context)")
+        }
+        check(red == (i == 2 && vivid), "count colour for \(context)")
       }
+    }
+
+    if expectsWorker {
+      until("direct cards URL") { view("cards-page") != nil }
+      check(selects(2), "no selection on direct open")
+      checkEditor()
+    } else {
+      check(effects(host, .selection).isEmpty, "a selection without a page beside the list")
+      // With no detail page the list stays visible when the split folds.
+      window.resignKey()
+      window.setContentSize(NSSize(width: 500, height: 480))
+      until("folded list") { list.frame.width > 260 && effects(host, .sidebar).isEmpty }
+      checkCounts(folded: true)
+      window.becomeKey()
+      window.resignKey()
+      checkCounts(folded: true)
+      window.setContentSize(NSSize(width: 900, height: 480))
+      until("expanded list") { list.frame.width == 260 && !effects(host, .sidebar).isEmpty }
+      checkCounts()
+      window.becomeKey()
+    }
+
+    // Clicks and window activation both affect the selected row.
+    click(row(2))
+    until("click") { selects(2) }
+    let plate = effects(host, .selection)[0]
+    check(window.firstResponder === list.flippedDoc, "a click focuses the list")
+    func emphasized(_ active: Bool) -> Bool {
+      plate.isEmphasized == active && row(2).appearance?.name == (active ? .darkAqua : .aqua)
+        && macViewIsDark(view("title-2")!) == active
     }
     checkCounts()
     check(emphasized(true), "the accent of a list with the keys")
@@ -150,13 +181,12 @@ extension ExactMacAppDelegate {
     check(emphasized(true), "active row has light text")
 
     // Reapply the authored light scheme without changing focus or selection.
-    func darkScheme() -> Bool {
-      let scope: ExactSceneColourScope? = host.snapshot?.row(row(2).nodeId, .colourscope)
-      return scope.map { $0.scheme & 3 == 2 } == true
-    }
     press("scheme")
     until("dark scheme") { darkScheme() }
     checkCounts()
+    window.resignKey()
+    checkCounts()
+    window.becomeKey()
     press("scheme")
     until("light scheme") { !darkScheme() }
     check(emphasized(true), "light text on the accent after a change of scheme")

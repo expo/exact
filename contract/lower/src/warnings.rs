@@ -90,7 +90,7 @@ pub(crate) fn refusals_view(
     refused.extend(crate::grouped::count::refusals(
         expanded,
         file,
-        cx.shortcut_platform,
+        cx.named_host.or(cx.shortcut_platform),
     ));
     (refused, described)
 }
