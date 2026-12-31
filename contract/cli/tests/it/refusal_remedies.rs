@@ -888,6 +888,55 @@ fn a_list_keeps_its_last_items_within_its_maximum() {
     }
 }
 
+#[test]
+fn a_constant_is_told_to_be_data_or_a_function() {
+    let app =
+        "component App:\n  view:\n    column:\n      for c in cities key=c:\n        text c\n";
+    for word in ["const", "let", "var"] {
+        let above = format!("{word} cities: string[] = [\"Rome\"]\n{app}");
+        let inside = app.replace("  view:", &format!("  {word} cities = [\"Rome\"]\n  view:"));
+        for (source, id) in [
+            (above, "syntax-expected-declaration"),
+            (inside, "syntax-unknown-section"),
+        ] {
+            let e = refused(&source);
+            assert_eq!(e.id, id, "{e}");
+            assert!(
+                e.message.contains(&format!(
+                    "`{word}`: write a value that never changes as `data cities: string[] = ["
+                )),
+                "{e}"
+            );
+            assert!(e.message.contains("`fn limit() -> number = 3 * 7`"), "{e}");
+        }
+    }
+    let data = "data cities: string[] = [\"Rome\", \"Oslo\"]\n";
+    contract::compile(&format!("{data}fn limit() -> number = 3 * 7\n{app}")).unwrap();
+    let e = refused(&app.replace("  view:", &format!("  {data}  view:")));
+    assert_eq!(e.id, "syntax-unknown-section", "{e}");
+    assert!(e.message.contains("goes above the components"), "{e}");
+}
+
+#[test]
+fn a_match_on_a_number_is_told_the_comparison_to_write() {
+    let word = |body: &str| {
+        format!("fn word(n: number) -> string = {body}\ncomponent App:\n  state n = 1\n  action go:\n    if n == -1:\n      n = 2\n  view:\n    button (word(n)) press=go\n")
+    };
+    for case in ["-1", "1", "true"] {
+        let e = refused(&word(&format!(
+            "match n {{ case {case} => \"a\", case _ => \"b\" }}"
+        )));
+        assert_eq!(e.id, "syntax-expected", "{e}");
+        assert!(
+            e.message.contains(
+                "`if n == -1:` in an action or a view, `n == -1 ? a : b` in an expression"
+            ),
+            "{e}"
+        );
+    }
+    contract::compile(&word("n == -1 ? \"a\" : \"b\"")).unwrap();
+}
+
 /// An app whose guard asks the server who the person is.
 const GUARDED: &str = r#"type Me = { name: string }
 source who(token: string) -> Me:

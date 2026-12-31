@@ -349,6 +349,20 @@ component App:
 
 `T[]` is a list of `T`. `T[N]` is a list of at most `N` items, which the compiler uses to bound the work on that list (see [evaluation limits](#evaluation-limits)). Contract has no `xs[i]`: `xs.at(i)` gives an option, and `xs.at(-1)` is the last item. A list is a value, so a method returns a new list and never changes the list it reads.
 
+Contract has no `const`. Write a list or another value that never changes as `data`, above the components:
+
+```contract
+data cities: string[] = ["Rome", "Oslo"]
+
+component App:
+  view:
+    column:
+      for city in cities key=city:
+        text city
+```
+
+After `=` comes a [constant value](contract-grammar.md#data). For a calculated one, write a `fn` without parameters.
+
 ## Expressions and functions
 
 ### Operators

@@ -513,7 +513,7 @@ enum Status =
 
 ```text
 `match` must have at least one case
-expected a `match` case, found …: write `some(x)` or `none` for an option, a name for an enum or a resource, a quoted string, or `_`; compare any other value with `==`
+expected a `match` case, found …: write `some(x)` or `none` for an option, a name for an enum or a resource, a quoted string, or `_`. Compare a number or a bool instead: `if n == -1:` in an action or a view, `n == -1 ? a : b` in an expression
 expected a string literal pattern, found …
 ```
 
