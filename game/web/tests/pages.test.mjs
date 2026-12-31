@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { describe, test } from 'bun:test';
 import { assertTierLinks, CEILING, EMBED, games, pageSeams, readPage } from '../pages.mjs';
-import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, entryHtml, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
-import { appended, assetName, localName } from '../../dev/place.mjs';
+import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
+import { appended, assetName, entryHtml, localName } from '../../dev/place.mjs';
 import { deviceSeams } from '../device-seams.mjs';
 import { assertConverterSize } from '../glb.mjs';
 import { BUILDS as IDENTITY_BUILDS, differences, main as identityMain } from './identity.mjs';
@@ -69,15 +69,17 @@ describe('the build reads every game from its description', () => {
 
   test('only delivery folds adjacent check imports into the host with LF or CRLF', () => {
     const host = "import { open } from './host.mjs';";
-    const check = "import { driveTenSeconds } from './browser-check.mjs';";
-    const build = (html, development = false) => entryHtml(html, 'index.html', { checkModule: './browser-check.mjs', names: 'driveTenSeconds', development });
-    for (const eol of ['\n', '\r\n']) {
-      const html = [host, check, 'open();'].join(eol);
-      assert.equal(build(html), `import { open, driveTenSeconds } from './host.mjs';${eol}open();`);
-      assert.equal(build(html, true), html);
-      assert.throws(() => build([host, '', check].join(eol)), /on the line after open/);
+    for (const names of ['driveTenSeconds', 'foo$$bar']) {
+      const check = `import { ${names} } from './browser-check.mjs';`;
+      const build = (html, development = false) => entryHtml(html, 'index.html', { checkModule: './browser-check.mjs', names, development });
+      for (const eol of ['\n', '\r\n']) {
+        const html = [host, check, 'open();'].join(eol);
+        assert.equal(build(html), `import { open, ${names} } from './host.mjs';${eol}open();`);
+        assert.equal(build(html, true), html);
+        assert.throws(() => build([host, '', check].join(eol)), /on the line after open/);
+      }
+      assert.throws(() => build(host), /on the line after open/);
     }
-    assert.throws(() => build(host), /on the line after open/);
     assert.equal(entryHtml(host, 'index.html', {}), host);
   });
 

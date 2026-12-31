@@ -13,7 +13,7 @@ import { assertNoDevelopment } from './development-scan.mjs';
 import { checkContent, commandsFrom } from '../dev/content.mjs';
 import { presentationSource, presentationWorker } from '../dev/presentation.mjs';
 import { CONVERTER_FILES, assertConverter, assertConverterSize, converterSource } from './glb.mjs';
-import { assetName, declaredAsset, servedFile, localName, entryPath, pageHeaders, pagePath, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
+import { assetName, declaredAsset, servedFile, localName, entryHtml, entryPath, pageHeaders, pagePath, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
 
 assertBunVersion();
 const { rolldown } = await import('./bundler-pin.mjs');
@@ -552,15 +552,6 @@ export const runtimeCeilings = {
 export const readSource = async file => (await readFile(file, 'utf8')).replaceAll('\r\n', '\n');
 export const countsTowardRuntimeBudget = (file, paths = path) =>
   !/^examples\/|(^|\/)(dist(?:-kept)?|target|tests)\/|^check\.mjs$|(^|\/)page\.mjs$/.test(file.replaceAll(paths.sep, '/'));
-
-export function entryHtml(html, entry, { checkModule, names, development }) {
-  if (development || !checkModule) return html;
-  for (const eol of ['\n', '\r\n']) {
-    const imports = `import { open } from './host.mjs';${eol}import { ${names} } from '${checkModule}';`;
-    if (html.includes(imports)) return html.replace(imports, `import { open, ${names} } from './host.mjs';`);
-  }
-  assert.fail(`${entry} does not import { ${names} } from '${checkModule}' on the line after open's; fix: import them so, and the delivery imports both from its host`);
-}
 
 export async function build(argv = process.argv) {
   const game = await selectGame(argv), place = placeOf(game, RECORD);

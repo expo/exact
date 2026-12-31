@@ -55,6 +55,15 @@ export function entryPath(root, html) {
   return pagePath(root, html ? posix.normalize(html) : 'web/index.html', 'html');
 }
 
+export function entryHtml(html, entry, { checkModule, names, development }) {
+  if (development || !checkModule) return html;
+  for (const eol of ['\n', '\r\n']) {
+    const imports = `import { open } from './host.mjs';${eol}import { ${names} } from '${checkModule}';`;
+    if (html.includes(imports)) return html.replace(imports, () => `import { open, ${names} } from './host.mjs';`);
+  }
+  assert.fail(`${entry} does not import { ${names} } from '${checkModule}' on the line after open's; fix: import them so, and the delivery imports both from its host`);
+}
+
 export const pageHeaders = file => ({ 'Content-Type': file.type.split(';', 1)[0] });
 
 // Build scripts such as thiserror's run their own rustc probes. Cargo gives
