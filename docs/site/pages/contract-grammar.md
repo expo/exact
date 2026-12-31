@@ -782,7 +782,7 @@ Write the type of a state when its first value does not say it, as in `state ite
 
 `persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
 
-`restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
+`restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`, until a `reset` of the router. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
 
 `restore` accepts a number, string, bool, string enum or ID, or one option or list of those. It refuses a record, a list of lists and an optional list (`type-persist-type`).
 
@@ -1229,7 +1229,9 @@ component Import:
       text status
 ```
 
-On iOS and macOS a computed list links the document picker. If a branch written directly in `accept` returns the literal `image/*` or `video/*`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`, it also links the system photo picker for that choice. A literal list or a reference such as `accept=kinds` uses only the document picker, even when `kinds` evaluates to `"image/*"`.
+On iOS and Android, `accept="image/*"` or `accept="video/*"` opens the photo picker. Any other list opens the files, so write `accept="image/*, .png"` to choose pictures from there. An Android phone without a photo picker opens the files.
+
+The kind can depend on state. Write the literal in a branch directly in `accept`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`. On iOS, a reference such as `accept=kinds` opens the files even when `kinds` is `"image/*"`. On macOS, `accept="image/*"` opens the files, and a branch as above opens the photos.
 
 On every host, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
 
@@ -2083,11 +2085,11 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five. On an `iframe`, [iOS and macOS with a local document](#open-a-document-where-the-person-left-it), without the `ScrollEvent`. |
-| `scrollend` | `scroll`, `list` | | | Web, iOS, macOS and Android. On Linux, [bind `scroll` too](interactions.md#scrolling), and do not rely on it to mark the end. |
+| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five, Windows. On an `iframe`, [iOS and macOS with a local document](#open-a-document-where-the-person-left-it), without the `ScrollEvent`. |
+| `scrollend` | `scroll`, `list` | | | Web, iOS, macOS, Android and Windows. On Linux, [bind `scroll` too](interactions.md#scrolling), and do not rely on it to mark the end. |
 | `scrolldragstart` | `scroll`, `list` | | | Standalone iOS, Android, macOS. `exact check web` warns and the web build omits the handler. |
 | `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android, macOS. `exact check web` warns and the web build omits the handler. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
-| `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
+| `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android, Windows. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five, Windows |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Linux, Android, and iOS without a `canvas` drawer or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
@@ -2271,9 +2273,9 @@ component App
 | `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
 | `navigatesuccess` | When the document has loaded. |
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
-| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. By default, a web page follows the link without waiting for the action. A message can stay, as below. |
+| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. By default, a web page follows the link without waiting for the action. The app can [decide first](#decide-where-a-web-page-goes), and a message can stay, as below. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). By default, on a web page all three platforms leave `navigationType` empty.
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). On a web page all three platforms leave `navigationType` empty, unless [the app decides about each step](#decide-where-a-web-page-goes).
 
 To keep a message visible on Android, iOS, macOS, Windows and Linux, give its `iframe` a `navigate=` action. The frame blocks the load before the action runs. Use `e.destination` to decide which links to open in the browser.
 
@@ -2290,7 +2292,7 @@ On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link 
 
 No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
-**Android change.** A `data:text/html` document with `navigate=` now stays in place even if you omit `preventDefault()`. This also applies with `sandbox="allow-scripts"`. If you want Android to follow links as before, remove `navigate=`. If you keep a call to `preventDefault()`, put it before any branch. An HTTPS page follows links unless you stop them as described below. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
+**Android change.** A `data:text/html` document with `navigate=` now stays in place even if you omit `preventDefault()`. This also applies with `sandbox="allow-scripts"`. If you want Android to follow links as before, remove `navigate=`. If you keep a call to `preventDefault()`, put it before any branch. An HTTPS page follows links unless [the app decides](#decide-where-a-web-page-goes). On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
 
 On all five native hosts, a chapter can run its own scripts and let the app open a link. Here **Turn** changes the page inside the frame. **Notes** opens the browser and leaves the chapter in place.
 
@@ -2325,7 +2327,9 @@ component App
 
 A meta refresh or a script setting `location` without a gesture reports `"automatic"`. WebView reports a gesture as `"push"`, even when a script uses the press to choose the address. Check both fields before opening it. The same rules apply with `sandbox="allow-scripts"`. Form reports still omit field values. Omit `-exact-navigation` to keep automatic attempts out of the action.
 
-On Android, you can decide which addresses an HTTPS page opens in the frame. Use `sandbox=""`, `sandbox="allow-scripts"` or a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"`. Omit `messageOrigins` and `newwindow=`. Links that ask for a new window go through the same tab. Put `preventDefault()` before any branch. Android stops each top-level HTTP or HTTPS navigation that WebView reports. To approve a destination, start a fresh GET with `navigate`.
+#### Decide where a web page goes
+
+On Android, Windows and Linux, an app can decide which addresses an HTTPS page opens in its `iframe`. Put `preventDefault()` in the `navigate=` action before any branch. The frame then refuses each step to another page before it sends a request, and the action gets the address. To allow it, load it with `navigate`.
 
 ```contract
 component App
@@ -2337,15 +2341,30 @@ component App
       navigate("tab", e.destination)
   view
     column
-      iframe id="tab" src="https://example.com/" partition="persist:work" navigate=went height=200
+      iframe id="tab" src="https://example.com/" sandbox="allow-scripts" navigate=went height=200
       text last
 ```
 
-The initial `src` and the app’s own `navigate` load directly. A server redirect asks again with `navigationType` set to `"redirect"`. A meta refresh and other requests without a gesture report `"automatic"`. A request with a gesture reports `"push"`. Check the destination even for a press. A GET form can include field values in its URL.
+| `e.navigationType` | The step |
+| --- | --- |
+| `"push"` | The person pressed a link or something else that leads to another page. |
+| `"form"` | The person sent a form. Only Linux tells it from a link. Android and Windows report `"push"`. |
+| `"automatic"` | The page left by itself, as with a script or a refresh. |
+| `"redirect"` | A server sent the page on, also after the app’s own `navigate` or the first `src`. |
 
-[WebView skips POST requests](https://developer.android.com/reference/android/webkit/WebViewClient#shouldOverrideUrlLoading(android.webkit.WebView,%20android.webkit.WebResourceRequest)). A web page can submit a POST without asking the app. The app cannot resume the original request or rely on this action to restrict network access. For a message whose forms must stay local, use the inline reader above.
+- The page that is there stays until the app loads another one. An answer does nothing once the `iframe` is gone.
+- The first `src` and the app’s own commands load without asking. On Windows and Linux, so do a place in the page, a reload and a step through the history.
+- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields.
+- On Windows and Linux, `openURL` in the action opens a pressed link or form, and does nothing for an `"automatic"` step or a `"redirect"`.
+- A frame inside the page goes where it likes and asks for nothing.
+- A link that asks for a new window reports its address like any other, and no window opens. On Linux it needs `allow-popups` in `sandbox`, and a form needs `allow-forms`.
+- On Windows and Linux, when a page tries to leave by itself faster than the app follows, the action gets the last address.
 
-On Windows and Linux, web pages refuse `preventDefault()`. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
+On Android, the page can have a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"` in place of `sandbox`. Omit `messageOrigins` and `newwindow=`.
+
+On Android, [WebView skips POST requests](https://developer.android.com/reference/android/webkit/WebViewClient#shouldOverrideUrlLoading(android.webkit.WebView,%20android.webkit.WebResourceRequest)). A web page there can submit a POST without asking the app. On every host a page can still send requests that open no page, so do not rely on this action to restrict network access. For a message whose forms must stay local, use the inline reader above.
+
+On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 
@@ -2675,6 +2694,8 @@ Three records have more fields. An app that reads none of them sends no more tha
 | `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS and Linux, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
 | `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android and iOS a finger keeps the press point while a pen and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux, Windows |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. On Windows a parent can also see that a child prevented a press. On the web, other page code can prevent the click. | Web, macOS, iOS, Android, Linux, Windows |
+| `isTrusted: bool` | `MouseEvent` | On the web, the browser sets this to true for a user activation and false for a click sent by page script. On Windows, all presses come from the host, including keyboard and assistive activations, so this is always true. | Web, Windows |
+| `getModifierState("ScrollLock"): bool` | `PointerEvent` | Whether Scroll Lock was on when the pointer event occurred. | Web, Android, Windows |
 | `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, macOS, iOS, Android, Linux, Windows |
 | `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. Android reports a finger’s minor and major contact diameters in dp as width and height. A pen or a missing measurement gives 1. On iOS both dimensions are twice the radius UIKit reports for the touch, or 1 if it supplies no size. On Linux it is always 1 by 1, because GTK does not report the size of a finger or a pen. | Web, macOS, iOS, Android, Linux, Windows |
 | `samples: PointerSample[]` | `PointerEvent` | [Points in time order](interactions.md#track-one-hold), each with `offsetX: number`, `offsetY: number` and `timeStamp: number` in milliseconds. All belong to the event's `pointerId`. | Web, iOS |
@@ -2717,6 +2738,23 @@ component App:
       text log
 ```
 
+On Windows, omit `touch-action="none"` from the card. A toolbar button can read
+Scroll Lock at pointer-down and check the source of the press on release.
+A keyboard activation gives `true` with an empty pointer type.
+
+```contract
+component App:
+  state log = ""
+  action down(e: PointerEvent):
+    log = `Scroll Lock ${e.getModifierState("ScrollLock")}`
+  action activate(e: MouseEvent):
+    log = `${log} [${e.pointerType}] ${e.isTrusted}`
+  view:
+    column:
+      button "Save" pointerdown=down press=activate
+      text log
+```
+
 On Windows, `pointerType` on `hover` is `"mouse"`. Leaving the window gives
 the last position inside it.
 
@@ -2728,7 +2766,7 @@ last place over the element.
 For the element's size, take a `HoverEvent` instead. The width and height of a
 `PointerEvent` measure the contact.
 
-`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. Both work on `KeyboardEvent`, `MouseEvent` and `PointerEvent` on the web, macOS, iOS, Android, Linux and Windows. On the web and Android, a `PointerEvent` also answers `e.getModifierState("ScrollLock")`. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
+`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. Both work on `KeyboardEvent`, `MouseEvent` and `PointerEvent` on the web, macOS, iOS, Android, Linux and Windows. On the web, Android and Windows, a `PointerEvent` also answers `e.getModifierState("ScrollLock")`. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
 `exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`.
 

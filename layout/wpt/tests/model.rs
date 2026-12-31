@@ -26,6 +26,7 @@ use std::{
 
 mod baseline;
 mod boxes;
+mod columns;
 mod compute;
 mod containment;
 mod controls;
@@ -97,6 +98,7 @@ struct Resolved {
     hypothetical_inline: bool,
     margin_trim: Option<BlockMarginTrim>,
     size_containment: Option<SizeContainment>,
+    column_part: Option<columns::Part>,
     flex_item_keywords: FlexItemKeywords,
     basis_keyword: Option<SizeKeyword>,
     size_keywords: [Option<SizeKeyword>; 2],
@@ -288,7 +290,9 @@ pub fn convert_with_overrides(
     let formatted = first_line::prepare(doc, &styles, &computed, generated, &tree.calc)?;
     anchors.validate(doc, &computed, generated)?;
     let intrinsic_boxes = styles.iter().any(|s| s.intrinsic_box.is_some());
-    let mut independent_text = if intrinsic_boxes {
+    let mut independent_text = if styles.iter().any(|s| s.column_part.is_some()) {
+        columns::labels(doc, &styles, &computed, generated)?
+    } else if intrinsic_boxes {
         containment::intrinsic_boxes(doc, &styles, &mut computed, &before_boxes)?
     } else if doc.elements.iter().any(|node| node.name == "select") {
         controls::selects(doc, &styles, &mut computed, &mut leaves, generated)?

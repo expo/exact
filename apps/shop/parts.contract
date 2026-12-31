@@ -110,7 +110,8 @@ component ErrorState(retry: action()):
           Icon(name="alert", size=48, stroke=1.25)
       text("Couldn’t load products", font-size="1.0625rem", font-weight=700, text-wrap="balance")
       text(
-        "Check your connection and try again.", font-size="0.9375rem", line-height="1.375rem", color="muted"
+        "Check your connection and try again.", font-size="0.9375rem", line-height="1.375rem",
+        color="muted"
       )
       button(
         press=retry, testId="error-retry", appearance="none", margin-top=8, height=48,

@@ -1326,3 +1326,58 @@ pub fn demoWidget(mut app: App, call: exact.Call, now: f64) needs { exact.Host }
     }
     Ok(())
 }
+
+#[test]
+fn module_wake_returns_the_widget_resource() {
+    use crate::build::swift_hooks::SwiftHooks;
+    let plan = contract::compile(
+        r#"type Props = { title: string }
+type Entry = { date: number, props: Props }
+component App:
+  resource widget = nights() as shape Entry[]
+  view:
+    text "{widget.length}"
+"#,
+    )
+    .unwrap();
+    let code = r#"export async function nights() { return [{date: 2, props: {title: "Sleep"}}]; }"#;
+    let ibc = exact_js_ibex_compile::compile_module("app.ts", code).unwrap();
+    let mut manifest = contract::Manifest::default();
+    manifest.json = json!({"widgets": [{"kind": "sleep-debt", "component": "Card", "props": "Props",
+        "refresh": "widget", "families": ["systemSmall"], "preview": {"title": ""}}],
+        "background_tasks": [{"kind": "module", "id": "sleep", "handler": "nights"}]});
+    let app = tempfile::tempdir().unwrap();
+    let check = |m: &contract::Manifest, writer: bool| {
+        let (mut registry, mut header, mut sources) = Default::default();
+        SwiftHooks::default()
+            .prepare_background(
+                app.path(),
+                "com.example.sleep",
+                m,
+                &plan,
+                Some(&ibc.bytes),
+                true,
+                writer.then_some(&mut registry),
+                &mut header,
+                &mut sources,
+            )
+            .map(|_| (registry, header, sources))
+    };
+    let (registry, header, sources) = check(&manifest, true).unwrap();
+    assert!(registry.contains(r#""nights": ["sleep-debt"]"#));
+    assert!(header.contains("exact_widget_wake_values"));
+    assert!(sources
+        .iter()
+        .any(|s| s.ends_with("background/WidgetWake.swift")));
+    let (registry, header, sources) = check(&manifest, false).unwrap();
+    assert!(!registry.contains("widgetWakeKinds"));
+    assert!(!header.contains("exact_widget_wake_values"));
+    assert!(!sources
+        .iter()
+        .any(|s| s.ends_with("background/WidgetWake.swift")));
+    manifest.json["background_tasks"][0]["kind"] = json!("refresh");
+    assert!(check(&manifest, true).is_err());
+    manifest.json["background_tasks"][0]["kind"] = json!("module");
+    manifest.json["widgets"][0]["refresh"] = json!("other");
+    assert!(check(&manifest, true).is_err());
+}

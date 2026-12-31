@@ -21,7 +21,7 @@ use support::Field;
 
 mod append;
 mod event_facts;
-pub use event_facts::{with_facts, CAPS_LOCK, NUM_LOCK};
+pub use event_facts::{with_facts, CAPS_LOCK, NUM_LOCK, POINTER_SCROLL_LOCK};
 mod host_reads;
 mod image;
 mod list;

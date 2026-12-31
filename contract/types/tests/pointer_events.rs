@@ -55,6 +55,12 @@ fn a_key_and_a_press_have_the_optional_fields_that_the_app_reads() {
         };
         let error = count(&app(r#"e.getModifierState("ScrollLock")"#), record).unwrap_err();
         assert!(error.contains("ScrollLock"), "{error}");
+        let trust = count(&app("e.isTrusted"), record);
+        if record == "MouseEvent" {
+            assert_eq!(trust, Ok(10));
+        } else {
+            assert!(trust.unwrap_err().contains("isTrusted"));
+        }
         let caps = r#"e.getModifierState("CapsLock")"#;
         for (value, more) in [
             ("e.shiftKey".to_owned(), 0),

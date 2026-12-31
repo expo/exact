@@ -264,6 +264,7 @@ open class ExactActivity : SourcePictureActivity() {
                     else -> 0L
                 }
                 appHandle = sharedApp
+                if (sharedApp != 0L) padAhead(sharedApp, initialWindow)
                 if (EVENT_STREAMS) declareStreams(sharedApp, assets)
                 if (COLLECTION) bindCollection(sharedApp)
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
@@ -286,7 +287,7 @@ open class ExactActivity : SourcePictureActivity() {
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
-                syncViewportFit(h)
+                if (!syncViewportFit(h) && inSafeArea) resizeSession(h)
                 if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
                 if (POINTERS) sendPointers(h, nowMs())
                 themeState.bootSession(h, bootPalette)

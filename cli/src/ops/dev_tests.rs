@@ -194,7 +194,7 @@ fn dev_server_serves_pages_routes_redirects_404_and_reload_script() {
     let dir = temp_dir("routes");
     fs::write(dir.join("app.contract"), ROUTED_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -237,7 +237,7 @@ fn dev_server_finishes_development_scripts_across_a_rebuild() {
     let app = tempfile::tempdir().unwrap();
     fs::write(app.path().join("app.json"), SAMPLE_MANIFEST).unwrap();
     let entry = app.path().join("app.contract");
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let port = server.port();
     let publish = |server: &mut DevServer, suffix: &str| {
         let rows = format!("      text \"Row{suffix}\"\n").repeat(800);
@@ -313,7 +313,7 @@ component Example:
         r#"{"app":{"id":"com.exact.example","name":"Example"},"packages":["@exact/keyboard"]}"#,
     )
     .unwrap();
-    let mut server = DevServer::bind(dir.path().to_owned(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.path().to_owned(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -362,7 +362,7 @@ fn dev_server_decodes_an_asset_path() {
     )
     .unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -390,7 +390,7 @@ fn dev_server_advances_version_on_error_and_recovers_on_fix() {
     let dir = temp_dir("error-recover");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let ok1 = server.rebuild();
     assert!(ok1.passed, "{}", ok1.summary);
 
@@ -433,7 +433,7 @@ fn a_file_the_site_does_not_use_leaves_open_pages_alone() {
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
     let mut inputs = InputWatch::new(&dir);
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let first = server.rebuild().revision;
     let mut save = |name: &str, text: &str| {
         fs::write(dir.join(name), text).unwrap();
@@ -476,7 +476,7 @@ fn dev_watch_detects_edits_and_new_optional_files() {
     });
     assert_eq!(builds, 2);
 
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let mut publications = Vec::new();
     fs::create_dir_all(dir.join("components/strings")).unwrap();
     inputs.rebuild(false, |_| panic!("unrelated empty directory rebuilt"));
@@ -530,7 +530,7 @@ fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
     let dir = temp_dir("hardened");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false, false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
     let port = server.port();
@@ -608,7 +608,7 @@ fn lan_dev_server_admits_only_a_private_ipv4_host() {
         let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n");
         request_status(port, request.as_bytes())
     };
-    let mut local = DevServer::bind(app.into(), Some(0), false).unwrap();
+    let mut local = DevServer::bind(app.into(), Some(0), false, false).unwrap();
     let port = local.port();
     let host = format!("{private}:{port}");
     let origin = format!("http://{host}");
@@ -616,7 +616,7 @@ fn lan_dev_server_admits_only_a_private_ipv4_host() {
     assert_eq!(status(port, &format!("localhost:{port}"), &origin), 403);
     local.shutdown();
 
-    let mut lan = DevServer::bind(app.into(), Some(0), true).unwrap();
+    let mut lan = DevServer::bind(app.into(), Some(0), true, false).unwrap();
     assert!(lan.rebuild().passed);
     let port = lan.port();
     for ip in [

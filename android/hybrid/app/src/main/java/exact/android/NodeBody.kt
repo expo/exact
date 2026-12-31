@@ -9,6 +9,11 @@ internal fun ExactCanvasView.drawsFields(target: Canvas) =
     scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !recordsPage &&
         !(EXIT_MOTION && scene.exits.recording) && !target.isSharePicture
 
+/** Whether a view of its own shows the element, so that a picture of the canvas would lack it. */
+internal val SceneNode.isView
+    get() = kind == KIND_FIELD || kind == KIND_VIDEO || kind == KIND_FRAME || kind == KIND_NATIVE_VIEW ||
+        NATIVE_CONTROLS && nativeControl || APP_SURFACES && kind == KIND_SURFACE
+
 internal fun ExactCanvasView.drawNodeBody(
     canvas: Canvas,
     node: SceneNode,
@@ -24,9 +29,7 @@ internal fun ExactCanvasView.drawNodeBody(
     suppressVideoPunch: Boolean = false,
 ) {
     if (UNIFORM && scene.uniform.body(this, canvas, node, wPx, hPx)) return
-    if (canvas.isSharePicture && (node.kind == KIND_FIELD || node.kind == KIND_VIDEO || node.kind == KIND_FRAME ||
-            node.kind == KIND_NATIVE_VIEW || NATIVE_CONTROLS && node.nativeControl ||
-            APP_SURFACES && node.kind == KIND_SURFACE)) {
+    if (canvas.isSharePicture && node.isView) {
         canvas.missingShareContent(wPx, hPx)
         return
     }

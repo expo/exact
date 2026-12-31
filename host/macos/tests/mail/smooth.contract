@@ -1,0 +1,26 @@
+component App:
+  state top = 50
+  state ends = 0
+  state left = 0
+  action ended:
+    ends = ends + 1
+  action down:
+    left = 64
+    top = 430
+  view:
+    column:
+      button "Down" press=down testId="down"
+      scroll width=200 height=100 overflow-x="auto" scrollLeft=30 scrollTop=top scrollend=ended scroll-behavior="smooth" testId="pane" -exact-scroll-content-inset="10px 15px 20px 5px":
+        column width=500 height=600 flex-shrink=0:
+          text "Today"
+      text `Ends ${ends}`
+      scroll testId="actions" scrollLeft=left scroll-behavior="smooth" swipeContent="message" swipeTrailing=SwipeActions(ids=["pin"], allowsFullSwipe=true) direction="ltr" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" width=240 height=32:
+        row id="message" width="100%" flex-shrink=0 scroll-snap-align="start":
+          text "Message"
+        button id="pin" press=down width=64 flex-shrink=0:
+          text "Pin"
+      // A virtual list lets the same fixture run on the worker.
+      list height=100 listStyle="none" virtualized=true estimated-item-height=40:
+        for n in range(100) key=n:
+          row height=40:
+            text `Row ${n}`
