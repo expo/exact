@@ -301,11 +301,15 @@ pub(super) fn check_report(
         if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
             // Play's worker takes the icon from `--icon` and sets its own version.
             let play = profile(request).is_some_and(|p| p.eq_ignore_ascii_case("play"));
-            if matches!(request.verb, "check" | "build") && !play {
-                findings.extend(icon_warning(manifest, app_dir, "Android"));
-                if let Err(message) =
-                    exact_android_tool::HybridVerifyOptions::check_apk_version(manifest)
-                {
+            if matches!(request.verb, "check" | "build") {
+                use exact_android_tool::HybridVerifyOptions;
+                let checked = if play {
+                    HybridVerifyOptions::check_play_renderer(manifest)
+                } else {
+                    findings.extend(icon_warning(manifest, app_dir, "Android"));
+                    HybridVerifyOptions::check_apk_version(manifest)
+                };
+                if let Err(message) = checked {
                     findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                 }
             }

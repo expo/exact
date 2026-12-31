@@ -807,6 +807,36 @@ impl Turn<'_> {
     pub fn is_progress(&self, id: SlotId) -> bool {
         self.session.layout.is_progress(id)
     }
+    /// Read the final inputs to a discrete style transition before the turn commits.
+    pub fn transition_writes(
+        &self,
+        column: u16,
+        field: u16,
+        mut value: impl FnMut(SlotId, Option<&scene_delta::columns::Value>),
+        mut choice: impl FnMut(SlotId, Option<u32>),
+        mut remove: impl FnMut(SlotId),
+    ) {
+        for write in &self.session.scratch.writes {
+            match write {
+                Write::Remove(id) => remove(*id),
+                Write::Property(id, PropertyWrite::Section(part)) => {
+                    if let Some((key, v)) = part.column() {
+                        if key == column {
+                            value(*id, v);
+                        }
+                    }
+                }
+                Write::Property(id, PropertyWrite::Choice(key, index)) if *key == field => {
+                    choice(*id, Some(*index))
+                }
+                Write::Property(id, PropertyWrite::ClearChoice(key)) if *key == field => {
+                    choice(*id, None)
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Inspect staged time and interval bindings before publishing the turn.
     pub fn for_each_time_write(
         &self,

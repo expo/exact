@@ -1088,10 +1088,14 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
             if !BOUND {
                 return None;
             }
+            // The session clock looks up a panel's timing by the same choice
+            // as the layer, including in a plan without repeated rows.
+            let index = rows.mounted
+                || cfg!(exact_visibility_motion) && crate::visibility::timed_binding(p, &b);
             if let Some((choices, ops)) =
                 cache
                     .keys
-                    .add::<ROWS>(p, &b, rows.parse, rows.mounted, rows.ops.len.get())
+                    .add::<ROWS>(p, &b, rows.parse, index, rows.ops.len.get())
             {
                 for op in ops {
                     rows.ops.push(op)?;

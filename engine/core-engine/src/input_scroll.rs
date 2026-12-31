@@ -285,6 +285,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.list_shift(id)
     }
 
+    /// The first and last rows that a list with `keep-mounted` mounts for its port.
+    #[cfg(not(exact_core_no_std))]
+    pub fn port_rows(&self, node: u32) -> Option<[u32; 2]> {
+        let (session, id) = self.mounted_node(node)?;
+        let [first, last] = session
+            .port_rows(id)?
+            .map(|row| self.view.numbers.held(row));
+        first.zip(last).map(Into::into)
+    }
+
     /// Whether a display goes to the end of this list, or of this sideways scroll once its content
     /// is wider than its box.
     #[cfg(not(exact_core_no_std))]
@@ -754,6 +764,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let places = self.view.places_lists.is_some();
                 #[cfg(not(exact_native))]
                 let places = false;
+                // An absolute command has no host range. Preserve its full
+                // request in case measuring the destination grows the list.
+                let clip = at.clamp(0., native_maximum.unwrap_or(f64::MAX));
+                let jump = || match native_range {
+                    Some(_) => places && native.is_none(),
+                    None => {
+                        matches!(motion, ScrollMotion::Offset(_))
+                            && !self.reads_offsets()
+                            && session.handler(id, Scroll).is_none()
+                            && session.handler(id, Scrollend).is_none()
+                    }
+                };
                 let target = match native_range {
                     Some((limit, completed))
                         if cfg!(exact_host_appkit)
@@ -765,17 +787,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         WindowTarget::NativeEnd { completed }
                     }
                     Some(_) if cfg!(exact_host_appkit) && !places => WindowTarget::NativeClip,
-                    Some((limit, _))
-                        if places
-                            && native.is_none()
-                            && !remeasures
-                            && matches!(axis, Along::Column)
-                            && session.jumps_past_rows(
-                                id,
-                                at.clamp(0., limit.min(maximum)) - offset.min(maximum),
-                            ) =>
+                    _ if !remeasures
+                        && matches!(axis, Along::Column)
+                        && jump()
+                        && session.jumps_past_rows(id, clip.min(maximum) - offset.min(maximum)) =>
                     {
-                        WindowTarget::NativeJump(at.clamp(0., limit))
+                        WindowTarget::NativeJump(clip)
                     }
                     _ if matches!(motion, ScrollMotion::End) => WindowTarget::End,
                     _ => WindowTarget::Anchor,

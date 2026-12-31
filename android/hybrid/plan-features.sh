@@ -50,6 +50,7 @@ read_plan_features() {
         has_font_typography:--has-font-typography \
         has_fonts:--has-fonts \
         has_frame_counts:--has-frame-counts \
+        has_frame_forms:--has-frame-forms \
         has_frame_tabs:--has-frame-tabs \
         has_frames:--has-frames \
         has_full_size_sheets:--has-full-size-sheets \

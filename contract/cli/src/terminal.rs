@@ -368,6 +368,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_box_that_chooses_among_versions_is_refused_by_name() {
+        let source = "component A\n  view\n    view -exact-view-that-fits=\"horizontal\"\n      text \"a\"\n      text \"b\"\n";
+        let error = crate::compile_terminal(source).unwrap_err();
+        assert_eq!(error.id, "terminal-refused");
+        let name = "`-exact-view-that-fits` on `view`";
+        assert!(error.message.contains(name), "{error}");
+    }
+
     /// A windowed row's margin is a length before layout. A terminal's line is one row.
     #[test]
     fn a_windowed_row_takes_a_margin_in_lines() {

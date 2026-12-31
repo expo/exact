@@ -2524,6 +2524,11 @@
               "x-hint": "Set host.android.targetSdkVersion to 36 or 37.",
               "description": "Android app behavior to opt into. Use 36 with @exact/local-network."
             },
+            "glesFallback": {
+              "type": "boolean",
+              "default": false,
+              "description": "In a direct APK with an embedded game, try OpenGL ES 3.1 if Vulkan cannot open a device."
+            },
             "minSdkVersion": {
               "type": "integer",
               "minimum": 29,
@@ -3086,9 +3091,65 @@
       ],
       "x-ios-impact": "native-binary"
     },
+    "variants": {
+      "description": "Builds of the app under another identity, such as a development build that is installed beside the released app and keeps its own data. `exact build macos --variant dev` or EXACT_VARIANT=dev chooses one. Only the members below can differ.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$",
+        "x-hint": "Name a variant with lowercase letters, digits and hyphens, such as `dev`."
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["idSuffix", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "idSuffix": {
+            "description": "Follows app.id, host.ios.bundleId and host.android.applicationId, and the names made from them.",
+            "type": "string",
+            "pattern": "^(\\.[a-zA-Z][a-zA-Z0-9-]*)+$",
+            "x-hint": "Start with a dot and a letter, as in `.dev`."
+          },
+          "name": {
+            "description": "The name that people see. It replaces app.name, name and short_name.",
+            "type": "string",
+            "minLength": 1
+          },
+          "icons": {
+            "description": "Replaces icons, color_scheme_dark.icons and host.ios.icon. Omit it to keep the app's icons.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/icon" }
+          },
+          "host": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ios": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "icon": {
+                    "description": "The variant's own Icon Composer `.icon` project.",
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          },
+          "env": {
+            "description": "Values for settings that the app lists in `env`. The process environment overrides them, and they override `.env.local` and `.env`.",
+            "type": "object",
+            "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]*$" },
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      },
+      "x-ios-impact": "metadata-only"
+    },
     "env": {
       "type": "array",
-      "description": "Public settings read as `import.meta.env.NAME` in app.ts or as the entire base URL of a Contract `api` group with `url \"{env:NAME}\"`. Values come from the process environment, then `.env.local`, then `.env` beside app.json. They ship with the app. Keep secrets out of them. The trusted web source build counts both kinds of reads when checking for unused names. API bases require a value at build time and cannot be marked for launch. For TypeScript settings marked `launch: true` (LLP 1153.002), a non-empty value in the launched process environment overrides the build value on Apple, Linux and Windows. Android and the web use the build value. Launch settings cannot supply grants or have names starting with EXACT_.",
+      "description": "Public settings read as `import.meta.env.NAME` in app.ts or as the entire base URL of a Contract `api` group with `url \"{env:NAME}\"`. Values come from the process environment, then the chosen variant, then `.env.local`, then `.env` beside app.json. They ship with the app. Keep secrets out of them. The trusted web source build counts both kinds of reads when checking for unused names. API bases require a value at build time and cannot be marked for launch. For TypeScript settings marked `launch: true` (LLP 1153.002), a non-empty value in the launched process environment overrides the build value on Apple, Linux and Windows. Android and the web use the build value. Launch settings cannot supply grants or have names starting with EXACT_.",
       "uniqueItems": true,
       "items": {
         "oneOf": [
