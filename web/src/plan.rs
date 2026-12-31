@@ -350,6 +350,8 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
+    /// A list of unknown length holds state in its rows.
+    pub(crate) open_row_edits: Cell<bool>,
     /// Lists whose lowered keys or rows read a position.
     pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
@@ -934,6 +936,7 @@ impl<'p> Plan<'p> {
         let dead_length_arms = OnceCell::clone(&page.dead_length_arms);
         let ink_boundaries = page.ink_boundaries.clone();
         let (flat_view, each_prefix) = (page.flat_view.clone(), page.each_prefix.clone());
+        let open_row_edits = page.open_row_edits.clone();
         let (binding_graph, derive_cache) = (page.binding_graph.clone(), page.derive_cache.clone());
         let embed_non_doc = page.embed_non_doc.clone();
         let (local_actions, mounted_turn) = (page.local_actions, page.mounted_turn);
@@ -960,6 +963,7 @@ impl<'p> Plan<'p> {
                 dead_length_arms: Rc::new(dead_length_arms),
                 ink_boundaries,
                 flat_view,
+                open_row_edits,
                 each_prefix,
                 binding_graph,
                 derive_cache,
