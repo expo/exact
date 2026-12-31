@@ -185,7 +185,9 @@ impl ViewFunctions {
         }
         let names = action_names(plan, scope, action);
         let required: Vec<_> = names.iter().map(String::as_str).collect();
-        let (params, args, body) = crate::chunk_api::action_call(&body, &required, large)?;
+        let share = plan.facts.release_single_session && !plan.facts.tx_split;
+        let (params, args, body) =
+            crate::chunk_api::action_call(&body, &required, large, share.then_some(self))?;
         Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 

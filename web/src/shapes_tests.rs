@@ -438,6 +438,40 @@ fn listeners_share_the_event_name_and_attachment() {
 }
 
 #[test]
+fn repeated_converters_keep_each_argument_and_its_own_result() {
+    let body = format!(
+        r#"const read=()=>[calls++,label];
+           send(0,"first",[(v=>({{"id":v[0],"title":v[1]}}))(read())]);
+           send(1,"next",[(v=>({{"id":v[0],"title":v[1]}}))(read()),
+                          (v=>({{"id":v[0],"title":label}}))(read()),
+                          (v=>({{"id":v[0],"title":label}}))(read())]);
+           /*{}*/"#,
+        "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES)
+    );
+    let mut functions = ViewFunctions::default();
+    let (params, args, run) =
+        crate::chunk_api::action_call(&body, &["label"], true, Some(&mut functions)).unwrap();
+    let action = functions.declare(&params, &run);
+    functions.share_literals(&mut String::new());
+    let script = functions.take();
+    assert_eq!(script.matches(r#""title":v[1]"#).count(), 1);
+    crate::tests::run_js(&format!(
+        r#"
+        let calls=0,result=[];
+        function send(id,source,records){{
+            if(id===0) records[0].title='changed';
+            result.push(...records);
+        }}
+        {script}
+        for(const label of ['A','B']){action}({args});
+        const titles=['changed','A','A','A','changed','B','B','B'];
+        if(calls!==8 || result.length!==8 || result.some((v,i)=>v.id!==i || v.title!==titles[i]))
+            throw Error(JSON.stringify(result));
+    "#
+    ));
+}
+
+#[test]
 fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
     let body = format!(
         r#"var $0=routeLocal(7,k).value+1;
@@ -445,7 +479,8 @@ fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
            /*{}*/"#,
         "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES)
     );
-    let (params, args, run) = crate::chunk_api::action_call(&body, &["k", "$$0"], true).unwrap();
+    let (params, args, run) =
+        crate::chunk_api::action_call(&body, &["k", "$$0"], true, None).unwrap();
     crate::tests::run_js(&format!(
         r#"const k='item',$$0=3,writes=[];
 const routeLocal=slot=>({{value:slot}}),finite=(v,label)=>label==='count#1'?v:0;
