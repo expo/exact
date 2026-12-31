@@ -33,7 +33,7 @@ The terminal has no `exact check` host. `exact tui build` refuses styles a termi
 
 ## Not there yet
 
-- **Apple TV.** No `exact` command builds for tvOS. For Apple Watch, [put a watch app](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) in your iPhone app.
+- **Apple TV.** The [tvOS simulator example](../../../@main/trials/tvos/README.md) puts a Contract scorekeeper over ChronoBounce with a custom host. No `exact` command builds for tvOS. For Apple Watch, [put a watch app](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) in your iPhone app.
 - **Games on Windows.** `exact check windows` refuses a `canvas` that shows a game listed under `worlds` in `app.json`. Build an app with a game for another platform. Windows shows a `canvas` that your own Rust draws, listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, and refuses any other. `exactSurface()` needs such a canvas in the app. An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) cannot have a canvas. [What Windows shows](windows.md#what-windows-shows) lists the other canvas limits.
 - **A month or a week on iOS.** `exact check ios` refuses `input type="month"` and `input type="week"`. Use a `select` or a text field.
 - **Some controls on Android.** `exact check android` refuses radio buttons, steppers, and inputs for a month, a week or a colour. [What Android shows](android.md#what-android-shows) names another control for most of them.
