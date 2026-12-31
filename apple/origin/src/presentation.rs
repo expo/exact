@@ -559,14 +559,17 @@ entry!(exact_origin_view_url(s, len: *mut usize) -> *const u8 {
     s.output.as_ptr()
 });
 
+#[cfg(target_os = "ios")]
 entry!(exact_origin_view_traverse(s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool {
     s.navigate(Event::Traverse { shown, outlet, source, destination })
 });
 
+#[cfg(target_os = "ios")]
 entry!(exact_origin_view_dismiss_modal(s, modal_root_visit: u64, _count: u32) -> bool {
     s.navigate(Event::DismissModal { modal_root_visit })
 });
 
+#[cfg(target_os = "ios")]
 entry!(exact_origin_view_set_modal_bounds(s, group: u32, width: f32, height: f32) -> i32 {
     match s.call(|engine| Ok(engine.set_modal_bounds(group, width, height))) {
         Some(Verdict::Accepted) => 1,
