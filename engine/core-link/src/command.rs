@@ -11,6 +11,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-accent-color", link::plan_uses_accent_color),
     ("--has-access-actions", features::swipes::android_actions),
     ("--has-access-sets", features::access_sets),
+    ("--has-animation-start", link::plan_uses_animation_start),
     ("--has-app-sources", features::has_app_sources),
     ("--has-atom-faces", features::atom_faces),
     ("--has-atom-press", features::atom_press),

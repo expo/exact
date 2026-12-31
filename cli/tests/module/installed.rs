@@ -1110,7 +1110,7 @@ test "a folder is listed and kept":
 
 /// The page of the guide. `exact-linux` runs it too.
 #[test]
-fn the_process_module_checks_each_program_on_linux_and_macos() {
+fn the_process_module_checks_each_program_on_desktop_hosts() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let write_for = |hosts: &str, grants: &str| {
@@ -1156,7 +1156,7 @@ fn the_process_module_checks_each_program_on_linux_and_macos() {
         ),
     ] {
         write(grants);
-        for host in ["linux", "macos"] {
+        for host in ["linux", "macos", "windows"] {
             let (passed, said) = check(page, host);
             assert!(!passed && said.contains(remedy), "{host} {grants}: {said}");
         }
@@ -1177,6 +1177,8 @@ fn the_process_module_checks_each_program_on_linux_and_macos() {
     let (passed, said) = check(&computed, "linux");
     assert!(passed, "{said}");
     for source in [page, &computed] {
+        let (passed, said) = check(source, "windows");
+        assert!(passed, "{said}");
         let (passed, said) = check(source, "macos");
         assert!(passed, "{said}");
     }
@@ -1187,15 +1189,12 @@ fn the_process_module_checks_each_program_on_linux_and_macos() {
         !passed && said.contains("process.run") && said.contains("--profile direct"),
         "{said}"
     );
-    for (host, instead) in [
-        ("windows", "with `std::process::Command`"),
-        ("ios", "on a server"),
-        ("android", "on a server"),
-        ("web", "on a server"),
-    ] {
+    for host in ["ios", "android", "web"] {
         let (passed, said) = check(page, host);
         assert!(
-            !passed && said.contains("runs programs on macOS and Linux") && said.contains(instead),
+            !passed
+                && said.contains("runs programs on macOS, Linux and Windows")
+                && said.contains("on a server"),
             "{host}: {said}"
         );
         // A host that never runs the module needs no grant for it.
@@ -1203,7 +1202,7 @@ fn the_process_module_checks_each_program_on_linux_and_macos() {
             write(grants);
             let (passed, said) = check(page, host);
             assert!(
-                !passed && said.contains("runs programs on macOS and Linux"),
+                !passed && said.contains("runs programs on macOS, Linux and Windows"),
                 "{said}"
             );
             assert!(!said.contains("manifest-grant-missing"), "{host}: {said}");

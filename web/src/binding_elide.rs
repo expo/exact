@@ -4,7 +4,7 @@
 //! structural rows keep exact-equality domination only. Scalar value bindings (text, attribute,
 //! and style strings) never carry row identity; eliding `kept()` on proven O(1) scalar leaves
 //! eliminates thousands of `bindingCache` / `cacheRefs` / `scopeRetire` entries on dynamic lists
-//! while keeping derive calls, resource reads, and non-scalar (recursive list/record) equality
+//! while keeping unbounded reads and non-scalar (recursive list/record) equality
 //! cached under `P1`.
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{bytecode::Instruction, Code, Opcode, Stdlib, TypeKind};
@@ -29,7 +29,9 @@ pub(crate) fn elide_value_binding(
     }
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
         // A row can compare the entire viewport while this binding reads only its width.
-        let norm = if crate::resource::sources::platforms(plan) {
+        let norm = if crate::resource::sources::platforms(plan)
+            && crate::derive::effects(plan, code).resource
+        {
             crate::derive::binding_inputs(plan, code, scope, false)?.values
         } else {
             crate::bindings::inputs(plan, vec![code], scope)?
@@ -44,8 +46,7 @@ pub(crate) fn elide_value_binding(
     Ok(scalar_leaf(plan, code, cached).is_some())
 }
 
-/// Statically prove that `code` executes in bounded O(1) time with zero derive/resource calls
-/// and zero recursive composite equality (`equal(listA, listB)`).
+/// Prove a scalar leaf without relying on a cached condition or row predicate.
 pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
     scalar_leaf(plan, code, false).is_some()
 }
@@ -93,9 +94,33 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
     if allow_derive && cached_choice(&ops, answer) {
         return Some(());
     }
+    let scalar = |ty| {
+        matches!(
+            plan.type_(ty).kind,
+            TypeKind::Number | TypeKind::Bool | TypeKind::String
+        )
+    };
     if allow_derive && ops[0].op == Opcode::LoadDerive {
         use Opcode as Op;
         let (end, body) = ops[1..].split_last()?;
+        // A label can read a scalar field from the row's cached item.
+        // A computed record may do work of its own, so keep its label cache.
+        if body.first().is_some_and(|field| field.op == Op::Field) {
+            let record = plan.derives.get(ops[0].args[0] as usize)?;
+            let ty = plan.field_type(record.ty, body[0].args[0] as usize)?;
+            let text = matches!(&body[1..], [cast]
+                if cast.op == Op::Call && cast.args[0] == Stdlib::ToString as u64);
+            (record.owner.is_some()
+                && scalar(ty)
+                && end.op == Op::Return
+                && (body.len() == 1 || text))
+                .then_some(())?;
+            let source = crate::plan::decode(plan, record.body).ok()?;
+            return matches!(&source[..], [item, path @ .., ret]
+                if item.op == Op::LoadItem && ret.op == Op::Return
+                    && path.iter().all(|op| op.op == Op::Field))
+            .then_some(());
+        }
         // Formatting a cached boolean depends only on that flag.
         if matches!(body, [call] if call.op == Op::Call
             && call.args[0] == Stdlib::ToString as u64 && end.op == Op::Return
@@ -104,12 +129,7 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
             return Some(());
         }
     }
-    let scalar = |ty| {
-        matches!(
-            plan.type_(ty).kind,
-            TypeKind::Number | TypeKind::Bool | TypeKind::String
-        )
-    };
+    let predicates = allow_derive && !plan.facts.test_hooks && crate::routes::joined(plan);
     let mut remaining = MAX_LEAF_OPS - ops.len();
 
     // Abstract stack tracks whether each value is statically proven to be a primitive scalar
@@ -137,6 +157,12 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
             | Opcode::Unit
             | Opcode::LoadIndex => stack.push(true),
             Opcode::LoadSlot => stack.push(scalar(plan.slots.get(id)?.ty)),
+            // Count a predicate's body at each use, including repeated reads.
+            Opcode::LoadDerive
+                if predicates && crate::derive::row_predicate(plan, id, &mut remaining) =>
+            {
+                stack.push(true);
+            }
             // A computed binding already reads an eager derive to check its key.
             // Conditional keys can omit that read and repeated uses can share it.
             // A row caches its own derives, but a captured argument runs inline.

@@ -177,7 +177,7 @@ fn lines(i: usize) -> String {
 
 fn control_numbers(page: &str) -> BTreeMap<&str, usize> {
     let mut numbers = BTreeMap::new();
-    for part in page.split("'data-exact-control':'").skip(1) {
+    for part in page.split("'data-exact-control-").skip(1) {
         *numbers.entry(part.split('\'').next().unwrap()).or_default() += 1;
     }
     numbers

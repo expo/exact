@@ -237,9 +237,13 @@ impl Seen<'_> {
 
     /// The colour that a picture adds to each pixel it reaches.
     fn picture(&self, image: &Image, size: [u32; 2]) -> Inks {
-        let raster = image
-            .key
-            .resample(&self.pictures[image.key.picture as usize]);
+        let mut washes = self.page.washes.iter();
+        let raster = match washes.find(|wash| wash.key == image.key) {
+            Some(wash) => wash.pixels(),
+            None => image
+                .key
+                .resample(&self.pictures[image.key.picture as usize]),
+        };
         let texel = |x: u32, y: u32| {
             let at = (y * image.key.size[0] + x) as usize;
             let Some([red, green, blue, alpha]) = image.tint else {

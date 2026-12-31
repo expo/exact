@@ -81,6 +81,6 @@ pub(super) fn report(paned: &gtk4::Paned, tx: &Sender<Action>, page: i32, height
     let _ = tx.send(Action::Size(width, height));
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "context-menus"))]
 #[path = "sidebar_tests.rs"]
 mod tests;

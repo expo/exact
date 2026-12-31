@@ -152,7 +152,9 @@ impl Installation {
         if self.presenter == api::Provider::DrawingActivities {
             return self.drawing(bytes).map(drop);
         }
-        self.content(bytes).map(drop)
+        let content = self.content(bytes)?;
+        // An update brings no files, so its videos play the installed ones.
+        api::videos::held(&self.config.embedded_dir, &content.plan).map_err(Into::into)
     }
 
     fn content(&self, bytes: &[u8]) -> Result<Content, String> {
@@ -365,7 +367,7 @@ fn read_embedded(config: &HostConfig) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 #[path = "../../tests/desktop/updates.rs"]
-mod tests;
+pub(super) mod tests;
 
 /// The installed image is the authority for the bootstrap, including its origin.
 #[cfg(all(feature = "signed-live", feature = "signed-network"))]
@@ -375,7 +377,7 @@ pub fn run_installed() -> Result<(), String> {
     let (entry, args) = LaunchUrl::split(&args)?;
     let verify = match args {
         [arg] if arg == "--protocol" => {
-            println!("{}", package::protocol());
+            println!("{}", entry::linked(package::protocol(), None));
             return Ok(());
         }
         [arg] if arg == "--verify" => true,

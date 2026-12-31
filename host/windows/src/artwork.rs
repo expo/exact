@@ -93,6 +93,7 @@ impl Artwork {
     pub fn needed(plan: &Plan) -> bool {
         let shows = [NodeType::Image as u8, NodeType::Svg as u8];
         plan.nodes.iter().any(|n| shows.contains(&n.node_type))
+            || cfg!(feature = "video-feed") && exact_core_plan::native_tables::video_poster(plan)
     }
 
     fn owns(_source: &str) -> bool {
@@ -136,7 +137,12 @@ fn sources(plan: &Plan) -> Vec<Option<BTreeSet<String>>> {
     let mut found = Vec::new();
     for node in plan.nodes.iter() {
         for b in node.bindings.iter().map(|id| plan.binding(id)) {
-            if b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16 {
+            if b.kind == BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::ImageSource | PropId::Poster)
+                )
+            {
                 found.push(exact_linux_api::image_sources(plan, &node, &b));
             }
         }

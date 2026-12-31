@@ -382,7 +382,7 @@ pub(super) fn open(
     });
     if let Some(number) = census.control_number(site.0 as usize) {
         page.control_sites.insert(number);
-        attrs.push_str(&format!(" data-exact-control=\"{number}\""));
+        attrs.push_str(&format!(" data-exact-control-{number}"));
     }
     let exit = &node.style.rare.exit_animation;
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {

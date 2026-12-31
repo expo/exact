@@ -288,16 +288,12 @@ component App:
       button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["ios", "macos", "web", "linux"] {
+    for host in ["ios", "macos", "web", "linux", "windows"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for (host, why) in [
-        ("android", "launcher counts the notifications"),
-        ("windows", "windows"),
-    ] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains(why), "{host}: {errors:?}");
-    }
+    let errors = contract::check_plan_target(&plan, "android", Some(&map), path).unwrap_err();
+    let why = "launcher counts the notifications";
+    assert!(errors[0].message.contains(why), "{errors:?}");
     let refused = |source: &str| {
         let compiled = contract::compile_path_source_mapped(path, source);
         compiled.err().expect("a refusal").message

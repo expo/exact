@@ -150,6 +150,22 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
+            &["apple-tool-phone-check"],
+            r#"cargo build --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-phone-check-release/app-code/17.0/cargo""#,
+            0,
+        ),
+        (
+            &["apple-tool-phone-check"],
+            r#"cargo build --help --target-dir "$fixture/products/simulator-phone-check-release/app-code/17.0/cargo""#,
+            125,
+        ),
+        (
+            &["android-hybrid-phone-check"],
+            r#"test "$EXACT_HOURLY_DEVICE_RECIPE" = 1 &&
+cargo build --help --target-dir "$PWD/target/android/app-code-arm64/cargo""#,
+            0,
+        ),
+        (
             &["apple-tool-scene-admission"],
             r#"cargo test --help --config "build.rustflags=['--cfg','exact_scene_admission']""#,
             0,
@@ -410,6 +426,21 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         (
             &["session-verify-ignored"],
             r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/$other/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
+            125,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/caltrain/cargo",
+            0,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/cargo",
+            125,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/caltrain/other",
             125,
         ),
         (

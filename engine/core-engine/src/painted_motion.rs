@@ -22,6 +22,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some((site.declaration, paint))
     }
 
+    /// Exchange the transforms of the displayed frame with those of a queued press.
+    #[cfg(not(exact_core_product))]
+    pub fn swap_target_poses(
+        &mut self,
+        poses: &mut std::collections::BTreeMap<(u32, u32), [f64; 6]>,
+    ) -> bool {
+        let current = self
+            .view
+            .measured
+            .get_or_insert_default()
+            .target_poses
+            .get_or_insert_default()
+            .as_mut();
+        if current == poses {
+            return false;
+        }
+        std::mem::swap(current, poses);
+        self.view.forget_frames();
+        true
+    }
+
     /// The value that a style of a mounted node has now.
     pub fn painted_style(
         &self,

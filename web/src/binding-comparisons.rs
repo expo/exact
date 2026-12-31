@@ -29,7 +29,7 @@ pub(super) fn mode_test(
     let next = ops.peek()?;
     // Reading a numeric field can check finiteness, so retain its value.
     if matches!(next.op, Str | Opcode::None) || (!field && next.op == Number) {
-        return comparison_key(plan, ops.next()?, ops.peek()?.op).map(ModeTest::Comparison);
+        return comparison_key(plan, ops.next()?, *ops.peek()?).map(ModeTest::Comparison);
     }
     if next.op != Call
         || !matches!(
@@ -59,15 +59,22 @@ pub(super) fn mode_test(
 fn comparison_key(
     plan: &Plan,
     literal: exact_plan::bytecode::Instruction,
-    op: Opcode,
+    next: exact_plan::bytecode::Instruction,
 ) -> Option<String> {
     use exact_plan::bytecode::{js_binary_operator, js_number_literal};
+    use exact_plan::Stdlib;
     use Opcode::{Eq, Ge, Gt, Le, Lt, Ne, Number, Str};
+    let op = next.op;
     match (literal.op, op) {
         (Opcode::None, Eq | Ne) => Some("===null".into()),
-        (Str, Eq | Ne) => {
-            let text = plan.str(exact_plan::StrId(literal.args[0] as u32));
-            Some(format!("==={}", crate::resource::quote(text)))
+        (Str, Eq | Ne | Opcode::Call) => {
+            let text = crate::resource::quote(plan.str(exact_plan::StrId(literal.args[0] as u32)));
+            if op != Opcode::Call {
+                return Some(format!("==={text}"));
+            }
+            let method = Stdlib::from_wire(next.args[0] as u8)?;
+            matches!(method, Stdlib::StartsWith | Stdlib::EndsWith)
+                .then(|| format!(".{}({text})", method.name()))
         }
         (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
             let operator = js_binary_operator(op).unwrap_or("===");
