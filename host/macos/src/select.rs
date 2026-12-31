@@ -257,6 +257,7 @@ selection_flags! {
         reader_selection: false [shown] from exact_core_link::reader::selection(plan),
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
+        mac_sidebar_list: false derived(base.sidebar_list),
         mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
         mac_sidebar_content: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_content(plan)),
         mac_table: false,
@@ -1068,7 +1069,8 @@ impl SelectedPlan {
     }
 
     pub(crate) fn reads_window_preferences(&self) -> bool {
-        self.screen_reader
+        self.sidebar_list
+            || self.screen_reader
             || self.fullscreen
             || self.color_scheme
             || self.display_preferences() != 0

@@ -24,11 +24,10 @@ pub(super) fn keyed(
     companion: &exact_core_engine::TerminalCompanion,
 ) -> HashSet<u32> {
     let role = |id: u32| {
-        let tag = companion.node(id).and_then(|m| m.semantic_tag.as_deref());
-        match tag {
-            Some("dialog") => Role::Dialog,
-            _ => scene.role(id).unwrap_or(Role::None),
+        if companion.modal_box(id) {
+            return Role::Dialog;
         }
+        scene.role(id).unwrap_or(Role::None)
     };
     let listens = |id: &u32| {
         let kind = scene.item(*id).and_then(|item| Kind::of(item.node.kind));

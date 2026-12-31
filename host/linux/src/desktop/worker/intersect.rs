@@ -7,11 +7,6 @@ fn key(observer: &Observer) -> (u32, u32) {
     (observer.node, observer.generation)
 }
 
-fn dialog(surface: &Surface<'_>, node: u32) -> bool {
-    let meta = surface.view.companion.nodes.get(&node);
-    meta.is_some_and(|meta| meta.semantic_tag.as_deref() == Some("dialog"))
-}
-
 /// Where an element is in its viewport. `page` is how far the window has scrolled its page.
 /// `covers` tells whether an element that another page covers is out of its viewport.
 fn find(
@@ -26,7 +21,7 @@ fn find(
     let sticky = |id| companion.nodes.get(&id).is_some_and(|meta| meta.sticky);
     // A dialog stands over the page and does not scroll with it.
     let mut around = std::iter::successors(Some(observer.node), |&id| scene.parent(id));
-    let over = around.any(|id| dialog(surface, id));
+    let over = around.any(|id| companion.modal_box(id));
     let [x, y] = if over { [0.; 2] } else { page };
     let (width, height) = surface.view.size;
     let window = [x, y, width as f32, height as f32];
@@ -155,7 +150,10 @@ pub(super) fn near(
     };
     let elsewhere = |id| {
         companion.nodes.get(&id).is_some_and(|meta| {
-            meta.sticky || meta.motion.is_some() || meta.popover.is_some() || dialog(surface, id)
+            meta.sticky
+                || meta.motion.is_some()
+                || meta.popover.is_some()
+                || companion.modal_box(id)
         }) || surface.nav.fixed.iter().any(|fixed| fixed.node == id)
     };
     if std::iter::successors(Some(row.node), |&id| scene.parent(id)).any(elsewhere) {
