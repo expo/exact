@@ -471,9 +471,6 @@ fn row_choice(
             while let Some(field) = ops.next_if(|i| i.op == Field) {
                 fields.push(field.args[0]);
             }
-            if fields.is_empty() {
-                return None;
-            }
         }
         LoadIndex => {}
         _ => return None,

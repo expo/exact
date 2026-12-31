@@ -1295,8 +1295,16 @@ component App:
 #[test]
 fn a_local_selection_keeps_other_tracks_and_players() {
     use crate::component_factories::component_dom;
-    let page = crate::expr_tests::build(
-        r#"type Track = { id: number }
+    for (tracks, id, name) in [
+        (
+            "[Track(id=0), Track(id=1), Track(id=2)]",
+            "track.id",
+            "trackId",
+        ),
+        ("[0, 1, 2]", "track", "track"),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Track = {{ id: number }}
 component App:
   view:
     column:
@@ -1309,17 +1317,17 @@ component Player(start: number):
     picked = id
   view:
     column:
-      for track in [Track(id=0), Track(id=1), Track(id=2)] key=track.id:
-        let trackId = track.id
-        let idle = picked != trackId
-        button press=play(track.id):
+      for track in {tracks} key={id}:
+        let trackId = {id}
+        let idle = picked != {name}
+        button press=play({id}):
           text (idle ? "Play" : "Playing")
-"#,
-    )
-    .unwrap();
-    component_dom::run(
-        &component_dom::extract_scripts(&page),
-        r#"
+"#
+        ))
+        .unwrap();
+        component_dom::run(
+            &component_dom::extract_scripts(&page),
+            r#"
 const assert = require('node:assert/strict');
 const tracks = buttons(root);
 const before = tracks.map(n => n._row);
@@ -1328,7 +1336,8 @@ tracks[1].onclick(ev());
 assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
 assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
 "#,
-    );
+        );
+    }
 }
 
 #[test]
