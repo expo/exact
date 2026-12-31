@@ -225,7 +225,7 @@ pub(super) fn check_standalone(
         exact_apple_tool::build::check_share_handler(
             &manifest.json,
             map,
-            request.verb == "check",
+            (request.verb == "check").then_some(plan),
             !release,
         )?;
     }

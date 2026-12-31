@@ -23,6 +23,11 @@ pub fn clipboard(plan: &Plan) -> bool {
         || modules.any(|m| provider_interface(plan.str(m.package)) == clipboard::PACKAGE_ID)
 }
 
+/// Whether the app calls a package that the window of its collection links.
+pub fn beside_collection(plan: &Plan) -> bool {
+    reminders(plan) || clipboard(plan) || login_item(plan)
+}
+
 pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App, Refusals> {
     Linked {
         input,
@@ -142,9 +147,12 @@ impl WindowServices {
     pub fn select(plan: &Plan, collection: bool, script: bool) -> Self {
         // app.ts brings the commands' dependencies, so its lockfiles fit both windows.
         if !reminders(plan) {
-            let (features, lock): (&[_], _) = match script {
-                false => (&["commands", "origin"], "commands-origin-Provider.lock"),
-                true => (
+            let commands = clipboard(plan) || origin::commands(plan);
+            let (features, lock): (&[_], _) = match (script, commands) {
+                (false, false) => (&["origin"], "origin-Provider.lock"),
+                (false, true) => (&["commands", "origin"], "commands-origin-Provider.lock"),
+                (true, false) => (&["script", "origin"], "script-origin-Provider.lock"),
+                (true, true) => (
                     &["commands", "script", "origin"],
                     "script-origin-Provider.lock",
                 ),
@@ -285,8 +293,7 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             );
         }
     }
-    let packages = reminders(plan) || clipboard(plan) || login_item(plan);
-    if data.collection.is_some() && !packages {
+    if data.collection.is_some() && !beside_collection(plan) {
         return Err(
             "Use only local reminders, the clipboard and the login item with Linux collections."
                 .into(),

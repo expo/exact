@@ -436,7 +436,7 @@ pub(crate) enum Unlinked {
     AccountCollection,
 }
 
-fn links_incoming_calls(plan: &Plan) -> bool {
+pub(crate) fn links_incoming_calls(plan: &Plan) -> bool {
     local::calls(plan)
         .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
 }
@@ -479,10 +479,10 @@ fn unlinked_providers(
     let calls = local::calls(plan).filter(|row| {
         let id = modules::provider_interface(plan.str(row.package));
         match session {
-            Unlinked::AccountCollection => false,
+            Unlinked::AccountCollection if transport.is_none() => false,
             Unlinked::Drawers => true,
             Unlinked::Collection if unresolved => false,
-            Unlinked::Collection => transport
+            Unlinked::Collection | Unlinked::AccountCollection => transport
                 .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
         }
     });

@@ -22,7 +22,6 @@ const BUTTON: Rows = &[
     ("justify-content", "center"),
     ("box-sizing", "border-box"),
     ("gap", "6px"),
-    ("line-height", "20px"),
     ("font-weight", "500"),
 ];
 
@@ -226,12 +225,11 @@ pub(crate) fn in_track(span: Span) -> Attr {
     row(IN_TRACK, Expr::Bool(true, span))
 }
 
+/// How high a line is with the letters of any size in [`SIZES`].
+const LINE: f64 = 20.;
+
 /// The second line of a button.
-const SUBTITLE: Rows = &[
-    ("font-size", "0.8em"),
-    ("line-height", "16px"),
-    ("font-weight", "400"),
-];
+const SUBTITLE: Rows = &[("font-size", "0.8em"), ("font-weight", "400")];
 
 const INK: &str = "light-dark(#1b1b1f, #f4f4f6)";
 const PAPER: &str = "light-dark(#ffffff, #1b1b1f)";
@@ -454,6 +452,7 @@ impl Lowerer<'_> {
         let size = self.resolved_size("button", said(sizing::SIZE), &self.inherited_styles)?;
         let sizes = if segment { SEGMENT_SIZES } else { SIZES };
         add(&mut rows, sizes, size.as_ref(), |size| size, span)?;
+        self.follow_text_size(&mut rows, span)?;
         if let Some(corner) = said("-exact-corner-style") {
             add(&mut rows, CORNERS, Some(corner), |corner| corner, span)?;
         }
@@ -499,6 +498,39 @@ impl Lowerer<'_> {
             caption: caption(attrs, span),
             children,
         })
+    }
+
+    /// Has the letters grow with the reader's text size on a platform that has one, and the lines with
+    /// the letters.
+    fn follow_text_size(&self, rows: &mut Vec<Attr>, span: Span) -> Result<(), LowerError> {
+        let size = rows.iter_mut().rfind(|a| a.name == "font-size");
+        let size = &mut size.expect("a row of each size").value;
+        let mut line = size.clone();
+        let points = |arm: &Expr| match arm {
+            Expr::Str(size, _) => size.trim_end_matches("px").parse::<f64>().ok(),
+            _ => None,
+        };
+        result_arms(&mut line, true, &mut |arm| {
+            if let Some(points) = points(arm) {
+                *arm = Expr::Number(LINE / points, span);
+            }
+            Ok(())
+        })?;
+        let platform = self.cx.shortcut_platform;
+        result_arms(size, true, &mut |arm| {
+            if let Some(points) = points(arm) {
+                let size = match platform {
+                    Some("ios") => format!("-exact-scaled({points}px, -exact-body)"),
+                    // There a `rem` is 16 px until the reader changes it.
+                    Some("android") => format!("{}rem", points / 16.),
+                    _ => return Ok(()),
+                };
+                *arm = Expr::Str(size.into(), span);
+            }
+            Ok(())
+        })?;
+        rows.push(row("line-height", line));
+        Ok(())
     }
 
     /// The rows of a row whose tabs or radio buttons are one control: a track, with the chosen one

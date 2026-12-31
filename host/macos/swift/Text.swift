@@ -1163,6 +1163,8 @@ final class SceneLinkTextView: MacLinkControl {
 
   override init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame)
+    // The uniform renderer draws the text.
+    textView.isHidden = macosIsUniform
     addSubview(textView)
   }
 

@@ -448,6 +448,7 @@ fn file_symbol(plan: &Plan, file: &str, view_box: &str) -> Result<Symbol, String
         .collect::<String>()
         .replace("%2F", "/")
         .replace('+', "%20");
+    let root = crate::embed_build::root(plan);
     // The external image applies its own viewBox origin.
     let size = view_box
         .splitn(3, ' ')
@@ -456,7 +457,10 @@ fn file_symbol(plan: &Plan, file: &str, view_box: &str) -> Result<Symbol, String
     Ok(Symbol {
         view_box: format!("0 0 {size}"),
         content: r#"<rect width="100%" height="100%" fill="currentColor"></rect>"#.into(),
-        mask: Some((Retry::Mask, format!("url(/{url}) center/contain no-repeat"))),
+        mask: Some((
+            Retry::Mask,
+            format!("url({root}{url}) center/contain no-repeat"),
+        )),
     })
 }
 
@@ -479,10 +483,10 @@ pub(crate) fn template(url: &str, (width, height): (u32, u32)) -> Symbol {
         view_box: format!("0 0 {width} {height}"),
         mask: Some((
             Retry::Template,
-            format!("url(/{url}) center/var(--exact-mask-size) no-repeat"),
+            format!("url({url}) center/var(--exact-mask-size) no-repeat"),
         )),
         content: format!(
-            r#"<image href="/{url}" crossorigin="" width="100%" height="100%" display="var(--exact-original,inline)"></image>{TEMPLATE_INK}"#
+            r#"<image href="{url}" crossorigin="" width="100%" height="100%" display="var(--exact-original,inline)"></image>{TEMPLATE_INK}"#
         ),
     }
 }
