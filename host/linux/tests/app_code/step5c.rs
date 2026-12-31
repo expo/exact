@@ -825,11 +825,7 @@ impl ComboApp {{
     )
     .expect("build_shared combo app");
 
-    let owned = contract::CompiledOwned {
-        sources: vec!["rsPkgAndSvc".into()],
-        tables: Vec::new(),
-        functions: Vec::new(),
-    };
+    let owned = vec!["rsPkgAndSvc".to_owned()];
     let decls = contract::typescript_exporting(&plan, None, &owned).unwrap();
     let env = PublicEnv::for_app(map.app_settings().unwrap(), map.api_bases().keys().cloned());
     let ibc = calls::compile(app, &decls, &["tsGreeting".to_owned()], release, &env)
