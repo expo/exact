@@ -665,6 +665,7 @@ for option in \
     "$has_option_groups:--cfg exact_option_groups" \
     "$has_option_lines:--cfg exact_option_lines" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
+    "$has_hint_size:--cfg exact_hint_size" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
     "$has_text_groups:--cfg exact_android_groups" \

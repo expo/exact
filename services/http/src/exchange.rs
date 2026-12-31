@@ -117,6 +117,7 @@ pub enum NetErrorKind {
     HttpStatus = 7,
     InvalidInput = 8,
     Protocol = 9,
+    Unsent = 10,
 }
 
 impl NetErrorKind {
@@ -131,6 +132,7 @@ impl NetErrorKind {
             7 => Self::HttpStatus,
             8 => Self::InvalidInput,
             9 => Self::Protocol,
+            10 => Self::Unsent,
             _ => Self::Other,
         }
     }
@@ -356,6 +358,7 @@ pub struct HttpExchange {
     deadline: Option<Instant>,
     prev_origin: Option<Origin>,
     hop: usize,
+    server_has_request: bool,
     report_progress: bool,
     tag: u64,
 }
@@ -396,6 +399,7 @@ impl HttpExchange {
             deadline,
             prev_origin: None,
             hop: 0,
+            server_has_request: false,
             report_progress: false,
             tag: 0,
         })
@@ -468,6 +472,7 @@ impl HttpExchange {
         status: u16,
         headers: Vec<(String, String)>,
     ) -> Result<HeadOutcome, CarrierError> {
+        self.server_has_request |= status != 401;
         let head_size = header_bytes(&headers).saturating_add(3) as u64;
         self.debit_response(admitted, head_size)?;
         let mut dummy_body = Vec::new();
@@ -522,6 +527,12 @@ impl HttpExchange {
                     "{} is outside grants in app.json: {}",
                     admitted.request.url, denial.operation_summary
                 ),
+            );
+        }
+        if self.server_has_request && error.kind == NetErrorKind::Unsent {
+            return (
+                NetErrorKind::NoConnection,
+                "the connection failed; a server may have the request".into(),
             );
         }
         (error.kind, error.message)

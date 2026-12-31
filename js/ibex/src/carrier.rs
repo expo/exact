@@ -170,7 +170,9 @@ fn refused_reply(declared: Option<&Shape>, why: String) -> Vec<u8> {
     let why = Value::from(why);
     // Only a declared string accepts a bare string, and none accepts a present option.
     match declared {
-        Some(Shape::String) => Value::some(why).to_bytes(),
+        Some(shape) if matches!(shape.without_default(), Shape::String) => {
+            Value::some(why).to_bytes()
+        }
         _ => why.to_bytes(),
     }
 }
@@ -200,7 +202,7 @@ impl IbexAppCarrier {
         crate::check_profile(&ibc_bytes, Some(&config)).map_err(|e| e.to_string())?;
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
-        let mut shapes = PlanShapes::new(&plan);
+        let mut shapes = PlanShapes::answers(&plan);
         for row in plan.app_sources() {
             let name = plan.str(row.name);
             let start = row.params.start as usize;
@@ -216,7 +218,7 @@ impl IbexAppCarrier {
                 .iter()
                 .map(|&ty| shapes.shape(ty))
                 .collect::<Result<Vec<_>, _>>()?;
-            let result = Some(shapes.shape(row.ty)?);
+            let result = Some(shapes.answer(row)?);
             sources.insert(
                 name.to_owned(),
                 SourceSpec {

@@ -1004,6 +1004,7 @@ impl Links {
                         | "command.setRangeText"
                         | "command.format"
                         | "handlers.event.compositionstart"
+                        | "handlers.event.paste"
                 )
             {
                 return Some(Lower::Metadata);
@@ -1054,6 +1055,10 @@ impl Links {
             }
             #[cfg(exact_send_keys)]
             if key == "table.send_keys" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_skipped_lists)]
+            if key == "table.skipped_lists" {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_time_zones)]

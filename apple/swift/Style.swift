@@ -234,7 +234,8 @@ private func sceneHitChild(
   guard
     let target = contextLabel(child, p, event)
       ?? (takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event)),
-    cssCanReceive(target), let hit = menuHitHook(child, target)
+    cssCanReceive(target) || disabledPanHit(target, event),
+    let hit = menuHitHook(child, target)
   else { return nil }
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
   if panSurface && resolvingLocalDrop(hit) { return hit }
@@ -307,7 +308,10 @@ func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
 
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
-  guard cssCanTraverse(view) || titleHit(view, point, event) else { return nil }
+  guard cssCanTraverse(view) || titleHit(view, point, event) else {
+    // Keep a disabled boundary in the touch path without enabling its controls or children.
+    return disabledPanHit(view, event) && view.point(inside: point, with: event) ? view : nil
+  }
   let inside = view.point(inside: point, with: event)
   let inMargin = inScrollMargin(view, point)
   if !inside && (view.clipsToBounds || inMargin) { return nil }
@@ -1216,6 +1220,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
   false
 }
 @inline(__always) private func takesKeyFocus(_: some UIView) -> Bool { false }
+@inline(__always) private func disabledPanHit(_: some UIView, _: UIEvent?) -> Bool { false }
 @inline(__always) private func titleHit(_: some UIView, _: CGPoint, _: UIEvent?) -> Bool { false }
 @inline(__always) private func isTitleProbe<T>(_: T) -> Bool { false }
 @inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {

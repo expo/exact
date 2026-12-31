@@ -554,6 +554,7 @@ impl<D: DataSource> TestRunner<D> {
             Outcome::Failed { kind, message } => Reply::Failed {
                 kind: match kind {
                     FailureKind::Network => exact_engine_api::FailureKind::Network,
+                    FailureKind::Unsent => exact_engine_api::FailureKind::Unsent,
                     FailureKind::Timeout => exact_engine_api::FailureKind::Timeout,
                     FailureKind::Refused => exact_engine_api::FailureKind::Refused,
                     _ => exact_engine_api::FailureKind::Status,

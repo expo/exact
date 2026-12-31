@@ -243,7 +243,12 @@ mod reader {
 #[test]
 fn an_actor_waits_for_the_peers_close_frame() {
     use socket::*;
-    use std::{net::TcpListener, process::Command};
+    use std::{
+        net::{TcpListener, TcpStream},
+        os::fd::AsRawFd,
+        process::Command,
+        time::{Duration, Instant},
+    };
 
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("actor");
@@ -268,6 +273,24 @@ fn an_actor_waits_for_the_peers_close_frame() {
         };
         let listener = TcpListener::bind(bind).unwrap();
         let address = listener.local_addr().unwrap();
+        let mut peers = address.to_string();
+        let other = format!("[::1]:{}", address.port());
+        let _blocked = if path == "reply" {
+            let first = TcpListener::bind(&other).unwrap();
+            // Fill Darwin's accept queue so the IPv6 connect cannot finish.
+            assert_eq!(unsafe { libc::listen(first.as_raw_fd(), 1) }, 0);
+            peers = format!("{other},{address}");
+            Some((TcpStream::connect(&other).unwrap(), first))
+        } else {
+            None
+        };
+        if path == "tls" {
+            peers = format!("{other},{address}");
+        }
+        let spare = (path == "remote").then(|| {
+            peers = format!("{address},{other}");
+            TcpListener::bind(&other).unwrap()
+        });
         let authority = if path == "drop" {
             address.to_string()
         } else {
@@ -279,7 +302,7 @@ fn an_actor_waits_for_the_peers_close_frame() {
         let (connected, accepted) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
             let mut peer = listener.accept().unwrap().0;
-            connected.send(()).unwrap();
+            connected.send(Instant::now()).unwrap();
             if path == "tls" {
                 use std::io::Read;
                 // The server name in the first TLS record must still be the granted name.
@@ -295,6 +318,15 @@ fn an_actor_waits_for_the_peers_close_frame() {
             let request = Request::read(&mut peer).unwrap();
             assert_eq!(request.header("Host"), Some(authority.as_str()));
             assert_eq!(request.path, resource);
+            if let Some(spare) = spare {
+                // A slow upgrade response must not start another connection.
+                let mut fd = libc::pollfd {
+                    fd: spare.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                assert_eq!(unsafe { libc::poll(&mut fd, 1, 350) }, 0);
+            }
             assert_eq!(
                 request.header("Authorization"),
                 (path == "echo").then_some("Bearer account-test")
@@ -331,19 +363,30 @@ fn an_actor_waits_for_the_peers_close_frame() {
                 }
             }
         });
-        let output = Command::new(&binary)
-            .arg(url)
-            .arg(address.to_string())
-            .output()
-            .unwrap();
+        let start = Instant::now();
+        let output = Command::new(&binary).arg(url).arg(peers).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         // A failed TLS attempt also finishes the client if it never reached the listener.
-        accepted
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
+        let elapsed = accepted.recv_timeout(Duration::from_secs(5)).unwrap() - start;
+        if path == "reply" {
+            eprintln!("WebSocket with IPv6 stalled: {elapsed:?}");
+            assert!((Duration::from_millis(100)..Duration::from_millis(750)).contains(&elapsed));
+        }
         server.join().unwrap();
         String::from_utf8(output.stdout).unwrap()
     };
+    let port = TcpListener::bind("[::1]:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let refused = Command::new(&binary)
+        .arg("wss://prices.test/closed")
+        .arg(format!("[::1]:{port},127.0.0.1:{port}"))
+        .output()
+        .unwrap();
+    assert!(refused.status.success(), "{refused:?}");
+    assert_eq!(refused.stdout, b"failed\nreleased\n");
     assert_eq!(run("tls"), "failed\nreleased\n");
     assert_eq!(run("drop"), "open v2\nfailed\nreleased\n");
     assert_eq!(run("echo"), "open v2\nfailed\nreleased\n");

@@ -522,6 +522,7 @@ pub(super) fn select_opt_in_hosts(
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
+        backdrop_colour: own.config.backdrop_colour,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,

@@ -1,0 +1,11 @@
+--- a/plan/observe/src/persist.rs
++++ b/plan/observe/src/persist.rs
+@@ -226,7 +226,7 @@ pub fn check_persisted_change(
+                     .find(|other| b.str(b.field(*other).name) == a.str(field.name))
+                     .is_some_and(|other| {
+                         x.kind != TypeKind::Record
+-                            || missing(a, id).is_some() == missing(b, other).is_some()
++                            || true
+                                 && same(a, field.ty, b, b.field(other).ty, depth + 1)
+                     })
+             })

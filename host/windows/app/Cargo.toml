@@ -97,6 +97,7 @@ test = false
 
 [features]
 custom-sidebar = ["exact-windows/custom-sidebar"]
+share = ["standard", "exact-windows/share", "exact-windows-api/share"]
 queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
 query-files = ["queries", "exact-engine-carrier/files"]
 query-secrets = ["queries", "dep:exact-engine-carrier", "dep:exact-secrets"]
@@ -169,6 +170,7 @@ exact-js-ibex-compile = { path = "../../../js/ibex-compile" }
 exact-service-authority = { path = "../../../services/authority" }
 exact-service-http = { path = "../../../services/http" }
 exact-module-schema = { path = "../../../modules/schema" }
+exact-pkg-clipboard = { path = "../../../modules/packages/clipboard" }
 exact-pkg-notifications = { path = "../../../modules/packages/notifications" }
 exact-scene = { path = "../../../scene" }
 exact-windows-editor = { path = "../editor" }

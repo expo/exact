@@ -1668,6 +1668,22 @@ unknown field `…` on `redirect`
 a computed `…` in a call's style is a number; write a percentage or a keyword as a literal, or choose between literals: `cond ? "100%" : "50%"`
 ```
 
+### `syntax-skip-invalid`
+
+```contract
+type Post = { id: string skip invalid }
+source posts() -> Post[]:
+  url "https://a.test/posts"
+component App:
+  resource posts = posts() as shape Post[]
+  view:
+    text posts.length.toString()
+```
+
+```text
+1:26 [syntax-skip-invalid] `skip invalid` leaves items out of a list. Write it after a list type, as in `Post[] skip invalid`
+```
+
 ### `syntax-slashdash-placement`
 
 ```contract
@@ -6938,6 +6954,12 @@ the rows of `…` come from `…`; write to an origin collection
 field `…` of shape `…` is `…`, which served collection `…` (at …) cannot hold: a served row holds a string, number or bool, or an option of one, in each field; an enum, an id, a nested record or a list is later work
 ```
 
+### `lower-collection-skip-invalid`
+
+```text
+remove `skip invalid` from `source …()`: a collection deletes the stored rows that its reply leaves out
+```
+
 ### `lower-collection-source`
 
 ```text
@@ -11533,14 +11555,15 @@ For `requestPermission("accelerometer", …)`, declare the canvas name under `wo
 ### `share-file-target`
 
 ```text
+`windows` cannot share a picture of an element yet. Share it only where the `canSharePictures` field of `exactPage()` is true, or share an app file or text.
 `…` cannot share files yet in an app with a collection. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
-`…` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
+`…` needs an app file under … with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
 ```
 
 ### `share-outcome-target`
 
 ```text
-`…` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. ….
+`…` cannot answer `send … = share(…)` yet. iOS, macOS, Windows and the web report the outcome. ….
 ```
 
 ### `share-preview-target`

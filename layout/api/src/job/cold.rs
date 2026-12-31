@@ -125,7 +125,8 @@ pub struct ColdObs {
 
 impl ColdObs {
     /// Whether the layout is all that the parent read, and the record holds it.
-    /// Relies on what the fast paths take: no child whose style alone makes its record ineligible.
+    /// Relies on what the fast paths take: only boxes of the tree, so no anonymous text, and none whose
+    /// style alone makes its record ineligible.
     pub(crate) fn reads_only_layout(&self) -> bool {
         !self.ineligible
             && self.content_height == ContentHeight::Unread
