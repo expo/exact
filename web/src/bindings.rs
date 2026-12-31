@@ -504,7 +504,7 @@ fn row_choice(
             let index = crate::resource::slots(plan).binary_search(&id).ok()?;
             (slot.ty, scope.slot(plan, id, index))
         }
-        LoadDerive if crate::derive::validates(plan, id) => (
+        LoadDerive if crate::derive::selection_input(plan, id) => (
             plan.derives[id as usize].ty,
             crate::derive::call(plan, id, scope).ok()?,
         ),

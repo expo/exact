@@ -1224,6 +1224,17 @@ pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
     active_on_route(plan, id)
 }
 
+// A row may check a selection before entering its branch. A projection of
+// settled roots inherits their checks. Leave calls and list work at the read.
+pub(crate) fn selection_input(plan: &Plan, id: u32) -> bool {
+    let i = id as usize;
+    validates(plan, id)
+        || settled_root(plan, i)
+            && !may_need_root_guard(plan, i)
+            && !instructions(plan.code(plan.derives[i].body))
+                .any(|op| matches!(op.unwrap().op, Opcode::Call | Opcode::Map | Opcode::Filter))
+}
+
 fn active_on_route(plan: &Plan, id: u32) -> bool {
     if plan.facts.route_arms.is_none() {
         return true;
