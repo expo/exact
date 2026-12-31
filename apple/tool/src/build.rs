@@ -60,7 +60,6 @@ fn build_at(
     let compile_only = matches!(action, BuildAction::Compile);
     let mut own = core_product::Selected::for_build(&action, options.development);
     let (qualify_origin, probe) = origin_product::qualification(&action);
-    let embedded = own.embedded;
     let source = &std::path::absolute(source)?;
     let app_dir = source
         .parent()

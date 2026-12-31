@@ -287,6 +287,15 @@ pub fn embedded_swift_mapped(
     exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
         .admit_appkit(plan)?
         .require_supported()?;
+    if app.join("app.ts").is_file() {
+        if exact_core_plan::has_app_sources(plan) {
+            let widgets = exact_apple_tool::mac_widgets::select(app, plan)?;
+            crate::calls::compile_mapped(plan, app, map, &config, false, true, widgets.as_ref())
+                .map_err(|e| e.message)?;
+        }
+    } else if app.join("app.ibc").is_file() {
+        EmbeddedSwift::read_bytecode(&app.join("app.ibc"), plan)?;
+    }
     let documents = crate::reader::documents(plan, app, false)?;
     let mut resources = EmbeddedSwift::bundle_resources(plan, map, documents)?;
     if exact_apple_stamp::vectors::needed(plan) {

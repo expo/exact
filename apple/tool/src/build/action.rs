@@ -88,10 +88,10 @@ pub struct EmbeddedSwift {
 }
 
 impl EmbeddedSwift {
-    /// Both targets hand off Swift sources without provider archives or bundle data.
+    /// Both targets leave the entry point and native providers to the host.
     pub fn check_inputs(app: &Path, plan: &exact_plan::Plan) -> std::result::Result<(), String> {
         let unsupported = [
-            app_code::file(app).map(|_| "app.rs"),
+            app_code::file(app).map(|_| app_code::file_name_in(app)),
             app.join("delivery.json")
                 .is_file()
                 .then_some("delivery.json"),
@@ -104,6 +104,18 @@ impl EmbeddedSwift {
             ));
         }
         Ok(())
+    }
+
+    /// A supplied module must answer the plan's calls even when the app owns the session.
+    pub fn read_bytecode(
+        path: &Path,
+        plan: &exact_plan::Plan,
+    ) -> std::result::Result<Vec<u8>, String> {
+        let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, &bytes, &[]).map_err(
+            |e| format!("Rebuild app.ibc or remove it to answer calls in the host. {e}"),
+        )?;
+        Ok(bytes)
     }
 
     pub(super) fn finish(

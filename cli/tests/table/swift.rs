@@ -254,3 +254,50 @@ component App:
         assert!(!dir.0.join("host/vectors.bin").exists());
     }
 }
+
+#[test]
+fn swift_checks_supplied_code_before_publishing_either_host() {
+    let contract = br#"type Caption = { label: string }
+component App:
+  resource caption = station() as shape Caption
+  view:
+    text caption.label
+"#;
+    let manifest = br#"{"app":{"id":"dev.example.host","name":"Host"},"host":{"macos":{"workerEngine":false}}}"#;
+    let bytecode = |name: &str| {
+        let source = format!("export function {name}() {{ return {{ label: 'Here' }} }}");
+        exact_js_ibex_compile::compile_module("app.bundle.mjs", &source)
+            .unwrap()
+            .bytes
+    };
+    let valid = bytecode("station");
+    let wrong = bytecode("other");
+    for target in ["ios", "macos"] {
+        let select = |name, contents: &[u8]| {
+            let files: Files = &[
+                ("app.contract", contract),
+                ("app.json", manifest),
+                (name, contents),
+            ];
+            run(&format!("exact swift {target} --out host"), files)
+        };
+        let (accepted, _) = select("app.ibc", &valid);
+        assert_eq!(accepted.exit_code, 0, "{target}: {:?}", accepted.findings);
+        let invalid: Files = &[
+            ("app.ibc", b"invalid bytecode"),
+            ("app.ibc", &wrong),
+            ("app.swift", b"import Foundation"),
+            ("app.ts", b"export function station() {"),
+        ];
+        for &(name, contents) in invalid {
+            let (response, dir) = select(name, contents);
+            assert!(
+                response.findings.iter().any(|d| d.message.contains(name)
+                    || name == "app.ts" && d.message.contains("EXACT_TS_TOOLS_DIR")),
+                "{target} {name}: {:?}",
+                response.findings
+            );
+            assert!(!dir.0.join("host").exists(), "{target} {name}");
+        }
+    }
+}

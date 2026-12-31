@@ -47,11 +47,7 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
 /// select the store. A precompiled module can be older than the names that `app.json` and the
 /// plan reserve now, and `app.ts` can import a file that the check of the Contract does not read.
 /// `host` names the platform in a refusal of a presence policy.
-pub fn admit_kept(
-    host: &str,
-    bytes: &[u8],
-    reserved: &Reservations,
-) -> Result<(), String> {
+pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
     let names = kept
@@ -158,7 +154,11 @@ pub(super) fn resolve_for_host(
         return Ok(Some(bytes));
     }
     if !authored && (!sources.is_empty() || own.is_empty()) && sidecar.is_file() {
-        let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
+        let bytes = if host_answers {
+            super::EmbeddedSwift::read_bytecode(&sidecar, plan)?
+        } else {
+            fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?
+        };
         admit_kept(store, &bytes, &reserved()?)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));

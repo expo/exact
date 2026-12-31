@@ -98,8 +98,6 @@ pub(super) fn admit(
             origin::compile_for_build(None, source, target, qualify_origin, errors)?
         };
         if own.embedded {
-            reject_if!(app_dir.join("delivery.json").is_file() =>
-                Failure::check("Remove delivery.json or build a standalone iOS app with delivery support."));
             reject_if!(clipboard::clipboard_writer(&compiled.0, &manifest.json)? =>
                 Failure::check("Remove copyText, writeText and copyImage or build a standalone iOS app with ExactClipboardAdapter."));
             reject_if!(manifest.json["renderer"] == "uniform" =>
