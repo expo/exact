@@ -29,25 +29,32 @@ pub fn keeps_files(app: &App) -> bool {
     grants(app).lines().any(|line| line.starts_with("fs."))
 }
 
-/// Give the window the same picture paths that the worker can read.
+/// The window sees the worker's readable files and each linked module's own pictures.
 #[cfg(feature = "saved-pictures")]
-pub fn open_pictures(app: &mut App, folder: std::path::PathBuf) {
-    if app.images.folder.is_some() {
+pub fn open_pictures(app: &mut App, _plan: &Plan, folder: Option<std::path::PathBuf>) {
+    #[cfg(feature = "providers")]
+    if receipt(app).is_none() {
+        app.images.open_saved(_plan, folder);
         return;
     }
-    let reads = grants(app)
+    #[cfg_attr(not(feature = "providers"), allow(unused_mut))]
+    let mut reads = grants(app)
         .lines()
         .filter(|line| line.split_whitespace().next() == Some("fs.read"))
         .collect::<Vec<_>>()
         .join("\n");
-    if !reads.is_empty() {
-        app.images.folder = Some(Box::new(images::Saved {
-            root: Some(folder),
+    #[cfg(feature = "providers")]
+    for name in images::saving_modules(_plan).collect::<std::collections::BTreeSet<_>>() {
+        reads.push_str(&format!("\nfs.read app:/data/modules/{name}"));
+    }
+    app.images.folder = (!reads.is_empty()).then(|| {
+        Box::new(images::Saved {
+            root: folder,
             reads: Some(reads.into()),
             #[cfg(feature = "providers")]
             decoders: Default::default(),
-        }));
-    }
+        })
+    });
 }
 
 /// Each ends the protocol of a presenter that sends requests beside live queries.

@@ -21,7 +21,7 @@ const MIB: usize = 1024 * 1024;
 pub struct Saved {
     /// None if the session has no folder for the app's data.
     pub root: Option<std::path::PathBuf>,
-    /// The read grants of a worker when no module provides the folder.
+    /// The window's picture grants when it has a query worker.
     pub reads: Option<std::sync::Arc<str>>,
     #[cfg(feature = "providers")]
     pub decoders: std::collections::BTreeMap<String, providers::Decoder>,
@@ -233,11 +233,20 @@ pub fn own_file(source: &str) -> bool {
     source.starts_with("app:/data/")
 }
 
+#[cfg(feature = "providers")]
+pub(super) fn saving_modules(plan: &Plan) -> impl Iterator<Item = &str> {
+    use exact_module_schema::local;
+    plan.modules
+        .iter()
+        .map(|m| plan.str(m.package))
+        .filter(|id| local::app_owned(id))
+        .filter_map(|id| local::slug(id).ok())
+}
+
 /// Whether the app has a module of its own, which can save a picture.
 fn saves_files(_plan: &Plan) -> bool {
     #[cfg(feature = "providers")]
-    return (_plan.modules.iter())
-        .any(|m| exact_module_schema::local::app_owned(_plan.str(m.package)));
+    return saving_modules(_plan).next().is_some();
     #[cfg(not(feature = "providers"))]
     false
 }

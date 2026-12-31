@@ -126,7 +126,7 @@ pub fn clock(app: &App, plan: &Plan) -> bool {
     if let Some(Payload::Providers(data)) = &app.payload {
         return data.collection.is_none()
             && data.module.is_none()
-            && super::origin::needs_clock(plan);
+            && super::origin::reads_time(plan);
     }
     app.payload.is_none()
         && app.regions.is_none()
