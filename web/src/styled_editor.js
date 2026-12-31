@@ -610,8 +610,6 @@ function styledEditor(){
         else if((back||ahead)&&shown[back?a-1:b]==='\n'){
           back?a--:b++;
 /*fonts{*/          if(near&&n.hasAttribute('data-exact-fonts')){
-            // Firefox targets nothing for Command-Backspace at a line start. On a final
-            // empty line its target can also be empty when the plain field deletes text.
             if(near.collapsed&&e.inputType==='deleteSoftLineBackward'&&start<value.length)return e.preventDefault();
             if(e.inputType==='deleteWordBackward')a=Math.min(a,shownBefore(near.startContainer,near.startOffset));
             if(e.inputType==='deleteWordForward')b=Math.max(b,shownBefore(near.endContainer,near.endOffset));
