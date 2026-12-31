@@ -358,3 +358,16 @@ fn a_rule_for_less_motion_brings_the_program_that_hears_it() {
         Runner::Standard
     );
 }
+
+#[test]
+fn visibility_requires_a_painted_subtree() {
+    for (inside, repair) in [
+        ("input aria-label=\"Name\"", "outside"),
+        ("button \"Stay\" visibility=\"visible\"", "unset"),
+        ("button \"Wait\" transition=\"visibility 1s\"", "unset"),
+    ] {
+        let page = plan(&format!("component App:\n  state open = true\n  view:\n    column visibility=(open ? \"visible\" : \"hidden\"):\n      {inside}\n"));
+        let why = refused(&page);
+        assert!(why.contains("visibility") && why.contains(repair), "{why}");
+    }
+}

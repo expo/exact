@@ -22,9 +22,49 @@ pub(crate) fn check_path(plan: &exact_plan::Plan, path: &str) -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(not(feature = "motion"))]
+type Hidden = BTreeSet<u32>;
+
+/// A sampled hide lasts one frame. A route or pane can keep the same node
+/// hidden after the sample changes.
+#[cfg(feature = "motion")]
+#[derive(Default)]
+pub(crate) struct Hidden(std::collections::BTreeMap<u32, bool>);
+
+#[cfg(feature = "motion")]
+impl Hidden {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn contains(&self, node: &u32) -> bool {
+        self.0.contains_key(node)
+    }
+
+    pub fn insert(&mut self, node: u32) {
+        self.0.insert(node, false);
+    }
+
+    pub fn extend(&mut self, nodes: impl IntoIterator<Item = u32>) {
+        self.0.extend(nodes.into_iter().map(|id| (id, false)));
+    }
+
+    #[cfg(test)]
+    pub fn remove(&mut self, node: &u32) {
+        self.0.remove(node);
+    }
+
+    pub fn sample(&mut self, nodes: &BTreeSet<u32>) {
+        self.0.retain(|_, sampled| !*sampled);
+        for &node in nodes {
+            self.0.entry(node).or_insert(true);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Navigation {
-    pub hidden: BTreeSet<u32>,
+    pub hidden: Hidden,
     transparent: BTreeSet<u32>,
     pub expand: Vec<(u32, i32)>,
     pub visit: u64,

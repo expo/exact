@@ -263,10 +263,7 @@ impl Viewport {
         let Some(slot) = self.targets.tree.0.lock().unwrap().upgrade() else {
             return;
         };
-        // A frame from before the client arrived has no places.
-        if places.is_empty() {
-            return;
-        }
+        // Hiding the last element publishes an empty tree to existing clients.
         let grid = Grid::new(host.size(), self.shown);
         let written = |node| {
             #[cfg(feature = "forms")]

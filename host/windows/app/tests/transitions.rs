@@ -38,7 +38,7 @@ impl Window {
 
     fn wait(&mut self, ms: f64) {
         // The window asks for its next frame before it sleeps.
-        self.due();
+        self.display.motion_due(|| FRAME.min(ms));
         self.now.set(self.now.get() + ms);
         send(&mut self.display, Tick);
     }
@@ -776,4 +776,158 @@ fn a_dialog_with_a_color_fades_whole() {
     window.wait(500.);
     let blue = pixel(&window.display, 200, 230) & 0xff;
     assert!(blue.abs_diff(behind / 2) <= 1, "{blue} over {behind}");
+}
+
+#[test]
+fn visibility_keeps_the_drawer_interactive_until_the_last_frame() {
+    let page = r##"component Drawer:
+  state open = true
+  state log = ""
+  action toggle:
+    open = !open
+  action hit:
+    log = `${log}x`
+  view:
+    column background-color="white":
+      button "Menu" testId="menu" press=toggle height=40
+      column(width=200, height=80, background-color="#ff0000", visibility=(open ? "visible" : "hidden"), translate=(open ? "0 0" : "min(100px, 50%) 0"), transition=(open ? "translate 600ms linear" : "translate 600ms linear, visibility 0s 600ms")):
+        button "Settings" press=hit width=100 height=40
+      button "After" press=toggle height=40
+      text log testId="log"
+"##;
+    for timing in ["0s 600ms", "600ms", "0s"] {
+        let mut w = Window::open(&page.replace("0s 600ms", timing));
+        let watch = w.display.targets().watch();
+        let item = |name: &str| {
+            watch
+                .tree()
+                .items
+                .iter()
+                .find(|i| i.name == name)
+                .map(|i| i.bounds)
+        };
+        w.click("menu");
+        if timing != "0s" {
+            w.wait(599.);
+            assert_eq!(pixel(&w.display, 150, 100), RED);
+            assert_eq!(item("Settings").unwrap().x, 99);
+            w.press(140, 60);
+            assert_eq!(w.text("log"), "x");
+            assert!(watch
+                .tree()
+                .items
+                .iter()
+                .any(|i| i.name == "Settings" && i.focused));
+            w.wait(1.);
+        }
+        assert_eq!(pixel(&w.display, 150, 100), 0xffffff);
+        assert!(item("Settings").is_none());
+        assert_eq!(item("After").unwrap().y, 120);
+        assert!(w.display.host.focus().is_none() || timing == "0s");
+        let log = w.text("log");
+        w.press(140, 60);
+        assert_eq!(w.text("log"), log);
+        w.click("menu");
+        w.wait(600.);
+        assert!(item("Settings").is_some());
+        w.click("menu");
+        w.wait(300.);
+        if timing != "0s" {
+            assert_eq!(item("Settings").unwrap().x, 50);
+        }
+        w.click("menu");
+        w.wait(300.);
+        assert_eq!(pixel(&w.display, 150, 100), RED);
+        assert!(item("Settings").is_some());
+    }
+}
+
+#[test]
+fn visibility_keyframes_hide_a_button_until_the_animation_ends() {
+    let mut w = Window::open(
+        r#"keyframes late:
+  from visibility="hidden"
+  to visibility="hidden"
+component App:
+  state start = false
+  action play:
+    start = true
+  view:
+    column:
+      button "Menu" testId="menu" press=play
+      button "Settings" press=play animation=(start ? "late 600ms" : "none")
+"#,
+    );
+    let watch = w.display.targets().watch();
+    let shown = || watch.tree().items.iter().any(|i| i.name == "Settings");
+    w.click("menu");
+    w.wait(599.);
+    assert!(!shown());
+    w.wait(1.);
+    assert!(shown());
+}
+
+#[test]
+fn visibility_alone_needs_no_frame_clock() {
+    let mut w = Window::open(
+        r#"component Drawer:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Menu" testId="menu" press=toggle
+      column visibility=(open ? "visible" : "hidden"):
+        button "Settings" press=toggle
+"#,
+    );
+    let watch = w.display.targets().watch();
+    for visible in [true, false, true] {
+        w.click("menu");
+        assert_eq!(
+            watch.tree().items.iter().any(|i| i.name == "Settings"),
+            visible
+        );
+        assert_eq!(w.due(), None);
+    }
+}
+
+#[test]
+fn visibility_removes_the_last_accessible_element() {
+    let mut w = Window::open(
+        r#"component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    button "Hide" testId="hide" press=hide visibility=(shown ? "visible" : "hidden")
+"#,
+    );
+    let watch = w.display.targets().watch();
+    send(&mut w.display, Expose);
+    assert!(watch.tree().items.iter().any(|i| i.name == "Hide"));
+    w.click("hide");
+    assert!(watch.tree().items.is_empty());
+}
+
+#[test]
+fn visibility_delay_on_a_label_without_other_paint() {
+    let mut w = Window::open(
+        r#"component App:
+  state open = true
+  action close:
+    open = false
+  view:
+    column:
+      button "Close" testId="close" press=close
+      text "x" visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms"
+"#,
+    );
+    let watch = w.display.targets().watch();
+    let shown = || watch.tree().items.iter().any(|i| i.name == "x");
+    w.click("close");
+    w.wait(599.);
+    assert!(shown());
+    w.wait(1.);
+    assert!(!shown());
 }
