@@ -732,10 +732,15 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
             break;
         }
     }
-    let image = super::props::image_step(plan);
-    if !image.is_empty() {
-        dom.push_str(super::props::WRITE_IMAGE);
-    }
+    let image = if super::props::image_aliases(plan) {
+        dom.push_str(&super::props::image_writer(false));
+        concat!(
+            "if(name==='$source')continue;",
+            "else if(name==='src'&&row.attrs.$source!=null)image(node,row.attrs.$source,value);else ",
+        )
+    } else {
+        ""
+    };
     if presence || muted || !image.is_empty() {
         let guard = [
             "if(fresh||node.getAttribute(name)!==String(value))",
