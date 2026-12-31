@@ -436,6 +436,18 @@ fn a_text_that_shrinks_has_lines_of_glyphs_at_the_size_that_fits() {
         .map(|it| it.runs.iter().map(|run| run.glyphs.len()).sum::<usize>())
         .sum();
     assert_eq!(shown, "One two three four five".len() - 1);
+
+    // A text that shrinks for a part of a turn only keeps its lines.
+    let slot = label(&mut session, root, "Monday", []);
+    let before = lines(&session, slot);
+    let (property, value) = fit;
+    session
+        .turn(|t| {
+            t.set_style_value(slot, property, Some(StyleOperand::Value(value)))?;
+            t.set_style_value(slot, property, None)
+        })
+        .unwrap();
+    assert_eq!(lines(&session, slot), before);
 }
 
 #[test]

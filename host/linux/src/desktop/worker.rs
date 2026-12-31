@@ -14,6 +14,8 @@ pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
 pub(super) use crate::host::motion_ends::Ended;
+#[cfg(feature = "app-code")]
+pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 use input::{End, Visits};
@@ -190,45 +192,10 @@ use live::{limit_fills, next_ground, LiveRegions, ShownGround, MAX_MOVING};
 #[path = "../../tests/desktop/projection.rs"]
 pub(super) mod tests;
 
-pub(super) struct Channels {
-    pub open_web: Box<dyn Fn(String) + Send>,
-    pub opening: Option<exact_core_plan::lists::program::Handoff>,
-    pub scale: i32,
-    /// The presenter draws every box, so the ground stays one colour.
-    pub whole: bool,
-    pub drain_on_close: bool,
-    #[cfg(feature = "event-streams")]
-    pub streams: String,
-    pub settings: Option<settings::Store>,
-    pub seen: appearance::Seen,
-    /// Where to ask how the display is turned. A window without GTK takes no app that reads it.
-    pub turns: Option<turn::Door>,
-    pub entry: LaunchUrl,
-    #[cfg(feature = "commands")]
-    pub commands: bool,
-    #[cfg(feature = "commands")]
-    pub port: Option<windows::Port>,
-    pub input: Sender<Action>,
-    pub events: Receiver<Action>,
-    pub frames: UnboundedSender<Result<Frame, String>>,
-}
-
-impl Channels {
-    /// Follow the turns of the display for an app whose plan reads them, and only then connect to
-    /// its server. Call this before the first page opens, so that its first requests know the turn.
-    pub fn follow_turns(&mut self, plan: &exact_plan::Plan) {
-        if exact_core_plan::plan_reads_orientation(plan) {
-            if let Some(door) = self.turns.take() {
-                self.seen.turn = door.follow();
-            }
-        }
-    }
-}
-
 mod start;
 #[cfg(feature = "facts")]
 pub(super) use start::work_session;
-pub(super) use start::{dimensions, work, PIXEL_LIMIT};
+pub(super) use start::{dimensions, work, Channels, PIXEL_LIMIT};
 
 #[cfg(feature = "signed-live")]
 use updates::live::{Control as DeliveryControl, Event as Update, Step};
@@ -267,6 +234,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         commands,
         #[cfg(feature = "commands")]
         mut port,
+        #[cfg(feature = "app-code")]
+            platform_main: _,
     }: Channels,
     #[cfg(feature = "signed-live")] mut update: Option<&mut DeliveryControl<'_, B>>,
 ) -> Result<(), String> {
@@ -356,6 +325,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut epoch = ticket.epoch();
         let mut draining = false;
         let mut flushing = false;
+        #[cfg(feature = "app-code")]
+        let mut stream_frame_requested = false;
+        // A sender that keeps up with the display has its next value ready for the next frame, and
+        // asking for that frame when the value comes can miss it.
+        #[cfg(feature = "app-code")]
+        let mut stream_showed = false;
         #[cfg(feature = "account")]
         let mut screen = account::Screen::Fixed;
         loop {
@@ -870,6 +845,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     asked: None,
                     motions: Vec::new(),
                     closes: false,
+                    #[cfg(feature = "app-code")]
+                    stream_frame: false,
                     fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
@@ -940,6 +917,19 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "surfaces")]
             if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some()) {
                 if frames.unbounded_send(Ok(frame)).is_err() {
+                    return Ok(());
+                }
+            }
+            #[cfg(feature = "app-code")]
+            if (stream_showed || host.has_pending_latest_streams()) && !stream_frame_requested {
+                stream_frame_requested = true;
+                if frames
+                    .unbounded_send(Ok(Frame {
+                        stream_frame: true,
+                        ..Default::default()
+                    }))
+                    .is_err()
+                {
                     return Ok(());
                 }
             }
@@ -1089,6 +1079,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     {
                         changed |= host.provider().regions().is_some();
                     }
+                    continue;
+                }
+                #[cfg(feature = "app-code")]
+                Action::StreamFrame => {
+                    stream_frame_requested = false;
+                    stream_showed = host.has_pending_latest_streams();
+                    host.flush_latest_streams()?;
                     continue;
                 }
                 action @ (Action::Appearance(_)

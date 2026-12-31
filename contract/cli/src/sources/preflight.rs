@@ -684,6 +684,11 @@ impl Loader<'_, '_> {
                 self.edge_errors.extend(errors);
             }
         }
+        if primary {
+            if let Err(errors) = self.load_compiled_packages(target) {
+                self.edge_errors.extend(errors);
+            }
+        }
         let mut imports = self.admission_scopes();
         let selected = target.and_then(|target| {
             // Widgets and live activities keep both arms. The watch has its own target.

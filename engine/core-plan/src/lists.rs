@@ -186,7 +186,7 @@ pub fn scrolls_left(p: &Plan) -> bool {
         (b.is_style(Direction) && !every_value(p, &b, |v| v.as_str() == Some("ltr")))
             || (b.is_style(FlexWrap) && !every_value(p, &b, |v| v.as_str() != Some("wrap-reverse")))
     };
-    p.locales.iter().any(|table| table.rtl) || p.bindings.iter().any(turns)
+    p.locales.iter().any(|table| table.rtl) || p.bindings.unique_iter().any(turns)
 }
 
 /// Whether an ordinary horizontal scroll opens at its trailing edge.
@@ -298,7 +298,9 @@ pub(crate) fn refuses_rows(p: &Plan, region: u32) -> bool {
 }
 
 pub fn uses_window(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| sets_virtualized(p, &b, true))
+    p.bindings
+        .unique_iter()
+        .any(|b| sets_virtualized(p, &b, true))
 }
 
 fn sets_virtualized(p: &Plan, b: &BindingsRow, value: bool) -> bool {
@@ -409,7 +411,7 @@ pub fn written_leftward(p: &Plan, id: NodesId) -> Option<bool> {
     }
     // The elements around a component's content are those of its callers and of its slots.
     if !p.component_uses.is_empty()
-        && (p.bindings.iter()).any(|b| b.is_style(StyleId::Direction) && turns(&b))
+        && (p.bindings.unique_iter()).any(|b| b.is_style(StyleId::Direction) && turns(&b))
     {
         return Some(true);
     }

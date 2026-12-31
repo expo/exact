@@ -327,6 +327,57 @@ fn kotlinc_wasm(tools: &KotlinTools, libs: &str, out_dir: &Path, name: &str) -> 
     cmd
 }
 
+/// Compiles tiny compile-only `android.app.{Application,Activity}` stubs so `exact-app.jar`
+/// exposes typed Android platform handles without bundling Android SDK classes into the jar.
+pub(crate) fn ensure_android_stubs_jar(
+    work: &Path,
+    tools: &KotlinTools,
+) -> Result<PathBuf, String> {
+    let sdk_out = work.join("kotlin-sdk");
+    fs::create_dir_all(&sdk_out).map_err(|e| format!("{}: {e}", sdk_out.display()))?;
+    let stubs_jar = sdk_out.join("android-stubs.jar");
+    let stamp = fingerprint(&["android-stubs-v1"], &[&tools.java], &[])?;
+    cached(
+        &sdk_out.join("android-stubs.stamp"),
+        &stamp,
+        stubs_jar.is_file(),
+        || {
+            let src_dir = sdk_out.join("android-stubs-src/android/app");
+            let cls_dir = sdk_out.join("android-stubs-cls");
+            let _ = fs::remove_dir_all(&cls_dir);
+            fs::create_dir_all(&src_dir).map_err(|e| format!("{}: {e}", src_dir.display()))?;
+            fs::create_dir_all(&cls_dir).map_err(|e| format!("{}: {e}", cls_dir.display()))?;
+            let app_java = src_dir.join("Application.java");
+            let act_java = src_dir.join("Activity.java");
+            write_changed(
+                &app_java,
+                "package android.app;\npublic class Application {}\n",
+            )?;
+            write_changed(
+                &act_java,
+                "package android.app;\npublic class Activity {}\n",
+            )?;
+            let javac = tools.java_home.join("bin/javac");
+            let jar = tools.java_home.join("bin/jar");
+            let mut c = Command::new(&javac);
+            c.args(["--release", "17", "-d"])
+                .arg(&cls_dir)
+                .arg(&app_java)
+                .arg(&act_java);
+            run(c, "compile Android handle stubs")?;
+            let mut j = Command::new(&jar);
+            j.args(["cf"])
+                .arg(&stubs_jar)
+                .arg("-C")
+                .arg(&cls_dir)
+                .arg(".");
+            run(j, "archive Android handle stubs")?;
+            Ok(())
+        },
+    )?;
+    Ok(stubs_jar)
+}
+
 pub(crate) fn ensure_exact_app_jar(
     root: &Path,
     work: &Path,
@@ -335,12 +386,18 @@ pub(crate) fn ensure_exact_app_jar(
     let sdk_out = work.join("kotlin-sdk");
     fs::create_dir_all(&sdk_out).map_err(|e| format!("{}: {e}", sdk_out.display()))?;
     let sdk_jar = sdk_out.join("exact-app.jar");
+    let stubs_jar = ensure_android_stubs_jar(work, tools)?;
     let kotlin_root = root.join("app-library/kotlin");
     let mut sources = collect_ext(&kotlin_root.join("src/common"), "kt")?;
     sources.extend(collect_ext(&kotlin_root.join("src/jvm"), "kt")?);
     let stamp = fingerprint(
-        &["jvm-17-v2"],
-        &[&tools.java, &tools.compiler_jar, &tools.stdlib_jar],
+        &["jvm-17-v2-handles"],
+        &[
+            &tools.java,
+            &tools.compiler_jar,
+            &tools.stdlib_jar,
+            &stubs_jar,
+        ],
         &sources,
     )?;
     cached(
@@ -348,9 +405,14 @@ pub(crate) fn ensure_exact_app_jar(
         &stamp,
         sdk_jar.is_file(),
         || {
+            let cp = format!(
+                "{}{CP_SEP}{}",
+                tools.stdlib_jar.display(),
+                stubs_jar.display()
+            );
             run_kotlinc_jvm(
                 tools,
-                &tools.stdlib_jar.to_string_lossy(),
+                &cp,
                 &["-Werror"],
                 &sdk_jar,
                 &sources,
@@ -504,7 +566,13 @@ fn prepare_kotlin_jvm_inputs(
     } else if target.contains("android") {
         if let Some(ajar) = find_android_jar() {
             cp_parts.push(ajar.display().to_string());
+        } else {
+            let stubs_jar = ensure_android_stubs_jar(work, tools)?;
+            cp_parts.push(stubs_jar.display().to_string());
         }
+    } else {
+        let stubs_jar = ensure_android_stubs_jar(work, tools)?;
+        cp_parts.push(stubs_jar.display().to_string());
     }
 
     let mut watch_set = BTreeSet::new();

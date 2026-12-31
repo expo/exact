@@ -49,7 +49,12 @@ pub(super) fn text_selection(plan: &Plan) -> bool {
         || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
 }
 
-pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with a Rust drawing, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
+pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
+
+/// Ends the protocol of a presenter that draws `decorations`.
+pub const DECORATIONS: &str = "+decorations";
+
+pub const DECORATIONS_REPAIR: &str = "This presenter was built without `decorations`. Install it again with the `field-decorations` Cargo feature.";
 
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
@@ -117,6 +122,48 @@ pub fn sidebar(app: &App, plan: &Plan) -> bool {
 /// Whether context menus are an optional part of the app's presenter.
 pub fn context_part(app: &App, plan: &Plan) -> bool {
     app.provider(plan).queries() && context_menus(plan)
+}
+
+/// A window that draws no `decorations` has already refused an app with them.
+#[cfg(feature = "field-decorations")]
+pub(super) fn decorations(p: &Plan) -> Result<(), super::Refusals> {
+    use super::AdmissionSite;
+    use exact_core_plan::AdmissionHost::Gtk;
+    if !exact_core_plan::field_decorations(p) {
+        return Ok(());
+    }
+    let mut refusals = super::Refusals::default();
+    for (i, n) in p.nodes.iter().enumerate() {
+        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
+    }
+    refusals.finish()
+}
+
+impl App {
+    /// Whether the app has `decorations` in a window that draws them without needing the commands.
+    pub fn draws_ranges(&self, plan: &Plan) -> bool {
+        let alone = match self.provider(plan) {
+            Provider::Regions | Provider::World(_) => false,
+            _ if self.updated_ranges => true,
+            #[cfg(feature = "signed-live")]
+            Provider::Live => true,
+            #[cfg(feature = "activity-queries")]
+            provider => provider.has_activities(),
+            #[cfg(all(feature = "activities", not(feature = "activity-queries")))]
+            Provider::Activities => true,
+            #[cfg(not(feature = "activity-queries"))]
+            _ => false,
+        };
+        alone && exact_core_plan::field_decorations(plan)
+    }
+
+    fn uses(&self, plan: &Plan) -> Interactions {
+        match self.updated_ranges {
+            true => super::window::beside_decorations(plan, false),
+            false => interactions(plan, false),
+        }
+    }
 }
 
 /// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
@@ -308,8 +355,7 @@ pub(super) const COLLECTION_MENUS: bool = cfg!(all(
 
 /// Whether an app needs the window with commands for more than a menu.
 #[cfg(feature = "wall-clock")]
-pub(super) fn needs_commands(plan: &Plan) -> bool {
-    let needs = interactions(plan, false);
+pub(super) fn needs_commands(plan: &Plan, needs: &Interactions) -> bool {
     needs.collection_commands || needs.other_commands || opens_browser(plan)
 }
 
@@ -875,7 +921,10 @@ impl App {
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
-                return if needs_commands(plan) || pointed_menus(plan) || self.workspace.is_some() {
+                return if needs_commands(plan, &self.uses(plan))
+                    || pointed_menus(plan)
+                    || self.workspace.is_some()
+                {
                     Provider::TimedCommands
                 } else if services::needs_clock(plan) {
                     Provider::TimedFacts
@@ -945,7 +994,7 @@ impl App {
             collection_commands,
             other_commands,
             ..
-        } = interactions(plan, false);
+        } = self.uses(plan);
         let mut window = collection_commands
             || other_commands
             || self.workspace.is_some()

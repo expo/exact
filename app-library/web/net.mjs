@@ -2,6 +2,48 @@
 // streaming request bodies, OPFS file transfers, method-override write safety, and browser
 // WebSockets (LLP 1279 step 5b, P12, P15).
 
+import {
+  EVENT_HTTP_HEAD,
+  EVENT_HTTP_CHUNK,
+  EVENT_HTTP_BODY_WANT,
+  EVENT_HTTP_FAILED,
+  EVENT_HTTP_FILE_DONE,
+  EVENT_TRANSFER_RESULT,
+  EVENT_HTTP_PROGRESS,
+  EVENT_WS_OPENED,
+  EVENT_WS_MESSAGE,
+  EVENT_WS_SENT,
+  EVENT_WS_CLOSED,
+  EVENT_WS_FAILED,
+  WORK_HTTP_OPEN,
+  WORK_HTTP_READ,
+  WORK_HTTP_BODY_CHUNK,
+  WORK_HTTP_CANCEL,
+  WORK_TRANSFER,
+  WORK_WS_CONNECT,
+  WORK_WS_SEND,
+  WORK_WS_READ,
+  WORK_WS_CLOSE,
+  TAG_BOOL,
+  TAG_NONE,
+  TAG_SOME,
+  TAG_LIST,
+  HTTP_BODY_NONE,
+  HTTP_BODY_BYTES,
+  HTTP_BODY_STREAM,
+  HTTP_BODY_FILE,
+  HTTP_RESPONSE_STREAM,
+  HTTP_RESPONSE_FILE,
+  NET_ERR_OTHER,
+  NET_ERR_TIMEOUT,
+  NET_ERR_NO_CONNECTION,
+  NET_ERR_NAME_NOT_FOUND,
+  NET_ERR_TLS,
+  NET_ERR_REFUSED_BY_GRANT,
+  NET_ERR_CANCELLED,
+  NET_ERR_INVALID_INPUT,
+  NET_ERR_PROTOCOL,
+} from './abi.mjs';
 import { asBytes, scheduleChunkedTimeout } from './services.mjs';
 
 export const WEB_REFUSAL_BACKGROUND_TRANSFER =
@@ -10,16 +52,6 @@ export const WEB_REFUSAL_WS_HEADERS =
   'The browser WebSocket API cannot send custom upgrade headers; pass authentication in the URL or subprotocol.';
 export const WEB_REFUSAL_WS_PING =
   'The browser WebSocket API manages ping and pong frames itself and cannot send application pings.';
-
-const NET_ERR_OTHER = 0;
-const NET_ERR_TIMEOUT = 1;
-const NET_ERR_NO_CONNECTION = 2;
-const NET_ERR_NAME_NOT_FOUND = 3;
-const NET_ERR_TLS = 4;
-const NET_ERR_REFUSED_BY_GRANT = 5;
-const NET_ERR_CANCELLED = 6;
-const NET_ERR_INVALID_INPUT = 8;
-const NET_ERR_PROTOCOL = 9;
 
 const UTF8_ENCODE = new TextEncoder();
 
@@ -32,10 +64,6 @@ const METHOD_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Z]+$/;
 /** Maximum single chunk passed across one Wasm turn (well under the 16 MiB batch cap). */
 const MAX_STREAM_CHUNK = 4 << 20;
 const UPLOAD_WANT_BYTES = 256 * 1024;
-const TAG_NONE = 4;
-const TAG_SOME = 5;
-const TAG_LIST = 6;
-const TAG_BOOL = 1;
 
 /**
  * Extracts every effective uppercased HTTP method from `X-HTTP-Method`, `X-HTTP-Method-Override`,
@@ -102,9 +130,9 @@ function readStrings(reader, expectText) {
 }
 
 /** Decodes Step 5b streaming HTTP, transfer, and WebSocket work records. */
-export function decodeNetWork(kind, fields, reader, views, expectWhole, expectText, ids) {
+export function decodeNetWork(kind, fields, reader, views, expectWhole, expectText) {
   switch (kind) {
-    case ids.WORK_HTTP_OPEN: {
+    case WORK_HTTP_OPEN: {
       if (fields !== 10) throw new Error('wrong http_open record');
       const call = expectWhole();
       const request = expectWhole();
@@ -116,15 +144,15 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
       if (bFields === 0) throw new Error('empty body spec');
       const bodyKind = expectWhole();
       let body;
-      if (bodyKind === ids.HTTP_BODY_NONE && bFields === 1) {
+      if (bodyKind === HTTP_BODY_NONE && bFields === 1) {
         body = { kind: bodyKind };
-      } else if (bodyKind === ids.HTTP_BODY_BYTES && bFields === 2) {
+      } else if (bodyKind === HTTP_BODY_BYTES && bFields === 2) {
         const place = expectWhole();
         if (place >= views.length) throw new Error('view index out of range');
         body = { kind: bodyKind, bytes: views[place] };
-      } else if (bodyKind === ids.HTTP_BODY_STREAM && bFields === 2) {
+      } else if (bodyKind === HTTP_BODY_STREAM && bFields === 2) {
         body = { kind: bodyKind, length: readOptWhole(reader, expectWhole) };
-      } else if (bodyKind === ids.HTTP_BODY_FILE && bFields === 4) {
+      } else if (bodyKind === HTTP_BODY_FILE && bFields === 4) {
         body = {
           kind: bodyKind,
           path: expectText(),
@@ -139,9 +167,9 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
       if (rFields === 0) throw new Error('empty response spec');
       const respKind = expectWhole();
       let response;
-      if (respKind === ids.HTTP_RESPONSE_STREAM && rFields === 1) {
+      if (respKind === HTTP_RESPONSE_STREAM && rFields === 1) {
         response = { kind: respKind };
-      } else if (respKind === ids.HTTP_RESPONSE_FILE && rFields === 2) {
+      } else if (respKind === HTTP_RESPONSE_FILE && rFields === 2) {
         response = { kind: respKind, path: expectText() };
       } else {
         throw new Error('invalid response spec');
@@ -156,10 +184,10 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
         requestObj: { method, url, headers, body, response, timeout, reportProgress },
       };
     }
-    case ids.WORK_HTTP_READ:
+    case WORK_HTTP_READ:
       if (fields !== 2) throw new Error('wrong http_read record');
       return { kind, request: expectWhole() };
-    case ids.WORK_HTTP_BODY_CHUNK: {
+    case WORK_HTTP_BODY_CHUNK: {
       if (fields !== 4) throw new Error('wrong http_body_chunk record');
       const request = expectWhole();
       const bytes = readOptView(reader, views, expectWhole);
@@ -167,10 +195,10 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
       const eof = reader.u8() !== 0;
       return { kind, request, bytes, eof };
     }
-    case ids.WORK_HTTP_CANCEL:
+    case WORK_HTTP_CANCEL:
       if (fields !== 2) throw new Error('wrong http_cancel record');
       return { kind, request: expectWhole() };
-    case ids.WORK_TRANSFER: {
+    case WORK_TRANSFER: {
       if (fields !== 6) throw new Error('wrong transfer record');
       return {
         kind,
@@ -181,7 +209,7 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
         extra: reader.readValue(2),
       };
     }
-    case ids.WORK_WS_CONNECT: {
+    case WORK_WS_CONNECT: {
       if (fields !== 6) throw new Error('wrong ws_connect record');
       return {
         kind,
@@ -194,7 +222,7 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
         },
       };
     }
-    case ids.WORK_WS_SEND: {
+    case WORK_WS_SEND: {
       if (fields !== 5) throw new Error('wrong ws_send record');
       return {
         kind,
@@ -204,10 +232,10 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
         payload: readOptView(reader, views, expectWhole),
       };
     }
-    case ids.WORK_WS_READ:
+    case WORK_WS_READ:
       if (fields !== 3) throw new Error('wrong ws_read record');
       return { kind, socket: expectWhole(), credits: expectWhole() };
-    case ids.WORK_WS_CLOSE:
+    case WORK_WS_CLOSE:
       if (fields !== 4) throw new Error('wrong ws_close record');
       return { kind, socket: expectWhole(), code: expectWhole(), reason: expectText() };
     default:
@@ -216,11 +244,11 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
 }
 
 /** Encodes a Step 5b HTTP stream, transfer, or WebSocket event into an `Events` batch. */
-export function writeNetEvent(events, kind, p, handleFn, ids) {
+export function writeNetEvent(events, kind, p, handleFn) {
   switch (kind) {
-    case ids.EVENT_HTTP_HEAD: {
+    case EVENT_HTTP_HEAD: {
       const headers = p.headers ?? [];
-      events.begin(ids.EVENT_HTTP_HEAD, 3);
+      events.begin(EVENT_HTTP_HEAD, 3);
       events.writer.number(p.request);
       events.writer.number(p.status);
       events.writer.list(headers.length);
@@ -231,8 +259,8 @@ export function writeNetEvent(events, kind, p, handleFn, ids) {
       }
       break;
     }
-    case ids.EVENT_HTTP_CHUNK: {
-      events.begin(ids.EVENT_HTTP_CHUNK, 3);
+    case EVENT_HTTP_CHUNK: {
+      events.begin(EVENT_HTTP_CHUNK, 3);
       events.writer.number(p.request);
       if (p.bytes != null && p.bytes.byteLength > 0) {
         events.writer.some();
@@ -243,18 +271,18 @@ export function writeNetEvent(events, kind, p, handleFn, ids) {
       events.writer.bool(Boolean(p.done));
       break;
     }
-    case ids.EVENT_HTTP_BODY_WANT:
-      events.begin(ids.EVENT_HTTP_BODY_WANT, 2);
+    case EVENT_HTTP_BODY_WANT:
+      events.begin(EVENT_HTTP_BODY_WANT, 2);
       events.writer.number(p.request);
       events.writer.number(p.maxBytes);
       break;
-    case ids.EVENT_HTTP_FILE_DONE:
-      events.begin(ids.EVENT_HTTP_FILE_DONE, 2);
+    case EVENT_HTTP_FILE_DONE:
+      events.begin(EVENT_HTTP_FILE_DONE, 2);
       events.writer.number(p.request);
       events.writer.number(p.bytesWritten);
       break;
-    case ids.EVENT_HTTP_PROGRESS:
-      events.begin(ids.EVENT_HTTP_PROGRESS, 4);
+    case EVENT_HTTP_PROGRESS:
+      events.begin(EVENT_HTTP_PROGRESS, 4);
       events.writer.number(p.request);
       events.writer.number(p.upload ? 0 : 1);
       events.writer.number(p.bytesDone);
@@ -265,23 +293,23 @@ export function writeNetEvent(events, kind, p, handleFn, ids) {
         events.writer.none();
       }
       break;
-    case ids.EVENT_HTTP_FAILED:
-      events.begin(ids.EVENT_HTTP_FAILED, 3);
+    case EVENT_HTTP_FAILED:
+      events.begin(EVENT_HTTP_FAILED, 3);
       events.writer.number(p.request);
       events.writer.number(p.errorKind ?? 0);
       events.writer.text(String(p.reason));
       break;
-    case ids.EVENT_TRANSFER_RESULT:
-      events.begin(ids.EVENT_TRANSFER_RESULT, 5);
+    case EVENT_TRANSFER_RESULT:
+      events.begin(EVENT_TRANSFER_RESULT, 5);
       events.writer.number(p.request);
       events.writer.bool(Boolean(p.ok));
       events.writer.value(p.ok ? p.value : undefined);
       events.writer.text(p.code ?? '');
       events.writer.text(p.message ?? '');
       break;
-    case ids.EVENT_WS_OPENED: {
+    case EVENT_WS_OPENED: {
       const headers = p.headers ?? [];
-      events.begin(ids.EVENT_WS_OPENED, 3);
+      events.begin(EVENT_WS_OPENED, 3);
       events.writer.number(p.socket);
       events.writer.text(String(p.protocol ?? ''));
       events.writer.list(headers.length);
@@ -292,8 +320,8 @@ export function writeNetEvent(events, kind, p, handleFn, ids) {
       }
       break;
     }
-    case ids.EVENT_WS_MESSAGE:
-      events.begin(ids.EVENT_WS_MESSAGE, 3);
+    case EVENT_WS_MESSAGE:
+      events.begin(EVENT_WS_MESSAGE, 3);
       events.writer.number(p.socket);
       events.writer.number(p.msgKind);
       if (p.payload != null && p.payload.byteLength > 0) {
@@ -303,23 +331,23 @@ export function writeNetEvent(events, kind, p, handleFn, ids) {
         events.writer.none();
       }
       break;
-    case ids.EVENT_WS_SENT:
-      events.begin(ids.EVENT_WS_SENT, 4);
+    case EVENT_WS_SENT:
+      events.begin(EVENT_WS_SENT, 4);
       events.writer.number(p.socket);
       events.writer.number(p.seq);
       events.writer.bool(Boolean(p.ok));
       events.writer.text(String(p.reason ?? ''));
       break;
-    case ids.EVENT_WS_CLOSED:
-      events.begin(ids.EVENT_WS_CLOSED, 4);
+    case EVENT_WS_CLOSED:
+      events.begin(EVENT_WS_CLOSED, 4);
       events.writer.number(p.socket);
       events.writer.number(p.code);
       events.writer.text(String(p.reason ?? ''));
       events.writer.bool(Boolean(p.clean));
       break;
-    case ids.EVENT_WS_FAILED: {
+    case EVENT_WS_FAILED: {
       const headers = p.headers ?? [];
-      events.begin(ids.EVENT_WS_FAILED, 5);
+      events.begin(EVENT_WS_FAILED, 5);
       events.writer.number(p.socket);
       events.writer.number(p.errorKind ?? 0);
       events.writer.text(String(p.reason ?? ''));

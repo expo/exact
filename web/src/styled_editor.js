@@ -609,7 +609,12 @@ function styledEditor(){
         if(indent)done=splice(e.inputType==='deleteContentBackward'?indent[2]??start-1:indent[0],start,'',e.inputType);
         else if((back||ahead)&&shown[back?a-1:b]==='\n'){
           back?a--:b++;
-          // A quoted line without text leaves with its markers.
+/*fonts{*/          if(near&&n.hasAttribute('data-exact-fonts')){
+            if(near.collapsed&&e.inputType==='deleteSoftLineBackward'&&start<value.length)return e.preventDefault();
+            if(e.inputType==='deleteWordBackward')a=Math.min(a,shownBefore(near.startContainer,near.startOffset));
+            if(e.inputType==='deleteWordForward')b=Math.max(b,shownBefore(near.endContainer,near.endOffset));
+          }
+/*}else{*//*}fonts*/          // A quoted line without text leaves with its markers.
           const from=sourceAt(a,true),to=sourceAt(b,false);
           const mark=n._indents.find(([i,j,last])=>last!==undefined&&(j===from||i===to));
           if(mark)done=splice(Math.min(from,mark[0]),Math.max(to,mark[1]),'',e.inputType);
