@@ -12,7 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod family;
 mod menus;
+mod paste;
 pub(crate) mod protocol;
+#[cfg(feature = "share")]
+mod share;
 mod styles;
 use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
@@ -300,6 +303,7 @@ const POINTER: &[EventKind] = &[
 /// The `scrollIntoView` that names a row by its key.
 const KEYED: (&str, u64) = ("scrollIntoView", 7);
 
+/// `share` is not here, because the ready-made programs lack it and their protocol says so.
 const COMMANDS: &[(&str, u64)] = &[
     ("motion", 1),
     ("focus", 0),
@@ -325,6 +329,7 @@ const COMMANDS: &[(&str, u64)] = &[
     ("requestFullscreen", 0),
     ("exitFullscreen", 0),
     ("blur", 0),
+    ("blur", 1),
     ("copyText", 1),
     ("openURL", 1),
     ("saveFile", 4),
@@ -366,6 +371,7 @@ const STANDARD: &[&str] = &[
     "key targets",
     "focus targets",
     "the focus of a field",
+    "a paste into a field",
     "event streams",
     "packed fonts",
     "the marks of a slider",
@@ -1043,6 +1049,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             {
                 continue;
             }
+            if handler.event == EventKind::Paste {
+                let node = owner.map(|n| NodesId(n as u32));
+                if let Some(why) = paste::refusal(plan, node, &handler) {
+                    report.refuse(why.into(), node.map(AdmissionSite::Node));
+                }
+                continue;
+            }
             let swipe = handler.event == EventKind::Toggle
                 && owner.is_some_and(|n| {
                     let node = plan.node(NodesId(n as u32));
@@ -1093,6 +1106,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let fields = plan.nodes.iter().any(|n| {
         n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
     });
+    #[cfg(feature = "share")]
+    if share::previews(plan, app.preview_reads().next().is_some()) {
+        report.refuse(share::PREVIEW.into(), None);
+    }
     exact_core_plan::any_command(plan, |name, arity| {
         if name == "format"
             && !plan
@@ -1128,6 +1145,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),
                 None,
             );
+        }
+        #[cfg(feature = "share")]
+        if name == "share" {
+            outside = true;
+            return false;
         }
         #[cfg(not(feature = "preview"))]
         if name == "showFile" {
@@ -1403,14 +1425,20 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
     // An app with the uniform renderer has a program of its own, built as the standard one.
+    #[cfg(feature = "share")]
+    let outside = outside || exact_core_plan::share_results_required(plan);
     let plain = framed && !page && !saved && !outside && !translated;
     let plain = plain && !app.window.keep_running && !app.uniform;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
     const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
-    const NATIVE: exact_core_plan::native_tables::NativeTables =
-        DESKTOP.native.unwrap().with_windows_display(true);
+    const NATIVE: exact_core_plan::native_tables::NativeTables = {
+        let tables = DESKTOP.native.unwrap().with_windows_display(true);
+        #[cfg(feature = "share")]
+        let tables = tables.with_share_panel();
+        tables
+    };
     let native = match app.uniform {
         true => &const { NATIVE.with_uniform_renderer(true) },
         false => &const { NATIVE },

@@ -4,7 +4,7 @@
 //! with an editor, and keeps the draft and undo history of the others.
 use super::{entry::INSTALL, keys, message_keys, Display, Message, Port};
 use crate::{
-    field::{Control, Face, FieldHost},
+    field::{Control, Copied, Face, FieldHost},
     forms::{append, Active, Commands, Shown, MOST},
     labels, Fonts,
 };
@@ -114,6 +114,8 @@ pub(super) struct Editor {
     busy: Cell<bool>,
     /// The last press on the page, in case it gives a field the focus.
     click: Cell<Option<(i32, i32)>>,
+    /// What the next edit pastes, for a field that hears of it.
+    copied: RefCell<Option<Copied>>,
     /// The focused field and its selection when the Edit menu opened.
     #[cfg(feature = "tray")]
     target: Cell<Option<(HWND, EditTarget)>>,
@@ -552,8 +554,9 @@ impl Editor {
                 top: None,
             });
             // Text that the app wrote since is shown from its start.
-            let written = kept.draft.serial() != open.active.borrow().published.serial;
-            let top = kept.top.filter(|_| !written);
+            let published = &open.active.borrow().published;
+            let stays = kept.draft.serial() == published.serial || kept.draft.restores(published);
+            let top = kept.top.filter(|_| stays);
             (kept.draft.text(), kept.parked.take(), top)
         };
         if face.secure {
@@ -634,9 +637,14 @@ impl Editor {
             None => None,
         };
         if let Some((written, typed)) = &mut written {
-            open.control.rewrite(&written.text, written.caret)?;
-            // The engine shows a written text from its start.
-            open.top.take();
+            match written.restored.take() {
+                Some(selection) => open.control.take_back(&written.text, selection)?,
+                None => {
+                    open.control.rewrite(&written.text, written.caret)?;
+                    // The engine shows a written text from its start.
+                    open.top.take();
+                }
+            }
             // The report that followed the edit has the old serial. The page stays
             // where it is when the app writes on its own.
             if *typed {
@@ -819,6 +827,18 @@ impl Open {
     }
 }
 
+impl Window<'_> {
+    /// Enter and a paste let the app copy text, as a press on its button does.
+    #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+    fn pressed(&self, mut message: Message) -> Message {
+        #[cfg(feature = "copy-text")]
+        {
+            message.press = Some(self.port.targets.copies.lock().unwrap().interval());
+        }
+        message
+    }
+}
+
 impl FieldHost for Window<'_> {
     fn closing(&self) -> bool {
         self.port.closing()
@@ -838,17 +858,40 @@ impl FieldHost for Window<'_> {
     }
 
     fn edit(&self, edit: Edit) -> Result<()> {
-        let composing = edit.composing;
+        let (field, composing) = (edit.field, edit.composing);
+        let copied = self.editor.copied.take();
         let sent = {
             let mut kept = self.editor.kept.borrow_mut();
-            let kept = kept.get_mut(&edit.field).ok_or(E_UNEXPECTED)?;
-            kept.draft.record(edit)
+            let kept = kept.get_mut(&field).ok_or(E_UNEXPECTED)?;
+            match copied {
+                Some(_) => kept.draft.paste(edit),
+                None => kept.draft.record(edit),
+            }
         };
         if let Some(open) = self.editor.current() {
             open.follow.set(true);
         }
-        self.port
-            .post_field(self.port.targets.field_input(sent, composing))
+        let targets = &self.port.targets;
+        self.port.post_field(match copied {
+            Some(copied) => self.pressed(targets.paste(field, copied, Some(sent))),
+            None => targets.field_input(sent, composing),
+        })
+    }
+
+    fn hears_paste(&self) -> Option<bool> {
+        self.editor.current()?.active.borrow().pastes
+    }
+
+    fn pasting(&self, copied: Copied) {
+        self.editor.copied.replace(Some(copied));
+    }
+
+    fn pasted(&self, field: Field) -> Result<()> {
+        let Some(copied) = self.editor.copied.take() else {
+            return Ok(());
+        };
+        let message = self.port.targets.paste(field, copied, None);
+        self.port.post_field(self.pressed(message))
     }
 
     fn submit(&self, field: Field, displayed: u64, _: u64) -> Result<()> {
@@ -856,14 +899,8 @@ impl FieldHost for Window<'_> {
             Some(kept) => kept.draft.submit(),
             None => return Ok(()),
         };
-        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message: Message = self.port.targets.submit(field, displayed, revision);
-        // Enter sends a form as a press on its button does.
-        #[cfg(feature = "copy-text")]
-        {
-            message.press = Some(self.port.targets.copies.lock().unwrap().interval());
-        }
-        self.port.post_field(message)
+        let message = self.port.targets.submit(field, displayed, revision);
+        self.port.post_field(self.pressed(message))
     }
 
     unsafe fn focused(&self, _: HWND) -> Result<()> {

@@ -84,10 +84,14 @@ pub(crate) use mount::Request;
 #[cfg(feature = "status-item")]
 pub mod bar;
 pub(crate) mod pointer;
+#[cfg(feature = "share")]
+mod share;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
 #[cfg(feature = "custom-sidebar")]
 mod sidebar;
+#[cfg(feature = "share")]
+pub use share::{can_share, Share};
 mod stage;
 #[cfg(feature = "status-item")]
 pub mod status;
@@ -122,7 +126,12 @@ pub use pointer::TOUCH_SLOP;
 #[cfg(feature = "web-links")]
 pub enum Launch<'a> {
     Web(&'a str),
-    File { path: &'a str, title: &'a str },
+    File {
+        path: &'a str,
+        title: &'a str,
+    },
+    #[cfg(feature = "share")]
+    Share(Box<Share>),
 }
 
 /// What carries the plan's HTTP work.
@@ -930,6 +939,8 @@ impl<
                 self.preview_file(&commands);
                 self.open_url(&commands);
             }
+            #[cfg(feature = "share")]
+            self.share(&commands);
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
             }
@@ -1109,6 +1120,10 @@ impl<
         self.calls_asked += 1;
         self.asked.insert(self.calls_asked, call.capability.clone());
         let answer = Answer::to(self.calls_asked, self.mailbox.clone());
+        #[cfg(feature = "share")]
+        if call.source == exact_plan::SHARE_SEND {
+            return self.send_share(&call.args, answer);
+        }
         #[cfg(any(test, feature = "services"))]
         let answer = {
             let mut answer = answer;

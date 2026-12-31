@@ -679,6 +679,7 @@ native_readers! {
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
+        "share-panel" => [share_panel],
         "kept-window" => [kept_window],
         "full-screen" => [full_screen],
         "pointer-events" => [pointer_events],
@@ -742,6 +743,8 @@ impl NativeTables {
             "command.saveFile.text" => self.text_export,
             #[cfg(feature = "web-links")]
             "command.openURL" => self.web_links,
+            #[cfg(feature = "share-panel")]
+            "command.share" | "send.@share" | "completion.@share" => self.share_panel,
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
             #[cfg(feature = "full-screen")]
@@ -861,6 +864,13 @@ impl NativeTables {
     #[cfg(feature = "web-links")]
     pub const fn with_web_links(mut self) -> Self {
         self.web_links = true;
+        self
+    }
+
+    /// A portable presenter that opens the system's share panel and reports how it ended.
+    #[cfg(feature = "share-panel")]
+    pub const fn with_share_panel(mut self) -> Self {
+        self.share_panel = true;
         self
     }
 
