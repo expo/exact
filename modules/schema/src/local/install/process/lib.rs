@@ -9,7 +9,7 @@ use std::{
     env,
     ffi::OsString,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
@@ -25,6 +25,7 @@ use std::{
         fd::{AsRawFd, OwnedFd},
         unix::{ffi::OsStrExt, fs::PermissionsExt, net::UnixStream, process::*},
     },
+    path::Path,
 };
 #[cfg(windows)]
 mod windows;
@@ -820,7 +821,10 @@ fn executable(name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 #[test]
 fn windows_names_and_output() {
-    assert_eq!(executable("node").unwrap(), Path::new("node.exe"));
+    assert_eq!(
+        executable("node").unwrap(),
+        std::path::Path::new("node.exe")
+    );
     for name in ["start.CmD", "script.bat", "dir\\run", "D:run", "./run"] {
         assert!(executable(name).is_err());
     }
