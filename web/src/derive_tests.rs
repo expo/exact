@@ -408,6 +408,7 @@ component App:
     .unwrap();
     let plan = Plan::new(&compiled);
     plan.facts.derive_cache.set(true);
+    assert!(!share_checked_read(&plan, 0));
     let scope = Scope::default();
     let code = plan.derives[1].body;
     let deps = inputs(&plan, code, &scope).unwrap();

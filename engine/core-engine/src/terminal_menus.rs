@@ -111,11 +111,29 @@ impl TerminalCompanion {
         self.nodes.get(&menu)?.popover.as_ref()?.anchor
     }
 
+    /// Whether this element opens as a popover. A `dialog` with `popover` is a modal dialog, and
+    /// no popover, while `showModal` or `show-modal` has it open.
     pub fn menu_root(&self, node: u32) -> bool {
+        self.popover_root(node) && !self.open_dialog(node)
+    }
+
+    fn popover_root(&self, node: u32) -> bool {
         self.nodes
             .get(&node)
             .and_then(|m| m.popover.as_ref())
             .is_some_and(|p| p.target.is_none())
+    }
+
+    /// Whether this element is a `dialog`, and not one that opens as a popover now.
+    pub fn modal_box(&self, node: u32) -> bool {
+        self.node(node)
+            .is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"))
+            && !self.menu_root(node)
+    }
+
+    /// Whether this element is a modal dialog that is closed.
+    pub fn closed_dialog(&self, node: u32) -> bool {
+        self.modal_box(node) && !self.open_dialog(node)
     }
 
     pub fn mounted(&self, scene: &Snapshot, node: u32) -> Option<Occurrence> {
@@ -127,11 +145,7 @@ impl TerminalCompanion {
                 .find(|(e, _)| e.node == id)
                 .map(|(e, _)| e.visit)
         });
-        let surface = ancestors(scene, node).find(|id| {
-            self.nodes
-                .get(id)
-                .is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"))
-        });
+        let surface = ancestors(scene, node).find(|&id| self.modal_box(id));
         let modal = surface.and_then(|id| self.nodes.get(&id)?.id.as_ref());
         if modal != self.open_modals.last()
             || (surface.is_some() && modal.is_none())
@@ -249,7 +263,7 @@ impl TerminalCompanion {
             .map_or(&[][..], |own| &open[..=own]);
         let reaches = |to| self.window_menu(to) || chain.iter().any(|b| b.root == to);
         let root = self.resolve_id(scene, opener, name, reaches, &covered)?;
-        if !self.menu_root(root.node) {
+        if !self.popover_root(root.node) {
             return None;
         }
         let menu = self.nodes[&root.node].popover.as_ref()?;
@@ -258,7 +272,8 @@ impl TerminalCompanion {
             root,
             area: menu.area,
             rtl: self.rtl(scene, root.node),
-            hide: p.hide,
+            // A popover command does not change an open modal dialog.
+            hide: p.hide || !self.menu_root(root.node),
             anchor: None,
             name: name.clone(),
             site: p.site,
@@ -398,16 +413,18 @@ impl Menus {
         }
     }
 
-    pub fn activate(&mut self, binding: Binding) {
+    /// Apply a button's command and report whether the menu stack changed.
+    pub fn activate(&mut self, binding: Binding) -> bool {
         let depth = match binding.parent {
             None => 0,
             Some(parent) => {
                 let Some(i) = self.stack.iter().position(|b| b.root.node == parent) else {
-                    return;
+                    return false;
                 };
                 i + 1
             }
         };
+        let serial = self.serial;
         let open = self.stack.iter().position(|b| b.root == binding.root);
         if binding.hide {
             if let Some(i) = open.filter(|i| *i < depth) {
@@ -420,6 +437,7 @@ impl Menus {
             self.stack.push(binding);
             self.serial += 1;
         }
+        self.serial != serial
     }
 }
 

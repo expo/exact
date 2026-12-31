@@ -175,9 +175,10 @@ impl<
                 };
                 binding = next;
             }
-            self.menus.activate(binding);
-            self.project_panes();
-            self.stale = true;
+            if self.menus.activate(binding) {
+                self.project_panes();
+                self.stale = true;
+            }
             return Ok(());
         }
         self.run(node, event)

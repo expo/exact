@@ -29,11 +29,10 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     Host<C, H, D, E, R, S>
 {
     fn group_role(&self, node: u32) -> Role {
-        let tag = self.companion.node(node);
-        match tag.and_then(|m| m.semantic_tag.as_deref()) {
-            Some("dialog") => Role::Dialog,
-            _ => self.snapshot.role(node).unwrap_or(Role::None),
+        if self.companion.modal_box(node) {
+            return Role::Dialog;
         }
+        self.snapshot.role(node).unwrap_or(Role::None)
     }
 
     /// The kinds that a group moves between. Fields, selects and sliders keep their own keys.

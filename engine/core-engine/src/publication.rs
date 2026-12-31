@@ -6,6 +6,8 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 #[cfg(exact_accent_roles)]
 pub(crate) mod accents;
+#[cfg(all(exact_native, exact_bottom_bar))]
+pub(crate) mod bottom_bar;
 #[cfg(exact_translate_math)]
 pub(crate) mod offsets;
 mod project;
@@ -261,6 +263,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                         sides,
                     );
                 }
+            }
+            #[cfg(exact_bottom_bar)]
+            if kind == Kind::Scroll {
+                bottom_bar::reserve(&core.reader(), row, node, sides);
             }
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
             if kind == Kind::Scroll
