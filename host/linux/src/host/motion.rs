@@ -18,10 +18,11 @@ use exact_motion::{
 };
 use exact_plan::Plan;
 use exact_schema::StyleId;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What a box can play beside its `transform` list.
-const SLOTS: [Property; 5] = [
+const SLOTS: [Property; 6] = [
+    Property::Visibility,
     Property::Opacity,
     Property::Translate,
     Property::Scale,
@@ -43,15 +44,17 @@ pub type TargetPoses = std::collections::BTreeMap<(u32, u32), [f64; 6]>;
 
 pub struct Motion {
     engine: Engine,
+    /// Only for a page with visibility declarations or keyframes.
+    hidden: Option<Box<BTreeSet<u32>>>,
     /// By node. [`Self::follow`] plays the way there and back.
     pub stated: HashMap<u32, Stated>,
     /// The transitions of each declaration that has some. `None` follows the state.
     declared: HashMap<u32, Option<Transitions>>,
     /// The declarations with a `transform` list, which can have no value at times.
     listed: HashSet<u32>,
-    /// Each value of `animation` whose keyframes have a `transform` list. The engine's own rows
-    /// leave the lists out.
-    turns: HashMap<String, Animations>,
+    /// Each value of `animation` whose keyframes have a `transform` list or `visibility`. Paint rows
+    /// omit those properties.
+    authored: HashMap<String, Animations>,
     /// The generation of each node that declares motion, and the calculation of its `translate`.
     nodes: HashMap<u32, (u32, Calculation)>,
     /// The `transform` list of each box that has one.
@@ -93,7 +96,7 @@ pub(super) fn moves(style: StyleId) -> bool {
 /// Whether a frame shows this property between its two values.
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub(super) fn plays(property: Property) -> bool {
-    SLOTS.contains(&property)
+    property != Property::Visibility && SLOTS.contains(&property)
 }
 
 fn read(value: &exact_plan::Value) -> Result<Transitions, String> {
@@ -108,9 +111,11 @@ impl Motion {
         check: impl Fn(&Transitions) -> Result<(), String>,
     ) -> Result<Option<Self>, String> {
         let moving = |b: exact_plan::BindingsRow| {
-            b.style_id()
-                .is_some_and(|style| moves(style) || style == StyleId::PressScale)
+            b.style_id().is_some_and(|style| {
+                moves(style) || matches!(style, StyleId::PressScale | StyleId::Visibility)
+            })
         };
+        let mut visibility = false;
         #[cfg(feature = "motion-ends")]
         let awaited = exact_core_plan::uses_motion_results(plan);
         #[cfg(not(feature = "motion-ends"))]
@@ -120,8 +125,9 @@ impl Motion {
         }
         let read = |value: &_| read(value).and_then(|list| check(&list).map(|()| list));
         let (mut declared, mut listed) = (HashMap::new(), HashSet::new());
-        let mut turns = HashMap::new();
+        let mut authored = HashMap::new();
         for (declaration, node) in (0..).zip(plan.nodes.iter()) {
+            visibility |= node_bindings(plan, &node).any(|b| b.is_style(StyleId::Visibility));
             if node_bindings(plan, &node).any(|b| b.is_style(StyleId::Transform)) {
                 listed.insert(declaration);
             }
@@ -129,9 +135,14 @@ impl Motion {
                 binding_closed_values(plan, &binding, |value| {
                     let text = transition_text(&value)?;
                     let list = exact_core_plan::named_animations(plan, text)?;
+                    let hides = list
+                        .0
+                        .iter()
+                        .any(|a| a.keyframes.properties().contains(&Property::Visibility));
+                    visibility |= hides;
                     let mut played = list.0.iter();
-                    if played.any(|a| a.keyframes.transforms().next().is_some()) {
-                        turns.insert(text.to_owned(), list);
+                    if hides || played.any(|a| a.keyframes.transforms().next().is_some()) {
+                        authored.insert(text.to_owned(), list);
                     }
                     Some(())
                 });
@@ -152,10 +163,11 @@ impl Motion {
         }
         Ok(Some(Self {
             engine: Engine::new(),
+            hidden: visibility.then(Box::default),
             stated: HashMap::new(),
             declared,
             listed,
-            turns,
+            authored,
             nodes: HashMap::new(),
             lists: HashMap::new(),
             effects: HashMap::new(),
@@ -278,6 +290,7 @@ impl Motion {
         density: (f32, f32),
     ) -> Result<bool, String> {
         let refused = |why| format!("motion: {why:?}");
+        let mut hidden = BTreeSet::new();
         let mut effects = HashMap::with_capacity(self.effects.len());
         let mut nodes = HashMap::with_capacity(self.nodes.len());
         let mut rest = host.snapshot.roots().to_vec();
@@ -293,6 +306,14 @@ impl Motion {
             let (id, generation) = (node.node, node.generation);
             let key = key(id, generation);
             let size = [node.width, node.height];
+            let style = self
+                .hidden
+                .as_ref()
+                .and_then(|_| host.companion.node(id)?.motion.as_deref());
+            let visible = style.and_then(|s| s.visible);
+            if visible == Some(false) {
+                hidden.insert(id);
+            }
             let Some((declaration, paint)) = host.engine.painted_motion(id, size) else {
                 continue;
             };
@@ -311,11 +332,11 @@ impl Motion {
             let turn = paint.rotation.map(|r| r.transform());
             let degrees = turn.and_then(planar_degrees).unwrap_or_default();
             let [entering, _] = paint.animations;
-            let written = (!self.turns.is_empty() && !entering.is_empty())
+            let written = (!self.authored.is_empty() && !entering.is_empty())
                 .then(|| host.engine.painted_style(id, StyleId::Animation))
                 .flatten();
-            let turns = written.and_then(|v| self.turns.get(transition_text(&v)?).cloned());
-            let listed = self.listed.contains(&declaration) || turns.is_some();
+            let authored = written.and_then(|v| self.authored.get(transition_text(&v)?).cloned());
+            let listed = self.listed.contains(&declaration) || authored.is_some();
             let list = match paint.transform_list {
                 Some(list) => TransformList::parse(&list.text)
                     .ok_or_else(|| format!("motion: cannot read transform {:?}", list.text))
@@ -348,7 +369,7 @@ impl Motion {
             // A playing animation keeps the colours that it started with.
             self.engine.set_node_dark(key, Some(palette.dark), false);
             let at_once = self.engine.is_still();
-            let mut animations = turns
+            let mut animations = authored
                 .unwrap_or_else(|| Animations(entering.iter().map(|e| e.animation()).collect()));
             if at_once {
                 crate::end_at_once(&mut animations);
@@ -362,6 +383,12 @@ impl Motion {
             let fill = fill.map_or(0, |paint| paint.background_light);
             let [r, g, b, a] = stated.background.unwrap_or(fill).to_be_bytes();
             let [x, y, z, w] = [px[0], px[1], percent[0], percent[1]].map(f64::from);
+            let visibility = self.hidden.as_ref().map(|_| {
+                (
+                    Property::Visibility,
+                    Value::scalar(f64::from(visible.unwrap_or(true))),
+                )
+            });
             for (property, value) in [
                 (Property::Opacity, Value::scalar(opacity.into())),
                 (Property::Translate, Value::four(x, y, z, w)),
@@ -371,7 +398,10 @@ impl Motion {
                 ),
                 (Property::Rotate, Value::scalar(degrees.into())),
                 (Property::BackgroundColor, Value::rgba8(r, g, b, a)),
-            ] {
+            ]
+            .into_iter()
+            .chain(visibility)
+            {
                 let change = Change {
                     node: key,
                     property,
@@ -412,6 +442,13 @@ impl Motion {
                 }
             }
             let sample = |property| self.engine.sampled_value(key, property).unwrap_or_default();
+            if self.hidden.is_some() {
+                if sample(Property::Visibility).x > 0. {
+                    hidden.remove(&id);
+                } else {
+                    hidden.insert(id);
+                }
+            }
             let at = sample(Property::Translate);
             let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
             let scale = sample(Property::Scale);
@@ -456,9 +493,45 @@ impl Motion {
             }
         }
         self.nodes = nodes;
-        let moved = effects != self.effects;
+        let mut moved = effects != self.effects;
+        if let Some(last) = &mut self.hidden {
+            moved |= **last != hidden;
+            **last = hidden;
+        }
         self.effects = effects;
         Ok(moved)
+    }
+
+    /// Reapply the current sample after a revision rebuilt the page's navigation.
+    pub fn apply_visibility<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        &self,
+        host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+    ) {
+        let Some(hidden) = &self.hidden else {
+            return;
+        };
+        if let Some(sample) = host.navigation.hidden.sample(&host.snapshot, hidden) {
+            let navigation = crate::navigation::Navigation::read_with_hidden(
+                &host.snapshot,
+                &host.companion,
+                host.palette(),
+                sample,
+            );
+            host.install_navigation(navigation);
+        }
+        if host
+            .focus
+            .is_some_and(|id| host.navigation.covered(&host.snapshot, id))
+        {
+            host.set_focus(None);
+        }
     }
 
     #[cfg(feature = "motion-ends")]

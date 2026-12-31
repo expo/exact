@@ -110,6 +110,13 @@ pub(crate) fn wire_recycling(
             "if(row.focus)focusRows.set(node,row.focus);else focusRows.delete(node);",
         )?;
     }
+    if crate::projection::props::image_aliases(plan) {
+        // The new row owns its spelling. A previous row's error cannot trigger a retry.
+        windows.before(
+            "if(node.getAttribute(name)!==s)",
+            "if(name==='$source')continue;if(name==='src')node._source=attrs.$source;",
+        )?;
+    }
     if !crate::expr::Helper::Custom.needed(plan) {
         return Ok(());
     }

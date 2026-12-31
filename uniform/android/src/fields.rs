@@ -136,7 +136,6 @@ impl Fields {
                 source: source(drawing.node),
                 fit: 1,
                 tint: None,
-                extend: 0,
             }))),
             clip: drawing.clip,
             within: drawing.within,

@@ -318,6 +318,8 @@ pub(crate) fn combine_all_modules(
     }
 
     let ts_local_imports = ts.as_ref().is_some_and(|(m, _)| m.local_imports);
+    let ts_client = ts.as_ref().and_then(|(m, _)| m.client.clone());
+    let has_client = ts_client.is_some();
     let mut js = String::new();
     let mut exports = BTreeSet::new();
     let mut extra_modules = Vec::new();
@@ -383,7 +385,7 @@ pub(crate) fn combine_all_modules(
         )
         .unwrap();
         writeln!(js, "export {{$allClose as {}}};", quote(CLOSE)).unwrap();
-    } else if account {
+    } else if account || has_client {
         if let Some((ts_mod, _)) = &ts {
             let ts_rel = ts_mod
                 .asset_path
@@ -405,23 +407,29 @@ pub(crate) fn combine_all_modules(
             objects.push("await $t.create(c)".to_owned());
         }
         let mut close_calls = Vec::new();
+        let mut top_close_calls = Vec::new();
         let mut with_wrap = String::from("f()");
         for mi in 0..compiled_rels.len() {
             writeln!(init, "const $o{mi}=$r{mi}.create();").unwrap();
             objects.push(format!("$o{mi}"));
             close_calls.push(format!("$o{mi}[{}]?.()", quote(CLOSE)));
+            top_close_calls.push(format!("$r{mi}[{}]?.()", quote(CLOSE)));
             with_wrap = format!("$o{mi}[{}](s,()=>({with_wrap}))", quote(WITH));
         }
         writeln!(
             js,
-            "export async function create(c){{{init}return Object.assign({},{{\
+            "function $allClose(){{{};}}\n\
+             export async function create(c){{{init}return Object.assign({},{{\
                 [{}]:()=>{{{};}},\
                 [{}]:(s,f)=>{with_wrap}\
-            }});}}",
+            }});}}\n\
+            export {{$allClose as {}}};",
+            top_close_calls.join(";"),
             objects.join(","),
             quote(CLOSE),
             close_calls.join(";"),
             quote(WITH),
+            quote(CLOSE),
         )
         .unwrap();
     } else {
@@ -523,6 +531,7 @@ pub(crate) fn combine_all_modules(
         exports,
         assets,
         local_imports: ts_local_imports,
+        client: ts_client,
         wasm_paths,
         extra_modules,
         fetch_origins,

@@ -133,6 +133,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
     private var activities: [UInt64: NSObjectProtocol] = [:]
     private var macBgTasks: [String: NSBackgroundActivityScheduler] = [:]
     private var macBgSources: [String: String] = [:]
+    private var macBgCancels: [String: [ObjectIdentifier: ExactBgCancel]] = [:]
     private var memorySource: DispatchSourceMemoryPressure?
   #endif
 
@@ -666,21 +667,51 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
       return base
     }
   #elseif canImport(AppKit)
+    func runTrackedMacBackground(
+      taskId: String, source: String, invoke: @Sendable (String, ExactBgCancel) -> Void
+    ) -> Bool {
+      let cancel = ExactBgCancel()
+      let key = ObjectIdentifier(cancel)
+      let admitted: Bool = lock.withLock {
+        guard !closed else { return false }
+        macBgCancels[taskId, default: [:]][key] = cancel
+        return true
+      }
+      guard admitted else {
+        cancel.close()
+        return false
+      }
+      defer {
+        lock.withLock {
+          macBgCancels[taskId]?.removeValue(forKey: key)
+          if macBgCancels[taskId]?.isEmpty == true {
+            macBgCancels.removeValue(forKey: taskId)
+          }
+        }
+        cancel.close()
+      }
+      invoke(source, cancel)
+      return true
+    }
+
     func macBackgroundOp(
       action: UInt8, taskId: String, source: String, earliestMs: Int64,
-      invoke: @escaping @Sendable (String) -> Void
+      invoke: @escaping @Sendable (String, ExactBgCancel) -> Void
     ) -> String? {
       let recurringKey = "r:\(taskId)"
       let oneShotKey = "o:\(taskId)"
       if action == 3 {
-        let removed: [NSBackgroundActivityScheduler] = lock.withLock {
+        let (removed, cancels): ([NSBackgroundActivityScheduler], [ExactBgCancel]) = lock.withLock {
           macBgSources.removeValue(forKey: taskId)
-          return [
+          let active = macBgCancels.removeValue(forKey: taskId).map { Array($0.values) } ?? []
+          let scheds = [
             macBgTasks.removeValue(forKey: recurringKey),
             macBgTasks.removeValue(forKey: oneShotKey),
           ].compactMap { $0 }
+          return (scheds, active)
         }
         for s in removed { s.invalidate() }
+        for c in cancels { c.trigger() }
         return nil
       }
 
@@ -720,7 +751,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
           return completion(.finished)
         }
         if sched.shouldDefer { return completion(.deferred) }
-        invoke(resolvedSource)
+        _ = self.runTrackedMacBackground(taskId: taskId, source: resolvedSource, invoke: invoke)
         completion(.finished)
       }
       return nil
@@ -733,10 +764,10 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
       defer { lifePusher = nil }
       return lifePusher
     }
-    let (obs, auth, pickers, leases, pendingIos, tasks):
+    let (obs, auth, pickers, leases, pendingIos, tasks, macCancels):
       (
         [NSObjectProtocol], [LAContext], [PickContinuation], [(url: URL, accessed: Bool)],
-        [IosBgTaskState], [Any]
+        [IosBgTaskState], [Any], [ExactBgCancel]
       ) = lock.withLock {
         closed = true
         defer {
@@ -752,19 +783,23 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
           for sched in macBgTasks.values { sched.invalidate() }
           macBgTasks.removeAll()
           macBgSources.removeAll()
+          let cancels = macBgCancels.values.flatMap { $0.values }
+          macBgCancels.removeAll()
           defer { activities.removeAll() }
           let t: [Any] = Array(activities.values)
         #else
           let t: [Any] = []
+          let cancels: [ExactBgCancel] = []
         #endif
         return (
           observers, activeAuth.compactMap(\.context), Array(activePickers.values),
-          Array(activeLeases.values), Array(iosTasks.values), t
+          Array(activeLeases.values), Array(iosTasks.values), t, cancels
         )
       }
     mainCond.lock()
     mainCond.broadcast()
     mainCond.unlock()
+    for c in macCancels { c.trigger() }
     for o in obs { NotificationCenter.default.removeObserver(o) }
     if let pusher { exact_library_life_free(pusher) }
     for ctx in auth { ctx.invalidate() }

@@ -231,6 +231,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "has no touch of VoiceOver to place. Remove `-exact-accessibility-activation-point`",
     },
     AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: exact_core_plan::alert_quit,
+        site: |sites| sites.alert_quit,
+        message: "cannot set Quit behavior for an alert. Remove `-exact-prevents-app-termination`",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::critical_alert,
         site: |sites| sites.severity,
