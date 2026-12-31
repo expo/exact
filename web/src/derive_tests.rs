@@ -932,7 +932,8 @@ fn changing_a_group_keeps_its_equal_rows() {
         r#"type Group = { cards: number[], stamp: number }
 component App:
   state stamp = 0
-  derive groups = range(2).map(g => Group(cards=[g, g * stamp], stamp=stamp))
+  state ids = [0, 1]
+  derive groups = ids.map(g => Group(cards=[g, g * stamp], stamp=stamp))
   action tick:
     stamp = stamp + 1
   view:
@@ -947,12 +948,20 @@ component App:
     let check = |cache| {
         execute(&format!(
             r#"{prelude}{cache}
-let s0=0;
+let s0=0,s1=[0,1];
 const before={expr};
 s0++;
 const after={expr};
 if(before[0][1]!==0||after[0][1]!==1||before[0][0]!==after[0][0])process.exit(1);
-if(before[1][0][1]!==0||after[1][0][1]!==1)process.exit(2);"#
+if(before[1][0][1]!==0||after[1][0][1]!==1)process.exit(2);
+s1=[0,2,1];
+const inserted={expr};
+if(inserted[0]!==after[0]||inserted[1][0][0]!==2||inserted[2]!==after[1])process.exit(3);
+s1=[2,1];
+const removed={expr};
+if(removed.length!==2||removed[0]!==inserted[1]||removed[1]!==inserted[2])process.exit(4);
+s1=[];
+if({expr}.length)process.exit(5);"#
         ))
     };
     assert!(check(for_page(&plan, false, false, false)));
