@@ -172,8 +172,6 @@ On Android devices with certain graphics drivers, including Huawei's, Exact auto
 
 `exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS and Linux (`exact check ios` does not report that build refusal), and on Linux an app with live activities, a query in Rust or signed updates is refused too. On Windows, `exact check` refuses [`-exact-exit-animation`](../../docs/site/pages/platforms/windows.md#move-an-awning) with this renderer.
 
-In an app with this setting, `exact check ios` and `exact check macos` refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads). Both attributes work there with the default renderer, and on Android with either.
-
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
@@ -184,6 +182,7 @@ The app's log names each of these after `The uniform renderer leaves this out:`.
 - **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
 - **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
 - **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
+- **On iOS:** the old picture of an `image` with a `fadeDuration` while the picture of its new `src` fades in. The new one fades in over the `placeholder` or the background.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.
 - **On Linux:** an `image`'s `placeholder` stand-in.

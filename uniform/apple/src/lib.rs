@@ -156,6 +156,11 @@ pub unsafe extern "C" fn exact_uniform_picture(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_arrives(view: *mut c_void, node: u32, seconds: f32) {
+    unsafe { held(view) }.arrives(node, seconds);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_scroll(
     view: *mut c_void,
     node: u32,

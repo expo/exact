@@ -487,9 +487,9 @@ component App:
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-Use both attributes on the web, on Android, and in the default renderer on iOS and macOS. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
+Use both attributes on the web, on iOS and macOS, and on Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
-If you set `"renderer": "uniform"` in `app.json`, `exact check ios` and `exact check macos` refuse both attributes, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes there.
+If you set `"renderer": "uniform"` in `app.json`, the stand-in does not show on Linux. Remove `renderer` to use it there.
 
 ### Layer gradients behind a container
 

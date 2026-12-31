@@ -56,6 +56,9 @@ pub enum Other {
     /// Its `scale` in each direction, in place of its own. A page does not have it: a host that can shows
     /// it by where it draws the element.
     Scale([f32; 2]),
+    /// How far an image's own picture has come over the one that stood in for it. It has the time of
+    /// `fadeDuration` for that when it comes late.
+    Arrival(f32),
 }
 
 impl Look {
@@ -179,7 +182,9 @@ impl Page {
             let changes = self.changes.iter().filter(|change| change.look.alike(look));
             for Change { to, .. } in changes {
                 let to = match (to, look.other) {
-                    (To::Opacity(fade, _), Other::Opacity(by)) => To::Opacity(*fade, byte(by)),
+                    (To::Opacity(fade, _), Other::Opacity(by) | Other::Arrival(by)) => {
+                        To::Opacity(*fade, byte(by))
+                    }
                     (
                         To::Colour(items, _),
                         Other::Background([to, _])

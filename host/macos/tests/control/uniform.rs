@@ -1,5 +1,6 @@
 //! An app that chooses the uniform renderer, in its window (LLP 1172.023.007 D11).
 use super::*;
+use std::io::{Read as _, Write as _};
 
 #[test]
 #[ignore = "drives a hidden development window through its control socket"]
@@ -308,6 +309,37 @@ fn the_uniform_renderer_shows_links_that_appkit_follows() {
 #[test]
 #[ignore = "builds a release app and reads its window while an element is hovered and pressed"]
 fn the_uniform_renderer_shows_an_elements_states() {
+    let picture = |colour: [u8; 3]| {
+        let mut bytes = vec![];
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&colour).unwrap();
+        writer.finish().unwrap();
+        bytes
+    };
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let red = picture([255, 0, 0]);
+    // The picture comes once `?go` is asked for, whichever request is here first.
+    std::thread::spawn(move || {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close";
+        let (mut waiting, mut goes) = (vec![], false);
+        for asked in server.incoming() {
+            let mut asked = asked.unwrap();
+            let mut request = [0; 4096];
+            let length = asked.read(&mut request).unwrap_or(0);
+            goes |= request[..length].windows(3).any(|part| part == b"?go");
+            waiting.push(asked);
+            if !goes {
+                continue;
+            }
+            for mut asked in waiting.drain(..) {
+                let _ = write!(asked, "{head}\r\nContent-Length: {}\r\n\r\n", red.len());
+                let _ = asked.write_all(&red);
+            }
+        }
+    });
     let page = r##"style key:
   background-color="#ffffff"
   color="#000000"
@@ -343,6 +375,7 @@ component Page:
       box testId="slow" position="absolute" left=150 top=50 width=40 height=40 background-color="#ffffff" transition="background-color 2s linear":
         :hover:
           background-color="#000000"
+      image "http://SERVER/red.png" testId="late" placeholder="assets/green.png" fadeDuration=2000 alt="" position="absolute" left=200 top=0 width=40 height=40
       button "Panel" testId="open" popovertarget="panel"
       column id="panel" popover="manual" width=180 height=80:
         button "Mute" testId="mute" press=flip
@@ -351,7 +384,10 @@ component Page:
     let id = json!({"id": "com.example.states", "name": "States"});
     let manifest = json!({"name": "States", "app": id, "renderer": "uniform"});
     std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let page = page.replace("SERVER", &address.to_string());
     std::fs::write(app.path().join("app.contract"), page).unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    std::fs::write(app.path().join("assets/green.png"), picture([0, 255, 0])).unwrap();
     let out = workspace_root().join("target/macos-drawn-states");
     let exercise = include_str!("UniformStates.swift");
     crate::exercise_window(app.path(), &out, "States", exercise, false);

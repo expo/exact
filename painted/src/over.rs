@@ -138,6 +138,7 @@ mod tests {
             source: "star".into(),
             fit: 0,
             tint: None,
+            stand_in: None,
         })));
     }
 

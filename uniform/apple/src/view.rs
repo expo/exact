@@ -23,6 +23,7 @@ use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::{CACurrentMediaTime, CALayer};
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet},
     ffi::c_void,
@@ -516,6 +517,17 @@ impl View {
         changes
     }
 
+    /// Has the picture of an image, which was given late, come over what stood in for it.
+    pub fn arrives(&mut self, node: u32, seconds: f32) {
+        let look = Look::played(node, Other::Arrival(1.));
+        let timing = TimingFunction::Easing(Easing::Linear);
+        let timing = Transition::new(TransitionProperty::All, seconds.into(), timing);
+        let now = CACurrentMediaTime();
+        // Another picture of the image can be on its way.
+        self.courses.turn(&look, false, None, now);
+        self.courses.turn(&look, true, Some(timing), now);
+    }
+
     /// How what a look changes comes and goes. None is at once.
     fn timing(&self, look: &Look) -> Option<Transition> {
         if look.state == State::Held {
@@ -748,6 +760,8 @@ impl View {
                 surface.layers.relabel(&self.gpu);
             }
         }
+        let now = CACurrentMediaTime();
+        self.courses.settle(now);
         let Some(mut surface) = self.surfaces.remove(&top) else {
             return Again::No;
         };
@@ -792,14 +806,20 @@ impl View {
             None => [0, 0],
         };
         let mut page = surface.turning.take();
-        if surface.moves
+        // An image whose picture has come needs the one before it no longer.
+        let has_come =
+            |look: &Look| look.state == State::Played && self.courses.by(look, now).is_none();
+        let come = page.iter().flat_map(|page| &page.changes);
+        let come = come.map(|change| &change.look).any(has_come);
+        if come
+            || surface.moves
             || surface.lowered != Some((scheme, scale))
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
             // The colours of the other scheme are there at once.
             let is_still = surface.shown != Some(scheme) || reduces_motion();
             let course = self.vectors.course.get_mut();
-            course.seek(CACurrentMediaTime(), is_still);
+            course.seek(now, is_still);
             let read = surface.read.as_ref();
             let lowered = read.map(|(read, _)| self.page(read, shift, scheme, scale, surface.idle));
             page = lowered.map(|(page, refused)| {
@@ -812,8 +832,6 @@ impl View {
         }
         if let Some(page) = page {
             surface.apart = page.apart.iter().map(|part| part.node).collect();
-            let now = CACurrentMediaTime();
-            self.courses.settle(now);
             let goes = |look: &Look| self.courses.by(look, now);
             let mut looks = page.changes.iter().map(|change| &change.look);
             let turns = looks.any(|look| goes(look).is_some());
@@ -911,6 +929,12 @@ impl View {
         idle: bool,
     ) -> (Page, Vec<String>) {
         let (pictures, vectors) = (&self.pictures, &self.vectors);
+        let mut looks = Cow::Borrowed(&self.looks[..]);
+        if self.courses.played().next().is_some() {
+            let looks = looks.to_mut();
+            looks.extend(self.courses.played());
+            looks.sort_by_key(|look| look.node);
+        }
         let mut clippers = read.clippers.clone();
         for clipper in &mut clippers {
             let scroller = self.scrollers.get(&clipper.node);
@@ -939,7 +963,7 @@ impl View {
                 scheme,
                 scale,
                 by,
-                looks: &self.looks,
+                looks: &looks,
                 lines: &self.lines,
                 colours: Colours { of: &of, all },
             },

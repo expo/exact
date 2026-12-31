@@ -168,32 +168,6 @@ fn renderer_checks_follow_the_selected_host() {
     );
 }
 
-#[test]
-fn apple_image_arrivals_need_the_platform_renderer() {
-    for (attr, name) in [
-        (r#"placeholder="assets/thumb.png""#, "`placeholder`"),
-        ("fadeDuration=250", "`fadeDuration`"),
-    ] {
-        let image = format!("      image \"assets/large.png\" alt=\"\" {attr}\n");
-        let app = App::new("uniform", &image);
-        let path = app.page();
-        let source = std::fs::read_to_string(&path).unwrap();
-        let mut session = contract::CompileSession::new();
-        for host in ["ios", "macos"] {
-            let report = session.check_path_source_for_target(&path, &source, Some(host));
-            assert!(
-                report
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.error.message.contains(name)
-                        && d.error.message.contains("Remove `renderer`")),
-                "{host} {attr}: {:?}",
-                report.diagnostics
-            );
-        }
-    }
-}
-
 /// A list with one row, a button.
 fn row(attrs: &str, inside: &str) -> String {
     format!(

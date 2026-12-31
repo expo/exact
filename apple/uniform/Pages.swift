@@ -178,6 +178,12 @@ typealias UniformFont =
     if !applying { link?.isPaused = false }
   }
 
+  /// Has the picture of an image, which is given late, come over the one that stood in for it.
+  func arrives(_ node: UInt32, in seconds: Float) {
+    exact_uniform_arrives(view, node, seconds)
+    link?.isPaused = false
+  }
+
   /// Shows the scene that was applied, in the pages and sheets that are up.
   func show() {
     applying = false
