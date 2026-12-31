@@ -8,7 +8,8 @@ use crate::no_std_prelude::*;
 use exact_layout::*;
 
 const BASELINE_SCAN: usize = 16;
-/// In a scroll container. Where it finds none, all rows are laid out.
+/// In a scroll container. All rows of a list more than twice as long are laid out where it finds
+/// none.
 const SCROLL_BASELINE_SCAN: usize = 1024;
 
 #[inline]
@@ -650,6 +651,9 @@ impl Resuming for Resume {
                 let width = own.clamp(0, sizes.fit(child_space.available[0]));
                 child_space.fixed[0] = Some((width, Definite(true)));
                 child_space.available[0] = Available::Definite(width);
+                if cs.display.is_grid_like() {
+                    child_space.auto_inline = AutoInline::FitContent;
+                }
                 let question = Question {
                     node: ask.node,
                     solver: super::solver(cs),

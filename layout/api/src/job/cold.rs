@@ -277,7 +277,7 @@ pub struct ColdContext<'a> {
     patches: bool,
     bookmarks: bool,
     registry: &'a SolverRegistry,
-    state: &'a mut JobState,
+    pub(crate) state: &'a mut JobState,
     work: &'a mut Work,
     general: Option<&'a General<'a>>,
     #[cfg(debug_assertions)]
@@ -761,19 +761,6 @@ impl<'a> ColdContext<'a> {
     #[inline]
     pub fn has_rows(&self, node: NodeKey) -> bool {
         self.state.bookmarks.get(&node).is_some()
-    }
-
-    /// Whether the general solver places the rows of a long scrolled list as they are, but for those
-    /// that an edit changed.
-    pub fn keeps_rows(
-        &self,
-        tree: &dyn LayoutTree,
-        (node, info): (NodeKey, &NodeInfo<'_>),
-        space: &ConstraintSpace,
-    ) -> bool {
-        let rows = info.children.len();
-        rows >= 16 && self.state.keeps_rows(tree, (node, info), space)
-            || rows >= 8 && self.state.keeps_other_rows((node, info), space)
     }
 
     /// Whether `fragment`, which `prev` placed for `node`, holds a layout that a boundary has

@@ -443,8 +443,13 @@ impl crate::job::JobState {
         node: NodeKey,
         same_space: impl FnOnce(SpaceId) -> bool,
     ) -> bool {
+        // Only a scroll container is asked while a newer record of it can wait.
+        let recorded = match mark.scroll {
+            Some(_) => self.written(node),
+            None => self.caches.observation(&node),
+        };
         mark.first != usize::MAX
-            && self.written(node).is_some_and(|obs| {
+            && recorded.is_some_and(|obs| {
                 obs.accepted() == Some(mark.fragment) && obs.run_serial == mark.serial
             })
             && same_space(self.arena.with(mark.fragment, |f| f.key.0))
@@ -463,6 +468,21 @@ impl crate::job::JobState {
         }
         let last = (self.arena).space(self.arena.with(mark.fragment, |f| f.key.0));
         (last.fixed[0], last.available[0]) == (next.fixed[0], next.available[0])
+    }
+}
+
+impl ColdContext<'_> {
+    /// Whether the general solver places the rows of a long scrolled list as they are, but for those
+    /// that an edit changed.
+    pub fn keeps_rows(
+        &self,
+        tree: &dyn LayoutTree,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> bool {
+        let rows = info.children.len();
+        rows >= 16 && self.state.keeps_rows(tree, (node, info), space)
+            || rows >= 8 && self.state.keeps_other_rows((node, info), space)
     }
 }
 
