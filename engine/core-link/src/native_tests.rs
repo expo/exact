@@ -463,8 +463,8 @@ fn android_links_refuse_missing_canvas_effects() {
             r#"transform-origin="top left" scale=1.2 transition="translate 1s""#,
             "translate",
         ),
-        (r#"transition="all 1s, translate 0s, rotate 0s""#, "opacity"),
-        (r#"transition="all 1s, translate 0s, opacity 0s""#, "rotate"),
+        (r#"transition="all 1s""#, "visibility"),
+        (r#"transition="rotate 1s steps(2)""#, "rotate"),
         (
             r#"transition=(on ? "opacity 2s steps(2)" : "none")"#,
             "opacity",

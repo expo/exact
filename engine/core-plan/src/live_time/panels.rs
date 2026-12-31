@@ -1,7 +1,7 @@
 //! The authored target stays in the graph. The scene column carries the value
 //! presented at this instant, so paint and input cannot observe different phases.
 use super::*;
-use crate::visibility::{timed_list, timing, word, VISIBILITY_COLUMN};
+use crate::visibility::{changing_panel, timing, word, VISIBILITY_COLUMN};
 use crate::vocab::StyleId;
 use exact_core::scene_delta::{
     columns::{Kind, Value},
@@ -36,7 +36,7 @@ impl Panels {
         let mut timings = BTreeMap::new();
         for (index, node) in p.nodes.iter().enumerate() {
             let declaration = index as u32;
-            if let Some(b) = timed_list(p, &node) {
+            if let Some(b) = changing_panel(p, &node) {
                 let fixed = crate::literal_value(p, &b).is_some();
                 crate::binding_closed_values(p, &b, |v| {
                     // Only none cancels a running change. A list without a delay

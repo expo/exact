@@ -508,3 +508,46 @@ fn apple_visibility_cannot_complete_as_a_layer_animation() {
         }
     }
 }
+
+#[test]
+fn android_visibility_drawer_reads_motion_preferences() {
+    let plan = contract::compile(r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden") translate=(open ? "0 0" : "100px 0") transition=(open ? "translate 600ms" : "translate 600ms, visibility 0s 600ms")
+"#).unwrap();
+    crate::emit_android(&plan).unwrap();
+    assert_eq!(super::answer(&plan, "--has-reduced-motion"), Some(true));
+}
+
+#[test]
+fn android_visibility_constant_needs_no_clock() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column visibility="visible" transition="all 600ms"
+"#,
+    )
+    .unwrap();
+    let links = crate::emit_android(&plan).unwrap();
+    assert!(!links.contains(exact_plan::code_links::VISIBILITY_MOTION));
+    assert!(!links.contains(exact_plan::code_links::LIVE_TIME));
+    assert_eq!(super::answer(&plan, "--has-reduced-motion"), Some(false));
+}
+
+#[test]
+fn android_visibility_all_keeps_rotation_when_transform_is_immediate() {
+    use exact_core_plan::{presentation::resolve_for, AdmissionHost};
+    let plan = contract::compile(r#"component App:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden") rotate=(open ? "90deg" : "0deg") transition="all 600ms, transform 0s"
+"#).unwrap();
+    crate::emit_android(&plan).unwrap();
+    let policies = resolve_for(
+        &plan,
+        Some(crate::open_colours::android),
+        AdmissionHost::AndroidCanvas,
+    );
+    assert_eq!(policies[0].1.rotate.duration, 0.6);
+}

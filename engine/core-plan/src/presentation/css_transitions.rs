@@ -12,9 +12,7 @@ impl CssList {
     // The scene clock owns visibility. Keep it in the choice key even when
     // the two lists give the layer exactly the same timings.
     pub(super) fn layer(&self) -> impl Iterator<Item = &(u32, TransitionTiming)> {
-        self.0
-            .iter()
-            .filter(|(bit, _)| !cfg!(exact_visibility_motion) || *bit != VISIBILITY)
+        self.0.iter().filter(|(bit, _)| *bit != VISIBILITY)
     }
 
     pub(super) fn compatible(&self, other: &Self) -> bool {
@@ -121,7 +119,8 @@ fn declaration(value: &Value, canvas: bool) -> Option<Declaration> {
         }
         let timing = Presentation::timing(&row)?;
         if canvas && row.property == TransitionProperty::All {
-            // A transform list has a separate player. Admission checks it separately.
+            // A later all supersedes any explicit transform timing.
+            timings.remove(&LIST_TRANSITION);
             for property in [
                 Property::Scale,
                 Property::Opacity,
@@ -139,6 +138,15 @@ fn declaration(value: &Value, canvas: bool) -> Option<Declaration> {
                 }
                 timings.insert(VISIBILITY, timing);
             }
+            continue;
+        }
+        // An immediate transform must leave the shared clock to rotate.
+        if canvas
+            && row.property == TransitionProperty::Transform
+            && !row.starts()
+            && timings.contains_key(&128)
+        {
+            timings.remove(&LIST_TRANSITION);
             continue;
         }
         if immediate && row.property == TransitionProperty::Property(Property::Visibility) {

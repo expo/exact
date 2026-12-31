@@ -378,9 +378,13 @@ fn link_product<const EMIT: bool>(
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }
-    let timed_panel = (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-        || visible && host == AdmissionHost::AndroidCanvas)
-        && exact_core_plan::visibility::timed(p);
+    let timed_panel = match host {
+        AdmissionHost::UIKit | AdmissionHost::AppKit => exact_core_plan::visibility::timed(p),
+        AdmissionHost::AndroidCanvas => {
+            visible && exact_core_plan::visibility::has_changing_panel(p)
+        }
+        _ => false,
+    };
     if any || timed_panel {
         out.push_str(exact_plan::code_links::VISIBILITY_MOTION);
     }
