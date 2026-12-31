@@ -611,6 +611,22 @@ static inline exact_view exact_slab_buf_into_direct_view_(exact_slab_buf_ *b) {
     return v;
 }
 
+static inline bool exact_str_into_direct_view_(exact_str s, exact_view *out) {
+    if (!out) return false;
+    if (s.len == 0) {
+        out->handle = 0;
+        out->bytes.data = NULL;
+        out->bytes.length = 0;
+        return true;
+    }
+    if (!s.data || !exact_utf8_valid_((const uint8_t *)s.data, s.len)) return false;
+    exact_slab_buf_ *buf = exact_slab_buf_alloc_(s.len);
+    if (!buf) return false;
+    memcpy(buf->bytes, s.data, s.len);
+    *out = exact_slab_buf_into_direct_view_(buf);
+    return true;
+}
+
 static inline void exact_drop_view_impl_(uint64_t handle) {
     if (handle != 0) exact_slab_buf_release_((exact_slab_buf_ *)(uintptr_t)handle);
 }

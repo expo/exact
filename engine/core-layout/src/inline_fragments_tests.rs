@@ -32,8 +32,12 @@ impl Shaper for Square {
     }
 }
 
-/// A baseline is rounded down to 1/64 and an ascent up.
-const TOP: f32 = -1. / 64.;
+/// A baseline is rounded down to 1/64 and an ascent up. AppKit has whole pixels.
+const TOP: f32 = if cfg!(exact_host_appkit) {
+    0.
+} else {
+    -1. / 64.
+};
 
 /// Its left, right and top and whether it has the start and the end of the run.
 fn edges(f: &RunFragment) -> (f32, f32, f32, bool, bool) {
@@ -60,18 +64,23 @@ fn runs_stand_on_each_line_in_the_height_of_their_own_font() {
     assert_eq!(placed[1].0, strong);
     // The strong text's ascent is 25.6, that of the others is 12.8. Both are rounded up to 1/64.
     // A line's height is rounded up too, so the second line starts at 16 + 1/64.
-    let top = 16. + 1. / 64. + TOP;
+    // AppKit rounds to whole pixels: ascents of 26 and 13 in a line that starts at 16.
+    let [height, large, apart, below] = match cfg!(exact_host_appkit) {
+        true => [16., 32., 13., 0.],
+        false => [1025. / 64., 2049. / 64., 819. / 64., 1. / 64.],
+    };
+    let top = 16. + below + TOP;
     let [first, second] = &placed[0].1[..] else {
         panic!("{placed:?}")
     };
     assert_eq!(edges(first), (64., 112., TOP, true, false));
-    assert_eq!(edges(second), (0., 144., top + 819. / 64., false, true));
-    assert_eq!([first.height, second.height], [1025. / 64.; 2]);
+    assert_eq!(edges(second), (0., 144., top + apart, false, true));
+    assert_eq!([first.height, second.height], [height; 2]);
     let [only] = &placed[1].1[..] else {
         panic!("{placed:?}")
     };
     assert_eq!(edges(only), (0., 96., top, true, true));
-    assert_eq!(only.height, 2049. / 64.);
+    assert_eq!(only.height, large);
     let alone = session.run_fragments(text, &|id| id == strong).unwrap();
     assert_eq!(alone, placed[1..]);
 }

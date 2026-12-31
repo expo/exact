@@ -482,6 +482,7 @@ import Foundation
     let mut swiftc = strings(&["swiftc", "-parse-as-library", "-swift-version", "5", "-I"]);
     swiftc.extend([path(dir), "-I".into(), path(&include)]);
     swiftc.extend(["-import-objc-header".into(), path(&bridge), path(&carrier)]);
+    swiftc.push(path(&apple.join("transport/RequestProof.swift")));
     swiftc.extend([path(&harness), path(&stub_o), "-o".into(), bin.clone()]);
     run("xcrun", &swiftc).unwrap();
     let out = run(&bin, &[path(dir)]).unwrap();

@@ -22,6 +22,8 @@ sealed class Value {
     class KeptTable internal constructor(val kept: Kept) : Value()
     /** Auto-kept typed table passed through without copying via `EXACT_ANSWER_HANDLE`. */
     class AutoHeldTable internal constructor(internal val hold: PlatformAutoHold) : Value()
+    /** Sentinel returned by stream sources so Exact omits `WORK_ANSWER` and lets the stream drive output. */
+    data object StreamDone : Value()
 
     val text: String?
         get() = (this as? Text)?.value
@@ -102,7 +104,7 @@ sealed class Value {
                 }
                 return true
             }
-            is Table, is TableHandle, is KeptTable, is AutoHeldTable -> return false
+            is Table, is TableHandle, is KeptTable, is AutoHeldTable, StreamDone -> return false
         }
     }
 
@@ -165,10 +167,13 @@ sealed class Value {
 }
 
 /** Growable little-endian byte buffer used to encode values and work batches. */
-class ByteBuilder(initialCapacity: Int = 256) {
-    internal var data = ByteArray(initialCapacity.coerceAtLeast(16))
-        private set
-    var size: Int = 0
+class ByteBuilder private constructor(
+    internal var data: ByteArray,
+    size: Int,
+) {
+    constructor(initialCapacity: Int = 256) : this(ByteArray(initialCapacity.coerceAtLeast(16)), 0)
+
+    var size: Int = size
         private set
 
     fun clear() {
@@ -177,6 +182,10 @@ class ByteBuilder(initialCapacity: Int = 256) {
 
     fun truncate(newSize: Int) {
         if (newSize in 0..size) size = newSize
+    }
+
+    internal fun advance(delta: Int) {
+        size += delta
     }
 
     fun ensure(extra: Int) {
@@ -236,7 +245,103 @@ class ByteBuilder(initialCapacity: Int = 256) {
         size += src.size
     }
 
+    /** Encodes [value] directly as UTF-8 into this buffer without intermediate allocations. Returns `true` iff every emitted byte is ASCII (< 0x80). */
+    internal fun putUtf8AndCheckAscii(value: String): Boolean {
+        val len = value.length
+        if (len == 0) return true
+        ensure(len)
+        val dst = data
+        var p = size
+        var i = 0
+        while (i < len) {
+            val ch = value[i].code
+            if (ch < 0x80) {
+                dst[p++] = ch.toByte()
+                i++
+            } else {
+                size = p
+                putUtf8Tail(value, i)
+                return false
+            }
+        }
+        size = p
+        return true
+    }
+
+    private fun putUtf8Tail(value: String, startIndex: Int) {
+        val len = value.length
+        ensure((len - startIndex) * 3)
+        val dst = data
+        var p = size
+        var i = startIndex
+        while (i < len) {
+            val ch = value[i].code
+            if (ch < 0x80) {
+                dst[p++] = ch.toByte()
+                i++
+            } else if (ch < 0x800) {
+                dst[p++] = (0xc0 or (ch ushr 6)).toByte()
+                dst[p++] = (0x80 or (ch and 0x3f)).toByte()
+                i++
+            } else if (ch in 0xd800..0xdbff && i + 1 < len) {
+                val low = value[i + 1].code
+                if (low in 0xdc00..0xdfff) {
+                    val cp = 0x10000 + ((ch - 0xd800) shl 10) + (low - 0xdc00)
+                    dst[p++] = (0xf0 or (cp ushr 18)).toByte()
+                    dst[p++] = (0x80 or ((cp ushr 12) and 0x3f)).toByte()
+                    dst[p++] = (0x80 or ((cp ushr 6) and 0x3f)).toByte()
+                    dst[p++] = (0x80 or (cp and 0x3f)).toByte()
+                    i += 2
+                } else {
+                    dst[p++] = 0xef.toByte()
+                    dst[p++] = 0xbf.toByte()
+                    dst[p++] = 0xbd.toByte()
+                    i++
+                }
+            } else if (ch in 0xd800..0xdfff) {
+                dst[p++] = 0xef.toByte()
+                dst[p++] = 0xbf.toByte()
+                dst[p++] = 0xbd.toByte()
+                i++
+            } else {
+                dst[p++] = (0xe0 or (ch ushr 12)).toByte()
+                dst[p++] = (0x80 or ((ch ushr 6) and 0x3f)).toByte()
+                dst[p++] = (0x80 or (ch and 0x3f)).toByte()
+                i++
+            }
+        }
+        size = p
+    }
+
     fun toByteArray(): ByteArray = data.copyOf(size)
+
+    internal companion object {
+        fun wrap(backing: ByteArray, initialSize: Int): ByteBuilder = ByteBuilder(backing, initialSize)
+    }
+}
+
+/** Exact UTF-8 byte length of [value] matching [String.encodeToByteArray] without allocation. */
+fun utf8ByteLength(value: String): Int {
+    val len = value.length
+    var bytes = 0
+    var i = 0
+    while (i < len) {
+        val ch = value[i].code
+        if (ch < 0x80) {
+            bytes += 1
+            i++
+        } else if (ch < 0x800) {
+            bytes += 2
+            i++
+        } else if (ch in 0xd800..0xdbff && i + 1 < len && value[i + 1].code in 0xdc00..0xdfff) {
+            bytes += 4
+            i += 2
+        } else {
+            bytes += 3
+            i++
+        }
+    }
+    return bytes
 }
 
 /** Sequential little-endian reader implemented directly over host buffers with no extra copy. */

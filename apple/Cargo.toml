@@ -186,7 +186,7 @@ exact-service-secrets = { path = "../services/secrets", features = ["memory-keys
 exact-service-sockets = { path = "../services/sockets" }
 exact-service-timers = { path = "../services/timers" }
 exact-service-files = { path = "../services/files" }
-exact-library-session = { path = "../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh"] }
+exact-library-session = { path = "../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh", "host-load"] }
 exact-apple-keychain = { path = "keychain", features = ["native-services"] }
 tempfile = "3"
 socket2 = "0.6"

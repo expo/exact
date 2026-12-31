@@ -428,6 +428,7 @@ pub fn enable_plan_updates(links: &mut String) {
         ACCENT_ROLES,
         THEME_MODES,
         VISIT_VISIBLE,
+        CODE_SHAPES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -517,6 +518,9 @@ pub(super) fn read_values(
 
 pub(super) fn body_links(p: &Plan, session: bool, any: bool) -> Result<String, String> {
     let mut out = String::from(exact_plan::code_links::header(any || p.needs_code_paging()));
+    if any || p.shares_code_shapes() {
+        out.push_str(exact_plan::code_links::CODE_SHAPES);
+    }
     let mut bodies = BTreeSet::new();
     if session {
         p.each_step_body(&mut |row| {
