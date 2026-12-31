@@ -94,8 +94,8 @@ pub fn run_app_code<const HTTP: bool>(commands: bool) -> Result<(), String> {
     )
 }
 
-/// The program that an app with the clipboard builds for itself. `identity` is the digest of its
-/// package.
+/// The program that an app with the clipboard or the login item builds for itself. `identity` is
+/// the digest of its package.
 #[cfg(feature = "providers")]
 pub(in crate::desktop) fn run_linked(
     identity: [u8; 32],

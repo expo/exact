@@ -263,6 +263,7 @@ mod tests {
             source: "a".into(),
             fit: 0,
             tint: None,
+            stand_in: None,
         };
         let page = made(Drawing {
             figure: Some(Box::new(Figure::Picture(picture))),

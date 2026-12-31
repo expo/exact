@@ -1006,7 +1006,7 @@ impl CoreArchivePlan {
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.visibility =
-            mask & exact_core_plan::HIDDEN_TEXT != 0 && exact_core_link::canvas_visibility(plan);
+            mask & exact_core_plan::HIDDEN_TEXT != 0 && exact_core_link::apple_visibility(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
     }

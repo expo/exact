@@ -1159,7 +1159,7 @@ impl LayoutJob {
             self.state.txn.moved = true;
             // Another root may record its layouts, and it would reuse these answers.
             if !self.state.deferred.roots.is_empty() {
-                self.drop_answers_below(key);
+                self.drop_answers_below(key, true);
             }
             self.forget_parent_run(key, old_parent);
             self.leaves_containing_blocks(key);

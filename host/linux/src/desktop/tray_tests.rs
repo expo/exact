@@ -1,5 +1,5 @@
 use super::*;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const APP: &str = r#"routes nav:
   home "/"
@@ -275,10 +275,16 @@ fn windows() -> usize {
 /// Set in a process that launches the app again, to its `--url` or to nothing.
 const AGAIN: &str = "EXACT_TRAY_AGAIN";
 
-/// The URL that this process was launched with.
+/// The argument of an app that the login starts.
+const LOGIN: &str = "--exact-login";
+
+/// How this process was launched: with a URL, by the login or with nothing.
 fn entry() -> LaunchUrl {
     let args = std::env::var_os(AGAIN).filter(|args| !args.is_empty());
-    let args = args.map_or(vec![], |path| vec!["--url".into(), path]);
+    let args = args.map_or(vec![], |arg| match arg == LOGIN {
+        true => vec![arg],
+        false => vec!["--url".into(), arg],
+    });
     LaunchUrl::split(&args).unwrap().0
 }
 
@@ -475,7 +481,10 @@ fn with_panel(operate: impl FnOnce(&glib::MainContext) + Send + 'static, run: im
     run();
     panel.join().unwrap();
     // The next launch opens a window of its own.
-    assert!(Launches::first(false).unwrap().unwrap().is_some());
+    assert!(Launches::first(&LaunchUrl::default())
+        .unwrap()
+        .unwrap()
+        .is_some());
 }
 
 #[test]
@@ -761,6 +770,11 @@ component Notebook:
         for note in notes:
           text note.title height=48
 "#;
+
+// Its app copies nothing, so its presenter links no clipboard.
+#[cfg(all(feature = "login-item", not(feature = "clipboard")))]
+#[path = "tray_tests/login.rs"]
+pub(in crate::desktop) mod login;
 
 #[cfg(feature = "origin")]
 #[test]

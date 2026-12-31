@@ -168,6 +168,11 @@ pub trait Native {
     #[cfg(feature = "drawn-elsewhere")]
     fn shows(&mut self, _id: u32, _kind: Kind, _seen: Rect, _hides: bool) {}
 
+    /// Tells one that composes that a sticky box shows at `to`, and not at `from`, where its scroller has it. Both
+    /// are how far its top is from the window's.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn sticks(&mut self, _id: u32, _from: f32, _to: f32) {}
+
     /// Whether the delegate shows a node otherwise under the pointer.
     #[cfg(feature = "drawn-elsewhere")]
     fn hovers(&self, _id: u32) -> bool {
