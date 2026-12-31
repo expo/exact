@@ -209,7 +209,8 @@ list-seek = ["exact-core-engine/display-list-seek"]
 shortcut-menu = ["exact-core-engine/shortcut-menu"]
 # `contextmenu` and `contextPopover` in a GTK window.
 context-menus = ["desktop", "shortcut-menu", "exact-engine-origin?/context-input", "exact-linux-api/context-menus"]
-status-item = []
+# Its menu opens a picker unless that is read-only, which `form-controls` tells.
+status-item = ["exact-core-engine/form-controls"]
 # A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so
 # the lock files of the provider SDK stay as they are.
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]

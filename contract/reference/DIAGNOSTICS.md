@@ -10450,7 +10450,7 @@ Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
-Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Linux desktops show buttons without a text field. iOS, macOS and Windows show one.
+Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Only iOS, macOS and Windows put a text field in a reminder.
 The web cannot load `exact:secrets`, because every script of a page can read what the page stores. Remove the import. Let your server keep the login in an HttpOnly cookie.
 Use … from … on … in a standalone app without ….
 Use … with scheduleLocal in the same app.
