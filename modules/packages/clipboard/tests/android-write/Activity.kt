@@ -6,7 +6,7 @@ import android.content.Intent
 
 class Activity : Context() {
     val window = android.view.Window()
-    val mainExecutor = java.util.concurrent.Executor { it.run() }
+    var mainExecutor = java.util.concurrent.Executor { it.run() }
     var focused = true
         set(value) {
             field = value

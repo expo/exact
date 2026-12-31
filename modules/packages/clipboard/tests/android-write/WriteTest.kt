@@ -8,6 +8,7 @@ import android.view.Choreographer
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
+import exact.modules.exact_clipboard.clipboardKinds
 import exact.modules.exact_clipboard.writeClipboardText
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -79,6 +80,33 @@ internal fun checkLink(url: String, title: String?, html: String?, error: String
     check(clip.description.label == title?.takeIf { it.isNotEmpty() })
     check(clip.description.hasMimeType("text/uri-list"))
     check(clip.getItemAt(0).text == url && clip.getItemAt(0).htmlText == html)
+}
+
+private fun retirement() {
+    val failures = mutableListOf<String>()
+    for (phase in listOf("before call", "queued", "unfocused", "focused", "detached")) {
+        val host = Activity()
+        val main = ArrayDeque<Runnable>()
+        host.mainExecutor = java.util.concurrent.Executor { main.add(it) }
+        host.focused = phase != "unfocused"
+        val view = host.window.decorView
+        val context = ExactModuleContext(androidContext = host, postMainHook = { it() })
+        val done = CompletableFuture<Result<Unit>>()
+        val observe: suspend () -> Unit = { clipboardKinds(context) {} }
+        if (phase == "before call") context.retire()
+        observe.startCoroutine(Continuation(EmptyCoroutineContext) { done.complete(it) })
+        if (phase == "queued") context.retire()
+        while (main.isNotEmpty()) main.removeFirst().run()
+        if (phase == "detached") view.reattach()
+        worker.submit { context.close() }.get(1, TimeUnit.SECONDS)
+        if (phase == "focused" && done.isDone) failures.add("cleanup ran on the worker")
+        while (main.isNotEmpty()) main.removeFirst().run()
+        done.get(1, TimeUnit.SECONDS).exceptionOrNull()?.let { failures.add("$phase: $it") }
+        if (host.clipboard.listener != null || view.viewTreeObserver.observer != null) {
+            failures.add("$phase: listener leaked")
+        }
+    }
+    check(failures.isEmpty()) { failures }
 }
 
 private fun kinds() {
@@ -154,8 +182,10 @@ fun main() {
         Build.VERSION.SDK_INT = api
         text("a".repeat(fits)).getOrThrow()
         text("😀".repeat(LIMIT / 4)).getOrThrow()
+        link("exact-app:open", "a".repeat(fits - "exact-app:open".length)).getOrThrow()
         text("kept").getOrThrow()
         val refused = listOf(
+            link("exact-app:open", "a".repeat(fits)),
             text("a".repeat(fits + 1)),
             text("é".repeat(LIMIT / 2 + 1)),
             text("😀".repeat(LIMIT / 4 + 1)),
@@ -172,6 +202,7 @@ fun main() {
         check(clip.getItemAt(0).text == "kept") { "a refused write changed the clipboard" }
     }
 
+    retirement()
     check(html("late", before = { it.retire() }).isFailure) { "an ended call wrote" }
     check(html("hidden", before = { it.stopped = true }).isFailure) { "an app in the background wrote" }
     check(clip.getItemAt(0).text == "kept")

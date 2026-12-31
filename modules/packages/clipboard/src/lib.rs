@@ -479,7 +479,7 @@ pub fn schema() -> ModuleSchema {
                     },
                 ],
                 result: TypeRef::Unit,
-                errors: vec!["INVALID_URL".into(), "PAYLOAD_TOO_LARGE".into()],
+                errors: vec!["INVALID_URL".into(), "PAYLOAD_TOO_LARGE".into(), TOO_LARGE.into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,

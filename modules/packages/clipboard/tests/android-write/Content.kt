@@ -39,7 +39,7 @@ class ClipboardManager {
         check(Thread.currentThread().name != "main") { "wrote on the main thread" }
         val item = value.getItemAt(0)
         val width = if (Build.VERSION.SDK_INT < 30) Charsets.UTF_16LE else Charsets.UTF_8
-        val sent = listOfNotNull(item.text, item.htmlText).sumOf { it.toString().toByteArray(width).size }
+        val sent = listOfNotNull(value.description.label, item.text, item.htmlText).sumOf { it.toString().toByteArray(width).size }
         check(sent < (1 shl 20)) { "data parcel size $sent bytes" }
         clip = value
         primaryClipDescription = value.description

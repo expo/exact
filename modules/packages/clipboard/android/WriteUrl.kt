@@ -5,6 +5,8 @@ import android.os.TransactionTooLargeException
 import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 
+private val scheme = Regex("[A-Za-z][A-Za-z0-9+.-]*")
+
 private fun escaped(value: String) = buildString {
     for (char in value) when (char) {
         '&' -> append("&amp;")
@@ -20,7 +22,7 @@ private fun escaped(value: String) = buildString {
 /** The URI list is text. Passing a content URI as Item.uri could grant access to a file. */
 internal suspend fun writeUrl(context: ExactModuleContext, url: String, title: String?) {
     val colon = url.indexOf(':')
-    if (colon <= 0 || colon == url.lastIndex || !url.take(colon).matches(Regex("[A-Za-z][A-Za-z0-9+.-]*")) ||
+    if (colon <= 0 || colon == url.lastIndex || !scheme.matches(url.take(colon)) ||
         url.any { it <= ' ' || it == '\u007f' }
     ) {
         throw ExactCallFailure("INVALID_URL", "Use an absolute address without spaces or control characters")
