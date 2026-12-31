@@ -697,7 +697,7 @@ final class SessionView: SessionViewBase {
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
     case 2, 60:
-      if routeSheets.holdFocus(self, arg, selectAll: kind == 60) { return }
+      if routeSheets.holdFocus(self, arg, kind: kind) { return }
       if kind == 60 {
         selectMacFieldText(self, arg)
       } else {

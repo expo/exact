@@ -11,6 +11,9 @@ component App:
   action search:
     searches = searches + 1
     focus("collection")
+  action returnFind:
+    nav = back(nav)
+    openFind("body")
   action compose:
     nav = push(nav, "/compose")
   view:
@@ -35,3 +38,4 @@ component App:
         if e.name == "compose":
           column navigationKey=`${e.id}` position="absolute" inset=0:
             textarea bind=note -exact-find=true aria-label="Draft" testId="sheet" height=120 width=300
+            button "Return and find" press=returnFind testId="return"

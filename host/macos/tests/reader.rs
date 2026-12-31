@@ -424,6 +424,16 @@ fn editor_find_links_without_a_frame() {
             );
             assert!(!swift.contains("as? ExactWebViewReader)?.reload()"));
             assert!(!swift.contains("class FindReader"));
+            let mut world = selected.archive_plan;
+            world.worlds = true;
+            let args =
+                exact_apple_tool::build::core_archive_recipe("out", &world, Some("links.rs"))
+                    .unwrap();
+            assert!(args.iter().any(|a| a.contains("exact_apple_world")));
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_document_commands")),
+                used
+            );
         }
         if used {
             let error = admit_plan(&plan, dir.path(), true).unwrap_err();
@@ -959,4 +969,26 @@ fn a_reader_fetches_only_visible_images_and_drops_cancelled_reads() {
     ] {
         assert!(!run_reader(program, &others, fault), "{fault:?}");
     }
+}
+
+#[test]
+fn dynamic_open_find_needs_a_searchable_target() {
+    let plan = contract::compile(
+        r#"component App:
+  state target = "body"
+  action search:
+    openFind(target)
+  view:
+    button "Find" press=search
+"#,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let errors = admit_plan(&plan, dir.path(), false).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key.as_deref() == Some("command.openFind")
+                && e.message.contains("-exact-find"))
+    );
 }

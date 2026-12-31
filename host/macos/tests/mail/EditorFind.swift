@@ -51,6 +51,10 @@ extension ExactMacAppDelegate {
     query.insertText("needle", replacementRange: query.selectedRange())
     let last = NSRange(location: note.utf16.count - 5, length: 6)
     until("first") { query.string == "needle" && area.visibleRect.minY <= 0 }
+    precondition(host.performAccessiblePress(id("find")!))
+    until("reselect query") {
+      window.firstResponder === query && query.selectedRange() == NSRange(location: 0, length: 6)
+    }
     key("G", 5)
     until("second") { area.visibleRect.minY > 0 }
     key("G", 5, [.command, .shift])
@@ -78,7 +82,9 @@ extension ExactMacAppDelegate {
     let dialogs = MacDialogHost(background: false)
     dialogs.host = host
     host.dialogHostStorage = dialogs
-    for (button, field) in [("ask", "dialog"), ("route", "sheet")] {
+    for (button, field, returning) in [
+      ("ask", "dialog", false), ("route", "sheet", true), ("route", "sheet", false),
+    ] {
       precondition(host.performAccessiblePress(id(button)!))
       until(field) {
         guard let node = id(field), let owner = host.views[node]?.window else { return false }
@@ -107,6 +113,12 @@ extension ExactMacAppDelegate {
       if field == "dialog" {
         precondition(host.performAccessiblePress(id("close")!))
         until("dialog closed") { macInputWindow(host) === window && window.attachedSheet == nil }
+      } else if returning {
+        precondition(host.performAccessiblePress(id("return")!))
+        until("find on return") { macInputWindow(host) === window && scroll.isFindBarVisible }
+        target = window
+        key("\u{1B}", 53, [])
+        until("dismiss on return") { !scroll.isFindBarVisible }
       } else {
         key("f", 3)
         until("reopen") { draft.isFindBarVisible }
