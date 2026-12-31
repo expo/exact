@@ -1023,6 +1023,18 @@ Three other route options change the presentation.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
 - `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
 
+On iOS and macOS, set the inspector’s width separately from the sidebar’s.
+
+```text
+library "/" split Library width=220:
+  article "/read" Article:
+    details "/read/info" inspector Details width=320 minPane=260 maxPane=420 detents="large"
+```
+
+The inspector opens at 320 points. Drag its divider to choose a width between 260 and 420 points. Reopening the inspector keeps that choice. The sidebar stays at 220 points. When the inspector becomes a sheet, only its sheet settings apply, so this example opens at the large detent.
+
+Use `width` alone for a fixed column. Give `minPane` and `maxPane` together for a resizable column. The starting width defaults to 320 points and must fall within the range. Omit all three for the platform’s default, or when targeting a host that always shows a sheet.
+
 On iOS, put `-exact-defer-system-gestures="bottom"` on a full-screen drawing page to let a stroke start at the bottom edge. A repeated swipe can still go Home. The home indicator keeps its usual visibility. Dismissing the page restores the presenter's preference. To request several edges, separate their names with spaces, as in `"left bottom"`. Use physical edges (`top`, `right`, `bottom`, `left`) or `"none"` to clear an ancestor's request.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.

@@ -3,6 +3,7 @@ package exact.android.app
 import android.app.Activity
 import android.os.Handler
 import android.os.TransactionTooLargeException
+import android.util.Log
 import exact.android.CommandTargets
 import exact.android.ExactCallFailure
 import exact.android.ExactCommand
@@ -188,6 +189,8 @@ private fun commands() {
             calls.closeCalls()
         }
     }
+    val gone = "ink.undo: View command target is gone"
+    check(Log.lines == listOf(gone, gone)) { "logged ${Log.lines}" }
 }
 
 private fun samples() {
