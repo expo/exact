@@ -3618,6 +3618,10 @@
         ["pivot_x", "f32"],
         ["pivot_y", "f32"]
       ],
+      "tilt_fields": [
+        ["turn_y", "f32"],
+        ["perspective", "f32"]
+      ],
       "list_transition_fields": [
         ["functions", "str"]
       ],

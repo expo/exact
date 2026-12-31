@@ -1,12 +1,20 @@
 import QuartzCore
 
+private struct FlatList: Equatable {
+  @inline(__always) func applying(to base: CATransform3D) -> CATransform3D { base }
+}
+
+@inline(__always) private func listProjection<T>(_: T?) -> FlatList { FlatList() }
+
 /// The pivot is relative to the centre on UIKit and to the frame origin on AppKit.
 struct MotionList: Equatable {
   var matrix: CGAffineTransform?
   var pivot = CGPoint.zero
+  private var projection = listProjection(ExactSceneTransform?.none)
 
   init(_ row: ExactSceneTransform? = nil, centre: CGPoint = .zero) {
     guard let row, row.has_list != 0 else { return }
+    projection = listProjection(Optional(row))
     let (a, b, c, d, x, y) = row.matrix
     matrix = CGAffineTransform(
       a: CGFloat(a), b: CGFloat(b), c: CGFloat(c), d: CGFloat(d), tx: CGFloat(x), ty: CGFloat(y))
@@ -17,7 +25,9 @@ struct MotionList: Equatable {
 
   func applying(to base: CATransform3D, replacing list: MotionList) -> CATransform3D {
     guard let m = list.matrix ?? matrix else { return base }
-    let combined = CATransform3DConcat(CATransform3DMakeAffineTransform(m), base)
+    let projected = list.matrix == nil ? projection : list.projection
+    let combined = projected.applying(
+      to: CATransform3DConcat(CATransform3DMakeAffineTransform(m), base))
     let pinned = CATransform3DTranslate(combined, -pivot.x, -pivot.y, 0)
     return CATransform3DConcat(pinned, CATransform3DMakeTranslation(pivot.x, pivot.y, 0))
   }

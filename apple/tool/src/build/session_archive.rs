@@ -73,6 +73,7 @@ pub(super) struct SessionArchive {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
+    pub box_tilts: bool,
     pub list_transitions: bool,
     pub background_layers: bool,
     pub box_edges: bool,
@@ -197,6 +198,7 @@ impl SessionArchive {
             popover_anchor: crate::selection::popover_anchor(plan),
             popover_rect: crate::selection::popover_rect(plan),
             box_transforms,
+            box_tilts: exact_core_link::plan_uses_box_tilts(plan),
             list_transitions: box_transforms
                 && exact_core_plan::presentation::uses_list_transition(plan),
             background_layers: crate::selection::background_layers(plan),
@@ -363,6 +365,7 @@ impl SessionArchive {
                 "-box-transforms",
                 "exact_box_transforms",
             ),
+            (self.box_tilts, "-box-tilts", "exact_box_tilts"),
             (
                 self.list_transitions,
                 "-list-transitions",

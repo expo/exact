@@ -204,22 +204,24 @@ pub fn denied(row: &str, value: &str) -> Option<String> {
             None if relative::text_style(v).is_some() => None,
             None => unread(),
         },
-        "transform" => match Transform::parse(v) {
-            Some(Transform::Tilt { degrees, .. }) => (f64::from(degrees).to_radians().cos().abs()
-                < 1e-6)
-                .then(|| format!("`transform: {v}` collapses its area")),
-            Some(Transform::Affine(t)) => {
-                let [a, b, c, d, ..] = t.matrix().map(f64::from);
-                let det = a * d - b * c;
-                match det.is_finite() {
-                    true => {
-                        (det.abs() < 1e-12).then(|| format!("`transform: {v}` collapses its area"))
-                    }
-                    false => unread(),
+        "transform" => {
+            match Transform::parse(v).or_else(|| crate::box_transform::area_transform(v)) {
+                Some(Transform::Tilt { degrees, .. }) => {
+                    (f64::from(degrees).to_radians().cos().abs() < 1e-6)
+                        .then(|| format!("`transform: {v}` collapses its area"))
                 }
+                Some(Transform::Affine(t)) => {
+                    let [a, b, c, d, ..] = t.matrix().map(f64::from);
+                    let det = a * d - b * c;
+                    match det.is_finite() {
+                        true => (det.abs() < 1e-12)
+                            .then(|| format!("`transform: {v}` collapses its area")),
+                        false => unread(),
+                    }
+                }
+                None => unread(),
             }
-            None => unread(),
-        },
+        }
         "popover" => Some("`popover` takes it out of the page until shown".into()),
         "hidden" | "inert" | "aria-hidden" => match v {
             "false" => None,
@@ -326,7 +328,7 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
     (found.len() == 1 && found[0].why.is_none()).then(|| found.swap_remove(0).chain)
 }
 
-/// A prop can supply a turn only after the library component has been inlined.
+/// A prop can supply a transform only after the library component has been inlined.
 pub(crate) fn on_library_chain(file: &File, node: Span) -> bool {
     file.components.iter().any(|c| {
         c.unnamed_slot
@@ -355,14 +357,11 @@ fn deny_rows(svg: bool, a: &Attr, leaves: &[&Expr]) -> Vec<String> {
         return vec![row.to_string()];
     }
     if row == "transform" {
-        let turns = || {
-            leaves
-                .iter()
-                .any(|e| matches!(e, Expr::Str(s, _) if Transform::tilt(s).is_some()))
-        };
-        return match svg || turns() {
-            true => vec![row.to_string()],
-            false => Vec::new(),
+        // Box props are checked after inlining, when their literals are known.
+        return if svg || leaves.iter().any(|e| matches!(e, Expr::Str(..))) {
+            vec![row.to_string()]
+        } else {
+            Vec::new()
         };
     }
     let ids = tags::rows(&Attr {

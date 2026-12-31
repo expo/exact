@@ -519,13 +519,17 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
 }
 
 #[cfg(all(exact_native, exact_box_transforms))]
-fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<[f32; 6]> {
-    p.matrix().or_else(|| {
+fn box_list(
+    p: &exact_core_plan::paint::PaintInputs<'_>,
+) -> Option<exact_core_plan::paint::BoxMatrix> {
+    p.transform_list.map(|list| list.matrix).or_else(|| {
         p.animations
             .iter()
             .flat_map(|entries| entries.iter())
             .any(|a| !a.transforms.is_empty())
-            .then_some([1., 0., 0., 1., 0., 0.])
+            .then_some(exact_core_plan::paint::BoxMatrix::Affine(
+                [1., 0., 0., 1., 0., 0.].map(f32::to_bits),
+            ))
     })
 }
 
@@ -646,8 +650,20 @@ pub(super) fn transform_row(
     );
     #[cfg(exact_box_transforms)]
     if let Some(matrix) = list {
+        use exact_core_plan::paint::BoxMatrix;
         row.has_list = 1;
-        row.matrix = matrix;
+        match matrix {
+            BoxMatrix::Affine(bits) => row.matrix = bits.map(f32::from_bits),
+            #[cfg(exact_box_tilts)]
+            BoxMatrix::Tilt {
+                degrees,
+                perspective,
+            } => {
+                row.matrix = [1., 0., 0., 1., 0., 0.];
+                row.turn_y = f32::from_bits(degrees);
+                row.perspective = f32::from_bits(perspective);
+            }
+        }
         [row.pivot_x, row.pivot_y] = paint.and_then(|p| p.scale_origin).unwrap_or_default().at;
     }
     Some(row)

@@ -244,6 +244,7 @@ impl Recipe {
                 !canvas && (shared || app.box_transforms),
                 "exact_box_transforms",
             ),
+            (!canvas && (shared || app.box_tilts), "exact_box_tilts"),
             (
                 !canvas && (shared || app.list_transitions),
                 "exact_list_transitions",

@@ -24,6 +24,7 @@ fn main() {
         println!("cargo:rustc-cfg=exact_canvas_capture");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
+    println!("cargo:rustc-check-cfg=cfg(exact_box_tilts)");
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     product::marked("exact_theme_modes", product::code_links::THEME_MODES);
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");

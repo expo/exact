@@ -54,6 +54,7 @@ pub(super) struct Configuration {
     pub(super) popover_anchor: bool,
     pub(super) popover_rect: bool,
     pub(super) box_transforms: bool,
+    pub(super) box_tilts: bool,
     pub(super) list_transitions: bool,
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
@@ -165,6 +166,7 @@ impl Configuration {
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             popover_rect: resident || crate::selection::popover_rect(plan),
             box_transforms,
+            box_tilts: resident || exact_core_link::plan_uses_box_tilts(plan),
             list_transitions: resident
                 || (box_transforms && exact_core_plan::presentation::uses_list_transition(plan)),
             background_layers: resident || crate::selection::background_layers(plan),

@@ -454,6 +454,8 @@ impl Selected {
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.box_transforms = !has_canvas
             && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_lists(plan));
+        self.config.box_tilts = self.config.box_transforms
+            && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_tilts(plan));
         self.config.list_transitions = self.config.box_transforms
             && (resident
                 || self.is_dynamic_core()

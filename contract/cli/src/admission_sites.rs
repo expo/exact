@@ -2,6 +2,7 @@
 use super::SourceMap;
 use crate::{share::skips_share, CompileError, RelatedLocation};
 use contract_syntax::Span;
+use exact_core_link::has_tilt;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::svg::{transform::TransformFn, TransformList};
 use exact_kernel_style::{NodeType, PropId, StyleId};
@@ -840,7 +841,7 @@ pub(crate) fn reorder_refusals(
 
 fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut Vec<CompileError>) {
     use exact_core_plan::{node_bindings, BindingKey};
-    if target == "web" {
+    if matches!(target, "web" | "ios") {
         return;
     }
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -856,15 +857,9 @@ fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut 
         errors.push(contract_lower::LowerError {
             id: "lower-attr-value",
             span: source.map_or(Span::default(), |(_, span)| span),
-            message: format!("Only the web draws `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`."),
+            message: format!("The web and iOS draw `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`."),
         }.into());
     }
-}
-
-fn has_tilt(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
-    exact_core_plan::result_has(plan, binding.expr, |s| {
-        exact_kernel_style::style::space::Transform::tilt(s).is_some()
-    })
 }
 
 /// Whether the plan has a `transform` list, and the first function in one that has no property

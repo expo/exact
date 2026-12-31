@@ -239,6 +239,7 @@ impl Host {
         }
         let mut own = Selected::default();
         own.config.box_transforms = self.hooks.box_transforms;
+        own.config.box_tilts = self.hooks.box_tilts;
         own.config.list_transitions = self.hooks.list_transitions;
         if own.config.box_transforms && exact_core_link::plan_uses_animations(plan) {
             return Err(Failure::check(
@@ -444,6 +445,7 @@ impl Host {
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         self.hooks.select_event_fields(plan, false);
         self.hooks.box_transforms = exact_core_link::plan_uses_box_lists(plan);
+        self.hooks.box_tilts = exact_core_link::plan_uses_box_tilts(plan);
         self.hooks.list_transitions =
             self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let mut sources = Vec::new();
@@ -563,6 +565,7 @@ impl Host {
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.box_transforms, "exact_box_transforms"),
+                (hooks.box_tilts, "exact_box_tilts"),
                 (hooks.list_transitions, "exact_list_transitions"),
                 (hooks.popover_side, "exact_popover_side"),
                 (hooks.popover_rect, "exact_popover_rect"),
@@ -609,6 +612,7 @@ impl Host {
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
             (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
             (hooks.box_transforms, &["-Xcc", "-DEXACT_BOX_TRANSFORMS"]),
+            (hooks.box_tilts, &["-Xcc", "-DEXACT_BOX_TILTS"]),
             (
                 hooks.list_transitions,
                 &["-Xcc", "-DEXACT_LIST_TRANSITIONS"],
@@ -625,6 +629,7 @@ impl Host {
         let vertical = selection::vertical_text(plan);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
+            files.swift(hooks.box_tilts, "tilt/BoxTilt");
             files.swift(hooks.list_transitions, "transform/ListTransition");
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
