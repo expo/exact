@@ -933,10 +933,10 @@ impl Lowerer<'_> {
                 continue;
             }
             if a.name == HINT_SIZE {
-                if tag != "textarea" && !crate::fields::field(tag, attrs) {
+                if let Some(message) = crate::fields::placeholder_refusal(&a.name, tag, attrs) {
                     self.errors.push(LowerError {
                         id: "lower-attr-tag",
-                        message: "`::placeholder font-size` styles a text field's hint. Use a text `input` or a `textarea`.".into(),
+                        message,
                         span: a.span,
                     });
                 } else if self.check_hint_size(a) {

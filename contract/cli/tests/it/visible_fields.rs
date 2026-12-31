@@ -619,6 +619,18 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
         ),
         (
             "",
+            "input type=\"color\"\n  ::placeholder\n    color=\"red\"",
+            "lower-attr-tag",
+            "`input type=\"color\"` has none. Remove the block",
+        ),
+        (
+            "style S\n  ::placeholder\n    color=\"red\"\n",
+            "input type=\"color\" class=S",
+            "lower-attr-tag",
+            "`input type=\"color\"` has none. Remove the block",
+        ),
+        (
+            "",
             "input\n  ::before\n    color=\"red\"",
             "syntax-part",
             "no generated box",
