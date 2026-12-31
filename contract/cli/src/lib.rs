@@ -89,7 +89,7 @@ mod image_sources;
 mod map;
 mod scrolling;
 mod search_controls;
-pub use scrolling::target_links;
+pub use scrolling::{target_links, written_name};
 mod app_icons;
 mod midi;
 mod module_events;

@@ -507,11 +507,7 @@ pub fn back_guards_required(plan: &Plan) -> bool {
 /// Names of the plan's app sources: rows no `fetches` or `modules` row answers
 /// and the engine does not own.
 pub fn app_source_names(plan: &Plan) -> impl Iterator<Item = &str> {
-    plan.sources.iter().map(|s| plan.str(s.name)).filter(|n| {
-        plan.fetch_named(n).is_none()
-            && plan.module_named(n).is_none()
-            && !exact_plan::host_owned_source(n)
-    })
+    plan.app_sources().map(|row| plan.str(row.name))
 }
 
 /// The mutation and app source that a workspace Save press can request (LLP 1115.002).

@@ -616,6 +616,10 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
             || word(attrs, "id").is_none_or(|s| s.trim().is_empty())
         {
             "needs one row with role=\"toolbar\" and a literal id directly under the window root."
+        } else if attrs.iter().any(|a| a.name == "value")
+            && !matches!(word(attrs, "value"), Some("icons" | "labels" | "both"))
+        {
+            r#"takes a literal value of "icons", "labels" or "both". Use change to read the saved choice."#
         } else if children.is_empty()
             || !children.iter().all(|child| {
                 matches!(child, Node::Element {tag, attrs, ..} if tag == "button"

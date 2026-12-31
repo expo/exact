@@ -543,9 +543,33 @@ component App:
 ```
 
 - **Other formats.** The decoder also gets a picture from the web, or a chosen file, in a format that Linux does not know, such as JPEG XL. It never gets a PNG, a JPEG or a WebP, even a damaged one. The app's package takes only PNG, JPEG, WebP, SVG, HEIC and AVIF files.
-- **Declared sources.** The decoder does not read the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). They need a format that the computer reads.
-- **Limits.** A picture from the web, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
+- **Declared sources.** The decoder also reads the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header), as in the example below. It gets each one twice: first with a target of 1 by 1, for the `width` and `height` of the resource, and then with the size of the box. A decoder that can make a small picture quickly should do so. If it answers an error, the resource fails with the code `error` and `exact dev linux` prints the reason.
+- **Limits.** A picture from the web, a declared source, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
 - **More than one decoder.** Linux asks the modules in the alphabetical order of their names until one answers something other than `None`. So one module can read HEIC and another JPEG XL. If two read the same format, the first name wins, also when it answers an error.
+
+This page sends a token with its request for the photo. The same decoder reads the answer:
+
+```contract
+use still from "local/snapshots"
+
+source photo(id: string, token: string) -> Image:
+  url "https://photos.example/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state token = "demo"
+  resource shot = still(number=1) as shape string else empty()
+  resource lake = photo("IMG_0001.heic", token)
+  view:
+    main:
+      if failed(lake):
+        text "This photo cannot be shown"
+      elif !pending(lake):
+        image lake.src alt="The lake at dawn" width=100 height=100
+        text `${lake.width} by ${lake.height} pixels`
+      if shot != "":
+        image shot alt="Camera still" width=100 height=100
+```
 
 ## Signed updates
 

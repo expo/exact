@@ -46,7 +46,7 @@ pub fn no_data_actor(file: &str) -> String {
 }
 
 pub fn no_canvas(file: &str) -> String {
-    format!("Use {file} without a Canvas drawer or Rust world.")
+    format!("Use {file} without a GPU canvas, Rust world or Canvas drawer.")
 }
 
 pub fn no_press(file: &str) -> String {
@@ -172,7 +172,7 @@ pub fn check_ios(
             => no_queries(file)
     );
     reject_if!(!manifest.data_actor().is_empty() => no_data_actor(file));
-    reject_if!(manifest.draws_in_rust() || (canvas && !drawing_only) => no_canvas(file));
+    reject_if!(draws_with_gpu(manifest, plan) || (canvas && !drawing_only) => no_canvas(file));
     reject_if!(manifest.json["background_tasks"]
         .as_array()
         .is_some_and(|rows| !rows.is_empty()) =>

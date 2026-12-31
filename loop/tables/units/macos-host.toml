@@ -227,6 +227,7 @@ paths = [
     "apple/image-pipeline/SymbolVariant.swift",
     "apple/image-pipeline/SymbolVariantStub.swift",
     "apple/image-pipeline/SymbolPaint.swift",
+    "apple/image-pipeline/SymbolModes.swift",
     "apple/image-pipeline/SymbolScale.swift",
     "apple/image-pipeline/SymbolValue.swift",
     "apple/swift/ImageLoad.swift",
