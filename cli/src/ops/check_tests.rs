@@ -1370,13 +1370,16 @@ component App:
       button "Show" press=show
 "#,
     );
-    for host in ["macos", "ios"] {
-        refuses(&format!("check {host}"), "`showFile`");
-        refuses(&format!("build {host} --plan"), "`showFile`");
+    for cmd in ["check macos", "build macos --plan"] {
+        refuses(cmd, "`showFile`");
     }
     if cfg!(target_os = "macos") {
         refuses("build macos", "`showFile`");
-        refuses("build ios --sdk simulator", "`showFile`");
+    }
+    // The window of an iOS app keeps its own features beside a shader canvas.
+    for cmd in ["check ios", "build ios --plan"] {
+        let out = run(cmd);
+        assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
     }
 }
 

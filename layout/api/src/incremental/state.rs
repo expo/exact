@@ -233,6 +233,8 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         first_made: _,
         #[cfg(debug_assertions)]
             undone: _,
+        #[cfg(debug_assertions)]
+            notes: _,
         recycled,
         retired,
         retiring: _, // Walked or dropped before the turn ends.
