@@ -24,7 +24,10 @@ struct Window {
 
 impl Window {
     fn open(source: &str) -> Self {
-        let mut display = open(source);
+        Self::with_display(open(source))
+    }
+
+    fn with_display(mut display: Display) -> Self {
         let now = Rc::new(Cell::new(1e6));
         let clock = now.clone();
         display.motion_clock(move || clock.get());
@@ -340,6 +343,7 @@ fn a_press_and_the_pointer_follow_the_box() {
     send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
     assert_eq!(window.text("log"), "in ");
     window.press(110, 60);
+    // A press outside ends the hover. Only a move enters the button again.
     send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
     assert_eq!(window.text("log"), "in out in ");
     window.press(180, 60);
@@ -612,6 +616,7 @@ fn a_page_whose_boxes_only_rest_has_no_player() {
         Rc::strong_count(&window.now) == 2
     };
     assert!(played(r#"scale=2 transition="scale 1s""#));
+    assert!(!played(r#"-exact-exit-animation="none""#));
     assert!(!played(r#"transform="skewX(5deg)" scale=(on ? 2 : 1)"#));
     assert!(!played(r#"scale=2 transition="none" animation="none""#));
 }
@@ -1447,12 +1452,9 @@ component App:
     window.click("hide");
     window.wait(200.);
     assert_eq!(pixel(&window.display, 10, 10), RED);
-    let child = pixel(&window.display, 60, 10);
+    assert_eq!(pixel(&window.display, 60, 10), 0xffffff);
     window.wait(300.);
-    assert_eq!(
-        (child, pixel(&window.display, 10, 10)),
-        (0xffffff, 0xffffff)
-    );
+    assert_eq!(pixel(&window.display, 10, 10), 0xffffff);
 }
 
 #[test]
