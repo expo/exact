@@ -27,6 +27,10 @@ required-features = ["frames"]
 name = "app_code"
 required-features = ["app-code-http", "app-code-direct"]
 
+[[test]]
+name = "desktop_services"
+required-features = ["app-code-services"]
+
 [dependencies]
 base64 = { version = "0.23", optional = true }
 contract = { path = "../../contract/cli", optional = true, default-features = false }
@@ -48,7 +52,9 @@ exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-library-session = { path = "../../app-library/session", optional = true }
 exact-service-http = { path = "../../services/http", optional = true }
 exact-service-sockets = { path = "../../services/sockets", optional = true }
+exact-service-timers = { path = "../../services/timers", optional = true }
 exact-service-secrets = { path = "../../services/secrets", optional = true }
+exact-service-files = { path = "../../services/files", optional = true }
 sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
@@ -332,6 +338,19 @@ app-code-http = [
     "dep:rustls",
     "dep:rustls-platform-verifier",
     "dep:url",
+]
+# Step 5d per-service desktop backends for compiled app code (P9: pay for what you use).
+app-code-timers = ["app-code", "exact-library-session/timers", "dep:exact-service-timers"]
+app-code-life = ["app-code", "exact-library-session/life"]
+app-code-secrets = ["app-code", "exact-library-session/secrets", "dep:exact-service-secrets", "dep:base64", "dep:ring", "dep:sha2"]
+app-code-files = ["app-code", "exact-library-session/files", "dep:exact-service-files", "dep:base64", "dep:serde_json"]
+app-code-background = ["app-code", "exact-library-session/background"]
+app-code-services = [
+    "app-code-timers",
+    "app-code-life",
+    "app-code-secrets",
+    "app-code-files",
+    "app-code-background",
 ]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct", "exact-linux-api?/script-app-code"]

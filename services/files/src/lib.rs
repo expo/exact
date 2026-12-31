@@ -12,6 +12,9 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+#[cfg(all(feature = "watch", target_os = "watchos"))]
+mod watchos_kqueue;
+
 /// The app's own directories on this host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppFolders {
@@ -202,21 +205,33 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, FileError> {
     Ok(out)
 }
 
-#[cfg(feature = "watch")]
-struct ActiveWatch {
-    _watcher: notify::RecommendedWatcher,
+#[cfg(all(feature = "watch", not(target_os = "watchos")))]
+#[derive(Clone, Debug)]
+struct WatchEntry {
+    path: PathBuf,
+    canonical: PathBuf,
+    recursive: bool,
 }
 
-#[cfg(not(feature = "watch"))]
-struct ActiveWatch;
+#[cfg(all(feature = "watch", not(target_os = "watchos")))]
+struct WatchHub {
+    watcher: Option<notify::RecommendedWatcher>,
+    entries: Arc<Mutex<BTreeMap<u64, WatchEntry>>>,
+}
 
 /// Per-session file service (P12: owns all watchers and releases them on drop).
 pub struct HostFileService {
     folders: AppFolders,
     assets: Arc<dyn AssetBackend>,
     picker: Arc<dyn PickedBackend>,
+    #[cfg(all(feature = "watch", not(target_os = "watchos")))]
     on_change: Arc<dyn Fn(FileChange) + Send + Sync>,
-    watches: Mutex<BTreeMap<u64, ActiveWatch>>,
+    #[cfg(all(feature = "watch", target_os = "watchos"))]
+    watches: Mutex<watchos_kqueue::WatchosKqueueHub>,
+    #[cfg(all(feature = "watch", not(target_os = "watchos")))]
+    watches: Mutex<WatchHub>,
+    #[cfg(not(feature = "watch"))]
+    watches: Mutex<BTreeMap<u64, ()>>,
     next_watch: Mutex<u64>,
     next_tmp: std::sync::atomic::AtomicU64,
 }
@@ -228,11 +243,23 @@ impl HostFileService {
         picker: Arc<dyn PickedBackend>,
         on_change: impl Fn(FileChange) + Send + Sync + 'static,
     ) -> Self {
+        let on_change: Arc<dyn Fn(FileChange) + Send + Sync> = Arc::new(on_change);
+        #[cfg(not(feature = "watch"))]
+        let _ = &on_change;
         Self {
             folders,
             assets,
             picker,
-            on_change: Arc::new(on_change),
+            #[cfg(all(feature = "watch", target_os = "watchos"))]
+            watches: Mutex::new(watchos_kqueue::WatchosKqueueHub::new(on_change)),
+            #[cfg(all(feature = "watch", not(target_os = "watchos")))]
+            on_change,
+            #[cfg(all(feature = "watch", not(target_os = "watchos")))]
+            watches: Mutex::new(WatchHub {
+                watcher: None,
+                entries: Arc::new(Mutex::new(BTreeMap::new())),
+            }),
+            #[cfg(not(feature = "watch"))]
             watches: Mutex::default(),
             next_watch: Mutex::new(0),
             next_tmp: std::sync::atomic::AtomicU64::new(0),
@@ -285,9 +312,24 @@ impl HostFileService {
         self.picker.release_picked(lease_id);
     }
 
-    /// Starts watching `path` via the OS's native watcher (`FSEvents`/`kqueue`/`inotify`/Win32).
+    /// Starts watching `path` via one shared per-session OS watcher (`FSEvents`/`kqueue`/
+    /// `inotify`/`ReadDirectoryChangesW`) so many watched paths do not exhaust per-user watcher
+    /// instance limits (such as Linux `fs.inotify.max_user_instances`).
     pub fn watch(&self, path: &Path, recursive: bool) -> Result<u64, FileError> {
-        #[cfg(feature = "watch")]
+        #[cfg(all(feature = "watch", target_os = "watchos"))]
+        {
+            let watch_id = {
+                let mut next = self.next_watch.lock().unwrap_or_else(|e| e.into_inner());
+                *next += 1;
+                *next
+            };
+            self.watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .watch(watch_id, path, recursive)?;
+            Ok(watch_id)
+        }
+        #[cfg(all(feature = "watch", not(target_os = "watchos")))]
         {
             use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
             let watch_id = {
@@ -295,59 +337,106 @@ impl HostFileService {
                 *next += 1;
                 *next
             };
-            let sink = self.on_change.clone();
-            let fallback_path = path.to_path_buf();
-            let mut watcher = RecommendedWatcher::new(
-                move |res: notify::Result<notify::Event>| match res {
-                    Ok(ev) => {
-                        let kind = match ev.kind {
-                            EventKind::Create(_) => FileChangeKind::Created,
-                            EventKind::Modify(notify::event::ModifyKind::Name(_)) => {
-                                FileChangeKind::Renamed
+            let raw_path = path.to_path_buf();
+            let canonical = fs::canonicalize(path).unwrap_or_else(|_| raw_path.clone());
+            let mut hub = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            if hub.watcher.is_none() {
+                let sink = self.on_change.clone();
+                let entries_ref = hub.entries.clone();
+                let watcher = RecommendedWatcher::new(
+                    move |res: notify::Result<notify::Event>| {
+                        let snapshot: Vec<(u64, WatchEntry)> = entries_ref
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .iter()
+                            .map(|(&id, e)| (id, e.clone()))
+                            .collect();
+                        match res {
+                            Ok(ev) => {
+                                let kind = match ev.kind {
+                                    EventKind::Create(_) => FileChangeKind::Created,
+                                    EventKind::Modify(notify::event::ModifyKind::Name(_)) => {
+                                        FileChangeKind::Renamed
+                                    }
+                                    EventKind::Modify(_) => FileChangeKind::Modified,
+                                    EventKind::Remove(_) => FileChangeKind::Removed,
+                                    EventKind::Other | EventKind::Any => FileChangeKind::Rescan,
+                                    EventKind::Access(_) => return,
+                                };
+                                if ev.paths.is_empty() {
+                                    for (id, entry) in &snapshot {
+                                        sink(FileChange {
+                                            watch_id: *id,
+                                            kind,
+                                            path: entry.path.clone(),
+                                        });
+                                    }
+                                } else {
+                                    for p in ev.paths {
+                                        for (id, entry) in &snapshot {
+                                            let matched = if entry.recursive {
+                                                p.starts_with(&entry.path)
+                                                    || p.starts_with(&entry.canonical)
+                                            } else {
+                                                p == entry.path
+                                                    || p == entry.canonical
+                                                    || p.parent() == Some(entry.path.as_path())
+                                                    || p.parent() == Some(entry.canonical.as_path())
+                                            };
+                                            if matched {
+                                                sink(FileChange {
+                                                    watch_id: *id,
+                                                    kind,
+                                                    path: p.clone(),
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            EventKind::Modify(_) => FileChangeKind::Modified,
-                            EventKind::Remove(_) => FileChangeKind::Removed,
-                            EventKind::Other | EventKind::Any => FileChangeKind::Rescan,
-                            EventKind::Access(_) => return,
-                        };
-                        if ev.paths.is_empty() {
-                            sink(FileChange {
-                                watch_id,
-                                kind,
-                                path: fallback_path.clone(),
-                            });
-                        } else {
-                            for p in ev.paths {
-                                sink(FileChange {
-                                    watch_id,
-                                    kind,
-                                    path: p,
-                                });
+                            Err(_) => {
+                                for (id, entry) in &snapshot {
+                                    sink(FileChange {
+                                        watch_id: *id,
+                                        kind: FileChangeKind::Rescan,
+                                        path: entry.path.clone(),
+                                    });
+                                }
                             }
                         }
-                    }
-                    Err(_) => sink(FileChange {
-                        watch_id,
-                        kind: FileChangeKind::Rescan,
-                        path: fallback_path.clone(),
-                    }),
-                },
-                Config::default(),
-            )
-            .map_err(|e| FileError::new("E_IO", format!("start watcher: {e}")))?;
+                    },
+                    Config::default(),
+                )
+                .map_err(|e| FileError::new("E_IO", format!("start watcher: {e}")))?;
+                hub.watcher = Some(watcher);
+            }
 
             let mode = if recursive {
                 RecursiveMode::Recursive
             } else {
                 RecursiveMode::NonRecursive
             };
-            watcher
-                .watch(path, mode)
-                .map_err(|e| FileError::new("E_IO", format!("watch {}: {e}", path.display())))?;
-            self.watches
+            hub.entries
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(watch_id, ActiveWatch { _watcher: watcher });
+                .insert(
+                    watch_id,
+                    WatchEntry {
+                        path: raw_path.clone(),
+                        canonical,
+                        recursive,
+                    },
+                );
+            if let Err(e) = hub.watcher.as_mut().unwrap().watch(&raw_path, mode) {
+                hub.entries
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&watch_id);
+                return Err(FileError::new(
+                    "E_IO",
+                    format!("watch {}: {e}", path.display()),
+                ));
+            }
             Ok(watch_id)
         }
         #[cfg(not(feature = "watch"))]
@@ -361,17 +450,70 @@ impl HostFileService {
     }
 
     pub fn unwatch(&self, watch_id: u64) {
-        self.watches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&watch_id);
+        #[cfg(all(feature = "watch", target_os = "watchos"))]
+        {
+            self.watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .unwatch(watch_id);
+        }
+        #[cfg(all(feature = "watch", not(target_os = "watchos")))]
+        {
+            use notify::Watcher;
+            let mut hub = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            let (removed, still_watching_path, is_empty) = {
+                let mut entries = hub.entries.lock().unwrap_or_else(|e| e.into_inner());
+                let removed = entries.remove(&watch_id);
+                let still = removed.as_ref().is_some_and(|r| {
+                    entries
+                        .values()
+                        .any(|e| e.path == r.path || e.canonical == r.canonical)
+                });
+                (removed, still, entries.is_empty())
+            };
+            if is_empty {
+                hub.watcher = None;
+            } else if let Some(entry) = removed {
+                if !still_watching_path {
+                    if let Some(w) = hub.watcher.as_mut() {
+                        let _ = w.unwatch(&entry.path);
+                    }
+                }
+            }
+        }
+        #[cfg(not(feature = "watch"))]
+        {
+            self.watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&watch_id);
+        }
     }
 
     pub fn unwatch_all(&self) {
-        self.watches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        #[cfg(all(feature = "watch", target_os = "watchos"))]
+        {
+            self.watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .unwatch_all();
+        }
+        #[cfg(all(feature = "watch", not(target_os = "watchos")))]
+        {
+            let mut hub = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            hub.entries
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            hub.watcher = None;
+        }
+        #[cfg(not(feature = "watch"))]
+        {
+            self.watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
     }
 
     fn private_root(&self) -> Result<PathBuf, FileError> {

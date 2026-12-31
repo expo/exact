@@ -342,6 +342,12 @@ fn package_at<const MOTION: bool>(
     if provider == api::Provider::Providers && args.len() == 1 && args[0] == "--dbus" {
         return Ok(Some((Package(bytes), false, entry)));
     }
+    #[cfg(feature = "app-code-background")]
+    if (args.len() == 2 && args[0] == "--background")
+        || (args.len() == 1 && args[0] == "--clean-background")
+    {
+        return Ok(Some((Package(bytes), false, entry)));
+    }
     if !args.is_empty() && !dev {
         return Err("unexpected Linux host arguments".into());
     }

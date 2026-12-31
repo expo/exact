@@ -3495,9 +3495,11 @@ dependencies = [
  "exact-sdui-wire",
  "exact-secrets",
  "exact-service-authority",
+ "exact-service-files",
  "exact-service-http",
  "exact-service-secrets",
  "exact-service-sockets",
+ "exact-service-timers",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -4319,6 +4321,7 @@ dependencies = [
 name = "exact-service-files"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "notify",
  "tempfile",
 ]

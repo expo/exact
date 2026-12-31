@@ -1960,7 +1960,7 @@ suite = true
 
 [[capability.limit]]
 name = "Native timer precision"
-reason = "Native hosts schedule timers directly on OS kernel timers (kqueue NOTE_CRITICAL on Apple, timerfd on Linux/Android) with no shared slow tick; browsers clamp nested web timers to at least 4 ms."
+reason = "Native hosts schedule timers directly on OS kernel timers (kqueue NOTE_CRITICAL on macOS, iOS, and watchOS; timerfd on Linux and Android; CREATE_WAITABLE_TIMER_HIGH_RESOLUTION waitable timers on Windows) with no shared slow tick; browsers clamp nested web timers to at least 4 ms."
 
 [[capability.limit]]
 name = "Deterministic test clock"
@@ -1980,21 +1980,21 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts canno
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.cpp]
 hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
@@ -2065,7 +2065,7 @@ suite = true
 
 [[capability.limit]]
 name = "Background execution window"
-reason = "iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; macOS uses ProcessInfo.beginActivity without a 30 s cutoff; Android 12+ has no silent equivalent (use JobScheduler or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task."
+reason = "iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; watchOS uses WKApplicationDelegate and ProcessInfo.performExpiringActivity; macOS uses ProcessInfo.beginActivity; Linux listens to window state and logind PrepareForSleep with an Inhibit delay lock; Windows listens to window state and HWND_MESSAGE power/session events with PowerCreateRequest; Android 12+ has no silent equivalent (use JobScheduler or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task."
 
 [capability.cells.ts]
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
@@ -2081,21 +2081,21 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does 
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.cpp]
 hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
@@ -2170,7 +2170,7 @@ reason = "Native stores accept arbitrary sizes bounded only by the system store 
 
 [[capability.limit]]
 name = "Hardware key backing"
-reason = "Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Windows TPM keys are a dated gap. Call Apple Security or Android Keystore directly for other key types."
+reason = "Apple (macOS, iOS, watchOS) uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Linux uses org.freedesktop.secrets via libsecret-1 (never writing secrets to plain files) and TPM 2.0 via tss2 where accessible (else E_UNSUPPORTED with reason); Windows uses Credential Manager (up to 2,560 B) + DPAPI (any size) and Platform Crypto Provider TPM 2.0 (P-256 ECDSA, ECDH, ECIES) with Windows Hello user-presence checks. Call platform APIs directly for other key types."
 
 [[capability.limit]]
 name = "No web secret store"
@@ -2190,21 +2190,21 @@ windows = { status = "gap", date = "2026-12-30", reason = "app.ts exact:secret i
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.cpp]
 hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
@@ -2275,7 +2275,7 @@ suite = true
 
 [[capability.limit]]
 name = "Standard language file I/O"
-reason = "Compiled native code reads and writes directly with std::fs, fopen, FileManager, or java.io.File inside the returned app folders and opened picked handles."
+reason = "Compiled native code reads and writes directly with std::fs, fopen, FileManager, or java.io.File inside the returned app folders (Apple app containers, Android app dirs, Linux XDG folders, Windows Known Folders) and opened picked handles (security-scoped bookmarks on macOS/iOS, SAF on Android, xdg-desktop-portal persistent document grants on Linux, persistent picker bookmarks on Windows; watchOS returns E_UNSUPPORTED for file pickers and uses Darwin kqueue for watching)."
 
 [[capability.limit]]
 name = "Web uses OPFS"
@@ -2299,21 +2299,21 @@ windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts has n
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.cpp]
 hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
@@ -2384,7 +2384,7 @@ suite = true
 
 [[capability.limit]]
 name = "System scheduling"
-reason = "iOS (BGTaskScheduler) and Android (JobScheduler, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks with closed-app relaunch recorded as a dated gap."
+reason = "iOS (BGTaskScheduler), watchOS (WKApplicationRefreshBackgroundTask), Android (JobScheduler, 15-minute minimum recurring floor), Linux (systemd user timers invoking the app headlessly with --background), and Windows (Task Scheduler under \\Exact\\<app_id>\\<task_id> invoking the app headlessly with --background) run closed-app headless background wakes; macOS uses NSBackgroundActivityScheduler while running."
 
 [[capability.limit]]
 name = "No web background wake"
@@ -2404,21 +2404,21 @@ windows = { status = "gap", date = "2026-12-30", reason = "app.ts uses @exact/ba
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.c]
 hostless = { status = "works" }
 macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
 ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks"] }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
-windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.cpp]
 hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }

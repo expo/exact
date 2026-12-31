@@ -95,8 +95,12 @@ pub(super) fn stage(
     let queries = queries(root, plan, app)?;
     let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
     let modules = api::needs_modules(plan);
-    let app_code_host = app.app_code.is_some()
-        && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
+    let app_code_host = app.app_code.as_ref().is_some_and(|code| {
+        portable
+            || exact_core_link::reader::selected(plan)
+            || !app.streams.is_empty()
+            || !code.services.is_empty()
+    });
     if !uniform
         && !custom_sidebar
         && !testing
@@ -569,7 +573,10 @@ pub(super) fn link(
         super::image::check_libraries(folder)?;
     }
     let uniform = uniform(root)?;
-    let app_code = app.app_code.as_ref().map(|code| (app.script, code.http));
+    let app_code = app
+        .app_code
+        .as_ref()
+        .map(|code| (app.script, code.http, code.services.as_slice()));
     let (mut stage, manifest) = program_for(
         (stage, uniform, embedded.is_some(), app_code),
         &source,
@@ -705,14 +712,14 @@ fn program(
 }
 
 fn program_for(
-    (stage, uniform, portable, app_code): (&Stage, bool, bool, Option<(bool, bool)>),
+    (stage, uniform, portable, app_code): (&Stage, bool, bool, Option<(bool, bool, &[String])>),
     source: &Path,
     runner: api::Runner,
     identity: &str,
     libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
-    let standalone_app_code = app_code.is_some_and(|(script, _)| !script);
+    let standalone_app_code = app_code.is_some_and(|(script, _, _)| !script);
     let (feature, variant) = match runner {
         api::Runner::Plain => ("standard", "Plain"),
         api::Runner::AppCode => ("app-code", "AppCode"),
@@ -735,7 +742,7 @@ fn program_for(
     if stage.custom_sidebar {
         feature.push_str(r#", "custom-sidebar""#);
     }
-    if let Some((script, http)) = app_code {
+    if let Some((script, http, services)) = app_code {
         if !matches!(
             runner,
             api::Runner::AppCode
@@ -750,6 +757,16 @@ fn program_for(
                 (false, false) => r#", "app-code""#,
             };
             feature.push_str(extra);
+        }
+        for svc in services {
+            match svc.as_str() {
+                "timers" => feature.push_str(r#", "app-code-timers""#),
+                "life" => feature.push_str(r#", "app-code-life""#),
+                "secrets" => feature.push_str(r#", "app-code-secrets""#),
+                "files" => feature.push_str(r#", "app-code-files""#),
+                "background" => feature.push_str(r#", "app-code-background""#),
+                _ => {}
+            }
         }
     }
     let mut lookup = String::new();

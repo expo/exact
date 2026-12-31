@@ -18,13 +18,19 @@ use std::{ffi::OsString, path::PathBuf};
 pub const PACKAGE: &str = "app.exact";
 
 /// What the command line asks of a packaged app.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     Protocol,
     /// Check the package without opening a window.
     Verify,
     /// Report the first frame to the parent, and close when it does.
     Dev,
+    /// Run a single background source headlessly without opening a window.
+    #[cfg(feature = "app-code-background")]
+    Background(String),
+    /// Remove all persisted Windows Task Scheduler entries for this app without opening a window.
+    #[cfg(feature = "app-code-background")]
+    CleanBackground,
     Open,
 }
 
@@ -33,7 +39,26 @@ pub enum Request {
 pub type Asked = (Request, Option<PathBuf>);
 
 pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String> {
-    let (first, package) = (args.next(), args.next().map(PathBuf::from));
+    let (first, second) = (args.next(), args.next());
+    #[cfg(feature = "app-code-background")]
+    if first.as_deref().is_some_and(|a| a == "--clean-background") {
+        if second.is_some() || args.next().is_some() {
+            return Err("too many arguments".into());
+        }
+        return Ok((Request::CleanBackground, None));
+    }
+    #[cfg(feature = "app-code-background")]
+    if first.as_deref().is_some_and(|a| a == "--background") {
+        let Some(src) = second.and_then(|s| s.into_string().ok()) else {
+            return Err("missing source name after --background".into());
+        };
+        let package = args.next().map(PathBuf::from);
+        if args.next().is_some() {
+            return Err("too many arguments".into());
+        }
+        return Ok((Request::Background(src), package));
+    }
+    let package = second.map(PathBuf::from);
     let request = match first.as_deref() {
         None => Request::Open,
         #[cfg(feature = "login-item")]
@@ -225,6 +250,13 @@ impl Calls for Standard {
     #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
+    }
+
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, active: bool) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.window_active(active);
+        }
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
@@ -438,7 +470,7 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
 #[cfg(any(windows, test))]
 fn load(
     runner: Runner,
-    _request: Request,
+    _request: &Request,
     embedded: Option<&[u8]>,
     _embedded_app_code: Option<&[u8]>,
     named: Option<PathBuf>,
@@ -488,7 +520,7 @@ fn portable_load_uses_only_the_embedded_package() {
     let read = |named| {
         load(
             runner,
-            Request::Verify,
+            &Request::Verify,
             Some(&bytes),
             None,
             named,
@@ -527,7 +559,7 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
 
     load(
         runner,
-        Request::Verify,
+        &Request::Verify,
         Some(&bytes),
         Some(b"fake-dll-bytes"),
         None,
@@ -536,7 +568,7 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     .unwrap();
     let bad = load(
         runner,
-        Request::Verify,
+        &Request::Verify,
         Some(&bytes),
         Some(b"tampered-bytes"),
         None,
@@ -553,13 +585,13 @@ pub fn check_linked(
     runner: Runner,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
-    check_linked_for(bytes, runner, Request::Open, None, None, link)
+    check_linked_for(bytes, runner, &Request::Open, None, None, link)
 }
 
 fn check_linked_for(
     bytes: &[u8],
     runner: Runner,
-    _request: Request,
+    _request: &Request,
     _package_dir: Option<&std::path::Path>,
     _embedded_app_code: Option<&[u8]>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
@@ -652,7 +684,17 @@ fn check_linked_for(
                 ));
             }
         }
-        if _request == Request::Verify {
+        let verify_only = matches!(_request, Request::Verify) || {
+            #[cfg(feature = "app-code-background")]
+            {
+                matches!(_request, Request::CleanBackground)
+            }
+            #[cfg(not(feature = "app-code-background"))]
+            {
+                false
+            }
+        };
+        if verify_only {
             if _embedded_app_code.is_none() {
                 let dir = _package_dir.ok_or("Missing folder for exact_app_code.dll")?;
                 code.check(&dir.join(exact_windows_api::APP_CODE_FILE))?;
@@ -688,9 +730,33 @@ fn check_linked_for(
                 code.check(&path)?;
                 path
             };
+            #[cfg(any(
+                feature = "app-code-timers",
+                feature = "app-code-life",
+                feature = "app-code-secrets",
+                feature = "app-code-files",
+                feature = "app-code-background"
+            ))]
+            let mut app_code = exact_windows::AppCode::open_file_with_config(
+                &lib_path,
+                Some(digest),
+                &plan,
+                code.http,
+                exact_windows::app_code_services::DesktopServiceConfig::new(
+                    &app.id,
+                    matches!(_request, Request::Dev) || app.dev,
+                ),
+            )?;
+            #[cfg(not(any(
+                feature = "app-code-timers",
+                feature = "app-code-life",
+                feature = "app-code-secrets",
+                feature = "app-code-files",
+                feature = "app-code-background"
+            )))]
             let mut app_code =
                 exact_windows::AppCode::open_file(&lib_path, Some(digest), &plan, code.http)?;
-            if _request == Request::Dev && plan.router.is_some() {
+            if matches!(_request, Request::Dev) && plan.router.is_some() {
                 app_code = app_code.with_dev_nav(folder(&app).ok());
             }
             #[cfg(feature = "script-app-code")]

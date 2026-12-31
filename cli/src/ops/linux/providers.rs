@@ -308,10 +308,10 @@ pub(super) fn describe(
             root,
             plan,
             dev,
-            Some(api::app_code::AppCode::new(
-                code.sends_http,
-                code.owned.clone(),
-            )),
+            Some(
+                api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                    .with_services(code.service_names()),
+            ),
         ),
         None => linked.describe(root, plan, dev),
     }
@@ -387,10 +387,10 @@ pub(super) fn window(
             root,
             plan,
             dev,
-            Some(api::app_code::AppCode::new(
-                code.sends_http,
-                code.owned.clone(),
-            )),
+            Some(
+                api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                    .with_services(code.service_names()),
+            ),
         ),
         None => linked.describe(root, plan, dev),
     }

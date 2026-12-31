@@ -74,17 +74,35 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    let (app, plan, _page) = load(
+    let (app, plan, mut _page) = load(
         runner,
-        request,
+        &request,
         embedded,
         embedded_app_code,
         package,
-        |app, plan, page| link(request, app, plan, page),
+        |app, plan, page| link(request.clone(), app, plan, page),
     )?;
     let dev = request == Request::Dev;
     match (request, runner) {
         (Request::Verify, _) => Ok(()),
+        #[cfg(feature = "app-code-background")]
+        (Request::CleanBackground, _) => {
+            let _ = exact_windows::app_code_services::clean_background_schedules(&app.id)?;
+            Ok(())
+        }
+        #[cfg(feature = "app-code-background")]
+        (Request::Background(source), _) => {
+            let Some(app_code) = _page.app_code.as_mut() else {
+                return Err("This app has no compiled app code for --background".into());
+            };
+            let empty_args = exact_plan::Value::list(Vec::new()).to_bytes();
+            app_code.run_source_blocking(
+                &source,
+                &empty_args,
+                std::time::Duration::from_secs(600),
+            )?;
+            Ok(())
+        }
         (_, Runner::Plain) => open(plan, app, (), dev),
         #[cfg(feature = "standard")]
         _ => {

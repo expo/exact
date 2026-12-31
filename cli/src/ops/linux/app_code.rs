@@ -18,7 +18,8 @@ pub(super) fn collection_inputs(
     script: bool,
     release: bool,
 ) -> Result<(api::app_code::AppCode, Option<Vec<u8>>), String> {
-    let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+    let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+        .with_services(code.service_names());
     let module = if script {
         let direct = crate::ops::stage::direct_surface(root, code.uses_direct)?;
         Some(super::compile_script_with_direct(
@@ -70,6 +71,18 @@ pub(super) fn app_code_host(
             } else {
                 "event-streams"
             });
+        }
+        if let Some(code) = &bound.app_code {
+            for svc in &code.services {
+                match svc.as_str() {
+                    "timers" => f.push("app-code-timers"),
+                    "life" => f.push("app-code-life"),
+                    "secrets" => f.push("app-code-secrets"),
+                    "files" => f.push("app-code-files"),
+                    "background" => f.push("app-code-background"),
+                    _ => {}
+                }
+            }
         }
     };
     let (mut features, entry_call) = if signed {
@@ -304,6 +317,49 @@ pub(super) fn link_app_code_host(
         fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))?;
     }
     Ok(read)
+}
+
+/// Removes per-user `exact-<app_id>-*.{timer,service}` systemd units when uninstalling a `.deb`
+/// package that registered compiled app-code background timers (LLP 1279 step 5d).
+pub(super) fn systemd_timer_cleanup_scripts(root: &Path, app_id: &str) -> std::io::Result<()> {
+    let sanitized: String = app_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let prefix = format!("exact-{sanitized}-");
+    let script = format!(
+        "#!/bin/sh\n\
+         set -e\n\
+         if [ \"$1\" = remove ] || [ \"$1\" = purge ]; then\n\
+           for home in /root /home/*; do\n\
+             dir=\"$home/.config/systemd/user\"\n\
+             [ -d \"$dir\" ] || continue\n\
+             for unit in \"$dir\"/{prefix}*.timer; do\n\
+               [ -e \"$unit\" ] || continue\n\
+               name=$(basename \"$unit\")\n\
+               user=$(stat -c '%U' \"$home\" 2>/dev/null || true)\n\
+               uid=$(id -u \"$user\" 2>/dev/null || true)\n\
+               if [ -n \"$user\" ] && [ -n \"$uid\" ] && [ -S \"/run/user/$uid/bus\" ]; then\n\
+                 su -s /bin/sh \"$user\" -c \"XDG_RUNTIME_DIR=/run/user/$uid systemctl --user disable --now '$name'\" 2>/dev/null || true\n\
+               fi\n\
+               rm -f \"$unit\" \"${{unit%.timer}}.service\"\n\
+             done\n\
+             for svc in \"$dir\"/{prefix}*.service; do\n\
+               [ -e \"$svc\" ] || continue\n\
+               rm -f \"$svc\"\n\
+             done\n\
+           done\n\
+         fi\n"
+    );
+    let control = root.join("DEBIAN");
+    fs::write(control.join("prerm"), &script)?;
+    fs::write(control.join("postrm"), &script)
 }
 
 #[cfg(test)]

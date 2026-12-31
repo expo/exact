@@ -434,6 +434,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             #[cfg(feature = "commands")]
             Action::Active(focused) => {
+                #[cfg(feature = "app-code-life")]
+                self.calls.window_active(focused);
                 if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted {
                     return Err("Unable to update the window focus".into());
                 }

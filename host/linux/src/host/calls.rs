@@ -41,6 +41,9 @@ pub trait Calls {
         None
     }
 
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, _active: bool) {}
+
     /// The streams that the app's package declares.
     #[cfg(feature = "event-streams")]
     fn event_streams(&self) -> Option<crate::event_streams::Declared> {

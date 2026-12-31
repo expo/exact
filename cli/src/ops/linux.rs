@@ -415,7 +415,8 @@ fn described(
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
     if let Some(drawing) = drawing {
         if let Some(code) = used_code {
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let app = drawing.prepare_app_code(root, plan, meta, release)?;
             return Ok((app, None));
         }
@@ -427,7 +428,8 @@ fn described(
     }
     if api::services::sends(plan) {
         if let Some(code) = used_code {
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let app = api::activity::product_with_app_code(root, plan, dev, meta, release)?;
             return Ok((app, None));
         }
@@ -459,7 +461,8 @@ fn described(
         return Ok((app, None));
     }
     if let Some(code) = used_code {
-        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+            .with_services(code.service_names());
         if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
             live::selection(root, package)?;
             return Ok((
@@ -724,7 +727,11 @@ fn stamp(
                     | api::Provider::Queries
                     | api::Provider::TimedQueries
             )
-            || !parts(app, plan).is_empty());
+            || !parts(app, plan).is_empty()
+            || app
+                .app_code
+                .as_ref()
+                .is_some_and(|code| !code.services.is_empty()));
     let linked = drawing || provider == api::Provider::Providers || app_code_linked;
     let updated = signed && !drawing && !app_code_linked;
     let (runner, protocol, needs) = presenter(app, plan, updated);
@@ -1072,6 +1079,13 @@ fn debian(
     if api::iframe(plan) {
         app_armor(root, id)?;
     }
+    let has_bg_timers = app
+        .app_code
+        .as_ref()
+        .is_some_and(|c| c.services.iter().any(|s| s == "background"));
+    if has_bg_timers {
+        app_code::systemd_timer_cleanup_scripts(root, &app.id)?;
+    }
     #[cfg(unix)]
     share(
         root,
@@ -1079,6 +1093,8 @@ fn debian(
             lib.join("app"),
             lib.join(api::live::FILE),
             control.join("postinst"),
+            control.join("prerm"),
+            control.join("postrm"),
         ],
     )?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));

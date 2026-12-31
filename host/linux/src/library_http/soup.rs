@@ -1,40 +1,41 @@
-//! Pooled streaming `libsoup-3.0` HTTP client for compiled app code on Linux (LLP 1279, step 2
-//! & step 5b).
+//! Pooled streaming `libsoup-3.0` HTTP client for compiled app code on Linux (LLP 1279, step 2,
+//! step 5b & step 5d).
 //!
 //! Each opened library owns one dedicated `GMainContext` + `GMainLoop` + `SoupSession` on a single
 //! thread, aborted and joined when that opening closes (P12: no process-wide mutable state).
 //! Loaded once via `dlopen` (`OnceLock`) so builds need no `libsoup-3.0-dev` headers and apps that
-//! send nothing link none of it (P9). All external commands queue through a `Mutex<VecDeque>` +
-//! deferred `g_idle_source_new` (never synchronous GLib re-entrancy), and `WorkerState` is
-//! `RefCell`-checked and dropped before every `on_event` invocation so re-entrant callers cannot
-//! alias or use-after-free live hops.
+//! send nothing link none of it (P9). External commands wake one persistent high-priority GLib
+//! ready-source via `g_source_set_ready_time` (zero extra `eventfd` syscalls), worker-thread
+//! `read_next` and `push_body` run inline without mutex or queue allocation, response bodies read
+//! via `GPollableInputStream` in sub-128 KiB chunks, streaming/range uploads feed `libsoup-3.0`
+//! through a zero-pipe userspace `GPollableInputStream`, and idle/limit deadlines share one sweep
+//! timer.
 
 use super::soup_ffi::*;
+use super::soup_read::{drive_read, on_send_done};
+use super::soup_stream::MemUploadStream;
 use super::soup_upload::{
-    attach_request_body, DestMode, UploadFeeder, PROGRESS_MIN_BYTES, PROGRESS_MIN_INTERVAL,
-    UPLOAD_CHUNK_BYTES,
+    attach_request_body, DestMode, PROGRESS_MIN_BYTES, PROGRESS_MIN_INTERVAL, UPLOAD_CHUNK_BYTES,
 };
-use super::staging::{declared_length, write_empty_file, StagingFile};
 use exact_service_http::{
     AsyncHttpClient, HopDest, HopError, HopEvent, HopRequest, HopTimeout, NetErrorKind, OnHopEvent,
 };
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
-    ffi::{c_char, c_int, c_ulong, c_void, CString},
+    ffi::{c_char, c_int, c_ulong, c_void, CStr, CString},
     path::Path,
     ptr,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
     },
-    thread::{self, JoinHandle},
+    thread::{self, JoinHandle, ThreadId},
     time::Instant,
 };
 
 const DEFAULT_IDLE_MS: u64 = 60_000;
-const INITIAL_READ_BUF: usize = 8 * 1024;
-const STREAM_READ_BUF: usize = 256 * 1024;
+pub(super) const INITIAL_READ_BUF: usize = 8 * 1024;
 const MAX_CONNS: u32 = 4096;
 
 /// Owned `GCancellable*` safe to cancel and unref from any thread.
@@ -58,13 +59,21 @@ impl Drop for Cancellable {
     }
 }
 
-struct SendPtr(*mut c_void);
+#[derive(Clone, Copy)]
+pub(super) struct SendPtr(pub(super) *mut c_void);
 unsafe impl Send for SendPtr {}
 unsafe impl Sync for SendPtr {}
 
+struct ActiveHandle {
+    cancel: Cancellable,
+    live: Arc<AtomicBool>,
+}
+
 struct ActiveMap {
     closed: bool,
-    handles: BTreeMap<u64, Cancellable>,
+    handles: BTreeMap<u64, ActiveHandle>,
+    free_cancellables: Vec<SendPtr>,
+    cmds: VecDeque<SoupCmd>,
 }
 
 enum SoupCmd {
@@ -73,6 +82,7 @@ enum SoupCmd {
         req: HopRequest,
         on_event: OnHopEvent,
         cancellable: SendPtr,
+        live: Arc<AtomicBool>,
     },
     ReadNext(u64),
     PushBody {
@@ -84,63 +94,172 @@ enum SoupCmd {
     Quit,
 }
 
-struct Shared {
-    api: SoupApi,
-    ctx: SendPtr,
+pub(super) struct Shared {
+    pub(super) api: SoupApi,
+    pub(super) ctx: SendPtr,
     session: SendPtr,
     main_loop: SendPtr,
     worker: SendPtr,
+    worker_tid: ThreadId,
+    cmd_src: SendPtr,
     idle_ms: u64,
-    active: Mutex<ActiveMap>,
-    cmds: Mutex<VecDeque<SoupCmd>>,
-    drain_scheduled: AtomicBool,
+    closed: AtomicBool,
+    state: Mutex<ActiveMap>,
+    upload_ready: Mutex<Vec<u64>>,
+    read_ready: Mutex<Vec<u64>>,
+    pub(super) cmds_pending: AtomicBool,
+    wake_pending: AtomicBool,
+    worker_will_drain: AtomicBool,
     loop_alive: AtomicBool,
+    pub(super) inline_read_id: AtomicU64,
+    pub(super) inline_read_credits: AtomicU32,
 }
 
 impl Shared {
-    fn enqueue_cmd(self: &Arc<Self>, cmd: SoupCmd) {
-        self.cmds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(cmd);
-        // Attach a GLib idle source to defer command draining to the next GMainLoop turn (never
-        // running synchronously on the calling stack even when called inside `on_event`).
-        if self
-            .drain_scheduled
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            let api = self.api;
-            let src = unsafe { (api.g_idle_source_new)() };
-            let ptr = Box::into_raw(Box::new(self.clone())).cast();
-            unsafe {
-                (api.g_source_set_callback)(
-                    src,
-                    Some(run_drain_cmds),
-                    ptr,
-                    Some(destroy_box::<Arc<Shared>>),
-                );
-                (api.g_source_attach)(src, self.ctx.0);
-                (api.g_source_unref)(src);
-            }
+    fn enqueue_cmd_locked(&self, state: &mut ActiveMap, cmd: SoupCmd) -> bool {
+        if !self.loop_alive.load(Ordering::Acquire) {
+            state.cmds.push_back(cmd);
+            return false;
+        }
+        state.cmds.push_back(cmd);
+        self.cmds_pending.store(true, Ordering::Release);
+        let inline_drain = thread::current().id() == self.worker_tid
+            && self.worker_will_drain.load(Ordering::Acquire);
+        !inline_drain && !self.wake_pending.swap(true, Ordering::AcqRel)
+    }
+
+    fn wake_cmd_source(&self) {
+        if self.loop_alive.load(Ordering::Acquire) {
+            unsafe { (self.api.g_source_set_ready_time)(self.cmd_src.0, 0) };
         }
     }
 
-    fn is_live(&self, id: u64) -> bool {
-        let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        !active.closed && active.handles.contains_key(&id)
+    fn enqueue_cmd(&self, cmd: SoupCmd) {
+        let should_wake = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.enqueue_cmd_locked(&mut state, cmd)
+        };
+        if should_wake {
+            self.wake_cmd_source();
+        }
+    }
+
+    fn signal_upload_ready(self: &Arc<Self>, id: u64) {
+        if !self.loop_alive.load(Ordering::Acquire) {
+            return;
+        }
+        // When `read_nonblocking` invokes this from the GLib worker thread outside a `WorkerState`
+        // borrow, deliver `BodyWant` / `Progress` immediately inline so streaming uploads refill
+        // their 1 MiB buffer with zero `GSource` wakeups or `GMainLoop` stalls.
+        if thread::current().id() == self.worker_tid
+            && !self.worker_will_drain.load(Ordering::Acquire)
+        {
+            if let Ok(mut w) = worker_cell(self).try_borrow_mut() {
+                let target = w.inflight.get_mut(&id).and_then(|e| {
+                    let up = e.upload.clone()?;
+                    let (batch, err, active) = up.take_updates();
+                    if active && e.idle_ms.is_some() {
+                        let now_us = unsafe { (self.api.g_get_monotonic_time)() };
+                        e.reset_idle_at(now_us);
+                    }
+                    Some((e.on_event.clone(), e.live.clone(), batch, err))
+                });
+                drop(w);
+                if let Some((cb, live, batch, None)) = target {
+                    if !batch.is_empty() {
+                        {
+                            let _g = WillDrainGuard::enter(self);
+                            batch.deliver(&live, &cb);
+                        }
+                        flush_inline_upload_events(self);
+                        return;
+                    }
+                }
+            }
+        }
+        {
+            let mut list = self.upload_ready.lock().unwrap_or_else(|e| e.into_inner());
+            if !list.contains(&id) {
+                list.push(id);
+            }
+        }
+        self.cmds_pending.store(true, Ordering::Release);
+        if !self.wake_pending.swap(true, Ordering::AcqRel) {
+            self.wake_cmd_source();
+        }
+    }
+
+    pub(super) fn signal_read_continue(&self, id: u64) {
+        if !self.loop_alive.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut list = self.read_ready.lock().unwrap_or_else(|e| e.into_inner());
+            if !list.contains(&id) {
+                list.push(id);
+            }
+        }
+        self.cmds_pending.store(true, Ordering::Release);
+        if !self.wake_pending.swap(true, Ordering::AcqRel) {
+            self.wake_cmd_source();
+        }
+    }
+
+    fn finish_remove_and_recycle(&self, id: u64, recycle: *mut c_void) {
+        let mut drop_handle = None;
+        let mut drop_raw = ptr::null_mut();
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.closed {
+                drop_handle = state.handles.remove(&id);
+                if !recycle.is_null() {
+                    if state.free_cancellables.len() < 16
+                        && unsafe { (self.api.g_cancellable_is_cancelled)(recycle) } == 0
+                    {
+                        state.free_cancellables.push(SendPtr(recycle));
+                    } else {
+                        drop_raw = recycle;
+                    }
+                }
+            } else {
+                drop_raw = recycle;
+            }
+        }
+        if let Some(h) = drop_handle {
+            h.live.store(false, Ordering::Release);
+            drop(h);
+        }
+        if !drop_raw.is_null() {
+            unsafe { (self.api.g_object_unref)(drop_raw) };
+        }
     }
 
     fn finish_remove(&self, id: u64) -> bool {
-        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        !active.closed && active.handles.remove(&id).is_some()
+        let removed = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.closed {
+                return false;
+            }
+            state.handles.remove(&id)
+        };
+        if let Some(h) = removed {
+            h.live.store(false, Ordering::Release);
+            true
+        } else {
+            false
+        }
     }
 }
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        // Free any unconsumed StartCmd cancellables if the loop already exited.
-        let leftover = std::mem::take(&mut *self.cmds.lock().unwrap_or_else(|e| e.into_inner()));
+        let (leftover, free) = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                std::mem::take(&mut state.cmds),
+                std::mem::take(&mut state.free_cancellables),
+            )
+        };
         for cmd in leftover {
             if let SoupCmd::Start { cancellable, .. } = cmd {
                 if !cancellable.0.is_null() {
@@ -148,17 +267,56 @@ impl Drop for Shared {
                 }
             }
         }
+        for c in free {
+            if !c.0.is_null() {
+                unsafe { (self.api.g_object_unref)(c.0) };
+            }
+        }
         unsafe { (self.api.g_main_context_unref)(self.ctx.0) };
     }
 }
 
-/// Worker-thread-exclusive table of live hops (borrow-checked via `RefCell`).
-struct WorkerState {
-    inflight: BTreeMap<u64, InFlight>,
+/// Marks the worker thread as about to drain commands after `on_event` returns so worker-thread
+/// callbacks skip cross-thread GLib wakeups.
+pub(super) struct WillDrainGuard<'a> {
+    shared: &'a Shared,
+    prev: bool,
+}
+
+impl<'a> WillDrainGuard<'a> {
+    pub(super) fn enter(shared: &'a Shared) -> Self {
+        let prev = shared.worker_will_drain.swap(true, Ordering::AcqRel);
+        Self { shared, prev }
+    }
+}
+
+impl Drop for WillDrainGuard<'_> {
+    fn drop(&mut self) {
+        self.shared
+            .worker_will_drain
+            .store(self.prev, Ordering::Release);
+    }
+}
+
+/// Worker-thread-exclusive table of live hops, reusable scratch batch, and shared sweep timer.
+pub(super) struct WorkerState {
+    pub(super) inflight: BTreeMap<u64, InFlight>,
     draining: bool,
+    cmd_batch: Vec<SoupCmd>,
+    inline_upload_events: VecDeque<(u64, super::soup_stream::UploadBatch)>,
+    sweep_timer: *mut c_void,
+    sweep_next_us: i64,
+    pub(super) known_pollable_gtype: usize,
 }
 
 impl WorkerState {
+    pub(super) fn arm_sweep(&mut self, api: SoupApi, deadline_us: i64) {
+        if !self.sweep_timer.is_null() && deadline_us < self.sweep_next_us {
+            self.sweep_next_us = deadline_us;
+            unsafe { (api.g_source_set_ready_time)(self.sweep_timer, deadline_us) };
+        }
+    }
+
     fn clear_all(&mut self, api: SoupApi) {
         let entries = std::mem::take(&mut self.inflight);
         for (_, mut item) in entries {
@@ -240,9 +398,20 @@ pub fn open_with_options(ca_pem: Option<&Path>, idle_ms: u64) -> Result<Arc<Soup
                 }
             }
 
+            let cmd_src = create_ready_source(api);
+            let sweep_timer = create_ready_source(api);
+            unsafe {
+                (api.g_source_set_priority)(cmd_src, G_PRIORITY_HIGH);
+            }
+
             let worker_state = Box::new(RefCell::new(WorkerState {
                 inflight: BTreeMap::new(),
                 draining: false,
+                cmd_batch: Vec::with_capacity(8),
+                inline_upload_events: VecDeque::new(),
+                sweep_timer,
+                sweep_next_us: i64::MAX,
+                known_pollable_gtype: 0,
             }));
             let worker_ptr: *const RefCell<WorkerState> = &*worker_state;
 
@@ -253,17 +422,59 @@ pub fn open_with_options(ca_pem: Option<&Path>, idle_ms: u64) -> Result<Arc<Soup
                 session: SendPtr(session),
                 main_loop: SendPtr(main_loop),
                 worker: SendPtr(worker_ptr.cast_mut().cast()),
+                worker_tid: thread::current().id(),
+                cmd_src: SendPtr(cmd_src),
                 idle_ms,
-                active: Mutex::new(ActiveMap {
+                closed: AtomicBool::new(false),
+                state: Mutex::new(ActiveMap {
                     closed: false,
                     handles: BTreeMap::new(),
+                    free_cancellables: Vec::with_capacity(16),
+                    cmds: VecDeque::with_capacity(16),
                 }),
-                cmds: Mutex::new(VecDeque::new()),
-                drain_scheduled: AtomicBool::new(false),
+                upload_ready: Mutex::new(Vec::new()),
+                read_ready: Mutex::new(Vec::new()),
+                cmds_pending: AtomicBool::new(false),
+                wake_pending: AtomicBool::new(false),
+                worker_will_drain: AtomicBool::new(false),
                 loop_alive: AtomicBool::new(true),
+                inline_read_id: AtomicU64::new(0),
+                inline_read_credits: AtomicU32::new(0),
             });
+
+            unsafe {
+                (api.g_source_set_callback)(
+                    cmd_src,
+                    Some(on_cmd_ready),
+                    Box::into_raw(Box::new(shared.clone())).cast(),
+                    Some(destroy_box::<Arc<Shared>>),
+                );
+                (api.g_source_attach)(cmd_src, ctx);
+
+                (api.g_source_set_callback)(
+                    sweep_timer,
+                    Some(on_sweep_timer),
+                    Box::into_raw(Box::new(shared.clone())).cast(),
+                    Some(destroy_box::<Arc<Shared>>),
+                );
+                (api.g_source_attach)(sweep_timer, ctx);
+            }
+
+            let shared_for_shutdown = shared.clone();
             if ready_tx.send(Ok(shared)).is_err() {
+                let _s = shared_for_shutdown
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                shared_for_shutdown
+                    .loop_alive
+                    .store(false, Ordering::Release);
+                drop(_s);
                 unsafe {
+                    (api.g_source_destroy)(cmd_src);
+                    (api.g_source_unref)(cmd_src);
+                    (api.g_source_destroy)(sweep_timer);
+                    (api.g_source_unref)(sweep_timer);
                     (api.soup_session_abort)(session);
                     (api.g_object_unref)(session);
                     (api.g_main_loop_unref)(main_loop);
@@ -272,14 +483,29 @@ pub fn open_with_options(ca_pem: Option<&Path>, idle_ms: u64) -> Result<Arc<Soup
                 }
                 return;
             }
+
             unsafe {
                 (api.g_main_loop_run)(main_loop);
+                {
+                    let _s = shared_for_shutdown
+                        .state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    shared_for_shutdown
+                        .loop_alive
+                        .store(false, Ordering::Release);
+                }
                 (api.soup_session_abort)(session);
                 while (api.g_main_context_iteration)(ctx, 0) != 0 {}
                 worker_state.borrow_mut().clear_all(api);
                 (api.g_object_unref)(session);
                 while (api.g_main_context_iteration)(ctx, 0) != 0 {}
                 worker_state.borrow_mut().clear_all(api);
+                (api.g_source_destroy)(cmd_src);
+                (api.g_source_unref)(cmd_src);
+                (api.g_source_destroy)(sweep_timer);
+                (api.g_source_unref)(sweep_timer);
+                while (api.g_main_context_iteration)(ctx, 0) != 0 {}
                 (api.g_main_loop_unref)(main_loop);
                 (api.g_main_context_pop_thread_default)(ctx);
                 (api.g_main_context_unref)(ctx);
@@ -300,82 +526,135 @@ pub fn open_with_options(ca_pem: Option<&Path>, idle_ms: u64) -> Result<Arc<Soup
 impl AsyncHttpClient for SoupClient {
     fn start(&self, id: u64, req: HopRequest, on_event: OnHopEvent) {
         let api = self.shared.api;
-        let cancellable = unsafe { (api.g_cancellable_new)() };
-        if cancellable.is_null() {
-            let closed = self
-                .shared
-                .active
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .closed;
-            if !closed {
-                on_event(HopEvent::Failed(HopError::new(
-                    NetErrorKind::Other,
-                    "g_cancellable_new failed",
-                )));
+        let live = Arc::new(AtomicBool::new(true));
+        let (prev, should_wake) = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.closed {
+                return;
             }
-            return;
-        }
-        let prev = {
-            let mut active = self.shared.active.lock().unwrap_or_else(|e| e.into_inner());
-            if active.closed {
-                drop(active);
-                unsafe { (api.g_object_unref)(cancellable) };
+            let cancellable = match state.free_cancellables.pop() {
+                Some(c) => c.0,
+                None => unsafe { (api.g_cancellable_new)() },
+            };
+            if cancellable.is_null() {
+                drop(state);
+                if !self.shared.closed.load(Ordering::Acquire) {
+                    on_event(HopEvent::Failed(HopError::new(
+                        NetErrorKind::Other,
+                        "g_cancellable_new failed",
+                    )));
+                }
                 return;
             }
             let map_ref = unsafe { (api.g_object_ref)(cancellable) };
-            active.handles.insert(id, Cancellable { raw: map_ref, api })
+            let prev = state.handles.insert(
+                id,
+                ActiveHandle {
+                    cancel: Cancellable { raw: map_ref, api },
+                    live: live.clone(),
+                },
+            );
+            let wake = self.shared.enqueue_cmd_locked(
+                &mut state,
+                SoupCmd::Start {
+                    id,
+                    req,
+                    on_event,
+                    cancellable: SendPtr(cancellable),
+                    live,
+                },
+            );
+            (prev, wake)
         };
-        if let Some(old) = prev {
-            old.cancel();
+        if should_wake {
+            self.shared.wake_cmd_source();
         }
-        self.shared.enqueue_cmd(SoupCmd::Start {
-            id,
-            req,
-            on_event,
-            cancellable: SendPtr(cancellable),
-        });
+        if let Some(old) = prev {
+            old.live.store(false, Ordering::Release);
+            old.cancel.cancel();
+        }
     }
 
     fn read_next(&self, id: u64) {
-        if self.shared.is_live(id) {
-            self.shared.enqueue_cmd(SoupCmd::ReadNext(id));
+        if self.shared.closed.load(Ordering::Acquire) {
+            return;
         }
+        if thread::current().id() == self.shared.worker_tid
+            && self.shared.inline_read_id.load(Ordering::Relaxed) == id
+        {
+            self.shared
+                .inline_read_credits
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        self.shared.enqueue_cmd(SoupCmd::ReadNext(id));
     }
 
     fn push_body(&self, id: u64, bytes: Vec<u8>, eof: bool) {
-        if self.shared.is_live(id) {
-            self.shared
-                .enqueue_cmd(SoupCmd::PushBody { id, bytes, eof });
+        if self.shared.closed.load(Ordering::Acquire) {
+            return;
         }
+        if thread::current().id() == self.shared.worker_tid
+            && !self.shared.cmds_pending.load(Ordering::Acquire)
+        {
+            let up_opt = worker_cell(&self.shared)
+                .try_borrow()
+                .ok()
+                .and_then(|w| w.inflight.get(&id).and_then(|e| e.upload.clone()));
+            if let Some(up) = up_opt {
+                let batch = up.push_body(bytes, eof);
+                if !batch.is_empty() {
+                    worker_cell(&self.shared)
+                        .borrow_mut()
+                        .inline_upload_events
+                        .push_back((id, batch));
+                }
+                return;
+            }
+        }
+        self.shared
+            .enqueue_cmd(SoupCmd::PushBody { id, bytes, eof });
     }
 
     fn cancel(&self, id: u64) {
-        let removed = self
-            .shared
-            .active
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .handles
-            .remove(&id);
-        if let Some(cancel) = removed {
-            cancel.cancel();
-            self.shared.enqueue_cmd(SoupCmd::Cancel(id));
+        let (removed, should_wake) = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            let h = state.handles.remove(&id);
+            let wake = if h.is_some() {
+                self.shared
+                    .enqueue_cmd_locked(&mut state, SoupCmd::Cancel(id))
+            } else {
+                false
+            };
+            (h, wake)
+        };
+        if should_wake {
+            self.shared.wake_cmd_source();
+        }
+        if let Some(h) = removed {
+            h.live.store(false, Ordering::Release);
+            h.cancel.cancel();
         }
     }
 }
 
 impl Drop for SoupClient {
     fn drop(&mut self) {
-        let pending = {
-            let mut active = self.shared.active.lock().unwrap_or_else(|e| e.into_inner());
-            active.closed = true;
-            std::mem::take(&mut active.handles)
+        self.shared.closed.store(true, Ordering::Release);
+        let (pending, should_wake) = {
+            let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.closed = true;
+            let pending = std::mem::take(&mut state.handles);
+            let wake = self.shared.enqueue_cmd_locked(&mut state, SoupCmd::Quit);
+            (pending, wake)
         };
-        for (_, cancel) in pending {
-            cancel.cancel();
+        if should_wake {
+            self.shared.wake_cmd_source();
         }
-        self.shared.enqueue_cmd(SoupCmd::Quit);
+        for (_, h) in pending {
+            h.live.store(false, Ordering::Release);
+            h.cancel.cancel();
+        }
         if let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
             if handle.thread().id() != thread::current().id() {
                 let _ = handle.join();
@@ -384,7 +663,7 @@ impl Drop for SoupClient {
     }
 }
 
-unsafe extern "C" fn destroy_box<T>(data: *mut c_void) {
+pub(super) unsafe extern "C" fn destroy_box<T>(data: *mut c_void) {
     if !data.is_null() {
         drop(unsafe { Box::from_raw(data.cast::<T>()) });
     }
@@ -397,13 +676,13 @@ unsafe extern "C" fn destroy_closure<T>(data: *mut c_void, _closure: *mut c_void
     }
 }
 
-struct CbCtx {
-    shared: Arc<Shared>,
-    id: u64,
+pub(super) struct CbCtx {
+    pub(super) shared: Arc<Shared>,
+    pub(super) id: u64,
 }
 
 impl CbCtx {
-    fn into_raw(shared: &Arc<Shared>, id: u64) -> *mut c_void {
+    pub(super) fn into_raw(shared: &Arc<Shared>, id: u64) -> *mut c_void {
         Box::into_raw(Box::new(Self {
             shared: shared.clone(),
             id,
@@ -412,117 +691,282 @@ impl CbCtx {
     }
 }
 
-fn worker_cell(shared: &Shared) -> &RefCell<WorkerState> {
+pub(super) fn worker_cell(shared: &Shared) -> &RefCell<WorkerState> {
     unsafe { &*shared.worker.0.cast::<RefCell<WorkerState>>() }
 }
 
-fn drain_cmds_on_worker(shared: &Arc<Shared>) {
-    if !shared.loop_alive.load(Ordering::Acquire) {
+fn flush_inline_upload_events(shared: &Arc<Shared>) {
+    loop {
+        let next = worker_cell(shared)
+            .borrow_mut()
+            .inline_upload_events
+            .pop_front();
+        let Some((id, batch)) = next else {
+            break;
+        };
+        let target = {
+            let w = worker_cell(shared).borrow();
+            w.inflight
+                .get(&id)
+                .map(|e| (e.on_event.clone(), e.live.clone()))
+        };
+        let Some((cb, live)) = target else {
+            continue;
+        };
+        let _g = WillDrainGuard::enter(shared);
+        batch.deliver(&live, &cb);
+    }
+}
+
+unsafe extern "C" fn on_cmd_ready(data: *mut c_void) -> c_int {
+    let shared = unsafe { &*data.cast::<Arc<Shared>>() };
+    drain_cmds_inner(shared, true);
+    drain_upload_ready(shared);
+    drain_read_ready(shared);
+    1
+}
+
+pub(super) fn drain_cmds_on_worker(shared: &Arc<Shared>) {
+    drain_cmds_inner(shared, false);
+}
+
+fn drain_cmds_inner(shared: &Arc<Shared>, clear_wake: bool) {
+    flush_inline_upload_events(shared);
+    if !clear_wake
+        && (!shared.cmds_pending.load(Ordering::Acquire)
+            || !shared.loop_alive.load(Ordering::Acquire))
+    {
         return;
     }
-    {
+    let mut batch = {
         let mut w = worker_cell(shared).borrow_mut();
         if w.draining {
+            if clear_wake {
+                let _s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                shared.wake_pending.store(false, Ordering::Release);
+                unsafe { (shared.api.g_source_set_ready_time)(shared.cmd_src.0, -1) };
+            }
             return;
         }
         w.draining = true;
-    }
+        std::mem::take(&mut w.cmd_batch)
+    };
+    let mut quit = false;
+    let mut did_clear = false;
     loop {
-        let batch: Vec<SoupCmd> = {
-            let mut q = shared.cmds.lock().unwrap_or_else(|e| e.into_inner());
-            q.drain(..).collect()
-        };
+        batch.clear();
+        {
+            let mut s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if clear_wake && !did_clear {
+                shared.wake_pending.store(false, Ordering::Release);
+                unsafe { (shared.api.g_source_set_ready_time)(shared.cmd_src.0, -1) };
+                did_clear = true;
+            }
+            batch.extend(s.cmds.drain(..));
+            shared.cmds_pending.store(false, Ordering::Release);
+        }
         if batch.is_empty() {
-            shared.drain_scheduled.store(false, Ordering::Release);
-            if !shared.loop_alive.load(Ordering::Acquire) {
-                break;
-            }
-            let more = !shared
-                .cmds
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_empty();
-            if more
-                && shared
-                    .drain_scheduled
-                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                    .is_ok()
-            {
-                continue;
-            }
             break;
         }
-        for cmd in batch {
+        for cmd in batch.drain(..) {
             match cmd {
                 SoupCmd::Quit => {
-                    shared.loop_alive.store(false, Ordering::Release);
+                    {
+                        let _s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                        shared.loop_alive.store(false, Ordering::Release);
+                    }
                     unsafe {
                         (shared.api.soup_session_abort)(shared.session.0);
                         (shared.api.g_main_loop_quit)(shared.main_loop.0);
                     }
-                    shared.drain_scheduled.store(false, Ordering::Release);
-                    worker_cell(shared).borrow_mut().draining = false;
-                    return;
+                    quit = true;
+                    break;
                 }
                 SoupCmd::Start {
                     id,
                     req,
                     on_event,
                     cancellable,
-                } => handle_start(shared, id, req, on_event, cancellable.0),
+                    live,
+                } => handle_start(shared, id, req, on_event, cancellable.0, live),
                 SoupCmd::ReadNext(id) => handle_read_next(shared, id),
                 SoupCmd::PushBody { id, bytes, eof } => handle_push_body(shared, id, bytes, eof),
                 SoupCmd::Cancel(id) => handle_cancel(shared, id),
             }
+            flush_inline_upload_events(shared);
+        }
+        if quit {
+            break;
         }
     }
-    worker_cell(shared).borrow_mut().draining = false;
+    let mut w = worker_cell(shared).borrow_mut();
+    w.cmd_batch = batch;
+    w.draining = false;
 }
 
-unsafe extern "C" fn run_drain_cmds(data: *mut c_void) -> c_int {
+unsafe extern "C" fn on_sweep_timer(data: *mut c_void) -> c_int {
     let shared = unsafe { &*data.cast::<Arc<Shared>>() };
+    let api = shared.api;
+    let now_us = unsafe { (api.g_get_monotonic_time)() };
+    let expired_paused: Vec<InFlight> = {
+        let mut w = worker_cell(shared).borrow_mut();
+        w.sweep_next_us = i64::MAX;
+        unsafe { (api.g_source_set_ready_time)(w.sweep_timer, -1) };
+
+        let mut min_next = i64::MAX;
+        let mut remove_paused = Vec::new();
+        for (&id, entry) in &mut w.inflight {
+            if let (Some(ms), Some(up)) = (entry.idle_ms, entry.upload.as_ref()) {
+                if up.take_activity() && entry.idle_deadline_us != i64::MAX {
+                    entry.idle_deadline_us = deadline_after(now_us, ms);
+                }
+            }
+            let eff = entry.idle_deadline_us.min(entry.limit_deadline_us);
+            if eff <= now_us {
+                entry.timed_out = true;
+                entry.idle_deadline_us = i64::MAX;
+                entry.limit_deadline_us = i64::MAX;
+                unsafe { (api.g_cancellable_cancel)(entry.cancellable) };
+                if !entry.read_in_flight && entry.read_source.is_null() && !entry.stream.is_null() {
+                    remove_paused.push(id);
+                }
+            } else if eff < min_next {
+                min_next = eff;
+            }
+        }
+        if min_next < i64::MAX {
+            w.sweep_next_us = min_next;
+            unsafe { (api.g_source_set_ready_time)(w.sweep_timer, min_next) };
+        }
+        remove_paused
+            .into_iter()
+            .filter_map(|id| w.inflight.remove(&id))
+            .collect()
+    };
+
+    for entry in expired_paused {
+        finish_entry_outside_borrow(
+            shared,
+            entry,
+            Some(HopEvent::Failed(HopError::new(
+                NetErrorKind::Timeout,
+                "The request timed out.",
+            ))),
+        );
+    }
     drain_cmds_on_worker(shared);
-    0
+    1
 }
 
-struct InFlight {
-    shared: Arc<Shared>,
-    id: u64,
-    on_event: OnHopEvent,
-    head: bool,
-    report_progress: bool,
-    msg: *mut c_void,
-    cancellable: *mut c_void,
-    stream: *mut c_void,
-    timer: *mut c_void,
+fn drain_upload_ready(shared: &Arc<Shared>) {
+    let api = shared.api;
+    let ids: Vec<u64> = {
+        let mut list = shared
+            .upload_ready
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if list.is_empty() {
+            return;
+        }
+        std::mem::take(&mut *list)
+    };
+    let now_us = unsafe { (api.g_get_monotonic_time)() };
+    for id in ids {
+        let step = {
+            let mut w = worker_cell(shared).borrow_mut();
+            let Some(entry) = w.inflight.get_mut(&id) else {
+                continue;
+            };
+            let Some(up) = entry.upload.as_ref() else {
+                continue;
+            };
+            let (batch, err, active) = up.take_updates();
+            if active {
+                entry.reset_idle_at(now_us);
+            }
+            let cb = entry.on_event.clone();
+            let live = entry.live.clone();
+            let fail_entry = if let Some(err) = err {
+                unsafe { (api.g_cancellable_cancel)(entry.cancellable) };
+                w.inflight.remove(&id).map(|e| (e, err))
+            } else {
+                None
+            };
+            (cb, live, batch, fail_entry)
+        };
+        let (cb, live, batch, fail_entry) = step;
+        {
+            let _g = WillDrainGuard::enter(shared);
+            batch.deliver(&live, &cb);
+        }
+        flush_inline_upload_events(shared);
+        if let Some((entry, err)) = fail_entry {
+            finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)));
+        }
+        drain_cmds_on_worker(shared);
+    }
+}
+
+fn drain_read_ready(shared: &Arc<Shared>) {
+    let ids: Vec<u64> = {
+        let mut list = shared.read_ready.lock().unwrap_or_else(|e| e.into_inner());
+        if list.is_empty() {
+            return;
+        }
+        std::mem::take(&mut *list)
+    };
+    for id in ids {
+        drive_read(shared, id, false);
+    }
+}
+
+fn deadline_after(now_us: i64, ms: u64) -> i64 {
+    let us = ms.min((i64::MAX / 2000) as u64) as i64 * 1_000;
+    now_us.saturating_add(us.max(1_000))
+}
+
+pub(super) struct InFlight {
+    pub(super) shared: Arc<Shared>,
+    pub(super) id: u64,
+    pub(super) live: Arc<AtomicBool>,
+    pub(super) on_event: OnHopEvent,
+    pub(super) head: bool,
+    pub(super) report_progress: bool,
+    pub(super) msg: *mut c_void,
+    pub(super) cancellable: *mut c_void,
+    pub(super) stream: *mut c_void,
+    pub(super) is_pollable: bool,
+    pub(super) read_source: *mut c_void,
     signals: Vec<c_ulong>,
-    idle_ms: Option<u64>,
-    timed_out: bool,
-    restarted_write: bool,
-    expected_len: Option<u64>,
-    received_bytes: u64,
-    direct_upload_total: Option<u64>,
+    pub(super) idle_ms: Option<u64>,
+    idle_deadline_us: i64,
+    limit_deadline_us: i64,
+    pub(super) timed_out: bool,
+    pub(super) restarted_write: bool,
+    pub(super) expected_len: Option<u64>,
+    pub(super) received_bytes: u64,
+    pub(super) direct_upload_total: Option<u64>,
     direct_upload_sent: u64,
-    direct_upload_prog_bytes: u64,
+    pub(super) direct_upload_prog_bytes: u64,
     direct_upload_prog_at: Instant,
-    read_in_flight: bool,
-    read_buf: Vec<u8>,
-    dest: DestMode,
-    upload: Option<UploadFeeder>,
+    pub(super) read_in_flight: bool,
+    pub(super) read_buf: Vec<u8>,
+    pub(super) dest: DestMode,
+    pub(super) upload: Option<Arc<MemUploadStream>>,
 }
 
 impl InFlight {
-    fn disarm_timer(&mut self, api: SoupApi) {
-        if !self.timer.is_null() {
+    pub(super) fn disarm_read_source(&mut self, api: SoupApi) {
+        if !self.read_source.is_null() {
             unsafe {
-                (api.g_source_destroy)(self.timer);
-                (api.g_source_unref)(self.timer);
+                (api.g_source_destroy)(self.read_source);
+                (api.g_source_unref)(self.read_source);
             }
-            self.timer = ptr::null_mut();
+            self.read_source = ptr::null_mut();
         }
     }
 
-    fn disconnect_signals(&mut self, api: SoupApi) {
+    pub(super) fn disconnect_signals(&mut self, api: SoupApi) {
         if !self.msg.is_null() {
             for sig in self.signals.drain(..) {
                 unsafe { (api.g_signal_handler_disconnect)(self.msg, sig) };
@@ -530,16 +974,12 @@ impl InFlight {
         }
     }
 
-    fn close_upload(&mut self, api: SoupApi) {
-        if let Some(mut up) = self.upload.take() {
-            up.destroy_source(api);
-        }
-    }
-
-    fn cleanup(&mut self, api: SoupApi) {
-        self.disarm_timer(api);
+    pub(super) fn cleanup(&mut self, api: SoupApi) {
+        self.disarm_read_source(api);
         self.disconnect_signals(api);
-        self.close_upload(api);
+        if let Some(up) = self.upload.take() {
+            up.mark_closed();
+        }
         if let DestMode::File { staging, .. } = &mut self.dest {
             *staging = None;
         }
@@ -557,128 +997,88 @@ impl InFlight {
         }
     }
 
-    fn arm_timer(&mut self, ms: u64) {
-        let api = self.shared.api;
-        self.disarm_timer(api);
-        let clamped = ms.clamp(1, u64::from(u32::MAX)) as u32;
-        let source = unsafe { (api.g_timeout_source_new)(clamped) };
-        let ctx_ptr = CbCtx::into_raw(&self.shared, self.id);
-        unsafe {
-            (api.g_source_set_callback)(
-                source,
-                Some(on_timeout),
-                ctx_ptr,
-                Some(destroy_box::<CbCtx>),
-            );
-            (api.g_source_attach)(source, self.shared.ctx.0);
-        }
-        self.timer = source;
+    pub(super) fn reset_idle_at(&mut self, now_us: i64) -> Option<i64> {
+        let ms = self.idle_ms?;
+        let d = deadline_after(now_us, ms);
+        self.idle_deadline_us = d;
+        Some(d)
     }
 
-    fn reset_idle(&mut self) {
-        if let Some(ms) = self.idle_ms {
-            if !self.timer.is_null() {
-                let api = self.shared.api;
-                let us = ms.min((i64::MAX / 2000) as u64) as i64 * 1_000;
-                let ready = unsafe { (api.g_get_monotonic_time)() }.saturating_add(us);
-                unsafe { (api.g_source_set_ready_time)(self.timer, ready) };
-            } else {
-                self.arm_timer(ms);
-            }
-        }
-    }
-
-    fn pause_idle(&mut self) {
+    pub(super) fn pause_idle(&mut self) {
         if self.idle_ms.is_some() {
-            self.disarm_timer(self.shared.api);
+            self.idle_deadline_us = i64::MAX;
         }
-    }
-
-    fn start_read(&mut self) {
-        if self.read_in_flight || self.stream.is_null() {
-            return;
-        }
-        if self.read_buf.is_empty() {
-            self.read_buf = vec![0u8; INITIAL_READ_BUF];
-        }
-        self.read_in_flight = true;
-        self.reset_idle();
-        let api = self.shared.api;
-        let buf_ptr = self.read_buf.as_mut_ptr().cast();
-        let buf_len = self.read_buf.len();
-        let ctx_ptr = CbCtx::into_raw(&self.shared, self.id);
-        unsafe {
-            (api.g_input_stream_read_async)(
-                self.stream,
-                buf_ptr,
-                buf_len,
-                G_PRIORITY_DEFAULT,
-                self.cancellable,
-                Some(on_read_done),
-                ctx_ptr,
-            );
-        }
-    }
-
-    fn ensure_upload_watch(&mut self) {
-        let api = self.shared.api;
-        let Some(up) = self.upload.as_mut() else {
-            return;
-        };
-        let (fd, source_slot) = up.fd_and_source();
-        if !source_slot.is_null() {
-            return;
-        }
-        let src = unsafe { (api.g_unix_fd_source_new)(fd, G_IO_OUT | G_IO_ERR | G_IO_HUP) };
-        let cb: GSourceFunc =
-            unsafe { std::mem::transmute::<GUnixFdSourceFunc, GSourceFunc>(on_upload_writable) };
-        let ctx_ptr = CbCtx::into_raw(&self.shared, self.id);
-        unsafe {
-            (api.g_source_set_callback)(src, Some(cb), ctx_ptr, Some(destroy_box::<CbCtx>));
-            (api.g_source_attach)(src, self.shared.ctx.0);
-        }
-        *source_slot = src;
-    }
-
-    /// Pumps outbound upload bytes and returns events to emit AFTER dropping `RefMut<WorkerState>`.
-    fn pump_upload_step(&mut self) -> (Vec<HopEvent>, Option<HopError>, bool) {
-        let api = self.shared.api;
-        let Some(up) = self.upload.as_mut() else {
-            return (Vec::new(), None, false);
-        };
-        let (events, fail_err, need_watch, close_now) = up.pump_step(self.report_progress);
-        if fail_err.is_some() {
-            self.close_upload(api);
-            unsafe { (api.g_cancellable_cancel)(self.cancellable) };
-            return (events, fail_err, false);
-        }
-        if close_now {
-            self.close_upload(api);
-        } else if need_watch {
-            self.ensure_upload_watch();
-        } else if let Some(up) = self.upload.as_mut() {
-            up.destroy_source(api);
-        }
-        let keep_watch = self.upload.as_ref().is_some_and(UploadFeeder::has_source);
-        (events, None, keep_watch)
     }
 }
 
 fn deliver_early(shared: &Shared, id: u64, on_event: &OnHopEvent, err: HopError) {
     if shared.finish_remove(id) {
+        let _g = WillDrainGuard::enter(shared);
         on_event(HopEvent::Failed(err));
     }
 }
 
-fn finish_entry_outside_borrow(shared: &Shared, mut entry: InFlight, event: Option<HopEvent>) {
-    entry.cleanup(shared.api);
-    let cb = entry.on_event.clone();
+/// Completes a hop: closes any staging/upload state first so failures never leave `.part` files
+/// visible, delivers the terminal event while letting GObject teardown overlap with caller wakeup,
+/// then unrefs GLib/libsoup objects before any queued command executes.
+pub(super) fn finish_entry_outside_borrow(
+    shared: &Shared,
+    mut entry: InFlight,
+    event: Option<HopEvent>,
+) {
+    if let Some(up) = entry.upload.take() {
+        up.mark_closed();
+    }
+    if let DestMode::File { staging, .. } = &mut entry.dest {
+        *staging = None;
+    }
     let id = entry.id;
-    drop(entry);
-    if shared.finish_remove(id) {
+    let was_live =
+        !shared.closed.load(Ordering::Acquire) && entry.live.swap(false, Ordering::AcqRel);
+    if was_live {
         if let Some(ev) = event {
-            cb(ev);
+            let _g = WillDrainGuard::enter(shared);
+            (entry.on_event)(ev);
         }
+    }
+    let recycle = if was_live && !entry.timed_out && !entry.restarted_write {
+        let c = entry.cancellable;
+        entry.cancellable = ptr::null_mut();
+        c
+    } else {
+        ptr::null_mut()
+    };
+    entry.cleanup(shared.api);
+    drop(entry);
+    shared.finish_remove_and_recycle(id, recycle);
+}
+
+fn static_method_cstr(method: &str) -> Option<&'static CStr> {
+    match method {
+        "GET" => Some(c"GET"),
+        "POST" => Some(c"POST"),
+        "PUT" => Some(c"PUT"),
+        "DELETE" => Some(c"DELETE"),
+        "HEAD" => Some(c"HEAD"),
+        "PATCH" => Some(c"PATCH"),
+        "OPTIONS" => Some(c"OPTIONS"),
+        _ => None,
+    }
+}
+
+fn with_cstr_stack<R>(s: &str, f: impl FnOnce(*const c_char) -> R) -> Result<R, ()> {
+    let bytes = s.as_bytes();
+    if bytes.contains(&0) {
+        return Err(());
+    }
+    if bytes.len() < 512 {
+        let mut stack = [0u8; 512];
+        stack[..bytes.len()].copy_from_slice(bytes);
+        stack[bytes.len()] = 0;
+        Ok(f(stack.as_ptr().cast()))
+    } else {
+        let owned = CString::new(bytes).map_err(|_| ())?;
+        Ok(f(owned.as_ptr()))
     }
 }
 
@@ -688,28 +1088,42 @@ fn handle_start(
     req: HopRequest,
     on_event: OnHopEvent,
     mut cancellable: *mut c_void,
+    live: Arc<AtomicBool>,
 ) {
     let api = shared.api;
-    if unsafe { (api.g_cancellable_is_cancelled)(cancellable) } != 0 || !shared.is_live(id) {
+    if unsafe { (api.g_cancellable_is_cancelled)(cancellable) } != 0
+        || !live.load(Ordering::Acquire)
+    {
         unsafe { (api.g_object_unref)(cancellable) };
         return;
     }
-    let method_c = match CString::new(req.method.as_str()) {
-        Ok(c) => c,
-        Err(_) => {
-            unsafe { (api.g_object_unref)(cancellable) };
-            deliver_early(
-                shared,
-                id,
-                &on_event,
-                HopError::new(NetErrorKind::InvalidInput, "invalid HTTP method"),
-            );
-            return;
+    let _method_owned: Option<CString>;
+    let method_ptr = if let Some(s) = static_method_cstr(req.method.as_str()) {
+        _method_owned = None;
+        s.as_ptr()
+    } else {
+        match CString::new(req.method.as_str()) {
+            Ok(c) => {
+                _method_owned = Some(c);
+                _method_owned.as_ref().unwrap().as_ptr()
+            }
+            Err(_) => {
+                unsafe { (api.g_object_unref)(cancellable) };
+                deliver_early(
+                    shared,
+                    id,
+                    &on_event,
+                    HopError::new(NetErrorKind::InvalidInput, "invalid HTTP method"),
+                );
+                return;
+            }
         }
     };
-    let url_c = match CString::new(req.url.as_str()) {
-        Ok(c) => c,
-        Err(_) => {
+    let msg = match with_cstr_stack(req.url.as_str(), |url_ptr| unsafe {
+        (api.soup_message_new)(method_ptr, url_ptr)
+    }) {
+        Ok(m) => m,
+        Err(()) => {
             unsafe { (api.g_object_unref)(cancellable) };
             deliver_early(
                 shared,
@@ -720,7 +1134,6 @@ fn handle_start(
             return;
         }
     };
-    let msg = unsafe { (api.soup_message_new)(method_c.as_ptr(), url_c.as_ptr()) };
     if msg.is_null() {
         unsafe { (api.g_object_unref)(cancellable) };
         deliver_early(
@@ -742,28 +1155,34 @@ fn handle_start(
     }
     unsafe { (api.soup_message_add_flags)(msg, flags) };
 
-    let req_headers = unsafe { (api.soup_message_get_request_headers)(msg) };
-    for (name, value) in &req.headers {
-        let (Ok(k), Ok(v)) = (CString::new(name.as_str()), CString::new(value.as_str())) else {
-            unsafe {
-                (api.g_object_unref)(msg);
-                (api.g_object_unref)(cancellable);
-            }
-            deliver_early(
-                shared,
-                id,
-                &on_event,
-                HopError::new(
-                    NetErrorKind::InvalidInput,
-                    "invalid NUL byte in HTTP header",
-                ),
-            );
-            return;
-        };
-        unsafe { (api.soup_message_headers_append)(req_headers, k.as_ptr(), v.as_ptr()) };
+    if !req.headers.is_empty() {
+        let req_headers = unsafe { (api.soup_message_get_request_headers)(msg) };
+        for (name, value) in &req.headers {
+            let (Ok(k), Ok(v)) = (CString::new(name.as_str()), CString::new(value.as_str())) else {
+                unsafe {
+                    (api.g_object_unref)(msg);
+                    (api.g_object_unref)(cancellable);
+                }
+                deliver_early(
+                    shared,
+                    id,
+                    &on_event,
+                    HopError::new(
+                        NetErrorKind::InvalidInput,
+                        "invalid NUL byte in HTTP header",
+                    ),
+                );
+                return;
+            };
+            unsafe { (api.soup_message_headers_append)(req_headers, k.as_ptr(), v.as_ptr()) };
+        }
     }
 
-    let prepared = match attach_request_body(api, msg, &req) {
+    let notify_shared = shared.clone();
+    let prepared = match attach_request_body(api, msg, &req, move || {
+        let s = notify_shared.clone();
+        Arc::new(move || s.signal_upload_ready(id))
+    }) {
         Ok(p) => p,
         Err(err) => {
             unsafe {
@@ -774,19 +1193,28 @@ fn handle_start(
             return;
         }
     };
-    let upload_feeder = prepared.upload_feeder;
+    let upload_stream = prepared.upload_stream;
     let initial_body_want = prepared.initial_body_want;
     let direct_upload_total = prepared.direct_upload_total;
+    let has_large_direct_body = prepared.has_large_direct_body;
 
-    let (idle_ms, initial_timer_ms) = match req.timeout {
-        HopTimeout::Idle => (Some(shared.idle_ms), Some(shared.idle_ms)),
-        HopTimeout::None => (None, None),
-        HopTimeout::LimitMs(ms) => (None, Some(ms)),
+    let now_us = unsafe { (api.g_get_monotonic_time)() };
+    let (idle_ms, idle_deadline_us, limit_deadline_us) = match req.timeout {
+        HopTimeout::Idle => (
+            Some(shared.idle_ms),
+            deadline_after(now_us, shared.idle_ms),
+            i64::MAX,
+        ),
+        HopTimeout::None => (None, i64::MAX, i64::MAX),
+        HopTimeout::LimitMs(ms) => (None, i64::MAX, deadline_after(now_us, ms)),
     };
+    let arm_deadline = idle_deadline_us.min(limit_deadline_us);
+
     let dest = match &req.dest {
         HopDest::Stream => DestMode::Stream {
             credits: 1,
             pending_eof_chunk: None,
+            buf_cap: INITIAL_READ_BUF,
         },
         HopDest::File { path } => DestMode::File {
             path: path.clone(),
@@ -799,15 +1227,19 @@ fn handle_start(
     let mut inflight = InFlight {
         shared: shared.clone(),
         id,
+        live: live.clone(),
         on_event: on_event.clone(),
         head: req.method.as_str() == "HEAD",
         report_progress: req.report_progress,
         msg,
         cancellable,
         stream: ptr::null_mut(),
-        timer: ptr::null_mut(),
-        signals: Vec::with_capacity(4),
+        is_pollable: false,
+        read_source: ptr::null_mut(),
+        signals: Vec::new(),
         idle_ms,
+        idle_deadline_us,
+        limit_deadline_us,
         timed_out: false,
         restarted_write: false,
         expected_len: None,
@@ -819,7 +1251,7 @@ fn handle_start(
         read_in_flight: false,
         read_buf: Vec::new(),
         dest,
-        upload: upload_feeder,
+        upload: upload_stream,
     };
     cancellable = ptr::null_mut();
     let _ = cancellable;
@@ -836,34 +1268,46 @@ fn handle_start(
             );
             inflight.signals.push(sig);
         }
-        if idle_ms.is_some() || (req.report_progress && direct_upload_total.is_some()) {
-            for (name, handler) in [
-                (c"wrote-headers", on_progress as *const c_void),
-                (c"got-headers", on_progress as *const c_void),
-                (c"wrote-body-data", on_wrote_body_data as *const c_void),
-            ] {
-                let sig = (api.g_signal_connect_data)(
-                    msg,
-                    name.as_ptr(),
-                    handler,
-                    CbCtx::into_raw(shared, id),
-                    Some(destroy_closure::<CbCtx>),
-                    0,
-                );
-                inflight.signals.push(sig);
-            }
-        }
-        if let Some(ms) = initial_timer_ms {
-            inflight.arm_timer(ms);
+        if (req.report_progress && direct_upload_total.is_some())
+            || (idle_ms.is_some() && has_large_direct_body)
+        {
+            let sig = (api.g_signal_connect_data)(
+                msg,
+                c"wrote-body-data".as_ptr(),
+                on_wrote_body_data as *const c_void,
+                CbCtx::into_raw(shared, id),
+                Some(destroy_closure::<CbCtx>),
+                0,
+            );
+            inflight.signals.push(sig);
         }
     }
 
     let send_cancellable = inflight.cancellable;
-    let is_file_range = matches!(inflight.upload, Some(UploadFeeder::FileRange { .. }));
     {
         let mut w = worker_cell(shared).borrow_mut();
         if let Some(mut old) = w.inflight.insert(id, inflight) {
             old.cleanup(api);
+        }
+        if arm_deadline < i64::MAX {
+            w.arm_sweep(api, arm_deadline);
+        }
+    }
+
+    // Prime the streaming upload window before `soup_session_send_async` starts so synchronous
+    // feeders fill the 1 MiB buffer upfront and libsoup never hits an initial `WOULD_BLOCK` or
+    // creates an idle waiter `GSource`.
+    if initial_body_want && live.load(Ordering::Acquire) {
+        {
+            let _g = WillDrainGuard::enter(shared);
+            on_event(HopEvent::BodyWant {
+                max_bytes: UPLOAD_CHUNK_BYTES,
+            });
+        }
+        flush_inline_upload_events(shared);
+        if !live.load(Ordering::Acquire) {
+            handle_cancel(shared, id);
+            return;
         }
     }
 
@@ -872,107 +1316,70 @@ fn handle_start(
         (api.soup_session_send_async)(
             shared.session.0,
             msg,
-            G_PRIORITY_DEFAULT,
+            G_PRIORITY_HIGH,
             send_cancellable,
             Some(on_send_done),
             send_ctx,
         );
     }
-
-    if is_file_range {
-        run_pump_upload(shared, id);
-    } else if initial_body_want && shared.is_live(id) {
-        on_event(HopEvent::BodyWant {
-            max_bytes: UPLOAD_CHUNK_BYTES,
-        });
-    }
 }
 
-fn handle_read_next(shared: &Shared, id: u64) {
-    let mut w = worker_cell(shared).borrow_mut();
-    if let Some(entry) = w.inflight.get_mut(&id) {
-        if let DestMode::Stream { credits, .. } = &mut entry.dest {
-            *credits = credits.saturating_add(1);
-            if !entry.read_in_flight && !entry.stream.is_null() {
-                entry.start_read();
-            }
-        }
-    }
-}
-
-fn handle_push_body(shared: &Arc<Shared>, id: u64, bytes: Vec<u8>, eof: bool) {
-    {
+fn handle_read_next(shared: &Arc<Shared>, id: u64) {
+    let api = shared.api;
+    let should_drive = {
         let mut w = worker_cell(shared).borrow_mut();
         let Some(entry) = w.inflight.get_mut(&id) else {
             return;
         };
-        if let Some(UploadFeeder::Stream {
-            pending,
-            queued_bytes,
-            pending_wants,
-            credit_outstanding,
-            eof: stream_eof,
-            ..
-        }) = entry.upload.as_mut()
-        {
-            let consumed = pending_wants.pop_front().unwrap_or(bytes.len());
-            *credit_outstanding = credit_outstanding.saturating_sub(consumed);
-            if !bytes.is_empty() {
-                *queued_bytes = queued_bytes.saturating_add(bytes.len());
-                pending.push_back(bytes);
+        let DestMode::Stream { credits, .. } = &mut entry.dest else {
+            return;
+        };
+        *credits = credits.saturating_add(1);
+        if entry.stream.is_null() {
+            false
+        } else if entry.is_pollable {
+            entry.read_source.is_null()
+        } else if !entry.read_in_flight {
+            let now_us = unsafe { (api.g_get_monotonic_time)() };
+            if let Some(d) = entry.start_read_async(api, now_us) {
+                w.arm_sweep(api, d);
             }
-            if eof {
-                *stream_eof = true;
-            }
+            false
+        } else {
+            false
         }
+    };
+    if should_drive {
+        drive_read(shared, id, false);
     }
-    run_pump_upload(shared, id);
 }
 
-fn handle_cancel(shared: &Shared, id: u64) {
+fn handle_push_body(shared: &Arc<Shared>, id: u64, bytes: Vec<u8>, eof: bool) {
+    let (cb, live, batch) = {
+        let mut w = worker_cell(shared).borrow_mut();
+        let Some(entry) = w.inflight.get_mut(&id) else {
+            return;
+        };
+        let Some(up) = entry.upload.as_ref() else {
+            return;
+        };
+        let batch = up.push_body(bytes, eof);
+        (entry.on_event.clone(), entry.live.clone(), batch)
+    };
+    if !batch.is_empty() {
+        {
+            let _g = WillDrainGuard::enter(shared);
+            batch.deliver(&live, &cb);
+        }
+        flush_inline_upload_events(shared);
+    }
+}
+
+pub(super) fn handle_cancel(shared: &Shared, id: u64) {
     let removed = worker_cell(shared).borrow_mut().inflight.remove(&id);
     if let Some(mut entry) = removed {
         entry.cleanup(shared.api);
     }
-}
-
-fn run_pump_upload(shared: &Arc<Shared>, id: u64) -> bool {
-    let (cb, events, fail_entry, keep_watch) = {
-        let mut w = worker_cell(shared).borrow_mut();
-        let Some(entry) = w.inflight.get_mut(&id) else {
-            return false;
-        };
-        let cb = entry.on_event.clone();
-        let (events, fail_err, keep_watch) = entry.pump_upload_step();
-        let fail_entry = if let Some(err) = fail_err {
-            w.inflight.remove(&id).map(|e| (e, err))
-        } else {
-            None
-        };
-        (cb, events, fail_entry, keep_watch)
-    };
-    for ev in events {
-        if shared.is_live(id) {
-            cb(ev);
-        }
-    }
-    if let Some((entry, err)) = fail_entry {
-        finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)));
-        return false;
-    }
-    drain_cmds_on_worker(shared);
-    worker_cell(shared)
-        .borrow()
-        .inflight
-        .get(&id)
-        .and_then(|e| e.upload.as_ref())
-        .is_some_and(UploadFeeder::has_source)
-        && keep_watch
-}
-
-unsafe extern "C" fn on_upload_writable(_fd: c_int, _cond: u32, user_data: *mut c_void) -> c_int {
-    let cb = unsafe { &*user_data.cast::<CbCtx>() };
-    c_int::from(run_pump_upload(&cb.shared, cb.id))
 }
 
 unsafe extern "C" fn on_restarted(_msg: *mut c_void, user_data: *mut c_void) {
@@ -984,26 +1391,20 @@ unsafe extern "C" fn on_restarted(_msg: *mut c_void, user_data: *mut c_void) {
     }
 }
 
-unsafe extern "C" fn on_progress(_msg: *mut c_void, user_data: *mut c_void) {
-    let cb = unsafe { &*user_data.cast::<CbCtx>() };
-    let mut w = worker_cell(&cb.shared).borrow_mut();
-    if let Some(entry) = w.inflight.get_mut(&cb.id) {
-        entry.reset_idle();
-    }
-}
-
 unsafe extern "C" fn on_wrote_body_data(
     _msg: *mut c_void,
     chunk_size: u32,
     user_data: *mut c_void,
 ) {
     let cb = unsafe { &*user_data.cast::<CbCtx>() };
+    let api = cb.shared.api;
+    let now_us = unsafe { (api.g_get_monotonic_time)() };
     let prog = {
         let mut w = worker_cell(&cb.shared).borrow_mut();
         let Some(entry) = w.inflight.get_mut(&cb.id) else {
             return;
         };
-        entry.reset_idle();
+        entry.reset_idle_at(now_us);
         if entry.report_progress {
             if let Some(total) = entry.direct_upload_total {
                 entry.direct_upload_sent = entry
@@ -1019,7 +1420,12 @@ unsafe extern "C" fn on_wrote_body_data(
                 {
                     entry.direct_upload_prog_bytes = entry.direct_upload_sent;
                     entry.direct_upload_prog_at = Instant::now();
-                    Some((entry.on_event.clone(), entry.direct_upload_sent, total))
+                    Some((
+                        entry.on_event.clone(),
+                        entry.live.clone(),
+                        entry.direct_upload_sent,
+                        total,
+                    ))
                 } else {
                     None
                 }
@@ -1030,434 +1436,15 @@ unsafe extern "C" fn on_wrote_body_data(
             None
         }
     };
-    if let Some((on_event, done, total)) = prog {
-        if cb.shared.is_live(cb.id) {
+    if let Some((on_event, live, done, total)) = prog {
+        if live.load(Ordering::Acquire) {
+            let _g = WillDrainGuard::enter(&cb.shared);
             on_event(HopEvent::Progress {
                 upload: true,
                 bytes_done: done,
                 bytes_total: Some(total),
             });
         }
-    }
-}
-
-unsafe extern "C" fn on_timeout(user_data: *mut c_void) -> c_int {
-    let cb = unsafe { &*user_data.cast::<CbCtx>() };
-    let paused_finished = {
-        let mut w = worker_cell(&cb.shared).borrow_mut();
-        let Some(entry) = w.inflight.get_mut(&cb.id) else {
-            return 0;
-        };
-        entry.timed_out = true;
-        if !entry.timer.is_null() {
-            unsafe { (entry.shared.api.g_source_unref)(entry.timer) };
-            entry.timer = ptr::null_mut();
-        }
-        unsafe { (entry.shared.api.g_cancellable_cancel)(entry.cancellable) };
-        // If paused at credits == 0 (no GIO async read in flight), cancelling GCancellable will
-        // not trigger `on_read_done`; complete the timeout immediately so LimitMs never hangs!
-        if !entry.read_in_flight && !entry.stream.is_null() {
-            w.inflight.remove(&cb.id)
-        } else {
-            None
-        }
-    };
-    if let Some(entry) = paused_finished {
-        finish_entry_outside_borrow(
-            &cb.shared,
-            entry,
-            Some(HopEvent::Failed(HopError::new(
-                NetErrorKind::Timeout,
-                "The request timed out.",
-            ))),
-        );
-    }
-    0
-}
-
-unsafe extern "C" fn on_send_done(
-    session: *mut c_void,
-    result: *mut c_void,
-    user_data: *mut c_void,
-) {
-    let cb = unsafe { Box::from_raw(user_data.cast::<CbCtx>()) };
-    let api = cb.shared.api;
-    let mut err: *mut GError = ptr::null_mut();
-    let stream = unsafe { (api.soup_session_send_finish)(session, result, &mut err) };
-
-    if !err.is_null() {
-        let (kind, detail) = take_gerror(api, err);
-        if !stream.is_null() {
-            unsafe { (api.g_object_unref)(stream) };
-        }
-        let finished = worker_cell(&cb.shared).borrow_mut().inflight.remove(&cb.id);
-        if let Some(entry) = finished {
-            let err_val = if entry.timed_out {
-                HopError::new(NetErrorKind::Timeout, "The request timed out.")
-            } else if entry.restarted_write {
-                HopError::new(
-                    NetErrorKind::NoConnection,
-                    "Connection terminated unexpectedly",
-                )
-            } else {
-                HopError::new(kind, detail)
-            };
-            finish_entry_outside_borrow(&cb.shared, entry, Some(HopEvent::Failed(err_val)));
-        }
-        return;
-    }
-
-    let head_info = {
-        let mut w = worker_cell(&cb.shared).borrow_mut();
-        let Some(entry) = w.inflight.get_mut(&cb.id) else {
-            if !stream.is_null() {
-                unsafe { (api.g_object_unref)(stream) };
-            }
-            return;
-        };
-        // Keep signals active if a full-duplex streaming upload is still feeding.
-        if entry.upload.is_none() {
-            entry.disconnect_signals(api);
-        }
-        let status = unsafe { (api.soup_message_get_status)(entry.msg) } as u16;
-        let mut headers = Vec::new();
-        let resp_headers = unsafe { (api.soup_message_get_response_headers)(entry.msg) };
-        if !resp_headers.is_null() {
-            unsafe {
-                (api.soup_message_headers_foreach)(
-                    resp_headers,
-                    collect_header,
-                    (&raw mut headers).cast(),
-                );
-            }
-        }
-        entry.expected_len = (!entry.head)
-            .then(|| declared_length(status, &headers))
-            .flatten();
-        let final_up_prog = if entry.report_progress {
-            entry.direct_upload_total.and_then(|total| {
-                if entry.direct_upload_prog_bytes < total {
-                    entry.direct_upload_prog_bytes = total;
-                    Some(total)
-                } else {
-                    None
-                }
-            })
-        } else {
-            None
-        };
-        (entry.on_event.clone(), status, headers, final_up_prog)
-    };
-
-    let (on_event, status, headers, final_up_prog) = head_info;
-    if let Some(total) = final_up_prog {
-        if cb.shared.is_live(cb.id) {
-            on_event(HopEvent::Progress {
-                upload: true,
-                bytes_done: total,
-                bytes_total: Some(total),
-            });
-        }
-    }
-    if cb.shared.is_live(cb.id) {
-        on_event(HopEvent::Head { status, headers });
-    }
-
-    if !cb.shared.is_live(cb.id) {
-        if !stream.is_null() {
-            unsafe { (api.g_object_unref)(stream) };
-        }
-        if let Some(mut finished) = worker_cell(&cb.shared).borrow_mut().inflight.remove(&cb.id) {
-            finished.cleanup(api);
-        }
-        return;
-    }
-
-    let post_head = {
-        let mut w = worker_cell(&cb.shared).borrow_mut();
-        let Some(entry) = w.inflight.get_mut(&cb.id) else {
-            if !stream.is_null() {
-                unsafe { (api.g_object_unref)(stream) };
-            }
-            return;
-        };
-        if let DestMode::File { path, staging, .. } = &mut entry.dest {
-            if !(200..300).contains(&status) {
-                if !stream.is_null() {
-                    unsafe { (api.g_object_unref)(stream) };
-                }
-                w.inflight
-                    .remove(&cb.id)
-                    .map(|e| (e, HopEvent::FileDone { bytes_written: 0 }))
-            } else if stream.is_null() {
-                let outcome = match write_empty_file(path, cb.id) {
-                    Ok(n) => HopEvent::FileDone { bytes_written: n },
-                    Err(why) => HopEvent::Failed(HopError::new(NetErrorKind::Other, why)),
-                };
-                w.inflight.remove(&cb.id).map(|e| (e, outcome))
-            } else {
-                match StagingFile::create(path, cb.id) {
-                    Ok(sf) => {
-                        *staging = Some(sf);
-                        entry.stream = stream;
-                        entry.start_read();
-                        None
-                    }
-                    Err(why) => {
-                        unsafe { (api.g_object_unref)(stream) };
-                        w.inflight
-                            .remove(&cb.id)
-                            .map(|e| (e, HopEvent::Failed(HopError::new(NetErrorKind::Other, why))))
-                    }
-                }
-            }
-        } else if stream.is_null() {
-            w.inflight.remove(&cb.id).map(|e| {
-                (
-                    e,
-                    HopEvent::Chunk {
-                        bytes: Vec::new(),
-                        done: true,
-                    },
-                )
-            })
-        } else {
-            entry.stream = stream;
-            entry.start_read();
-            None
-        }
-    };
-
-    if let Some((entry, ev)) = post_head {
-        finish_entry_outside_borrow(&cb.shared, entry, Some(ev));
-    }
-}
-
-unsafe extern "C" fn on_read_done(
-    stream: *mut c_void,
-    result: *mut c_void,
-    user_data: *mut c_void,
-) {
-    let cb = unsafe { Box::from_raw(user_data.cast::<CbCtx>()) };
-    let api = cb.shared.api;
-    let mut err: *mut GError = ptr::null_mut();
-    let n = unsafe { (api.g_input_stream_read_finish)(stream, result, &mut err) };
-
-    if n < 0 || !err.is_null() {
-        let (kind, detail) = take_gerror(api, err);
-        let finished = worker_cell(&cb.shared).borrow_mut().inflight.remove(&cb.id);
-        if let Some(entry) = finished {
-            let err_val = if entry.timed_out {
-                HopError::new(NetErrorKind::Timeout, "The request timed out.")
-            } else if entry.restarted_write {
-                HopError::new(
-                    NetErrorKind::NoConnection,
-                    "Connection terminated unexpectedly",
-                )
-            } else {
-                HopError::new(kind, detail)
-            };
-            finish_entry_outside_borrow(&cb.shared, entry, Some(HopEvent::Failed(err_val)));
-        }
-        return;
-    }
-
-    if n == 0 {
-        let finished = worker_cell(&cb.shared).borrow_mut().inflight.remove(&cb.id);
-        if let Some(mut entry) = finished {
-            if entry
-                .expected_len
-                .is_some_and(|exp| exp != entry.received_bytes)
-            {
-                finish_entry_outside_borrow(
-                    &cb.shared,
-                    entry,
-                    Some(HopEvent::Failed(HopError::new(
-                        NetErrorKind::NoConnection,
-                        "Connection terminated unexpectedly",
-                    ))),
-                );
-                return;
-            }
-            let (dl_prog, final_event) = match &mut entry.dest {
-                DestMode::Stream {
-                    pending_eof_chunk, ..
-                } => (
-                    None,
-                    HopEvent::Chunk {
-                        bytes: pending_eof_chunk.take().unwrap_or_default(),
-                        done: true,
-                    },
-                ),
-                DestMode::File { staging, .. } => match staging.take() {
-                    Some(sf) => match sf.commit() {
-                        Ok(written) => {
-                            let p = entry
-                                .report_progress
-                                .then_some((written, entry.expected_len.or(Some(written))));
-                            (
-                                p,
-                                HopEvent::FileDone {
-                                    bytes_written: written,
-                                },
-                            )
-                        }
-                        Err(why) => (
-                            None,
-                            HopEvent::Failed(HopError::new(NetErrorKind::Other, why)),
-                        ),
-                    },
-                    None => (None, HopEvent::FileDone { bytes_written: 0 }),
-                },
-            };
-            if let Some((done, total)) = dl_prog {
-                if cb.shared.is_live(cb.id) {
-                    (entry.on_event)(HopEvent::Progress {
-                        upload: false,
-                        bytes_done: done,
-                        bytes_total: total,
-                    });
-                }
-            }
-            finish_entry_outside_borrow(&cb.shared, entry, Some(final_event));
-        }
-        return;
-    }
-
-    enum ReadStep {
-        Done,
-        Fail(InFlight, HopError),
-        EmitProgress(OnHopEvent, u64, Option<u64>, bool),
-        EmitChunk(OnHopEvent, Vec<u8>),
-    }
-
-    let step = {
-        let mut w = worker_cell(&cb.shared).borrow_mut();
-        let Some(entry) = w.inflight.get_mut(&cb.id) else {
-            return;
-        };
-        entry.read_in_flight = false;
-        let count = n as usize;
-        entry.received_bytes = entry.received_bytes.saturating_add(count as u64);
-        entry.reset_idle();
-        let grow = count == entry.read_buf.len() && entry.read_buf.len() < STREAM_READ_BUF;
-        let expected_len = entry.expected_len;
-        let received_bytes = entry.received_bytes;
-        let report_progress = entry.report_progress;
-
-        let mut next_step = ReadStep::Done;
-        let mut should_read_now = false;
-        let mut write_err = None;
-
-        match &mut entry.dest {
-            DestMode::File {
-                staging,
-                last_prog_bytes,
-                last_prog_at,
-                ..
-            } => {
-                if let Some(sf) = staging.as_mut() {
-                    if let Err(why) = sf.write_chunk(&entry.read_buf[..count]) {
-                        write_err = Some(why);
-                    } else {
-                        should_read_now = true;
-                        let written = sf.written();
-                        if report_progress
-                            && (written.saturating_sub(*last_prog_bytes) >= PROGRESS_MIN_BYTES
-                                || last_prog_at.elapsed() >= PROGRESS_MIN_INTERVAL)
-                        {
-                            *last_prog_bytes = written;
-                            *last_prog_at = Instant::now();
-                            next_step = ReadStep::EmitProgress(
-                                entry.on_event.clone(),
-                                written,
-                                expected_len,
-                                true,
-                            );
-                        }
-                    }
-                }
-            }
-            DestMode::Stream {
-                credits,
-                pending_eof_chunk,
-            } => {
-                let mut bytes = entry.read_buf[..count].to_vec();
-                if let Some(mut prev) = pending_eof_chunk.take() {
-                    prev.extend_from_slice(&bytes);
-                    bytes = prev;
-                }
-                if expected_len == Some(received_bytes) {
-                    *pending_eof_chunk = Some(bytes);
-                    should_read_now = true;
-                } else {
-                    *credits = credits.saturating_sub(1);
-                    if *credits == 0 {
-                        entry.pause_idle();
-                    }
-                    next_step = ReadStep::EmitChunk(entry.on_event.clone(), bytes);
-                }
-            }
-        }
-
-        if grow {
-            let next = (entry.read_buf.len() * 4).min(STREAM_READ_BUF);
-            entry.read_buf.resize(next, 0);
-        }
-
-        if let Some(why) = write_err {
-            if let Some(e) = w.inflight.remove(&cb.id) {
-                ReadStep::Fail(e, HopError::new(NetErrorKind::Other, why))
-            } else {
-                ReadStep::Done
-            }
-        } else {
-            if should_read_now && matches!(next_step, ReadStep::Done) {
-                entry.start_read();
-            }
-            next_step
-        }
-    };
-
-    match step {
-        ReadStep::Done => {}
-        ReadStep::Fail(entry, err) => {
-            finish_entry_outside_borrow(&cb.shared, entry, Some(HopEvent::Failed(err)));
-        }
-        ReadStep::EmitProgress(on_event, done, total, continue_read) => {
-            if cb.shared.is_live(cb.id) {
-                on_event(HopEvent::Progress {
-                    upload: false,
-                    bytes_done: done,
-                    bytes_total: total,
-                });
-            }
-            if continue_read && cb.shared.is_live(cb.id) {
-                let mut w = worker_cell(&cb.shared).borrow_mut();
-                if let Some(entry) = w.inflight.get_mut(&cb.id) {
-                    entry.start_read();
-                }
-            }
-        }
-        ReadStep::EmitChunk(on_event, bytes) => {
-            if cb.shared.is_live(cb.id) {
-                on_event(HopEvent::Chunk { bytes, done: false });
-            }
-            drain_cmds_on_worker(&cb.shared);
-            if !cb.shared.is_live(cb.id) {
-                if let Some(mut finished) =
-                    worker_cell(&cb.shared).borrow_mut().inflight.remove(&cb.id)
-                {
-                    finished.cleanup(api);
-                }
-                return;
-            }
-            let mut w = worker_cell(&cb.shared).borrow_mut();
-            if let Some(entry) = w.inflight.get_mut(&cb.id) {
-                if matches!(entry.dest, DestMode::Stream { credits, .. } if credits > 0) {
-                    entry.start_read();
-                }
-            }
-        }
+        drain_cmds_on_worker(&cb.shared);
     }
 }

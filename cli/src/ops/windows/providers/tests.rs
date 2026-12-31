@@ -796,7 +796,7 @@ fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalo
         (super::api::Runner::Sockets, "\"sockets-only\""),
     ] {
         let (_, manifest) = super::program_for(
-            (&stage, false, false, Some((false, true))),
+            (&stage, false, false, Some((false, true, &[][..]))),
             &source,
             runner,
             "id",
@@ -813,7 +813,7 @@ fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalo
     }
 
     let (_, with_ts) = super::program_for(
-        (&stage, false, false, Some((true, false))),
+        (&stage, false, false, Some((true, false, &[][..]))),
         &source,
         super::api::Runner::Web,
         "id",
@@ -827,7 +827,7 @@ fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalo
     );
 
     let (files, portable_manifest) = super::program_for(
-        (&stage, false, true, Some((false, false))),
+        (&stage, false, true, Some((false, false, &[][..]))),
         &source,
         super::api::Runner::AppCode,
         "id",
@@ -1251,7 +1251,7 @@ impl App {
     let (_, query_names) = stage.queries.as_ref().unwrap();
     assert_eq!(query_names, &vec!["fromModule".to_owned()]);
     let (generated, manifest) = super::program_for(
-        (stage, false, false, Some((false, false))),
+        (stage, false, false, Some((false, false, &[][..]))),
         sdk,
         package.runner,
         package.app.providers.as_deref().unwrap(),

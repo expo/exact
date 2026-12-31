@@ -361,7 +361,7 @@ let nonce: [u8; 32] = random_array();
 let token = random_bytes(16);
 ```
 
-- On macOS and iOS, Exact arms `kqueue` (`EVFILT_TIMER`, `NOTE_NSECONDS | NOTE_CRITICAL`). On Linux and Android, it uses `timerfd_create(CLOCK_MONOTONIC)`. On the web, it uses the browser's timers.
+- On macOS, iOS, and Apple Watch, Exact arms `kqueue` (`EVFILT_TIMER`, `NOTE_NSECONDS | NOTE_CRITICAL`). On Linux and Android, it uses `timerfd_create(CLOCK_MONOTONIC)` (with `PR_SET_TIMERSLACK` set to 1 ns on Linux). On Windows, it uses high-resolution waitable timers (`CreateWaitableTimerExW` with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`). On the web, it uses the browser's timers.
 - `sleep`, `interval`, `timeout`, `now`, `now_ms` and `Instant` follow `clock +N` in both `exact test` and `exact test web`.
 - `random_bytes` and `random_array` draw from the system's secure random source (and from a deterministic seed in `exact test`).
 
@@ -390,7 +390,10 @@ How long code can run after the app leaves the foreground depends on the host:
 | Host | After backgrounding | Asking for brief finish time (`life::begin_background_task`) |
 | --- | --- | --- |
 | iOS | The system suspends the process within a few seconds unless a finish task is active | Calls [`UIApplication.beginBackgroundTask`](https://developer.apple.com/documentation/uikit/uiapplication/beginbackgroundtask(withname:expirationhandler:)), granting roughly 30 seconds; delivers `Event::TaskExpiring(id)` before suspension. Drop or call `task.end()` as soon as work finishes |
+| Apple Watch | `WKApplicationDelegate` delivers foreground and background transitions alongside memory-pressure notifications | Calls [`ProcessInfo.performExpiringActivity`](https://developer.apple.com/documentation/foundation/processinfo/1617030-performexpiringactivity) and delivers `Event::TaskExpiring(id)` if watchOS asks the activity to finish early |
 | macOS | The process continues running, though App Nap can throttle or terminate idle processes | Calls [`ProcessInfo.beginActivity`](https://developer.apple.com/documentation/foundation/processinfo/beginactivity(options:reason:)) to keep work running until `task.end()` |
+| Linux | Tracks GTK window activation/visibility and listens to systemd `logind` `PrepareForSleep` on D-Bus before suspend and after resume | Holds a `logind` `Inhibit` delay lock (`sleep`, `delay`) until `task.end()` so suspend pauses briefly for cleanup |
+| Windows | Tracks window state and listens to `WM_POWERBROADCAST` / `WM_WTSSESSION_CHANGE` on a hidden `HWND_MESSAGE` window | Calls [`PowerCreateRequest`](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powercreaterequest) (`PowerRequestExecutionRequired`) until `task.end()` |
 | Android 12+ | No silent equivalent to `beginBackgroundTask` exists | Refused with `E_UNSUPPORTED`. Schedule deferred work through `exact_app::background` (`JobScheduler`) or use a foreground service for user-visible work |
 | Web | Fires `Background` and `Foreground` from `visibilitychange` and `pagehide`; tabs are throttled or discarded when hidden | Refused with `E_UNSUPPORTED` |
 
@@ -413,9 +416,13 @@ secrets::delete_with("api.token", &opts).await?;
 ```
 
 - **Accessibility (`Accessible`):** `AfterFirstUnlockThisDeviceOnly` (default), `AfterFirstUnlock`, `WhenUnlockedThisDeviceOnly`, `WhenUnlocked`, `WhenPasscodeSetThisDeviceOnly`.
-- **Unlock policy (`UnlockPolicy`):** `None`, `UserPresence`, `BiometryAny`, `BiometryCurrentSet`, `DevicePasscode`, paired with custom `prompt` words (`LAContext.localizedReason` on Apple, `BiometricPrompt` on Android). On iOS, biometric unlock policies require `apple.permissions.NSFaceIDUsageDescription` in `app.json`, and `.access_group(...)` requires `host.ios.keychainGroups`; `exact check` names any missing grant or setting before a build starts.
-- **Hardware keys (`secrets::keys`):** `make`, `public_key`, `sign` (ECDSA-SHA256), `decrypt` (ECIES on Apple Secure Enclave; returns `E_UNSUPPORTED` on Android, where you use `agree` with AES-GCM), `agree` (ECDH P-256), and `delete`. Keys stay inside Secure Enclave on Apple and Android Keystore (StrongBox when present, otherwise TEE; ECDH requires Android 12 / API 31+, and biometry-only ECDH requires Android 16 QPR2 / API 36.1+) on Android.
-- **Other key types:** `exact_app::secrets::keys` offers only P-256, the curve common to Apple Secure Enclave and Android StrongBox/TEE. For RSA, Ed25519, or other platform key types, call the host API directly from `app.rs`:
+- **Unlock policy (`UnlockPolicy`):** `None`, `UserPresence`, `BiometryAny`, `BiometryCurrentSet`, `DevicePasscode`, paired with custom `prompt` words (`LAContext.localizedReason` on Apple, `BiometricPrompt` on Android, Windows Hello `UserConsentVerifier` on Windows). On iOS, biometric unlock policies require `apple.permissions.NSFaceIDUsageDescription` in `app.json`, and `.access_group(...)` requires `host.ios.keychainGroups`; `exact check` names any missing grant or setting before a build starts.
+- **Per-host backing stores:**
+  - **macOS, iOS, and Apple Watch:** Apple Keychain and Secure Enclave (`P-256` ECDSA-SHA256 `sign`, ECIES `decrypt`, ECDH `agree`).
+  - **Android:** Android Keystore (StrongBox when present, otherwise TEE; `sign` and ECDH `agree` on API 31+, biometry-only ECDH on API 36.1+; `decrypt` returns `E_UNSUPPORTED`).
+  - **Linux:** Secret Service (`org.freedesktop.secrets`) via `libsecret-1` scoped under `app.id`. If no Secret Service daemon is running, calls fail with an error naming `org.freedesktop.secrets` and write nothing to plain files. Hardware keys use TPM 2.0 via `tss2` when `/dev/tpmrm0` is accessible to the user, or return `E_UNSUPPORTED` explaining why.
+  - **Windows:** Credential Manager for secrets up to 2,560 bytes and user-scoped DPAPI (`CryptProtectData`) for any size (including headless/service sessions without a Credential Manager logon session, never writing plaintext). Hardware keys run inside the Windows Platform Crypto Provider TPM 2.0 (`tbs.dll`, supporting `sign`, `agree`, and `decrypt` on a non-exportable P-256 TPM key), gated by Windows Hello when `UnlockPolicy` requires user presence.
+- **Other key types:** `exact_app::secrets::keys` offers only P-256, the curve common to Apple Secure Enclave, Android StrongBox/TEE, and TPM 2.0. For RSA, Ed25519, or other platform key types, call the host API directly from `app.rs`:
 
 ```rust
 // Apple (Security.framework): SecKeyCreateRandomKey(attrs_dict, &mut cf_err)
@@ -426,7 +433,7 @@ secrets::delete_with("api.token", &opts).await?;
 
 ## Read and write files
 
-On macOS, iOS and Android, use Rust's own `std::fs` directly for reading, writing, seeking and memory-mapping. Exact supplies what native code cannot discover on its own:
+On macOS, iOS, Apple Watch, Android, Linux, and Windows, use Rust's own `std::fs` directly for reading, writing, seeking and memory-mapping. Exact supplies what native code cannot discover on its own:
 
 ```rust
 use exact_app::{blocking, files};
@@ -443,10 +450,10 @@ while let Some(change) = watcher.next().await {
 }
 ```
 
-- **`files::dirs()`** returns `data`, `caches`, `temp`, optional App Group `shared` (for extensions and widgets; requires `host.ios.appGroups` on iOS or `host.macos.appGroups` on macOS, checked by `exact check`), and bundled read-only `assets`. In `exact test`, each test gets its own isolated temporary folder that survives `reload` and is removed when the test ends.
-- **`files::pick` and `files::open_picked`** open user-chosen files or folders through security-scoped URL bookmarks on Apple and Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor) on Android, returning a `PickedHandle` whose `path` or `fd` native code opens with standard file functions.
+- **`files::dirs()`** returns `data`, `caches`, `temp`, optional App Group `shared` (for Apple extensions and widgets; requires `host.ios.appGroups` on iOS or `host.macos.appGroups` on macOS, checked by `exact check`), and bundled read-only `assets`. On Linux, folders follow the XDG Base Directory Specification (`XDG_DATA_HOME`, `XDG_CACHE_HOME`); on Windows, they use Known Folders (`FOLDERID_LocalAppData`). In `exact test`, each test gets its own isolated temporary folder that survives `reload` and is removed when the test ends.
+- **`files::pick` and `files::open_picked`** open user-chosen files or folders through security-scoped URL bookmarks on macOS/iOS, Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor) on Android, `xdg-desktop-portal` file chooser + `org.freedesktop.portal.Documents` persistent document grants on Linux, and native file/folder pickers with persistent bookmarks on Windows, returning a `PickedHandle` whose `path` or `fd` native code opens across launches. Apple Watch has no document picker and returns `E_UNSUPPORTED`.
 - **`files::asset` and `files::asset_string`** read bundled files under `assets/`.
-- **`files::watch(path, recursive)`** delivers OS file-change events (`FSEvents`/`kqueue` on Apple, `inotify` on Linux and Android).
+- **`files::watch(path, recursive)`** delivers OS file-change events (`FSEvents` on macOS, `kqueue` on iOS and Apple Watch, shared per-session `inotify` on Linux and Android with no Exact watch cap, and `ReadDirectoryChangesW` on Windows).
 - **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a per-opening worker pool on native hosts (and inline on the web) and wakes the turn when done.
 - **`files::private`** (`read`, `write`, `remove`, `list`) works identically on native hosts (`dirs.data/private`) and on the web (backed by the browser's Origin Private File System, `navigator.storage.getDirectory()`).
 
@@ -481,10 +488,16 @@ background::request("sync", &RequestSpec::default()).await?;
 
 - When the system grants a wake, Exact opens the library headlessly without a screen or JavaScript engine, runs the declared source, and cancels it if the system's budget expires.
 - **iOS:** uses `BGTaskScheduler` (`BGAppRefreshTask` and `BGProcessingTask`).
+- **Apple Watch:** uses `WKApplicationRefreshBackgroundTask` wired through `WKApplicationDelegate.handle(_:)`.
 - **Android:** uses `JobScheduler` (`JobService`), enforcing a 15-minute minimum recurring interval.
-- **Desktop:** runs while the app process is running (`availability().lifetime == "while-running"` on macOS via `NSBackgroundActivityScheduler`); closed-app relaunch is not yet wired.
+- **Linux:** installs per-user `systemd` timer and service units (`~/.config/systemd/user/exact-<app_id>-<task_id>.{timer,service}`) that launch `<app-exe> --background <source>` headlessly without opening a window (`availability().lifetime == "system-relaunch"`).
+- **Windows:** registers Task Scheduler tasks under `\Exact\<app_id>\<task_id>` that launch `<app-exe> --background <source>` headlessly without opening a window (`availability().lifetime == "system-relaunch"`).
+- **macOS:** runs while the app process is running (`availability().lifetime == "while-running"` via `NSBackgroundActivityScheduler`).
 - **Web:** refused at build time because browsers do not relaunch closed pages for background code.
-- **Checks:** `exact check` refuses missing `"background.sync"` grants and missing `background_tasks` declarations on iOS and Android before a build starts.
+- **Removing desktop timers and scheduled tasks:** uninstalling a Linux `.deb` package (`prerm`/`postrm` maintainer scripts), running `exact cache prune`, or invoking `<app-exe> --clean-background` stops and removes every timer unit and scheduled task for that app. To remove them manually:
+  - **Linux:** `systemctl --user disable --now 'exact-<app_id>-*.timer' && rm -f ~/.config/systemd/user/exact-<app_id>-*.{timer,service} && systemctl --user daemon-reload`
+  - **Windows:** `schtasks /Delete /TN "\Exact\<app_id>\<task_id>" /F` (or run `<app-exe> --clean-background` to delete every task under `\Exact\<app_id>`)
+- **Checks:** `exact check` refuses missing `"background.sync"` grants and missing `background_tasks` declarations on iOS and Android before a build starts, and `exact setup --check` reports missing host services on Linux (`org.freedesktop.secrets`, `/dev/tpmrm0`, `xdg-desktop-portal`, `systemd --user`) and Windows (TPM 2.0, Windows Hello, Task Scheduler).
 - **Tests:** `exact test` opens a fresh headless library instance and invokes the declared source whenever `clock +N` crosses a scheduled task's due time.
 
 ## Report a failure

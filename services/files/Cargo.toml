@@ -17,5 +17,8 @@ watch = ["dep:notify"]
 [dependencies]
 notify = { version = "9.0.0", optional = true }
 
+[target.'cfg(target_os = "watchos")'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"

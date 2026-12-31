@@ -196,6 +196,7 @@ actor WatchDriver {
   #if WATCH_APP_CODE
     private let wake = WatchWake()
   #endif
+  private let servicesDelegate: AnyObject?
   private var session: Session?
   /// The first frame, when `size` let the driver open its session at creation.
   nonisolated let initial: WatchFrame?
@@ -209,19 +210,23 @@ actor WatchDriver {
     plan: URL, measure: @escaping ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double = { watchClock() },
     date: @escaping @Sendable () -> Date = { Date() },
-    size: WatchSize? = nil
+    size: WatchSize? = nil,
+    servicesDelegate: AnyObject? = nil
   ) {
     self.plan = plan
     self.measure = measure
     self.clock = clock
     self.date = date
+    self.servicesDelegate = servicesDelegate
     #if WATCH_APP_CODE
       let wake: WatchWake? = self.wake
     #else
       let wake: AnyObject? = nil
     #endif
     let opened = size.flatMap { size in
-      try? Self.open(plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake)
+      try? Self.open(
+        plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake,
+        servicesDelegate: servicesDelegate)
     }
     session = opened?.session
     initial = opened?.frame
@@ -256,7 +261,8 @@ actor WatchDriver {
       let wake: AnyObject? = nil
     #endif
     let opened = try Self.open(
-      plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake)
+      plan: plan, size: size, measure: measure, clock: clock, date: date, wake: wake,
+      servicesDelegate: servicesDelegate)
     session = opened.session
     return opened.frame
   }
@@ -264,11 +270,11 @@ actor WatchDriver {
   private static func open(
     plan: URL, size: WatchSize, measure: @escaping ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double, date: @escaping @Sendable () -> Date,
-    wake: AnyObject?
+    wake: AnyObject?, servicesDelegate: AnyObject?
   ) throws -> (session: Session, frame: WatchFrame) {
     let session = try Session(
       data: Data(contentsOf: plan), size: size, measure: measure, clock: clock, date: date,
-      wake: wake)
+      wake: wake, servicesDelegate: servicesDelegate)
     guard let frame = try session.take() else {
       throw WatchRefusal("Missing initial scene. Supply a compiled entry with a root view.")
     }
@@ -279,6 +285,9 @@ actor WatchDriver {
 private final class Session {
   #if WATCH_APP_CODE
     private var worker: UnsafeMutableRawPointer?
+    #if WATCH_APP_SERVICES
+      private var servicesHost: AnyObject?
+    #endif
   #elseif WATCH_IBEX
     private var carrier: UnsafeMutableRawPointer?
   #endif
@@ -293,7 +302,7 @@ private final class Session {
   init(
     data: Data, size: WatchSize, measure: ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double, date: @escaping () -> Date,
-    wake: AnyObject?
+    wake: AnyObject?, servicesDelegate: AnyObject?
   ) throws {
     guard
       let handle = data.withUnsafeBytes({
@@ -335,7 +344,7 @@ private final class Session {
         let calls = data.withUnsafeBytes { plan in code.withUnsafeBytes { start(plan, $0) } }
       #else
         let empty = UnsafeRawBufferPointer(start: nil, count: 0)
-        let calls = start(empty, empty)
+        let calls = data.withUnsafeBytes { plan in start(plan, empty) }
       #endif
       guard let calls
       else {
@@ -347,12 +356,21 @@ private final class Session {
           throw WatchRefusal("Cannot install watch HTTP pool.")
         }
       #endif
+      #if WATCH_APP_SERVICES
+        guard let installedServices = installLibraryServices(calls, servicesDelegate) else {
+          throw WatchRefusal("Cannot install watch services.")
+        }
+        servicesHost = installedServices
+      #else
+        _ = servicesDelegate
+      #endif
       #if !WATCH_IBEX
         guard exact_app_libraries_install(calls, exact_app_libraries()) else {
           throw WatchRefusal("Cannot open watch app code.")
         }
       #endif
     #elseif WATCH_IBEX
+      _ = servicesDelegate
       carrier = data.withUnsafeBytes { plan in
         code.withUnsafeBytes { input in
           exact_ibex_carrier_create(
@@ -364,7 +382,7 @@ private final class Session {
       let reason = string { exact_ibex_carrier_error(carrier, $0) }
       if !reason.isEmpty { throw WatchRefusal(reason) }
     #else
-      _ = wake
+      _ = (wake, servicesDelegate)
     #endif
     guard exact_watch_clock(raw, clock), setTime(), exact_session_open(raw, "/", 1) else {
       throw WatchRefusal(string { exact_session_error(raw, $0) })
@@ -373,6 +391,10 @@ private final class Session {
 
   deinit {
     #if WATCH_APP_CODE
+      #if WATCH_APP_SERVICES
+        closeLibraryServices(servicesHost)
+        servicesHost = nil
+      #endif
       if let worker { exact_mac_calls_close(worker) }
     #elseif WATCH_IBEX
       exact_ibex_carrier_free(carrier)
@@ -587,6 +609,85 @@ private final class Session {
     return WatchFrame(items: items, ack: ack)
   }
 }
+
+#if WATCH_APP_SERVICES
+  func exactLibraryAppGroupId() -> String? {
+    Bundle.main.object(forInfoDictionaryKey: "ExactAppGroup") as? String
+  }
+
+  func exactLibraryBackgroundOp(
+    _ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String,
+    _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool
+  ) -> String? {
+    _ = (kind, reqNet, reqPower)
+    #if WATCH_APP_BACKGROUND
+      guard let services = host as? ExactLibraryServicesHost else {
+        return "watch services host is unavailable"
+      }
+      return services.watchBackgroundOp(
+        action: action, taskId: taskId, source: source, earliestMs: earliestMs)
+    #else
+      _ = (host, action, taskId, source, earliestMs)
+      return "Add `background.sync` to grants in app.json to schedule watch background work"
+    #endif
+  }
+
+  #if WATCH_APP_BACKGROUND
+    func exactWatchRunBackground(source: String, cancel: ExactBgCancel) -> Bool {
+      let planUrl = Bundle.main.bundleURL.appendingPathComponent("watch.plan")
+      let planData = (try? Data(contentsOf: planUrl)) ?? Data()
+      let sourceBytes = Array(source.utf8)
+      let args = Data([6, 0, 0, 0, 0])
+      let libs = exact_app_libraries()
+      let appGroup = exactLibraryAppGroupId()
+      return exactWithAppleFolders(appGroupId: appGroup) { folders in
+        planData.withUnsafeBytes { planBuf in
+          sourceBytes.withUnsafeBufferPointer { srcBuf in
+            args.withUnsafeBytes { argBuf in
+              #if WATCH_APP_HTTP
+                var hooks = ExactAppleHttpHooks(
+                  open: openLibraryHTTP,
+                  start: startLibraryHTTP,
+                  read_next: readNextLibraryHTTP,
+                  push_body: pushBodyLibraryHTTP,
+                  cancel: cancelLibraryHTTP,
+                  close: closeLibraryHTTP
+                )
+                return withUnsafePointer(to: &hooks) { httpPtr in
+                  exact_library_background_run(
+                    planBuf.bindMemory(to: UInt8.self).baseAddress, planBuf.count,
+                    libs,
+                    srcBuf.baseAddress, srcBuf.count,
+                    argBuf.bindMemory(to: UInt8.self).baseAddress, argBuf.count,
+                    15_000,
+                    cancel.pointer,
+                    folders,
+                    nil, 0,
+                    httpPtr,
+                    nil, nil
+                  ) == 0
+                }
+              #else
+                return exact_library_background_run(
+                  planBuf.bindMemory(to: UInt8.self).baseAddress, planBuf.count,
+                  libs,
+                  srcBuf.baseAddress, srcBuf.count,
+                  argBuf.bindMemory(to: UInt8.self).baseAddress, argBuf.count,
+                  15_000,
+                  cancel.pointer,
+                  folders,
+                  nil, 0,
+                  nil,
+                  nil, nil
+                ) == 0
+              #endif
+            }
+          }
+        }
+      }
+    }
+  #endif
+#endif
 
 #if WATCH_MODULES
   import ExactModules

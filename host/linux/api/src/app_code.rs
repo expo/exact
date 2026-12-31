@@ -18,6 +18,10 @@ pub struct AppCode {
     /// Plan sources owned by the compiled library. Remaining plan sources belong to `app.ts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// Optional Step 5d desktop services linked by this app (`timers`, `life`, `secrets`, `files`,
+    /// `background`). Empty when unused so `apps/hello` links zero service bytes (P9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
 }
 
 fn digest(file: &Path) -> Result<String, String> {
@@ -31,7 +35,13 @@ impl AppCode {
             sha256: String::new(),
             http,
             sources,
+            services: Vec::new(),
         }
+    }
+
+    pub fn with_services(mut self, services: Vec<String>) -> Self {
+        self.services = services;
+        self
     }
 
     /// Ties the package to the compiled shared library placed beside it.
