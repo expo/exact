@@ -537,6 +537,9 @@ mod tests {
 
         // Direct-only and unused-source + direct app.rs / app.c / app.kt keep has_app_code = true in
         // info() and uses_any() when app.ts imports exact:app, and stay skipped when it does not.
+        let kotlin = ["EXACT_JAVA_HOME", "EXACT_KOTLIN_HOME"]
+            .iter()
+            .all(|home| std::env::var_os(home).is_some_and(|path| !path.is_empty()));
         for (file, header) in [
             (
                 "app.rs",
@@ -559,6 +562,10 @@ mod tests {
                 "fun best(): Double = 1.0\nval exactApp = exactExport(::Notes, \"desktopOnly\", direct = listOf(\"best\"))\n",
             ),
         ] {
+            if file == "app.kt" && !kotlin {
+                eprintln!("skipped app.kt: this computer names no JDK or Kotlin compiler");
+                continue;
+            }
             let _ = fs::remove_file(dir.path().join("app.rs"));
             let _ = fs::remove_file(dir.path().join("app.c"));
             let _ = fs::remove_file(dir.path().join("app.kt"));

@@ -168,25 +168,22 @@ Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures an
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
-`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too. `exact check windows` refuses a canvas in an app with this setting, besides [what the Windows host refuses in every app](../../docs/site/pages/platforms/windows.md#check-an-app-for-windows).
+`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too.
 
-In an app with this setting, `exact check ios`, `exact check macos` and the Android build refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads) (`exact check android` does not report that build refusal). Both attributes work on iOS, macOS and Android with the default renderer.
+In an app with this setting, `exact check ios` and `exact check macos` refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads). Both attributes work there with the default renderer, and on Android with either.
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
-- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, and an `image` with `-exact-safe-area-extend`.
-- **On Android 10 and 11:** text in a font that the app brings.
-- **On Linux:** a box with a `backgroundMaterial`.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
-- **On Android:** what `:hover` sets.
-- **On iOS and macOS:** the course of a `transition` of a colour or an opacity that they set. These change at once.
+- **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
+- **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
-- **On Windows:** the course of a `transition` of `color` or `border-color` that they set.
-- **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
-- **On Linux:** an `image`'s `placeholder` stand-in.
+- **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.
+- **On Linux:** an `image`'s `placeholder` stand-in, and the blur of a `backgroundMaterial`. The box has a translucent colour instead, except with `"progressive-blur"`, which shows nothing.
+- **On Android:** the blur of a `backgroundMaterial` other than `"progressive-blur"`. The box has the translucent colour that the default renderer gives it on most devices.
 
 ## System integration
 
@@ -1561,12 +1558,25 @@ Admission refuses the setting in an app without a Swift module. See [how to save
 
 ### macOS window size
 
-All four dimensions in `host.macos.window` measure the content area in points. A standard title bar takes additional space above it.
+The dimensions in `host.macos.window` measure the content area in points. A standard title bar takes additional space above it.
 
 - `width` and `height` set the main window's opening size. They default to 900 by 640.
 - `minWidth` and `minHeight` set the minimum size for the main window. They default to 320 by 240. A window opened by name, including Settings, uses the same values unless its entry in `named` sets its own `minWidth` or `minHeight`.
+- `idealWidth` and `idealHeight` set the size for **Window → Zoom** on the main window and named windows. Omit both to keep the system default. Unnamed windows always use the system default. Zoom fits the window inside the current display’s visible area. Choose Zoom again to return to the previous size and position.
 
-Each dimension must be positive. The minimum width and height cannot exceed the corresponding opening dimensions.
+Each dimension must be positive. The minimum must fit both the opening size and any ideal size.
+
+This window opens at 600 by 500 points and zooms to 900 by 700. You can still resize it wider.
+
+```json
+{
+  "host": {
+    "macos": {
+      "window": { "width": 600, "height": 500, "idealWidth": 900, "idealHeight": 700 }
+    }
+  }
+}
+```
 
 To give Settings its own content size, add this object under `host.macos.window` and open it with `link href="/settings" target="settings"`.
 
@@ -1578,7 +1588,9 @@ To give Settings its own content size, add this object under `host.macos.window`
 }
 ```
 
-Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
+Set the main window's dimensions directly on `host.macos.window`. Exact refuses `named.main`. A named window inherits the main window's minimum and ideal sizes. Each entry in `named` also inherits any opening dimensions you omit. After inheritance, a named window must have both ideal dimensions or neither. Settings disables Zoom, so it neither inherits nor accepts ideal dimensions.
+
+Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
 When you reopen a [named window](../../docs/site/pages/windows.md#window-size-and-relaunch), including Settings, Exact restores its position and size from when the window closed or the app quit. The minimum dimensions still apply. Exact skips saving a window in full screen, a window in a tab group or one that closes before its first page appears. It ignores a saved frame that lies entirely outside the visible area of every connected display.
 

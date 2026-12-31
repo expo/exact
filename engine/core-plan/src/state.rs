@@ -227,6 +227,12 @@ struct State {
 type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Routes>>;
 
 impl State {
+    fn guards_read(&self, resource: usize) -> bool {
+        self.route_guards
+            .iter()
+            .any(|g| g.resources.contains(&resource))
+    }
+
     /// After a `reset` no screen starts with a kept answer, and none that is on its way is kept.
     /// The guards ask for their answers again.
     fn end_kept(&mut self) {
@@ -623,8 +629,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.write_slot(slot, value, now, ActionIntents::default())
     }
 
-    /// Host and sibling resets retire the same reads as a reset written in Contract.
-    pub fn reset_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
+    /// Host and sibling resets retire the same reads as a reset written in Contract. A `fenced`
+    /// one is another window's, and [`Self::end_kept`] follows.
+    pub fn reset_route(
+        &mut self,
+        value: Value,
+        now: Option<f64>,
+        fenced: bool,
+    ) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
         self.write_slot(
             slot,
@@ -632,6 +644,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             now,
             ActionIntents {
                 did_reset: true,
+                fenced,
                 ..ActionIntents::default()
             },
         )
@@ -939,6 +952,7 @@ struct ActionIntents {
     around: Vec<reveals::Around>,
     head: Option<usize>,
     did_reset: bool,
+    fenced: bool,
 }
 fn install<const DATA: bool, const SELECT: u32>(
     state: &mut State,

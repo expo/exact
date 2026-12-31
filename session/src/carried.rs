@@ -1206,6 +1206,12 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                         return vec![];
                     }
                     let mut table = faults.lock();
+                    if table.presents.contains(&asked.source) && !state.pressed(asked.ticket) {
+                        // The message of an Android, Linux or browser host.
+                        let why = "Presentation needs a foreground user action";
+                        let refused = CallFailure::new(CallFailureKind::Unavailable, why);
+                        return vec![(capability, Reply::Called(Err(refused)))];
+                    }
                     if table.deliver(Release::Call(&asked.source), asked.ticket, |reply, fixture| {
                         state.test_delivery(asked.ticket, reply, fixture)
                     }) {
