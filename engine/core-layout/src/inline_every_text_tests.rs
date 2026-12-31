@@ -621,18 +621,24 @@ fn a_trimmed_text_ends_at_the_edges_of_its_letters() {
     let trim = |which| (P::TEXT_BOX_TRIM, V::Keyword(which));
     let [text, alphabetic] = [1, 4].map(|edge| (P::TEXT_BOX_EDGE, V::Keyword(edge)));
     let two = "One two three";
+    // AppKit has whole pixels above the baseline: 13, and 6 where the letters are half as large.
+    let [above, half_above] = match cfg!(exact_host_appkit) {
+        true => [13., 6.],
+        false => [12.8, 6.4],
+    };
     check(two, &[], 0., 60.);
     check(two, &[trim(1), text], -7., 53.);
     check(two, &[trim(2), text], 0., 53.);
     check(two, &[trim(3), text], -7., 46.);
-    check(two, &[trim(3), alphabetic], -7., 42.8);
+    check(two, &[trim(3), alphabetic], -7., 30. + above);
     let clamp = (P::LINE_CLAMP, V::Integer(1));
     check(two, &[trim(3), text, clamp], -7., 16.);
     let nowrap = (P::WHITE_SPACE, V::Keyword(2));
     let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
     let half = (P::WIDTH, V::Length(24 * 64));
     // Half as large, and the line is as high as it was.
-    check("One", &[trim(3), alphabetic, nowrap, fit, half], -11., 6.4);
+    let rules = [trim(3), alphabetic, nowrap, fit, half];
+    check("One", &rules, -11., half_above);
 }
 
 #[test]
