@@ -7,7 +7,7 @@ mod art;
 mod package;
 
 #[cfg(feature = "video")]
-pub use admit::video_source;
+pub use admit::video::Videos;
 pub use admit::{admit, scrolling, Refusal, Runner};
 pub use art::Art;
 #[cfg(feature = "app-code")]

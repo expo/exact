@@ -22,6 +22,9 @@ pub(crate) use lengths::{
 mod members;
 #[path = "binding-missing.rs"]
 pub(crate) mod missing;
+#[path = "binding-records.rs"]
+mod records;
+use records::{Derived, Fields};
 #[path = "binding-stops.rs"]
 pub(crate) mod stops;
 #[path = "binding-styles.rs"]
@@ -418,13 +421,14 @@ pub(crate) fn subtree_inputs(
 enum Version<'a> {
     Full,
     Text,
+    Visit { text: bool },
     Membership(&'a [String]),
     Resource,
 }
 
 impl Version<'_> {
     fn is_view(self) -> bool {
-        matches!(self, Self::Full | Self::Text)
+        matches!(self, Self::Full | Self::Text | Self::Visit { .. })
     }
 }
 
@@ -433,16 +437,17 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// A leading comparison with the selection or progress is the only part of it that a row shows.
-// The rest of the expression can depend on other inputs, including the selection itself.
+// A row can track the result of a selection or progress comparison.
+// The guard and the rest of the expression can have other dependencies.
 fn row_choice(
     plan: &Plan,
     scope: &Scope,
     derive: &exact_plan::DerivesRow,
     kind: Version,
-) -> Option<(String, String, Code)> {
+    pending: &mut Vec<(Code, Option<ArmsId>)>,
+) -> Option<(String, String)> {
     use exact_plan::Opcode::{
-        Eq, Field, Ge, Gt, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
+        Eq, Field, Ge, Gt, JumpIfFalse, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
     };
     if !projects_rows(plan, scope, kind) {
         return None;
@@ -451,10 +456,19 @@ fn row_choice(
     let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
         .map(Result::unwrap)
         .peekable();
-    let selection = ops.next_if(|i| {
-        i.op == LoadSlot || i.op == LoadDerive && plan.derives[i.args[0] as usize].owner.is_none()
-    });
-    let mut item = ops.next()?;
+    let mut first = ops.next()?;
+    let guard = ops.next_if(|i| matches!(first.op, LoadSlot | LoadDerive) && i.op == JumpIfFalse);
+    if guard.is_some() {
+        first = ops.next()?;
+    }
+    let selection = (first.op == LoadSlot
+        || first.op == LoadDerive && plan.derives[first.args[0] as usize].owner.is_none())
+    .then_some(first);
+    let mut item = if selection.is_some() {
+        ops.next()?
+    } else {
+        first
+    };
     let mut fields = Vec::new();
     // A name for a field of this same row leaves the item's depth unchanged.
     if item.op == LoadDerive {
@@ -551,14 +565,26 @@ fn row_choice(
         None => format!("{row}==={value}"),
     };
     let consumed = ops.next()?.pc as u32;
-    Some((
-        input,
-        value,
+    if let Some(jump) = guard {
+        if jump.args[0] < u64::from(consumed) {
+            return None;
+        }
+        pending.push((
+            Code {
+                len: first.pc as u32,
+                ..derive.body
+            },
+            derive.owner,
+        ));
+    }
+    pending.push((
         Code {
             offset: derive.body.offset + consumed,
             len: derive.body.len - consumed,
         },
-    ))
+        derive.owner,
+    ));
+    Some((input, value))
 }
 
 fn projects_rows(plan: &Plan, scope: &Scope, kind: Version) -> bool {
@@ -619,7 +645,7 @@ fn version_inputs(
     let mut lookups = Vec::new();
     // Rows at different depths can share one body, where its index names a different row for each.
     let mut pending: Vec<_> = codes.into_iter().map(|code| (code, None)).collect();
-    let mut derives = BTreeMap::new();
+    let mut derives = BTreeMap::<u32, Option<Derived>>::new();
     let mut seen = BTreeSet::new();
     while let Some((code, arm)) = pending.pop() {
         if !seen.insert((code.offset, code.len, arm)) {
@@ -651,12 +677,27 @@ fn version_inputs(
                     continue;
                 }
                 let field = ops
-                    .peek()
-                    .filter(|next| next.op == Opcode::Field)
+                    .next_if(|next| next.op == Opcode::Field)
                     .map(|next| next.args[0]);
-                if let Some((_, prior)) = derives.get_mut(&id) {
-                    if *prior != field {
-                        *prior = None;
+                let test = if !callback
+                    && field.is_some()
+                    && matches!(kind, Version::Full | Version::Text)
+                {
+                    records::compared_text(&mut ops)
+                } else {
+                    None
+                };
+                if let Some(prior) = derives.get_mut(&id) {
+                    if let Some(record) = prior {
+                        if record.test != test {
+                            record.test = None;
+                        }
+                        let derive = &plan.derives[id as usize];
+                        // Resource readers can share a single check with the enclosing row.
+                        let multiple = kind == Version::Full && !record.resource;
+                        record
+                            .fields
+                            .read(plan, derive.ty, field, multiple, &mut ops);
                     }
                     continue;
                 }
@@ -665,19 +706,23 @@ fn version_inputs(
                 let input = if !crate::derive::validates(plan, id)
                     && !crate::derive::pending_group(plan, id)
                 {
-                    if let Some((test, selection, rest)) = row_choice(plan, scope, row, kind) {
-                        choices.push((test, selection));
-                        pending.push((rest, row.owner));
+                    if let Some(choice) = row_choice(plan, scope, row, kind, &mut pending) {
+                        choices.push(choice);
                     } else if effects.nonliteral {
                         pending.push((row.body, row.owner));
                     }
                     None
                 } else if kind != Version::Resource || effects.resource {
-                    Some(crate::derive::call(plan, id, scope)?)
+                    Some(Derived {
+                        call: crate::derive::call(plan, id, scope)?,
+                        fields: Fields::new(field, &mut ops),
+                        test,
+                        resource: effects.resource,
+                    })
                 } else {
                     None
                 };
-                derives.insert(id, (input, field));
+                derives.insert(id, input);
                 continue;
             }
             // A new request can keep the previous answer. Only the value or
@@ -707,8 +752,6 @@ fn version_inputs(
                         record_count(format!("s{index}"), presence);
                         continue;
                     } else {
-                        // Avoid watching unrelated fields. For wide or complete
-                        // projections a single record keeps the key compact.
                         let slot = &plan.slots[id as usize];
                         let root = slot.owner.is_none();
                         if root && !callback && count.is_none() {
@@ -740,23 +783,13 @@ fn version_inputs(
                                 }
                             }
                         }
-                        let entry = slots.entry(index).or_insert_with(|| Some(BTreeMap::new()));
-                        if let (Some(fields), Some(read)) = (&mut *entry, field) {
-                            // Readers that agree on one nested field do not need its siblings.
-                            let child = ops.peek().filter(|i| i.op == Opcode::Field);
-                            let child = child.map(|i| i.args[0]);
-                            let shared = fields.entry(read.args[0]).or_insert(child);
-                            if *shared != child {
-                                *shared = None;
-                            }
-                            if fields.len() == 1
-                                || fields.len() <= 3
-                                    && fields.len() < plan.type_(slot.ty).fields.len as usize
-                            {
-                                continue;
-                            }
-                        }
-                        *entry = None;
+                        let key = field.map(|read| read.args[0]);
+                        slots
+                            .entry(index)
+                            .and_modify(|fields: &mut Fields| {
+                                fields.read(plan, slot.ty, key, true, &mut ops)
+                            })
+                            .or_insert_with(|| Fields::new(key, &mut ops));
                         continue;
                     }
                 }
@@ -802,59 +835,11 @@ fn version_inputs(
         Some(key) => format!("{value}?.[{key}]"),
         None => value,
     }));
-    if kind == Version::Resource {
-        for (input, _) in derives.values().filter(|(_, field)| field.is_some()) {
-            values.extend(input.iter().cloned());
-        }
+    for (index, fields) in slots {
+        fields.project(format!("s{index}"), scope, kind, false, &mut values);
     }
-    let records = slots
-        .into_iter()
-        .map(|(index, fields)| (format!("s{index}"), fields))
-        .chain(derives.into_values().filter_map(|(input, field)| {
-            let input = input?;
-            // A visit can read another field of the same derived record.
-            let fields = field.map(|key| BTreeMap::from([(key, None)]));
-            Some((input, fields))
-        }));
-    for (slot, fields) in records {
-        if let Some(fields) = fields {
-            let narrow = fields.iter().map(|(key, child)| {
-                let field = format!("{slot}?.[{key}]");
-                let Some(child) = child else {
-                    return field;
-                };
-                let nested = format!("{field}?.[{child}]");
-                // A parent whose readers differ already watches the whole field.
-                let covered = match kind {
-                    Version::Membership(view) => view.contains(&field),
-                    Version::Text => scope
-                        .enclosing_kept
-                        .as_deref()
-                        .is_some_and(|row| row.contains(&field) && !row.contains(&nested)),
-                    Version::Full | Version::Resource => false,
-                };
-                if covered {
-                    field
-                } else {
-                    nested
-                }
-            });
-            // Keep the covered inputs a suffix of the visible ones. A text
-            // leaf can share its parent's cache if the projections match.
-            let project = match kind {
-                Version::Membership(view) => !view.contains(&slot),
-                Version::Text => scope
-                    .enclosing_kept
-                    .as_deref()
-                    .is_some_and(|parent| narrow.clone().all(|field| parent.contains(&field))),
-                Version::Full | Version::Resource => true,
-            };
-            if project {
-                values.extend(narrow);
-                continue;
-            }
-        }
-        values.insert(slot);
+    for record in derives.into_values().flatten() {
+        record.project(plan, scope, kind, &mut values);
     }
     for ((index, field), tests) in comparisons {
         let slot = format!("s{index}");
@@ -947,7 +932,11 @@ fn visit_inputs(
     };
     let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
     let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
-    let mut deps = version_inputs(plan, all, scope, version, false)?;
+    // Visit guards match the resource calls and individual fields above.
+    let visit_kind = Version::Visit {
+        text: version == Version::Text,
+    };
+    let mut deps = version_inputs(plan, all, scope, visit_kind, false)?;
     if resources.is_empty() {
         return Ok(deps);
     }

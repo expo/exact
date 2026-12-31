@@ -1363,6 +1363,7 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         images: Default::default(),
         vectors: Default::default(),
         hint_delays: Default::default(),
+        uniform: false,
     };
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let package = super::debian(made.path(), &app, "1", "libc6", &plan).unwrap();

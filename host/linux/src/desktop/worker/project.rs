@@ -870,12 +870,7 @@ pub(super) fn project<const MOTION: bool>(
             rect.x -= origin.x;
             rect.y -= origin.y;
         }
-        let style_node = if matches!(kind, Kind::Button | Kind::Pressable) {
-            let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
-            shown.next().copied().unwrap_or(node)
-        } else {
-            node
-        };
+        let style_node = native::hover::caption(scene, kind, node);
         let font = scene
             .row::<exact_scene::Font>(style_node)
             .map(|(r, _)| r.size);

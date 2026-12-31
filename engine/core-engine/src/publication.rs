@@ -232,8 +232,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .is_some_and(|(parent, _)| parent == Kind::Text);
         #[cfg(exact_host_appkit)]
         if let Some(paint) = paint.as_mut().filter(|p| p.roles[0] != 0) {
-            if cfg!(feature = "uniform")
-                || kind == Kind::Scroll
+            if kind == Kind::Scroll
                 || run
                 || helpers::header_flags::<SELECT>(&self.plan, site, row) != 0
             {

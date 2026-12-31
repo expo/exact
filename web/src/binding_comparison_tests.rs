@@ -36,6 +36,9 @@ component App:
   derive tiny = mode != "tiny"
   derive narrow = mode == "narrow"
   derive wide = settings.mode != "wide"
+  derive prefix = mode.startsWith("detail")
+  derive suffix = settings.mode.endsWith("tail")
+  derive ending = mode.endsWith("detail")
   action show:
     panel = panel with { settings: settings }
     mode = "detail"
@@ -96,6 +99,13 @@ component App:
     for direct in [12, 13, 14] {
         assert_eq!(read(&[direct]), ["s0"]);
     }
+    assert_eq!(read(&[26, 26]), [r#"s0.startsWith("detail")"#]);
+    assert_eq!(read(&[27]), [r#"s1?.[0].endsWith("tail")"#]);
+    assert_eq!(read(&[26, 28]), ["s0"]);
+    assert_eq!(read(&[0, 26]), ["s0"]);
+    assert_eq!(read(&[26, 3]), ["s0"]);
+    assert_eq!(read(&[27, 5]), ["s1?.[0]"]);
+    assert_eq!(read(&[27, 6]), ["s1"]);
 }
 
 #[test]

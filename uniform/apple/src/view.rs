@@ -8,18 +8,20 @@ use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{
-    Effect, KeyframeAnim, ParagraphLinks, PressFeedback, Revision, Snapshot, Transform, exgl,
+    Effect, KeyframeAnim, ParagraphLinks, PressFeedback, Revision, Site, Snapshot, Transform, exgl,
     motion::press_flag,
 };
 use exact_uniform::{
-    Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, Scheme, State, Texts,
-    Tiles, Vectors, Workers, hovered, link_bytes, lower_rest, mark_links,
+    Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
+    Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes, lower_rest,
+    mark_links,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::CALayer;
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     thread::JoinHandle,
@@ -96,6 +98,7 @@ pub enum Again {
 pub struct View {
     gpu: Gpu,
     scene: Snapshot,
+    system: System,
     vectors: Vectors,
     pictures: Pictures,
     texts: Texts,
@@ -109,6 +112,8 @@ pub struct View {
     scrollers: HashMap<u32, Scroller>,
     /// What states change in the scene, and the elements that are in them.
     looks: Vec<Look>,
+    /// Those between the rows of its grouped lists.
+    lines: Vec<RowLine>,
     states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
@@ -141,18 +146,58 @@ impl Surface {
     }
 }
 
-/// The light and the dark form of a colour of the system's, which are those that the engine gives a box.
-fn role(role: u32) -> Option<[u32; 2]> {
-    let nth = usize::try_from(role).ok()?.checked_sub(1)?;
-    let role = exact_schema::COLOR_ROLES.get(nth)?;
-    Some([role.light, role.dark])
+/// Gives a colour of the system's, by its number in the scene, for a page that is dark or not.
+pub type SystemColour = extern "C" fn(u32, bool) -> u32;
+
+/// The system's colours, which are UIKit's if the host does not give them.
+#[derive(Default)]
+struct System {
+    ask: Option<SystemColour>,
+    /// Both forms of those that the page has asked for.
+    known: RefCell<HashMap<u32, [u32; 2]>>,
+}
+
+impl System {
+    fn colour(&self, role: u32) -> Option<[u32; 2]> {
+        let nth = usize::try_from(role).ok()?.checked_sub(1)?;
+        let own = exact_schema::COLOR_ROLES.get(nth)?;
+        let Some(ask) = self.ask else {
+            return Some([own.light, own.dark]);
+        };
+        let mut known = self.known.borrow_mut();
+        let both = known.entry(role);
+        Some(*both.or_insert_with(|| [false, true].map(|dark| ask(role, dark))))
+    }
+}
+
+fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
+    let bits = |node| {
+        scene
+            .row::<Site>(node)
+            .map_or(0, |(row, _)| row.grouped_edges)
+    };
+    // Few scenes have a row in a grouped list.
+    let mut sites = scene.rows::<Site>().values();
+    if !sites.any(|(row, _)| row.grouped_edges & 1 != 0) {
+        return vec![];
+    }
+    let mut roles = exact_schema::COLOR_ROLES.iter();
+    let separator = roles.position(|role| role.name == "separator");
+    let colours = match cfg!(target_os = "macos") {
+        // AppKit's drawing has these in a card.
+        true => Some([0x0000000c, 0xffffff0c]),
+        false => separator.and_then(|at| system.colour(at as u32 + 1)),
+    };
+    colours.map_or(vec![], |colours| RowLine::of_scene(scene, colours, bits))
 }
 
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
-fn looks(scene: &Snapshot) -> Vec<Look> {
-    // The scene has no colours for a role of the system's.
-    let mut looks = hovered(scene, |_| None);
+fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
+    let (of, all) = in_scene(scene, |role| system.colour(role));
+    let colours = Colours { of: &of, all };
+    let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
+    let mut looks = hovered(scene, colours);
     #[cfg(exact_focus_look)]
     for (row, _) in scene.rows::<exact_scene::FocusFeedback>().values() {
         use exact_scene::motion::hover_flag;
@@ -165,7 +210,10 @@ fn looks(scene: &Snapshot) -> Vec<Look> {
             })
         };
         if row.flags & hover_flag::HAS_BG != 0 {
-            add(Other::Background([row.bg_light, row.bg_dark]));
+            add(Other::Background(ground(
+                row.node,
+                [row.bg_light, row.bg_dark],
+            )));
         }
         if row.flags & hover_flag::HAS_OPACITY != 0 {
             add(Other::Opacity(row.opacity));
@@ -181,7 +229,10 @@ fn looks(scene: &Snapshot) -> Vec<Look> {
             });
         };
         if row.flags & press_flag::HAS_BG != 0 {
-            add(Other::Background([row.bg_light, row.bg_dark]));
+            add(Other::Background(ground(
+                row.node,
+                [row.bg_light, row.bg_dark],
+            )));
         }
         if row.flags & press_flag::HAS_OPACITY != 0 {
             let rest = scene.row::<Effect>(row.node);
@@ -239,6 +290,7 @@ impl View {
         Ok(Self {
             gpu,
             scene: Snapshot::default(),
+            system: System::default(),
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             texts: Texts::default(),
@@ -249,6 +301,7 @@ impl View {
             closing: vec![],
             scrollers: HashMap::new(),
             looks: vec![],
+            lines: vec![],
             states: vec![],
             said: HashSet::new(),
             moved: false,
@@ -312,7 +365,8 @@ impl View {
                 eprintln!("The uniform renderer cannot read the scene: {why}");
             }
         })?;
-        self.looks = looks(&self.scene);
+        self.looks = looks(&self.scene, &self.system);
+        self.lines = lines(&self.scene, &self.system);
         // The host says nothing more of an element that is gone, and another can get its number.
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
@@ -398,6 +452,16 @@ impl View {
         for surface in self.surfaces.values_mut() {
             surface.lowered = None;
         }
+    }
+
+    /// Asks `ask` for the system's colours, also for those that the page has already.
+    pub fn colours(&mut self, ask: SystemColour) {
+        self.system = System {
+            ask: Some(ask),
+            known: RefCell::default(),
+        };
+        self.looks = looks(&self.scene, &self.system);
+        self.again();
     }
 
     /// Gives the app's drawings, as the build encodes them.
@@ -663,6 +727,7 @@ impl View {
                 height + top + bottom,
             );
         }
+        let (of, all) = in_scene(&self.scene, |role| self.system.colour(role));
         lower_rest(
             &read.display,
             &clippers,
@@ -673,7 +738,8 @@ impl View {
                 scale,
                 by,
                 looks: &self.looks,
-                role: &role,
+                lines: &self.lines,
+                colours: Colours { of: &of, all },
             },
         )
     }
@@ -731,7 +797,7 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
         other,
     };
     assert_eq!(
-        looks(&scene),
+        looks(&scene, &System::default()),
         [
             #[cfg(exact_hover_look)]
             expected(State::Over, Other::Opacity(0.25)),

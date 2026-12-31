@@ -20,7 +20,7 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGColorSpace, CGImage};
 use objc2_quartz_core::CALayer;
 use std::{ffi::c_void, ptr::null, slice};
-use view::{Again, View};
+use view::{Again, SystemColour, View};
 
 /// Gives an array of a revision, and writes its count.
 type Rows = unsafe extern "C" fn(*const c_void, u32, *mut usize) -> *const c_void;
@@ -106,6 +106,11 @@ pub unsafe extern "C" fn exact_uniform_drawings(
     if let Err(why) = unsafe { held(view).drawings(bytes(catalogue, count)) } {
         eprintln!("The uniform renderer cannot read the app's drawings: {why}");
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_colours(view: *mut c_void, ask: SystemColour) {
+    unsafe { held(view) }.colours(ask);
 }
 
 #[unsafe(no_mangle)]

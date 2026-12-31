@@ -216,6 +216,9 @@ const VIDEO: &[PropId] = {
         Muted,
         Volume,
         PlaybackRate,
+        Playsinline,
+        Poster,
+        VideoStart,
         Autoplay,
         Loop,
         StartTime,
@@ -279,6 +282,7 @@ const EVENTS: &[EventKind] = {
         Currententrychange,
         Navigatesuccess,
         Navigateerror,
+        Truncationchange,
     ]
 };
 
@@ -904,63 +908,7 @@ pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
 }
 
 #[cfg(feature = "video")]
-/// A repeated declaration can mount several decoders for one source.
-pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
-    use exact_core_plan::clipboard_identity::{READ_IMAGE, WRITE_IMAGE};
-    let videos = || {
-        plan.nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.node_type == NodeType::Video as u8)
-    };
-    if let Some((index, _)) =
-        videos().find(|(_, n)| exact_core_plan::native_tables::is_audio(plan, n))
-    {
-        return Err(Refusal {
-            message: "Windows does not play an `audio` in a packaged app yet.".into(),
-            sites: vec![AdmissionSite::Node(NodesId(index as u32))],
-        });
-    }
-    let mut videos = videos();
-    let Some((index, node)) = videos.next() else {
-        return Ok(None);
-    };
-    let refusal = |message: &str| Refusal {
-        message: message.into(),
-        sites: vec![AdmissionSite::Node(NodesId(index as u32))],
-    };
-    if videos.next().is_some() || node.arm.is_some() {
-        return Err(refusal(
-            "Windows plays one video. Place it outside loops, branches and component definitions.",
-        ));
-    }
-    if plan
-        .modules
-        .iter()
-        .any(|m| crate::art::is_clipboard(plan, &m, &[READ_IMAGE, WRITE_IMAGE]))
-    {
-        return Err(refusal(
-            "Use a video without `readImage` or `writeImage` in the same Windows app.",
-        ));
-    }
-    if node.bindings.iter().any(|id| {
-        exact_core_plan::native_tables::requests_playback_controls(plan, &plan.binding(id))
-    }) {
-        return Err(refusal(
-            "Give the video your own buttons. Windows does not supply playback controls.",
-        ));
-    }
-    let source = exact_core_plan::literal_text(plan, &node, PropId::Src).unwrap_or_default();
-    if !source.starts_with("assets/")
-        || !exact_plan::is_portable_asset_path(source)
-        || !source.to_ascii_lowercase().ends_with(".mp4")
-    {
-        return Err(refusal(
-            "Use a literal MP4 file from the app’s assets/ folder for Windows video.",
-        ));
-    }
-    Ok(Some(source))
-}
+pub mod video;
 
 /// Choose the program for a plan, or name everything that it cannot perform.
 pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
@@ -996,7 +944,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         hints,
     };
     #[cfg(feature = "video")]
-    let video = match video_source(plan) {
+    let video = match video::Videos::read(plan, app) {
         Ok(source) => source.is_some(),
         Err(error) => {
             report.refusals.push(error);
@@ -1076,8 +1024,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
                 } else if handler.event == EventKind::Accessibilityfocuschange {
                     "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
-                } else if handler.event == EventKind::Truncationchange {
-                    "Windows does not deliver `truncationchange` yet. Always offer the full text.".into()
                 } else if handler.event == EventKind::Scrollsnapchange {
                     "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
                 } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {

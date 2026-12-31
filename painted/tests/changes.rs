@@ -1,5 +1,5 @@
 mod support;
-use exact_painted::Read;
+use exact_painted::{Read, Roles};
 use exact_scene::*;
 use support::*;
 
@@ -371,19 +371,34 @@ fn every_notes_screen_is_drawable() {
 }
 
 #[test]
-fn a_drawing_reader_refuses_the_role_but_the_accessibility_reader_can_read_it() {
-    let app = source("component App\n  view\n    text \"Label\" color=\"CanvasText\"\n");
-    let tables = app.snapshot().tables();
-    let snapshot = fresh(tables.clone());
-    let expected = "painted does not present platform colour role `CanvasText` for color (node 1)";
-    let refusal = exact_painted::read(&snapshot).unwrap_err();
-    assert!(refusal.contains(expected), "{refusal}");
-    println!("{refusal}");
-    assert_eq!(
-        exact_painted::read_accessibility(&snapshot).unwrap().len(),
-        1
+fn a_drawing_says_which_of_its_colours_are_the_platforms() {
+    let app = source(
+        r##"component App:
+  view:
+    column background-color="Canvas":
+      box width=9 height=9 border="1px solid" border-left-color="#ff0000" background-color="-exact-system-blue"
+      text "Label" color="-exact-secondary-label"
+      text "Plain"
+"##,
     );
-    let mut seeded = tables;
-    seeded.sides.sparse.colour_roles.clear();
-    assert!(exact_painted::read(&fresh(seeded)).is_ok());
+    let read = exact_painted::read(app.snapshot()).unwrap();
+    let roles = read.display.iter().map(|drawing| drawing.roles);
+    let roles: Vec<Roles> = roles.filter(|roles| *roles != Roles::default()).collect();
+    let text = ColourRole::CanvasText as u8;
+    let expected = [
+        Roles {
+            background: ColourRole::Canvas as u8,
+            ..Roles::default()
+        },
+        Roles {
+            background: ColourRole::SystemBlue as u8,
+            borders: [text, text, text, 0],
+            ..Roles::default()
+        },
+        Roles {
+            text: ColourRole::SecondaryLabel as u8,
+            ..Roles::default()
+        },
+    ];
+    assert_eq!(roles, expected);
 }
