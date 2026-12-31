@@ -471,6 +471,7 @@ fn lower_expanded<'a>(
                      expanded: &contract_syntax::Expanded,
                      census: Option<&mut crate::FramingCensus>,
                      apart: &mut std::collections::BTreeSet<String>| {
+        contract_syntax::progress::phase("admit", &[("components", checked.file.components.len())]);
         crate::components::prepare_with_expanded_tier(
             checked.file,
             &checked.types,
@@ -605,6 +606,8 @@ fn lower_expanded<'a>(
             )
         })
         .unwrap_or_default();
+    let shared = selective.as_ref().map_or(0, |p| p.defs.len());
+    contract_syntax::progress::phase("lower", &[("definitions", shared)]);
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked.file,
@@ -740,6 +743,7 @@ fn lower_expanded<'a>(
 fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites) -> Option<Checked<'a>> {
     let full = &checked.expanded;
     let callers = capture != CaptureSites::Verification;
+    contract_syntax::progress::phase("prune", &[("unexpanded", full.unexpanded.len())]);
     let (expanded, errors) = contract_syntax::inline::expand_pruned(checked.file, callers, full);
     if !errors.is_empty() {
         return None;

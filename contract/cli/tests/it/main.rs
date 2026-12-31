@@ -119,6 +119,7 @@ mod forma_var;
 mod forma_walk_cache;
 mod format;
 mod frame_counts;
+mod framing_progress;
 mod function_graph;
 mod gallery;
 mod glass_tint;
