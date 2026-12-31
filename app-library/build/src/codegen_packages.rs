@@ -182,6 +182,7 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     let mut rust_code = String::new();
     let mut c_code = String::new();
     let mut zig_code = String::new();
+    let mut zig_pkg_aliases: Vec<String> = Vec::new();
     let mut laser_code = String::new();
     let mut blood_code = String::new();
     let mut swift_code = String::new();
@@ -210,6 +211,7 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
                 }
                 Language::Zig => {
                     has_zig = true;
+                    langs::collect_zig_pkg_aliases(&raw, &mut zig_pkg_aliases);
                     zig_code.push('\n');
                     zig_code.push_str(&stripped);
                 }
@@ -244,6 +246,7 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     }
     if has_zig {
         collect_lang_sources(app, app, "zig", "app.zig", false, &mut zig_code);
+        langs::collect_zig_pkg_aliases_in_dir(app, app, &mut zig_pkg_aliases);
     }
     if has_laser {
         collect_lang_sources(app, app, "lsr", "app.lsr", false, &mut laser_code);
@@ -267,7 +270,7 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
         langs::scan_cpp_exact_packages(&c_code, &mut out);
     }
     if !zig_code.is_empty() {
-        langs::scan_zig_exact_packages(&zig_code, &mut out);
+        langs::scan_zig_exact_packages(&zig_code, &zig_pkg_aliases, &mut out);
     }
     if !laser_code.is_empty() {
         langs::scan_prefixed_packages(&laser_code, "pkg_", &mut out);

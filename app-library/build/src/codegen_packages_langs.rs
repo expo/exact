@@ -891,23 +891,88 @@ pub(super) fn scan_cpp_exact_packages(code: &str, out: &mut BTreeMap<String, BTr
     }
 }
 
-pub(super) fn scan_zig_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
-    // Track any alias bound via `@import("exact_packages")` as well as `exact_packages.<mod>`.
-    let mut prefixes: Vec<String> = vec!["exact_packages.".into()];
-    for line in code.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("const ") {
-            if let Some((alias, rhs)) = rest.split_once('=') {
-                if rhs.contains("@import") {
-                    let alias = alias.trim();
-                    if !alias.is_empty() && alias.bytes().all(super::is_ident_char) {
-                        let p = format!("{alias}.");
-                        if !prefixes.contains(&p) {
-                            prefixes.push(p);
-                        }
+pub(super) fn collect_zig_pkg_aliases(raw: &str, aliases: &mut Vec<String>) {
+    for line in raw.lines() {
+        let code_part = line.split("//").next().unwrap_or("").trim();
+        let rest = code_part
+            .strip_prefix("pub ")
+            .unwrap_or(code_part)
+            .trim_start();
+        let Some(rest) = rest.strip_prefix("const ") else {
+            continue;
+        };
+        let Some((alias, rhs)) = rest.split_once('=') else {
+            continue;
+        };
+        let Some(after_imp) = rhs.trim_start().strip_prefix("@import") else {
+            continue;
+        };
+        let after_paren = after_imp.trim_start();
+        let Some(inner) = after_paren.strip_prefix('(') else {
+            continue;
+        };
+        let inner = inner.trim_start();
+        if let Some(after_lit) = inner.strip_prefix("\"exact_packages\"") {
+            if after_lit.trim_start().starts_with(')') {
+                let alias = alias.trim();
+                if !alias.is_empty() && alias.bytes().all(super::is_ident_char) {
+                    let prefix = format!("{alias}.");
+                    if !aliases.contains(&prefix) {
+                        aliases.push(prefix);
                     }
                 }
             }
+        }
+    }
+}
+
+pub(super) fn collect_zig_pkg_aliases_in_dir(
+    dir: &std::path::Path,
+    root: &std::path::Path,
+    aliases: &mut Vec<String>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if dir != root || name == "src" {
+                if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
+                    collect_zig_pkg_aliases_in_dir(&path, root, aliases);
+                }
+            }
+            continue;
+        }
+        if path.extension().and_then(|s| s.to_str()) != Some("zig") {
+            continue;
+        }
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if dir == root
+            && (name == "app.zig"
+                || name.starts_with("exact_types.")
+                || name.starts_with("exact_entry.")
+                || name.starts_with("exact_packages."))
+        {
+            continue;
+        }
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            collect_zig_pkg_aliases(&raw, aliases);
+        }
+    }
+}
+
+pub(super) fn scan_zig_exact_packages(
+    code: &str,
+    aliases: &[String],
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let mut prefixes: Vec<String> = vec!["exact_packages.".into()];
+    for p in aliases {
+        if !prefixes.contains(p) {
+            prefixes.push(p.clone());
         }
     }
     for prefix in &prefixes {

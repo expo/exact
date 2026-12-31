@@ -366,3 +366,31 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
     assert!(refs["@exact/local-auth"].contains("canAuthenticate"));
     assert!(refs["@exact/clipboard"].contains("readText"));
 }
+
+#[test]
+fn zig_exact_app_import_does_not_match_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("app.zig"),
+        concat!(
+            "const std = @import(\"std\");\n",
+            "const exact = @import(\"exact_app\");\n",
+            "const pkgs = @import(\"exact_packages\");\n",
+            "// const fake = @import(\"exact_packages\");\n",
+            "pub fn run(call: *exact.Call) void {\n",
+            "    exact.background.availability(call, null, cb, null);\n",
+            "    pkgs.device.getInfo(call, null, cb2, null);\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    let refs = scan_compiled_package_refs(tmp.path());
+    assert!(
+        refs.contains_key("@exact/device") && refs["@exact/device"].contains("getInfo"),
+        "expected @exact/device::getInfo, got {refs:?}"
+    );
+    assert!(
+        !refs.contains_key("@exact/background"),
+        "exact.background from @import(\"exact_app\") must not trigger @exact/background: {refs:?}"
+    );
+}
