@@ -162,6 +162,9 @@ fn build_at(
     if app_code_present && exact_library_build::opens_sockets(&manifest.json) {
         app_services.sockets = true;
     }
+    if app_code_present && app_code::has_compiled_press(app_dir, &manifest) {
+        app_services.background = true;
+    }
     own.config.app_code = app_code;
     own.config.app_services = app_services;
     own.config.app_direct = app_direct;
@@ -212,8 +215,8 @@ fn build_at(
         session_archive,
     };
     match action {
-        BuildAction::SignPath { out, prepare } => {
-            actor::signed_product(inputs, out, prepare, products).map(Some)
+        BuildAction::SignPath { out, dsym, prepare } => {
+            actor::signed_product(inputs, out, dsym, prepare, products).map(Some)
         }
         _ => product_build::link(inputs, action),
     }

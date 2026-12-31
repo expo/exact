@@ -116,18 +116,19 @@ internal object LibraryHttpNative {
     external fun releaseTransfers(mgrCtx: Long)
 }
 
-internal fun installLibraryHttp(handle: Long, context: Context) {
+internal fun createLibraryHttpFactory(context: Context): Any? {
     val app = context.applicationContext
-    LibraryHttpNative.install(
-        handle,
-        object : LibraryHttpFactory(app) {
-            override fun open(poolCtx: Long) = if (ROOT_SETTINGS) {
-                SettledPool(super.open(poolCtx)) { app.flushSettings() }
-            } else {
-                super.open(poolCtx)
-            }
-        },
-    )
+    return object : LibraryHttpFactory(app) {
+        override fun open(poolCtx: Long) = if (ROOT_SETTINGS) {
+            SettledPool(super.open(poolCtx)) { app.flushSettings() }
+        } else {
+            super.open(poolCtx)
+        }
+    }
+}
+
+internal fun installLibraryHttp(handle: Long, context: Context) {
+    LibraryHttpNative.install(handle, createLibraryHttpFactory(context) as LibraryHttpFactory)
 }
 
 internal typealias LibraryHttpEvent =
@@ -202,12 +203,12 @@ internal class SettledPool(
 }
 
 internal open class LibraryHttpFactory(
-    private val appContext: Context,
+    appContext: Context,
     private val onEvent: LibraryHttpEvent = LibraryHttpNative::onEvent,
     private val onRelease: LibraryHttpRelease = LibraryHttpNative::release,
     private val onEventSlice: LibraryHttpEventSlice? = LibraryHttpNative::onEventSlice,
     private val onEventBuffer: LibraryHttpEventBuffer? = LibraryHttpNative::onEventBuffer,
-) {
+) : LibraryTransferOpener(appContext) {
     open fun open(poolCtx: Long): LibraryHttpPool {
         val hasHttpEngine = Build.VERSION.SDK_INT >= 34 ||
             (Build.VERSION.SDK_INT >= 31 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7)
@@ -233,11 +234,6 @@ internal open class LibraryHttpFactory(
             onRelease,
             onEventSlice = onEventSlice,
         )
-    }
-
-    open fun openTransfers(mgrCtx: Long, grants: String): LibraryTransferManager {
-        val dir = File(appContext.filesDir, "exact-transfers")
-        return LibraryTransferManager(dir, appContext, mgrCtx, grants = grants)
     }
 
     open fun dataDir(): String = appContext.filesDir.absolutePath

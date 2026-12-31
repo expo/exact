@@ -45,8 +45,9 @@ pub(super) struct Frame {
     pub held: Option<usize>,
     /// Another number once the page has changed or has a message for the window about a field.
     pub version: u64,
-    /// Whether the window has a bitmap that another process can read.
-    bitmap: bool,
+    /// Whether another process can read all of the window. If not, the window has written what it draws itself
+    /// into the file `picture` by the time that it is still.
+    pub bitmap: bool,
     /// Physical pixels in a logical one.
     scale: (f32, f32),
     pub targets: Vec<Target>,
@@ -280,9 +281,6 @@ pub(super) fn region(
             "Keep the whole screenshot region inside the visible part of {id:?}."
         )));
     }
-    if !frame.bitmap {
-        return unknown("Windows gives no picture of a window that the uniform renderer draws. Remove `renderer` from app.json to compare screenshots.");
-    }
     let covered = |cover| {
         frame.covers.iter().any(|(kind, edges)| {
             let [l, t, r, b] = edges.map(i64::from);
@@ -308,6 +306,26 @@ pub(super) fn region(
             pixels(height.into(), sy).max(1),
         ),
     }))
+}
+
+/// Put what a window drew itself, as it wrote it, into the rows of the window, except where a child window
+/// `covers` a pixel.
+pub(super) fn under(
+    window: &mut [u32],
+    width: usize,
+    drawn: &[u8],
+    covers: impl Fn(usize, usize) -> bool,
+) -> Result<(), String> {
+    let (of, pixels) = drawn.split_at_checked(4).unwrap_or_default();
+    if of != (width as u32).to_le_bytes() || pixels.len() != window.len() * 4 {
+        return Err("The picture has another size than the window.".into());
+    }
+    for (at, (to, pixel)) in window.iter_mut().zip(pixels.chunks_exact(4)).enumerate() {
+        if !covers(at % width, at / width) {
+            *to = u32::from_be_bytes([0, pixel[0], pixel[1], pixel[2]]);
+        }
+    }
+    Ok(())
 }
 
 /// Cut `crop` out of the rows of a window as RGB bytes.
@@ -576,8 +594,6 @@ mod tests {
         for beside in [[24, 40, 168, 88], [200, 40, 344, 88], [24, 76, 344, 88]] {
             assert_eq!(read(&cover("drawing", beside), CROP), "(168, 52) (32, 24)");
         }
-        let elsewhere = frame(|f| f["bitmap"] = false.into());
-        assert!(read(&elsewhere, CROP).contains("uniform renderer"));
         // The driver neither taps a password field nor reads its text.
         let password = frame(|f| {
             f["passwords"] = serde_json::json!(["meter"]);
@@ -585,6 +601,19 @@ mod tests {
         });
         assert!(read(&password, CROP).starts_with("unknown: Keep password"));
         assert!(point(&password.targets, "meter").is_err());
+    }
+
+    #[test]
+    fn a_window_shows_its_child_windows_over_what_it_drew() {
+        let mut window = [7; 6];
+        let mut drawn = vec![3, 0, 0, 0];
+        drawn.extend((0..6).flat_map(|n| [0x10, 0x20, n, 255]));
+        assert!(under(&mut window, 2, &drawn, |_, _| false).is_err());
+        assert!(under(&mut window, 3, &[], |_, _| false).is_err());
+        assert_eq!(window, [7; 6]);
+        under(&mut window, 3, &drawn, |x, y| (x, y) == (2, 1)).unwrap();
+        let expected = [0x10_2000, 0x10_2001, 0x10_2002, 0x10_2003, 0x10_2004, 7];
+        assert_eq!(window, expected);
     }
 
     #[test]

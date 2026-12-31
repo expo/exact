@@ -727,17 +727,27 @@ impl Drop for JniTransferBackend {
     }
 }
 
-session_jni!(Java_exact_android_LibraryHttpNative_install(
-    env, session: &mut Session, factory: JObject,
-) -> (), fallback(()) {
+/// What a Kotlin `LibraryHttpFactory` gives one opened app library: its pooled client, the app's
+/// folder for replies saved to files, and the background transfers.
+pub(crate) struct JniLibraryHttp {
+    pub(crate) make_client: Arc<exact_library_session::network::MakeClient>,
+    pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) make_transfers: Arc<crate::app_library::MakeTransfers>,
+}
+
+/// Reads a `LibraryHttpFactory`, so that a window and a background wake share one transport (`P11`).
+pub(crate) unsafe fn factory_from_jni(
+    env: JNIEnv,
+    factory: JObject,
+) -> Result<JniLibraryHttp, String> {
     if factory.is_null() {
-        return throw_refusal(env, "provide an Android LibraryHttpFactory");
+        return Err("provide an Android LibraryHttpFactory".into());
     }
     let mut vm: JavaVM = ptr::null();
     let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
         std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
     if get_vm(env, &mut vm) != JNI_OK || vm.is_null() {
-        return throw_refusal(env, "could not read JavaVM for LibraryHttpFactory");
+        return Err("could not read JavaVM for LibraryHttpFactory".into());
     }
     let Some(open_method) = get_method(
         env,
@@ -745,7 +755,7 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
         b"open\0",
         b"(J)Lexact/android/LibraryHttpPool;\0",
     ) else {
-        return throw_refusal(env, "LibraryHttpFactory is missing open(long)");
+        return Err("LibraryHttpFactory is missing open(long)".into());
     };
     let open_transfers_method = get_method(
         env,
@@ -753,8 +763,8 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
         b"openTransfers\0",
         b"(JLjava/lang/String;)Lexact/android/LibraryTransferManager;\0",
     );
-    let data_dir = get_method(env, factory, b"dataDir\0", b"()Ljava/lang/String;\0").and_then(
-        |mid| {
+    let data_dir =
+        get_method(env, factory, b"dataDir\0", b"()Ljava/lang/String;\0").and_then(|mid| {
             let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JObject =
                 std::mem::transmute(env_fn(env, FN_CALL_OBJECT_METHOD_A));
             let s = call(env, factory, mid, ptr::null());
@@ -771,8 +781,7 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
             }
             delete_local_ref(env, s);
             (!out.is_empty()).then(|| PathBuf::from(out))
-        },
-    );
+        });
     let factory_ref = new_global_ref(env, factory);
     if factory_ref.is_null() || exception_pending(env) {
         if exception_pending(env) {
@@ -781,7 +790,7 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
         if !factory_ref.is_null() {
             delete_global_ref(env, factory_ref);
         }
-        return throw_refusal(env, "could not retain LibraryHttpFactory");
+        return Err("could not retain LibraryHttpFactory".into());
     }
     let factory = Arc::new(JniPoolFactory {
         vm,
@@ -790,12 +799,25 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
         open_transfers_method,
     });
     let f_http = factory.clone();
-    let f_tx = factory;
-    session.install_library_http_with_options(
-        Arc::new(move || f_http.open_client()),
+    let f_transfers = factory;
+    Ok(JniLibraryHttp {
+        make_client: Arc::new(move || f_http.open_client()),
         data_dir,
-        Arc::new(move |grants| f_tx.open_transfers(grants)),
-    );
+        make_transfers: Arc::new(move |grants| f_transfers.open_transfers(grants)),
+    })
+}
+
+session_jni!(Java_exact_android_LibraryHttpNative_install(
+    env, session: &mut Session, factory: JObject,
+) -> (), fallback(()) {
+    match factory_from_jni(env, factory) {
+        Ok(http) => session.install_library_http_with_options(
+            http.make_client,
+            http.data_dir,
+            http.make_transfers,
+        ),
+        Err(why) => throw_refusal(env, &why),
+    }
 });
 
 #[no_mangle]

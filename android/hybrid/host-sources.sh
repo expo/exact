@@ -28,7 +28,12 @@ for f in "$host_dir"/*.kt; do
             ;;
         LibraryHttpStub.kt)
             if [ "$has_library_http" = 1 ]; then
-                set -- "$@" "$host_dir/appcode/LibraryHttpUrlPool.kt" "$host_dir/appcode/LibraryHttpEngine.kt" "$host_dir/appcode/LibraryTransferService.kt"
+                set -- "$@" "$host_dir/appcode/LibraryHttpUrlPool.kt" "$host_dir/appcode/LibraryHttpEngine.kt"
+                if [ "${app_code_transfers:-0}" = 1 ]; then
+                    set -- "$@" "$host_dir/appcode/LibraryTransferService.kt"
+                else
+                    set -- "$@" "$host_dir/appcode/LibraryTransfersUnused.kt"
+                fi
                 f="$host_dir/appcode/LibraryHttp.kt"
             fi
             ;;
@@ -47,7 +52,8 @@ for f in "$host_dir"/*.kt; do
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \
-                    "$host_dir/uniform/KnownPictures.kt"
+                    "$host_dir/uniform/KnownPictures.kt" "$host_dir/uniform/ControlPictures.kt" \
+                    "$host_dir/uniform/HostLetters.kt"
                 [ "$has_images" = 0 ] || set -- "$@" "$host_dir/uniform/PictureDecoder.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }

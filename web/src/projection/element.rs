@@ -523,8 +523,9 @@ pub(super) fn open(
                     attrs.push_str(&fields);
                 }
                 PropId::ImageSource if inline_symbol => {
-                    let art =
-                        props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
+                    let art = props::symbol(plan, value.as_str().unwrap_or_default())
+                        .map_err(needs)?
+                        .at_site(plan, site);
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
                     art.note_retry(&mut page.file_symbol);
                     symbol = Some(art);

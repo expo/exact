@@ -46,6 +46,14 @@ private const val TRANSFER_CHANNEL_ID = "exact_bg_transfers"
 private const val TRANSFER_PROGRESS_BYTES = 256L * 1024L
 private const val TRANSFER_PROGRESS_NS = 100_000_000L
 
+/** The part of [LibraryHttpFactory] that opens background transfers. */
+internal open class LibraryTransferOpener(protected val appContext: Context) {
+    fun openTransfers(mgrCtx: Long, grants: String): LibraryTransferManager {
+        val dir = File(appContext.filesDir, "exact-transfers")
+        return LibraryTransferManager(dir, appContext, mgrCtx, grants = grants)
+    }
+}
+
 /**
  * Persisted background HTTP transfer manager backed by Android `JobScheduler` /
  * `LibraryTransferService` (using API 34+ User-Initiated Data Transfers when `userInitiated` is

@@ -6,8 +6,14 @@ use std::{mem, ops::Range};
 /// CSS's `LinkText` where the scheme is light, and where it is dark, as Chrome has them.
 const INK: [u32; 2] = [0x0000_eeff, 0x9e9e_ffff];
 
-/// Underlines the links of a text, and gives them their colour. `links` are byte ranges in its words.
-pub fn mark_links(text: &mut ExglDocument, links: &[Range<usize>], dark: bool) {
+/// Underlines the links of a text, and gives them their colour, or that of `forced`. `links` are byte ranges
+/// in its words.
+pub fn mark_links(
+    text: &mut ExglDocument,
+    links: &[Range<usize>],
+    dark: bool,
+    forced: Option<u32>,
+) {
     for line in &mut text.lines {
         // The space that ends a line hangs past it, and a browser underlines none of it.
         let words = text.source_text.as_bytes();
@@ -23,7 +29,7 @@ pub fn mark_links(text: &mut ExglDocument, links: &[Range<usize>], dark: bool) {
                     ..run
                 };
                 if inside(source(&glyphs[0])) {
-                    part.color_rgba = INK[usize::from(dark)];
+                    part.color_rgba = forced.unwrap_or(INK[usize::from(dark)]);
                     part.decorations |= UNDERLINE;
                 }
                 part
@@ -94,7 +100,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        mark_links(&mut text, &[2..4, 6..9], true);
+        mark_links(&mut text, &[2..4, 6..9], true, None);
         let runs = text.lines[0].runs.iter();
         let runs = runs.map(|run| (run.glyphs.len(), run.color_rgba, run.decorations));
         let (link, plain) = ((INK[1], UNDERLINE), (0, 0));
@@ -121,7 +127,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        mark_links(&mut text, &[0..4], false);
+        mark_links(&mut text, &[0..4], false, None);
         let runs = text.lines[0].runs.iter();
         let runs = runs.map(|run| (run.glyphs.len(), run.decorations));
         assert_eq!(runs.collect::<Vec<_>>(), [(3, UNDERLINE), (1, 0)]);

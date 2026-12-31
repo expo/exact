@@ -5,7 +5,13 @@ import Foundation
   @inline(__always) func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }
 #endif
 
-func refreshWidget(_ kind: String, at date: Date) -> String? {
+#if !EXACT_WIDGET_MIXED_REFRESH
+  func refreshWidget(_ kind: String, at date: Date) -> String? {
+    refreshLibraryWidget(kind, at: date)
+  }
+#endif
+
+func refreshLibraryWidget(_ kind: String, at date: Date) -> String? {
   let bundle = Bundle.main
   guard let source = bundle.url(forResource: kind, withExtension: "refresh"),
     let plan = try? Data(contentsOf: source)

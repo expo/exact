@@ -427,7 +427,7 @@ The web and iOS draw both shadows. Android draws one `text-shadow` on a standalo
 
 If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
 
-On macOS, put a `box-shadow` on a box instead. On Linux, Windows and in a terminal, set the text on a contrasting `background-color`.
+On macOS, put a `box-shadow` on a box instead. Windows draws both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In other Windows apps, on Linux and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -438,7 +438,7 @@ iOS draws one of these shadows for each element:
 
 ### Blur a picture
 
-Put `filter="blur(16px)"` on an `image` to blur it. This works on the web, iOS and Android. Here a button switches between the blurred picture and the sharp one:
+Put `filter="blur(16px)"` on an `image` to blur it. This works on the web, iOS, Android, and Windows with the [uniform renderer](platforms/windows.md#before-you-ship). Here a button switches between the blurred picture and the sharp one:
 
 ```contract
 component App:
@@ -451,13 +451,13 @@ component App:
       button (clear ? "Blur" : "Show") press=toggle
 ```
 
-- Write each value out, as above. `exact check` refuses a radius computed from state that changes, such as ``filter=`blur(${size}px)` ``, on the web, iOS and Android.
-- On iOS and Android, use a single `blur()` with a radius from 0px to 64px.
-- On iOS, `blur()` also works on a standalone `text` that has no handlers, padding, background or border.
-- On iOS, `blur()` also works on an empty box. The box can set only `width`, `height`, `background-color`, `align-self`, `opacity` and one `border-radius` for all corners, as a fixed length and not a percentage. Write its `filter` as one fixed value, and give it no handlers. `exact check ios` refuses `blur()` on a `button` and on a box with children.
+- Write each value out, as above. `exact check` refuses a radius computed from state that changes, such as ``filter=`blur(${size}px)` ``, on the web, iOS, Android and Windows.
+- On iOS, Android and Windows, use a single `blur()` with a radius from 0px to 64px.
+- On iOS and Windows, `blur()` also works on a standalone `text` that has no handlers, padding, background or border.
+- On iOS and Windows, `blur()` also works on an empty box. The box can set only `width`, `height`, `background-color`, `align-self`, `opacity` and one `border-radius` for all corners, as a fixed length and not a percentage. Write its `filter` as one fixed value, and give it no handlers. `exact check` refuses `blur()` there on a `button` and on a box with children.
 - Android accepts `filter` only on an `image` that is not a `symbol:` icon, and only to blur it.
-- To blur a background on iOS or Android, blur an `image` behind the content.
-- `exact check` refuses `filter` on macOS, Linux and Windows, and a terminal app cannot draw it. On macOS, Linux and Windows, use a picture file that is already blurred.
+- To blur a background on iOS, Android or Windows, blur an `image` behind the content.
+- `exact check` refuses `filter` on macOS, on Linux and in other Windows apps, and a terminal app cannot draw it. There, use a picture file that is already blurred.
 
 ### Show something while a picture loads
 
@@ -477,9 +477,9 @@ component App:
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-Use both attributes on the web and in the default renderer on iOS, macOS and Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
+Use both attributes on the web, on Android, and in the default renderer on iOS and macOS. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
-If you set `"renderer": "uniform"` in `app.json`, `exact check ios`, `exact check macos` and the Android build refuse both attributes. `exact check android` does not report this, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes.
+If you set `"renderer": "uniform"` in `app.json`, `exact check ios` and `exact check macos` refuse both attributes, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes there.
 
 ### Layer gradients behind a container
 
@@ -496,7 +496,8 @@ This app passes `exact check` on the web, iOS, macOS and Android. Each host take
 - **All four** draw `linear-gradient()` and `radial-gradient()`, with stops in percent.
 - **The web, iOS and macOS** also draw `conic-gradient()`, `repeating-linear-gradient()` and stops in `px`. A stop at `20px` stays there when the element changes size. On iOS and macOS, a stop can be at most 16,777,216 px before or after the start.
 - **The web** also draws system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
-- **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
+- **Windows** takes the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
+- **Linux, other Windows apps and terminal apps** refuse `background-image`. Use `background-color` instead.
 
 On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors or `light-dark()`. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
@@ -677,8 +678,6 @@ The table describes the default renderer and leaves out Windows:
 - **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
 - **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
 - **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, also under `#name:`. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows. A `transition` eases the background, the opacity and the scale.
-
-With the uniform renderer, Android leaves out `:hover`.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
 

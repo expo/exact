@@ -120,6 +120,7 @@ internal object LibraryServicesNative {
         dataDir: String,
         cachesDir: String,
         tempDir: String,
+        httpFactory: Any?,
     ): Int
 }
 

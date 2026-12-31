@@ -6,11 +6,11 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" "$vulkan_optional" "${app_code_secrets:-0}" "${app_code_background:-0}" "${has_library_http:-0}" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" "$vulkan_optional" "${app_code_secrets:-0}" "${app_code_background:-0}" "${app_code_transfers:-0}" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, drawn, cleartext, minimum, icon, playback, optional, lib_secrets, lib_bg, lib_http = sys.argv[1:]
+source, output, package, label, drawn, cleartext, minimum, icon, playback, optional, lib_secrets, lib_bg, lib_transfers = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
 if drawn:
@@ -28,7 +28,7 @@ if lib_bg == '1':
         xml = xml.replace('<application', '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application', 1)
     if 'exact.android.LibraryBackgroundService' not in xml:
         xml = xml.replace('</application>', '    <service android:name="exact.android.LibraryBackgroundService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />\n    </application>')
-if lib_http == '1':
+if lib_transfers == '1':
     if 'android.permission.RUN_USER_INITIATED_JOBS' not in xml:
         xml = xml.replace('<application', '<uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />\n    <application', 1)
     if 'exact.android.LibraryTransferService' not in xml:

@@ -359,15 +359,18 @@ pub fn compose_android_services_full<H: Services>(
 }
 
 /// Opens a compiled library headlessly for a JobScheduler wake (no Activity, no JS engine), calls
-/// `source`, honors cancellation on `JobService.onStopJob`, and closes cleanly.
+/// `source` with optional `plan` and `args`, honors cancellation on `JobService.onStopJob`, and
+/// closes cleanly.
 pub fn run_android_background_task<S: Services + 'static>(
     library: Library,
     services: impl FnOnce(Replies) -> S,
+    plan: Option<&exact_plan::Plan>,
     source: &str,
+    args: &[u8],
     timeout: Duration,
     cancel: Option<BackgroundCancel>,
 ) -> Answer {
-    run_background_task(library, services, source, timeout, cancel)
+    run_background_task(library, services, plan, source, args, timeout, cancel)
 }
 
 #[cfg(test)]

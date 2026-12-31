@@ -452,7 +452,7 @@ fn watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts() {
     let plain = plan(app, &entry).unwrap();
     assert!(!plain.app_code && !plain.app_http);
 
-    // Mixing app.rs and rust.module.package is refused.
+    // A phone app with rust.module.package or dataActor can still run app.rs on Apple Watch.
     fs::write(
         app.join("watch.contract"),
         "component WatchApp:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n",
@@ -468,11 +468,8 @@ fn watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts() {
         .to_string(),
     )
     .unwrap();
-    let errors = compile(app, &entry).err().unwrap();
-    assert!(
-        errors.iter().any(|e| e.message.contains("not both")),
-        "{errors:?}"
-    );
+    let with_pkg = plan(app, &entry).unwrap();
+    assert!(with_pkg.app_code);
 
     // app.kt is refused on watchOS.
     fs::remove_file(app.join("app.rs")).unwrap();

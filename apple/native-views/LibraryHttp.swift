@@ -1201,7 +1201,7 @@ final class LibraryHttpPool: NSObject, URLSessionDataDelegate, StreamDelegate, @
 
   private func emitProgress(id: UInt64, upload: Bool, bytesDone: UInt64, bytesTotal: UInt64?) {
     let status: UInt16 = upload ? 0 : 1
-    if var total = bytesTotal {
+    if let total = bytesTotal {
       var le = total.littleEndian
       withUnsafeBytes(of: &le) { raw in
         onEvent(

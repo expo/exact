@@ -28,8 +28,12 @@ private fun failure(error: Throwable?) = when {
     error is TransactionTooLargeException || error?.cause is TransactionTooLargeException -> 2
     error is ExactPermissionDenied -> 3
     error is ExactCallFailure -> 4
+    error is PresentationRefused -> 5
     else -> 0
 }
+
+/** A screen or a permission prompt that no press started, or that came while the app was away or showed another. */
+private class PresentationRefused : SecurityException("Presentation needs a foreground user action")
 
 /** Implemented by the generated, isolated Kotlin library. */
 interface ExactOperationEntry {
@@ -152,7 +156,7 @@ internal class LocalCalls(context: Activity) {
         val activity = lease.requireAndroidContext() as Activity
         check(leases[id] === lease && !activity.isFinishing && !activity.isDestroyed)
         if (!presentation.acquire(id, activation, observed)) {
-            throw SecurityException("Presentation needs a foreground user action")
+            throw PresentationRefused()
         }
         lease.onStop { releasePresentation(id, activity) }
         lease.permissions = { requested ->
@@ -337,7 +341,7 @@ internal class LocalCalls(context: Activity) {
                             // An answer can already wait here when its screen goes.
                             val gone = lease.orphaned && lease.orphan != null
                             val error = if (gone) null else result.exceptionOrNull()
-                            if (error is ExactTargetGone) android.util.Log.w("Exact", "$op: ${error.message}")
+                            if (error is ExactTargetGone || error is PresentationRefused) android.util.Log.w("Exact", "$op: ${error.message}")
                             val answer = when {
                                 gone -> ByteArray(0)
                                 error is ExactCallFailure -> "${error.code} ${error.reason}".encodeToByteArray()

@@ -222,6 +222,11 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             125,
         ),
         (
+            &["apple-tool-uniform"],
+            r#"cargo rustc --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-uniform-tier2-release/rust-core-tier2""#,
+            0,
+        ),
+        (
             &["apple-tool-app-worker", "apple-tool-paste-ignored"],
             r#"cargo rustc --help --target-dir "$fixture/products/simulator-fixture-core-release/rust-core""#,
             125,
@@ -876,6 +881,23 @@ fn device_wrapper_refusals_name_their_cause() {
             "--config 'build.fingerprint=\"content\"'".into(),
             None,
         ),
+        // A module's Rust provider keeps its record's paths as they are.
+        (
+            "record paths",
+            &admitted,
+            555,
+            valid,
+            "--config 'build.dep-info-basedir=\"/dev/null\"'".into(),
+            None,
+        ),
+        (
+            "record paths elsewhere",
+            &admitted,
+            555,
+            valid,
+            "--config 'build.dep-info-basedir=\"/tmp\"'".into(),
+            Some(other),
+        ),
         (
             "another build setting",
             &admitted,
@@ -892,6 +914,7 @@ fn device_wrapper_refusals_name_their_cause() {
         "quoted key",
         "escaped key",
         "second line",
+        "record paths elsewhere",
         "another build setting",
     ];
     let mut failures = Vec::new();

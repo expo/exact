@@ -28,9 +28,11 @@
     public boolean forget(java.lang.String);
     public void close();
 }
+-keep class exact.android.LibraryTransferOpener {
+    public exact.android.LibraryTransferManager openTransfers(long, java.lang.String);
+}
 -keep class exact.android.LibraryHttpFactory {
     public exact.android.LibraryHttpPool open(long);
-    public exact.android.LibraryTransferManager openTransfers(long, java.lang.String);
     public java.lang.String dataDir();
     public java.lang.String cachesDir();
 }
