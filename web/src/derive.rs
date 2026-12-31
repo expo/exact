@@ -19,6 +19,9 @@ pub(crate) use emit::{
     derive_id, emit_definitions, emit_reachable_definitions_checked, DeriveEntry,
 };
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
+#[path = "derive_direct.rs"]
+mod direct;
+use direct::{item_or_derive, row_field, row_scalar, status_test};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -747,101 +750,6 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
         }
     }
     Ok(())
-}
-
-// A present item has no dependency on the fallback. The fallback derive
-// tracks its own inputs when the item is absent.
-fn item_or_derive(plan: &Plan, body: Code) -> bool {
-    use Opcode::*;
-    instructions(plan.code(body)).map(|i| i.unwrap().op).eq([
-        LoadItem, JumpIfNone, Unwrap, BindLocal, LoadLocal, DropLocal, Jump, Pop, LoadDerive,
-        Return,
-    ])
-}
-
-// A short status test reads the same flags as its cache key.
-fn status_test(plan: &Plan, body: Code) -> bool {
-    use Opcode::*;
-    let mut flag = false;
-    for (i, op) in instructions(plan.code(body)).enumerate() {
-        if i >= 16 {
-            return false;
-        }
-        match op.unwrap().op {
-            PendingResource | FailedResource | PendingMutation | FailedMutation => flag = true,
-            Bool | Not | JumpIfFalse | Jump | BindLocal | LoadLocal | DropLocal | Return => {}
-            _ => return false,
-        }
-    }
-    flag
-}
-
-// A short scalar expression can cost less than comparing its enclosing list.
-// An ordering can read two long strings unless one operand is numeric.
-fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
-    use Opcode::*;
-    let mut numeric = false;
-    instructions(plan.code(body)).all(|i| {
-        if *remaining == 0 {
-            return false;
-        }
-        *remaining -= 1;
-        let i = i.unwrap();
-        let cheap = match i.op {
-            LoadSlot | LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal
-            | LoadLocal | DropLocal | Jump | JumpIfFalse | Return => true,
-            Eq | Ne | Lt | Gt | Le | Ge => numeric,
-            LoadDerive => {
-                let child = &plan.derives[i.args[0] as usize];
-                child.owner.is_some()
-                    && plan.type_(child.ty).kind == TypeKind::Bool
-                    && row_scalar(plan, child.body, remaining)
-            }
-            _ => false,
-        };
-        numeric = matches!(i.op, Number | LoadIndex);
-        cheap
-    })
-}
-
-// A single source checks its own inputs. A projection or comparison
-// with a bounded literal can read that source without a second cache.
-fn row_field(plan: &Plan, body: Code) -> bool {
-    use Opcode::{Eq, Field, Ge, Gt, Le, LoadDerive, Lt, Ne, Number, Return, Str};
-    let mut ops = instructions(plan.code(body)).map(Result::unwrap);
-    if !plan.facts.derive_cache.get() || !ops.next().is_some_and(|i| i.op == LoadDerive) {
-        return false;
-    }
-    let mut tail = ops.peekable();
-    let field = tail.next_if(|i| i.op == Field).is_some();
-    while tail.next_if(|i| i.op == Field).is_some() {}
-    if let Some(literal) = tail.next_if(|i| matches!(i.op, Str | Number | Opcode::None)) {
-        if literal.op == Str
-            && (!field || plan.str(exact_plan::StrId(literal.args[0] as u32)).len() > 32)
-        {
-            return false;
-        }
-        if !tail.next().is_some_and(|i| {
-            matches!(i.op, Eq | Ne) || literal.op == Number && matches!(i.op, Lt | Le | Gt | Ge)
-        }) {
-            return false;
-        }
-    } else if !field {
-        return false;
-    }
-    // Neither arm introduces a second read.
-    if tail.next_if(|i| i.op == Opcode::JumpIfFalse).is_some() {
-        let literal = |i: Instruction| matches!(i.op, Str | Opcode::Bool | Number);
-        if !tail.next().is_some_and(literal)
-            || !tail.next().is_some_and(|i| i.op == Opcode::Jump)
-            || !tail.next().is_some_and(literal)
-        {
-            return false;
-        }
-    }
-    tail.next().is_some_and(|i| i.op == Return)
-        && tail.next().is_none()
-        && !effects(plan, body).instance
 }
 
 // A body needs only the names of its callees. Queue them in read order so
