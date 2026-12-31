@@ -310,6 +310,8 @@ pub const FORMAT_HOURS: &str = "// format hours\n";
 pub const LIVE_TIME: &str = "// live time\n";
 /// A visibility deadline updates an Apple scene through its presentation clock.
 pub const VISIBILITY_MOTION: &str = "// visibility motion\n";
+/// A mounted visibility track owns the scene column.
+pub const VISIBILITY_KEYFRAMES: &str = "// visibility keyframes\n";
 /// CSS and layout transitions share a parser.
 pub const TRANSITIONS: &str = "// transition parser\n";
 /// JSON and GraphQL sources encode their arguments in the request body.

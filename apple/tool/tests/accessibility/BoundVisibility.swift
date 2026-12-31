@@ -43,6 +43,7 @@ final class Observe: XCTestCase {
     XCTAssertTrue(front.waitForExistence(timeout: 5))
     XCTAssertEqual(front.frame, frame)
     XCTAssertTrue(try panelIsRed())
+    XCTAssertTrue(app.staticTexts["Tooltip"].waitForNonExistence(timeout: 5))
     print("BoundVisibility Settings \(frame), neighbour \(neighbour)")
   }
 }

@@ -34,6 +34,7 @@ extension ExactMacAppDelegate {
     precondition(view("stays")!.isAccessibilityElement())
     precondition(host.performAccessiblePress(id("stays")!))
     until { view("settings")?.isAccessibilityElement() == true }
+    until { view("tip")?.isAccessibilityElement() != true }
     let restored = view("settings")!
     precondition(restored.convert(restored.bounds, to: host) == frame)
   }

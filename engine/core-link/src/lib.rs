@@ -380,6 +380,9 @@ fn link_product<const EMIT: bool>(
     }
     let timed_panel = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
         && exact_core_plan::visibility::timed(p);
+    if any || timed_panel && exact_core_plan::visibility::fades(p) {
+        out.push_str(exact_plan::code_links::VISIBILITY_KEYFRAMES);
+    }
     if any || timed_panel {
         out.push_str(exact_plan::code_links::VISIBILITY_MOTION);
     }
@@ -939,6 +942,9 @@ fn link_product<const EMIT: bool>(
 
 /// Literal measurement boxes already hide through the passive text projection.
 pub fn canvas_visibility(plan: &Plan) -> bool {
+    if exact_core_plan::visibility::fades(plan) {
+        return true;
+    }
     let mut index = Default::default();
     let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
     let leaf = exact_core_plan::leaf_test(plan);

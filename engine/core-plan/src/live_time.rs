@@ -382,10 +382,30 @@ impl LiveTimes {
     }
 
     #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
-    pub(crate) fn preferences(&mut self, bits: u32) {
-        if let Some(panels) = &mut self.panels {
-            panels.reduced = bits & 1 != 0;
+    pub(crate) fn preferences(&mut self, bits: u32) -> u32 {
+        self.panels.as_mut().map_or(0, |panels| {
+            u32::from(core::mem::replace(&mut panels.reduced, bits & 1 != 0))
+        })
+    }
+
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+    pub(crate) fn finish_reduced(
+        &self,
+        turn: &mut Turn<'_>,
+        now: f64,
+    ) -> Result<Option<Self>, CoreFault> {
+        if !self
+            .panels
+            .as_ref()
+            .is_some_and(|p| p.reduced && p.due().is_some())
+        {
+            return Ok(None);
         }
+        let mut next = self.clone();
+        if let Some(panels) = &mut next.panels {
+            panels.stage(turn, self.columns, now, false)?;
+        }
+        Ok(Some(next))
     }
 
     pub(crate) fn due(&self) -> Option<f64> {
