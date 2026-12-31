@@ -13,6 +13,7 @@ pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
 #[path = "derive_effects.rs"]
 mod analysis;
+use analysis::takes_item;
 pub(crate) use analysis::{effects, Effects};
 
 #[path = "derive_scalar.rs"]
@@ -797,8 +798,13 @@ pub(crate) fn read(plan: &Plan, mut id: u32, scope: &Scope, field: bool) -> Resu
                 key = "items.parent??k";
             }
         }
-        let slice = optional(offset != 0, || format!(".slice({offset})"));
-        format!("items{slice}")
+        if takes_item(plan, d) {
+            owner.item(plan, 0).ok_or("derive item")?
+        } else if offset == 0 {
+            "items".into()
+        } else {
+            format!("items.slice({offset})")
+        }
     } else {
         owner.values(plan).join(",")
     };
@@ -917,6 +923,8 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             );
         let field = joined && release_scalar && row_field(plan, d.body);
         let mut declared = Scope::at_arm(plan, d.owner);
+        let item = joined && takes_item(plan, d);
+        declared.named_frames = item;
         declared.turns = true;
         declared.shares_fns = true;
         declared.pending_derives = Some(pending.clone());
@@ -952,7 +960,11 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && status_test(plan, d.body));
         let frames = d.owner.is_some() && needs_frames(plan, d.body);
         let params = optional(frames, || {
-            crate::shapes::environment(plan, &declared).join(",")
+            if item {
+                "v".into()
+            } else {
+                crate::shapes::environment(plan, &declared).join(",")
+            }
         });
         let comma = if params.is_empty() { "" } else { "," };
         // A projection and its negation each depend on just one value.

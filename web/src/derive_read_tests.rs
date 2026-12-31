@@ -1012,3 +1012,39 @@ component App:
     assert!(expr.starts_with("d0("));
     assert!(inputs(&checked, code, &scope).unwrap()[0].starts_with("d0("));
 }
+
+#[test]
+fn a_nested_reader_passes_just_the_item_to_its_parent() {
+    let compiled = contract::compile(
+        r#"type Product = { name: string, price: number }
+component App:
+  state products = [Product(name="Tea", price=4)]
+  view:
+    column:
+      for product, position in products key=product.name:
+        let prices = [product.price, product.price * 2]
+        if product.price > 0:
+          for size in [0, 1] key=size:
+            let price = (prices.at(size) ?? 0) + position
+            text price.toString()
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.release_single_session = true;
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    let price = call(&plan, 1, &Scope::at_arm(&plan, plan.derives[1].owner)).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+function read(size, amount, position) {{
+    const k='a', items=[size, 0, ['Tea', amount], position];
+    items.slice=()=>{{throw Error('copied frame')}};
+    return {price};
+}}
+if(read(1,4,0)!==8||read(0,4,1)!==5||read(1,5,1)!==11)throw Error('stale price');
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}
