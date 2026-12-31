@@ -85,18 +85,26 @@ impl Readers {
     }
 }
 
-pub(crate) fn reader_target(input: &Event) -> Option<Target> {
+/// The reader and whether its caller waits for a page decision. Only that caller
+/// distinguishes a full queue (success without enqueueing) from a failed post.
+pub(crate) fn reader_target(input: &Event) -> (Option<Target>, bool) {
     use exact_scene::NativeEvent;
-    let Event::Native { target, kind, .. } = input else {
-        return None;
+    let Event::Native {
+        target,
+        kind,
+        request: _request,
+        ..
+    } = input
+    else {
+        return (None, false);
     };
     match kind {
-        NativeEvent::Message | NativeEvent::Load | NativeEvent::Close => Some(*target),
+        NativeEvent::Message | NativeEvent::Load | NativeEvent::Close => (Some(*target), false),
         #[cfg(any(exact_reader_links, exact_reader_lost))]
-        NativeEvent::Navigate => Some(*target),
+        NativeEvent::Navigate => (Some(*target), _request >> 63 != 0),
         #[cfg(exact_reader_place)]
-        NativeEvent::DocumentScroll => Some(*target),
-        _ => None,
+        NativeEvent::DocumentScroll => (Some(*target), false),
+        _ => (None, false),
     }
 }
 
@@ -110,8 +118,19 @@ impl Projection {
 }
 
 impl WorkerCore {
+    // A stale post still owes WebKit a reply. Never reuse the previous action's decision.
+    pub(super) fn answer_page(&self, request: u64, node: u32, delivered: bool) {
+        let decision = self.loaded.engine.native_decision();
+        let answer = if delivered && decision.request == request && decision.node == node {
+            decision
+        } else {
+            exact_scene::NativeDecision::new(request, node, 0, 0)
+        };
+        self.publish_updates([WindowUpdate::Decision(answer)]);
+    }
+
     pub(crate) fn reader_event_current(&self, input: &Event) -> bool {
-        let_or_return!(Some(target) = reader_target(input) => true);
+        let_or_return!(Some(target) = reader_target(input).0 => true);
         let (session, source) = {
             let meta = self.meta.0.lock().unwrap();
             let_or_return!(Some(frame) = meta.appkit.visible.as_ref() => false);

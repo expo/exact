@@ -463,6 +463,19 @@ pub(crate) fn reveal<const DATA: bool, const SELECT: u32>(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// A reload replaces the page before the host can resume its suspended request.
+    #[cfg(all(
+        exact_native,
+        exact_document_commands,
+        any(exact_reader_links, exact_reader_lost)
+    ))]
+    pub(super) fn reloads_page(&self, node: u32) -> bool {
+        self.window.pending_host_commands.iter().any(|command| {
+            matches!(command, Frame(id, FrameCommand::Reload)
+                if self.named(id).is_some_and(|target| target.node == node))
+        })
+    }
+
     /// Deliver reveals, focus and frame commands in action order. URLs still
     /// wait for acknowledgement and the account check.
     #[cfg(any(

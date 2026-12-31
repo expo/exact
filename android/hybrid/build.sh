@@ -604,6 +604,7 @@ for option in \
     "$has_resize:--cfg exact_geometry_observers" \
     "$has_video_policy:--cfg exact_video_policy" \
     "$has_video_alpha:--cfg exact_video_alpha" \
+    "$has_video_cuts:--cfg exact_video_cuts" \
     "$has_video_part:--cfg exact_video_part" \
     "$has_video_start:--cfg exact_video_start" \
     "$has_background_playback:--cfg exact_now_playing" \

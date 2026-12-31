@@ -292,15 +292,21 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
-pub(crate) fn detent_change_refusal(
+pub(crate) fn event_target_refusal(
     plan: &Plan,
     target: &str,
     map: Option<&SourceMap>,
 ) -> Option<CompileError> {
-    let event = exact_plan::EventKind::ExactDetentChange;
-    if target == "ios" || !plan.handlers.iter().any(|h| h.event == event) {
-        return None;
-    }
+    use exact_plan::EventKind::{ExactDetentChange, Pointerdowncapture};
+    let event = plan
+        .handlers
+        .iter()
+        .map(|h| h.event)
+        .find(|event| match event {
+            ExactDetentChange => target != "ios",
+            Pointerdowncapture => target != "web",
+            _ => false,
+        })?;
     let span = map
         .and_then(|map| map.parts().0.binding_spans.as_ref())
         .and_then(|spans| {
@@ -310,6 +316,9 @@ pub(crate) fn detent_change_refusal(
                 .find_map(|(&(_, kind), &span)| (kind == event as u32).then_some(span))
         })
         .unwrap_or_default();
+    if event == Pointerdowncapture {
+        return Some(name_error("lower-attr-tag", format!("`{target}` does not send `pointerdowncapture`. Handle `pointerdown` on the child or target web."), span));
+    }
     Some(name_error("route-detent-target", format!("Remove -exact-detent-change on {target} and display the requested stop or use responsive layout."), span))
 }
 
@@ -322,7 +331,7 @@ pub(crate) fn check_target(
     if let Some(error) = visible_visits_refusal(plan, target, None) {
         return Err(vec![error]);
     }
-    if let Some(error) = detent_change_refusal(plan, target, None) {
+    if let Some(error) = event_target_refusal(plan, target, None) {
         return Err(vec![error]);
     }
     if !plan.route_sheet_placements.is_empty() {
