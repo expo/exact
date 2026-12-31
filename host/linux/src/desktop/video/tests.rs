@@ -3,6 +3,7 @@
 use super::{
     newest,
     player::{picture, pipeline, Picture, Player, Said},
+    stream::Guide,
 };
 use exact_core_engine::VideoFacts;
 use exact_plan::EventKind::{self, *};
@@ -76,7 +77,7 @@ impl Window {
     ) -> Self {
         let (tx, said) = channel();
         let uri = gtk4::glib::filename_to_uri(file, None).unwrap().to_string();
-        let player = Player::open(uri, None, facts, move |said| {
+        let player = Player::open(uri, Guide::default(), facts, move |said| {
             let slow = matches!(said, Said::Event(kind, time) if slow(kind, time));
             let _ = tx.send((Instant::now(), said));
             if slow {

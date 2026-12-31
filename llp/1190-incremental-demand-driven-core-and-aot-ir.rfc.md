@@ -1335,9 +1335,16 @@ allocations before render, excluding the plan. In `template_bodies`, raising
 the number of hidden rows from 1,000 to 2,000 adds no forest allocations
 during lowering, whether labels repeat or are distinct.
 
-The mounted argument cache holds at most 256 spans and 4,096 lowered
-steps. Evict the oldest spans first. A body larger than the step limit
-runs without displacing cached bodies. A direct load can select a record
+The mounted body cache keeps up to 256 small spans and 4,096 steps,
+evicting the oldest span first. A single key can run two larger handlers
+in succession. To reuse both without displacing small expressions, keep
+bodies over 4,096 steps by span in the same map. These bodies share a
+separate budget of 131,072 steps. Clear only those spans when the next
+one would exceed their budget. A single body over that budget runs without
+changing the cache. `large_bodies_share_a_separate_budget` checks reuse
+at both limits and verifies that small spans survive large evictions.
+
+A direct load can select a record
 field using the evaluator’s field check and byte offset. Compare resource
 loads and their status reads with the evaluator in
 `direct_field_and_resource_ops_match_evaluator_without_growing_exec_body`.

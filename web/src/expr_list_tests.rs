@@ -1,9 +1,27 @@
 use super::build;
 
+const MAPPED_RANGE: &str = r#"routes nav:
+  tab home "/"
+  tab other "/other"
+  notfound
+
+type Row = { cells: number[] }
+component App:
+  state rows: Row[] = []
+  derive visible = rows.slice(0, 10)
+  action load(size: number):
+    rows = range(size).map(i => Row(cells=range(100).map(j => i * 100 + j)))
+  view:
+    main:
+      button "Small" press=load(10)
+      button "Large" press=load(1000)
+      for row, i in visible key=i:
+        text row.cells.length.toString()
+"#;
+
 #[test]
 fn seeded_mapped_range_builds_only_the_result() {
-    let source = include_str!("../tests/workloads/sheet.contract");
-    let page = build(source).unwrap();
+    let page = build(MAPPED_RANGE).unwrap();
     let helper = page
         .split_once("const $range=")
         .unwrap()
@@ -103,9 +121,9 @@ if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
             .unwrap();
         crate::tests::run_js(&format!("{source}{probe}"));
     }
-    let sheet = include_str!("../tests/workloads/sheet.contract");
     let filtered =
-        build(&sheet.replace("range(size).map", "range(size).filter(x => x > 1).map")).unwrap();
+        build(&MAPPED_RANGE.replace("range(size).map", "range(size).filter(x => x > 1).map"))
+            .unwrap();
     assert!(filtered.contains("$range(p0)"));
     assert!(filtered.contains(".filter("));
     assert!(!filtered.contains("$range(p0,"));

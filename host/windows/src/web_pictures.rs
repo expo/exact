@@ -140,6 +140,7 @@ impl Web {
 
 pub(crate) fn open(
     codec: Codec,
+    #[cfg(feature = "provider-images")] artwork: Option<Arc<crate::Artwork>>,
     detail: Detail,
     sources: Option<Arc<SourcePictures>>,
     wake: Weak<impl Fn() + Send + Sync + 'static>,
@@ -220,9 +221,20 @@ pub(crate) fn open(
         } else {
             File::Named
         };
+        #[cfg(feature = "provider-images")]
+        let art = artwork.clone().filter(|_| !answered);
         let done = move |bytes: Option<Arc<Vec<u8>>>| {
             let decoded = bytes.map(|file| {
-                let shown = shown(file.clone(), kind, &codec, &detail.cover(&key, false))?;
+                let decode = || {
+                    #[cfg(feature = "provider-images")]
+                    if let Some(answer) = art.as_ref().and_then(|art| {
+                        crate::own_pictures::module(art, &key, &file, detail.target(&key))
+                    }) {
+                        return answer;
+                    }
+                    shown(file.clone(), kind, &codec, &detail.cover(&key, false))
+                };
+                let shown = decode()?;
                 // The resource already holds the file that a source answered.
                 let file = (shown.limit.is_some() && !answered).then_some(file);
                 Ok::<_, String>(State::Ready(shown, true, file))
