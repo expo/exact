@@ -273,6 +273,9 @@ impl Session {
             #[cfg(feature = "data-actor")]
             if let Some(actor) = &mut self.data_actor {
                 progressed |= actor.reset(&mut self.engine);
+                if progressed {
+                    actor.cancel_revoked(&self.engine);
+                }
             }
             if !progressed {
                 break;
@@ -280,7 +283,7 @@ impl Session {
         }
     }
 
-    /// Whether the call has its answer now. Otherwise a worker or a module gives one later.
+    /// Whether a synchronous answer or reset needs another pump round.
     pub(crate) fn answer_by_script(
         &mut self,
         call: exact_engine_api::Call<Capability>,
@@ -289,10 +292,9 @@ impl Session {
         #[cfg(feature = "data-actor")]
         if let Some(actor) = self.data_actor.as_mut().filter(|a| a.owns(&call.source)) {
             if let Some(app) = &self.ibex {
-                actor.issue(&mut self.engine, app, call);
-            } else {
-                let _ = self.engine.deliver(&call.capability, unavailable());
+                return actor.issue(&mut self.engine, app, call);
             }
+            let _ = self.engine.deliver(&call.capability, unavailable());
             return true;
         }
         #[cfg(all(exact_app_http, feature = "ibex-carrier"))]

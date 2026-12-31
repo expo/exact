@@ -75,14 +75,19 @@ impl Actor {
         self.sources.iter().any(|s| s == name)
     }
 
-    pub fn issue(&mut self, engine: &mut CoreEngine, app: &IbexAppCarrier, call: Call<Capability>) {
-        self.reset(engine);
+    pub fn issue(
+        &mut self,
+        engine: &mut CoreEngine,
+        app: &IbexAppCarrier,
+        call: Call<Capability>,
+    ) -> bool {
+        let reset = self.reset(engine);
         if self.worker.is_none() {
             match Worker::open(engine.navigation_epoch(), app, self.wake.clone()) {
                 Ok(worker) => self.worker = Some(worker),
                 Err(error) => {
                     engine.deliver(&call.capability, failed(&error.to_string()));
-                    return;
+                    return true;
                 }
             }
         }
@@ -90,15 +95,25 @@ impl Actor {
         let cap = call.capability.clone();
         if worker.jobs.send(Job::Call(call)).is_err() {
             engine.deliver(&cap, failed("dataActor worker closed"));
-        } else {
-            worker.pending.insert(
-                cap.ticket(),
-                Pending {
-                    cap,
-                    reader: None,
-                    sequence: 0,
-                },
-            );
+            self.close(engine);
+            return true;
+        }
+        worker.pending.insert(
+            cap.ticket(),
+            Pending {
+                cap,
+                reader: None,
+                sequence: 0,
+            },
+        );
+        reset
+    }
+
+    fn close(&mut self, engine: &mut CoreEngine) {
+        if let Some(mut worker) = self.worker.take() {
+            for pending in std::mem::take(&mut worker.pending).into_values() {
+                engine.deliver(&pending.cap, failed("dataActor worker closed"));
+            }
         }
     }
 
@@ -115,8 +130,10 @@ impl Actor {
         worker.current.store(worker.epoch, Ordering::Release);
         let (tx, rx) = mpsc::channel();
         worker.events = rx;
-        let _ = worker.jobs.send(Job::Reset(worker.epoch, tx));
         let pending = std::mem::take(&mut worker.pending);
+        if worker.jobs.send(Job::Reset(worker.epoch, tx)).is_err() {
+            self.worker = None;
+        }
         for Pending { cap, .. } in pending.into_values() {
             if !engine.retry_actor_read(&cap) {
                 engine.deliver(&cap, failed("[js:retired]"));
@@ -125,10 +142,7 @@ impl Actor {
         true
     }
 
-    pub fn drain(&mut self, engine: &mut CoreEngine) {
-        if self.reset(engine) {
-            return;
-        }
+    pub fn cancel_revoked(&mut self, engine: &CoreEngine) {
         let Some(worker) = &mut self.worker else {
             return;
         };
@@ -141,14 +155,21 @@ impl Actor {
             }
             false
         });
+    }
+
+    pub fn drain(&mut self, engine: &mut CoreEngine) {
+        if self.reset(engine) {
+            return;
+        }
+        self.cancel_revoked(engine);
+        let Some(worker) = &mut self.worker else {
+            return;
+        };
         let batch = match worker.events.try_recv() {
             Ok(batch) => batch,
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => {
-                for pending in std::mem::take(&mut worker.pending).into_values() {
-                    engine.deliver(&pending.cap, failed("dataActor worker closed"));
-                }
-                self.worker = None;
+                self.close(engine);
                 return;
             }
         };
@@ -165,7 +186,11 @@ impl Actor {
                 }
                 Event::Read(id, ticket, read) => {
                     let Some(p) = worker.pending.get_mut(&id) else {
-                        let _ = worker.jobs.send(Job::Pull(ticket, true));
+                        // Only an unseen open still needs cancellation. For a queued
+                        // value the owner already cancelled the known reader above.
+                        if matches!(read, ActorRead::Open) {
+                            let _ = worker.jobs.send(Job::Pull(ticket, true));
+                        }
                         continue;
                     };
                     let cap = &p.cap;
@@ -193,10 +218,12 @@ impl Actor {
                     if !accepted && engine.accepts_reply(cap) {
                         engine.deliver(cap, failed("Invalid dataActor iterator result"));
                     }
+                    let cancel = !accepted || !engine.accepts_reply(cap);
+                    if cancel {
+                        worker.pending.remove(&id);
+                    }
                     if worker.epoch == engine.navigation_epoch() {
-                        let _ = worker
-                            .jobs
-                            .send(Job::Pull(ticket, !accepted || !engine.accepts_reply(cap)));
+                        let _ = worker.jobs.send(Job::Pull(ticket, cancel));
                     }
                 }
             }
@@ -227,7 +254,8 @@ impl Worker {
             .name("exact-data-actor".into())
             .spawn(move || {
                 let digest = Sha256::digest(&code).into();
-                let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default());
+                let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default())
+                    .map(IbexAppCarrier::with_local_arrays);
                 let vm = IbexActorRuntime::new(
                     EngineConfig::default(),
                     epoch,
@@ -244,12 +272,14 @@ impl Worker {
                 let mut tx = tx;
                 loop {
                     let job = match vm.next_timer_ms() {
-                        Some(ms) => match rx.recv_timeout(Duration::from_secs_f64(ms / 1000.)) {
-                            Ok(job) => Some(job),
-                            Err(mpsc::RecvTimeoutError::Timeout) => None,
-                            Err(_) => break,
-                        },
-                        None => match rx.recv() {
+                        Some(ms) if active.load(Ordering::Acquire) == epoch => {
+                            match rx.recv_timeout(Duration::from_secs_f64(ms / 1000.)) {
+                                Ok(job) => Some(job),
+                                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                                Err(_) => break,
+                            }
+                        }
+                        _ => match rx.recv() {
                             Ok(job) => Some(job),
                             Err(_) => break,
                         },
@@ -332,4 +362,67 @@ impl Worker {
             current,
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rejected_value_cancels_once_and_reset_forgets_a_closed_worker() {
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+    let plan = contract::compile(
+        r#"
+component App:
+  resource line = notes() as shape string else empty()
+  view:
+    text line
+"#,
+    )
+    .unwrap();
+    let code = exact_js_ibex_compile::compile_module(
+        "app.ts",
+        "export function notes() { return { next() { return {value:'row'}; } }; }",
+    )
+    .unwrap();
+    let mut session = Session::boot_with_inputs(
+        &plan.encode(),
+        1,
+        Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        SafeAreaInsets::default(),
+        crate::FixedMeasure,
+        crate::BootInputs {
+            ibc: Some(code.bytes),
+            data_actor: Some((vec!["notes".into()], Arc::new(|| {}))),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let actor = session.data_actor.as_mut().unwrap();
+    let worker = actor.worker.as_mut().unwrap();
+    let mut batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();
+    let Event::Read(id, ticket, ActorRead::Open) = batch.pop().unwrap() else {
+        panic!("expected an iterator");
+    };
+    // Intercept the pulls and supply a malformed sample after the open.
+    let (jobs, pulls) = mpsc::channel();
+    worker.jobs = jobs;
+    let (tx, events) = mpsc::channel();
+    worker.events = events;
+    tx.send(vec![Event::Read(id, ticket.clone(), ActorRead::Open)])
+        .unwrap();
+    actor.drain(&mut session.engine);
+    assert!(matches!(pulls.try_recv(), Ok(Job::Pull(_, false))));
+    tx.send(vec![Event::Read(id, ticket, ActorRead::Value(vec![]))])
+        .unwrap();
+    actor.drain(&mut session.engine);
+    assert!(matches!(pulls.try_recv(), Ok(Job::Pull(_, true))));
+    actor.drain(&mut session.engine);
+    assert!(pulls.try_recv().is_err());
+
+    drop(pulls);
+    actor.worker.as_mut().unwrap().epoch ^= 1;
+    assert!(actor.reset(&mut session.engine));
+    assert!(actor.worker.is_none());
 }
