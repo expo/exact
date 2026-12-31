@@ -431,6 +431,26 @@ A `fn` can call other `fn`s, up to 32 deep. Every call counts the steps of the b
 
 A web page can write a long `fn` once and call it when that takes fewer bytes. Pages that use only simple scalar state and expressions that count list steps for paged resources keep the body at each call.
 
+A native build writes a `fn` out in each style that calls it. When those copies differ only in the values you pass, the app stores the code once and the values of each call. It does this for code of at least 1 KiB, in an app with at least 64 KiB of compiled code, if that makes the app 32 KiB or more smaller. In a large app, call one `fn` with different values, as these two boxes do, instead of writing a similar `fn` for each:
+
+```contract
+fn ring(score: number, silver: number, gold: number) -> number:
+  let base = score >= silver ? 2 : 1
+  score >= gold ? base + 2 : base
+
+component App:
+  state score = 60
+  action add:
+    score = score + 20
+  view:
+    column gap=8:
+      button "Add 20" press=add
+      box width=80 height=40 border-color="gray" border-width=ring(score, 50, 90)
+      box width=80 height=40 border-color="gray" border-width=ring(score, 70, 120)
+```
+
+The first border starts at 2 and the second at 1. After two presses they are 4 and 2. The same holds for long actions, derives and component arguments. An app with a `collection` keeps every copy.
+
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
 ### Lists and strings
@@ -1973,6 +1993,7 @@ For a mutation over a declared HTTP source, only Exact's own `offline`, with an 
 - Say "We could not confirm that this was saved", not that it failed.
 - `refreshes` asks at once, so its answer can show the state from before the write landed. It is not proof either way.
 - Send again only if the server ignores a repeat. Put an id in the request that stays the same each time you send that write, and have the server skip an id it has seen.
+- Give a write its own method. Apple platforms and browsers may send a `GET` again by themselves, also with an `X-HTTP-Method-Override` header.
 - A late reply never reaches a newer send.
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or after a lost connection. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
@@ -2445,6 +2466,8 @@ component App:
       button("Deutsch", press=german)
       button("Use system language", press=system)
 ```
+
+Native apps package every language for offline use. In this example, a launch in English checks the English messages. The first press of Deutsch checks the German messages, and switching back reuses the English check. If a German message is missing at a German launch, the first lookup that needs English checks it too. The build still checks all languages.
 
 When an action succeeds, a web page saves its last choice. The tab keeps its language when it reloads, whatever other tabs choose. A new tab normally starts in the language last chosen in this app. A new window that `openWindow` can reuse starts in the language of the tab that opened it. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. A saved choice takes precedence over the browser language. If storage is blocked, the choice lasts until the page reloads. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 

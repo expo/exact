@@ -319,7 +319,14 @@ pub(crate) fn compile_publication_in(
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
         warned.extend(own);
     }
-    refused.join(compiled)
+    let mut published = refused.join(compiled)?;
+    // A web build turns the bodies into script, where this storage saves nothing.
+    if let LoweredPlan::Ordinary(plan) = &mut published.0 {
+        if target.is_some_and(|target| target != "web") {
+            plan.share_code_shapes();
+        }
+    }
+    Ok(published)
 }
 
 #[allow(clippy::too_many_arguments)]

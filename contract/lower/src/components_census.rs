@@ -73,7 +73,7 @@ impl FramingCensus {
     /// Show the largest product of nested slot site counts in each view before
     /// type checking expands it. Sharing and branch pruning can reduce that product.
     pub fn report_slot_expansion(file: &File) {
-        if !env_enabled() {
+        if !contract_syntax::progress::asked() {
             return;
         }
         let mut sites = BTreeMap::<_, Vec<Span>>::new();
@@ -152,7 +152,8 @@ impl FramingCensus {
                 "provisional": true, "component": c.name, "site_product": product, "calls": calls,
                 "hint": "Draw children once and put styling conditions on the surrounding element when branch lifetimes allow it."
             });
-            eprintln!("EXACT_SLOT_EXPANSION {report}");
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "EXACT_FRAMING_PROGRESS {report}");
         }
     }
 
