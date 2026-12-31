@@ -691,6 +691,28 @@ fn compile_call(
     if name == "formatId" && !l.fns.contains_key(name) {
         return crate::tagged_enums::compile_format_id(l, asm, args, span, scope, locals);
     }
+    if matches!(name, "@sidebarSmall" | "@sidebarLarge") {
+        let plan = l.b.plan();
+        let key = exact_plan::Plan::SIDEBAR_SIZE;
+        let id = if let Some(index) = plan.resources.iter().position(|r| plan.str(r.name) == key) {
+            exact_plan::ResourcesId(index as u32)
+        } else {
+            let declared = plan
+                .sources
+                .iter()
+                .any(|s| plan.str(s.name) == "exactViewport");
+            let flag = l.ty_id(&Ty::Bool)?;
+            let ty =
+                l.b.record(key, &[("@sidebarSmall", flag), ("@sidebarLarge", flag)]);
+            if !declared {
+                l.b.source("exactViewport", &[], ty);
+            }
+            l.b.resource(key, "exactViewport", &[], ty, None)
+        };
+        asm.load_resource(id);
+        asm.field(if name == "@sidebarSmall" { 0 } else { 1 });
+        return Ok(Ty::Bool);
+    }
     if name == "splitCollapsed" && !l.fns.contains_key(name) {
         let [_, Expr::Str(route, _)] = args else {
             return err(

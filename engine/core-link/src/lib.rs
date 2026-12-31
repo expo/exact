@@ -166,6 +166,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
         action_calls: calls_actions(plan),
+        bottom_bar: exact_core_plan::has_bottom_bar(plan),
     }
 }
 
@@ -518,6 +519,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || p.chooses_locale() {
         out.push_str(exact_plan::code_links::LOCALE_CHOICE);
+    }
+    if any || exact_core_plan::has_bottom_bar(p) {
+        out.push_str(exact_plan::code_links::BOTTOM_BAR);
     }
     if any || authored_swipes(p) {
         out.push_str(exact_plan::code_links::SWIPE_GROUPS);
