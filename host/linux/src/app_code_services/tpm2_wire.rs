@@ -38,7 +38,7 @@ const TPM_ALG_ECC: u16 = 0x0023;
 const TPM_ALG_CFB: u16 = 0x0043;
 const TPM_ECC_NIST_P256: u16 = 0x0003;
 
-pub(super) trait Tpm2Transport {
+pub trait Tpm2Transport {
     fn transact(&self, cmd: &[u8]) -> Result<Vec<u8>, SecretError>;
 }
 

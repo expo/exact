@@ -524,12 +524,11 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     Action::Finish(e, None, HopEvent::Failed(timeout_err()), None)
                 }
                 Some(e) => match r {
-                    Ok(n) => Action::Finish(
-                        e,
-                        (n > 0 && e.report_progress).then_some((n, e.expected_len.or(Some(n)))),
-                        HopEvent::FileDone { bytes_written: n },
-                        None,
-                    ),
+                    Ok(n) => {
+                        let p =
+                            (n > 0 && e.report_progress).then_some((n, e.expected_len.or(Some(n))));
+                        Action::Finish(e, p, HopEvent::FileDone { bytes_written: n }, None)
+                    }
                     Err(why) => Action::Finish(e, None, HopEvent::Failed(other_err(why)), None),
                 },
             },
