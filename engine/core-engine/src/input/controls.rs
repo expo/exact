@@ -1228,7 +1228,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     #[cfg(not(any(exact_core_product, exact_engine_development)))]
-    pub(crate) fn visible_mount(&self, id: SlotId) -> Option<u32> {
+    pub(super) fn visible_mount(&self, id: SlotId) -> Option<u32> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
         let open = session.open_modals().unwrap_or_default();

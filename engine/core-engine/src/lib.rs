@@ -252,7 +252,7 @@ pub use submit::{ends_held_state, ExternalHrefOutcome, GONE};
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
-pub use carried::{spin_to, SpinFacts, WidgetFacts};
+pub use carried::WidgetFacts;
 #[cfg(not(exact_core_no_std))]
 pub mod terminal_height;
 #[cfg(not(exact_core_no_std))]

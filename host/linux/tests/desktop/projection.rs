@@ -60,8 +60,6 @@ mod text_selection;
 
 #[path = "sizes.rs"]
 mod sizes;
-#[path = "spin.rs"]
-mod spin;
 
 #[test]
 fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {

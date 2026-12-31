@@ -181,14 +181,6 @@ fn editor(port: &Port) -> Option<Editor> {
     None.filter(|_| port.hwnd.is_null())
 }
 
-/// UI Automation has NaN for a number that an element does not have, such as a limit.
-fn reported(number: f64) -> f64 {
-    if number.is_infinite() {
-        return f64::NAN;
-    }
-    number
-}
-
 fn code(code: u32) -> Error {
     HRESULT(code as i32).into()
 }
@@ -377,22 +369,8 @@ impl Node {
         match self.read(|e, _| (e.kind, e.range))? {
             (_, None) => Err(retired()),
             (Kind::Progress, _) if part >= 3 => Ok(f64::NAN),
-            (_, Some(values)) => Ok(reported(values[part])),
+            (_, Some(values)) => Ok(values[part]),
         }
-    }
-
-    fn set_number(&self, value: f64) -> Result<()> {
-        let (kind, range) = self.read(|e, _| (e.kind, e.range))?;
-        let action = match kind {
-            Kind::Slider => Action::Slide(value),
-            Kind::Spin => Action::Spin(value),
-            _ => return Err(code(UIA_E_INVALIDOPERATION)),
-        };
-        let [_, min, max, ..] = range.ok_or_else(|| code(UIA_E_INVALIDOPERATION))?;
-        if !value.is_finite() || !(min..=max).contains(&value) {
-            return Err(E_INVALIDARG.into());
-        }
-        self.act(action)
     }
 
     fn state(&self, bits: u32) -> Result<bool> {
@@ -442,9 +420,6 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 self.pattern::<IExpandCollapseProvider>()
             }
             (UIA_ValuePatternId, Kind::Field { secure: false } | Kind::Choice) => {
-                self.pattern::<IValueProvider>()
-            }
-            (UIA_ValuePatternId, Kind::Spin) if self.read(|e, _| e.value.is_some())? => {
                 self.pattern::<IValueProvider>()
             }
             (UIA_RangeValuePatternId, _) if ranged => self.pattern::<IRangeValueProvider>(),
@@ -575,7 +550,6 @@ fn control(kind: Kind) -> UIA_CONTROLTYPE_ID {
         Kind::Field { .. } => UIA_EditControlTypeId,
         Kind::Progress => UIA_ProgressBarControlTypeId,
         Kind::Slider => UIA_SliderControlTypeId,
-        Kind::Spin => UIA_SpinnerControlTypeId,
         Kind::Choice => UIA_ComboBoxControlTypeId,
         Kind::List => UIA_ListControlTypeId,
         Kind::Row => UIA_ListItemControlTypeId,
@@ -854,9 +828,6 @@ impl IValueProvider_Impl for Node_Impl {
         if text.contains(['\r', '\n']) && !self.read(|e, _| e.multiline)? {
             return Err(E_INVALIDARG.into());
         }
-        if self.read(|e, _| e.kind == Kind::Spin)? {
-            return self.set_number(text.trim().parse().map_err(|_| E_INVALIDARG)?);
-        }
         self.act(Action::Write(text))
     }
 
@@ -865,16 +836,19 @@ impl IValueProvider_Impl for Node_Impl {
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
-        self.read(|e, _| {
-            let fixed = e.kind == Kind::Spin && e.range.is_none();
-            (!e.enabled || e.read_only || fixed).into()
-        })
+        self.read(|e, _| (!e.enabled || e.read_only).into())
     }
 }
 
 impl IRangeValueProvider_Impl for Node_Impl {
     fn SetValue(&self, value: f64) -> Result<()> {
-        self.set_number(value)
+        match self.read(|e, _| (e.kind, e.range))? {
+            (Kind::Slider, Some([_, min, max, ..])) if (min..=max).contains(&value) => {
+                self.act(Action::Slide(value))
+            }
+            (Kind::Slider, Some(_)) => Err(E_INVALIDARG.into()),
+            _ => Err(code(UIA_E_INVALIDOPERATION)),
+        }
     }
 
     fn Value(&self) -> Result<f64> {
@@ -882,7 +856,7 @@ impl IRangeValueProvider_Impl for Node_Impl {
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
-        self.read(|e, _| (!e.enabled || !matches!(e.kind, Kind::Slider | Kind::Spin)).into())
+        self.read(|e, _| (!e.enabled || e.kind != Kind::Slider).into())
     }
 
     fn Maximum(&self) -> Result<f64> {
@@ -1092,17 +1066,9 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
                 turned(UIA_ValueValuePropertyId, words(from), words(to));
             }
         }
-        if let (Some(before), Some(after)) = (p.range, e.range) {
-            let properties = [
-                UIA_RangeValueValuePropertyId,
-                UIA_RangeValueMinimumPropertyId,
-                UIA_RangeValueMaximumPropertyId,
-            ];
-            for (part, property) in properties.into_iter().enumerate() {
-                let (from, to) = (before[part], after[part]);
-                if from != to {
-                    turned(property, reported(from).into(), reported(to).into());
-                }
+        if let (Some([from, ..]), Some([to, ..])) = (p.range, e.range) {
+            if from != to {
+                turned(UIA_RangeValueValuePropertyId, from.into(), to.into());
             }
         }
         if p.enabled != e.enabled {

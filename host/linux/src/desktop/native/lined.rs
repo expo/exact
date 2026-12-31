@@ -69,9 +69,7 @@ impl WidgetImpl for RowData {
 }
 
 // SAFETY: A row has no class structure of its own, so its subclass inherits only that of `Fixed`.
-unsafe impl<T: FixedImpl> IsSubclassable<T> for Row {}
-// SAFETY: As above.
-unsafe impl<T: FixedImpl> IsSubclassable<T> for FadingRow {}
+unsafe impl IsSubclassable<FadingRowData> for Row {}
 impl ObjectImpl for FadingRowData {}
 impl WidgetImpl for FadingRowData {}
 impl FixedImpl for FadingRowData {}

@@ -63,7 +63,6 @@ pub(in crate::desktop) fn structures(role: Role) -> Option<(Ar, Ak)> {
 pub(in crate::desktop) fn structure(role: Role) -> Option<Ar> {
     match role {
         Role::Code | Role::Searchbox | Role::Meter => Some(Ar::Group),
-        Role::Spinbutton => Some(Ar::SpinButton),
         role => structures(role).map(|(role, _)| role),
     }
 }

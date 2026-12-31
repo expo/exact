@@ -1378,10 +1378,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
-                Action::Spin(t, to) if live(*t) => {
-                    input::spin(host, *t, *to)?;
-                    continue;
-                }
                 #[cfg(feature = "commands")]
                 Action::Check(t, _) if shown(*t) == Some(Kind::Checkbox) => {
                     changed = true;
