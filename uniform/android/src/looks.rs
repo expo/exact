@@ -66,7 +66,7 @@ impl Looks {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use exact_painted::{Clip, Drawing, Roles};
     use exact_scene::Paint;
@@ -75,7 +75,7 @@ mod tests {
     const BLUE: i32 = 0x8000_00ff_u32 as i32;
     const RED: i32 = 0xffff_0000_u32 as i32;
 
-    fn drawing(node: u32, paint: Option<Paint>) -> Drawing {
+    pub(crate) fn drawing(node: u32, paint: Option<Paint>) -> Drawing {
         Drawing {
             node,
             rectangle: (0., 0., 40., 40.),

@@ -734,12 +734,14 @@ fn opaque(colour: jint) -> Option<[u8; 3]> {
 }
 
 fn news(view: &View, more: bool) -> jint {
-    let [missing, gone] = view.asks();
-    jint::from(more) | jint::from(missing) << 1 | jint::from(gone) << 2
+    let [missing, gone, controls] = view.asks();
+    let more = jint::from(more) | jint::from(missing) << 1;
+    more | jint::from(gone) << 2 | jint::from(controls) << 3
 }
 
 /// Draws a box of the scene that the last refresh showed, for [`Java_exact_android_UniformNative_shown`],
-/// before the host takes it away.
+/// before the host takes it away. Whether to call this again once the host has drawn the controls in it, which
+/// [`Java_exact_android_UniformNative_controls`] gives.
 ///
 /// # Safety
 /// The view is open.
@@ -751,12 +753,36 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_still(
     node: jint,
     width: jint,
     height: jint,
-) {
+) -> jboolean {
     let size = Size {
         width: width as u32,
         height: height as u32,
     };
-    unsafe { held(view) }.still(node as u32, size);
+    unsafe { held(view) }.still(node as u32, size)
+}
+
+/// The nodes of the controls that show and that the host is to draw with
+/// [`Java_exact_android_UniformNative_field`]. Then it calls again what drew them.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_controls(
+    env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+) -> jintArray {
+    let wanted = unsafe { held(view) }.wanted_controls();
+    array(env, wanted.into_iter().map(|node| node as jint).collect())
+}
+
+fn array(mut env: EnvUnowned, numbers: Vec<jint>) -> jintArray {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let out = env.new_int_array(numbers.len())?;
+        out.set_region(env, 0, &numbers)?;
+        Ok(out.into_raw())
+    })
+    .resolve::<LogErrorAndDefault>()
 }
 
 /// Writes what the last refresh shows of the page for 0, of a dialog or of a box that moves, as
@@ -789,17 +815,11 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_shown(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_gone(
-    mut env: EnvUnowned,
+    env: EnvUnowned,
     _: JClass,
     view: jlong,
 ) -> jintArray {
-    let gone = unsafe { held(view) }.gone();
-    env.with_env(|env| -> jni::errors::Result<_> {
-        let out = env.new_int_array(gone.len())?;
-        out.set_region(env, 0, &gone)?;
-        Ok(out.into_raw())
-    })
-    .resolve::<LogErrorAndDefault>()
+    array(env, unsafe { held(view) }.gone())
 }
 
 #[link(name = "android")]

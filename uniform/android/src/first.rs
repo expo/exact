@@ -1,5 +1,5 @@
 //! What a thread makes of a session's first scene while the host takes it.
-use crate::{colours, looks::Looks};
+use crate::{colours, controls::is_control, looks::Looks};
 use exact_painted::{APART, Clipper, Drawing, Part, Read};
 use exact_scene::{Revision, Snapshot, exgl};
 use exact_uniform::{
@@ -55,10 +55,14 @@ pub struct Ahead {
 }
 
 impl Ahead {
-    /// Gives the tiles what a page shows, or nothing if that needs more than the scene has. A picture
+    /// Gives the tiles what a page shows, or nothing if that needs more than the scene has: the tiles of
+    /// a box of its own, or what the host draws in a control. A picture
     /// that the host has by then is missing, and [`Tiles::lacks`] says so.
     fn show(mut self, scene: &Snapshot, display: &[Drawing], clippers: &[Clipper]) -> Option<Self> {
-        if display.iter().any(|it| it.unread == Some(APART)) {
+        if display
+            .iter()
+            .any(|it| it.unread == Some(APART) || is_control(it))
+        {
             return None;
         }
         let (pictures, mut vectors) = (Pictures::default(), Vectors::default());
