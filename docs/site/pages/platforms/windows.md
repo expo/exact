@@ -1099,7 +1099,7 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 Try the app on the oldest computer you support. By default, Windows draws the page with the CPU, so a very large window full of text costs more there.
 
-An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas or a transformed box](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
+An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
 
 On the boxes, buttons and text that it draws, the uniform renderer shows these [state styles](../styles.md#states). Each change shows at once:
 
