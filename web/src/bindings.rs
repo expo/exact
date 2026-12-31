@@ -478,9 +478,13 @@ fn row_choice(
         _ => return None,
     }
     let read = selection.or_else(|| ops.next())?;
-    let test = ops.next()?.op;
+    let call = ops.next()?;
+    let test = call.op;
     let ordered = matches!(test, Lt | Le | Gt | Ge);
-    if !ordered && !matches!(test, Eq | Ne) {
+    let includes = test == Opcode::Call
+        && call.args[0] == exact_plan::Stdlib::Includes as u64
+        && selection.is_some();
+    if !ordered && !includes && !matches!(test, Eq | Ne) {
         return None;
     }
     let owner = scope.owner(plan, Some(arm)).ok()?;
@@ -511,7 +515,14 @@ fn row_choice(
         ),
         _ => return None,
     };
-    match plan.type_(ty).kind {
+    let mut ty = plan.type_(ty);
+    if includes {
+        if ty.kind != exact_plan::TypeKind::List {
+            return None;
+        }
+        ty = plan.type_(ty.elem?);
+    }
+    match ty.kind {
         exact_plan::TypeKind::Number => {}
         exact_plan::TypeKind::String if !ordered => {}
         _ => return None,
@@ -529,6 +540,8 @@ fn row_choice(
     let input = match exact_plan::bytecode::js_binary_operator(test) {
         Some(operator) if selection.is_some() => format!("{value}{operator}{row}"),
         Some(operator) => format!("{row}{operator}{value}"),
+        // A longer list stays an input, so that a check of one row is never a long search.
+        None if includes => format!("{value}.length>32?{value}:{value}.includes({row})"),
         // Equality and inequality in either order change together.
         None => format!("{row}==={value}"),
     };

@@ -75,3 +75,40 @@ component App:
     let members = version_inputs(&plan, rows, &scope, Version::Membership(&view), false).unwrap();
     assert_eq!(members.values, view);
 }
+
+#[test]
+fn adding_a_track_to_a_selection_keeps_the_other_rows() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"type Track = { id: number }
+component App:
+  state picked = range(31)
+  action add(id: number):
+    picked = picked.concat([id])
+  view:
+    column:
+      for track in [Track(id=32), Track(id=1), Track(id=31)] key=track.id:
+        let missing = !picked.includes(track.id)
+        button press=add(track.id) aria-pressed=!missing:
+          text (missing ? "Add" : "Added")
+      text `Total ${picked.length}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const tracks = buttons(root);
+const before = tracks.map(n => n._row);
+assert.ok(before.every(Boolean));
+tracks[2].onclick(ev());
+assert.deepEqual(walk(root), ['Add', 'Added', 'Added', 'Total 32']);
+assert.deepEqual(tracks.map((n,i) => n._row === before[i]), [true,true,false]);
+const atLimit = tracks.map(n => n._row);
+tracks[0].onclick(ev());
+assert.deepEqual(walk(root), ['Added', 'Added', 'Added', 'Total 33']);
+assert.ok(tracks.every((n,i) => n._row !== atLimit[i]));
+"#,
+    );
+}
