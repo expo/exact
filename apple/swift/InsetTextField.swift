@@ -12,7 +12,9 @@ func insetContentBounds(_ bounds: CGRect, _ insets: UIEdgeInsets) -> CGRect {
 }
 
 class InsetTextField: LineTextField, PaddedField {
-  var contentInsets = UIEdgeInsets.zero
+  var contentInsets = UIEdgeInsets.zero {
+    willSet { if contentInsets != newValue { resetLine() } }
+  }
 
   // UIKit positions its placeholder through textRect(forBounds:).
   override func textRect(forBounds bounds: CGRect) -> CGRect {

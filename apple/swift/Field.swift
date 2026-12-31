@@ -6,33 +6,57 @@ class LineTextField: UITextField {
   private var rise: CGFloat = 0
   private var overhang: CGFloat = 0
 
+  // UIKit includes the paragraph height and rounds the drawing rectangle separately.
+  // Keep the height it measured before either adjustment.
+  private var normalHeight: CGFloat = 0
+
+  override var intrinsicContentSize: CGSize {
+    var size = super.intrinsicContentSize
+    if rise > 0 { size.height = normalHeight }
+    return size
+  }
+
+  override var font: UIFont? {
+    willSet { if font != newValue { resetLine() } }
+  }
+
   override func layoutSubviews() {
-    // Writing the paragraph style during composition would commit the marked text.
-    if markedTextRange == nil, let font {
-      let empty = !hasText
-      let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
-      fitLine(shown ?? "", font, placeholder: empty)
-    }
+    fitLine()
     super.layoutSubviews()
   }
 
-  private func fitLine(_ value: String, _ font: UIFont, placeholder: Bool) {
+  func resetLine() {
+    overhang = 0
+    guard rise > 0, markedTextRange == nil else { return }
+    rise = 0
+    setLineHeight(0)
+  }
+
+  func fitLine() {
+    // Writing the paragraph style during composition would commit the marked text.
+    guard markedTextRange == nil, let font else { return }
+    let empty = !hasText
+    let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
     var height: CGFloat = 0
     overhang = 0
-    if !value.utf8.allSatisfy({ $0 < 128 }) {
-      let words = NSAttributedString(string: value, attributes: [.font: font])
+    if let shown, !shown.utf8.allSatisfy({ $0 < 128 }) {
+      let words = NSAttributedString(string: shown, attributes: defaultTextAttributes)
       let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(words), nil)
       if !ink.isEmpty {
         overhang = max(0, ceil(ink.maxY - font.ascender), ceil(font.descender - ink.minY))
-        if !placeholder && ink.maxY > font.ascender {
+        if !empty && ink.maxY > font.ascender {
           height = ceil(ink.maxY) - font.descender
         }
       }
     }
     guard height > 0 || rise > 0 else { return }
+    if rise == 0 { normalHeight = super.intrinsicContentSize.height }
     let scale = max(1, traitCollection.displayScale)
     rise = max(0, floor(height * scale) - floor(font.lineHeight * scale)) / scale
-    if rise == 0 { height = 0 }
+    setLineHeight(rise > 0 ? height : 0)
+  }
+
+  private func setLineHeight(_ height: CGFloat) {
     let base = defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
     guard base.minimumLineHeight != height else { return }
     let style = base.mutableCopy() as! NSMutableParagraphStyle
@@ -54,6 +78,12 @@ class LineTextField: UITextField {
 
   override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
     super.placeholderRect(forBounds: bounds).insetBy(dx: 0, dy: -overhang)
+  }
+}
+
+extension UITextField {
+  func textInputResetRecycled() {
+    (self as? LineTextField)?.resetLine()
   }
 }
 
@@ -136,7 +166,6 @@ extension UITextField: TextInputView {
   var textInputHost: SessionView? { delegate as? SessionView ?? searchFieldOwner(self) }
   var textInputIsSecure: Bool { isSecureTextEntry }
   func textInputRetireDelegate() { delegate = nil }
-  func textInputResetRecycled() {}
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {

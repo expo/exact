@@ -238,7 +238,7 @@ import UIKit
       finish()
       return
     }
-    let expected = ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @sam", "🌊 @あam"][lineStep]
+    let expected = ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @sam", "🌊 @あam"][lineStep] + " بَّْٰٓ"
     let id = UInt32(line.tag)
     guard host.fieldValues[id] == expected, line.text == expected, host.dirtyFields[id] == nil
     else {
@@ -250,6 +250,14 @@ import UIKit
       }
       return
     }
+    if lineStep == 0 {
+      // A controlled write can paint the new spans before UIKit lays out the new line.
+      line.text = "Hg"
+      line.layoutIfNeeded()
+      line.text = expected
+      line.applyDecorations()
+    }
+    line.layoutIfNeeded()
     let ink = controlColour(0xd520_52ff, 0xff85_adff).resolvedColor(with: line.traitCollection)
     for index in 0..<expected.utf16.count {
       let attributes = line.attributedText!.attributes(at: index, effectiveRange: nil)

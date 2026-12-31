@@ -20,6 +20,8 @@ extension UITextField {
       host.refuse("Invalid field decoration spans")
       return
     }
+    // Setting a paragraph style after painting would erase the span colours.
+    (self as? LineTextField)?.fitLine()
     let base = defaultTextAttributes
     let painted = NSMutableAttributedString(string: text, attributes: base)
     painted.paintSpans(spans, controlColour)

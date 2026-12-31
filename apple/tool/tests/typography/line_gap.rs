@@ -376,8 +376,44 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             EDITOR,
-            "var contentInsets = UIEdgeInsets.zero",
-            "var contentInsets = UIEdgeInsets.zero { didSet { clipsToBounds = true } }",
+            "if rise > 0 { size.height = normalHeight }",
+            "",
+            "FAIL: input resized",
+        ),
+        (
+            EDITOR,
+            ".offsetBy(dx: 0, dy: -rise)",
+            "",
+            "FAIL: input baseline moved",
+        ),
+        (
+            EDITOR,
+            ".offsetBy(dx: 0, dy: -rise / 2)",
+            "",
+            "FAIL: input baseline moved",
+        ),
+        (
+            EDITOR,
+            "guard markedTextRange == nil, let font else",
+            "guard let font else",
+            "FAIL: input changed marked text",
+        ),
+        (
+            EDITOR,
+            "empty ? placeholder :",
+            "empty ? (isSecureTextEntry ? nil : placeholder) :",
+            "FAIL: password placeholder",
+        ),
+        (
+            EDITOR,
+            "(self as? LineTextField)?.resetLine()",
+            "",
+            "FAIL: recycled input kept tall marks",
+        ),
+        (
+            EDITOR,
+            "var contentInsets = UIEdgeInsets.zero {",
+            "var contentInsets = UIEdgeInsets.zero { didSet { clipsToBounds = true }",
             "FAIL: input cuts",
         ),
         (

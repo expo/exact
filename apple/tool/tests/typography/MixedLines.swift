@@ -461,7 +461,11 @@ extension MultilineLineHeightMain {
     }
   }
 
-  private static func pixels(_ view: UIView, extra: CGFloat = 0) -> [Int] {
+  private static func pixels(_ view: UIView) -> [Int] {
+    raster(view, extra: 0).pixels
+  }
+
+  private static func raster(_ view: UIView, extra: CGFloat) -> (pixels: [Int], bottom: Int) {
     let format = UIGraphicsImageRendererFormat()
     (format.scale, format.preferredRange) = (UIScreen.main.scale, .standard)
 
@@ -481,8 +485,8 @@ extension MultilineLineHeightMain {
       }
     }
     // Compare every covered pixel independently of the line's position in the view.
-    guard let first = points.first else { return [] }
-    return points.map { $0 - first }
+    guard let first = points.first, let last = points.last else { return ([], -1) }
+    return (points.map { $0 - first }, last / image.width)
   }
 
   /// An input keeps the height of its font and shows the ink of a taller script past its line.
@@ -512,8 +516,14 @@ extension MultilineLineHeightMain {
             field.layoutIfNeeded()
             let latin = field.intrinsicContentSize.height
             let plainRect = field.textRect(forBounds: field.bounds)
+            var dot: Int?
+            if text == "بَّْٰٓ" {
+              // The dot below the same letter locates its baseline even when marks stack above.
+              field.text = "ب"
+              dot = raster(field, extra: size).bottom
+            }
             func verify(_ state: String) {
-              let shown = pixels(field, extra: size)
+              let (shown, bottom) = raster(field, extra: size)
               let name = "\(state) \(font.fontName) \(size) \(text) at \(pad)"
               // TextKit positions a colour bitmap at a different pixel phase than UILabel.
               // Require the exact pixels of the padded field as well as the label's coverage.
@@ -528,10 +538,10 @@ extension MultilineLineHeightMain {
                 !whole.isEmpty && matches,
                 "input cuts \(name): \(shown.count) of \(whole.count) pixels")
               check(field.frame == frame, "input moved \(name)")
-              if text == "Hg" || size == 32 {
+              check(field.intrinsicContentSize.height == latin, "input resized \(name)")
+              if let dot, field.hasText {
                 check(
-                  field.intrinsicContentSize.height == latin,
-                  "input resized \(name)")
+                  abs(dot - bottom) <= 1, "input baseline moved \(name) from \(dot) to \(bottom)")
               }
             }
             field.text = text
@@ -555,6 +565,52 @@ extension MultilineLineHeightMain {
               check(
                 field.textRect(forBounds: field.bounds) == plainRect,
                 "password layout changed with hidden marks at \(size) in \(font.fontName)")
+              field.text = ""
+              let hint = field.attributedPlaceholder
+              field.placeholder = "Hg"
+              field.layoutIfNeeded()
+              let secureHeight = field.intrinsicContentSize.height
+              field.attributedPlaceholder = hint
+              check(
+                raster(field, extra: size).pixels == whole
+                  && field.intrinsicContentSize.height == secureHeight && field.frame == frame,
+                "password placeholder changed ink or height")
+              check(
+                field.placeholderRect(forBounds: field.bounds).height > plainRect.height,
+                "password placeholder lacks room")
+              if size == 40 && pad == 0 {
+                field.placeholder = nil
+                field.isSecureTextEntry = false
+                check(field.becomeFirstResponder(), "focus for marked input")
+                field.setMarkedText(
+                  text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+                field.layoutIfNeeded()
+                check(
+                  field.markedTextRange.flatMap(field.text) == text
+                    && field.textRect(forBounds: field.bounds) == plainRect,
+                  "input changed marked text")
+                field.unmarkText()
+                verify("committed")
+                field.resignFirstResponder()
+                field.textInputResetRecycled()
+                let style = field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle
+                check(
+                  field.textRect(forBounds: field.bounds) == plainRect
+                    && (style?.minimumLineHeight ?? 0) == 0,
+                  "recycled input kept tall marks")
+                field.text = text
+                field.setNeedsLayout()
+                field.layoutIfNeeded()
+                field.font = font.withSize(16)
+                field.contentInsets = UIEdgeInsets(top: 3, left: 0, bottom: 5, right: 0)
+                field.layoutIfNeeded()
+                let resized = field.intrinsicContentSize.height
+                field.text = "Hg"
+                field.layoutIfNeeded()
+                check(
+                  field.intrinsicContentSize.height == resized,
+                  "input reused the old font or padding")
+              }
             }
             field.removeFromSuperview()
           }

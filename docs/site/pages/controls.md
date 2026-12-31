@@ -391,7 +391,7 @@ A border needs a style. As in CSS, `border-width=1 border-color="-exact-separato
 
 On macOS a field without a `height` is as tall as AppKit draws it, with its border: 24 points at the default size, and more with a larger font. A `textarea` has room for its `rows` inside its border. A `padding` above or below a field shares the room of the border, so a small one changes nothing. With a look of its own, a field is as tall as its line and its padding.
 
-On iOS and macOS, an `input` without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line, in both the text and the placeholder. Give the field enough `padding` to keep them inside its border.
+On iOS and macOS, a single-line text input without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line, in both the text and the placeholder. Give the field enough `padding` to keep them inside its border. On iOS, `input type="search"` with the native appearance keeps UIKit’s layout and can clip stacked marks.
 
 ```contract
 component App:
