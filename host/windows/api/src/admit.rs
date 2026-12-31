@@ -1052,7 +1052,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     && exact_core_plan::node_bindings(plan, &plan.node(n))
                         .any(|b| b.is_prop(PropId::Popover))
             });
-            if popover.is_some_and(|n| report.menus.holds(n)) {
+            // `showModal` can open a dialog too, and sends no `toggle`.
+            let modal = |n| literal(plan, &plan.node(n), PropId::SemanticTag) == Some("dialog");
+            if popover.is_some_and(|n| report.menus.holds(n) && !modal(n)) {
                 continue;
             }
             let swipe = handler.event == EventKind::Toggle

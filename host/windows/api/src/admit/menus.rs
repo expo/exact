@@ -338,7 +338,7 @@ pub(super) const PART_OF_SOURCE: &str =
     "Windows opens a popover beside the whole element that `source` names. Remove `sourceRect`, or put the `id` on a smaller element.";
 
 pub(super) const TOGGLE: &str =
-    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a hint and from the menu of a status icon.";
+    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a `dialog`, a hint and the menu of a status icon.";
 
 const SUBMENU: &str =
     "On Windows, a submenu needs a button without a `press` in a page menu. Give its `popovertarget` the literal id of another `role=\"menu\"` popover. Keep the menu of a status icon flat.";

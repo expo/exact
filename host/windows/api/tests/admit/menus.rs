@@ -286,6 +286,11 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
         ),
         ("id=\"anchor\"", "", "that `source` names"),
         (
+            "column id=\"info\"",
+            "dialog aria-label=\"Info\" id=\"info\"",
+            "Remove it from a `dialog`",
+        ),
+        (
             "source=\"anchor\"",
             "source=\"anchor\", sourceRect=DOMRect(x=1, y=1, width=9, height=9)",
             "Remove `sourceRect`",
