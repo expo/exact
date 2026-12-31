@@ -504,6 +504,7 @@ extension SessionView {
           demoted.append(old)
           focusTopologyChanged = true
         }
+        loadMacPicture(self, snapshot, node)
         continue
       }
       let previous = views[id]
@@ -800,7 +801,7 @@ extension SessionView {
 
   @discardableResult
   private func retireView(_ id: UInt32, detach: Bool = true, recycle: Bool = false) -> NSView? {
-    MacImageResults.reset(self, id: id)
+    MacImageResults.reset(self, id: id, stays: snapshot?.node(id) != nil)
     hiddenByScene.remove(id)
     guard let view = views.removeValue(forKey: id) else { return nil }
     fieldMaterials.remove(id)
@@ -1403,17 +1404,6 @@ private let axRoles: [SceneRole: MacAXRole] = [
   .tooltip: axGroup("AXUserInterfaceTooltip"), .application: axGroup("AXWebApplication"),
   .code: axGroup("AXCodeStyleGroup"), .log: axGroup("AXApplicationLog"),
 ]
-
-/// The texts that have a view although the renderer draws them.
-struct MacTextMounts {
-  var all = false, nodes = Set<UInt32>()
-  /// What was found of each paragraph of the scene that is shown.
-  var alone: [UInt32: Bool] = [:]
-  /// The texts without views that had a link when they were last looked at.
-  var linked: Set<UInt32> = []
-  /// Whether Tab was used, which goes through the links.
-  var stops = false
-}
 
 @inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
 

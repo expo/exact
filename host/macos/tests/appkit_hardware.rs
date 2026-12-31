@@ -904,6 +904,9 @@ private let macSendSplitWidth = ";
     if selected.uniform {
         compile.args([host.join("Uniform.swift"), host.join("DrawnTexts.swift")]);
         compile.args([ws.join("apple/uniform/Pages.swift"), work.join("uniform.o")]);
+        if selected.archive_plan.images {
+            compile.arg(host.join("DrawnImages.swift"));
+        }
         if selected.paragraph_links {
             compile.arg(host.join("DrawnParagraph.swift"));
             compile.arg(ws.join("apple/selection/MeasuredLines.swift"));

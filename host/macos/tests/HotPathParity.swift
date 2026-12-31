@@ -150,7 +150,7 @@ struct MacInlineRuns {
 }
 
 enum MacImageResults {
-  static func reset(_ h: SessionView, id: UInt32) {}
+  static func reset(_ h: SessionView, id: UInt32, stays: Bool) {}
 }
 
 struct MacPaintedSelection {}

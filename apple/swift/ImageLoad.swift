@@ -76,9 +76,11 @@ final class ImageLoadHost {
     if host.pending[id]?.identity != identity { host.pending[id] = nil }
   }
 
-  static func reset(_ view: SessionView, id: UInt32) {
+  /// Forgets what the view of an element loaded. An element that stays hears of the same picture once,
+  /// also from its next view.
+  static func reset(_ view: SessionView, id: UInt32, stays: Bool = false) {
     guard let host = attached(to: view) else { return }
-    host.delivered.removeValue(forKey: id)
+    if !stays { host.delivered.removeValue(forKey: id) }
     host.pending.removeValue(forKey: id)
   }
 
