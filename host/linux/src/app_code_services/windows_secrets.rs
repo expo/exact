@@ -1,16 +1,11 @@
 //! Windows Credential Manager + DPAPI secrets store, Platform Crypto Provider (TPM 2.0) P-256
 //! hardware keys, and Windows Hello presence verification (LLP 1279 step 5d, P12).
 //!
-//! - Small secrets (`<= 2,560` bytes after policy framing) are stored in Windows Credential
-//!   Manager (`CredWriteW` / `CredReadW` / `CredDeleteW`) under `exact:<app_id>:<name>` (or
-//!   `exact:dev:<app_id>:<name>` for dev builds).
-//! - Larger secrets are encrypted with Windows DPAPI (`CryptProtectData` / `CryptUnprotectData`,
-//!   bound to the user account and app+name entropy) and committed via atomic file replacement.
-//! - Every secret and TPM key persists its [`UnlockPolicy`]; reads, overwrites, deletes, and key
-//!   uses enforce the stricter of the stored policy and the caller's policy.
+//! - Small secrets (`<= 2,560` bytes after policy framing) use Credential Manager; larger secrets
+//!   use DPAPI committed atomically. Every secret and TPM key persists its [`UnlockPolicy`] and
+//!   enforces the stricter of stored vs caller policy on read, write, delete, and key use.
 //! - Windows Hello uses `IUserConsentVerifierInterop::RequestVerificationForWindowAsync` when a
-//!   live `HWND` is attached (falling back to `RequestVerificationAsync` when headless), with no
-//!   artificial timeout and cancellation wired to `IAsyncInfo::Cancel`.
+//!   live `HWND` is attached, with no artificial timeout and cancellation via `IAsyncInfo::Cancel`.
 
 use super::crypto_util::{
     decode_secret_envelope, decode_tpm_key_file, ecies_decrypt_with_ecdh, encode_secret_envelope,
@@ -28,10 +23,10 @@ use exact_service_secrets::native::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::c_void,
+    ffi::{c_char, c_void},
     fs,
     io::ErrorKind,
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -48,18 +43,7 @@ const CRED_PERSIST_ENTERPRISE: u32 = 3;
 const ERROR_NOT_FOUND: u32 = 1168;
 const ERROR_NO_SUCH_LOGON_SESSION: u32 = 1312;
 const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
-
 const MS_PLATFORM_CRYPTO_PROVIDER: &str = "Microsoft Platform Crypto Provider";
-const TBS_CONTEXT_VERSION_TWO: u32 = 2;
-const TBS_CONTEXT_INCLUDE_TPM20: u32 = 0x4;
-const TBS_COMMAND_LOCALITY_ZERO: u32 = 0;
-const TBS_COMMAND_PRIORITY_NORMAL: u32 = 200;
-
-#[repr(C)]
-struct FileTime {
-    low: u32,
-    high: u32,
-}
 
 #[repr(C)]
 struct CredentialW {
@@ -67,7 +51,7 @@ struct CredentialW {
     kind: u32,
     target_name: *mut u16,
     comment: *mut u16,
-    last_written: FileTime,
+    last_written: u64,
     credential_blob_size: u32,
     credential_blob: *mut u8,
     persist: u32,
@@ -90,23 +74,13 @@ struct TbsContextParams2 {
 }
 
 #[repr(C)]
-struct Guid {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
-}
+struct Guid(u32, u16, u16, [u8; 8]);
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
-    fn CredReadW(
-        target_name: *const u16,
-        kind: u32,
-        flags: u32,
-        cred: *mut *mut CredentialW,
-    ) -> i32;
+    fn CredReadW(target: *const u16, kind: u32, flags: u32, cred: *mut *mut CredentialW) -> i32;
     fn CredWriteW(cred: *mut CredentialW, flags: u32) -> i32;
-    fn CredDeleteW(target_name: *const u16, kind: u32, flags: u32) -> i32;
+    fn CredDeleteW(target: *const u16, kind: u32, flags: u32) -> i32;
     fn CredFree(buffer: *mut c_void);
 }
 
@@ -114,19 +88,19 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn CryptProtectData(
         data_in: *mut DataBlob,
-        description: *const u16,
-        optional_entropy: *mut DataBlob,
+        desc: *const u16,
+        entropy: *mut DataBlob,
         reserved: *mut c_void,
-        prompt_struct: *mut c_void,
+        prompt: *mut c_void,
         flags: u32,
         data_out: *mut DataBlob,
     ) -> i32;
     fn CryptUnprotectData(
         data_in: *mut DataBlob,
-        description_out: *mut *mut u16,
-        optional_entropy: *mut DataBlob,
+        desc_out: *mut *mut u16,
+        entropy: *mut DataBlob,
         reserved: *mut c_void,
-        prompt_struct: *mut c_void,
+        prompt: *mut c_void,
         flags: u32,
         data_out: *mut DataBlob,
     ) -> i32;
@@ -137,21 +111,30 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
     fn LocalFree(ptr: *mut c_void) -> *mut c_void;
     fn LoadLibraryW(name: *const u16) -> *mut c_void;
-    fn GetProcAddress(module: *mut c_void, name: *const std::ffi::c_char) -> *mut c_void;
+    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
 #[link(name = "ncrypt")]
 unsafe extern "system" {
-    fn NCryptOpenStorageProvider(
-        provider: *mut usize,
-        provider_name: *const u16,
-        flags: u32,
-    ) -> i32;
+    fn NCryptOpenStorageProvider(provider: *mut usize, name: *const u16, flags: u32) -> i32;
     fn NCryptFreeObject(object: usize) -> i32;
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
+}
+
+fn hashed_file_path(dir: &Path, dev: bool, app_id: &str, name: &str, ext: &str) -> PathBuf {
+    let mut h = Sha256::new();
+    h.update(if dev { b"dev\0" } else { b"app\0" });
+    h.update(app_id.as_bytes());
+    h.update(b"\0");
+    h.update(name.as_bytes());
+    let mut hex = String::with_capacity(32);
+    for &b in &h.finalize()[..16] {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    dir.join(format!("{hex}.{ext}"))
 }
 
 pub(super) fn query_windows_hwnd(slot: &DesktopPlatformMainSlot) -> Option<*mut c_void> {
@@ -175,22 +158,75 @@ pub fn probe_windows_tpm() -> Result<(), String> {
 }
 
 /// Queries Windows Hello `UserConsentVerifier.CheckAvailabilityAsync()` without showing any UI.
-/// Returns the WinRT `UserConsentVerifierAvailability` enum value (`0 = Available`).
 pub fn probe_windows_hello() -> Result<u32, String> {
-    unsafe { winrt_check_hello_availability() }
+    unsafe {
+        with_hello_rt(|rt, class_hstr| {
+            let mut factory = ptr::null_mut();
+            let hr = (rt.ro_get_factory)(class_hstr, &IID_USER_CONSENT_STATICS, &mut factory);
+            if hr < 0 || factory.is_null() {
+                return Err(format!(
+                    "UserConsentVerifier unavailable (hr=0x{:08x})",
+                    hr as u32
+                ));
+            }
+            let vtbl = *(factory as *const *const usize);
+            let check_fn: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
+                std::mem::transmute(*vtbl.add(6));
+            let mut op = ptr::null_mut();
+            let hr = check_fn(factory, &mut op);
+            com_release(factory);
+            if hr < 0 || op.is_null() {
+                return Err(format!(
+                    "CheckAvailabilityAsync failed: 0x{:08x}",
+                    hr as u32
+                ));
+            }
+            let r = wait_async_u32(op, None);
+            com_release(op);
+            r
+        })
+    }
 }
 
+type PresenceVerifier = dyn Fn(UnlockPolicy, Option<&str>, Option<*mut c_void>, &AtomicBool) -> Result<(), SecretError>
+    + Send
+    + Sync;
+
 #[derive(Default)]
-struct HelloCancelRegistry {
+struct CancelState {
     active: BTreeMap<(u64, u64), Arc<AtomicBool>>,
     pending: BTreeSet<(u64, u64)>,
 }
 
-impl HelloCancelRegistry {
-    fn enter(scope: (u64, u64), mutex: &Mutex<Self>) -> Result<Arc<AtomicBool>, SecretError> {
+struct HelloGate {
+    platform_main: DesktopPlatformMainSlot,
+    cancels: Mutex<CancelState>,
+    verifier: Arc<PresenceVerifier>,
+}
+
+impl HelloGate {
+    fn new(platform_main: DesktopPlatformMainSlot) -> Self {
+        Self {
+            platform_main,
+            cancels: Mutex::default(),
+            verifier: Arc::new(live_windows_hello),
+        }
+    }
+
+    fn verify(
+        &self,
+        stored: UnlockPolicy,
+        requested: UnlockPolicy,
+        prompt: Option<&str>,
+        scope: (u64, u64),
+    ) -> Result<(), SecretError> {
+        let policy = stricter_unlock_policy(stored, requested);
+        if policy == UnlockPolicy::None {
+            return Ok(());
+        }
         let flag = Arc::new(AtomicBool::new(false));
         if scope != (0, 0) {
-            let mut reg = mutex.lock().unwrap_or_else(|e| e.into_inner());
+            let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
             if reg.pending.remove(&scope) {
                 return Err(SecretError::new(
                     "E_CANCELLED",
@@ -199,22 +235,21 @@ impl HelloCancelRegistry {
             }
             reg.active.insert(scope, flag.clone());
         }
-        Ok(flag)
-    }
-
-    fn leave(scope: (u64, u64), mutex: &Mutex<Self>) {
+        let hwnd = query_windows_hwnd(&self.platform_main);
+        let res = (self.verifier)(policy, prompt, hwnd, &flag);
         if scope != (0, 0) {
-            let mut reg = mutex.lock().unwrap_or_else(|e| e.into_inner());
+            let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
             reg.active.remove(&scope);
             reg.pending.remove(&scope);
         }
+        res
     }
 
-    fn cancel_request(opening: u64, request: u64, mutex: &Mutex<Self>) {
+    fn cancel_request(&self, opening: u64, request: u64) {
         if (opening, request) == (0, 0) {
             return;
         }
-        let mut reg = mutex.lock().unwrap_or_else(|e| e.into_inner());
+        let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(flag) = reg.active.get(&(opening, request)) {
             flag.store(true, Ordering::Release);
         } else {
@@ -222,8 +257,8 @@ impl HelloCancelRegistry {
         }
     }
 
-    fn cancel_opening(opening: u64, mutex: &Mutex<Self>) {
-        let mut reg = mutex.lock().unwrap_or_else(|e| e.into_inner());
+    fn cancel_opening(&self, opening: u64) {
+        let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
         reg.pending.retain(|(op, _)| *op != opening);
         for ((op, _), flag) in reg.active.iter() {
             if *op == opening {
@@ -232,10 +267,6 @@ impl HelloCancelRegistry {
         }
     }
 }
-
-type PresenceVerifier = dyn Fn(UnlockPolicy, Option<&str>, Option<*mut c_void>, &AtomicBool) -> Result<(), SecretError>
-    + Send
-    + Sync;
 
 fn live_windows_hello(
     unlock: UnlockPolicy,
@@ -252,7 +283,7 @@ fn live_windows_hello(
             "Windows Hello verification was cancelled",
         ));
     }
-    let avail = probe_windows_hello().map_err(|why| SecretError::new("E_PRESENCE", why))?;
+    let avail = probe_windows_hello().map_err(|w| SecretError::new("E_PRESENCE", w))?;
     if avail != 0 {
         let detail = match avail {
             1 => "Windows Hello biometric/PIN device is not present",
@@ -267,9 +298,9 @@ fn live_windows_hello(
         .filter(|p| !p.trim().is_empty())
         .unwrap_or("Verify your identity to access this secret");
     let result = unsafe { winrt_request_hello_verification(msg, hwnd, cancel) }
-        .map_err(|why| SecretError::new("E_PRESENCE", why))?;
+        .map_err(|w| SecretError::new("E_PRESENCE", w))?;
     match result {
-        0 => Ok(()), // Verified
+        0 => Ok(()),
         6 => Err(SecretError::new(
             "E_CANCELLED",
             "Windows Hello verification was cancelled",
@@ -285,33 +316,30 @@ fn live_windows_hello(
     }
 }
 
-// WinRT `Windows.Security.Credentials.UI.UserConsentVerifier` FFI over `combase.dll`.
-const IID_USER_CONSENT_STATICS: Guid = Guid {
-    data1: 0xAF4F_3F91,
-    data2: 0x564C,
-    data3: 0x4DDC,
-    data4: [0xB8, 0xB5, 0x97, 0x34, 0x47, 0x62, 0x7C, 0x65],
-};
-// `IUserConsentVerifierInterop` = {39E050C3-4E74-441A-8DC0-B81104DF949C}
-const IID_USER_CONSENT_INTEROP: Guid = Guid {
-    data1: 0x39E0_50C3,
-    data2: 0x4E74,
-    data3: 0x441A,
-    data4: [0x8D, 0xC0, 0xB8, 0x11, 0x04, 0xDF, 0x94, 0x9C],
-};
-// `IAsyncOperation<UserConsentVerificationResult>` = {FD596FFD-2318-558F-9DBE-D21DF43764A5}
-const IID_IASYNC_OP_VERIFICATION_RESULT: Guid = Guid {
-    data1: 0xFD59_6FFD,
-    data2: 0x2318,
-    data3: 0x558F,
-    data4: [0x9D, 0xBE, 0xD2, 0x1D, 0xF4, 0x37, 0x64, 0xA5],
-};
-const IID_IASYNC_INFO: Guid = Guid {
-    data1: 0x0000_0036,
-    data2: 0x0000,
-    data3: 0x0000,
-    data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
-};
+const IID_USER_CONSENT_STATICS: Guid = Guid(
+    0xAF4F_3F91,
+    0x564C,
+    0x4DDC,
+    [0xB8, 0xB5, 0x97, 0x34, 0x47, 0x62, 0x7C, 0x65],
+);
+const IID_USER_CONSENT_INTEROP: Guid = Guid(
+    0x39E0_50C3,
+    0x4E74,
+    0x441A,
+    [0x8D, 0xC0, 0xB8, 0x11, 0x04, 0xDF, 0x94, 0x9C],
+);
+const IID_IASYNC_OP_VERIFICATION_RESULT: Guid = Guid(
+    0xFD59_6FFD,
+    0x2318,
+    0x558F,
+    [0x9D, 0xBE, 0xD2, 0x1D, 0xF4, 0x37, 0x64, 0xA5],
+);
+const IID_IASYNC_INFO: Guid = Guid(
+    0x0000_0036,
+    0x0000,
+    0x0000,
+    [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+);
 
 struct WinRtFns {
     ro_init: unsafe extern "system" fn(u32) -> i32,
@@ -362,13 +390,36 @@ unsafe fn com_release(obj: *mut c_void) {
     }
 }
 
-/// Awaits a WinRT `IAsyncOperation<u32>` with no arbitrary wall-clock timeout; cancelling `cancel`
-/// invokes `IAsyncInfo::Cancel()` so the Windows Hello dialog dismisses cleanly.
+unsafe fn with_hello_rt<T>(
+    f: impl FnOnce(&WinRtFns, *mut c_void) -> Result<T, String>,
+) -> Result<T, String> {
+    let rt = load_winrt()?;
+    let should_uninit = (rt.ro_init)(1) >= 0;
+    let class_w: Vec<u16> = "Windows.Security.Credentials.UI.UserConsentVerifier"
+        .encode_utf16()
+        .collect();
+    let mut class_hstr = ptr::null_mut();
+    let hr = (rt.win_create_str)(class_w.as_ptr(), class_w.len() as u32, &mut class_hstr);
+    let res = if hr < 0 {
+        Err(format!("WindowsCreateString failed: 0x{:08x}", hr as u32))
+    } else {
+        let out = f(&rt, class_hstr);
+        (rt.win_delete_str)(class_hstr);
+        out
+    };
+    if should_uninit {
+        (rt.ro_uninit)();
+    }
+    res
+}
+
+/// Awaits a WinRT `IAsyncOperation<u32>` with no wall-clock timeout; cancellation invokes
+/// `IAsyncInfo::Cancel()` so the Windows Hello dialog dismisses cleanly.
 unsafe fn wait_async_u32(op: *mut c_void, cancel: Option<&AtomicBool>) -> Result<u32, String> {
     let vtbl = *(op as *const *const usize);
     let qi: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32 =
         std::mem::transmute(*vtbl.add(0));
-    let mut info: *mut c_void = ptr::null_mut();
+    let mut info = ptr::null_mut();
     let hr = qi(op, &IID_IASYNC_INFO, &mut info);
     if hr < 0 || info.is_null() {
         return Err(format!(
@@ -381,14 +432,12 @@ unsafe fn wait_async_u32(op: *mut c_void, cancel: Option<&AtomicBool>) -> Result
         std::mem::transmute(*info_vtbl.add(7));
     let cancel_fn: unsafe extern "system" fn(*mut c_void) -> i32 =
         std::mem::transmute(*info_vtbl.add(9));
-    let mut cancel_sent = false;
     let mut status = 0u32;
     loop {
-        if !cancel_sent && cancel.is_some_and(|f| f.load(Ordering::Acquire)) {
-            cancel_sent = true;
+        if cancel.is_some_and(|f| f.load(Ordering::Acquire)) {
             let _ = cancel_fn(info);
             com_release(info);
-            return Ok(6); // Canceled
+            return Ok(6);
         }
         let hr = get_status(info, &mut status);
         if hr < 0 {
@@ -405,12 +454,10 @@ unsafe fn wait_async_u32(op: *mut c_void, cancel: Option<&AtomicBool>) -> Result
     }
     com_release(info);
     if status == 2 {
-        return Ok(6); // Canceled
+        return Ok(6);
     }
     if status != 1 {
-        return Err(format!(
-            "Windows Hello async operation failed (status={status})"
-        ));
+        return Err(format!("Windows Hello async failed (status={status})"));
     }
     let get_results: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
         std::mem::transmute(*vtbl.add(8));
@@ -422,166 +469,89 @@ unsafe fn wait_async_u32(op: *mut c_void, cancel: Option<&AtomicBool>) -> Result
     Ok(val)
 }
 
-unsafe fn winrt_check_hello_availability() -> Result<u32, String> {
-    let rt = load_winrt()?;
-    let init_hr = (rt.ro_init)(1); // RO_INIT_MULTITHREADED
-    let should_uninit = init_hr >= 0;
-    let class_w: Vec<u16> = "Windows.Security.Credentials.UI.UserConsentVerifier"
-        .encode_utf16()
-        .collect();
-    let mut hstr: *mut c_void = ptr::null_mut();
-    let hr = (rt.win_create_str)(class_w.as_ptr(), class_w.len() as u32, &mut hstr);
-    if hr < 0 {
-        if should_uninit {
-            (rt.ro_uninit)();
-        }
-        return Err(format!("WindowsCreateString failed: 0x{:08x}", hr as u32));
-    }
-    let mut factory: *mut c_void = ptr::null_mut();
-    let hr = (rt.ro_get_factory)(hstr, &IID_USER_CONSENT_STATICS, &mut factory);
-    (rt.win_delete_str)(hstr);
-    if hr < 0 || factory.is_null() {
-        if should_uninit {
-            (rt.ro_uninit)();
-        }
-        return Err(format!(
-            "UserConsentVerifier unavailable (hr=0x{:08x})",
-            hr as u32
-        ));
-    }
-    let vtbl = *(factory as *const *const usize);
-    let check_fn: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
-        std::mem::transmute(*vtbl.add(6));
-    let mut op: *mut c_void = ptr::null_mut();
-    let hr = check_fn(factory, &mut op);
-    com_release(factory);
-    let res = if hr < 0 || op.is_null() {
-        Err(format!(
-            "CheckAvailabilityAsync failed: 0x{:08x}",
-            hr as u32
-        ))
-    } else {
-        let r = wait_async_u32(op, None);
-        com_release(op);
-        r
-    };
-    if should_uninit {
-        (rt.ro_uninit)();
-    }
-    res
-}
-
 unsafe fn winrt_request_hello_verification(
     prompt: &str,
     hwnd: Option<*mut c_void>,
     cancel: &AtomicBool,
 ) -> Result<u32, String> {
-    let rt = load_winrt()?;
-    let init_hr = (rt.ro_init)(1);
-    let should_uninit = init_hr >= 0;
-    let class_w: Vec<u16> = "Windows.Security.Credentials.UI.UserConsentVerifier"
-        .encode_utf16()
-        .collect();
-    let mut class_hstr: *mut c_void = ptr::null_mut();
-    let hr = (rt.win_create_str)(class_w.as_ptr(), class_w.len() as u32, &mut class_hstr);
-    if hr < 0 {
-        if should_uninit {
-            (rt.ro_uninit)();
+    with_hello_rt(|rt, class_hstr| {
+        let msg_w: Vec<u16> = prompt.encode_utf16().collect();
+        let mut msg_hstr = ptr::null_mut();
+        let hr = (rt.win_create_str)(msg_w.as_ptr(), msg_w.len() as u32, &mut msg_hstr);
+        if hr < 0 {
+            return Err(format!(
+                "WindowsCreateString(prompt) failed: 0x{:08x}",
+                hr as u32
+            ));
         }
-        return Err(format!("WindowsCreateString failed: 0x{:08x}", hr as u32));
-    }
-    let msg_w: Vec<u16> = prompt.encode_utf16().collect();
-    let mut msg_hstr: *mut c_void = ptr::null_mut();
-    let hr = (rt.win_create_str)(msg_w.as_ptr(), msg_w.len() as u32, &mut msg_hstr);
-    if hr < 0 {
-        (rt.win_delete_str)(class_hstr);
-        if should_uninit {
-            (rt.ro_uninit)();
-        }
-        return Err(format!(
-            "WindowsCreateString(prompt) failed: 0x{:08x}",
-            hr as u32
-        ));
-    }
-
-    let mut op: *mut c_void = ptr::null_mut();
-    let start_res: Result<(), String> = if let Some(win_hwnd) = hwnd {
-        let mut interop: *mut c_void = ptr::null_mut();
-        let hr = (rt.ro_get_factory)(class_hstr, &IID_USER_CONSENT_INTEROP, &mut interop);
-        if hr >= 0 && !interop.is_null() {
-            let vtbl = *(interop as *const *const usize);
-            let req_for_win: unsafe extern "system" fn(
-                *mut c_void,
-                *mut c_void,
-                *mut c_void,
-                *const Guid,
-                *mut *mut c_void,
-            ) -> i32 = std::mem::transmute(*vtbl.add(6));
-            let call_hr = req_for_win(
-                interop,
-                win_hwnd,
-                msg_hstr,
-                &IID_IASYNC_OP_VERIFICATION_RESULT,
-                &mut op,
-            );
-            com_release(interop);
-            if call_hr < 0 || op.is_null() {
-                Err(format!(
-                    "RequestVerificationForWindowAsync failed: 0x{:08x}",
-                    call_hr as u32
-                ))
+        let mut op = ptr::null_mut();
+        let start_res = if let Some(win_hwnd) = hwnd {
+            let mut interop = ptr::null_mut();
+            let hr = (rt.ro_get_factory)(class_hstr, &IID_USER_CONSENT_INTEROP, &mut interop);
+            if hr >= 0 && !interop.is_null() {
+                let vtbl = *(interop as *const *const usize);
+                let req: unsafe extern "system" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    *mut c_void,
+                    *const Guid,
+                    *mut *mut c_void,
+                ) -> i32 = std::mem::transmute(*vtbl.add(6));
+                let call_hr = req(
+                    interop,
+                    win_hwnd,
+                    msg_hstr,
+                    &IID_IASYNC_OP_VERIFICATION_RESULT,
+                    &mut op,
+                );
+                com_release(interop);
+                if call_hr < 0 || op.is_null() {
+                    Err(format!(
+                        "RequestVerificationForWindowAsync failed: 0x{:08x}",
+                        call_hr as u32
+                    ))
+                } else {
+                    Ok(())
+                }
             } else {
-                Ok(())
+                Err(format!(
+                    "IUserConsentVerifierInterop unavailable (hr=0x{:08x})",
+                    hr as u32
+                ))
             }
         } else {
-            Err(format!(
-                "IUserConsentVerifierInterop unavailable (hr=0x{:08x})",
-                hr as u32
-            ))
-        }
-    } else {
-        let mut factory: *mut c_void = ptr::null_mut();
-        let hr = (rt.ro_get_factory)(class_hstr, &IID_USER_CONSENT_STATICS, &mut factory);
-        if hr < 0 || factory.is_null() {
-            Err(format!(
-                "UserConsentVerifier unavailable (hr=0x{:08x})",
-                hr as u32
-            ))
-        } else {
-            let vtbl = *(factory as *const *const usize);
-            let req_fn: unsafe extern "system" fn(
-                *mut c_void,
-                *mut c_void,
-                *mut *mut c_void,
-            ) -> i32 = std::mem::transmute(*vtbl.add(7));
-            let call_hr = req_fn(factory, msg_hstr, &mut op);
-            com_release(factory);
-            if call_hr < 0 || op.is_null() {
+            let mut factory = ptr::null_mut();
+            let hr = (rt.ro_get_factory)(class_hstr, &IID_USER_CONSENT_STATICS, &mut factory);
+            if hr < 0 || factory.is_null() {
                 Err(format!(
-                    "RequestVerificationAsync failed: 0x{:08x}",
-                    call_hr as u32
+                    "UserConsentVerifier unavailable (hr=0x{:08x})",
+                    hr as u32
                 ))
             } else {
-                Ok(())
+                let vtbl = *(factory as *const *const usize);
+                let req: unsafe extern "system" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    *mut *mut c_void,
+                ) -> i32 = std::mem::transmute(*vtbl.add(7));
+                let call_hr = req(factory, msg_hstr, &mut op);
+                com_release(factory);
+                if call_hr < 0 || op.is_null() {
+                    Err(format!(
+                        "RequestVerificationAsync failed: 0x{:08x}",
+                        call_hr as u32
+                    ))
+                } else {
+                    Ok(())
+                }
             }
-        }
-    };
-
-    (rt.win_delete_str)(msg_hstr);
-    (rt.win_delete_str)(class_hstr);
-
-    let res = match start_res {
-        Ok(()) => {
-            let r = wait_async_u32(op, Some(cancel));
-            com_release(op);
-            r
-        }
-        Err(e) => Err(e),
-    };
-    if should_uninit {
-        (rt.ro_uninit)();
-    }
-    res
+        };
+        (rt.win_delete_str)(msg_hstr);
+        start_res?;
+        let r = wait_async_u32(op, Some(cancel));
+        com_release(op);
+        r
+    })
 }
 
 /// Per-session Windows Credential Manager (`<= 2560 B`) + DPAPI (`> 2560 B`) secret store (P12).
@@ -589,9 +559,7 @@ pub struct WindowsSecretStore {
     app_id: String,
     dev: bool,
     dpapi_dir: PathBuf,
-    platform_main: DesktopPlatformMainSlot,
-    cancels: Mutex<HelloCancelRegistry>,
-    verifier: Arc<PresenceVerifier>,
+    hello: HelloGate,
     lock: Mutex<()>,
 }
 
@@ -610,33 +578,15 @@ impl WindowsSecretStore {
             app_id,
             dev,
             dpapi_dir,
-            platform_main,
-            cancels: Mutex::new(HelloCancelRegistry::default()),
-            verifier: Arc::new(live_windows_hello),
+            hello: HelloGate::new(platform_main),
             lock: Mutex::new(()),
         }
     }
 
     #[cfg(test)]
     fn with_verifier(mut self, verifier: Arc<PresenceVerifier>) -> Self {
-        self.verifier = verifier;
+        self.hello.verifier = verifier;
         self
-    }
-
-    fn verify_presence(
-        &self,
-        policy: UnlockPolicy,
-        prompt: Option<&str>,
-        scope: (u64, u64),
-    ) -> Result<(), SecretError> {
-        if policy == UnlockPolicy::None {
-            return Ok(());
-        }
-        let flag = HelloCancelRegistry::enter(scope, &self.cancels)?;
-        let hwnd = query_windows_hwnd(&self.platform_main);
-        let res = (self.verifier)(policy, prompt, hwnd, &flag);
-        HelloCancelRegistry::leave(scope, &self.cancels);
-        res
     }
 
     fn target_name(&self, name: &str) -> String {
@@ -648,24 +598,13 @@ impl WindowsSecretStore {
     }
 
     fn dpapi_path(&self, name: &str) -> PathBuf {
-        let mut h = Sha256::new();
-        h.update(if self.dev { b"dev\0" } else { b"app\0" });
-        h.update(self.app_id.as_bytes());
-        h.update(b"\0");
-        h.update(name.as_bytes());
-        let digest = h.finalize();
-        let mut hex = String::with_capacity(32);
-        for &b in &digest[..16] {
-            hex.push_str(&format!("{b:02x}"));
-        }
-        self.dpapi_dir.join(format!("{hex}.dpapi"))
+        hashed_file_path(&self.dpapi_dir, self.dev, &self.app_id, name, "dpapi")
     }
 
     fn read_cred(&self, target: &str) -> Result<Option<Vec<u8>>, SecretError> {
         let target_w = to_wide(target);
-        let mut cred_ptr: *mut CredentialW = ptr::null_mut();
-        let ok = unsafe { CredReadW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred_ptr) };
-        if ok == 0 {
+        let mut cred_ptr = ptr::null_mut();
+        if unsafe { CredReadW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred_ptr) } == 0 {
             let err = unsafe { GetLastError() };
             if err == ERROR_NOT_FOUND || err == ERROR_NO_SUCH_LOGON_SESSION {
                 return Ok(None);
@@ -706,7 +645,7 @@ impl WindowsSecretStore {
             kind: CRED_TYPE_GENERIC,
             target_name: target_w.as_mut_ptr(),
             comment: ptr::null_mut(),
-            last_written: FileTime { low: 0, high: 0 },
+            last_written: 0,
             credential_blob_size: blob_buf.len() as u32,
             credential_blob: if blob_buf.is_empty() {
                 ptr::null_mut()
@@ -719,8 +658,7 @@ impl WindowsSecretStore {
             target_alias: ptr::null_mut(),
             user_name: user_w.as_mut_ptr(),
         };
-        let ok = unsafe { CredWriteW(&mut cred, 0) };
-        if ok == 0 {
+        if unsafe { CredWriteW(&mut cred, 0) } == 0 {
             let err = unsafe { GetLastError() };
             if err == ERROR_NO_SUCH_LOGON_SESSION {
                 return Ok(false);
@@ -735,16 +673,14 @@ impl WindowsSecretStore {
 
     fn delete_cred(&self, target: &str) -> Result<(), SecretError> {
         let target_w = to_wide(target);
-        let ok = unsafe { CredDeleteW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0) };
-        if ok == 0 {
+        if unsafe { CredDeleteW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
             let err = unsafe { GetLastError() };
-            if err == ERROR_NOT_FOUND || err == ERROR_NO_SUCH_LOGON_SESSION {
-                return Ok(());
+            if err != ERROR_NOT_FOUND && err != ERROR_NO_SUCH_LOGON_SESSION {
+                return Err(SecretError::new(
+                    "E_IO",
+                    format!("CredDeleteW failed (win32 error {err})"),
+                ));
             }
-            return Err(SecretError::new(
-                "E_IO",
-                format!("CredDeleteW failed (win32 error {err})"),
-            ));
         }
         Ok(())
     }
@@ -762,8 +698,8 @@ impl WindowsSecretStore {
 
     fn write_dpapi(&self, target: &str, name: &str, value: &[u8]) -> Result<(), SecretError> {
         let mut plain = value.to_vec();
-        let mut entropy_bytes = target.as_bytes().to_vec();
-        let mut in_blob = DataBlob {
+        let mut entropy_b = target.as_bytes().to_vec();
+        let mut in_b = DataBlob {
             cb_data: plain.len() as u32,
             pb_data: if plain.is_empty() {
                 ptr::null_mut()
@@ -771,27 +707,28 @@ impl WindowsSecretStore {
                 plain.as_mut_ptr()
             },
         };
-        let mut entropy = DataBlob {
-            cb_data: entropy_bytes.len() as u32,
-            pb_data: entropy_bytes.as_mut_ptr(),
+        let mut ent = DataBlob {
+            cb_data: entropy_b.len() as u32,
+            pb_data: entropy_b.as_mut_ptr(),
         };
-        let mut out_blob = DataBlob {
+        let mut out_b = DataBlob {
             cb_data: 0,
             pb_data: ptr::null_mut(),
         };
         let desc = to_wide(target);
-        let ok = unsafe {
+        if unsafe {
             CryptProtectData(
-                &mut in_blob,
+                &mut in_b,
                 desc.as_ptr(),
-                &mut entropy,
+                &mut ent,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out_blob,
+                &mut out_b,
             )
-        };
-        if ok == 0 || out_blob.pb_data.is_null() {
+        } == 0
+            || out_b.pb_data.is_null()
+        {
             let err = unsafe { GetLastError() };
             return Err(SecretError::new(
                 "E_UNAVAILABLE",
@@ -799,53 +736,50 @@ impl WindowsSecretStore {
             ));
         }
         let protected = unsafe {
-            let slice =
-                std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec();
-            LocalFree(out_blob.pb_data.cast());
-            slice
+            let s = std::slice::from_raw_parts(out_b.pb_data, out_b.cb_data as usize).to_vec();
+            LocalFree(out_b.pb_data.cast());
+            s
         };
-        let path = self.dpapi_path(name);
-        write_file_atomic(&path, &protected)
+        write_file_atomic(&self.dpapi_path(name), &protected)
             .map_err(|e| SecretError::new("E_IO", format!("commit DPAPI secret `{name}`: {e}")))
     }
 
     fn read_dpapi(&self, target: &str, name: &str) -> Result<Option<Vec<u8>>, SecretError> {
-        let path = self.dpapi_path(name);
-        let mut protected = match fs::read(&path) {
+        let mut protected = match fs::read(self.dpapi_path(name)) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => {
                 return Err(SecretError::new(
                     "E_IO",
                     format!("read DPAPI secret `{name}`: {e}"),
-                ));
+                ))
             }
         };
-        let mut entropy_bytes = target.as_bytes().to_vec();
-        let mut in_blob = DataBlob {
+        let mut entropy_b = target.as_bytes().to_vec();
+        let mut in_b = DataBlob {
             cb_data: protected.len() as u32,
             pb_data: protected.as_mut_ptr(),
         };
-        let mut entropy = DataBlob {
-            cb_data: entropy_bytes.len() as u32,
-            pb_data: entropy_bytes.as_mut_ptr(),
+        let mut ent = DataBlob {
+            cb_data: entropy_b.len() as u32,
+            pb_data: entropy_b.as_mut_ptr(),
         };
-        let mut out_blob = DataBlob {
+        let mut out_b = DataBlob {
             cb_data: 0,
             pb_data: ptr::null_mut(),
         };
-        let ok = unsafe {
+        if unsafe {
             CryptUnprotectData(
-                &mut in_blob,
+                &mut in_b,
                 ptr::null_mut(),
-                &mut entropy,
+                &mut ent,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out_blob,
+                &mut out_b,
             )
-        };
-        if ok == 0 {
+        } == 0
+        {
             let err = unsafe { GetLastError() };
             return Err(SecretError::new(
                 "E_UNAVAILABLE",
@@ -853,23 +787,23 @@ impl WindowsSecretStore {
             ));
         }
         let plain = unsafe {
-            if out_blob.pb_data.is_null() {
+            if out_b.pb_data.is_null() {
                 Vec::new()
             } else {
-                let slice = std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize)
-                    .to_vec();
-                LocalFree(out_blob.pb_data.cast());
-                slice
+                let s = std::slice::from_raw_parts(out_b.pb_data, out_b.cb_data as usize).to_vec();
+                LocalFree(out_b.pb_data.cast());
+                s
             }
         };
         Ok(Some(plain))
     }
 
-    fn read_envelope_locked(
+    fn read_envelope(
         &self,
         target: &str,
         name: &str,
     ) -> Result<Option<(UnlockPolicy, Vec<u8>)>, SecretError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(raw) = self.read_cred(target)? {
             return decode_secret_envelope(&raw).map(Some);
         }
@@ -882,31 +816,28 @@ impl WindowsSecretStore {
 
 impl NativeSecretStore for WindowsSecretStore {
     fn read(&self, name: &str, options: &SecretOptions) -> Result<Option<Vec<u8>>, SecretError> {
-        let target = self.target_name(name);
-        let found = {
-            let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.read_envelope_locked(&target, name)?
-        };
-        let stored_policy = found
-            .as_ref()
-            .map(|(p, _)| *p)
-            .unwrap_or(UnlockPolicy::None);
-        let effective = stricter_unlock_policy(stored_policy, options.unlock);
-        self.verify_presence(effective, options.prompt.as_deref(), options.scope)?;
+        let found = self.read_envelope(&self.target_name(name), name)?;
+        let stored = found.as_ref().map_or(UnlockPolicy::None, |(p, _)| *p);
+        self.hello.verify(
+            stored,
+            options.unlock,
+            options.prompt.as_deref(),
+            options.scope,
+        )?;
         Ok(found.map(|(_, payload)| payload))
     }
 
     fn write(&self, name: &str, value: &[u8], options: &SecretOptions) -> Result<(), SecretError> {
         let target = self.target_name(name);
-        let existing_policy = {
-            let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.read_envelope_locked(&target, name)?
-                .map(|(p, _)| p)
-                .unwrap_or(UnlockPolicy::None)
-        };
-        let gate = stricter_unlock_policy(existing_policy, options.unlock);
-        self.verify_presence(gate, options.prompt.as_deref(), options.scope)?;
-
+        let stored = self
+            .read_envelope(&target, name)?
+            .map_or(UnlockPolicy::None, |(p, _)| p);
+        self.hello.verify(
+            stored,
+            options.unlock,
+            options.prompt.as_deref(),
+            options.scope,
+        )?;
         let enveloped = encode_secret_envelope(options.unlock, value);
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         if enveloped.len() <= CRED_MAX_BLOB_BYTES
@@ -914,8 +845,6 @@ impl NativeSecretStore for WindowsSecretStore {
         {
             self.remove_dpapi_file(name)?;
         } else {
-            // Delete any stale Credential Manager entry first so a failed delete can never leave
-            // an older Credential Manager value shadowing the newly written DPAPI file on read.
             self.delete_cred(&target)?;
             self.write_dpapi(&target, name, &enveloped)?;
         }
@@ -924,15 +853,15 @@ impl NativeSecretStore for WindowsSecretStore {
 
     fn delete(&self, name: &str, options: &SecretOptions) -> Result<(), SecretError> {
         let target = self.target_name(name);
-        let existing_policy = {
-            let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.read_envelope_locked(&target, name)?
-                .map(|(p, _)| p)
-                .unwrap_or(UnlockPolicy::None)
-        };
-        let gate = stricter_unlock_policy(existing_policy, options.unlock);
-        self.verify_presence(gate, options.prompt.as_deref(), options.scope)?;
-
+        let stored = self
+            .read_envelope(&target, name)?
+            .map_or(UnlockPolicy::None, |(p, _)| p);
+        self.hello.verify(
+            stored,
+            options.unlock,
+            options.prompt.as_deref(),
+            options.scope,
+        )?;
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let cred_res = self.delete_cred(&target);
         let dpapi_res = self.remove_dpapi_file(name);
@@ -941,11 +870,11 @@ impl NativeSecretStore for WindowsSecretStore {
     }
 
     fn cancel_request(&self, opening: u64, request: u64) {
-        HelloCancelRegistry::cancel_request(opening, request, &self.cancels);
+        self.hello.cancel_request(opening, request);
     }
 
     fn cancel_opening(&self, opening: u64) {
-        HelloCancelRegistry::cancel_opening(opening, &self.cancels);
+        self.hello.cancel_opening(opening);
     }
 }
 
@@ -962,18 +891,21 @@ struct TbsSession {
 
 impl TbsSession {
     fn open() -> Result<Self, SecretError> {
-        probe_windows_tpm().map_err(|why| SecretError::new("E_UNSUPPORTED", why))?;
-        let dll = to_wide("tbs.dll");
-        let module = unsafe { LoadLibraryW(dll.as_ptr()) };
+        probe_windows_tpm().map_err(|w| SecretError::new("E_UNSUPPORTED", w))?;
+        let module = unsafe { LoadLibraryW(to_wide("tbs.dll").as_ptr()) };
         if module.is_null() {
             return Err(SecretError::new(
                 "E_UNSUPPORTED",
                 "Windows TPM Base Services (tbs.dll) is unavailable",
             ));
         }
-        let create_p = unsafe { GetProcAddress(module, c"Tbsi_Context_Create".as_ptr()) };
-        let submit_p = unsafe { GetProcAddress(module, c"Tbsip_Submit_Command".as_ptr()) };
-        let close_p = unsafe { GetProcAddress(module, c"Tbsip_Context_Close".as_ptr()) };
+        let (create_p, submit_p, close_p) = unsafe {
+            (
+                GetProcAddress(module, c"Tbsi_Context_Create".as_ptr()),
+                GetProcAddress(module, c"Tbsip_Submit_Command".as_ptr()),
+                GetProcAddress(module, c"Tbsip_Context_Close".as_ptr()),
+            )
+        };
         if create_p.is_null() || submit_p.is_null() || close_p.is_null() {
             return Err(SecretError::new(
                 "E_UNSUPPORTED",
@@ -984,10 +916,10 @@ impl TbsSession {
         let submit: TbsSubmitFn = unsafe { std::mem::transmute(submit_p) };
         let close: TbsCloseFn = unsafe { std::mem::transmute(close_p) };
         let params = TbsContextParams2 {
-            version: TBS_CONTEXT_VERSION_TWO,
-            flags: TBS_CONTEXT_INCLUDE_TPM20,
+            version: 2,
+            flags: 0x4,
         };
-        let mut ctx: *mut c_void = ptr::null_mut();
+        let mut ctx = ptr::null_mut();
         let rc = unsafe { create(&params, &mut ctx) };
         if rc != 0 || ctx.is_null() {
             return Err(SecretError::new(
@@ -1006,8 +938,8 @@ impl Tpm2Transport for TbsSession {
         let rc = unsafe {
             (self.submit)(
                 self.ctx,
-                TBS_COMMAND_LOCALITY_ZERO,
-                TBS_COMMAND_PRIORITY_NORMAL,
+                0,
+                200,
                 cmd.as_ptr(),
                 cmd.len() as u32,
                 resp.as_mut_ptr(),
@@ -1034,19 +966,12 @@ impl Drop for TbsSession {
     }
 }
 
-/// Per-session Windows TPM 2.0 hardware-key store (P12).
-///
-/// Uses Windows' Platform Crypto Provider Storage Root Key (`0x81000001`) via `tbs.dll` so one
-/// non-exportable hardware-bound P-256 key supports ECDSA-SHA256 signing, ECDH key agreement, and
-/// ECIES decryption inside the TPM silicon, persisting both blobs and unlock policy in one
-/// atomically renamed file.
+/// Per-session Windows TPM 2.0 hardware-key store over Platform Crypto Provider SRK (P12).
 pub struct WindowsTpmKeyStore {
     app_id: String,
     dev: bool,
     key_dir: PathBuf,
-    platform_main: DesktopPlatformMainSlot,
-    cancels: Mutex<HelloCancelRegistry>,
-    verifier: Arc<PresenceVerifier>,
+    hello: HelloGate,
     lock: Mutex<()>,
 }
 
@@ -1071,55 +996,26 @@ impl WindowsTpmKeyStore {
             app_id,
             dev,
             key_dir,
-            platform_main,
-            cancels: Mutex::new(HelloCancelRegistry::default()),
-            verifier: Arc::new(live_windows_hello),
+            hello: HelloGate::new(platform_main),
             lock: Mutex::new(()),
         }
     }
 
     #[cfg(test)]
     fn with_verifier(mut self, verifier: Arc<PresenceVerifier>) -> Self {
-        self.verifier = verifier;
+        self.hello.verifier = verifier;
         self
     }
 
-    fn verify_presence(
-        &self,
-        policy: UnlockPolicy,
-        prompt: Option<&str>,
-        scope: (u64, u64),
-    ) -> Result<(), SecretError> {
-        if policy == UnlockPolicy::None {
-            return Ok(());
-        }
-        let flag = HelloCancelRegistry::enter(scope, &self.cancels)?;
-        let hwnd = query_windows_hwnd(&self.platform_main);
-        let res = (self.verifier)(policy, prompt, hwnd, &flag);
-        HelloCancelRegistry::leave(scope, &self.cancels);
-        res
-    }
-
     fn key_path(&self, name: &str) -> PathBuf {
-        let mut h = Sha256::new();
-        h.update(if self.dev { b"dev\0" } else { b"app\0" });
-        h.update(self.app_id.as_bytes());
-        h.update(b"\0");
-        h.update(name.as_bytes());
-        let digest = h.finalize();
-        let mut hex = String::with_capacity(32);
-        for &b in &digest[..16] {
-            hex.push_str(&format!("{b:02x}"));
-        }
-        self.key_dir.join(format!("{hex}.tpm2key"))
+        hashed_file_path(&self.key_dir, self.dev, &self.app_id, name, "tpm2key")
     }
 
-    fn read_key_file(
+    fn read_key(
         &self,
         name: &str,
     ) -> Result<Option<(UnlockPolicy, Vec<u8>, Vec<u8>)>, SecretError> {
-        let path = self.key_path(name);
-        match fs::read(&path) {
+        match fs::read(self.key_path(name)) {
             Ok(bytes) => decode_tpm_key_file(&bytes).map(Some),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(SecretError::new(
@@ -1135,41 +1031,45 @@ impl WindowsTpmKeyStore {
         options: &KeyOptions,
         f: impl FnOnce(&TbsSession, u32) -> Result<T, SecretError>,
     ) -> Result<T, SecretError> {
-        let (stored_policy, priv_blob, pub_blob) = {
+        let (stored, priv_blob, pub_blob) = {
             let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.read_key_file(name)?
+            self.read_key(name)?
                 .ok_or_else(|| SecretError::new("E_NOT_FOUND", format!("key `{name}` not found")))?
         };
-        let effective = stricter_unlock_policy(stored_policy, options.unlock);
-        self.verify_presence(effective, options.prompt.as_deref(), options.scope)?;
-
+        self.hello.verify(
+            stored,
+            options.unlock,
+            options.prompt.as_deref(),
+            options.scope,
+        )?;
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let tbs = TbsSession::open()?;
-        let key_handle = load_child(&tbs, WINDOWS_PCP_SRK_HANDLE, &priv_blob, &pub_blob)?;
-        let res = f(&tbs, key_handle);
-        flush_context(&tbs, key_handle);
+        let handle = load_child(&tbs, WINDOWS_PCP_SRK_HANDLE, &priv_blob, &pub_blob)?;
+        let res = f(&tbs, handle);
+        flush_context(&tbs, handle);
         res
     }
 }
 
 impl HardwareKeyStore for WindowsTpmKeyStore {
     fn make(&self, name: &str, options: &KeyOptions) -> Result<KeyInfo, SecretError> {
-        let existing_policy = {
+        let stored = {
             let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.read_key_file(name)?
-                .map(|(p, _, _)| p)
-                .unwrap_or(UnlockPolicy::None)
+            self.read_key(name)?
+                .map_or(UnlockPolicy::None, |(p, _, _)| p)
         };
-        let gate = stricter_unlock_policy(existing_policy, options.unlock);
-        self.verify_presence(gate, options.prompt.as_deref(), options.scope)?;
-
+        self.hello.verify(
+            stored,
+            options.unlock,
+            options.prompt.as_deref(),
+            options.scope,
+        )?;
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let tbs = TbsSession::open()?;
         let (priv_blob, pub_blob) = create_child_p256(&tbs, WINDOWS_PCP_SRK_HANDLE)?;
         let public_key = extract_p256_public_from_tpm2b(&pub_blob)?;
-        let path = self.key_path(name);
         let encoded = encode_tpm_key_file(options.unlock, &priv_blob, &pub_blob);
-        write_file_atomic(&path, &encoded)
+        write_file_atomic(&self.key_path(name), &encoded)
             .map_err(|e| SecretError::new("E_IO", format!("cannot save TPM wrapped key: {e}")))?;
         Ok(KeyInfo {
             public_key,
@@ -1178,19 +1078,14 @@ impl HardwareKeyStore for WindowsTpmKeyStore {
         })
     }
 
-    fn public_key(
-        &self,
-        name: &str,
-        _options: &KeyOptions,
-    ) -> Result<Option<KeyInfo>, SecretError> {
+    fn public_key(&self, name: &str, _: &KeyOptions) -> Result<Option<KeyInfo>, SecretError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        probe_windows_tpm().map_err(|why| SecretError::new("E_UNSUPPORTED", why))?;
-        let Some((_, _, pub_blob)) = self.read_key_file(name)? else {
+        probe_windows_tpm().map_err(|w| SecretError::new("E_UNSUPPORTED", w))?;
+        let Some((_, _, pub_blob)) = self.read_key(name)? else {
             return Ok(None);
         };
-        let public_key = extract_p256_public_from_tpm2b(&pub_blob)?;
         Ok(Some(KeyInfo {
-            public_key,
+            public_key: extract_p256_public_from_tpm2b(&pub_blob)?,
             hardware_backed: true,
             strong_box: true,
         }))
@@ -1213,27 +1108,28 @@ impl HardwareKeyStore for WindowsTpmKeyStore {
     fn agree(
         &self,
         name: &str,
-        peer_public_key: &[u8],
+        peer_pub: &[u8],
         options: &KeyOptions,
     ) -> Result<Vec<u8>, SecretError> {
-        let (x, y) = parse_uncompressed_p256(peer_public_key)?;
+        let (x, y) = parse_uncompressed_p256(peer_pub)?;
         self.with_loaded_key(name, options, |tbs, key| ecdh_zgen(tbs, key, x, y))
     }
 
     fn delete(&self, name: &str, options: &KeyOptions) -> Result<(), SecretError> {
-        let existing_policy = {
+        let stored = {
             let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.read_key_file(name)?
-                .map(|(p, _, _)| p)
-                .unwrap_or(UnlockPolicy::None)
+            self.read_key(name)?
+                .map_or(UnlockPolicy::None, |(p, _, _)| p)
         };
-        let gate = stricter_unlock_policy(existing_policy, options.unlock);
-        self.verify_presence(gate, options.prompt.as_deref(), options.scope)?;
-
+        self.hello.verify(
+            stored,
+            options.unlock,
+            options.prompt.as_deref(),
+            options.scope,
+        )?;
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        probe_windows_tpm().map_err(|why| SecretError::new("E_UNSUPPORTED", why))?;
-        let path = self.key_path(name);
-        match fs::remove_file(&path) {
+        probe_windows_tpm().map_err(|w| SecretError::new("E_UNSUPPORTED", w))?;
+        match fs::remove_file(self.key_path(name)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
             Err(e) => Err(SecretError::new(
@@ -1244,11 +1140,11 @@ impl HardwareKeyStore for WindowsTpmKeyStore {
     }
 
     fn cancel_request(&self, opening: u64, request: u64) {
-        HelloCancelRegistry::cancel_request(opening, request, &self.cancels);
+        self.hello.cancel_request(opening, request);
     }
 
     fn cancel_opening(&self, opening: u64) {
-        HelloCancelRegistry::cancel_opening(opening, &self.cancels);
+        self.hello.cancel_opening(opening);
     }
 }
 
@@ -1280,20 +1176,24 @@ mod tests {
             true,
             tmp.path().to_path_buf(),
         );
-        // 1. Directory in place of DPAPI file must report E_IO (never Ok(None) or Ok(())).
         let bad_path = store.dpapi_path("blocked");
         fs::create_dir_all(&bad_path).unwrap();
-        let r_err = store
-            .read("blocked", &SecretOptions::default())
-            .expect_err("read_dpapi on non-NotFound error must not report absent");
-        assert_eq!(r_err.code, "E_IO");
-        let d_err = store
-            .delete("blocked", &SecretOptions::default())
-            .expect_err("delete on non-NotFound DPAPI remove error must fail");
-        assert_eq!(d_err.code, "E_IO");
+        assert_eq!(
+            store
+                .read("blocked", &SecretOptions::default())
+                .unwrap_err()
+                .code,
+            "E_IO"
+        );
+        assert_eq!(
+            store
+                .delete("blocked", &SecretOptions::default())
+                .unwrap_err()
+                .code,
+            "E_IO"
+        );
         fs::remove_dir(&bad_path).unwrap();
 
-        // 2. Small CredMan secret overwritten by >2560 B DPAPI secret removes old CredMan entry.
         store
             .write("swap", b"small-old", &SecretOptions::default())
             .unwrap();
@@ -1316,30 +1216,30 @@ mod tests {
         let last_policy = Arc::new(Mutex::new(UnlockPolicy::None));
         let last_hwnd = Arc::new(Mutex::new(0usize));
         let allow = Arc::new(AtomicBool::new(true));
-
-        let calls_v = calls.clone();
-        let pol_v = last_policy.clone();
-        let hwnd_v = last_hwnd.clone();
-        let allow_v = allow.clone();
-        let verifier: Arc<PresenceVerifier> = Arc::new(move |pol, _prompt, hwnd, _cancel| {
-            calls_v.fetch_add(1, Ordering::SeqCst);
-            *pol_v.lock().unwrap() = pol;
-            *hwnd_v.lock().unwrap() = hwnd.map(|p| p as usize).unwrap_or(0);
-            if allow_v.load(Ordering::SeqCst) {
+        let (cv, pv, hv, av) = (
+            calls.clone(),
+            last_policy.clone(),
+            last_hwnd.clone(),
+            allow.clone(),
+        );
+        let verifier: Arc<PresenceVerifier> = Arc::new(move |pol, _, hwnd, _| {
+            cv.fetch_add(1, Ordering::SeqCst);
+            *pv.lock().unwrap() = pol;
+            *hv.lock().unwrap() = hwnd.map_or(0, |p| p as usize);
+            if av.load(Ordering::SeqCst) {
                 Ok(())
             } else {
                 Err(SecretError::new("E_PRESENCE", "denied in test"))
             }
         });
-
         let slot: DesktopPlatformMainSlot = Arc::default();
-        let sentinel_hwnd = 0x1234_5678usize;
+        let sentinel = 0x1234_5678usize;
         *slot.lock().unwrap() = Some(Arc::new(move |closure, done| {
-            let mut handles = exact_library_session::abi::PlatformHandles::empty(
+            let mut h = exact_library_session::abi::PlatformHandles::empty(
                 exact_library_session::abi::platform_kind::WINDOWS,
             );
-            handles.windows_hwnd = sentinel_hwnd as *mut c_void;
-            closure.run_with(&handles);
+            h.windows_hwnd = sentinel as *mut c_void;
+            closure.run_with(&h);
             done(Ok(()));
         }));
 
@@ -1350,23 +1250,27 @@ mod tests {
             slot.clone(),
         )
         .with_verifier(verifier.clone());
-
-        // Write a secret protected with UserPresence.
         let protect = SecretOptions {
             unlock: UnlockPolicy::UserPresence,
             ..SecretOptions::default()
         };
         store.write("guarded", b"top-secret", &protect).unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(*last_hwnd.lock().unwrap(), sentinel_hwnd);
+        assert_eq!(
+            (calls.load(Ordering::SeqCst), *last_hwnd.lock().unwrap()),
+            (1, sentinel)
+        );
+        assert_eq!(
+            store
+                .read("guarded", &SecretOptions::default())
+                .unwrap()
+                .as_deref(),
+            Some(&b"top-secret"[..])
+        );
+        assert_eq!(
+            (calls.load(Ordering::SeqCst), *last_policy.lock().unwrap()),
+            (2, UnlockPolicy::UserPresence)
+        );
 
-        // Read WITHOUT passing unlock policy: stored UserPresence MUST still be enforced!
-        let got = store.read("guarded", &SecretOptions::default()).unwrap();
-        assert_eq!(got.as_deref(), Some(&b"top-secret"[..]));
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
-        assert_eq!(*last_policy.lock().unwrap(), UnlockPolicy::UserPresence);
-
-        // When presence is denied, read/overwrite/delete omitting unlock MUST all fail!
         allow.store(false, Ordering::SeqCst);
         assert_eq!(
             store
@@ -1377,7 +1281,7 @@ mod tests {
         );
         assert_eq!(
             store
-                .write("guarded", b"overwrite", &SecretOptions::default())
+                .write("guarded", b"x", &SecretOptions::default())
                 .unwrap_err()
                 .code,
             "E_PRESENCE"
@@ -1389,34 +1293,31 @@ mod tests {
                 .code,
             "E_PRESENCE"
         );
-
-        // Re-allow to clean up CredMan entry.
         allow.store(true, Ordering::SeqCst);
         store.delete("guarded", &SecretOptions::default()).unwrap();
 
-        // Single atomic TPM key file carries stored unlock policy and enforces it on sign/delete.
-        let key_store = WindowsTpmKeyStore::new_in_dir_with_platform(
+        let keys = WindowsTpmKeyStore::new_in_dir_with_platform(
             format!("com.example.b14k.{}", std::process::id()),
             true,
             tmp.path().join("tpm"),
             slot,
         )
         .with_verifier(verifier);
-        let key_path = key_store.key_path("guarded_k");
-        let encoded = encode_tpm_key_file(UnlockPolicy::BiometryAny, b"priv", b"pub");
-        write_file_atomic(&key_path, &encoded).unwrap();
+        write_file_atomic(
+            &keys.key_path("guarded_k"),
+            &encode_tpm_key_file(UnlockPolicy::BiometryAny, b"priv", b"pub"),
+        )
+        .unwrap();
         allow.store(false, Ordering::SeqCst);
         assert_eq!(
-            key_store
-                .sign("guarded_k", b"msg", &KeyOptions::default())
+            keys.sign("guarded_k", b"msg", &KeyOptions::default())
                 .unwrap_err()
                 .code,
             "E_PRESENCE"
         );
         assert_eq!(*last_policy.lock().unwrap(), UnlockPolicy::BiometryAny);
         assert_eq!(
-            key_store
-                .delete("guarded_k", &KeyOptions::default())
+            keys.delete("guarded_k", &KeyOptions::default())
                 .unwrap_err()
                 .code,
             "E_PRESENCE"

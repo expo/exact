@@ -1,19 +1,15 @@
 //! Native Darwin `kqueue` (`EVFILT_VNODE`) file watcher for watchOS (LLP 1279 step 5d, P12).
-//!
-//! `notify`'s `RecommendedWatcher` selects `KqueueWatcher` on `ios` and falls back to a 30-second
-//! `PollWatcher` on `watchos`. This per-session watcher uses watchOS's kernel `kqueue` directly
-//! with `O_EVTONLY | O_CLOEXEC` and `EVFILT_USER` wake for immediate change delivery without
-//! polling or global mutable state.
 
 use crate::{FileChange, FileChangeKind, FileError};
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::CString;
-use std::os::fd::RawFd;
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
-use std::ptr;
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::CString,
+    os::{fd::RawFd, unix::ffi::OsStrExt},
+    path::{Path, PathBuf},
+    ptr,
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+};
 
 const WAKE_IDENT: usize = 0;
 
@@ -39,10 +35,21 @@ pub(crate) struct WatchosKqueueHub {
     sink: Arc<dyn Fn(FileChange) + Send + Sync>,
 }
 
+fn kevent_one(kq: RawFd, ident: usize, filter: i16, flags: u16, fflags: u32) {
+    let ev = libc::kevent {
+        ident,
+        filter,
+        flags,
+        fflags,
+        data: 0,
+        udata: ptr::null_mut(),
+    };
+    unsafe { libc::kevent(kq, &ev, 1, ptr::null_mut(), 0, ptr::null()) };
+}
+
 fn open_evtonly(path: &Path) -> Result<RawFd, FileError> {
     let cpath = CString::new(path.as_os_str().as_bytes())
         .map_err(|_| FileError::new("E_INVALID", "watch path contains NUL"))?;
-    // SAFETY: valid NUL-terminated path; `O_EVTONLY` watches vnodes without holding unmount.
     let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_EVTONLY | libc::O_CLOEXEC) };
     if fd < 0 {
         return Err(FileError::new(
@@ -58,29 +65,27 @@ fn open_evtonly(path: &Path) -> Result<RawFd, FileError> {
 }
 
 fn register_vnode(kq: RawFd, fd: RawFd) {
-    let ev = libc::kevent {
-        ident: fd as usize,
-        filter: libc::EVFILT_VNODE,
-        flags: libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR,
-        fflags: libc::NOTE_WRITE
-            | libc::NOTE_DELETE
-            | libc::NOTE_RENAME
-            | libc::NOTE_EXTEND
-            | libc::NOTE_ATTRIB
-            | libc::NOTE_LINK
-            | libc::NOTE_REVOKE,
-        data: 0,
-        udata: ptr::null_mut(),
-    };
-    // SAFETY: `kq` and `fd` are live open descriptors.
-    unsafe { libc::kevent(kq, &ev, 1, ptr::null_mut(), 0, ptr::null()) };
+    let fflags = libc::NOTE_WRITE
+        | libc::NOTE_DELETE
+        | libc::NOTE_RENAME
+        | libc::NOTE_EXTEND
+        | libc::NOTE_ATTRIB
+        | libc::NOTE_LINK
+        | libc::NOTE_REVOKE;
+    kevent_one(
+        kq,
+        fd as usize,
+        libc::EVFILT_VNODE,
+        libc::EV_ADD | libc::EV_ENABLE | libc::EV_CLEAR,
+        fflags,
+    );
 }
 
 impl WatchosKqueueHub {
     pub(crate) fn new(sink: Arc<dyn Fn(FileChange) + Send + Sync>) -> Self {
         Self {
             kq: -1,
-            shared: Arc::new(Mutex::new(Shared::default())),
+            shared: Arc::default(),
             thread: None,
             sink,
         }
@@ -101,7 +106,6 @@ impl WatchosKqueueHub {
         if self.kq >= 0 {
             return Ok(self.kq);
         }
-        // SAFETY: standard Darwin `kqueue()` and `EVFILT_USER` setup.
         let kq = unsafe { libc::kqueue() };
         if kq < 0 {
             return Err(FileError::new(
@@ -113,19 +117,16 @@ impl WatchosKqueueHub {
         if flags >= 0 {
             unsafe { libc::fcntl(kq, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
         }
-        let reg = libc::kevent {
-            ident: WAKE_IDENT,
-            filter: libc::EVFILT_USER,
-            flags: libc::EV_ADD | libc::EV_CLEAR,
-            fflags: 0,
-            data: 0,
-            udata: ptr::null_mut(),
-        };
-        unsafe { libc::kevent(kq, &reg, 1, ptr::null_mut(), 0, ptr::null()) };
+        kevent_one(
+            kq,
+            WAKE_IDENT,
+            libc::EVFILT_USER,
+            libc::EV_ADD | libc::EV_CLEAR,
+            0,
+        );
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).closed = false;
 
-        let shared = self.shared.clone();
-        let sink = self.sink.clone();
+        let (shared, sink) = (self.shared.clone(), self.sink.clone());
         match spawn(Box::new(move || run_loop(kq, shared, sink))) {
             Ok(handle) => {
                 self.kq = kq;
@@ -133,7 +134,6 @@ impl WatchosKqueueHub {
                 Ok(kq)
             }
             Err(e) => {
-                // Close `kq` immediately so failed thread creation never leaks a descriptor.
                 unsafe { libc::close(kq) };
                 Err(FileError::new(
                     "E_IO",
@@ -167,11 +167,10 @@ impl WatchosKqueueHub {
             }
         }
         {
-            let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            let mut id_fds = Vec::with_capacity(fds.len());
-            let mut id_paths = BTreeSet::new();
+            let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            let (mut id_fds, mut id_paths) = (Vec::with_capacity(fds.len()), BTreeSet::new());
             for (fd, p, is_root) in &fds {
-                guard.by_fd.insert(
+                g.by_fd.insert(
                     *fd,
                     WatchedFd {
                         watch_id,
@@ -183,8 +182,8 @@ impl WatchosKqueueHub {
                 id_fds.push(*fd);
                 id_paths.insert(p.clone());
             }
-            guard.by_watch.insert(watch_id, id_fds);
-            guard.paths_by_watch.insert(watch_id, id_paths);
+            g.by_watch.insert(watch_id, id_fds);
+            g.paths_by_watch.insert(watch_id, id_paths);
         }
         for (fd, _, _) in &fds {
             register_vnode(kq, *fd);
@@ -194,24 +193,18 @@ impl WatchosKqueueHub {
 
     #[cfg_attr(not(target_os = "watchos"), allow(dead_code))]
     pub(crate) fn unwatch(&mut self, watch_id: u64) {
-        let fds = {
-            let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            guard.paths_by_watch.remove(&watch_id);
-            let fds = guard.by_watch.remove(&watch_id).unwrap_or_default();
+        let (fds, empty) = {
+            let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            g.paths_by_watch.remove(&watch_id);
+            let fds = g.by_watch.remove(&watch_id).unwrap_or_default();
             for fd in &fds {
-                guard.by_fd.remove(fd);
+                g.by_fd.remove(fd);
             }
-            fds
+            (fds, g.by_watch.is_empty())
         };
         for fd in fds {
             unsafe { libc::close(fd) };
         }
-        let empty = self
-            .shared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .by_watch
-            .is_empty();
         if empty {
             self.stop_thread();
         }
@@ -219,12 +212,10 @@ impl WatchosKqueueHub {
 
     pub(crate) fn unwatch_all(&mut self) {
         let fds: Vec<RawFd> = {
-            let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            guard.by_watch.clear();
-            guard.paths_by_watch.clear();
-            let list: Vec<RawFd> = guard.by_fd.keys().copied().collect();
-            guard.by_fd.clear();
-            list
+            let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            g.by_watch.clear();
+            g.paths_by_watch.clear();
+            std::mem::take(&mut g.by_fd).into_keys().collect()
         };
         for fd in fds {
             unsafe { libc::close(fd) };
@@ -237,15 +228,13 @@ impl WatchosKqueueHub {
             return;
         }
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
-        let trig = libc::kevent {
-            ident: WAKE_IDENT,
-            filter: libc::EVFILT_USER,
-            flags: 0,
-            fflags: libc::NOTE_TRIGGER,
-            data: 0,
-            udata: ptr::null_mut(),
-        };
-        unsafe { libc::kevent(self.kq, &trig, 1, ptr::null_mut(), 0, ptr::null()) };
+        kevent_one(
+            self.kq,
+            WAKE_IDENT,
+            libc::EVFILT_USER,
+            0,
+            libc::NOTE_TRIGGER,
+        );
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
@@ -282,34 +271,29 @@ fn watch_new_subdirs(
 ) {
     let mut found = Vec::new();
     collect_subdirs(dir, &mut found);
-    if found.is_empty() {
-        return;
-    }
     let missing: Vec<PathBuf> = {
-        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.closed {
+        let g = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if g.closed {
             return;
         }
-        let Some(known) = guard.paths_by_watch.get(&watch_id) else {
+        let Some(known) = g.paths_by_watch.get(&watch_id) else {
             return;
         };
         found.into_iter().filter(|p| !known.contains(p)).collect()
     };
     for sub in missing {
-        let Ok(fd) = open_evtonly(&sub) else {
-            continue;
-        };
+        let Ok(fd) = open_evtonly(&sub) else { continue };
         let inserted = {
-            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.closed || !guard.by_watch.contains_key(&watch_id) {
+            let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            if g.closed || !g.by_watch.contains_key(&watch_id) {
                 false
-            } else if guard
+            } else if g
                 .paths_by_watch
                 .entry(watch_id)
                 .or_default()
                 .insert(sub.clone())
             {
-                guard.by_fd.insert(
+                g.by_fd.insert(
                     fd,
                     WatchedFd {
                         watch_id,
@@ -318,7 +302,7 @@ fn watch_new_subdirs(
                         is_root: false,
                     },
                 );
-                guard.by_watch.entry(watch_id).or_default().push(fd);
+                g.by_watch.entry(watch_id).or_default().push(fd);
                 true
             } else {
                 false
@@ -346,11 +330,7 @@ fn run_loop(kq: RawFd, shared: Arc<Mutex<Shared>>, sink: Arc<dyn Fn(FileChange) 
         data: 0,
         udata: ptr::null_mut(),
     }; 16];
-    loop {
-        if shared.lock().unwrap_or_else(|e| e.into_inner()).closed {
-            break;
-        }
-        // SAFETY: `kq` stays open until after this thread exits and joins.
+    while !shared.lock().unwrap_or_else(|e| e.into_inner()).closed {
         let n = unsafe {
             libc::kevent(
                 kq,
@@ -362,8 +342,7 @@ fn run_loop(kq: RawFd, shared: Arc<Mutex<Shared>>, sink: Arc<dyn Fn(FileChange) 
             )
         };
         if n < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 continue;
             }
             break;
@@ -371,17 +350,15 @@ fn run_loop(kq: RawFd, shared: Arc<Mutex<Shared>>, sink: Arc<dyn Fn(FileChange) 
         if shared.lock().unwrap_or_else(|e| e.into_inner()).closed {
             break;
         }
-        let mut batch = Vec::new();
-        let mut rescans: Vec<(u64, PathBuf)> = Vec::new();
-        let mut closed_fds: Vec<RawFd> = Vec::new();
+        let (mut batch, mut rescans, mut closed_fds) = (Vec::new(), Vec::new(), Vec::new());
         {
-            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
             for ev in &events[..n as usize] {
                 if ev.filter != libc::EVFILT_VNODE {
                     continue;
                 }
                 let fd = ev.ident as RawFd;
-                let Some((watch_id, path, recursive, is_root)) = guard
+                let Some((watch_id, path, recursive, is_root)) = g
                     .by_fd
                     .get(&fd)
                     .map(|i| (i.watch_id, i.path.clone(), i.recursive, i.is_root))
@@ -401,11 +378,11 @@ fn run_loop(kq: RawFd, shared: Arc<Mutex<Shared>>, sink: Arc<dyn Fn(FileChange) 
                     rescans.push((watch_id, path.clone()));
                 }
                 if !is_root && (ev.fflags & libc::NOTE_DELETE != 0) {
-                    guard.by_fd.remove(&fd);
-                    if let Some(list) = guard.by_watch.get_mut(&watch_id) {
+                    g.by_fd.remove(&fd);
+                    if let Some(list) = g.by_watch.get_mut(&watch_id) {
                         list.retain(|&f| f != fd);
                     }
-                    if let Some(set) = guard.paths_by_watch.get_mut(&watch_id) {
+                    if let Some(set) = g.paths_by_watch.get_mut(&watch_id) {
                         set.remove(&path);
                     }
                     closed_fds.push(fd);
@@ -443,52 +420,39 @@ mod tests {
             let _ = tx.send(ev);
         }));
         hub.watch(1, dir.path(), true).unwrap();
-
         let sub = dir.path().join("newly_created_dir");
         std::fs::create_dir(&sub).unwrap();
         std::thread::sleep(Duration::from_millis(80));
         while rx.try_recv().is_ok() {}
-
         std::fs::write(sub.join("deep.txt"), b"hello").unwrap();
         let deadline = Instant::now() + Duration::from_millis(500);
-        let mut saw_sub = false;
+        let mut saw = false;
         while Instant::now() < deadline {
             if let Ok(ev) = rx.recv_timeout(Duration::from_millis(50)) {
                 if ev.path == sub || ev.path.starts_with(&sub) {
-                    saw_sub = true;
+                    saw = true;
                     break;
                 }
             }
         }
         hub.unwatch_all();
-        assert!(
-            saw_sub,
-            "new subdirectory `{}` created under recursive watch must be watched",
-            sub.display()
-        );
+        assert!(saw, "new subdir under recursive watch must be watched");
     }
 
     #[test]
     fn b20_failed_thread_spawn_closes_kqueue_fd() {
         let mut hub = WatchosKqueueHub::new(Arc::new(|_| {}));
-        // Reserve the next available fd slot by probing before and after a failed spawn.
         let probe = unsafe { libc::dup(0) };
         assert!(probe >= 0);
         unsafe { libc::close(probe) };
-
         let err = hub
-            .ensure_started_with(|_| Err(std::io::Error::other("injected spawn failure")))
-            .expect_err("failed thread spawn must return an error");
+            .ensure_started_with(|_| Err(std::io::Error::other("injected")))
+            .unwrap_err();
         assert_eq!(err.code, "E_IO");
-        assert_eq!(hub.kq, -1, "hub.kq must stay -1 on spawn failure");
-
-        // If `kq` had leaked, `probe` (the lowest free fd) would still be open!
+        assert_eq!(hub.kq, -1);
         let next = unsafe { libc::dup(0) };
         assert!(next >= 0);
         unsafe { libc::close(next) };
-        assert_eq!(
-            next, probe,
-            "kqueue descriptor leaked on thread spawn failure (expected next fd {probe}, got {next})"
-        );
+        assert_eq!(next, probe, "kqueue fd leaked on spawn failure");
     }
 }

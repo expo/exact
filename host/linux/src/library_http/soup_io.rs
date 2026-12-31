@@ -1,9 +1,4 @@
-//! Per-client background disk I/O worker for Linux `libsoup-3.0` HTTP (LLP 1279 step 5d B.21,
-//! finding #18).
-//!
-//! Offloads blocking file operations (`open_upload_file`, `read_upload_exact`, `write_empty_file`,
-//! `StagingFile::create`/`write_chunk`/`commit`, and temp-file cleanup) off the single `GMainLoop`
-//! thread so slow disks or `fsync` never stall sibling HTTP requests, cancellations, or timeouts.
+//! Per-client background disk I/O worker for Linux `libsoup-3.0` HTTP (B.21 finding #18).
 
 use super::staging::{open_upload_file, read_upload_exact, write_empty_file, StagingFile};
 #[cfg(test)]
@@ -74,14 +69,8 @@ pub(super) enum DiskResult {
 
 type OnDiskDone = Box<dyn Fn(u64, u64, DiskResult) + Send + Sync>;
 
-struct Inner {
-    tx: Option<mpsc::Sender<DiskJob>>,
-    handle: Option<JoinHandle<()>>,
-}
-
-/// Lazily spawned per-`SoupClient` background disk I/O worker (P12: no process-wide state).
 pub(super) struct DiskWorker {
-    inner: Mutex<Inner>,
+    inner: Mutex<(Option<mpsc::Sender<DiskJob>>, Option<JoinHandle<()>>)>,
     #[cfg(test)]
     test_delay: Duration,
 }
@@ -89,58 +78,48 @@ pub(super) struct DiskWorker {
 impl DiskWorker {
     pub(super) fn new(#[cfg(test)] test_delay: Duration) -> Self {
         Self {
-            inner: Mutex::new(Inner {
-                tx: None,
-                handle: None,
-            }),
+            inner: Mutex::new((None, None)),
             #[cfg(test)]
             test_delay,
         }
     }
 
-    /// Submits a blocking disk job, lazily starting the `"exact-soup-io"` thread on first use.
     pub(super) fn submit(
         &self,
         job: DiskJob,
         on_done: impl Fn() -> OnDiskDone,
     ) -> Result<(), DiskJob> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.tx.is_none() {
+        if inner.0.is_none() {
             let (tx, rx) = mpsc::channel::<DiskJob>();
             let deliver = on_done();
             #[cfg(test)]
             let delay = self.test_delay;
-            let handle =
-                match thread::Builder::new()
-                    .name("exact-soup-io".into())
-                    .spawn(move || {
-                        while let Ok(job) = rx.recv() {
-                            run_job(
-                                job,
-                                &deliver,
-                                #[cfg(test)]
-                                delay,
-                            );
-                        }
-                    }) {
-                    Ok(h) => h,
-                    Err(_) => return Err(job),
-                };
-            inner.tx = Some(tx);
-            inner.handle = Some(handle);
+            let Ok(h) = thread::Builder::new()
+                .name("exact-soup-io".into())
+                .spawn(move || {
+                    while let Ok(j) = rx.recv() {
+                        run_job(
+                            j,
+                            &deliver,
+                            #[cfg(test)]
+                            delay,
+                        );
+                    }
+                })
+            else {
+                return Err(job);
+            };
+            *inner = (Some(tx), Some(h));
         }
-        let Some(tx) = inner.tx.as_ref() else {
-            return Err(job);
-        };
-        tx.send(job).map_err(|e| e.0)
+        inner.0.as_ref().unwrap().send(job).map_err(|e| e.0)
     }
 
-    /// Closes the channel and joins the disk worker thread if it was started.
     pub(super) fn shutdown(&self) {
         let handle = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.tx = None;
-            inner.handle.take()
+            inner.0 = None;
+            inner.1.take()
         };
         if let Some(h) = handle {
             if h.thread().id() != thread::current().id() {
@@ -173,8 +152,11 @@ fn run_job(job: DiskJob, deliver: &OnDiskDone, #[cfg(test)] delay: Duration) {
         } => {
             #[cfg(test)]
             sleep_if();
-            let res = open_upload_file(&path, start, length);
-            deliver(id, gen, DiskResult::OpenedUpload(res));
+            deliver(
+                id,
+                gen,
+                DiskResult::OpenedUpload(open_upload_file(&path, start, length)),
+            );
         }
         DiskJob::ReadUpload {
             id,
@@ -191,12 +173,18 @@ fn run_job(job: DiskJob, deliver: &OnDiskDone, #[cfg(test)] delay: Duration) {
         DiskJob::WriteEmptyFile { id, gen, path } => {
             #[cfg(test)]
             sleep_if();
-            let res = write_empty_file(&path, id);
-            deliver(id, gen, DiskResult::WroteEmptyFile(res));
+            deliver(
+                id,
+                gen,
+                DiskResult::WroteEmptyFile(write_empty_file(&path, id)),
+            );
         }
         DiskJob::CreateStaging { id, gen, path } => {
-            let res = StagingFile::create(&path, id);
-            deliver(id, gen, DiskResult::CreatedStaging(res));
+            deliver(
+                id,
+                gen,
+                DiskResult::CreatedStaging(StagingFile::create(&path, id)),
+            );
         }
         DiskJob::WriteStaging {
             id,
@@ -211,10 +199,9 @@ fn run_job(job: DiskJob, deliver: &OnDiskDone, #[cfg(test)] delay: Duration) {
         DiskJob::CommitStaging { id, gen, staging } => {
             #[cfg(test)]
             sleep_if();
-            let res = staging.commit();
-            deliver(id, gen, DiskResult::CommittedStaging(res));
+            deliver(id, gen, DiskResult::CommittedStaging(staging.commit()));
         }
-        DiskJob::DropStaging(staging) => drop(staging),
-        DiskJob::DropFile(file) => drop(file),
+        DiskJob::DropStaging(s) => drop(s),
+        DiskJob::DropFile(f) => drop(f),
     }
 }

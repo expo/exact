@@ -1,14 +1,8 @@
 //! Windows lifecycle backend for compiled app code (LLP 1279 step 5d, P12).
 //!
 //! Creates one per-session invisible `HWND_MESSAGE` window (never visible on any desktop;
-//! LLP 1197.001) on a dedicated monitor thread receiving:
-//! - Session lock/unlock/disconnect/connect (`WTSRegisterSessionNotification`, `WM_WTSSESSION_CHANGE`)
-//! - Suspend/resume notifications (`PowerRegisterSuspendResumeNotification`, `WM_POWERBROADCAST`)
-//! - Low-memory pressure (`CreateMemoryResourceNotification` via `MsgWaitForMultipleObjects`)
-//!
-//! `begin_background_task` acquires a Windows `PowerCreateRequest` (`PowerRequestExecutionRequired`)
-//! handle so the system delays idle sleep while bounded work finishes, releasing it on `end_task`
-//! or session close.
+//! LLP 1197.001) on a monitor thread for WTS session lock/unlock, suspend/resume, and
+//! cooldown-throttled low-memory notifications, plus `PowerCreateRequest` background guards.
 
 use super::DesktopLifePusher;
 use exact_library_session::{
@@ -16,7 +10,7 @@ use exact_library_session::{
 };
 use std::{
     collections::BTreeMap,
-    ffi::c_void,
+    ffi::{c_char, c_void},
     ptr,
     sync::{Arc, Mutex, OnceLock},
     thread::{self, JoinHandle},
@@ -25,7 +19,6 @@ use std::{
 
 type Hwnd = *mut c_void;
 type Handle = *mut c_void;
-type Hinstance = *mut c_void;
 type WndProc = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
 
 const HWND_MESSAGE: Hwnd = (-3isize) as Hwnd;
@@ -33,31 +26,20 @@ const GWLP_USERDATA: i32 = -21;
 const WM_QUIT: u32 = 0x0012;
 const WM_POWERBROADCAST: u32 = 0x0218;
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
-
 const PBT_APMSUSPEND: usize = 0x0004;
 const PBT_APMRESUMESUSPEND: usize = 0x0007;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
-
 const WTS_CONSOLE_CONNECT: usize = 0x1;
 const WTS_CONSOLE_DISCONNECT: usize = 0x2;
 const WTS_REMOTE_CONNECT: usize = 0x3;
 const WTS_REMOTE_DISCONNECT: usize = 0x4;
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
-const NOTIFY_FOR_THIS_SESSION: u32 = 0;
-
-const DEVICE_NOTIFY_WINDOW_HANDLE: u32 = 0;
-const LOW_MEMORY_RESOURCE_NOTIFICATION: i32 = 0;
 const QS_ALLINPUT: u32 = 0x04FF;
 const WAIT_OBJECT_0: u32 = 0;
 const WAIT_TIMEOUT: u32 = 0x0000_0102;
 const INFINITE: u32 = 0xFFFF_FFFF;
 const LOW_MEMORY_COOLDOWN: Duration = Duration::from_secs(5);
-
-const POWER_REQUEST_CONTEXT_VERSION: u32 = 0;
-const POWER_REQUEST_CONTEXT_SIMPLE_STRING: u32 = 1;
-const POWER_REQUEST_SYSTEM_REQUIRED: i32 = 1;
-const POWER_REQUEST_EXECUTION_REQUIRED: i32 = 3;
 
 #[repr(C)]
 struct WndClassExW {
@@ -66,7 +48,7 @@ struct WndClassExW {
     lpfn_wnd_proc: Option<WndProc>,
     cb_cls_extra: i32,
     cb_wnd_extra: i32,
-    h_instance: Hinstance,
+    h_instance: Handle,
     h_icon: Handle,
     h_cursor: Handle,
     hbr_background: Handle,
@@ -76,19 +58,13 @@ struct WndClassExW {
 }
 
 #[repr(C)]
-struct Point {
-    x: i32,
-    y: i32,
-}
-
-#[repr(C)]
 struct Msg {
     hwnd: Hwnd,
     message: u32,
     w_param: usize,
     l_param: isize,
     time: u32,
-    pt: Point,
+    pt: [i32; 2],
     l_private: u32,
 }
 
@@ -103,48 +79,46 @@ struct ReasonContext {
 unsafe extern "system" {
     fn RegisterClassExW(wc: *const WndClassExW) -> u16;
     fn CreateWindowExW(
-        ex_style: u32,
-        class_name: *const u16,
-        window_name: *const u16,
+        ex: u32,
+        cls: *const u16,
+        name: *const u16,
         style: u32,
         x: i32,
         y: i32,
-        width: i32,
-        height: i32,
+        w: i32,
+        h: i32,
         parent: Hwnd,
         menu: Handle,
-        instance: Hinstance,
+        inst: Handle,
         param: *mut c_void,
     ) -> Hwnd;
     fn DestroyWindow(hwnd: Hwnd) -> i32;
-    fn DefWindowProcW(hwnd: Hwnd, msg: u32, w_param: usize, l_param: isize) -> isize;
+    fn DefWindowProcW(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> isize;
     fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, new_long: isize) -> isize;
     fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
-    fn PostMessageW(hwnd: Hwnd, msg: u32, w_param: usize, l_param: isize) -> i32;
+    fn PostMessageW(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> i32;
     fn PeekMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove: u32) -> i32;
     fn TranslateMessage(msg: *const Msg) -> i32;
     fn DispatchMessageW(msg: *const Msg) -> isize;
     fn MsgWaitForMultipleObjects(
-        count: u32,
+        n: u32,
         handles: *const Handle,
-        wait_all: i32,
-        milliseconds: u32,
-        wake_mask: u32,
+        all: i32,
+        ms: u32,
+        mask: u32,
     ) -> u32;
 }
-
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetModuleHandleW(name: *const u16) -> Hinstance;
+    fn GetModuleHandleW(name: *const u16) -> Handle;
     fn LoadLibraryW(name: *const u16) -> Handle;
-    fn GetProcAddress(module: Handle, name: *const std::ffi::c_char) -> Handle;
+    fn GetProcAddress(module: Handle, name: *const c_char) -> Handle;
     fn CreateMemoryResourceNotification(kind: i32) -> Handle;
     fn PowerCreateRequest(context: *mut ReasonContext) -> Handle;
     fn PowerSetRequest(request: Handle, kind: i32) -> i32;
     fn PowerClearRequest(request: Handle, kind: i32) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
 }
-
 #[link(name = "wtsapi32")]
 unsafe extern "system" {
     fn WTSRegisterSessionNotification(hwnd: Hwnd, flags: u32) -> i32;
@@ -153,40 +127,26 @@ unsafe extern "system" {
 
 type RegisterPowerFn = unsafe extern "system" fn(u32, Handle, *mut Handle) -> u32;
 type UnregisterPowerFn = unsafe extern "system" fn(Handle) -> u32;
-
-#[derive(Clone, Copy)]
-struct PowerNotifyFns {
-    register: RegisterPowerFn,
-    unregister: UnregisterPowerFn,
-}
-
-static POWER_FNS: OnceLock<Option<PowerNotifyFns>> = OnceLock::new();
+static POWER_FNS: OnceLock<Option<(RegisterPowerFn, UnregisterPowerFn)>> = OnceLock::new();
 static MSG_CLASS_ATOM: OnceLock<u16> = OnceLock::new();
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-fn load_power_notify_fns() -> Option<PowerNotifyFns> {
+fn load_power_notify_fns() -> Option<(RegisterPowerFn, UnregisterPowerFn)> {
     *POWER_FNS.get_or_init(|| unsafe {
-        let name = to_wide("powrprof.dll");
-        let module = LoadLibraryW(name.as_ptr());
-        if module.is_null() {
+        let m = LoadLibraryW(to_wide("powrprof.dll").as_ptr());
+        if m.is_null() {
             return None;
         }
-        let reg = GetProcAddress(module, c"PowerRegisterSuspendResumeNotification".as_ptr());
-        let unreg = GetProcAddress(module, c"PowerUnregisterSuspendResumeNotification".as_ptr());
-        if reg.is_null() || unreg.is_null() {
-            return None;
-        }
-        Some(PowerNotifyFns {
-            register: std::mem::transmute::<*const c_void, RegisterPowerFn>(reg),
-            unregister: std::mem::transmute::<*const c_void, UnregisterPowerFn>(unreg),
-        })
+        let r = GetProcAddress(m, c"PowerRegisterSuspendResumeNotification".as_ptr());
+        let u = GetProcAddress(m, c"PowerUnregisterSuspendResumeNotification".as_ptr());
+        (!r.is_null() && !u.is_null()).then(|| (std::mem::transmute(r), std::mem::transmute(u)))
     })
 }
 
-fn ensure_message_class(instance: Hinstance) -> Vec<u16> {
+fn ensure_message_class(instance: Handle) -> Vec<u16> {
     let class_name = to_wide("ExactWinLifeMessageWindow");
     let _ = MSG_CLASS_ATOM.get_or_init(|| unsafe {
         let wc = WndClassExW {
@@ -212,8 +172,6 @@ struct PowerRequestGuard {
     handle: Handle,
     kind: i32,
 }
-
-// SAFETY: Win32 power request handles are kernel objects valid across threads.
 unsafe impl Send for PowerRequestGuard {}
 unsafe impl Sync for PowerRequestGuard {}
 
@@ -225,25 +183,18 @@ impl PowerRequestGuard {
             reason
         });
         let mut ctx = ReasonContext {
-            version: POWER_REQUEST_CONTEXT_VERSION,
-            flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            version: 0,
+            flags: 1,
             simple_reason_string: wide.as_mut_ptr(),
         };
         let handle = unsafe { PowerCreateRequest(&mut ctx) };
         if handle.is_null() || handle == (-1isize) as Handle {
             return None;
         }
-        if unsafe { PowerSetRequest(handle, POWER_REQUEST_EXECUTION_REQUIRED) } != 0 {
-            return Some(Self {
-                handle,
-                kind: POWER_REQUEST_EXECUTION_REQUIRED,
-            });
-        }
-        if unsafe { PowerSetRequest(handle, POWER_REQUEST_SYSTEM_REQUIRED) } != 0 {
-            return Some(Self {
-                handle,
-                kind: POWER_REQUEST_SYSTEM_REQUIRED,
-            });
+        for kind in [3i32, 1i32] {
+            if unsafe { PowerSetRequest(handle, kind) } != 0 {
+                return Some(Self { handle, kind });
+            }
         }
         unsafe { CloseHandle(handle) };
         None
@@ -290,66 +241,39 @@ impl SharedWinLife {
         }
         self.life_pusher.set_system_awake(false);
     }
-
-    fn emit_resume(&self) {
-        self.life_pusher.set_system_awake(true);
-    }
-
-    fn emit_session_locked(&self) {
-        self.life_pusher.set_session_unlocked(false);
-    }
-
-    fn emit_session_unlocked(&self) {
-        self.life_pusher.set_session_unlocked(true);
-    }
-
-    fn emit_low_memory(&self) {
-        self.life_pusher.push_event(
-            None,
-            LifeEvent {
-                kind: abi::life_kind::MEMORY_WARNING,
-                task_id: 0,
-            },
-        );
-    }
 }
 
-unsafe extern "system" fn life_wnd_proc(
-    hwnd: Hwnd,
-    msg: u32,
-    w_param: usize,
-    l_param: isize,
-) -> isize {
-    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+unsafe extern "system" fn life_wnd_proc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> isize {
+    let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if raw != 0 {
-        let state = unsafe { &*(raw as *const SharedWinLife) };
-        match msg {
-            WM_POWERBROADCAST => match w_param {
-                PBT_APMSUSPEND => {
-                    state.emit_suspend();
-                    return 1;
-                }
-                PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
-                    state.emit_resume();
-                    return 1;
-                }
-                _ => {}
-            },
-            WM_WTSSESSION_CHANGE => match w_param {
-                WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => {
-                    state.emit_session_locked();
-                    return 0;
-                }
-                WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => {
-                    state.emit_session_unlocked();
-                    return 0;
-                }
-                _ => {}
-            },
+        let st = &*(raw as *const SharedWinLife);
+        match (msg, wp) {
+            (WM_POWERBROADCAST, PBT_APMSUSPEND) => {
+                st.emit_suspend();
+                return 1;
+            }
+            (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => {
+                st.life_pusher.set_system_awake(true);
+                return 1;
+            }
+            (
+                WM_WTSSESSION_CHANGE,
+                WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT,
+            ) => {
+                st.life_pusher.set_session_unlocked(false);
+                return 0;
+            }
+            (
+                WM_WTSSESSION_CHANGE,
+                WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT,
+            ) => {
+                st.life_pusher.set_session_unlocked(true);
+                return 0;
+            }
             _ => {}
         }
     }
-    unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
+    DefWindowProcW(hwnd, msg, wp, lp)
 }
 
 struct MonitorThread {
@@ -368,57 +292,53 @@ impl Drop for MonitorThread {
     }
 }
 
-/// Runs the Win32 life message loop, removing `low_mem` from `MsgWaitForMultipleObjects` for
-/// `cooldown` after each signalled report so a continuously signalled low-memory handle never
-/// busy-spins the monitor thread.
+/// Removes `low_mem` from `MsgWaitForMultipleObjects` for `cooldown` after each report so a
+/// continuously signalled low-memory handle never busy-spins the monitor thread (B.9).
 unsafe fn run_life_wait_loop(
     low_mem: Handle,
     cooldown: Duration,
     mut on_low_mem: impl FnMut(),
 ) -> u64 {
-    const PM_REMOVE: u32 = 1;
-    let mut msg: Msg = unsafe { std::mem::zeroed() };
-    let mut low_mem_resume_at: Option<Instant> = None;
-    let mut wait_calls: u64 = 0;
+    let mut msg: Msg = std::mem::zeroed();
+    let mut resume_at: Option<Instant> = None;
+    let mut wait_calls = 0u64;
     'outer: loop {
-        while unsafe { PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
+        while PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, 1) != 0 {
             if msg.message == WM_QUIT {
                 break 'outer;
             }
-            unsafe {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
         let now = Instant::now();
-        let (wait_low_mem, timeout_ms) = if low_mem.is_null() {
+        let (wait_low, timeout_ms) = if low_mem.is_null() {
             (false, INFINITE)
-        } else if let Some(resume_at) = low_mem_resume_at {
-            if now >= resume_at {
-                low_mem_resume_at = None;
+        } else if let Some(at) = resume_at {
+            if now >= at {
+                resume_at = None;
                 (true, INFINITE)
             } else {
-                let rem = resume_at.saturating_duration_since(now);
-                let ms = (rem.as_millis().min(u128::from(INFINITE - 1)) as u32).max(1);
+                let ms = (at
+                    .saturating_duration_since(now)
+                    .as_millis()
+                    .min(u128::from(INFINITE - 1)) as u32)
+                    .max(1);
                 (false, ms)
             }
         } else {
             (true, INFINITE)
         };
         wait_calls += 1;
-        let wait = unsafe {
-            if wait_low_mem {
-                let handles = [low_mem];
-                MsgWaitForMultipleObjects(1, handles.as_ptr(), 0, timeout_ms, QS_ALLINPUT)
-            } else {
-                MsgWaitForMultipleObjects(0, ptr::null(), 0, timeout_ms, QS_ALLINPUT)
-            }
+        let wait = if wait_low {
+            MsgWaitForMultipleObjects(1, &low_mem, 0, timeout_ms, QS_ALLINPUT)
+        } else {
+            MsgWaitForMultipleObjects(0, ptr::null(), 0, timeout_ms, QS_ALLINPUT)
         };
-        if wait_low_mem && wait == WAIT_OBJECT_0 {
-            low_mem_resume_at = Some(Instant::now() + cooldown);
+        if wait_low && wait == WAIT_OBJECT_0 {
+            resume_at = Some(Instant::now() + cooldown);
             on_low_mem();
         } else if wait == WAIT_TIMEOUT {
-            low_mem_resume_at = None;
+            resume_at = None;
         }
     }
     wait_calls
@@ -429,12 +349,12 @@ fn start_windows_life_monitor(shared: Arc<SharedWinLife>) -> Option<MonitorThrea
     let handle = thread::Builder::new()
         .name("exact-win-life".into())
         .spawn(move || unsafe {
-            let instance = GetModuleHandleW(ptr::null());
-            let class_name = ensure_message_class(instance);
+            let inst = GetModuleHandleW(ptr::null());
+            let cls = ensure_message_class(inst);
             let title = to_wide("ExactLifeMonitor");
             let hwnd = CreateWindowExW(
                 0,
-                class_name.as_ptr(),
+                cls.as_ptr(),
                 title.as_ptr(),
                 0,
                 0,
@@ -443,34 +363,38 @@ fn start_windows_life_monitor(shared: Arc<SharedWinLife>) -> Option<MonitorThrea
                 0,
                 HWND_MESSAGE,
                 ptr::null_mut(),
-                instance,
+                inst,
                 ptr::null_mut(),
             );
             if hwnd.is_null() {
                 let _ = tx.send(0);
                 return;
             }
-            let raw_state = Arc::as_ptr(&shared) as isize;
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw_state);
-
-            let wts_ok = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != 0;
-            let mut power_reg: Handle = ptr::null_mut();
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, Arc::as_ptr(&shared) as isize);
+            let wts_ok = WTSRegisterSessionNotification(hwnd, 0) != 0;
+            let mut power_reg = ptr::null_mut();
             let power_fns = load_power_notify_fns();
-            if let Some(fns) = power_fns {
-                let _ = (fns.register)(DEVICE_NOTIFY_WINDOW_HANDLE, hwnd, &mut power_reg);
+            if let Some((reg, _)) = power_fns {
+                let _ = reg(0, hwnd, &mut power_reg);
             }
-            let low_mem = CreateMemoryResourceNotification(LOW_MEMORY_RESOURCE_NOTIFICATION);
+            let low_mem = CreateMemoryResourceNotification(0);
             let _ = tx.send(hwnd as isize);
-
-            let _ = run_life_wait_loop(low_mem, LOW_MEMORY_COOLDOWN, || shared.emit_low_memory());
-
+            let _ = run_life_wait_loop(low_mem, LOW_MEMORY_COOLDOWN, || {
+                shared.life_pusher.push_event(
+                    None,
+                    LifeEvent {
+                        kind: abi::life_kind::MEMORY_WARNING,
+                        task_id: 0,
+                    },
+                );
+            });
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             if !low_mem.is_null() {
                 CloseHandle(low_mem);
             }
-            if let Some(fns) = power_fns {
+            if let Some((_, unreg)) = power_fns {
                 if !power_reg.is_null() {
-                    let _ = (fns.unregister)(power_reg);
+                    let _ = unreg(power_reg);
                 }
             }
             if wts_ok {
@@ -491,8 +415,7 @@ fn start_windows_life_monitor(shared: Arc<SharedWinLife>) -> Option<MonitorThrea
     }
 }
 
-/// Per-session Windows lifecycle backend (session lock/unlock, suspend/resume, low memory,
-/// and `PowerCreateRequest` background execution guard) (P12).
+/// Per-session Windows lifecycle backend (P12).
 pub struct WindowsLifeBackend {
     app_id: String,
     shared: Arc<SharedWinLife>,
@@ -503,7 +426,7 @@ pub struct WindowsLifeBackend {
 impl WindowsLifeBackend {
     pub fn new(app_id: String, replies: Replies, life_pusher: DesktopLifePusher) -> Self {
         let shared = Arc::new(SharedWinLife {
-            tasks: Mutex::new(BTreeMap::new()),
+            tasks: Mutex::default(),
             replies,
             life_pusher,
         });
@@ -516,7 +439,6 @@ impl WindowsLifeBackend {
         }
     }
 
-    /// Returns the invisible `HWND_MESSAGE` handle for verifying session/power broadcast delivery.
     pub fn monitor_hwnd(&self) -> Option<isize> {
         self.monitor.as_ref().map(|m| m.hwnd)
     }
@@ -575,30 +497,22 @@ mod tests {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn CreateEventW(
-            attrs: *mut c_void,
-            manual_reset: i32,
-            initial_state: i32,
-            name: *const u16,
-        ) -> Handle;
+        fn CreateEventW(a: *mut c_void, manual: i32, init: i32, name: *const u16) -> Handle;
         fn GetCurrentThreadId() -> u32;
     }
-
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn PostThreadMessageW(thread_id: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
+        fn PostThreadMessageW(tid: u32, msg: u32, wp: usize, lp: isize) -> i32;
     }
 
     #[test]
     fn b9_signalled_low_mem_event_does_not_busy_spin() {
         let ev = unsafe { CreateEventW(ptr::null_mut(), 1, 1, ptr::null()) };
         assert!(!ev.is_null());
-        let ev_raw = ev as usize;
-        let emitted = Arc::new(AtomicUsize::new(0));
+        let (ev_raw, emitted) = (ev as usize, Arc::new(AtomicUsize::new(0)));
         let emitted_w = emitted.clone();
         let (tid_tx, tid_rx) = std::sync::mpsc::channel::<u32>();
         let handle = thread::spawn(move || unsafe {
-            // Force message queue creation before sending thread id.
             let mut msg: Msg = std::mem::zeroed();
             let _ = PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, 0);
             let _ = tid_tx.send(GetCurrentThreadId());
@@ -618,7 +532,7 @@ mod tests {
         assert_eq!(emitted.load(Ordering::SeqCst), 1);
         assert!(
             wait_calls <= 4,
-            "signalled low-memory handle busy-spun the monitor loop ({wait_calls} wait calls in 120 ms)"
+            "low-memory handle busy-spun ({wait_calls} wait calls in 120 ms)"
         );
     }
 }

@@ -1,6 +1,5 @@
 //! Response handling (`on_send_done`, pollable non-blocking reads, non-pollable `on_read_done`)
-//! and background disk completion (`handle_disk_done`) for Linux `libsoup-3.0` (LLP 1279 step 5b
-//! & step 5d B.21).
+//! and background disk completion (`handle_disk_done`) for Linux `libsoup-3.0` (B.21).
 
 use super::soup::{
     drain_cmd_queue, finish_entry_outside_borrow, pump_upload_demand, send_msg_outside_borrow,
@@ -57,9 +56,15 @@ fn submit_disk_or_fail(shared: &Arc<Shared>, id: u64, gen: u64, job: DiskJob) {
     }
 }
 
-/// Drives the next response read outside any `RefCell<WorkerState>` borrow: uses zero-`GTask`
-/// `GPollableInputStream` non-blocking reads when `can_poll(stream)` is true (#21), or owned
-/// `ReadCbCtx` `g_input_stream_read_async` otherwise (#5, #10).
+fn take_read_buf(entry: &mut InFlight) -> Vec<u8> {
+    let target = entry.read_buf_target;
+    let mut buf = entry.read_buf.take().unwrap_or_else(|| vec![0u8; target]);
+    if buf.len() != target {
+        buf.resize(target, 0);
+    }
+    buf
+}
+
 pub(super) fn begin_read_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
     let is_pollable = {
         let mut w = worker_cell(shared).borrow_mut();
@@ -94,14 +99,14 @@ fn begin_read_async_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
         {
             return;
         }
-        let target = entry.read_buf_target;
-        let mut buf = entry.read_buf.take().unwrap_or_else(|| vec![0u8; target]);
-        if buf.len() != target {
-            buf.resize(target, 0);
-        }
+        let buf = take_read_buf(entry);
         entry.read_in_flight = true;
-        let sr = unsafe { (api.g_object_ref)(entry.stream) };
-        let cr = unsafe { (api.g_object_ref)(entry.cancellable) };
+        let (sr, cr) = unsafe {
+            (
+                (api.g_object_ref)(entry.stream),
+                (api.g_object_ref)(entry.cancellable),
+            )
+        };
         w.reset_idle(api, id, gen);
         (sr, cr, buf)
     };
@@ -112,7 +117,6 @@ fn begin_read_async_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
         buf,
     });
     let (ptr_b, len_b) = (boxed.buf.as_mut_ptr().cast(), boxed.buf.len());
-    let ctx_ptr = Box::into_raw(boxed).cast();
     unsafe {
         (api.g_input_stream_read_async)(
             stream_ref,
@@ -121,7 +125,7 @@ fn begin_read_async_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
             G_PRIORITY_DEFAULT,
             cancel_ref,
             Some(on_read_done),
-            ctx_ptr,
+            Box::into_raw(boxed).cast(),
         );
         (api.g_object_unref)(stream_ref);
         (api.g_object_unref)(cancel_ref);
@@ -130,22 +134,23 @@ fn begin_read_async_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
 
 unsafe extern "C" fn destroy_cb_ctx(data: *mut c_void) {
     if !data.is_null() {
-        drop(unsafe { Box::from_raw(data.cast::<CbCtx>()) });
+        drop(Box::from_raw(data.cast::<CbCtx>()));
     }
 }
 
-unsafe extern "C" fn on_pollable_readable(_stream: *mut c_void, user_data: *mut c_void) -> c_int {
-    let cb = unsafe { &*user_data.cast::<CbCtx>() };
+unsafe extern "C" fn on_pollable_readable(_: *mut c_void, user_data: *mut c_void) -> c_int {
+    let cb = &*user_data.cast::<CbCtx>();
     let Some(shared) = cb.shared.upgrade() else {
         return 0;
     };
     drive_pollable_read(&shared, cb.id, cb.gen);
-    let keep = worker_cell(&shared)
-        .borrow()
-        .inflight
-        .get(&cb.id)
-        .is_some_and(|e| e.gen == cb.gen && !e.read_src.is_null());
-    c_int::from(keep)
+    c_int::from(
+        worker_cell(&shared)
+            .borrow()
+            .inflight
+            .get(&cb.id)
+            .is_some_and(|e| e.gen == cb.gen && !e.read_src.is_null()),
+    )
 }
 
 enum DataStep {
@@ -155,8 +160,6 @@ enum DataStep {
     Finish(InFlight, HopEvent),
 }
 
-/// Shared byte-processing step for both pollable and async reads: reuses `buf` on `InFlight`,
-/// copies exact `filled` bytes for small-chunk safety (#16), and respects `timed_out` (#11).
 fn process_read_bytes(
     shared: &Arc<Shared>,
     id: u64,
@@ -267,9 +270,7 @@ fn attach_pollable_watch_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64,
             )
         })
     };
-    let Some((ctx, sr, cr)) = attach else {
-        return;
-    };
+    let Some((ctx, sr, cr)) = attach else { return };
     let src = unsafe { (api.g_pollable_input_stream_create_source)(sr, cr) };
     unsafe {
         (api.g_object_unref)(sr);
@@ -293,14 +294,13 @@ fn attach_pollable_watch_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64,
     }
     let attached = {
         let mut w = worker_cell(shared).borrow_mut();
-        if let Some(entry) = w.get_gen_mut(id, gen) {
-            if entry.read_src.is_null() && !entry.timed_out {
-                entry.read_src = src;
-                unsafe { (api.g_source_attach)(src, ctx) };
-                true
-            } else {
-                false
-            }
+        if let Some(e) = w
+            .get_gen_mut(id, gen)
+            .filter(|e| e.read_src.is_null() && !e.timed_out)
+        {
+            e.read_src = src;
+            unsafe { (api.g_source_attach)(src, ctx) };
+            true
         } else {
             false
         }
@@ -313,9 +313,6 @@ fn attach_pollable_watch_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64,
     }
 }
 
-/// Non-blocking pollable read loop: drops `worker_cell` borrow before every GLib call (#5a),
-/// reuses `entry.read_buf` without allocating on `WOULD_BLOCK` (#16), coalesces immediately-ready
-/// TLS/H2 records, and yields at `G_PRIORITY_DEFAULT` after `MAX_READ_BURST_CHUNKS` (#12).
 fn drive_pollable_read(shared: &Arc<Shared>, id: u64, gen: u64) {
     {
         let mut w = worker_cell(shared).borrow_mut();
@@ -355,11 +352,7 @@ fn drive_pollable_read_inner(shared: &Arc<Shared>, id: u64, gen: u64) {
                 entry.disarm_read_src(api);
                 return;
             }
-            let target = entry.read_buf_target;
-            let mut buf = entry.read_buf.take().unwrap_or_else(|| vec![0u8; target]);
-            if buf.len() != target {
-                buf.resize(target, 0);
-            }
+            let buf = take_read_buf(entry);
             unsafe {
                 (
                     (api.g_object_ref)(entry.stream),
@@ -383,19 +376,17 @@ fn drive_pollable_read_inner(shared: &Arc<Shared>, id: u64, gen: u64) {
             };
             if n > 0 {
                 filled += n as usize;
-                continue;
-            }
-            if n == 0 {
+            } else if n == 0 {
                 hit_eof = true;
                 break;
-            }
-            if !err.is_null() && unsafe { (*err).code } == G_IO_ERROR_WOULD_BLOCK {
+            } else if !err.is_null() && unsafe { (*err).code } == G_IO_ERROR_WOULD_BLOCK {
                 unsafe { (api.g_error_free)(err) };
                 hit_wb = true;
                 break;
+            } else {
+                io_err = Some(take_gerror(api, err));
+                break;
             }
-            io_err = Some(take_gerror(api, err));
-            break;
         }
         unsafe {
             (api.g_object_unref)(stream_ref);
@@ -456,10 +447,6 @@ fn drive_pollable_read_inner(shared: &Arc<Shared>, id: u64, gen: u64) {
 }
 
 fn finish_eof_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
-    enum EofStep {
-        Commit(DiskJob),
-        Finish(InFlight, HopEvent),
-    }
     let step = {
         let mut w = worker_cell(shared).borrow_mut();
         let Some(entry) = w.get_gen_mut(id, gen) else {
@@ -468,52 +455,52 @@ fn finish_eof_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
         entry.read_in_flight = false;
         entry.disarm_read_src(shared.api);
         if entry.timed_out {
-            EofStep::Finish(
+            Err((
                 w.remove_gen(id, gen).unwrap(),
                 HopEvent::Failed(timeout_err()),
-            )
+            ))
         } else if entry
             .expected_len
             .is_some_and(|exp| exp != entry.received_bytes)
         {
-            EofStep::Finish(
+            Err((
                 w.remove_gen(id, gen).unwrap(),
                 HopEvent::Failed(HopError::new(
                     NetErrorKind::NoConnection,
                     "Connection terminated unexpectedly",
                 )),
-            )
+            ))
         } else {
             match &mut entry.dest {
                 DestMode::Stream {
                     pending_eof_chunk, ..
                 } => {
                     let bytes = pending_eof_chunk.take().unwrap_or_default();
-                    EofStep::Finish(
+                    Err((
                         w.remove_gen(id, gen).unwrap(),
                         HopEvent::Chunk { bytes, done: true },
-                    )
+                    ))
                 }
                 DestMode::File { staging, .. } => match staging.take() {
                     Some(sf) => {
                         entry.disk_in_flight = true;
-                        EofStep::Commit(DiskJob::CommitStaging {
+                        Ok(DiskJob::CommitStaging {
                             id,
                             gen,
                             staging: sf,
                         })
                     }
-                    None => EofStep::Finish(
+                    None => Err((
                         w.remove_gen(id, gen).unwrap(),
                         HopEvent::FileDone { bytes_written: 0 },
-                    ),
+                    )),
                 },
             }
         }
     };
     match step {
-        EofStep::Commit(job) => submit_disk_or_fail(shared, id, gen, job),
-        EofStep::Finish(entry, ev) => finish_entry_outside_borrow(shared, entry, Some(ev)),
+        Ok(job) => submit_disk_or_fail(shared, id, gen, job),
+        Err((entry, ev)) => finish_entry_outside_borrow(shared, entry, Some(ev)),
     }
 }
 
@@ -521,7 +508,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
     let api = shared.api;
     match res {
         DiskResult::OpenedUpload(open_res) => {
-            let next: Result<(*mut c_void, *mut c_void, bool), (InFlight, HopError)> = {
+            let next = {
                 let mut w = worker_cell(shared).borrow_mut();
                 let Some(entry) = w.get_gen_mut(id, gen) else {
                     if let Ok((f, _, _)) = open_res {
@@ -538,15 +525,14 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                 } else {
                     let attached = open_res
                         .map_err(|why| HopError::new(NetErrorKind::InvalidInput, why))
-                        .and_then(|(file, upload_len, _)| {
-                            let on_drain = shared.make_upload_drain_notifier(id, gen);
+                        .and_then(|(file, len, _)| {
                             attach_opened_file_body(
                                 api,
                                 entry.msg,
                                 file,
-                                upload_len,
+                                len,
                                 entry.report_progress,
-                                on_drain,
+                                shared.make_upload_drain_notifier(id, gen),
                             )
                         });
                     match attached {
@@ -571,7 +557,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
             };
             match next {
                 Err((entry, err)) => {
-                    finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)));
+                    finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)))
                 }
                 Ok((msg_ref, cancel_ref, pump)) => {
                     send_msg_outside_borrow(shared, id, gen, msg_ref, cancel_ref);
@@ -598,7 +584,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     file: slot,
                     disk_read_in_flight,
                     remaining,
-                    buf: spare_buf,
+                    buf: spare,
                 }) = entry.upload.as_mut()
                 {
                     *disk_read_in_flight = false;
@@ -618,7 +604,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                                 *slot = Some(file);
                             }
                             mem.push_chunk(buf[..n].to_vec(), eof);
-                            *spare_buf = buf;
+                            *spare = buf;
                             w.reset_idle(api, id, gen);
                             (None, None)
                         }
@@ -676,12 +662,12 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     }
                 });
             if let Some((entry, dl_prog, final_event)) = done {
-                if let Some((done_b, total)) = dl_prog {
+                if let Some((bytes_done, bytes_total)) = dl_prog {
                     if shared.is_live(id, gen) {
                         (entry.on_event)(HopEvent::Progress {
                             upload: false,
-                            bytes_done: done_b,
-                            bytes_total: total,
+                            bytes_done,
+                            bytes_total,
                         });
                     }
                 }
@@ -720,13 +706,13 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
             };
             match fail {
                 Some((entry, err)) => {
-                    finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)));
+                    finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)))
                 }
                 None => begin_read_outside_borrow(shared, id, gen),
             }
         }
         DiskResult::WroteStaging { staging, buf, res } => {
-            let next: Result<Option<(OnHopEvent, u64, Option<u64>)>, (InFlight, HopError)> = {
+            let next = {
                 let mut w = worker_cell(shared).borrow_mut();
                 let Some(entry) = w.get_gen_mut(id, gen) else {
                     shared.drop_staging_off_loop(staging);
@@ -744,7 +730,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                         HopError::new(NetErrorKind::Other, why),
                     ))
                 } else {
-                    let (written, expected_len, report_progress) =
+                    let (written, expected_len, rp) =
                         (staging.written(), entry.expected_len, entry.report_progress);
                     let mut prog = None;
                     if let DestMode::File {
@@ -757,7 +743,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     {
                         *slot = Some(staging);
                         *wslot = written;
-                        if report_progress
+                        if rp
                             && (written.saturating_sub(*last_prog_bytes) >= PROGRESS_MIN_BYTES
                                 || last_prog_at.elapsed() >= PROGRESS_MIN_INTERVAL)
                         {
@@ -771,15 +757,15 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
             };
             match next {
                 Err((entry, err)) => {
-                    finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)));
+                    finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)))
                 }
                 Ok(prog) => {
-                    if let Some((on_event, done, total)) = prog {
+                    if let Some((on_event, bytes_done, bytes_total)) = prog {
                         if shared.is_live(id, gen) {
                             on_event(HopEvent::Progress {
                                 upload: false,
-                                bytes_done: done,
-                                bytes_total: total,
+                                bytes_done,
+                                bytes_total,
                             });
                         }
                     }
@@ -797,58 +783,47 @@ pub(super) unsafe extern "C" fn on_send_done(
     result: *mut c_void,
     user_data: *mut c_void,
 ) {
-    let cb = unsafe { Box::from_raw(user_data.cast::<CbCtx>()) };
+    let cb = Box::from_raw(user_data.cast::<CbCtx>());
     let Some(shared) = cb.shared.upgrade() else {
         return;
     };
     let api = shared.api;
     let mut err: *mut GError = ptr::null_mut();
-    let stream = unsafe { (api.soup_session_send_finish)(session, result, &mut err) };
-
+    let stream = (api.soup_session_send_finish)(session, result, &mut err);
     if !err.is_null() {
         let (kind, detail) = take_gerror(api, err);
         if !stream.is_null() {
-            unsafe { (api.g_object_unref)(stream) };
+            (api.g_object_unref)(stream);
         }
         finish_with_error(&shared, cb.id, cb.gen, kind, detail);
         return;
     }
-
-    // Check `can_poll` per instance outside any borrow (#21).
     let stream_is_pollable = !stream.is_null()
-        && unsafe {
-            (api.g_type_check_instance_is_a)(stream, (api.g_pollable_input_stream_get_type)()) != 0
-                && (api.g_pollable_input_stream_can_poll)(stream) != 0
-        };
+        && (api.g_type_check_instance_is_a)(stream, (api.g_pollable_input_stream_get_type)()) != 0
+        && (api.g_pollable_input_stream_can_poll)(stream) != 0;
 
     let head = {
         let mut w = worker_cell(&shared).borrow_mut();
         let Some(entry) = w.get_gen_mut(cb.id, cb.gen) else {
             if !stream.is_null() {
-                unsafe { (api.g_object_unref)(stream) };
+                (api.g_object_unref)(stream);
             }
             return;
         };
         if entry.timed_out {
             if !stream.is_null() {
-                unsafe { (api.g_object_unref)(stream) };
+                (api.g_object_unref)(stream);
             }
             Err(w.remove_gen(cb.id, cb.gen).unwrap())
         } else {
             if entry.upload.is_none() {
                 entry.disconnect_signals(api);
             }
-            let status = unsafe { (api.soup_message_get_status)(entry.msg) } as u16;
+            let status = (api.soup_message_get_status)(entry.msg) as u16;
             let mut headers = Vec::new();
-            let resp_headers = unsafe { (api.soup_message_get_response_headers)(entry.msg) };
-            if !resp_headers.is_null() {
-                unsafe {
-                    (api.soup_message_headers_foreach)(
-                        resp_headers,
-                        collect_header,
-                        (&raw mut headers).cast(),
-                    );
-                }
+            let rh = (api.soup_message_get_response_headers)(entry.msg);
+            if !rh.is_null() {
+                (api.soup_message_headers_foreach)(rh, collect_header, (&raw mut headers).cast());
             }
             entry.expected_len = (!entry.head)
                 .then(|| declared_length(status, &headers))
@@ -858,29 +833,26 @@ pub(super) unsafe extern "C" fn on_send_done(
                 Some(n) => (n as usize).min(STREAM_READ_BUF),
                 None => INITIAL_READ_BUF,
             };
-            let final_up_prog = entry.report_progress.then_some(()).and_then(|()| {
-                entry.direct_upload_total.and_then(|total| {
-                    (entry.direct_upload_prog_bytes < total).then(|| {
-                        entry.direct_upload_prog_bytes = total;
-                        total
-                    })
-                })
-            });
+            let final_up = entry
+                .report_progress
+                .then_some(())
+                .and_then(|()| entry.direct_upload_total)
+                .filter(|&tot| entry.direct_upload_prog_bytes < tot)
+                .inspect(|&tot| entry.direct_upload_prog_bytes = tot);
             let on_event = entry.on_event.clone();
             w.reset_idle(api, cb.id, cb.gen);
-            Ok((on_event, status, headers, final_up_prog))
+            Ok((on_event, status, headers, final_up))
         }
     };
 
-    let (on_event, status, headers, final_up_prog) = match head {
+    let (on_event, status, headers, final_up) = match head {
         Err(entry) => {
             finish_entry_outside_borrow(&shared, entry, Some(HopEvent::Failed(timeout_err())));
             return;
         }
         Ok(v) => v,
     };
-
-    if let Some(total) = final_up_prog {
+    if let Some(total) = final_up {
         if shared.is_live(cb.id, cb.gen) {
             on_event(HopEvent::Progress {
                 upload: true,
@@ -892,10 +864,9 @@ pub(super) unsafe extern "C" fn on_send_done(
     if shared.is_live(cb.id, cb.gen) {
         on_event(HopEvent::Head { status, headers });
     }
-
     if !shared.is_live(cb.id, cb.gen) {
         if !stream.is_null() {
-            unsafe { (api.g_object_unref)(stream) };
+            (api.g_object_unref)(stream);
         }
         if let Some(mut e) = worker_cell(&shared).borrow_mut().remove_gen(cb.id, cb.gen) {
             e.cleanup(&shared);
@@ -908,18 +879,17 @@ pub(super) unsafe extern "C" fn on_send_done(
         Disk(DiskJob),
         Finish(InFlight, HopEvent),
     }
-
-    let post_head = {
+    let post = {
         let mut w = worker_cell(&shared).borrow_mut();
         let Some(entry) = w.get_gen_mut(cb.id, cb.gen) else {
             if !stream.is_null() {
-                unsafe { (api.g_object_unref)(stream) };
+                (api.g_object_unref)(stream);
             }
             return;
         };
         if entry.timed_out {
             if !stream.is_null() {
-                unsafe { (api.g_object_unref)(stream) };
+                (api.g_object_unref)(stream);
             }
             PostHead::Finish(
                 w.remove_gen(cb.id, cb.gen).unwrap(),
@@ -928,7 +898,7 @@ pub(super) unsafe extern "C" fn on_send_done(
         } else if let DestMode::File { path, .. } = &entry.dest {
             if !(200..300).contains(&status) {
                 if !stream.is_null() {
-                    unsafe { (api.g_object_unref)(stream) };
+                    (api.g_object_unref)(stream);
                 }
                 PostHead::Finish(
                     w.remove_gen(cb.id, cb.gen).unwrap(),
@@ -967,8 +937,7 @@ pub(super) unsafe extern "C" fn on_send_done(
             PostHead::Read
         }
     };
-
-    match post_head {
+    match post {
         PostHead::Read => begin_read_outside_borrow(&shared, cb.id, cb.gen),
         PostHead::Disk(job) => submit_disk_or_fail(&shared, cb.id, cb.gen, job),
         PostHead::Finish(entry, ev) => finish_entry_outside_borrow(&shared, entry, Some(ev)),
@@ -980,16 +949,14 @@ unsafe extern "C" fn on_read_done(
     result: *mut c_void,
     user_data: *mut c_void,
 ) {
-    let cb = unsafe { Box::from_raw(user_data.cast::<ReadCbCtx>()) };
+    let cb = Box::from_raw(user_data.cast::<ReadCbCtx>());
     let Some(shared) = cb.shared.upgrade() else {
         return;
     };
-    let api = shared.api;
     let mut err: *mut GError = ptr::null_mut();
-    let n = unsafe { (api.g_input_stream_read_finish)(stream, result, &mut err) };
-
+    let n = (shared.api.g_input_stream_read_finish)(stream, result, &mut err);
     if n < 0 || !err.is_null() {
-        let (kind, detail) = take_gerror(api, err);
+        let (kind, detail) = take_gerror(shared.api, err);
         finish_with_error(&shared, cb.id, cb.gen, kind, detail);
         return;
     }
