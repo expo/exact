@@ -59,7 +59,7 @@ component App:
     let template = regions["templates"]["second"].as_str().unwrap();
     for path in ["routes/1.html", template.trim_start_matches('/')] {
         let script = fs::read_to_string(dir.path().join("out").join(path)).unwrap();
-        assert!(script.contains("'data-exact-control'"), "{path}");
+        assert!(script.contains("'data-exact-control-"), "{path}");
     }
 }
 

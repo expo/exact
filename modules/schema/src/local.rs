@@ -1099,7 +1099,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
-        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows"),
+        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows" | "linux"),
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")

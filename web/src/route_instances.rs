@@ -164,6 +164,25 @@ pub(crate) fn instances(
         };
         runtime.patch("function routeLocal(slot,key){", signature)?;
         runtime.patch("{value:read()[slot]}", value)?;
+        let rows = plan.facts.local_rows.borrow();
+        if !rows.is_empty() {
+            // Comparing inputs can read even hidden fields. Share the defaults
+            // until a write needs a private cell. A snapshot copies the owner
+            // shallowly, so each write must replace its cell.
+            runtime.patch(signature, "function routeEntry(slot,key,init){")?;
+            runtime.patch("routeLocal(slot,key)", "routeLocal(slot,key,null,true)")?;
+            runtime.push_str("const localRows={");
+            for (slot, owner) in rows.iter() {
+                runtime.push_str(&format!("{slot}:[{owner},{{value:s{slot}}}],"));
+            }
+            runtime.push_str(concat!(
+                "};function routeLocal(slot,key,init,write){const cell=localRows[slot];",
+                "if(!cell)return routeEntry(slot,key,init);",
+                "const row=routeEntry(cell[0],key,()=>null);",
+                "const field=row[slot]||cell[1];",
+                "return write?row[slot]={...field}:field;}"
+            ));
+        }
     }
     if !plan.component_def_timers.is_empty() {
         let mounts = crate::component_factories::mounts_tasks(plan, slots);

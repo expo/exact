@@ -143,7 +143,7 @@ impl Colours<'_> {
                 let of = |own: [u32; 2]| (self.of)(ink.node, Use::Line, 0, own);
                 [ink.under, ink.through] = [ink.under, ink.through].map(|own| own.and_then(of));
             }
-            if let Some(gradient) = &mut decor.gradient {
+            for gradient in &mut decor.gradients {
                 let [light, dark] = &mut gradient.stops;
                 for ((_, light), (_, dark)) in light.iter_mut().zip(dark) {
                     put([light, dark], |own| pair(Use::Own, 0, own))?;

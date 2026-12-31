@@ -732,7 +732,7 @@ fn each_split_route_publishes_what_its_view_uses() {
         "  resource viewport = exactViewport() as shape Window\n",
         "        text \"Pointer\" color=(viewport.pointer == \"coarse\" ? \"red\" : \"blue\")\n        button \"Tool\" appearance=\"none\" class=Tool\n",
     ));
-    assert!(hover.contains("'data-exact-control'"));
+    assert!(hover.contains("'data-exact-control-"));
     assert!(hover.contains("'data-exact-pointer'"));
     // Restoration and focus both require complete rows.
     template(&two_pages(

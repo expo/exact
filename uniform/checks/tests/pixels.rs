@@ -114,6 +114,12 @@ const OWN: &[Own] = &[
         size: [200, 192],
         moved: &[],
     },
+    Own {
+        name: "washes",
+        page: "washes",
+        size: [200, 304],
+        moved: &[],
+    },
     fade("fade", &[]),
     fade("fade-end", &[[0; 2], [0, -41]]),
     shade("shade", &[]),
@@ -618,6 +624,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     shadows: page.shadows.clone(),
                     borders: page.borders.clone(),
                     shades: page.shades.clone(),
+                    washes: page.washes.clone(),
                     groups: page.groups.clone(),
                     ..Page::default()
                 },

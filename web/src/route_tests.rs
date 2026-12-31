@@ -761,15 +761,15 @@ fn static_documents_carry_only_their_rendered_control_paint() {
     assert!(!page("index.html").contains(":hover{"));
     let links = page("links/index.html");
     let markers: Vec<_> = links
-        .split(" data-exact-control=\"")
+        .split(" data-exact-control-")
         .skip(1)
-        .map(|tail| tail.split_once('"').unwrap().0)
+        .map(|tail| tail.split_once([' ', '>']).unwrap().0)
         .collect();
     assert_eq!(markers.len(), 3);
     assert_eq!(markers[0], markers[1]);
     assert_ne!(markers[0], markers[2]);
     for marker in markers {
-        assert!(links.contains(&format!(r#"[data-exact-control="{marker}"]"#)));
+        assert!(links.contains(&format!("[data-exact-control-{marker}]")));
     }
     let rules: Vec<_> = links
         .split(":hover{")
@@ -800,7 +800,7 @@ fn scripted_documents_carry_the_paint_of_controls_shown_later() {
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert_eq!(html.matches(":hover{").count(), 2, "{html}");
     // The hidden card and both linked cards use one selector. The notice has its own.
-    assert_eq!(html.matches("[data-exact-control=").count(), 2, "{html}");
+    assert_eq!(html.matches("[data-exact-control-").count(), 2, "{html}");
 }
 
 /// Buttons that the script creates later print the numbers that the page's rules name. Two that look
@@ -828,7 +828,7 @@ fn scripted_controls_share_a_number_unless_a_child_names_them() {
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     let buttons: Vec<_> = html
         .split("type:\"button\",")
-        .filter_map(|rest| rest.split_once("'data-exact-control':'").map(|(_, id)| id))
+        .filter_map(|rest| rest.split_once("'data-exact-control-").map(|(_, id)| id))
         .map(|rest| rest.split_once('\'').unwrap().0)
         .collect();
     let [first, second, plain, same, red, also_red, yellow] = buttons[..] else {
@@ -840,7 +840,7 @@ fn scripted_controls_share_a_number_unless_a_child_names_them() {
     assert_ne!(red, yellow);
     assert_eq!(html.matches("[data-exact-press-").count(), 4);
     for number in buttons {
-        assert!(html.contains(&format!(r#"[data-exact-control="{number}"]"#)));
+        assert!(html.contains(&format!("[data-exact-control-{number}]")));
     }
 }
 

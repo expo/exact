@@ -281,6 +281,47 @@ For an app with a collection, add `origin` to the features, and for one with an 
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
 
+## Open at login
+
+Run `exact module install login-item` in the app directory. This app offers the setting in the menu of its panel icon:
+
+```contract
+use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
+
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  mutation opened as shape bool
+  action show:
+    focus()
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  action settings:
+    send opened = openLoginItemSettings()
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" title="Utility is running" popovertarget="tools" press=show:
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        if current(login):
+          button press=toggle popovertarget="tools" popovertargetaction="hide" aria-checked=login.enabled:
+            text "Open at login"
+      if current(login) && login.launchedAtLogin:
+        text "Started with your session"
+      if failed(saved):
+        button "Startup settings" press=settings
+```
+
+`setLoginItem` needs a press, in the window or in the menu of the icon. It writes `autostart/<app id>.desktop` in `$XDG_CONFIG_HOME`, which is `.config` in the home folder by default. This [XDG Autostart](https://specifications.freedesktop.org/autostart-spec/latest/) entry starts the executable that is running. `login.enabled` follows the file, so it also changes when the person turns the app off in the desktop's settings.
+
+- `login.launchedAtLogin` stays true for as long as an app that the login started runs. The app's window opens at login too.
+- After the app is removed, the desktop skips its entry. If you move the executable, turn the setting on again.
+- If another copy of the app with the same id opens at login, the stream and `setLoginItem` fail. Turn the setting off in that copy first.
+- `openLoginItemSettings()` opens the list of startup apps on GNOME, KDE Plasma, Cinnamon, MATE and Xfce. It fails if the desktop has no such program, for example on a GNOME without Tweaks.
+- In a Flatpak, `setLoginItem` asks the [Background portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Background.html). It fails if the portal refuses. The sandbox hides the desktop's own settings, so `login.enabled` then shows what the app set last.
+
+An app with a collection cannot use the package on Linux.
+
 ## Show a sidebar
 
 An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `aside toolbarPlacement="sidebar"` needs presenters with the `custom-sidebar` feature. Install the core presenters again with it:
