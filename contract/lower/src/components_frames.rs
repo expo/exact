@@ -191,14 +191,14 @@ pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
 /// Return whether the body needs a frame, and what each retained use must bind its bare
 /// `action` props to. `draws` tells that the host can draw an `svg` that reads the call, and
 /// `scrolled` that a scroller of the body can hold its `children`, and `placed` that the host can
-/// read them at one place.
+/// read them at one place. `popover` keeps a part of a native popover in the body of its page.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     (types, ct): (&Types, &ComponentTypes),
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, draws, scrolled, placed): (bool, bool, bool, bool, bool),
+    (keyed, strict, draws, scrolled, placed, popover): (bool, bool, bool, bool, bool, bool),
     tied: &BTreeSet<&str>,
     views: &BTreeMap<String, crate::DeclaredView>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
@@ -233,6 +233,10 @@ pub(crate) fn framed_candidate<'a>(
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
                 && framed_statements(&a.body, c, &action_props, tied.contains(c.name.as_str()))
+                && !(popover
+                    && contract_syntax::inline::any_command(&a.body, &|name, _| {
+                        PLACED_COMMANDS.contains(&name)
+                    }))
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -248,7 +252,10 @@ pub(crate) fn framed_candidate<'a>(
     let mut saw_framed_feature =
         !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
-    let grouped = grouped_sections(c);
+    if popover && has_status(c) {
+        return Err("popover-part");
+    }
+    let grouped = !popover && grouped_sections(c);
     let mut scrolls = false;
     let mut placed_views = false;
     let mut pending: Vec<_> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
@@ -823,6 +830,16 @@ fn supplied(
     let event = contract_syntax::typed_event(event, control);
     contract_analyze::handler_accepts(event, args.len(), &params).then_some(params)
 }
+
+/// The commands that keep a body with a part of a native popover inline.
+const PLACED_COMMANDS: &[&str] = &[
+    "copyText",
+    "hidePopover",
+    "preventDefault",
+    "scrollIntoView",
+    "showPopover",
+    "stopPropagation",
+];
 
 fn framed_statements(
     stmts: &[Stmt],

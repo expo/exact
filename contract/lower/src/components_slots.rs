@@ -20,6 +20,8 @@ pub(crate) struct Scrolled<'a> {
     repeated: BTreeSet<&'a str>,
     positioned: BTreeSet<&'a str>,
     windows: std::cell::OnceCell<BTreeSet<&'a str>>,
+    /// In a native build, those that hold a part of a popover, also in the `children` of a call.
+    popovers: BTreeSet<&'a str>,
     file: &'a File,
 }
 
@@ -65,8 +67,17 @@ impl<'a> Scrolled<'a> {
             repeated,
             positioned,
             windows: std::cell::OnceCell::new(),
+            popovers: if native {
+                popovers(file)
+            } else {
+                BTreeSet::new()
+            },
             file,
         }
+    }
+
+    pub(crate) fn has_popover(&self, name: &str) -> bool {
+        self.popovers.contains(name)
     }
 
     pub(crate) fn in_sized_box(&self, name: &str) -> bool {
@@ -101,13 +112,14 @@ impl<'a> Scrolled<'a> {
         if !self.scrollers.contains(name) {
             return false;
         }
+        let swipe = children.iter().any(crate::swipe_rows::says);
         if Node::walk(children).any(windowed)
             || self.repeated.contains(name) && Node::walk(children).any(positioned)
+            || self.has_popover(name) && (self.sectioned(name, children) || swipe)
         {
             return true;
         }
         let sectioned = self.sectioned(name, children);
-        let swipe = children.iter().any(crate::swipe_rows::says);
         if !sectioned && !swipe {
             return false;
         }
@@ -122,6 +134,46 @@ impl<'a> Scrolled<'a> {
         }
         let places = places(c, components, &|name| style_of(self.file, name));
         places.is_empty() || !(places.iter().all(|p| p.rows) || places.iter().all(|p| p.cards))
+    }
+}
+
+/// The components with a popover, a control that opens one, or an element that one can stand
+/// beside, and those with such a part in the `children` of a call or in a component they call.
+/// UIKit resolves a popover, its control and its source in the body that holds all three.
+fn popovers(file: &File) -> BTreeSet<&str> {
+    let places = |name: &str, args: &[Expr]| {
+        matches!(name, "showPopover" | "togglePopover") && args.len() > 1
+    };
+    let mut actions = file.components.iter().flat_map(|c| &c.actions);
+    let sourced = actions.any(|a| contract_syntax::inline::any_command(&a.body, &places));
+    let part = |a: &Attr| match a.name.as_str() {
+        "anchor-name" | "commandfor" | "contextPopover" | "interestfor" | "popover"
+        | "popovertarget" => true,
+        "id" => sourced,
+        _ => false,
+    };
+    let mut found = holding(&file.components, |c| {
+        Node::walk(&c.view).any(|n| attrs_of(n).any(part))
+    });
+    loop {
+        let before = found.len();
+        for c in &file.components {
+            for n in Node::walk(&c.view) {
+                let Node::Use { name, children, .. } = n else {
+                    continue;
+                };
+                if Node::walk(children).any(|n| match n {
+                    Node::Use { name, .. } => found.contains(name.as_str()),
+                    Node::Children { .. } => found.contains(c.name.as_str()),
+                    n => attrs_of(n).any(part),
+                }) {
+                    found.insert(name);
+                }
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
     }
 }
 

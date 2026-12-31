@@ -836,7 +836,7 @@ component Jump(label: string, target: string):
     button label press=go appearance="none"
 ```
 
-The same rule applies to `copyText`, `showPopover` and `hidePopover`. On iOS, give each use a literal popover ID and, if you supply a source, a literal source ID. A local handler can call `preventDefault()` or `stopPropagation()` for its own event. A component with a literal `role="status"` can share outside a header.
+The same rule applies to `copyText`, `showPopover` and `hidePopover`. On iOS, write a literal popover ID, and a literal ID for any source, at each use of the component whose action opens or hides the popover. iOS refuses an ID that the action builds from a template or that another component passes on. Give a source its ID outside the component. A local handler can call `preventDefault()` or `stopPropagation()` for its own event. A component with a literal `role="status"` can share outside a header. On native hosts, a component that has one of these commands or a `status` gets a copy at each use if it, or the content of a use, also holds a popover, a control that opens one such as `popovertarget`, or an element that a popover can stand beside.
 
 ### provide and inject
 
@@ -908,7 +908,7 @@ component Panel(title: string):
         children
 ```
 
-A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. A grouped list can also share when it is the whole view, supplies its own sections of text rows and sits outside a route.
+A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. A grouped list can also share when it is the whole view, supplies its own sections of text rows and sits outside a route.
 
 A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
