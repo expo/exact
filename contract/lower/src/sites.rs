@@ -238,8 +238,8 @@ pub struct Sites {
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Option<String>)>,
     /// A grip that offers both copy and move.
     pub reorder_copy: Option<Span>,
-    /// The `files=` of each `DataTransfer`, for a host that starts no drags.
-    pub drag_files: Vec<Span>,
+    /// Each file list and the optional public field offered with it.
+    pub drag_files: Vec<(Span, Option<&'static str>)>,
     /// What the source says about the paths in them.
     pub drag_paths: Vec<DragPath>,
     /// The rows that a press gives a named child, for the hosts that leave them out.
