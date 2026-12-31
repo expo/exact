@@ -419,6 +419,12 @@ fn selection_keys(button: &Button) {
         }
         let current = keys.widget().unwrap();
         let parent = current.parent().unwrap();
+        if current.accessible_role() == Ar::Radio
+            && std::iter::successors(Some(parent.clone()), WidgetExt::parent)
+                .any(|w| w.accessible_role() == Ar::RadioGroup)
+        {
+            return glib::Propagation::Proceed;
+        }
         let mut next = current.clone();
         loop {
             let sibling = if forward {
@@ -585,6 +591,11 @@ pub(super) mod history;
 impl Native {
     pub(super) fn hidden(&self) -> bool {
         self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
+    }
+
+    /// Whether other controls can be inside this one.
+    pub fn holds(&self) -> bool {
+        self.content.is_some() || self.scroll.is_some() || self.widget.is::<Fixed>()
     }
 
     pub fn container(&self) -> &Fixed {
@@ -1178,7 +1189,7 @@ impl Native {
         }
         #[cfg(feature = "videos")]
         if let Some(view) = w.downcast_ref::<video::View>() {
-            view.apply(c);
+            view.apply(c, sources);
         }
         #[cfg(feature = "uniform")]
         class(uniform::DRAWN, drawn);

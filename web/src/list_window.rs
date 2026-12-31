@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_window_lazy.rs"]
 mod lazy;
-pub(crate) use lazy::lazy_parent;
+pub(crate) use lazy::{lazy_parent, wire_recycling};
 mod runtime;
 pub(crate) use runtime::{runtime, Adoption, PREVIEW};
 
@@ -1077,7 +1077,8 @@ macro_rules! window_flags {
             $($vis $field: bool,)+
             pub reach: bool,
             pub margin: Option<EdgeMargin>,
-            pub page_items_indexed: Option<bool>,
+            pub pages: bool,
+            pub indexed: bool,
             pub lazy: bool,
             pub recycle: bool,
         }
@@ -1101,7 +1102,8 @@ macro_rules! window_flags {
                     }
                 };
                 self.reach |= other.reach;
-                self.page_items_indexed = self.page_items_indexed.or(other.page_items_indexed);
+                self.pages |= other.pages;
+                self.indexed |= other.indexed;
                 self.lazy |= other.lazy;
                 self.recycle |= other.recycle;
             }
@@ -1166,15 +1168,12 @@ impl Selection {
                 continue;
             }
             self.include(window);
-            self.include_lazy(window);
-            if window.lazy
+            self.include_lazy(window, session);
+            self.pages |= window.lazy
                 && window.item_only_key
                 && session
                     .regions_at(Some(id), node.arm)
-                    .any(|(_, r)| crate::derive::page_view(session, r.subject).is_some())
-            {
-                self.page_items_indexed = Some(crate::expr::indexed(session));
-            }
+                    .any(|(_, r)| crate::derive::page_view(session, r.subject).is_some());
         }
     }
 
@@ -1196,7 +1195,8 @@ impl Selection {
         self.include_flags(window);
     }
 
-    pub(crate) fn include_lazy(&mut self, window: Window) {
+    pub(crate) fn include_lazy(&mut self, window: Window, plan: &Plan) {
+        self.indexed |= window.lazy && crate::expr::indexed(plan);
         self.lazy |= window.lazy;
         self.recycle |= window.recycle;
     }
@@ -1209,37 +1209,6 @@ impl Selection {
 /// Whether an element that leaves the window can show another row.
 pub(crate) fn recycles(plan: &Plan) -> bool {
     windows(plan).values().any(|window| window.recycle)
-}
-
-/// Write the custom styles and the symbol of the row that a recycled element now shows.
-pub(crate) fn wire_recycling(
-    windows: &mut String,
-    plan: &Plan,
-    census: &crate::census::Census,
-    rows: crate::projection::nodes::LiveRows,
-) -> Result<(), String> {
-    if !census.list_windows.recycle {
-        return Ok(());
-    }
-    let artwork = crate::projection::nodes::reused_artwork(plan, rows);
-    windows.patch("/*list.artwork*/", artwork)?;
-    if !crate::expr::Helper::Custom.needed(plan) {
-        return Ok(());
-    }
-    // A recycled node changes owners even when both rows have a style attribute.
-    windows.after(
-        "function windowReuse(node,row){",
-        "if(node._customAttrs||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
-    )?;
-    let mut step = crate::bindings::custom_step(plan).to_owned();
-    if census.sdui_document {
-        windows.after("function windowReuse(node,row){", "node._x3st=null;")?;
-        if !census.development {
-            let write = crate::sdui::publish::ROW_STYLE;
-            step.push_str(&format!("if(name==='style'){{{write}continue;}}"));
-        }
-    }
-    windows.after("const value=attrs[name];", &step)
 }
 
 #[cfg(test)]

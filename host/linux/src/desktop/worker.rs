@@ -15,8 +15,8 @@ mod project;
 pub(super) mod sizes;
 pub(super) use crate::host::motion_ends::Ended;
 pub(super) use frame::Frame;
-use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
+use input::{End, Visits};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
@@ -344,6 +344,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut asks = Vec::new();
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
+        #[cfg(feature = "videos")]
+        let videos = std::cell::OnceCell::new();
         // The last visit of the screens that expired.
         #[cfg(all(feature = "videos", feature = "account"))]
         let mut retired = 0;
@@ -767,6 +769,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         nests,
                         drawings,
                         photos,
+                        #[cfg(feature = "videos")]
+                        videos: Some(videos.get_or_init(|| {
+                            // An account has no engine to read until its first screen.
+                            api::videos::Sources::read(surface.engine.plan())
+                        })),
                         images: rows,
                     },
                     #[cfg(feature = "world-trial")]
@@ -861,6 +868,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
+                    order: match parts.is_empty() {
+                        true => Vec::new(),
+                        false => reorder::reading(scene),
+                    },
                     parts,
                     folded: disclosure::folded(scene),
                     lost,

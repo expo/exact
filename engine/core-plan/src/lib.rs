@@ -175,6 +175,8 @@ pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
 pub const FIRST_DAY: bool = cfg!(exact_first_day);
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub use queries::file_picker_targets;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
@@ -875,8 +877,10 @@ impl Links {
         let appkit = host == AdmissionHost::AppKit;
         let uikit = native_tables::uikit_scene(host, self.style_column);
         let apple = appkit || uikit;
+        let windows_surfaces =
+            self.windows_display() && self.property_mask & links::SURFACE_ERRORS != 0;
         let capture = support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas)
-            || self.windows_display() && self.property_mask & links::SURFACE_ERRORS != 0;
+            || windows_surfaces;
         let canvas_styles = apple || preview || host == AdmissionHost::AndroidCanvas;
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
@@ -1027,6 +1031,7 @@ impl Links {
             if key == "table.surface_colors" {
                 return metadata(
                     authored
+                        || windows_surfaces
                         || apple
                         || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk),
                 );
@@ -1126,6 +1131,7 @@ impl Links {
                     "command.showPicker" => {
                         apple
                             || host == AdmissionHost::Gtk
+                            || host == AdmissionHost::Portable && self.windows_forms()
                             || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
                     }
                     "command.canOpenURL" | "command.openURL.reply" => apple && cfg!(any(not(exact_core_product), exact_url_results)),
@@ -1149,6 +1155,16 @@ impl Links {
                 .or_else(|| metadata(support::unread_key::<SELECT>(self.property_mask, key)))
                 .or_else(|| metadata(preview && self.native.is_some_and(|t| t.unpainted) && support::moves_no_box(key)))
         }
+    }
+
+    /// Whether `host` takes the name that an admission key stands for, as in `stdlib.frame` or
+    /// `style.width`. It can still refuse a value or a place.
+    #[cfg(not(exact_core_product))]
+    pub fn answers(self, host: AdmissionHost, key: &str) -> bool {
+        let prop = key.strip_prefix("prop.").and_then(vocab::PropId::from_name);
+        self.target_lookup::<{ u32::MAX }>(host)(key).is_some()
+            || prop.is_some_and(|id| support::carried(id as u16).is_some())
+            || key.strip_prefix("style.") == Some(support::BROWSER_ONLY.name())
     }
 
     pub fn admit(self, p: &Plan) -> Result<Admission, String> {

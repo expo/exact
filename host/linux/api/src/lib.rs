@@ -62,7 +62,7 @@ pub use images::{copied_png, copied_raster};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
     own_still, packaged_sources, plain_size, png, png_pixels, raster, sources as image_sources,
-    still, still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
+    stand_in, still, still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{
@@ -797,6 +797,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if has(PropId::NavigationKey) && !has(PropId::NavigationBack) {
             panes.extend(n.bindings.iter().map(|id| id.0));
         }
+        if exact_core_plan::lists::follows_unwindowed_end(p, exact_plan::NodesId(site as u32)) {
+            return Err("Linux follows the end of a virtualized list only. Put the rows in a `list virtualized=true`, or remove `scrollFollowEnd` from the Linux entry.".into());
+        }
         for id in n.bindings.iter() {
             let prop = p.binding(id);
             if prop.kind != BindingKind::Prop {
@@ -1319,6 +1322,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ScrollDocument
                         | EstimatedItemHeight
                         | EstimatedItemWidth
+                        | ScrollStart
+                        | ScrollFollowEnd
                         | Virtualized
                         | ListRows
                         | ListItemKey

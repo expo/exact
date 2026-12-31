@@ -649,7 +649,7 @@ pub(super) fn inline_derive(
     value.option = option;
     // A settled derive is an evaluation of its own.
     if Helper::ListSteps.needed(plan) && !d.unsettled {
-        value.js = format!("$derive('',false,()=>{})", value.js);
+        value.js = format!("$derive(false,()=>{})", value.js);
         value.const_literal = false;
     }
     Ok(value)

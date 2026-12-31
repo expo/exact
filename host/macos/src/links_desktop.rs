@@ -475,7 +475,7 @@ struct MacExportCommand {
   @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
 }
 "#);
-    swift_sources!(swift; selected.mouse_press || export => ["let macMouseActivation: UInt32? = SceneNativeEvent.activate.rawValue\n"]
+    swift_sources!(swift; selected.mouse_press || selected.archive_plan.list_selection || export => ["let macMouseActivation: UInt32? = SceneNativeEvent.activate.rawValue\n"]
         else "let macMouseActivation: UInt32? = nil\n");
     emit_window_page(selected, header, swift);
     emit_video_and_world_links(selected, swift);

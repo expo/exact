@@ -103,9 +103,11 @@ fn an_answer_carries_its_headers_and_a_redirect_reaches_the_door() {
     // SAFETY: `done` is boxed as `send` boxes it, and answered once.
     unsafe {
         let pending = Pending {
-            done,
+            done: Some(done),
             #[cfg(feature = "account-actor")]
             proxy: 1234,
+            #[cfg(feature = "account-actor")]
+            stream: None,
         };
         let done = Box::into_raw(Box::new(CarrierRequest(None, pending))).cast();
         #[cfg(feature = "account-actor")]
