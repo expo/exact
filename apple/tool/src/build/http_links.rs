@@ -10,6 +10,17 @@ pub const LIBRARY_SERVICES_STUB: &str = "\
 @inline(__always) func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? { NSNull() }\n\
 @inline(__always) func closeLibraryServices(_ services: AnyObject?) {}\n";
 
+pub const LIBRARY_STREAMS_STUB: &str = "\
+@inline(__always) func makeLibraryStreamPacer(_ presenter: AnyObject?) -> AnyObject? { nil }\n\
+@inline(__always) func scheduleLibraryStreamFrame(_ pacer: AnyObject?, _ worker: UnsafeMutableRawPointer, _ flush: @escaping @MainActor () -> Bool) {}\n\
+@inline(__always) func cancelLibraryStreamFrame(_ pacer: AnyObject?) {}\n\
+@inline(__always) func pumpLibraryStreamFrame(_ worker: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer) -> Bool { true }\n\
+@inline(__always) func hasPendingLibraryLatestStream(_ worker: UnsafeMutableRawPointer) -> Bool { false }\n";
+
+pub const LIBRARY_STREAMS_HEADER: &str = "\
+bool exact_mac_calls_has_pending_latest(void *);\n\
+bool exact_mac_calls_pump_frame(void *, void *);\n";
+
 pub const LIBRARY_BG_OP_STUB: &str = "\
 @inline(__always) func exactLibraryBackgroundOp(_ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String, _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool) -> String? { \"Add background_tasks to app.json to schedule background work\" }\n";
 

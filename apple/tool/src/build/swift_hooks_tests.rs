@@ -1436,8 +1436,11 @@ class AppWorker {
   @MainActor init?(owner: SessionView, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
     if owner.session == 1 { return nil }
   }
+  @MainActor func scheduleStreamFrame(_ flush: @escaping @MainActor () -> Bool) {}
 }
 func exact_mac_calls_pump(_ worker: Int, _ session: Int) -> Bool { false }
+func pumpLibraryStreamFrame(_ worker: Int, _ session: Int) -> Bool { true }
+func hasPendingLibraryLatestStream(_ worker: Int) -> Bool { false }
 for session in [1, 2] {
   let view = SessionView()
   view.session = session

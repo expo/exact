@@ -875,4 +875,18 @@ mod tests {
         assert_eq!(backend.os.clears, vec![(2, 4)]);
         assert_eq!(backend.os.closed, vec![2]);
     }
+
+    #[test]
+    fn test_package_backend_preserves_literal_at_zero_text_beside_sidecar_bytes() {
+        let val = Value::record(vec![Value::str("@0"), Value::str("@0")]).to_bytes();
+        let framed = exact_js_ibex::carrier::arrays::frame(&[b"PNGDATA".to_vec()], &val);
+        let reply = TestPackageBackend::decode_reply(framed).unwrap();
+        assert_eq!(reply.views.len(), 1);
+        assert_eq!(reply.views[0].bytes(), b"PNGDATA");
+        let Value::Record(fields) = Value::from_bytes(&reply.value).unwrap() else {
+            panic!("expected record");
+        };
+        assert_eq!(fields[0].as_str(), Some("@0"));
+        assert_eq!(fields[1].as_str(), Some("@0"));
+    }
 }

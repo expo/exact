@@ -169,6 +169,7 @@ impl Libraries {
         {
             #[cfg(exact_app_http)]
             let http = self.http.clone();
+            #[cfg_attr(not(any(test, exact_app_packages)), allow(unused_mut))]
             let mut config = self.services.get().cloned().unwrap_or_default();
             #[cfg(any(test, exact_app_packages))]
             if config.packages.is_none() {
@@ -308,6 +309,11 @@ impl Libraries {
         visit: impl FnMut(exact_library_session::StreamNotice<'_, Ticket>),
     ) {
         self.inner.drain_streams(flush_latest, visit);
+    }
+
+    #[cfg(any(test, exact_app_streams))]
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.inner.has_pending_latest_streams()
     }
 
     #[cfg(any(test, exact_app_refresh))]

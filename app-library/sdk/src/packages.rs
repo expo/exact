@@ -24,11 +24,11 @@ pub fn subscribe<T>(
     event: &str,
     args: Value,
     views: Vec<Vec<u8>>,
-    decode: impl Fn(&Value, &[Vec<u8>]) -> Option<T> + 'static,
+    decode: impl Fn(&Value, &mut [Vec<u8>]) -> Option<T> + 'static,
 ) -> PackageEvents<T> {
     let label = format!("{package}.{event}");
-    PackageEvents::subscribe(package, event, args, views, move |val, views| {
-        decode(&val, &views)
+    PackageEvents::subscribe(package, event, args, views, move |val, mut views| {
+        decode(&val, &mut views)
             .ok_or_else(|| Error::code("E_PROTOCOL", format!("unexpected event from {label}")))
     })
 }

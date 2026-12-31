@@ -103,7 +103,7 @@ exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 [target.'cfg(exact_app_http)'.dependencies]
 exact-service-http = { path = "../../services/http" }
 
-[target.'cfg(not(exact_core_product))'.dependencies]
+[target.'cfg(any(not(exact_core_product), exact_core_dynamic))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 
 [target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
@@ -206,6 +206,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_image_sizes)',
   'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_core_dynamic)',
   'cfg(exact_reminder_clicks)',
   'cfg(exact_activities)',
   'cfg(exact_app_secrets)',
@@ -465,6 +466,10 @@ path = "tests/uniform.rs"
 [[test]]
 name = "updates"
 path = "tests/updates.rs"
+
+[[test]]
+name = "core_product_ibex"
+path = "tests/core_product_ibex.rs"
 
 [[test]]
 name = "vectors"

@@ -14,6 +14,7 @@ use std::{
 };
 
 struct Call {
+    source: String,
     /// `None` once nobody waits for the call or once upgraded to an open stream.
     answer: Option<Box<dyn FnOnce(crate::Answer) + Send>>,
     /// Present when the caller can receive stream lifecycle/sample events.
@@ -109,6 +110,22 @@ impl<S: Services> Worker<S> {
             }
             if self.opening.as_ref().is_some_and(ready) {
                 self.turn();
+                // Drain any replies that completed synchronously during the turn (e.g. fast
+                // package/secret/file replies) without dropping back through `activity.finish`
+                // and blocking `inbox.recv()`.
+                while let Ok(message) = inbox.try_recv() {
+                    taken += 1;
+                    if !self.take(message) {
+                        self.close("the session closed");
+                        self.activity.clear();
+                        return;
+                    }
+                    if (self.opening.as_ref())
+                        .is_some_and(|opening| opening.events.is_chunk_ready())
+                    {
+                        break;
+                    }
+                }
             }
         }
         self.close("the session closed");
@@ -222,6 +239,7 @@ impl<S: Services> Worker<S> {
         opening.calls.insert(
             asked.id,
             Call {
+                source: asked.source,
                 answer: Some(asked.answer),
                 stream: asked.stream,
                 stream_kind: None,
@@ -422,9 +440,9 @@ impl Opening {
     fn check(&self, work: &[Work], events: &Events) -> Result<(), &'static str> {
         let mut answered = BTreeSet::new();
         let mut opened_streams = BTreeSet::new();
-        let mut kept: BTreeSet<_> = self.kept.keys().copied().collect();
-        let mut timers: BTreeSet<_> = self.timers.keys().copied().collect();
-        let mut pkg_subs: BTreeSet<_> = self.pkg_subs.keys().copied().collect();
+        let mut kept: Option<BTreeSet<u64>> = None;
+        let mut timers: Option<BTreeSet<u64>> = None;
+        let mut pkg_subs: Option<BTreeSet<u64>> = None;
         let mut last_request = self.last_request;
         for work in work {
             let waits = |id: &u64, answered: &BTreeSet<u64>| {
@@ -448,7 +466,10 @@ impl Opening {
                     if !waits(id, &answered) || is_stream(id, &opened_streams) {
                         return Err("an answer to a call that does not wait");
                     }
-                    if events.viewed(*handle).is_none() && !kept.contains(handle) {
+                    let has_kept = kept
+                        .as_ref()
+                        .map_or_else(|| self.kept.contains_key(handle), |s| s.contains(handle));
+                    if events.viewed(*handle).is_none() && !has_kept {
                         return Err("it answers with a handle that it does not hold");
                     }
                     answered.insert(*id);
@@ -474,7 +495,10 @@ impl Opening {
                     if !waits(call, &answered) || !is_stream(call, &opened_streams) {
                         return Err("a stream sample for a call that is not an open stream");
                     }
-                    if events.viewed(*handle).is_none() && !kept.contains(handle) {
+                    let has_kept = kept
+                        .as_ref()
+                        .map_or_else(|| self.kept.contains_key(handle), |s| s.contains(handle));
+                    if events.viewed(*handle).is_none() && !has_kept {
                         return Err("it streams a handle that it does not hold");
                     }
                 }
@@ -495,13 +519,15 @@ impl Opening {
                     last_request = *request;
                 }
                 Work::Keep(handle) => {
-                    if events.viewed(*handle).is_none() && !kept.contains(handle) {
+                    let set = kept.get_or_insert_with(|| self.kept.keys().copied().collect());
+                    if events.viewed(*handle).is_none() && !set.contains(handle) {
                         return Err("it keeps a handle that it was not given");
                     }
-                    kept.insert(*handle);
+                    set.insert(*handle);
                 }
                 Work::Release(handle) => {
-                    if !kept.remove(handle) {
+                    let set = kept.get_or_insert_with(|| self.kept.keys().copied().collect());
+                    if !set.remove(handle) {
                         return Err("it releases a handle that it does not keep");
                     }
                 }
@@ -511,23 +537,31 @@ impl Opening {
                         if *call != exact_library_abi::SESSION && !waits(call, &answered) {
                             return Err("a timer for a call that does not wait");
                         }
-                        if !timers.insert(*timer_id) {
+                        let set =
+                            timers.get_or_insert_with(|| self.timers.keys().copied().collect());
+                        if !set.insert(*timer_id) {
                             return Err("the number of a timer is already active");
                         }
                     }
                     ServiceWork::TimerClear { timer_id } => {
-                        timers.remove(timer_id);
+                        let set =
+                            timers.get_or_insert_with(|| self.timers.keys().copied().collect());
+                        set.remove(timer_id);
                     }
                     ServiceWork::PackageSubscribe { call, sub_id, .. } => {
                         if *call != exact_library_abi::SESSION && !waits(call, &answered) {
                             return Err("a package subscription for a call that does not wait");
                         }
-                        if !pkg_subs.insert(*sub_id) {
+                        let set =
+                            pkg_subs.get_or_insert_with(|| self.pkg_subs.keys().copied().collect());
+                        if !set.insert(*sub_id) {
                             return Err("the number of a package subscription is already active");
                         }
                     }
                     ServiceWork::PackageUnsubscribe { sub_id } => {
-                        pkg_subs.remove(sub_id);
+                        let set =
+                            pkg_subs.get_or_insert_with(|| self.pkg_subs.keys().copied().collect());
+                        set.remove(sub_id);
                     }
                     ServiceWork::LifeBeginTask { call, request, .. }
                     | ServiceWork::Secret { call, request, .. }
@@ -574,9 +608,20 @@ impl Opening {
             Work::StreamOpen { call, kind } => {
                 if let Some(entry) = self.calls.get_mut(&call) {
                     entry.stream_kind = Some(kind);
-                    entry.answer = None;
                     if let Some(stream) = entry.stream.as_mut() {
+                        entry.answer = None;
                         stream(StreamEvent::Opened { kind });
+                    } else {
+                        let source = entry.source.clone();
+                        let answer = entry.answer.take();
+                        entry.dropped = true;
+                        self.events.dropped(call);
+                        self.dropped.insert(call);
+                        if let Some(answer) = answer {
+                            answer(Err(Failure::Unavailable(format!(
+                                "source `{source}` opened a stream, which this caller cannot receive"
+                            ))));
+                        }
                     }
                 }
             }

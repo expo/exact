@@ -186,6 +186,9 @@ struct Export {
     /// The module as declared, where the door and the plan have text for each `bytes`.
     #[cfg(feature = "script-worker")]
     declared: Option<Arc<ModuleSchema>>,
+    /// The declared module schema before `bytes_as_text`, used to substitute only `bytes` fields.
+    #[cfg(feature = "app-code")]
+    schema: Arc<ModuleSchema>,
 }
 
 impl Export {
@@ -689,6 +692,8 @@ impl Services {
             let local = schema.kind == exact_module_schema::ModuleKind::AppLocal;
             #[cfg(feature = "script-worker")]
             let declared = local.then(|| Arc::new(schema.clone()));
+            #[cfg(feature = "app-code")]
+            let raw_schema = Arc::new(schema.clone());
             if local {
                 schema.bytes_as_text();
             }
@@ -769,6 +774,8 @@ impl Services {
                             .map(|stream| stream.contract),
                         #[cfg(feature = "script-worker")]
                         declared: declared.clone(),
+                        #[cfg(feature = "app-code")]
+                        schema: raw_schema.clone(),
                     },
                 );
             }
@@ -1037,6 +1044,20 @@ impl Calls for Services {
         if let Some(app_code) = &mut self.app_code {
             app_code.poll();
         }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn poll_frame(&mut self) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.poll_frame();
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn has_pending_latest_streams(&self) -> bool {
+        self.app_code
+            .as_ref()
+            .is_some_and(|c| c.has_pending_latest_streams())
     }
 
     #[cfg(all(target_os = "linux", feature = "app-code"))]

@@ -438,3 +438,128 @@ fn android_host_step5c_packages_platform_streams_and_refresh() {
     let _ = pkg_thread.join();
     let _ = ui_thread.join();
 }
+
+#[test]
+fn android_platform_main_without_hook_refuses_and_stop_cancels_queued() {
+    // 1. Fault #4: without a host hook, MUST refuse with E_UNAVAILABLE instead of running on turn thread.
+    let (wake_tx, wake_rx) = mpsc::channel::<()>();
+    let mut libs = Libraries::<u64>::new(move || {
+        let _ = wake_tx.send(());
+    });
+    let app = android_step5c_app_libraries();
+    unsafe {
+        libs.install(&app, &abi::Platform::NONE, |_| {
+            Ok((
+                move |replies: Replies| {
+                    ServiceBundle::new(NoNetwork(replies.clone()), replies)
+                        .with_platform_main(super::AndroidPlatformMainBackend::new(None))
+                },
+                (),
+            ))
+        })
+        .unwrap();
+    }
+    assert!(libs.ask(1, 1, "platform_probe", Value::list(vec![]).to_bytes()));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut reply = None;
+    while reply.is_none() && Instant::now() < deadline {
+        for (id, rep) in libs.answers() {
+            if id == 1 {
+                reply = Some(rep);
+            }
+        }
+        if reply.is_none() {
+            let _ = wake_rx.recv_timeout(Duration::from_millis(10));
+        }
+    }
+    drop(libs);
+    match reply.expect("expected reply from platform_probe") {
+        exact_engine_api::Reply::Called(Err(fail)) => {
+            assert_eq!(fail.failure_code(), "E_UNAVAILABLE");
+        }
+        other => panic!(
+            "AndroidPlatformMainBackend::new(None) MUST refuse with E_UNAVAILABLE instead of running on turn thread, got {other:?}"
+        ),
+    }
+
+    // 2. Fault #9: stop(token) must prevent a queued closure from running.
+    static STOPPED_RAN: AtomicBool = AtomicBool::new(false);
+    STOPPED_RAN.store(false, Ordering::SeqCst);
+    #[derive(Default)]
+    struct StopProbe;
+    impl exact_app::__private::App for StopProbe {
+        fn call(
+            self: Rc<Self>,
+            _: &str,
+            _: Vec<exact_app::__private::Value>,
+            _: Vec<exact_app::__private::RawTable>,
+        ) -> exact_app::__private::Answering {
+            Box::pin(async move {
+                let _ = exact_app::platform::main_thread(|_| {
+                    STOPPED_RAN.store(true, Ordering::SeqCst);
+                })
+                .await;
+                Ok(exact_app::__private::Value::Unit.into())
+            })
+        }
+    }
+    extern "C" fn stop_probe_entry(_: *const abi::Platform) -> *const abi::Library {
+        static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+        LIB.get_or_init(|| {
+            exact_app::__private::library::<StopProbe>(
+                exact_app::__private::exports(&["run_main"]),
+                &[],
+            )
+        })
+    }
+    static ENTRIES: [abi::Entry; 1] = [stop_probe_entry];
+    let probe_app = AppLibraries::linked(&ENTRIES, "");
+
+    let queued: Arc<
+        Mutex<
+            Vec<(
+                MainClosure,
+                Box<dyn FnOnce(Result<(), ServiceError>) + Send>,
+            )>,
+        >,
+    > = Arc::default();
+    let (q_tx, q_rx) = mpsc::channel::<()>();
+    let q_c = queued.clone();
+    let hook: super::AndroidPlatformMainHook = Arc::new(move |c, done| {
+        q_c.lock().unwrap().push((c, done));
+        let _ = q_tx.send(());
+    });
+    let (wake_tx2, _wake_rx2) = mpsc::channel::<()>();
+    let mut libs2 = Libraries::<u64>::new(move || {
+        let _ = wake_tx2.send(());
+    });
+    unsafe {
+        libs2
+            .install(&probe_app, &abi::Platform::NONE, |_| {
+                let h = hook.clone();
+                Ok((
+                    move |replies: Replies| {
+                        ServiceBundle::new(NoNetwork(replies.clone()), replies)
+                            .with_platform_main(super::AndroidPlatformMainBackend::new(Some(h)))
+                    },
+                    (),
+                ))
+            })
+            .unwrap();
+    }
+    assert!(libs2.ask(1, 1, "run_main", Value::list(vec![]).to_bytes()));
+    q_rx.recv_timeout(Duration::from_secs(2))
+        .expect("closure should queue on Android hook");
+    libs2.retain(|_| false);
+    std::thread::sleep(Duration::from_millis(50));
+    for (c, done) in queued.lock().unwrap().drain(..) {
+        let handles = abi::PlatformHandles::empty(abi::platform_kind::ANDROID);
+        c.run_with(&handles);
+        done(Ok(()));
+    }
+    drop(libs2);
+    assert!(
+        !STOPPED_RAN.load(Ordering::SeqCst),
+        "AndroidPlatformMainBackend::stop must stop a queued closure from running"
+    );
+}

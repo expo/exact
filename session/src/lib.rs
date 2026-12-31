@@ -208,12 +208,8 @@ pub trait Carries: Engine {
     /// Read the app's data source again, after it woke. Whether any resource asked.
     fn reread(&mut self) -> bool;
     /// Refresh specific named app sources, or all app sources when `sources` is empty.
-    fn refresh_sources(&mut self, sources: &[&str]) -> bool {
-        if sources.is_empty() {
-            self.reread()
-        } else {
-            self.reread()
-        }
+    fn refresh_sources(&mut self, _sources: &[&str]) -> bool {
+        self.reread()
     }
     /// Opens a compiled-code stream (`latest-value` or `every-value` / lossless).
     fn open_compiled_stream(&mut self, _cap: &Self::Capability, _lossless: bool) -> Verdict {

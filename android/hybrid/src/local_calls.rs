@@ -52,17 +52,17 @@ pub(crate) struct LocalCalls {
 }
 
 #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
-fn frame_sidecars(views: &[Vec<u8>], value: &[u8]) -> Vec<u8> {
-    if views.is_empty() {
-        return value.to_vec();
-    }
+fn frame_sidecars(views: &[exact_library_session::Table], value: &[u8]) -> Vec<u8> {
+    // Always emit the 0xfe sidecar header for compiled calls so Kotlin's `Arguments.answer()`
+    // enables beside-mode even when input has 0 byte views (avoiding base64 on byte returns).
     let mut out =
         Vec::with_capacity(5 + views.iter().map(|v| 4 + v.len()).sum::<usize>() + value.len());
     out.push(0xfe);
     out.extend_from_slice(&(views.len() as u32).to_le_bytes());
     for v in views {
-        out.extend_from_slice(&(v.len() as u32).to_le_bytes());
-        out.extend_from_slice(v);
+        let slice = v.bytes();
+        out.extend_from_slice(&(slice.len() as u32).to_le_bytes());
+        out.extend_from_slice(slice);
     }
     out.extend_from_slice(value);
     out
@@ -252,7 +252,7 @@ impl Session {
             let mut progressed = false;
             #[cfg(exact_app_library)]
             {
-                progressed |= self.drain_app_libraries();
+                progressed |= self.drain_app_libraries(false);
             }
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
@@ -468,9 +468,10 @@ impl Session {
                             continue;
                         };
                         let id = calls.next();
+                        let activation = calls.next();
                         let framed = frame_sidecars(&views, &args_bytes);
                         let mut frame = id.to_le_bytes().to_vec();
-                        frame.extend_from_slice(&0u64.to_le_bytes());
+                        frame.extend_from_slice(&activation.to_le_bytes());
                         let pkg = plan.str(row.package);
                         let op = plan.str(row.declared);
                         for s in [pkg, op] {
@@ -506,9 +507,10 @@ impl Session {
                             continue;
                         };
                         let id = calls.next();
+                        let activation = calls.next();
                         let framed = frame_sidecars(&views, &args_bytes);
                         let mut frame = id.to_le_bytes().to_vec();
-                        frame.extend_from_slice(&0u64.to_le_bytes());
+                        frame.extend_from_slice(&activation.to_le_bytes());
                         let pkg = plan.str(row.package);
                         let op = plan.str(row.declared);
                         for s in [pkg, op] {
@@ -717,4 +719,95 @@ impl Session {
         self.pump_loader(now_ms);
         matches!(verdict, Verdict::Queued | Verdict::Accepted)
     }
+}
+
+#[cfg(all(test, exact_app_library, exact_app_packages))]
+#[test]
+fn android_frame_sidecars_always_enables_beside_mode_and_round_trips() {
+    let empty_framed = frame_sidecars(&[], b"payload");
+    assert_eq!(
+        empty_framed.first().copied(),
+        Some(0xfe),
+        "compiled package calls with 0 input views must still pass 0xfe so Kotlin answers with raw sidecars"
+    );
+    let (views, body) = split_sidecars(&empty_framed);
+    assert!(views.is_empty());
+    assert_eq!(body, b"payload");
+
+    let with_bytes = frame_sidecars(
+        &[exact_library_session::Table::from_vec(vec![1, 2, 3])],
+        b"body",
+    );
+    let (views, body) = split_sidecars(&with_bytes);
+    assert_eq!(views, vec![vec![1, 2, 3]]);
+    assert_eq!(body, b"body");
+}
+
+#[cfg(all(test, exact_app_library, exact_app_packages))]
+#[test]
+fn android_compiled_package_call_sets_monotonic_activation_serial() {
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::TypeKind;
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    let mut b = PlanBuilder::from_plan(
+        contract::compile("component App:\n  view:\n    text \"ok\"\n").unwrap(),
+    );
+    let unit_ty = b.primitive(TypeKind::Unit);
+    let src = b.source("readText", &[], unit_ty);
+    b.module(
+        src,
+        ("clipboard", "@exact/clipboard"),
+        "readText",
+        false,
+        false,
+        "",
+        "",
+        "",
+    );
+    let plan = b.finish().unwrap().encode();
+    let mut session = Session::boot_with_kept_and_ibc(
+        &plan,
+        1,
+        exact_engine_api::Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        exact_engine_api::SafeAreaInsets::default(),
+        crate::FixedMeasure,
+        None,
+        None,
+    )
+    .unwrap();
+    let push = |s: &mut Session| {
+        s.app_libraries.packages_mailbox.lock().unwrap().push(
+            crate::library_services::CompiledPackageRequest::Call {
+                package: "@exact/clipboard".into(),
+                operation: "readText".into(),
+                args_bytes: exact_plan::Value::list(vec![]).to_bytes(),
+                views: Vec::new(),
+                alive: Arc::new(AtomicBool::new(true)),
+                reply: Box::new(|_| {}),
+            },
+        );
+    };
+    push(&mut session);
+    push(&mut session);
+    let bytes = session.take_local_calls();
+    let mut at = 0usize;
+    let mut activations = Vec::new();
+    while at < bytes.len() {
+        let size = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        at += 4;
+        let _id = i64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        let act = u64::from_le_bytes(bytes[at + 8..at + 16].try_into().unwrap());
+        activations.push(act);
+        at += size;
+    }
+    assert_eq!(activations.len(), 2);
+    assert!(
+        activations[0] > 0 && activations[1] > activations[0],
+        "compiled native Android package calls must emit strictly increasing positive activation serials (got {activations:?})"
+    );
 }

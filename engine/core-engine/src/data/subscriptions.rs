@@ -668,17 +668,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::AppRefused;
         };
         let value = match self.plan.type_(ty).kind {
-            exact_plan::TypeKind::String => match core::str::from_utf8(bytes.as_slice()) {
-                Ok(text) => Value::str(text),
-                Err(_) => Value::str(&encode_base64_bytes(bytes.as_slice())),
-            },
-            exact_plan::TypeKind::List => {
-                let list = bytes
-                    .as_slice()
-                    .iter()
-                    .map(|&b| Value::Number(f64::from(b)))
-                    .collect();
-                Value::List(list)
+            exact_plan::TypeKind::String => {
+                use base64::Engine as _;
+                Value::str(&base64::engine::general_purpose::STANDARD.encode(bytes.as_slice()))
             }
             _ => {
                 let arrival = self.begin_arrival();
@@ -772,31 +764,4 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         (verdict, refused)
     }
-}
-
-#[cfg(all(
-    not(exact_core_no_std),
-    any(not(exact_core_product), exact_app_calls, exact_app_library)
-))]
-fn encode_base64_bytes(bytes: &[u8]) -> alloc::string::String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = alloc::string::String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = *chunk.get(1).unwrap_or(&0);
-        let b2 = *chunk.get(2).unwrap_or(&0);
-        out.push(TABLE[(b0 >> 2) as usize] as char);
-        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(b2 & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
 }

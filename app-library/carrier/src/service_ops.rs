@@ -5,7 +5,14 @@
 use crate::{Replies, Table, Token};
 use exact_library_abi::{self as abi, event, pkg_event, work};
 use exact_plan::Value;
-use std::{rc::Rc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 /// Wall clock, monotonic clock, and 256 bits of per-turn entropy delivered in `EXACT_CLOCK`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +173,7 @@ pub struct PackageEvent {
 /// host, or session teardown).
 pub struct MainClosure {
     raw: abi::MainClosureRaw,
+    cancelled: Arc<AtomicBool>,
     done: bool,
 }
 
@@ -180,11 +188,25 @@ impl MainClosure {
     /// `raw.run` and `raw.drop_ctx` must be valid function pointers for `raw.user_data`, and
     /// ownership of `raw.user_data` transfers exclusively to this wrapper.
     pub unsafe fn from_raw_abi(raw: abi::MainClosureRaw) -> Self {
-        Self { raw, done: false }
+        Self {
+            raw,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            done: false,
+        }
     }
 
-    /// Invokes the closure synchronously on the host's main thread with borrowed `handles`.
+    /// Returns a thread-safe cancel handle that prevents [`Self::run_with`] from invoking the
+    /// closure if set before it starts (`Drop` will invoke `drop_ctx` once instead).
+    pub fn cancel_handle(&self) -> Arc<AtomicBool> {
+        self.cancelled.clone()
+    }
+
+    /// Invokes the closure synchronously on the host's main thread with borrowed `handles`, unless
+    /// cancelled beforehand via [`Self::cancel_handle`].
     pub fn run_with(mut self, handles: &abi::PlatformHandles) {
+        if self.cancelled.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.done = true;
         // SAFETY: `self.done = true` prevents `Drop` from calling `drop_ctx`; `handles` stays
         // alive for the synchronous duration of this call.

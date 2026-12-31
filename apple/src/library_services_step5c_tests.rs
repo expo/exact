@@ -61,6 +61,31 @@ impl exact_app::__private::App for AppleStep5cApp {
                     ))
                     .into())
                 }
+                "pkg_one" => {
+                    let (v, _) = packages::call(
+                        "test.pkg/device",
+                        "getInfo",
+                        exact_app::__private::Value::List(vec![]),
+                        vec![],
+                    )
+                    .await?;
+                    Ok(exact_app::__private::Value::Text(v.text().unwrap_or("").to_owned()).into())
+                }
+                "pkg_sub_end" => {
+                    let mut sub = packages::subscribe(
+                        "test.pkg/device",
+                        "once",
+                        exact_app::__private::Value::List(vec![]),
+                        vec![],
+                        |v, _| v.text().map(str::to_owned),
+                    );
+                    let res = match sub.next().await {
+                        Some(Ok(s)) => format!("item:{s}"),
+                        Some(Err(e)) => format!("err:{}", e.code),
+                        None => "ended".into(),
+                    };
+                    Ok(exact_app::__private::Value::Text(res).into())
+                }
                 "pkg_events" => {
                     let mut sub = packages::subscribe(
                         "test.pkg/device",
@@ -141,6 +166,8 @@ extern "C" fn apple_step5c_entry(_: *const abi::Platform) -> *const abi::Library
         exact_app::__private::library::<AppleStep5cApp>(
             exact_app::__private::exports(&[
                 "pkg_parallel",
+                "pkg_one",
+                "pkg_sub_end",
                 "pkg_events",
                 "platform_probe",
                 "stream_latest",
@@ -423,4 +450,300 @@ fn apple_host_step5c_packages_platform_streams_and_refresh() {
     drop(config);
     let _ = pkg_thread.join();
     let _ = ui_thread.join();
+}
+
+#[test]
+fn apple_package_backend_does_not_leak_after_10000_calls_and_ended_subs() {
+    use exact_library_session::services::{PackageBackend, ServiceBundle};
+    use exact_library_session::{PackageCallRequest, PackageSubscribeRequest};
+
+    struct InspectBackend(Arc<Mutex<MailboxPackageBackend>>);
+    impl PackageBackend for InspectBackend {
+        fn call(&mut self, token: Token, req: PackageCallRequest, replies: &Replies) {
+            self.0.lock().unwrap().call(token, req, replies);
+        }
+        fn subscribe(
+            &mut self,
+            opening: u64,
+            call: u64,
+            sub_id: u64,
+            req: PackageSubscribeRequest,
+            replies: &Replies,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .subscribe(opening, call, sub_id, req, replies);
+        }
+        fn unsubscribe(&mut self, opening: u64, sub_id: u64) {
+            self.0.lock().unwrap().unsubscribe(opening, sub_id);
+        }
+        fn stop(&mut self, token: Token) {
+            self.0.lock().unwrap().stop(token);
+        }
+        fn close_opening(&mut self, opening: u64) {
+            self.0.lock().unwrap().close_opening(opening);
+        }
+    }
+
+    let mailbox: CompiledPackageMailbox = Arc::new(Mutex::new(Vec::new()));
+    let (pkg_tx, pkg_rx) = mpsc::channel::<()>();
+    let wake_tx = Arc::new(Mutex::new(pkg_tx));
+    let backend = Arc::new(Mutex::new(MailboxPackageBackend::new(
+        mailbox.clone(),
+        Arc::new(move || {
+            let _ = wake_tx.lock().unwrap().send(());
+        }),
+    )));
+
+    let mb_worker = mailbox.clone();
+    let stop_worker = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop_worker.clone();
+    let sub_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let sub_c = sub_counter.clone();
+    let pkg_thread = thread::spawn(move || {
+        while !stop_flag.load(Ordering::Acquire) {
+            let _ = pkg_rx.recv_timeout(Duration::from_millis(20));
+            let batch = std::mem::take(&mut *mb_worker.lock().unwrap());
+            for req in batch {
+                match req {
+                    CompiledPackageRequest::Call { reply, .. } => {
+                        reply(Ok((Value::str("ok").to_bytes(), Vec::new())));
+                    }
+                    CompiledPackageRequest::Subscribe { on_event, .. } => {
+                        let n = sub_c.fetch_add(1, Ordering::AcqRel);
+                        if n % 2 == 0 {
+                            on_event(Err(None));
+                        } else {
+                            on_event(Err(Some(("E_END".into(), "done".into()))));
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let (wake_tx_lib, wake_rx_lib) = mpsc::channel::<()>();
+    let mut libs = Libraries::<u64>::new(move || {
+        let _ = wake_tx_lib.send(());
+    });
+    let app = apple_step5c_app_libraries();
+    let backend_c = backend.clone();
+    unsafe {
+        libs.install(&app, &abi::Platform::NONE, |_| {
+            let b = backend_c.clone();
+            Ok((
+                move |replies: Replies| {
+                    ServiceBundle::new(NoNetwork(replies.clone()), replies)
+                        .with_packages(InspectBackend(b))
+                },
+                (),
+            ))
+        })
+        .unwrap();
+    }
+
+    // Batch 10,000 package calls in groups of 100 so the test finishes fast.
+    let mut next_id = 1u64;
+    for _ in 0..100 {
+        let mut waiting = 0usize;
+        for _ in 0..100 {
+            assert!(libs.ask(next_id, next_id, "pkg_one", Value::list(vec![]).to_bytes()));
+            next_id += 1;
+            waiting += 1;
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while waiting > 0 {
+            assert!(
+                Instant::now() < deadline,
+                "timed out in 10,000 package calls"
+            );
+            let answers = libs.answers();
+            waiting -= answers.len();
+            if waiting > 0 {
+                let _ = wake_rx_lib.recv_timeout(Duration::from_millis(5));
+            }
+        }
+    }
+
+    // Run 40 subscriptions that end via END / ERROR without explicit unsubscribe.
+    for _ in 0..40 {
+        let ans = ask_str(&mut libs, &wake_rx_lib, next_id, "pkg_sub_end");
+        assert!(ans == "ended" || ans == "err:E_END", "got {ans}");
+        next_id += 1;
+    }
+
+    let (live_calls, live_subs) = backend.lock().unwrap().live_counts();
+    stop_worker.store(true, Ordering::Release);
+    drop(libs);
+    let _ = pkg_thread.join();
+
+    assert_eq!(live_calls, 0, "10,000 finished calls leaked in live_calls");
+    assert_eq!(live_subs, 0, "ended subscriptions leaked in live_subs");
+}
+
+#[test]
+fn apple_platform_main_without_hook_never_runs_on_turn_thread() {
+    use exact_library_session::abi::MainClosureRaw;
+    use exact_library_session::services::PlatformMainBackend;
+
+    struct InspectNoHook {
+        inner: super::ApplePlatformMainBackend,
+        turn_tid: Arc<Mutex<Option<std::thread::ThreadId>>>,
+    }
+    impl PlatformMainBackend for InspectNoHook {
+        fn run_main(
+            &mut self,
+            token: exact_library_session::Token,
+            closure: exact_library_session::MainClosure,
+            replies: &Replies,
+        ) {
+            *self.turn_tid.lock().unwrap() = Some(std::thread::current().id());
+            self.inner.run_main(token, closure, replies);
+        }
+        fn stop(&mut self, token: exact_library_session::Token) {
+            self.inner.stop(token);
+        }
+        fn close_opening(&mut self, opening: u64) {
+            self.inner.close_opening(opening);
+        }
+    }
+
+    let _ = MainClosureRaw {
+        run: {
+            unsafe extern "C" fn r(_: *mut std::ffi::c_void, _: *const abi::PlatformHandles) {}
+            r
+        },
+        drop_ctx: {
+            unsafe extern "C" fn d(_: *mut std::ffi::c_void) {}
+            d
+        },
+        user_data: std::ptr::null_mut(),
+    };
+    let turn_tid: Arc<Mutex<Option<std::thread::ThreadId>>> = Arc::default();
+    let (wake_tx, wake_rx) = mpsc::channel::<()>();
+    let mut libs = Libraries::<u64>::new(move || {
+        let _ = wake_tx.send(());
+    });
+    let app = apple_step5c_app_libraries();
+    let tid_c = turn_tid.clone();
+    unsafe {
+        libs.install(&app, &abi::Platform::NONE, |_| {
+            let tid_c = tid_c.clone();
+            Ok((
+                move |replies: Replies| {
+                    ServiceBundle::new(NoNetwork(replies.clone()), replies).with_platform_main(
+                        InspectNoHook {
+                            inner: super::ApplePlatformMainBackend::new(None),
+                            turn_tid: tid_c,
+                        },
+                    )
+                },
+                (),
+            ))
+        })
+        .unwrap();
+    }
+    assert!(libs.ask(1, 1, "platform_probe", Value::list(vec![]).to_bytes()));
+    let _ = wake_rx.recv_timeout(Duration::from_millis(200));
+    let got_sync_answer = libs
+        .answers()
+        .into_iter()
+        .any(|(id, rep)| id == 1 && matches!(rep, exact_engine_api::Reply::Called(Ok(_))));
+    drop(libs);
+    assert!(
+        !got_sync_answer,
+        "ApplePlatformMainBackend::new(None) MUST NOT synchronously execute main_thread on the library turn thread (turn_tid={:?})",
+        turn_tid.lock().unwrap()
+    );
+}
+
+#[test]
+fn apple_platform_main_stop_cancels_queued_closure_before_running() {
+    let queued: Arc<
+        Mutex<
+            Vec<(
+                exact_library_session::MainClosure,
+                Box<dyn FnOnce(Result<(), exact_library_session::ServiceError>) + Send>,
+            )>,
+        >,
+    > = Arc::default();
+    let (queued_tx, queued_rx) = mpsc::channel::<()>();
+    let q_c = queued.clone();
+    let hook: super::ApplePlatformMainHook = Arc::new(move |closure, done| {
+        q_c.lock().unwrap().push((closure, done));
+        let _ = queued_tx.send(());
+    });
+
+    static RAN_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    RAN_COUNT.store(0, Ordering::SeqCst);
+    #[derive(Default)]
+    struct CountingProbe;
+    impl exact_app::__private::App for CountingProbe {
+        fn call(
+            self: Rc<Self>,
+            _: &str,
+            _: Vec<exact_app::__private::Value>,
+            _: Vec<exact_app::__private::RawTable>,
+        ) -> exact_app::__private::Answering {
+            Box::pin(async move {
+                let _ = exact_app::platform::main_thread(|_| {
+                    RAN_COUNT.fetch_add(1, Ordering::SeqCst);
+                })
+                .await;
+                Ok(exact_app::__private::Value::Unit.into())
+            })
+        }
+    }
+    extern "C" fn probe_entry(_: *const abi::Platform) -> *const abi::Library {
+        static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+        LIB.get_or_init(|| {
+            exact_app::__private::library::<CountingProbe>(
+                exact_app::__private::exports(&["run_main"]),
+                &[],
+            )
+        })
+    }
+    static ENTRIES: [abi::Entry; 1] = [probe_entry];
+    let app = AppLibraries::linked(&ENTRIES, "");
+
+    let (wake_tx, _wake_rx) = mpsc::channel::<()>();
+    let mut libs = Libraries::<u64>::new(move || {
+        let _ = wake_tx.send(());
+    });
+    unsafe {
+        libs.install(&app, &abi::Platform::NONE, |_| {
+            let h = hook.clone();
+            Ok((
+                move |replies: Replies| {
+                    ServiceBundle::new(NoNetwork(replies.clone()), replies)
+                        .with_platform_main(super::ApplePlatformMainBackend::new(Some(h)))
+                },
+                (),
+            ))
+        })
+        .unwrap();
+    }
+
+    assert!(libs.ask(1, 1, "run_main", Value::list(vec![]).to_bytes()));
+    queued_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("closure should queue on ApplePlatformMainHook");
+    // Drop the call -> carrier sends `stop(token)` to `ApplePlatformMainBackend`.
+    libs.retain(|_| false);
+    // Give carrier worker a moment to process Drop -> stop(token).
+    std::thread::sleep(Duration::from_millis(50));
+
+    // Now drain the queued closure on the simulated main thread: body MUST NOT run!
+    for (c, done) in queued.lock().unwrap().drain(..) {
+        let handles = abi::PlatformHandles::empty(abi::platform_kind::MACOS);
+        c.run_with(&handles);
+        done(Ok(()));
+    }
+    drop(libs);
+    assert_eq!(
+        RAN_COUNT.load(Ordering::SeqCst),
+        0,
+        "stopping a queued main_thread request on Apple must prevent the closure from running"
+    );
 }

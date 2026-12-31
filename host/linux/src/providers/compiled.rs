@@ -12,7 +12,7 @@ use exact_library_session::{
     abi, PackageCallRequest, PackageEvent, PackageReply, PackageSubscribeRequest, Replies,
     ServiceError, ServiceReply, Token,
 };
-use exact_module_schema::local::provider_interface;
+use exact_module_schema::{local::provider_interface, FieldDecl, ModuleSchema, TypeRef};
 use exact_plan::Value;
 use std::{
     collections::BTreeMap,
@@ -113,16 +113,19 @@ impl GatePackageHost {
 
     fn decode_args(
         &self,
+        export: &super::Export,
         raw: &[u8],
         views: &[exact_library_session::Table],
-        has_raw_byte_fields: bool,
     ) -> Result<(Vec<Value>, Vec<Vec<u8>>), String> {
         let decoded = Value::from_bytes(raw).map_err(|e| e.to_string())?;
-        let raw_views: Vec<Vec<u8>> = views.iter().map(|t| t.bytes().to_vec()).collect();
-        let (value, given) = if !raw_views.is_empty() && !has_raw_byte_fields {
-            (substitute_views_base64(&decoded, &raw_views), Vec::new())
+        let takes_raw = super::TAKES_BYTES && !export.bytes.is_empty();
+        let (value, given) = if !views.is_empty() && !takes_raw {
+            (
+                substitute_typed_views(&export.schema, &export.operation, &decoded, views)?,
+                Vec::new(),
+            )
         } else {
-            (decoded, raw_views)
+            (decoded, views.iter().map(|t| t.bytes().to_vec()).collect())
         };
         let args = match value {
             Value::List(items) => items.to_vec(),
@@ -181,8 +184,7 @@ impl DesktopPackageHost for GatePackageHost {
                 return;
             }
         };
-        let (args, given) = match self.decode_args(&req.args, &req.views, !export.bytes.is_empty())
-        {
+        let (args, given) = match self.decode_args(export, &req.args, &req.views) {
             Ok(pair) => pair,
             Err(msg) => {
                 replies.give_service(
@@ -208,7 +210,9 @@ impl DesktopPackageHost for GatePackageHost {
                 },
             );
         }
-        let answer = Answer::to(key, mailbox);
+        let mut answer = Answer::to(key, mailbox);
+        // Native desktop code needs no press for OS APIs (only the browser requires user activation).
+        answer.activated = true;
         if let Some((package, job)) = self.gate.admit(Some(export), &args, given, answer) {
             self.gate.dispatch(package, job);
         }
@@ -275,8 +279,7 @@ impl DesktopPackageHost for GatePackageHost {
                 return;
             }
         };
-        let (args, given) = match self.decode_args(&req.args, &req.views, !export.bytes.is_empty())
-        {
+        let (args, given) = match self.decode_args(export, &req.args, &req.views) {
             Ok(pair) => pair,
             Err(msg) => {
                 replies.push_package_event(
@@ -305,7 +308,9 @@ impl DesktopPackageHost for GatePackageHost {
                 },
             );
         }
-        let answer = Answer::to(key, mailbox);
+        let mut answer = Answer::to(key, mailbox);
+        // Native desktop code needs no press for OS APIs (only the browser requires user activation).
+        answer.activated = true;
         if let Some((package, job)) = self.gate.admit(Some(export), &args, given, answer) {
             self.gate.dispatch(package, job);
         }
@@ -497,66 +502,381 @@ fn relay_loop(
     }
 }
 
-fn substitute_views_base64(value: &Value, views: &[Vec<u8>]) -> Value {
-    match value {
-        v if v.as_str().is_some() => {
-            let s = v.as_str().unwrap_or("");
-            if let Some(rest) = s.strip_prefix('@') {
-                if let Ok(idx) = rest.parse::<usize>() {
-                    if let Some(bytes) = views.get(idx) {
-                        return Value::str(&encode_base64(bytes));
+fn substitute_typed_views(
+    schema: &ModuleSchema,
+    operation: &str,
+    value: &Value,
+    views: &[exact_library_session::Table],
+) -> Result<Value, String> {
+    let op = schema
+        .operations
+        .iter()
+        .find(|op| op.name == operation)
+        .ok_or_else(|| format!("unknown module operation `{operation}`"))?;
+    let Value::List(items) = value else {
+        return Err("expected a module argument list".into());
+    };
+    let out = items
+        .iter()
+        .map(|item| substitute_record(schema, &op.args, item, views))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::list(out))
+}
+
+fn substitute_record(
+    schema: &ModuleSchema,
+    fields: &[FieldDecl],
+    value: &Value,
+    views: &[exact_library_session::Table],
+) -> Result<Value, String> {
+    let mut sorted: Vec<_> = fields.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let Value::Record(values) = value else {
+        return Err("expected a module argument record".into());
+    };
+    if values.len() != sorted.len() {
+        return Err("module argument record field count mismatch".into());
+    }
+    let out = sorted
+        .iter()
+        .zip(values.iter())
+        .map(|(field, val)| substitute_type(schema, &field.ty, val, views))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Value::record(out))
+}
+
+fn substitute_type(
+    schema: &ModuleSchema,
+    ty: &TypeRef,
+    value: &Value,
+    views: &[exact_library_session::Table],
+) -> Result<Value, String> {
+    use base64::Engine as _;
+    match (ty, value) {
+        (TypeRef::Option { inner }, Value::Option(Some(inner_val))) => Ok(Value::Option(Some(
+            std::rc::Rc::new(substitute_type(schema, inner, inner_val, views)?),
+        ))),
+        (TypeRef::Bytes { .. }, val) => {
+            if let Some(s) = val.as_str() {
+                if let Some(rest) = s.strip_prefix('@') {
+                    if let Some(table) = rest.parse::<usize>().ok().and_then(|idx| views.get(idx)) {
+                        return Ok(Value::str(
+                            &base64::engine::general_purpose::STANDARD.encode(table.bytes()),
+                        ));
                     }
                 }
             }
-            v.clone()
+            Ok(val.clone())
         }
-        Value::Option(Some(inner)) => Value::Option(Some(std::rc::Rc::new(
-            substitute_views_base64(inner, views),
-        ))),
-        Value::List(items) => Value::list(
-            items
+        (TypeRef::List { item, .. }, Value::List(items)) => {
+            let out = items
                 .iter()
-                .map(|i| substitute_views_base64(i, views))
-                .collect(),
-        ),
-        Value::Record(fields) => Value::record(
-            fields
+                .map(|v| substitute_type(schema, item, v, views))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::list(out))
+        }
+        (TypeRef::Named { name }, Value::Record(_)) => {
+            let shape = schema
+                .shapes
                 .iter()
-                .map(|f| substitute_views_base64(f, views))
-                .collect(),
-        ),
-        other => other.clone(),
+                .find(|s| s.name == *name)
+                .ok_or_else(|| format!("unknown module shape `{name}`"))?;
+            substitute_record(schema, &shape.fields, value, views)
+        }
+        _ => Ok(value.clone()),
     }
 }
 
-fn encode_base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    let mut i = 0;
-    while i + 3 <= bytes.len() {
-        let n = ((bytes[i] as u32) << 16) | ((bytes[i + 1] as u32) << 8) | (bytes[i + 2] as u32);
-        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-        out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
-        out.push(TABLE[(n & 0x3f) as usize] as char);
-        i += 3;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_module_schema::{FieldDecl, ModuleKind, ModuleSchema, OperationDecl, TypeRef};
+
+    #[test]
+    fn compiled_package_args_preserve_text_at_zero_and_only_substitute_bytes_fields() {
+        let schema = ModuleSchema {
+            package_id: "local/uploader".into(),
+            kind: ModuleKind::AppLocal,
+            version: "1.0.0".into(),
+            doc: String::new(),
+            allowed_profiles: vec![],
+            coordinators: vec![],
+            shapes: vec![],
+            enums: vec![],
+            slices: vec![],
+            providers: vec![],
+            operations: vec![OperationDecl::reading(
+                "upload",
+                "core",
+                vec![
+                    FieldDecl {
+                        name: "data".into(),
+                        ty: TypeRef::Bytes { max_bytes: None },
+                        optional: false,
+                        doc: String::new(),
+                    },
+                    FieldDecl {
+                        name: "label".into(),
+                        ty: TypeRef::String { max_bytes: None },
+                        optional: false,
+                        doc: String::new(),
+                    },
+                ],
+                TypeRef::Unit,
+            )],
+            published_values: vec![],
+            streams: vec![],
+            views: vec![],
+            activation_roots: vec![],
+        };
+        let value = Value::list(vec![Value::record(vec![
+            Value::str("@0"),
+            Value::str("@0"),
+        ])]);
+        let views = vec![exact_library_session::Table::from_vec(b"PNGDATA".to_vec())];
+        let out = substitute_typed_views(&schema, "upload", &value, &views).unwrap();
+        let Value::List(items) = out else {
+            panic!("expected list");
+        };
+        let Value::Record(fields) = &items[0] else {
+            panic!("expected record");
+        };
+        // data (bytes) was substituted; label (string) MUST remain "@0".
+        assert_eq!(fields[0].as_str(), Some("UE5HREFUQQ=="));
+        assert_eq!(
+            fields[1].as_str(),
+            Some("@0"),
+            "text field literally containing @0 must NOT be replaced with bytes"
+        );
     }
-    match bytes.len() - i {
-        1 => {
-            let n = (bytes[i] as u32) << 16;
-            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-            out.push('=');
-            out.push('=');
+
+    #[test]
+    fn compiled_package_call_runs_activation_operation_without_press() {
+        use super::super::{Context, Fields, Package, Service, Services};
+        use crate::app_code::abi;
+        use exact_library_session::services::{PackageBackend, ServiceBundle};
+        use exact_library_session::{AppLibraries, Libraries, NoNetwork, Replies};
+        use exact_module_door::SessionGrants;
+        use exact_module_schema::{local, Target};
+        use std::ffi::c_void;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        struct EchoSvc;
+        impl Service for EchoSvc {
+            fn invoke(
+                &mut self,
+                _: &Context,
+                _: &str,
+                _: &Fields,
+            ) -> Result<serde_json::Value, String> {
+                Ok(serde_json::json!("clipboard-text"))
+            }
         }
-        2 => {
-            let n = ((bytes[i] as u32) << 16) | ((bytes[i + 1] as u32) << 8);
-            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
-            out.push('=');
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let module_dir = root.join("modules/clip");
+        std::fs::create_dir_all(module_dir.join("linux")).unwrap();
+        std::fs::write(module_dir.join("linux/lib.rs"), "// double").unwrap();
+        std::fs::write(
+            module_dir.join("module.contract"),
+            "module:\n  present readClip() -> string\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"test.clip","name":"Clip"},"packages":["local/clip"]}"#,
+        )
+        .unwrap();
+        let path = root.join("app.contract");
+        std::fs::write(
+            &path,
+            "use readClip from \"local/clip\"\ncomponent App:\n  mutation out as shape string\n  action run:\n    send out = readClip()\n  view:\n    button \"Go\" press=run\n",
+        )
+        .unwrap();
+        let plan =
+            exact_plan::Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap();
+        let mut schema = local::load(root, "local/clip", Target::Linux).unwrap();
+        assert!(schema.operations[0].requires_user_activation);
+        schema.operations[0].requires_foreground = false;
+        schema.operations[0].affinity = exact_module_schema::ExecutionAffinity::Pool;
+        let package = Package {
+            schema,
+            open: Box::new(|| Box::new(EchoSvc)),
+            library: None,
+        };
+        let services = Services::start(
+            &plan,
+            vec![package],
+            SessionGrants::default(),
+            None,
+            Target::Linux,
+        )
+        .unwrap();
+        let pkg_host = services.package_host();
+
+        unsafe extern "C" fn open_c(_: *const abi::Host) -> *mut c_void {
+            Box::into_raw(Box::new(Vec::<u8>::new())).cast()
         }
-        _ => {}
+        unsafe extern "C" fn turn_c(
+            app: *mut c_void,
+            events: *const abi::Batch,
+            work_out: *mut abi::Batch,
+        ) -> i32 {
+            let buf = &mut *app.cast::<Vec<u8>>();
+            buf.clear();
+            let ev = &*events;
+            let bytes = if ev.records.data.is_null() {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(ev.records.data, ev.records.length)
+            };
+            let mut work = Vec::new();
+            if let Ok(Value::List(list)) = Value::from_bytes(bytes) {
+                for ev in list.iter() {
+                    let Value::List(rec) = ev else { continue };
+                    let tag = match rec.first() {
+                        Some(Value::Number(n)) => *n as u8,
+                        _ => continue,
+                    };
+                    if tag == abi::event::CALL {
+                        let id = match rec.get(1) {
+                            Some(Value::Number(n)) => *n,
+                            _ => continue,
+                        };
+                        work.push(Value::list(vec![
+                            Value::Number(f64::from(abi::work::PACKAGE_CALL)),
+                            Value::Number(id),
+                            Value::Number(1.0),
+                            Value::str("local/clip"),
+                            Value::str("readClip"),
+                            Value::list(vec![Value::record(vec![])]),
+                            Value::list(vec![]),
+                        ]));
+                    } else if tag == abi::event::PACKAGE_RESULT {
+                        let ok = matches!(rec.get(2), Some(Value::Bool(true)));
+                        if ok {
+                            work.push(Value::list(vec![
+                                Value::Number(f64::from(abi::work::ANSWER)),
+                                Value::Number(1.0),
+                                rec.get(3).cloned().unwrap_or(Value::Unit),
+                            ]));
+                        } else {
+                            work.push(Value::list(vec![
+                                Value::Number(f64::from(abi::work::FAIL)),
+                                Value::Number(1.0),
+                                rec.get(5).cloned().unwrap_or_else(|| Value::str("E_FAIL")),
+                                rec.get(6).cloned().unwrap_or_else(|| Value::str("failed")),
+                            ]));
+                        }
+                    }
+                }
+            }
+            *buf = Value::list(work).to_bytes();
+            (*work_out).records = abi::Bytes {
+                data: buf.as_ptr(),
+                length: buf.len(),
+            };
+            (*work_out).views = std::ptr::null();
+            (*work_out).view_count = 0;
+            0
+        }
+        unsafe extern "C" fn rel_c(_: *mut c_void) {}
+        unsafe extern "C" fn close_c(app: *mut c_void) {
+            drop(Box::from_raw(app.cast::<Vec<u8>>()));
+        }
+        extern "C" fn entry_c(_: *const abi::Platform) -> *const abi::Library {
+            static EXP: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            let exp = EXP.get_or_init(|| {
+                Value::list(vec![Value::list(vec![
+                    Value::Number(f64::from(abi::export::SOURCE)),
+                    Value::str("run"),
+                    Value::str(""),
+                ])])
+                .to_bytes()
+            });
+            static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+            LIB.get_or_init(|| abi::Library {
+                version: abi::VERSION,
+                size: std::mem::size_of::<abi::Library>() as u32,
+                exports: abi::Bytes {
+                    data: exp.as_ptr(),
+                    length: exp.len(),
+                },
+                functions: std::ptr::null(),
+                function_count: 0,
+                open: open_c,
+                turn: turn_c,
+                release: rel_c,
+                close: close_c,
+                drop_view: None,
+            })
+        }
+        static ENTRIES: [abi::Entry; 1] = [entry_c];
+        let app_libs: &'static AppLibraries =
+            Box::leak(Box::new(AppLibraries::linked(&ENTRIES, "")));
+        let (wake_tx, wake_rx) = mpsc::channel::<()>();
+        let mut libs = Libraries::<u64>::new(move || {
+            let _ = wake_tx.send(());
+        });
+        struct Wrap(Arc<dyn crate::app_code::DesktopPackageHost>);
+        impl PackageBackend for Wrap {
+            fn call(
+                &mut self,
+                token: crate::app_code::Token,
+                req: crate::app_code::PackageCallRequest,
+                replies: &Replies,
+            ) {
+                self.0.call(token, req, replies);
+            }
+            fn stop(&mut self, token: crate::app_code::Token) {
+                self.0.stop(token);
+            }
+            fn subscribe(
+                &mut self,
+                opening: u64,
+                _: u64,
+                sub_id: u64,
+                req: crate::app_code::PackageSubscribeRequest,
+                replies: &Replies,
+            ) {
+                self.0.subscribe(opening, sub_id, req, replies);
+            }
+            fn unsubscribe(&mut self, opening: u64, sub_id: u64) {
+                self.0.unsubscribe(opening, sub_id);
+            }
+            fn close_opening(&mut self, opening: u64) {
+                self.0.close_opening(opening);
+            }
+        }
+        unsafe {
+            libs.install(app_libs, &abi::Platform::NONE, |_| {
+                let h = pkg_host.clone();
+                Ok((
+                    move |replies: Replies| {
+                        ServiceBundle::new(NoNetwork(replies.clone()), replies)
+                            .with_packages(Wrap(h))
+                    },
+                    (),
+                ))
+            })
+            .unwrap();
+        }
+        assert!(libs.ask(1, 1, "run", Value::list(vec![]).to_bytes()));
+        let mut got = None;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if let Some((_, reply)) = libs.answers().into_iter().next() {
+                got = Some(reply);
+                break;
+            }
+            let _ = wake_rx.recv_timeout(Duration::from_millis(20));
+        }
+        let reply = got.expect("compiled package call timed out");
+        assert!(
+            matches!(reply, exact_engine_api::Reply::Called(Ok(_))),
+            "native compiled package call must run activation: true op without a press (got {reply:?})"
+        );
     }
-    out
 }

@@ -609,6 +609,8 @@ export function start(module, services) {
     });
     opening.events.call(asked.id, asked.source, asked.args, tables);
     opening.calls.set(asked.id, {
+      source: asked.source,
+      allowStream: asked.allowStream,
       resolve: asked.resolve,
       reject: asked.reject,
       wrote: false,
@@ -1027,6 +1029,20 @@ export function start(module, services) {
         const call = state.calls.get(item.call);
         const openingNum = state.number;
         const callId = item.call;
+        if (call && !call.allowStream) {
+          const reject = call.reject;
+          call.resolve = null;
+          call.reject = null;
+          state.events.dropped(callId);
+          state.dropped.add(callId);
+          reject?.(
+            new LibraryFailure(
+              'unavailable',
+              `source \`${call.source}\` opened a stream, which this caller cannot receive`,
+            ),
+          );
+          break;
+        }
         const stream = createWebStream(
           item.streamKind === STREAM_LATEST,
           item.capacity,
@@ -1400,10 +1416,11 @@ export function start(module, services) {
       };
     },
 
-    ask(source, args, tables = []) {
+    ask(source, args, tables = [], options = undefined) {
       const id = nextCallId++;
       const argsBytes = asBytes(args);
       const tableBytes = tables.map(asBytes);
+      const allowStream = options?.stream !== false;
       let resolve, reject;
       const promise = new Promise((res, rej) => {
         resolve = res;
@@ -1418,6 +1435,7 @@ export function start(module, services) {
         type: 'ask',
         id,
         source: String(source),
+        allowStream,
         args: argsBytes,
         tables: tableBytes,
         resolve,

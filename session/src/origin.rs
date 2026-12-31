@@ -957,7 +957,7 @@ impl<D: Door> Carries for Collected<D> {
         if sources.is_empty() {
             self.dispatch(|engine| engine.refresh_app_sources())
         } else {
-            self.engine.refresh_terminal_sources(sources)
+            self.dispatch(|engine| engine.refresh_terminal_sources(sources))
         }
     }
 

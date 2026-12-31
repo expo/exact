@@ -2294,13 +2294,13 @@ windows = { status = "refused", sentence = "Windows cannot build app.kt yet; rem
 [[capability]]
 id = "packages"
 name = "Device packages and package events"
-summary = "Call every device package operation and receive package events that app.ts can use, several at once, through generated typed bindings."
+summary = "Call every shipped device package operation and receive package events, several at once, through generated typed bindings."
 grant = "package grants declared in app.json"
 suite = true
 
 [[capability.limit]]
-name = "Same host matrix as app.ts"
-reason = "Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; operations requiring a live press remain Contract actions."
+name = "Browser user activation on the web"
+reason = "Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; native hosts run activation-declared operations whenever compiled code calls them, while the web requires browser transient user activation inside a press-started action."
 
 [capability.cells.ts]
 hostless = { status = "works" }
@@ -2405,7 +2405,7 @@ reason = "Handles are borrowed strictly for the duration of the main-thread clos
 
 [[capability.limit]]
 name = "Native hosts only"
-reason = "Web pages have no native UI handles and refuse exact_app::platform::main_thread."
+reason = "Web pages have no native UI handles and refuse exact_app::platform::main_thread at runtime with E_UNSUPPORTED."
 
 [capability.cells.ts]
 hostless = { status = "refused", sentence = "TypeScript runs in a sandbox without raw native UI handles; use a device package or compiled code." }
@@ -2500,13 +2500,13 @@ windows = { status = "refused", sentence = "Windows cannot build app.kt yet; rem
 [[capability]]
 id = "streams"
 name = "Streams to a screen"
-summary = "Answer a Contract resource as a latest-value or every-value stream from any thread, delivering tables and bytes by handle without copying."
+summary = "Answer a Contract resource as a latest-value or every-value stream from any thread, delivering tables without copying and bytes by borrowed handle into base64 string resources."
 grant = "none"
 suite = true
 
 [[capability.limit]]
 name = "Frame coalescing and backpressure"
-reason = "Latest-value streams overwrite pending values without holding the producer back and commit at most once per display frame; every-value streams hold the producer back at the bounded credit window until the screen drains each value."
+reason = "Latest-value streams overwrite pending values without holding the producer back and commit on each host's display frame source while visible (with a coalesced fallback when hidden or windowless); every-value streams deliver immediately and hold the producer back at the bounded credit window until the screen drains each value."
 
 [capability.cells.ts]
 hostless = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes." }

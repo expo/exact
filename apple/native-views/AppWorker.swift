@@ -29,6 +29,7 @@ class AppWorker {
   let wake: Wake
   let raw: UnsafeMutableRawPointer
   private let services: AnyObject?
+  private let streamPacer: AnyObject?
 
   init?(owner: AppWorkerOwner, plan: UnsafeBufferPointer<UInt8>, ibc: Data, library: String? = nil)
   {
@@ -61,10 +62,16 @@ class AppWorker {
     }
     installIbexSockets(raw)
     self.services = services
+    self.streamPacer = makeLibraryStreamPacer(owner.servicesPresenter)
     self.raw = raw
   }
 
+  @MainActor func scheduleStreamFrame(_ flush: @escaping @MainActor () -> Bool) {
+    scheduleLibraryStreamFrame(streamPacer, raw, flush)
+  }
+
   deinit {
+    cancelLibraryStreamFrame(streamPacer)
     closeLibraryServices(services)
     exact_mac_calls_close(raw)
   }

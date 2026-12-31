@@ -312,6 +312,7 @@ plant-trial = ["world-trial"]
 script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Compiled app code (`app.rs`, `app.c`) loaded as a shared library (LLP 1279).
 app-code = [
+    "dep:base64",
     "dep:exact-library-session",
     "exact-library-session/packages",
     "exact-library-session/platform",

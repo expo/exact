@@ -332,6 +332,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut epoch = ticket.epoch();
         let mut draining = false;
         let mut flushing = false;
+        #[cfg(feature = "app-code")]
+        let mut stream_frame_requested = false;
         #[cfg(feature = "account")]
         let mut screen = account::Screen::Fixed;
         loop {
@@ -919,6 +921,19 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     return Ok(());
                 }
             }
+            #[cfg(feature = "app-code")]
+            if host.has_pending_latest_streams() && !stream_frame_requested {
+                stream_frame_requested = true;
+                if frames
+                    .unbounded_send(Ok(Frame {
+                        stream_frame: true,
+                        ..Default::default()
+                    }))
+                    .is_err()
+                {
+                    return Ok(());
+                }
+            }
             let ready = if draining || flushing || pending.is_none() {
                 queued.pop_front()
             } else {
@@ -1065,6 +1080,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     {
                         changed |= host.provider().regions().is_some();
                     }
+                    continue;
+                }
+                #[cfg(feature = "app-code")]
+                Action::StreamFrame => {
+                    stream_frame_requested = false;
+                    host.flush_latest_streams()?;
                     continue;
                 }
                 action @ (Action::Appearance(_)

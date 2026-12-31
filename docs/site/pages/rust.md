@@ -431,7 +431,7 @@ background::request("sync", &RequestSpec::default()).await?;
 
 ## Call device packages
 
-Every non-activation operation and event stream of a shipped device package in `modules/packages` is callable concurrently from `app.rs` through the generated `exact_packages` crate. Declare the packages and any required grants in `app.json`; Exact generates bindings only for packages the app uses (zero code for unused packages).
+Every operation and event stream of a shipped device package in `modules/packages` — including operations declared with `activation: true` such as clipboard reads, pickers, biometric prompts, and passkeys — is callable concurrently from `app.rs` through the generated `exact_packages` crate. Declare the packages and any required grants in `app.json`; Exact generates bindings only for packages the app uses (zero code for unused packages).
 
 ```json app.json
 {
@@ -459,12 +459,12 @@ if let Some(next) = changes.next().await {
 ```
 
 - **One host implementation:** Calls run through the same host providers, permission prompts, grants, and platform refusals as `app.ts`, without linking the JavaScript engine.
-- **Activation-only operations:** Operations that require a live button press (such as opening a picker or writing clipboard text on native hosts) stay in Contract actions.
+- **Activation operations:** On native hosts (iOS, macOS, Android, Linux, Windows), none of the shipped packages have an OS-imposed press requirement, so every operation runs whenever compiled code calls it (sheets and pickers still require a foreground window or Activity). On the web, the browser enforces transient user activation (`navigator.userActivation.isActive`), so `activation: true` operations run inside a press-started action and fail with `USER_ACTIVATION_REQUIRED` otherwise.
 - **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`.
 
 ## Use the platform's own handles
 
-For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|platform| ..).await?` runs a closure on the host's main UI thread and lends borrowed native handles for the duration of that closure:
+For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|platform| ..).await?` runs a closure on the host's real main UI thread and lends borrowed native handles for the duration of that closure. Dropping the returned future before the closure starts cancels it before it runs. In headless or viewless native runs where no window or Activity exists, the closure still runs on the main thread with `None` for window handles, or fails with `E_UNAVAILABLE` if the host has no main-thread dispatcher; a closure never falls back to the library's turn thread in any release build.
 
 | Host | Borrowed handles on `Platform<'_>` |
 | --- | --- |
@@ -473,7 +473,7 @@ For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|
 | Android | `android_application()` (`Application`), `android_activity()` (current `Activity?`), `java_vm()` (`JavaVM`), `class_loader()` (`ClassLoader`) |
 | Windows | `windows_hwnd()` (`HWND`) |
 | Linux | `linux_gtk_window()` (`GtkWindow`) |
-| Web | Refused at build time (no native UI handles) |
+| Web | Refused at runtime with `E_UNSUPPORTED` (browsers have no native UI handles) |
 
 Because `Platform<'_>` carries an invariant closure lifetime, the compiler rejects any attempt to move a handle out of the closure where a screen or Activity could be destroyed. Pair it with `objc2`, `jni`, or `windows` in a sibling `Cargo.toml`, and declare any extra system frameworks, permissions, `Info.plist` keys, or Android manifest entries in `app.json`:
 
@@ -557,16 +557,16 @@ impl App {
     }
 
     async fn raw(&self, out: Stream<Bytes>) -> Result<(), Error> {
-        out.send(Bytes::from(&b"zero-copy payload"[..])).await?;
+        out.send(Bytes::from(&b"opaque payload"[..])).await?;
         out.close();
         Ok(())
     }
 }
 ```
 
-- **`Stream<T>` (`latest-value`):** Never holds the producer back. `out.push(value)` overwrites any undelivered sample in place from any thread, and Exact commits the newest value at most once per display frame.
-- **`EveryStream<T>` (`every-value`):** Delivers every sample in order, holding the producer back when the bounded credit window fills until the screen drains it.
-- **Zero-copy payloads:** `Stream<Table<Row>>` and `Stream<Bytes>` cross to Exact by borrowed handle without copying on native hosts (and copy once out of WebAssembly linear memory on the web).
+- **`Stream<T>` (`latest-value`):** Never holds the producer back. `out.push(value)` overwrites any undelivered sample in place from any thread. While the window is visible, each host paces commits to its own display frame source (`CADisplayLink` on iOS and macOS, `Choreographer` on Android, GTK's frame clock on Linux, DWM's frame interval on Windows, `requestAnimationFrame` on the web), committing at most once per display frame. When the app or window is hidden or windowless, hosts flush on a coalesced fallback (50 ms native, 100 ms web) so the newest value still arrives without queuing up.
+- **`EveryStream<T>` (`every-value`):** Delivers every sample in order immediately, holding the producer back when the bounded credit window fills until the screen drains it. Call `send(..).await` on the library's turn thread (`send_blocking` is for background threads and returns an error if called on the turn thread).
+- **Large payloads:** `Stream<Table<Row>>` crosses to Exact by borrowed handle without copying on native hosts (and copies once out of WebAssembly linear memory on the web). `Stream<Bytes>` crosses from the library to the engine by borrowed handle on native hosts and always encodes as standard base64 text into a `string` Contract resource (checked at build time; the form never depends on whether the bytes happen to be valid UTF-8).
 
 ## Wake your own resources
 

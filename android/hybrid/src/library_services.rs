@@ -9,12 +9,9 @@
 use exact_library_session::{
     abi,
     background::{run_background_task, BackgroundCancel},
-    services::{
-        BackgroundBackend, LifeBackend, PackageBackend, PlatformMainBackend, ServiceBundle,
-    },
-    Answer, BgReply, BgRequest, Library, LifeEvent, MainClosure, PackageCallRequest, PackageEvent,
-    PackageReply, PackageSubscribeRequest, Replies, ServiceError, ServiceReply, Services, Table,
-    Token,
+    services::{BackgroundBackend, LifeBackend, PlatformMainBackend, ServiceBundle},
+    Answer, BgReply, BgRequest, Library, LifeEvent, MainClosure, Replies, ServiceError,
+    ServiceReply, Services, Token,
 };
 use exact_plan::Value;
 use std::collections::BTreeMap;
@@ -214,217 +211,79 @@ pub type AndroidPlatformMainHook =
 /// Android's main `Handler` without blocking the library's turn thread.
 pub struct AndroidPlatformMainBackend {
     hook: Option<AndroidPlatformMainHook>,
+    live: Arc<Mutex<BTreeMap<(u64, u64), Arc<AtomicBool>>>>,
 }
 
 impl AndroidPlatformMainBackend {
     pub fn new(hook: Option<AndroidPlatformMainHook>) -> Self {
-        Self { hook }
+        Self {
+            hook,
+            live: Arc::default(),
+        }
     }
 }
 
 impl PlatformMainBackend for AndroidPlatformMainBackend {
     fn run_main(&mut self, token: Token, closure: MainClosure, replies: &Replies) {
-        if let Some(hook) = &self.hook {
-            let replies = replies.clone();
-            hook(
-                closure,
-                Box::new(move |res| {
-                    replies.give_service(token, ServiceReply::PlatformMain(res));
-                }),
+        let Some(hook) = &self.hook else {
+            drop(closure);
+            replies.give_service(
+                token,
+                ServiceReply::PlatformMain(Err(ServiceError::new(
+                    "E_UNAVAILABLE",
+                    "Android main looper is unavailable without a host",
+                ))),
             );
-        } else {
-            let handles = abi::PlatformHandles::empty(abi::platform_kind::ANDROID);
-            closure.run_with(&handles);
-            replies.give_service(token, ServiceReply::PlatformMain(Ok(())));
-        }
-    }
-
-    fn stop(&mut self, _: Token) {}
-    fn close_opening(&mut self, _: u64) {}
-}
-
-/// Reply callback for one compiled-code package call routed through `ExactLocalCalls.kt`.
-pub type CompiledCallReply =
-    Box<dyn FnOnce(Result<(Vec<u8>, Vec<Vec<u8>>), (String, String)>) + Send>;
-
-/// Event callback for one compiled-code package subscription (`Ok` = item, `Err(None)` = end,
-/// `Err(Some((code, msg)))` = error).
-pub type CompiledSubEvent =
-    Box<dyn Fn(Result<(Vec<u8>, Vec<Vec<u8>>), Option<(String, String)>>) + Send + Sync>;
-
-/// One package call or stream subscription queued by compiled app code for Android `LocalCalls`.
-pub enum CompiledPackageRequest {
-    Call {
-        package: String,
-        operation: String,
-        args_bytes: Vec<u8>,
-        views: Vec<Vec<u8>>,
-        alive: Arc<AtomicBool>,
-        reply: CompiledCallReply,
-    },
-    Subscribe {
-        package: String,
-        event: String,
-        args_bytes: Vec<u8>,
-        views: Vec<Vec<u8>>,
-        alive: Arc<AtomicBool>,
-        on_event: CompiledSubEvent,
-    },
-}
-
-/// Per-session queue transferring compiled-code package requests into `LocalCalls`.
-pub type CompiledPackageMailbox = Arc<Mutex<Vec<CompiledPackageRequest>>>;
-
-/// Android package backend forwarding compiled-code package calls and streams directly into
-/// `LocalCalls` -> `GeneratedLocalCalls` (P11, zero JS engine).
-pub struct AndroidPackageBackend {
-    mailbox: CompiledPackageMailbox,
-    wake: Arc<dyn Fn() + Send + Sync>,
-    live_calls: BTreeMap<(u64, u64), Arc<AtomicBool>>,
-    live_subs: BTreeMap<(u64, u64), Arc<AtomicBool>>,
-}
-
-impl AndroidPackageBackend {
-    pub fn new(mailbox: CompiledPackageMailbox, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Self {
-            mailbox,
-            wake,
-            live_calls: BTreeMap::new(),
-            live_subs: BTreeMap::new(),
-        }
-    }
-}
-
-impl PackageBackend for AndroidPackageBackend {
-    fn call(&mut self, token: Token, req: PackageCallRequest, replies: &Replies) {
+            return;
+        };
         let key = (token.opening(), token.request_id());
-        let alive = Arc::new(AtomicBool::new(true));
-        self.live_calls.insert(key, alive.clone());
+        let cancel = closure.cancel_handle();
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, cancel);
+        let live = self.live.clone();
         let replies = replies.clone();
-        let reply: CompiledCallReply = Box::new(move |outcome| match outcome {
-            Ok((value, views)) => replies.give_service(
-                token,
-                ServiceReply::Package(Ok(PackageReply {
-                    value,
-                    views: views.iter().map(|b| Table::new(b)).collect(),
-                })),
-            ),
-            Err((code, message)) => replies.give_service(
-                token,
-                ServiceReply::Package(Err(ServiceError::new(code, message))),
-            ),
-        });
-        {
-            let mut q = self.mailbox.lock().unwrap_or_else(|e| e.into_inner());
-            q.push(CompiledPackageRequest::Call {
-                package: req.package,
-                operation: req.operation,
-                args_bytes: req.args,
-                views: req.views.iter().map(|t| t.bytes().to_vec()).collect(),
-                alive,
-                reply,
-            });
-        }
-        (self.wake)();
+        hook(
+            closure,
+            Box::new(move |res| {
+                live.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                replies.give_service(token, ServiceReply::PlatformMain(res));
+            }),
+        );
     }
 
     fn stop(&mut self, token: Token) {
         let key = (token.opening(), token.request_id());
-        if let Some(alive) = self.live_calls.remove(&key) {
-            alive.store(false, Ordering::Release);
-            (self.wake)();
-        }
-    }
-
-    fn subscribe(
-        &mut self,
-        opening: u64,
-        _call: u64,
-        sub_id: u64,
-        req: PackageSubscribeRequest,
-        replies: &Replies,
-    ) {
-        let alive = Arc::new(AtomicBool::new(true));
-        self.live_subs.insert((opening, sub_id), alive.clone());
-        let replies = replies.clone();
-        let on_event: CompiledSubEvent = Box::new(move |ev| match ev {
-            Ok((payload, views)) => replies.push_package_event(
-                opening,
-                PackageEvent {
-                    sub_id,
-                    kind: abi::pkg_event::ITEM,
-                    payload,
-                    views: views.iter().map(|b| Table::new(b)).collect(),
-                    error: None,
-                },
-            ),
-            Err(None) => replies.push_package_event(
-                opening,
-                PackageEvent {
-                    sub_id,
-                    kind: abi::pkg_event::END,
-                    payload: Vec::new(),
-                    views: Vec::new(),
-                    error: None,
-                },
-            ),
-            Err(Some((code, message))) => replies.push_package_event(
-                opening,
-                PackageEvent {
-                    sub_id,
-                    kind: abi::pkg_event::ERROR,
-                    payload: Vec::new(),
-                    views: Vec::new(),
-                    error: Some(ServiceError::new(code, message)),
-                },
-            ),
-        });
+        if let Some(cancel) = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key)
         {
-            let mut q = self.mailbox.lock().unwrap_or_else(|e| e.into_inner());
-            q.push(CompiledPackageRequest::Subscribe {
-                package: req.package,
-                event: req.event,
-                args_bytes: req.args,
-                views: req.views.iter().map(|t| t.bytes().to_vec()).collect(),
-                alive,
-                on_event,
-            });
-        }
-        (self.wake)();
-    }
-
-    fn unsubscribe(&mut self, opening: u64, sub_id: u64) {
-        if let Some(alive) = self.live_subs.remove(&(opening, sub_id)) {
-            alive.store(false, Ordering::Release);
-            (self.wake)();
+            cancel.store(true, Ordering::Release);
         }
     }
 
     fn close_opening(&mut self, opening: u64) {
-        let mut any = false;
-        self.live_calls.retain(|&(op, _), alive| {
-            if op == opening {
-                alive.store(false, Ordering::Release);
-                any = true;
-                false
-            } else {
-                true
-            }
-        });
-        self.live_subs.retain(|&(op, _), alive| {
-            if op == opening {
-                alive.store(false, Ordering::Release);
-                any = true;
-                false
-            } else {
-                true
-            }
-        });
-        if any {
-            (self.wake)();
-        }
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|&(op, _), cancel| {
+                if op == opening {
+                    cancel.store(true, Ordering::Release);
+                    false
+                } else {
+                    true
+                }
+            });
     }
 }
+
+pub use exact_library_session::services::{
+    CompiledCallReply, CompiledPackageMailbox, CompiledPackageRequest, CompiledSubEvent,
+    MailboxPackageBackend,
+};
 
 /// Per-session Android Step 5a/5c service configuration (P12).
 #[derive(Clone, Default)]
@@ -564,7 +423,7 @@ impl PreparedAndroidServices {
         let _ = self.platform_main;
         #[cfg(any(test, all(exact_app_library, exact_app_packages)))]
         if let Some((mailbox, wake)) = self.packages {
-            bundle = bundle.with_packages(AndroidPackageBackend::new(mailbox, wake));
+            bundle = bundle.with_packages(MailboxPackageBackend::new(mailbox, wake));
         }
         #[cfg(not(any(test, all(exact_app_library, exact_app_packages))))]
         let _ = self.packages;

@@ -696,6 +696,7 @@ pub(super) struct SwiftHooks {
     pub app_code: bool,
     pub app_code_loaded: bool,
     pub app_services: bool,
+    pub app_streams: bool,
     pub app_group: Option<String>,
     pub secret_unlocks: bool,
     pub rust_queries: bool,

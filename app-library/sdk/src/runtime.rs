@@ -51,6 +51,11 @@ pub(crate) fn try_current<T>(with: impl FnOnce(&Runtime) -> T) -> Option<T> {
     Some(with(&runtime))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn is_turn_thread() -> bool {
+    CURRENT.with_borrow(Option::is_some)
+}
+
 /// What other threads can reach.
 struct Shared {
     #[cfg(not(target_arch = "wasm32"))]
@@ -1249,15 +1254,23 @@ impl<A: App> Open<A> {
                 WorkPayload::Send { body: None, .. } => {}
                 WorkPayload::ViewsAt { views, .. } => {
                     for body in views {
-                        let view = abi::View {
-                            handle: 0,
-                            bytes: abi::Bytes {
-                                data: body.as_ptr(),
-                                length: body.len(),
-                            },
-                        };
-                        out._backings.push(OutBacking::Body(body));
-                        out.views.push(view);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let buf = Arc::new(SlabBuf::from_raw_bytes(body));
+                            out.views.push(crate::table::into_raw_view(buf));
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let view = abi::View {
+                                handle: 0,
+                                bytes: abi::Bytes {
+                                    data: body.as_ptr(),
+                                    length: body.len(),
+                                },
+                            };
+                            out._backings.push(OutBacking::Body(body));
+                            out.views.push(view);
+                        }
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]

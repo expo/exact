@@ -493,9 +493,6 @@ fn parse_package(package_id: &str, slug: &str, text: &str) -> Result<ParsedPacka
     }
     let mut operations = Vec::new();
     for op in doc["operations"].as_array().into_iter().flatten() {
-        if op["activation"] == true {
-            continue;
-        }
         let wire_name = op["name"]
             .as_str()
             .ok_or_else(|| format!("{package_id}: operation missing name"))?
@@ -542,21 +539,21 @@ pub fn render_packages_rust(used: &BTreeSet<String>) -> Result<String, String> {
         return Ok(out);
     }
 
-    // Shared sidecar bytes codec helpers for generated package modules.
+    // Shared sidecar bytes codec helpers for generated package modules (moves Vec<u8> without copying).
     out.push_str(
         "#[doc(hidden)]\n\
          pub mod __wire {\n\
              use ::exact_app::__private::{ContractValue, Value};\n\
-             pub fn encode_bytes(data: &[u8], views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {\n\
+             pub fn encode_bytes(data: ::std::vec::Vec<u8>, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {\n\
                  let idx = views.len();\n\
-                 views.push(data.to_vec());\n\
+                 views.push(data);\n\
                  Value::Text(::std::format!(\"@{idx}\"))\n\
              }\n\
-             pub fn decode_bytes(val: &Value, views: &[::std::vec::Vec<u8>]) -> ::core::option::Option<::std::vec::Vec<u8>> {\n\
+             pub fn decode_bytes(val: &Value, views: &mut [::std::vec::Vec<u8>]) -> ::core::option::Option<::std::vec::Vec<u8>> {\n\
                  let text = val.text()?;\n\
                  if let ::core::option::Option::Some(rest) = text.strip_prefix('@') {\n\
                      let idx: usize = rest.parse().ok()?;\n\
-                     return views.get(idx).cloned();\n\
+                     return views.get_mut(idx).map(::core::mem::take);\n\
                  }\n\
                  decode_base64(text)\n\
              }\n\
@@ -584,26 +581,26 @@ pub fn render_packages_rust(used: &BTreeSet<String>) -> Result<String, String> {
                  ::core::option::Option::Some(out)\n\
              }\n\
              pub trait PkgEncode {\n\
-                 fn pkg_encode(&self, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value;\n\
+                 fn pkg_encode(self, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value;\n\
              }\n\
              pub trait PkgDecode: Sized {\n\
-                 fn pkg_decode(val: &Value, views: &[::std::vec::Vec<u8>]) -> ::core::option::Option<Self>;\n\
+                 fn pkg_decode(val: &Value, views: &mut [::std::vec::Vec<u8>]) -> ::core::option::Option<Self>;\n\
              }\n\
-             impl PkgEncode for () { fn pkg_encode(&self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value { Value::Unit } }\n\
-             impl PkgDecode for () { fn pkg_decode(_: &Value, _: &[::std::vec::Vec<u8>]) -> ::core::option::Option<Self> { ::core::option::Option::Some(()) } }\n\
-             impl PkgEncode for bool { fn pkg_encode(&self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value { Value::Bool(*self) } }\n\
-             impl PkgDecode for bool { fn pkg_decode(v: &Value, _: &[::std::vec::Vec<u8>]) -> ::core::option::Option<Self> { bool::from_value(v) } }\n\
-             impl PkgEncode for f64 { fn pkg_encode(&self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value { Value::Number(*self) } }\n\
-             impl PkgDecode for f64 { fn pkg_decode(v: &Value, _: &[::std::vec::Vec<u8>]) -> ::core::option::Option<Self> { f64::from_value(v) } }\n\
-             impl PkgEncode for ::std::string::String { fn pkg_encode(&self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value { Value::Text(self.clone()) } }\n\
-             impl PkgDecode for ::std::string::String { fn pkg_decode(v: &Value, _: &[::std::vec::Vec<u8>]) -> ::core::option::Option<Self> { ::std::string::String::from_value(v) } }\n\
+             impl PkgEncode for () { fn pkg_encode(self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value { Value::Unit } }\n\
+             impl PkgDecode for () { fn pkg_decode(_: &Value, _: &mut [::std::vec::Vec<u8>]) -> ::core::option::Option<Self> { ::core::option::Option::Some(()) } }\n\
+             impl PkgEncode for bool { fn pkg_encode(self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value { Value::Bool(self) } }\n\
+             impl PkgDecode for bool { fn pkg_decode(v: &Value, _: &mut [::std::vec::Vec<u8>]) -> ::core::option::Option<Self> { bool::from_value(v) } }\n\
+             impl PkgEncode for f64 { fn pkg_encode(self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value { Value::Number(self) } }\n\
+             impl PkgDecode for f64 { fn pkg_decode(v: &Value, _: &mut [::std::vec::Vec<u8>]) -> ::core::option::Option<Self> { f64::from_value(v) } }\n\
+             impl PkgEncode for ::std::string::String { fn pkg_encode(self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value { Value::Text(self) } }\n\
+             impl PkgDecode for ::std::string::String { fn pkg_decode(v: &Value, _: &mut [::std::vec::Vec<u8>]) -> ::core::option::Option<Self> { ::std::string::String::from_value(v) } }\n\
              impl<T: PkgEncode> PkgEncode for ::core::option::Option<T> {\n\
-                 fn pkg_encode(&self, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {\n\
-                     Value::Option(self.as_ref().map(|v| ::std::boxed::Box::new(v.pkg_encode(views))))\n\
+                 fn pkg_encode(self, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {\n\
+                     Value::Option(self.map(|v| ::std::boxed::Box::new(v.pkg_encode(views))))\n\
                  }\n\
              }\n\
              impl<T: PkgDecode> PkgDecode for ::core::option::Option<T> {\n\
-                 fn pkg_decode(v: &Value, views: &[::std::vec::Vec<u8>]) -> ::core::option::Option<Self> {\n\
+                 fn pkg_decode(v: &Value, views: &mut [::std::vec::Vec<u8>]) -> ::core::option::Option<Self> {\n\
                      match v {\n\
                          Value::Option(::core::option::Option::None) => ::core::option::Option::Some(::core::option::Option::None),\n\
                          Value::Option(::core::option::Option::Some(inner)) => ::core::option::Option::Some(::core::option::Option::Some(T::pkg_decode(inner, views)?)),\n\
@@ -612,12 +609,12 @@ pub fn render_packages_rust(used: &BTreeSet<String>) -> Result<String, String> {
                  }\n\
              }\n\
              impl<T: PkgEncode> PkgEncode for ::std::vec::Vec<T> {\n\
-                 fn pkg_encode(&self, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {\n\
-                     Value::List(self.iter().map(|v| v.pkg_encode(views)).collect())\n\
+                 fn pkg_encode(self, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {\n\
+                     Value::List(self.into_iter().map(|v| v.pkg_encode(views)).collect())\n\
                  }\n\
              }\n\
              impl<T: PkgDecode> PkgDecode for ::std::vec::Vec<T> {\n\
-                 fn pkg_decode(v: &Value, views: &[::std::vec::Vec<u8>]) -> ::core::option::Option<Self> {\n\
+                 fn pkg_decode(v: &Value, views: &mut [::std::vec::Vec<u8>]) -> ::core::option::Option<Self> {\n\
                      let Value::List(items) = v else { return ::core::option::Option::None; };\n\
                      items.iter().map(|item| T::pkg_decode(item, views)).collect()\n\
                  }\n\
@@ -650,11 +647,11 @@ fn rust_wire_ty(ty: &WireType) -> String {
 
 fn emit_rust_encode_expr(ty: &WireType, expr: &str) -> String {
     match ty {
-        WireType::Bytes => format!("crate::__wire::encode_bytes(&({expr}), views)"),
+        WireType::Bytes => format!("crate::__wire::encode_bytes({expr}, views)"),
         WireType::Option(inner) if matches!(inner.as_ref(), WireType::Bytes) => format!(
-            "Value::Option(({expr}).as_ref().map(|b| ::std::boxed::Box::new(crate::__wire::encode_bytes(b, views))))"
+            "Value::Option(({expr}).map(|b| ::std::boxed::Box::new(crate::__wire::encode_bytes(b, views))))"
         ),
-        _ => format!("crate::__wire::PkgEncode::pkg_encode(&({expr}), views)"),
+        _ => format!("crate::__wire::PkgEncode::pkg_encode({expr}, views)"),
     }
 }
 
@@ -729,10 +726,10 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
         writeln!(
             out,
             "    impl crate::__wire::PkgEncode for {rname} {{\n\
-                 fn pkg_encode(&self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {{ Value::Text(self.as_str().to_owned()) }}\n\
+                 fn pkg_encode(self, _: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {{ Value::Text(self.as_str().to_owned()) }}\n\
              }}\n\
              impl crate::__wire::PkgDecode for {rname} {{\n\
-                 fn pkg_decode(v: &Value, _: &[::std::vec::Vec<u8>]) -> Option<Self> {{ Self::parse(v.text()?) }}\n\
+                 fn pkg_decode(v: &Value, _: &mut [::std::vec::Vec<u8>]) -> Option<Self> {{ Self::parse(v.text()?) }}\n\
              }}"
         )
         .unwrap();
@@ -760,7 +757,7 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
         writeln!(
             out,
             "    impl crate::__wire::PkgEncode for {rname} {{\n\
-                 fn pkg_encode(&self, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {{\n\
+                 fn pkg_encode(self, views: &mut ::std::vec::Vec<::std::vec::Vec<u8>>) -> Value {{\n\
                      Value::Record(::std::vec!["
         )
         .unwrap();
@@ -779,7 +776,7 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
                  }}\n\
              }}\n\
              impl crate::__wire::PkgDecode for {rname} {{\n\
-                 fn pkg_decode(v: &Value, views: &[::std::vec::Vec<u8>]) -> Option<Self> {{\n\
+                 fn pkg_decode(v: &Value, views: &mut [::std::vec::Vec<u8>]) -> Option<Self> {{\n\
                      let Value::Record(items) = v else {{ return None; }};\n\
                      if items.len() != {}usize {{ return None; }}\n\
                      Some(Self {{",
@@ -816,8 +813,8 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
                 out,
                 "    pub async fn {fn_name}() -> ::core::result::Result<{ret_ty}, ::exact_app::Error> {{\n\
                      let args = Value::List({});\n\
-                     let (val, reply_views) = ::exact_app::packages::call(PACKAGE_ID, {:?}, args, ::std::vec::Vec::new()).await?;\n\
-                     let views = reply_views.as_slice();\n\
+                     let (val, mut reply_views) = ::exact_app::packages::call(PACKAGE_ID, {:?}, args, ::std::vec::Vec::new()).await?;\n\
+                     let views = reply_views.as_mut_slice();\n\
                      {} .ok_or_else(|| ::exact_app::Error::code(\"E_PROTOCOL\", \"unexpected reply from {}.{}\"))\n\
                  }}",
                 if op.options.is_empty() {
@@ -868,8 +865,8 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
             writeln!(
                 out,
                 "        ]);\n\
-                     let (val, reply_views) = ::exact_app::packages::call(PACKAGE_ID, {:?}, Value::List(::std::vec![rec]), ::core::mem::take(views)).await?;\n\
-                     let views = reply_views.as_slice();\n\
+                     let (val, mut reply_views) = ::exact_app::packages::call(PACKAGE_ID, {:?}, Value::List(::std::vec![rec]), ::core::mem::take(views)).await?;\n\
+                     let views = reply_views.as_mut_slice();\n\
                      {} .ok_or_else(|| ::exact_app::Error::code(\"E_PROTOCOL\", \"unexpected reply from {}.{}\"))\n\
                  }}",
                 op.wire_name,
@@ -1184,5 +1181,53 @@ mod tests {
             &mut crefs,
         );
         assert!(crefs["@exact/local-auth"].contains("canAuthenticate"));
+    }
+
+    #[test]
+    fn generates_activation_operations_in_rust_and_c() {
+        let pkgs: BTreeSet<String> = [
+            "@exact/clipboard",
+            "@exact/photos",
+            "@exact/local-auth",
+            "@exact/notifications",
+            "@exact/passkeys",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let rs = render_packages_rust(&pkgs).unwrap();
+        assert!(
+            rs.contains("pub async fn read_text"),
+            "clipboard::read_text must be generated for Rust"
+        );
+        assert!(
+            rs.contains("pub async fn pick_media"),
+            "photos::pick_media must be generated for Rust"
+        );
+        assert!(
+            rs.contains("pub async fn authenticate"),
+            "local_auth::authenticate must be generated for Rust"
+        );
+        assert!(
+            rs.contains("pub async fn request_notification_permission"),
+            "notifications::request_notification_permission must be generated for Rust"
+        );
+        assert!(
+            rs.contains("pub async fn create") && rs.contains("pub async fn get"),
+            "passkeys::create/get must be generated for Rust"
+        );
+        let c = render_packages_c(&pkgs).unwrap();
+        assert!(
+            c.contains("exact_pkg_clipboard_read_text"),
+            "clipboard read_text must be generated for C"
+        );
+        assert!(
+            c.contains("exact_pkg_photos_pick_media"),
+            "photos pick_media must be generated for C"
+        );
+        assert!(
+            c.contains("exact_pkg_local_auth_authenticate"),
+            "local_auth authenticate must be generated for C"
+        );
     }
 }

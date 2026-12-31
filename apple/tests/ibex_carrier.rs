@@ -246,10 +246,16 @@ func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPoint
 func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n\
 func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? { NSNull() }\n\
 func closeLibraryServices(_ services: AnyObject?) {}\n\
+func makeLibraryStreamPacer(_ presenter: AnyObject?) -> AnyObject? { nil }\n\
+func scheduleLibraryStreamFrame(_ pacer: AnyObject?, _ worker: UnsafeMutableRawPointer, _ flush: @escaping @MainActor () -> Bool) {}\n\
+func cancelLibraryStreamFrame(_ pacer: AnyObject?) {}\n\
+func pumpLibraryStreamFrame(_ worker: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer) -> Bool { true }\n\
+func hasPendingLibraryLatestStream(_ worker: UnsafeMutableRawPointer) -> Bool { false }\n\
 func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n\
 let hasAppCode = false\n\
 func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n\
 final class SessionView: NSObject {\n\
+  var session: UnsafeMutableRawPointer? { nil }\n\
   func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }\n\
   func dispatchIbexImports() {}\n\
   func refuse(_: String) {}\n\

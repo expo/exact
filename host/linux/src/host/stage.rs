@@ -51,7 +51,19 @@ impl<
         match mail {
             CompiledMail::StreamOpened { call, lossless } => {
                 if let Some(capability) = self.asked.get(&call).cloned() {
-                    let _ = self.engine.open_stream_read(&capability, lossless);
+                    if self.engine.open_stream_read(&capability, lossless)
+                        == exact_engine_api::Verdict::AppRefused
+                    {
+                        self.asked.remove(&call);
+                        self.calls.cancel(call);
+                        let failure = exact_engine_api::CallFailure::new(
+                            exact_engine_api::CallFailureKind::Unavailable,
+                            "compiled source opened a stream, which this caller cannot receive",
+                        );
+                        let _ = self
+                            .engine
+                            .deliver(&capability, exact_engine_api::Reply::Called(Err(failure)));
+                    }
                 }
             }
             CompiledMail::StreamSample {

@@ -391,3 +391,50 @@ test('web carrier delivers every-value streams with demand credits', async () =>
   expect(demands.length).toBeGreaterThanOrEqual(1);
   carrier.close();
 });
+
+test('web carrier fails immediately naming source when stream is disallowed', async () => {
+  const mod = makeFakeLibrary((turn, _evBytes, w) => {
+    if (turn === 0) {
+      w.list(1);
+      w.list(4); w.number(64); w.number(1); w.number(1); w.number(1); // STREAM_OPEN(LATEST)
+    }
+  });
+  const carrier = start(mod, { send() {}, stop() {} });
+  let err = null;
+  try {
+    await carrier.ask('livePrices', encodeUnitArgs(), [], { stream: false });
+  } catch (e) {
+    err = e;
+  }
+  expect(err).not.toBeNull();
+  expect(err.message).toContain('livePrices');
+  carrier.close();
+});
+
+test('web latest-value stream still delivers newest value when hidden (rAF paused)', async () => {
+  const { createWebStream } = await import('../services.mjs');
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCaf = globalThis.cancelAnimationFrame;
+  let rafCalled = 0;
+  // Simulate a hidden browser tab where requestAnimationFrame never fires.
+  globalThis.requestAnimationFrame = () => ++rafCalled;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const s = createWebStream(true, 1, () => {}, () => {});
+    for (let i = 0; i < 500; i++) {
+      s.push({ bytes: new Uint8Array([i & 0xff]), isBytes: false });
+    }
+    const reader = s.handle.readable.getReader();
+    const got = await Promise.race([
+      reader.read(),
+      new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 250)),
+    ]);
+    await reader.cancel();
+    expect(got.timeout).not.toBe(true);
+    expect(got.done).toBe(false);
+    expect(got.value.bytes[0]).toBe(499 & 0xff);
+  } finally {
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCaf;
+  }
+});

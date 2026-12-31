@@ -605,7 +605,7 @@ impl Worker {
         self.waiting == live
     }
 
-    fn pump(&mut self, session: &mut Session) -> Result<(), String> {
+    fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
             let engine = &mut session.engine()?.engine;
@@ -663,7 +663,7 @@ impl Worker {
                 Failed(Ticket, CallFailure),
             }
             let mut ops = Vec::new();
-            self.libraries.drain_streams(true, |notice| {
+            self.libraries.drain_streams(flush_latest, |notice| {
                 ops.push(match notice {
                     exact_library_session::StreamNotice::Opened { cap, lossless } => {
                         StreamOp::Opened(cap.clone(), lossless)
@@ -685,7 +685,20 @@ impl Worker {
                 let before = loaded.engine.next_turn_index();
                 match op {
                     StreamOp::Opened(cap, lossless) => {
-                        let _ = loaded.engine.open_stream_read(&cap, lossless);
+                        if loaded.engine.open_stream_read(&cap, lossless)
+                            == exact_engine_api::Verdict::AppRefused
+                        {
+                            let rejected = Interim::info(&cap).ticket;
+                            self.libraries
+                                .retain(|live| Interim::info(live).ticket != rejected);
+                            let _ = loaded.engine.deliver(
+                                &cap,
+                                Reply::Called(Err(CallFailure::new(
+                                    CallFailureKind::Unavailable,
+                                    "compiled source opened a stream, which this caller cannot receive",
+                                ))),
+                            );
+                        }
                     }
                     StreamOp::Sample(cap, seq, sample) => {
                         use exact_library_session::StreamSampleData;
@@ -1251,7 +1264,38 @@ pub unsafe extern "C" fn exact_mac_calls_pump(raw: *mut c_void, session: *mut c_
     ) else {
         return false;
     };
-    worker.pump(session).is_ok()
+    worker.pump(session, false).is_ok()
+}
+
+/// Flushes coalesced `latest-value` stream samples on a display frame (LLP 1279 step 5c).
+///
+/// # Safety
+/// The live, exclusive session and worker belong to the same window. Call only on main.
+#[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_pump_frame(
+    raw: *mut c_void,
+    session: *mut c_void,
+) -> bool {
+    let (Some(worker), Some(session)) = (
+        raw.cast::<Worker>().as_mut(),
+        session.cast::<Session>().as_mut(),
+    ) else {
+        return false;
+    };
+    worker.pump(session, true).is_ok()
+}
+
+/// Whether any `latest-value` stream has an undelivered sample waiting for the next frame.
+///
+/// # Safety
+/// Only the owning window may inspect the live worker on the main thread.
+#[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_has_pending_latest(raw: *mut c_void) -> bool {
+    raw.cast::<Worker>()
+        .as_ref()
+        .is_some_and(|worker| worker.libraries.has_pending_latest_streams())
 }
 
 /// # Safety

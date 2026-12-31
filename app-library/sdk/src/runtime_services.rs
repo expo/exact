@@ -397,6 +397,9 @@ impl Runtime {
             return Poll::Ready(None);
         };
         if let Some(item) = queue.pop_front() {
+            if *ended && queue.is_empty() {
+                subs.remove(&sub_id);
+            }
             Poll::Ready(Some(item))
         } else if *ended {
             subs.remove(&sub_id);
@@ -475,6 +478,20 @@ impl Runtime {
 pub(crate) struct StreamWaker(Arc<Shared>);
 
 impl StreamWaker {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn noop_for_test() -> Self {
+        unsafe extern "C" fn noop_wake(_: *mut c_void, _: u64) {}
+        Self(Arc::new(Shared {
+            host: abi::Host {
+                opening: 1,
+                context: std::ptr::null_mut(),
+                wake: noop_wake,
+            },
+            state: Mutex::default(),
+            released: Condvar::new(),
+        }))
+    }
+
     #[inline]
     pub(crate) fn wake(&self, call: u64) {
         let mut state = self.0.state();

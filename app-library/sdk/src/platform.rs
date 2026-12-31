@@ -172,11 +172,28 @@ mod native {
     use crate::runtime;
     use std::any::Any;
     use std::panic::{catch_unwind, AssertUnwindSafe};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
 
     struct MainJob<F, R> {
         func: Option<F>,
+        cancelled: Arc<AtomicBool>,
         out: Arc<Mutex<Option<Result<R, Error>>>>,
+    }
+
+    struct CancelOnDrop {
+        cancelled: Arc<AtomicBool>,
+        armed: bool,
+    }
+
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            if self.armed {
+                self.cancelled.store(true, Ordering::Release);
+            }
+        }
     }
 
     fn panic_message(payload: &(dyn Any + Send)) -> String {
@@ -197,6 +214,10 @@ mod native {
         // SAFETY: `user_data` came from `Box::into_raw(Box::new(MainJob))` and the carrier
         // guarantees either `run_trampoline` or `drop_trampoline` runs exactly once.
         let mut job = unsafe { Box::from_raw(user_data.cast::<MainJob<F, R>>()) };
+        if job.cancelled.swap(true, Ordering::AcqRel) {
+            // The awaiting future was dropped before the main thread started this closure.
+            return;
+        }
         let res = if handles.is_null() {
             Err(Error::code(
                 "E_UNSUPPORTED",
@@ -233,8 +254,10 @@ mod native {
         R: Send + 'static,
     {
         let out: Arc<Mutex<Option<Result<R, Error>>>> = Arc::new(Mutex::new(None));
+        let cancelled = Arc::new(AtomicBool::new(false));
         let job = Box::new(MainJob {
             func: Some(f),
+            cancelled: cancelled.clone(),
             out: out.clone(),
         });
         let raw = abi::MainClosureRaw {
@@ -242,8 +265,13 @@ mod native {
             drop_ctx: drop_trampoline::<R, F>,
             user_data: Box::into_raw(job).cast(),
         };
+        let mut cancel_guard = CancelOnDrop {
+            cancelled,
+            armed: true,
+        };
         let fut = runtime::current(|rt| rt.platform_main(raw));
         fut.await?;
+        cancel_guard.armed = false;
         let taken = out.lock().unwrap_or_else(|e| e.into_inner()).take();
         taken.unwrap_or_else(|| {
             Err(Error::code(

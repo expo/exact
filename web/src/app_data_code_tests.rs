@@ -764,6 +764,7 @@ impl TypesApp {
     // Request only the three sources `account` calls (`writeSlow`, `odd`, `crash`), while passing
     // all 6 sources `app.rs` offers so the open-time check compares against what the library offers.
     let module = build_code_module(
+        None,
         &contract::compile(contract).unwrap(),
         &["writeSlow".into(), "odd".into(), "crash".into()],
         &[
@@ -1216,6 +1217,91 @@ console.log(String(total));
     );
     let got = crate::tests::run_js(&call_js);
     assert_eq!(String::from_utf8_lossy(&got).trim(), "79");
+}
+
+#[test]
+fn web_pkg_service_does_not_replace_text_at_zero_with_bytes() {
+    // Run the emitted $Rd class directly against a record carrying BOTH a string field `"@0"`
+    // and a bytes field `"@0"` with sidecar view 0 = [1, 2, 3].
+    let script = format!(
+        r#"
+const $d = new TextDecoder('utf-8', {{ fatal: true, ignoreBOM: true }});
+const $e = new TextEncoder();
+const $K = ['a number','a bool','a string','unit','null','an option','an array','an object'];
+function $b64(u){{let s='';for(let i=0;i<u.length;i+=16384)s+=String.fromCharCode(...u.subarray(i,i+16384));return btoa(s);}}
+{writer}
+{reader}
+const w = new $Wr();
+w.c(7, 2);
+w.s('@0'); // label: string
+w.s('@0'); // data: bytes
+const r = new $Rd(w.out(), [new Uint8Array([1, 2, 3])]);
+r.r(2);
+const label = r.s();
+const data = typeof r.y === 'function' ? r.y() : r.s();
+r.end();
+console.log(JSON.stringify({{ label, data }}));
+"#,
+        writer = WRITER_JS,
+        reader = READER_JS,
+    );
+    let got = crate::tests::run_js(&script);
+    let out: serde_json::Value = serde_json::from_slice(&got).unwrap();
+    assert_eq!(
+        out["label"], "@0",
+        "$Rd.s() must NOT treat a string field '@0' as sidecar bytes (got {out})"
+    );
+    assert_eq!(out["data"], "AQID");
+}
+
+#[test]
+fn web_pkg_service_gates_activation_ops_on_browser_user_activation() {
+    let script = format!(
+        r#"
+const $d = new TextDecoder('utf-8', {{ fatal: true, ignoreBOM: true }});
+const $e = new TextEncoder();
+const $K = ['a number','a bool','a string','unit','null','an option','an array','an object'];
+{writer}
+{reader}
+const $PKGS = {{
+  '@exact/clipboard\0readText': {{ e: 'clipboard', o: 'readText', s: 0, u: 1, a: () => [], r: ($w, $v) => $w.s($v) }},
+}};
+let called = 0;
+const $h = {{
+  async packageCall(e, o, a, sig) {{ called++; return 'copied'; }}
+}};
+{pkg_svc}
+let isActive = false;
+Object.defineProperty(globalThis, 'navigator', {{ configurable: true, value: {{ userActivation: {{ get isActive() {{ return isActive; }} }} }} }});
+Object.defineProperty(globalThis, 'document', {{ configurable: true, value: {{ hidden: false }} }});
+const results = [];
+const replies = {{ givePackage(_t, r) {{ results.push(r); }} }};
+const svc = $pkgSvc(replies, new Map(), new Map());
+// 1. Without a press, MUST refuse with USER_ACTIVATION_REQUIRED and NOT call provider.
+svc.packageCall({{ opening: 1, request: 1 }}, {{ pkg: '@exact/clipboard', operation: 'readText', argsBytes: new Uint8Array([6,0,0,0,0]), views: [] }});
+await new Promise(r => setTimeout(r, 10));
+// 2. Inside a press-started action, MUST call provider and succeed.
+isActive = true;
+svc.packageCall({{ opening: 1, request: 2 }}, {{ pkg: '@exact/clipboard', operation: 'readText', argsBytes: new Uint8Array([6,0,0,0,0]), views: [] }});
+await new Promise(r => setTimeout(r, 10));
+console.log(JSON.stringify({{ called, first: results[0], secondOk: results[1]?.ok }}));
+"#,
+        writer = WRITER_JS,
+        reader = READER_JS,
+        pkg_svc = PKG_SVC_JS,
+    );
+    let got = crate::tests::run_js(&script);
+    let out: serde_json::Value = serde_json::from_slice(&got).unwrap();
+    assert_eq!(
+        out["first"]["ok"], false,
+        "activation op outside press must fail on Web (got {out})"
+    );
+    assert_eq!(
+        out["first"]["code"], "USER_ACTIVATION_REQUIRED",
+        "activation op outside press must fail with USER_ACTIVATION_REQUIRED (got {out})"
+    );
+    assert_eq!(out["called"], 1, "provider must only run when activated");
+    assert_eq!(out["secondOk"], true);
 }
 
 #[path = "app_data_code_bake_tests.rs"]

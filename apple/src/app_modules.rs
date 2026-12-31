@@ -269,61 +269,44 @@ fn matches_package(plan_pkg: &str, req_pkg: &str) -> bool {
 }
 
 #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
-fn encode_base64_slice(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
-        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 63) as usize] as char
-        } else {
-            '='
-        });
+fn frame_sidecars(views: &[exact_library_session::Table], json: &[u8]) -> Vec<u8> {
+    if views.is_empty() {
+        return json.to_vec();
     }
+    let mut out =
+        Vec::with_capacity(5 + views.iter().map(|v| 4 + v.len()).sum::<usize>() + json.len());
+    out.push(0xfe);
+    out.extend_from_slice(&(views.len() as u32).to_le_bytes());
+    for view in views {
+        let slice = view.bytes();
+        out.extend_from_slice(&(slice.len() as u32).to_le_bytes());
+        out.extend_from_slice(slice);
+    }
+    out.extend_from_slice(json);
     out
 }
 
 #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
-fn substitute_views(val: &Value, views: &[Vec<u8>]) -> Value {
-    if let Some(s) = val.as_str() {
-        if let Some(rest) = s.strip_prefix('@') {
-            if let Some(bytes) = rest.parse::<usize>().ok().and_then(|idx| views.get(idx)) {
-                return Value::str(&encode_base64_slice(bytes));
-            }
-        }
-        return val.clone();
+fn split_sidecars(bytes: &[u8]) -> (Vec<Vec<u8>>, &[u8]) {
+    if bytes.first().copied() != Some(0xfe) || bytes.len() < 5 {
+        return (Vec::new(), bytes);
     }
-    match val {
-        Value::Option(Some(inner)) => {
-            Value::Option(Some(std::rc::Rc::new(substitute_views(inner, views))))
-        }
-        Value::List(items) => {
-            Value::list(items.iter().map(|v| substitute_views(v, views)).collect())
-        }
-        Value::Record(fields) => {
-            Value::record(fields.iter().map(|v| substitute_views(v, views)).collect())
-        }
-        other => other.clone(),
+    let count = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
+    let mut at = 5usize;
+    let mut views = Vec::with_capacity(count);
+    for _ in 0..count {
+        let Some(len_bytes) = bytes.get(at..at + 4) else {
+            return (Vec::new(), bytes);
+        };
+        at += 4;
+        let len = u32::from_le_bytes(len_bytes.try_into().unwrap()) as usize;
+        let Some(slice) = bytes.get(at..at + len) else {
+            return (Vec::new(), bytes);
+        };
+        at += len;
+        views.push(slice.to_vec());
     }
-}
-
-#[cfg(all(exact_app_library, any(test, exact_app_packages)))]
-fn resolve_compiled_args(args: &[u8], views: &[Vec<u8>]) -> Result<Vec<u8>, String> {
-    if views.is_empty() {
-        return Ok(args.to_vec());
-    }
-    let val = Value::from_bytes(args).map_err(|e| e.to_string())?;
-    Ok(substitute_views(&val, views).to_bytes())
+    (views, &bytes[at..])
 }
 
 #[derive(Default)]
@@ -503,20 +486,14 @@ impl Pending<Ticket> {
                             )));
                             continue;
                         };
-                        let resolved = match resolve_compiled_args(&args_bytes, &views) {
-                            Ok(b) => b,
-                            Err(msg) => {
-                                reply(Err(("E_INVALID".into(), msg)));
-                                continue;
-                            }
-                        };
-                        let (args, shape) = match wire(plan, row, &resolved) {
+                        let (args, shape) = match wire(plan, row, &args_bytes) {
                             Ok(pair) => pair,
                             Err(msg) => {
                                 reply(Err(("E_INVALID".into(), msg)));
                                 continue;
                             }
                         };
+                        let args = frame_sidecars(&views, &args);
                         let target =
                             format!("{}.{}", plan.str(row.package), plan.str(row.declared));
                         self.next += 1;
@@ -544,7 +521,7 @@ impl Pending<Ticket> {
                             id,
                             stamp,
                             stream: false,
-                            gesture: false,
+                            gesture: true,
                             origin: None,
                             target,
                             args,
@@ -573,20 +550,14 @@ impl Pending<Ticket> {
                             ))));
                             continue;
                         };
-                        let resolved = match resolve_compiled_args(&args_bytes, &views) {
-                            Ok(b) => b,
-                            Err(msg) => {
-                                on_event(Err(Some(("E_INVALID".into(), msg))));
-                                continue;
-                            }
-                        };
-                        let (args, shape) = match wire(plan, row, &resolved) {
+                        let (args, shape) = match wire(plan, row, &args_bytes) {
                             Ok(pair) => pair,
                             Err(msg) => {
                                 on_event(Err(Some(("E_INVALID".into(), msg))));
                                 continue;
                             }
                         };
+                        let args = frame_sidecars(&views, &args);
                         let target =
                             format!("{}.{}", plan.str(row.package), plan.str(row.declared));
                         self.next += 1;
@@ -655,11 +626,12 @@ impl Pending<Ticket> {
                 if !alive.load(std::sync::atomic::Ordering::Acquire) {
                     return Verdict::Dropped;
                 }
-                let Ok(bytes) = decode_value(&request.shape, body) else {
+                let (views, json_body) = split_sidecars(body);
+                let Ok(bytes) = decode_value(&request.shape, json_body) else {
                     return Verdict::Dropped;
                 };
                 if let Some(cb) = on_event {
-                    cb(Ok((bytes, Vec::new())));
+                    cb(Ok((bytes, views)));
                 }
                 Verdict::Accepted
             }
@@ -674,15 +646,15 @@ impl Pending<Ticket> {
     ) -> Verdict {
         let_or_return!(Some(mut request) = self.live.remove(&ticket) => Verdict::Dropped);
         return_if!(!live_owner(engine, &request.owner) => Verdict::Dropped);
-        let value = result.and_then(|body| {
-            decode_value(&request.shape, body.as_ref())
-                .map_err(|(kind, message)| CallFailure::new(kind, message))
-        });
         match &mut request.owner {
             LiveOwner::Engine {
                 capability,
                 complete,
             } => {
+                let value = result.and_then(|body| {
+                    decode_value(&request.shape, body.as_ref())
+                        .map_err(|(kind, message)| CallFailure::new(kind, message))
+                });
                 if let Some(finish) = complete.take() {
                     (finish.send)(Some(value));
                     return Verdict::Idle;
@@ -691,9 +663,15 @@ impl Pending<Ticket> {
             }
             #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
             LiveOwner::CompiledCall { reply, .. } => {
+                let value = result.and_then(|body| {
+                    let (views, json_body) = split_sidecars(body.as_ref());
+                    decode_value(&request.shape, json_body)
+                        .map(|bytes| (bytes, views))
+                        .map_err(|(kind, message)| CallFailure::new(kind, message))
+                });
                 if let Some(reply) = reply.take() {
                     match value {
-                        Ok(bytes) => reply(Ok((bytes, Vec::new()))),
+                        Ok((bytes, views)) => reply(Ok((bytes, views))),
                         Err(err) => {
                             let code = err.failure_code().to_owned();
                             reply(Err((code, err.message)));
@@ -704,6 +682,11 @@ impl Pending<Ticket> {
             }
             #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
             LiveOwner::CompiledSub { on_event, .. } => {
+                let value = result.and_then(|body| {
+                    let (_views, json_body) = split_sidecars(body.as_ref());
+                    decode_value(&request.shape, json_body)
+                        .map_err(|(kind, message)| CallFailure::new(kind, message))
+                });
                 if let Some(on_event) = on_event.take() {
                     match value {
                         Ok(_) => on_event(Err(None)),
@@ -993,4 +976,92 @@ fn stream_overflow_has_a_public_code_but_no_provider_message() {
         assert_eq!(error.failure_code(), code);
         assert!(!error.message.contains("private"));
     }
+}
+
+#[cfg(all(test, exact_app_library, exact_app_packages))]
+#[test]
+fn compiled_package_call_preserves_text_at_zero_alongside_bytes() {
+    use exact_engine_api::Platform;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::TypeKind;
+    use exact_scene::Metrics;
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    struct Fixed;
+    impl Platform for Fixed {
+        fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+            Metrics {
+                width: size,
+                height: size,
+                baseline: size,
+            }
+        }
+    }
+
+    let mut b = PlanBuilder::from_plan(
+        contract::compile("component App:\n  view:\n    text \"ok\"\n").unwrap(),
+    );
+    let str_ty = b.primitive(TypeKind::String);
+    let unit_ty = b.primitive(TypeKind::Unit);
+    // Record fields in canonical alphabetical order: `data` (bytes), `label` (string).
+    let opts = b.record("UploadOptions", &[("data", str_ty), ("label", str_ty)]);
+    let src = b.source("upload", &[opts], unit_ty);
+    b.module(
+        src,
+        ("uploader", "local/uploader"),
+        "upload",
+        false,
+        false,
+        "",
+        "",
+        "",
+    );
+    let plan = b.finish().unwrap().encode();
+
+    let mut pending = Pending::<Ticket>::default();
+    let args_bytes = Value::list(vec![Value::record(vec![
+        Value::str("@0"),
+        Value::str("@0"),
+    ])])
+    .to_bytes();
+    pending
+        .compiled_inbox
+        .push(crate::library_services::CompiledPackageRequest::Call {
+            package: "local/uploader".into(),
+            operation: "upload".into(),
+            args_bytes,
+            views: vec![exact_library_session::Table::from_vec(b"PNGDATA".to_vec())],
+            alive: Arc::new(AtomicBool::new(true)),
+            reply: Box::new(|_| {}),
+        });
+
+    let mut engine =
+        crate::core_engine(&plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+    let notices = pending.collect(&mut engine, false);
+    let Notice::Start { args, gesture, .. } =
+        notices.into_iter().next().expect("one Notice::Start")
+    else {
+        panic!("expected Notice::Start");
+    };
+    assert!(
+        gesture,
+        "native Apple compiled package call must pass gesture: true so activation: true ops run without a press"
+    );
+    let json_slice = if args.first() == Some(&0xfe) {
+        // Skip 0xfe sidecar framing to inspect the JSON payload sent to Swift.
+        let count = u32::from_le_bytes(args[1..5].try_into().unwrap()) as usize;
+        let mut at = 5;
+        for _ in 0..count {
+            let len = u32::from_le_bytes(args[at..at + 4].try_into().unwrap()) as usize;
+            at += 4 + len;
+        }
+        &args[at..]
+    } else {
+        &args[..]
+    };
+    let parsed: serde_json::Value = serde_json::from_slice(json_slice).unwrap();
+    assert_eq!(
+        parsed["label"], "@0",
+        "text field literally containing @0 must NOT be replaced with bytes (got {parsed})"
+    );
 }

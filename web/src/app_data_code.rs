@@ -737,6 +737,7 @@ pub(super) fn stage_kotlin_browser_assets(
 /// `rust_sources` are the exports exposed to the web plan; `rust_offered` are every source the
 /// compiled file exports, verified when the library opens.
 pub(crate) fn build_code_module(
+    app: Option<&Path>,
     plan: &Plan,
     rust_sources: &[String],
     rust_offered: &[String],
@@ -799,6 +800,7 @@ pub(crate) fn build_code_module(
     let runtime_js = direct_runtime_js(&carrier_file);
     let runtime_file = format!("exact-direct-rt.{}.mjs", hash12(runtime_js.as_bytes()));
     let (js, uses_direct_rt) = generate_esm(
+        app,
         plan,
         rust_sources,
         rust_offered,
@@ -839,6 +841,7 @@ pub(crate) fn build_code_module(
 
 #[allow(clippy::too_many_arguments)]
 fn generate_esm(
+    app: Option<&Path>,
     plan: &Plan,
     rust_sources: &[String],
     rust_offered: &[String],
@@ -962,7 +965,7 @@ fn generate_esm(
     } else {
         emit_fetch_service(&mut js, grants);
     }
-    emit_pkg_service(plan, &pkg_rows, &mut js)?;
+    emit_pkg_service(app, plan, &pkg_rows, &mut js)?;
     if kotlin.is_some() {
         js.push_str(
             "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W),$KO).then($m=>$KA($m,$KI)).catch(e=>{$mod=null;throw e;});\n",
@@ -1010,9 +1013,8 @@ fn generate_esm(
         };
         let decode = decode_value(plan, row.ty, 0)?;
         let raw_expr = match plan.type_(row.ty).kind {
-            TypeKind::String => "if($raw)return $raws($b);",
-            TypeKind::List => "if($raw)return Array.from($b);",
-            _ => "if($raw)throw $bad('a value');",
+            TypeKind::String => "if($raw)return $b64($b);",
+            _ => "if($raw)throw $bad('a string');",
         };
         if let Some(ret_layout) = exact_slab::flat_list_layout(plan, row.ty) {
             let spec = ibsl_spec_js(plan, row.ty, &ret_layout)?;
@@ -1063,7 +1065,12 @@ fn generate_esm(
     Ok((js, needs_ibsl))
 }
 
+#[path = "app_data_code_pkg.rs"]
+mod pkg_bytes;
+use pkg_bytes::{pkg_args_bytes_shape, pkg_op_requires_activation, BytesShape};
+
 fn emit_pkg_service(
+    app: Option<&Path>,
     plan: &Plan,
     pkg_rows: &[(&str, &str, &str, bool, &exact_plan::SourcesRow)],
     js: &mut String,
@@ -1078,13 +1085,14 @@ fn emit_pkg_service(
             js.push(',');
         }
         let key = format!("{pkg}\0{decl}");
+        let shape = pkg_args_bytes_shape(app, pkg, decl);
         let args_fn = if src.params.len == 0 {
             "()=>[]".to_owned()
         } else {
             let mut decs = Vec::with_capacity(src.params.len as usize);
             for pid in src.params.iter() {
                 let ty = plan.source_params[pid.0 as usize].ty;
-                decs.push(decode_value(plan, ty, 0)?);
+                decs.push(decode_value_with_bytes(plan, ty, shape.as_ref(), 0)?);
             }
             format!(
                 "$r=>{{$r.t(6);const $n=$r.k();if($n!=={})throw $bad('package args');const $a=[{}];$r.end();return $a;}}",
@@ -1093,13 +1101,15 @@ fn emit_pkg_service(
             )
         };
         let enc_ret = encode_value(plan, src.ty, "$v", 0)?;
+        let needs_activation = !live && pkg_op_requires_activation(app, pkg, decl);
         write!(
             js,
-            "{}:{{e:{},o:{},s:{},a:{args_fn},r:($w,$v)=>{{{enc_ret};}}}}",
+            "{}:{{e:{},o:{},s:{},u:{},a:{args_fn},r:($w,$v)=>{{{enc_ret};}}}}",
             quote(&key),
             quote(ext),
             quote(decl),
             u8::from(live),
+            u8::from(needs_activation),
         )
         .unwrap();
     }
@@ -1188,6 +1198,15 @@ fn encode_value(plan: &Plan, ty: TypesId, expr: &str, depth: usize) -> Result<St
 }
 
 fn decode_value(plan: &Plan, ty: TypesId, depth: usize) -> Result<String, String> {
+    decode_value_with_bytes(plan, ty, None, depth)
+}
+
+fn decode_value_with_bytes(
+    plan: &Plan,
+    ty: TypesId,
+    bytes: Option<&BytesShape>,
+    depth: usize,
+) -> Result<String, String> {
     if depth > 64 {
         return Err("a source answer type nests deeper than 64".into());
     }
@@ -1195,29 +1214,48 @@ fn decode_value(plan: &Plan, ty: TypesId, depth: usize) -> Result<String, String
     Ok(match row.kind {
         TypeKind::Number => "$r.f()".into(),
         TypeKind::Bool => "$r.o()".into(),
-        TypeKind::String => "$r.s()".into(),
+        TypeKind::String => if matches!(bytes, Some(BytesShape::Bytes)) {
+            "$r.y()"
+        } else {
+            "$r.s()"
+        }
+        .into(),
         TypeKind::Unit => "$r.u()".into(),
         TypeKind::Option => {
             let elem = row.elem.ok_or("option element")?;
-            let inner = decode_value(plan, elem, depth + 1)?;
+            let child = match bytes {
+                Some(BytesShape::Option(inner)) => Some(inner.as_ref()),
+                other => other,
+            };
+            let inner = decode_value_with_bytes(plan, elem, child, depth + 1)?;
             format!("$r.q(()=>({inner}))")
         }
         TypeKind::List => {
             let elem = row.elem.ok_or("list element")?;
-            let inner = decode_value(plan, elem, depth + 1)?;
+            let child = match bytes {
+                Some(BytesShape::List(inner)) => Some(inner.as_ref()),
+                _ => None,
+            };
+            let inner = decode_value_with_bytes(plan, elem, child, depth + 1)?;
             format!("$r.l(()=>({inner}))")
         }
         TypeKind::Record => {
+            let rec = match bytes {
+                Some(BytesShape::Record(map)) => Some(map),
+                _ => None,
+            };
             let fields = row
                 .fields
                 .iter()
                 .map(|fid| {
                     let field = plan.field(fid);
+                    let name = plan.str(field.name);
+                    let child = rec.and_then(|m| m.get(name));
                     // `__proto__` is a field like any other in a computed key.
                     Ok(format!(
                         "[{}]:{}",
-                        quote(plan.str(field.name)),
-                        decode_value(plan, field.ty, depth + 1)?
+                        quote(name),
+                        decode_value_with_bytes(plan, field.ty, child, depth + 1)?
                     ))
                 })
                 .collect::<Result<Vec<_>, String>>()?
@@ -1280,13 +1318,12 @@ pub(super) const HOST: &str = "exact:host";
 /// One library for the page. Closing ends its calls and requests, also those that still wait for
 /// the file, and the next call opens a new one. A page that the browser keeps for Back keeps its library.
 const LIBRARY_JS: &str = "\
-let $car=null,$g=0,$s=null,$h=null;\n\
+let $car=null,$g=0,$s=null,$ns=false,$h=null;\n\
 const $gone=()=>Error('the session closed'),$drop=()=>Error('the call was dropped');\n\
 function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
-function $with(s,f){const p=$s;$s=s;try{return f();}finally{$s=p;}}\n\
+function $with(s,f,ns=false){const p=$s,pn=$ns;$s=s;$ns=!!ns;try{return f();}finally{$s=p;$ns=pn;}}\n\
 function $host(h){$h=h;}\n\
 function $b64(u){let s='';for(let i=0;i<u.length;i+=16384)s+=String.fromCharCode(...u.subarray(i,i+16384));return btoa(s);}\n\
-function $raws(u){try{return $d.decode(u);}catch{return $b64(u);}}\n\
 function $strm(h,fn){const rd=h.readable.getReader();return new ReadableStream({async pull(c){const{done,value}=await rd.read();if(done){c.close();return;}try{c.enqueue(fn(value));}catch(e){c.error(e);rd.cancel().catch(()=>{});}},cancel(r){return rd.cancel(r);}});}\n\
 function $open(mod){\
 const pkgAborts=new Map(),pkgSubs=new Map();\
@@ -1305,8 +1342,8 @@ for(const n of $T)if(!o.has(n)){c.close();throw Error('the compiled library does
 for(const n of o)if(!$T.includes(n)){c.close();throw Error('the compiled library exports unexpected source `'+n+'`');}\
 return c;}\n\
 globalThis.addEventListener?.('pagehide',e=>{if(!e.persisted)$close();});\n\
-async function $ask(s,a,t){const g=$g,sig=$s;if(sig?.aborted)throw $drop();const m=await $load();if(g!==$g)throw $gone();if(sig?.aborted)throw $drop();\
-const car=($car??=$check($open(m))),p=car.ask(s,a,t);\
+async function $ask(s,a,t){const g=$g,sig=$s,ns=$ns;if(sig?.aborted)throw $drop();const m=await $load();if(g!==$g)throw $gone();if(sig?.aborted)throw $drop();\
+const car=($car??=$check($open(m))),p=car.ask(s,a,t,ns?{stream:false}:undefined);\
 try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
 catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
 
@@ -1316,6 +1353,7 @@ return {\n\
 packageCall(token,item){\n\
 const entry=$PKGS[item.pkg+'\\0'+item.operation];\n\
 if(!entry||typeof $h?.packageCall!=='function'){replies.givePackage(token,{ok:false,code:'E_UNAVAILABLE',message:'package '+item.pkg+'.'+item.operation+' is unavailable on this host'});return;}\n\
+if(entry.u&&!(globalThis.navigator?.userActivation?.isActive&&!globalThis.document?.hidden)){replies.givePackage(token,{ok:false,code:'USER_ACTIVATION_REQUIRED',message:item.pkg+'.'+item.operation+' requires a press on the web'});return;}\n\
 let args;try{args=entry.a(new $Rd(item.argsBytes,item.views));}catch(e){replies.givePackage(token,{ok:false,code:'E_INVALID',message:String(e?.message??e)});return;}\n\
 const k=token.opening+':'+token.request,ac=new AbortController();pkgAborts.set(k,ac);\n\
 $h.packageCall(entry.e,entry.o,args,ac.signal).then(val=>{\n\
@@ -1369,7 +1407,8 @@ t(e){if(this.i>=this.b.length)throw $bad($K[e]);const g=this.b[this.i++];if(g!==
 k(){if(this.i+4>this.b.length)throw $bad('a length');const n=this.v.getUint32(this.i,true);this.i+=4;return n;}\n\
 f(){this.t(0);if(this.i+8>this.b.length)throw $bad($K[0]);const n=this.v.getFloat64(this.i,true);this.i+=8;return n;}\n\
 o(){this.t(1);if(this.i>=this.b.length)throw $bad($K[1]);const b=this.b[this.i++];if(b>1)throw $bad($K[1]);return b===1;}\n\
-s(){this.t(2);const n=this.k();if(this.i+n>this.b.length)throw $bad($K[2]);try{const s=$d.decode(this.b.subarray(this.i,this.i+n));this.i+=n;if(this.u&&this.u.length&&s.charCodeAt(0)===64){const idx=Number(s.slice(1));if(Number.isInteger(idx)&&idx>=0&&idx<this.u.length)return $b64(this.u[idx]);}return s;}catch{throw $bad($K[2]);}}\n\
+s(){this.t(2);const n=this.k();if(this.i+n>this.b.length)throw $bad($K[2]);try{const s=$d.decode(this.b.subarray(this.i,this.i+n));this.i+=n;return s;}catch{throw $bad($K[2]);}}\n\
+y(){const s=this.s();if(this.u&&this.u.length&&s.charCodeAt(0)===64){const idx=Number(s.slice(1));if(Number.isInteger(idx)&&idx>=0&&idx<this.u.length)return $b64(this.u[idx]);}return s;}\n\
 u(){this.t(3);return undefined;}\n\
 q(f){if(this.i>=this.b.length)throw $bad($K[5]);const g=this.b[this.i++];if(g===4)return null;if(g===5)return f();throw $bad($K[5],g);}\n\
 l(f){this.t(6);const n=this.k(),a=[];for(let j=0;j<n;j++)a.push(f());return a;}\n\

@@ -509,8 +509,10 @@ impl Loader<'_, '_> {
             .modules
             .iter()
             .any(|m| streams(m) && (read(&m.declared) || read(WHOLE)));
-        if let Some(op) = presses.iter().find(|op| read(op)) {
-            return Err(vec![locate(op, needs_press(op, name, "", span))]);
+        if !compiled {
+            if let Some(op) = presses.iter().find(|op| read(op)) {
+                return Err(vec![locate(op, needs_press(op, name, "", span))]);
+            }
         }
         let all = imported.is_some_and(|bindings| bindings.all);
         // Some host refuses these calls, so a whole-module import brings in only those it reads.
@@ -552,7 +554,7 @@ impl Loader<'_, '_> {
                     || module.kind != contract_syntax::ModuleKind::Event
                         && contract_only(module).is_none()
                         && !unread.contains(module.declared.as_str())
-                        && !presses.contains(module.declared.as_str());
+                        && (compiled || !presses.contains(module.declared.as_str()));
                 module.imported |= all && callable || names.contains(&module.declared);
             }
             module.view_only |= view_only;
@@ -587,8 +589,11 @@ fn refused_operation(
             format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
             Span::default(),
         ))),
-        // The Apple provider starts from the screen that holds the press.
-        "@exact/media" if matches!(host, "ios" | "macos") && reads("startAudioRecording") => {
+        // The Apple provider starts from the screen that holds the press for TypeScript;
+        // native compiled code runs it directly without a press.
+        "@exact/media"
+            if !used.compiled && matches!(host, "ios" | "macos") && reads("startAudioRecording") =>
+        {
             let on = format!("On {host}, ");
             Some(locate("startAudioRecording", needs_press("startAudioRecording", id, &on, Span::default())))
         }

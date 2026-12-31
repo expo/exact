@@ -727,6 +727,7 @@ pub(super) fn link(
             app_code,
             app_code_loaded: app_code && simulator && development,
             app_services: own.config.app_services.any(),
+            app_streams: own.config.app_services.streams,
             app_group: manifest
                 .json
                 .pointer("/host/ios/appGroups/0")

@@ -1397,7 +1397,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
             let patched = match (packages, wasm) {
                 (true, true) => {
                     "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
-                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a),true):run(...a);"
                 }
                 (true, false) => {
                     "const run=module[appSource],\
@@ -1405,7 +1405,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                 }
                 (false, true) => {
                     "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
-                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a),true):run(...a);"
                 }
                 (false, false) => unreachable!(),
             };

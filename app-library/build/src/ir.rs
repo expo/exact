@@ -882,6 +882,12 @@ fn build_source(
         }
     }
     let ret = Some(ctx.type_ref(plan, row.ty)?);
+    if stream.is_some_and(|s| s.is_bytes) && ret.as_ref() != Some(&TypeRef::String) {
+        return Err(format!(
+            "stream source `{name}` uses `Stream<Bytes>`, which requires Contract return type `string` (standard padded base64), not {:?}",
+            ret
+        ));
+    }
     let ret_table = if flat_list_layout(plan, row.ty).is_some() {
         let elem = plan.type_(row.ty).elem.ok_or("flat list missing elem")?;
         let rec_name = plan.str(plan.type_(elem).name).to_owned();

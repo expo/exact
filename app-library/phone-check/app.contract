@@ -22,6 +22,7 @@ type StreamRow = {
 component App:
   resource auto = runAuto() as shape ProbeLine[] else empty()
   resource streamPrice = priceStream() as shape Price
+  resource streamObserved = observeStream(streamPrice.amount) as shape number else empty()
   resource streamEvery = everyStream() as shape number
   resource streamTable = tableStream() as shape StreamRow[] else empty()
   resource streamBytes = bytesStream() as shape string else empty()
@@ -41,7 +42,7 @@ component App:
     scroll width="100%" height="100%":
       column gap=10 padding=16:
         text "Exact Step 5a + 5c Phone Check"
-        text `Stream: ${streamPrice.rate} ${streamPrice.amount} ${streamPrice.currency} | every=${streamEvery} | rows=${streamTable.length}:${lastStreamLabel} | bytes=${streamBytes} | refresh=${refreshCount}` testId="stream-summary"
+        text `Stream: ${streamPrice.rate} ${streamPrice.amount} ${streamPrice.currency} (obs=${streamObserved}) | every=${streamEvery} | rows=${streamTable.length}:${lastStreamLabel} | bytes=${streamBytes} | refresh=${refreshCount}` testId="stream-summary"
         if auto.length == 0:
           text "RUNNING AUTO PROBES..." testId="auto-running"
         for row in auto key=row.id:

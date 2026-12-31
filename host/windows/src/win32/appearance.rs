@@ -176,7 +176,7 @@ fn still() -> bool {
 }
 
 /// How long the display shows one frame, in milliseconds.
-#[cfg(feature = "motion")]
+#[cfg(any(feature = "motion", feature = "app-code"))]
 pub(super) fn frame_time() -> f64 {
     use windows_sys::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
     let mut timing = DWM_TIMING_INFO {

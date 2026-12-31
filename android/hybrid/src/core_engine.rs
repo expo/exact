@@ -16,8 +16,10 @@ use exact_plan::Plan;
 ))]
 extern crate alloc;
 
-#[cfg(exact_core_product)]
+#[cfg(all(exact_core_product, not(exact_core_dynamic)))]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+#[cfg(all(exact_core_product, exact_core_dynamic))]
+const LINKS: exact_core_plan::Links = exact_core_link::ANDROID_STYLES;
 
 #[cfg(all(exact_native, exact_core_product))]
 pub(crate) const SNAP: bool = matches!(LINKS.native, Some(tables) if tables.snap.is_some());

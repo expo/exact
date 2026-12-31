@@ -990,18 +990,39 @@ export function createWebStream(isLatest, capacity, onDemand, onCancel) {
   let latest = null;
   let hasLatest = false;
   let rafId = null;
+  let timerId = null;
   let microScheduled = false;
   const queue = [];
   let pendingCredits = 0;
   const demandThreshold = Math.max(1, Math.floor((capacity || 64) / 2));
 
+  const clearScheduled = () => {
+    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const fireLatest = () => {
+    clearScheduled();
+    flushLatest();
+  };
+
   const scheduleLatestFlush = () => {
-    if (closed || rafId !== null || microScheduled) return;
-    if (typeof requestAnimationFrame === 'function') {
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        flushLatest();
-      });
+    if (closed || rafId !== null || timerId !== null || microScheduled) return;
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!hidden && typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(fireLatest);
+      // A hidden or occluded tab pauses rAF; coalesce on a fallback timer so it still gets the newest value.
+      if (typeof setTimeout === 'function') {
+        timerId = setTimeout(fireLatest, 100);
+      }
+    } else if (typeof setTimeout === 'function') {
+      timerId = setTimeout(fireLatest, 50);
     } else {
       microScheduled = true;
       queueMicrotask(() => {
@@ -1060,10 +1081,7 @@ export function createWebStream(isLatest, capacity, onDemand, onCancel) {
     cancel() {
       if (closed) return;
       closed = true;
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
+      clearScheduled();
       queue.length = 0;
       latest = null;
       hasLatest = false;

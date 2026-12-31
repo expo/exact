@@ -11,13 +11,24 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Default)]
+struct StreamMeter {
+    epoch: Option<std::time::Instant>,
+    base_seq: u64,
+    active: bool,
+    commits: u64,
+    send_times_ns: Vec<u64>,
+    latencies_ns: Vec<u64>,
+}
+
+#[derive(Default)]
 struct PhoneCheck {
     life_events: Rc<State<Vec<String>>>,
     life_started: State<bool>,
     auto_started: Arc<AtomicBool>,
     auto_lines: Arc<Mutex<Vec<ProbeLine>>>,
     refresh_hits: Arc<AtomicU64>,
-    stream_report: Arc<Mutex<Option<String>>>,
+    price_sink: Arc<Mutex<Option<Stream<Price>>>>,
+    stream_meter: Arc<Mutex<StreamMeter>>,
     every_done: Arc<AtomicU64>,
     table_done: Arc<AtomicU64>,
     bytes_done: Arc<AtomicU64>,
@@ -30,11 +41,45 @@ exact_app::export!(
     bgRefresh,
     bgProcess,
     priceStream,
+    observeStream,
     everyStream,
     tableStream,
     bytesStream,
     refreshProbe
 );
+
+fn thread_cpu_ns() -> u64 {
+    #[cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux"))]
+    {
+        #[repr(C)]
+        struct Timespec {
+            tv_sec: isize,
+            tv_nsec: isize,
+        }
+        extern "C" {
+            fn clock_gettime(clk_id: i32, tp: *mut Timespec) -> i32;
+        }
+        #[cfg(target_vendor = "apple")]
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
+        #[cfg(not(target_vendor = "apple"))]
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+        let mut ts = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `ts` is a valid out-pointer for POSIX `clock_gettime`.
+        if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut ts) } == 0 {
+            return (ts.tv_sec.max(0) as u64)
+                .saturating_mul(1_000_000_000)
+                .saturating_add(ts.tv_nsec.max(0) as u64);
+        }
+        0
+    }
+    #[cfg(not(any(target_vendor = "apple", target_os = "android", target_os = "linux")))]
+    {
+        0
+    }
+}
 
 fn emit_line(line: &str) {
     let mut err = std::io::stderr().lock();
@@ -167,61 +212,38 @@ impl PhoneCheck {
         Ok("bg-process-ok".into())
     }
 
-    /// Streams 1/s, 100/s, and 10,000/s values into the live Contract screen resource from a
-    /// background thread and records the measured rates & send latencies.
+    /// Keeps the live screen `Stream<Price>` handle open so `probe_streams` can drive isolated
+    /// 1, 100, and 10,000 values/s rate windows and measure real host commits/s, main-thread CPU
+    /// time/s, and send-to-frame latency without interference from other probes.
     async fn price_stream(&self, out: Stream<Price>) -> Result<(), Error> {
-        let report_slot = self.stream_report.clone();
-        std::thread::spawn(move || {
-            let mut summary = Vec::with_capacity(3);
-            for &(rate_hz, count, label) in &[
-                (1u64, 2u64, "1hz"),
-                (100u64, 50u64, "100hz"),
-                (10_000u64, 5_000u64, "10000hz"),
-            ] {
-                let start = std::time::Instant::now();
-                let interval_ns = 1_000_000_000u64 / rate_hz;
-                let mut send_us = Vec::with_capacity(count as usize);
-                for i in 1..=count {
-                    let due = start + Duration::from_nanos((i - 1) * interval_ns);
-                    let now = std::time::Instant::now();
-                    if due > now {
-                        let rem = due - now;
-                        if rem > Duration::from_millis(2) {
-                            std::thread::sleep(rem - Duration::from_millis(1));
-                        }
-                        while std::time::Instant::now() < due {
-                            std::hint::spin_loop();
-                        }
-                    }
-                    let t0 = std::time::Instant::now();
-                    if out
-                        .try_send(Price {
-                            amount: i as f64,
-                            currency: "USD".into(),
-                            rate: label.into(),
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                    send_us.push(t0.elapsed().as_nanos());
-                }
-                let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-                send_us.sort_unstable();
-                let p50_ns = pct_u128(&send_us, 50, 100);
-                let p95_ns = pct_u128(&send_us, 95, 100);
-                summary.push(format!(
-                    "{label}(n={count},elapsed={elapsed_ms:.1}ms,send_p50={:.2}us,p95={:.2}us)",
-                    p50_ns as f64 / 1000.0,
-                    p95_ns as f64 / 1000.0
-                ));
-            }
-            out.close();
-            if let Ok(mut guard) = report_slot.lock() {
-                *guard = Some(summary.join(" "));
-            }
+        let _ = out.try_send(Price {
+            amount: 0.0,
+            currency: "USD".into(),
+            rate: "ready".into(),
         });
+        if let Ok(mut slot) = self.price_sink.lock() {
+            *slot = Some(out);
+        }
         Ok(())
+    }
+
+    /// Invoked by Contract once per committed `streamPrice` revision to count real host commits
+    /// and record end-to-end send-to-commit latency.
+    async fn observe_stream(&self, amount: f64) -> Result<f64, Error> {
+        let seq = amount as u64;
+        if let Ok(mut m) = self.stream_meter.lock() {
+            if m.active && seq >= m.base_seq {
+                let idx = (seq - m.base_seq) as usize;
+                if let (Some(epoch), Some(&sent_ns)) = (m.epoch, m.send_times_ns.get(idx)) {
+                    if sent_ns > 0 {
+                        let now_ns = epoch.elapsed().as_nanos() as u64;
+                        m.commits += 1;
+                        m.latencies_ns.push(now_ns.saturating_sub(sent_ns));
+                    }
+                }
+            }
+        }
+        Ok(amount)
     }
 
     async fn every_stream(&self, out: EveryStream<f64>) -> Result<(), Error> {
@@ -334,10 +356,10 @@ impl PhoneCheck {
     }
 
     async fn probe_streams(&self) -> Result<ProbeResult, Error> {
-        // Wait up to 6s for the live screen streams started on boot to finish.
-        for _ in 0..120 {
+        // Wait for the boot streams (`every`, `table`, `bytes`, and `priceStream` handle) to open.
+        for _ in 0..100 {
             let ready = self
-                .stream_report
+                .price_sink
                 .lock()
                 .ok()
                 .and_then(|g| g.clone())
@@ -350,17 +372,115 @@ impl PhoneCheck {
             }
             sleep(Duration::from_millis(50)).await;
         }
-        let price_report = self
-            .stream_report
-            .lock()
-            .ok()
-            .and_then(|g| g.clone())
-            .unwrap_or_else(|| "pending".into());
+        let Some(out) = self.price_sink.lock().ok().and_then(|g| g.clone()) else {
+            return Err(Error::code("E_STREAMS", "priceStream not open"));
+        };
+        let mut summary = Vec::with_capacity(3);
+        let mut next_seq = 1u64;
+        let mut commits_10k_per_s = 0.0f64;
+
+        for &(rate_hz, count, label) in &[
+            (1u64, 2u64, "1hz"),
+            (100u64, 100u64, "100hz"),
+            (10_000u64, 10_000u64, "10000hz"),
+        ] {
+            let base_seq = next_seq;
+            next_seq += count;
+            let win_start = std::time::Instant::now();
+            if let Ok(mut m) = self.stream_meter.lock() {
+                m.epoch = Some(win_start);
+                m.base_seq = base_seq;
+                m.active = true;
+                m.commits = 0;
+                m.send_times_ns = vec![0u64; count as usize];
+                m.latencies_ns.clear();
+            }
+            let cpu_before = platform::main_thread(|_| thread_cpu_ns())
+                .await
+                .unwrap_or(0);
+            let out_bg = out.clone();
+            let meter_bg = self.stream_meter.clone();
+            let label_owned = label.to_owned();
+            let send_res = blocking(move || {
+                let interval_ns = 1_000_000_000u64 / rate_hz;
+                let window_end = win_start + Duration::from_nanos(count * interval_ns);
+                for i in 0..count {
+                    let due = win_start + Duration::from_nanos(i * interval_ns + interval_ns / 2);
+                    let now = std::time::Instant::now();
+                    if due > now {
+                        let rem = due - now;
+                        if rem > Duration::from_millis(2) {
+                            std::thread::sleep(rem - Duration::from_millis(1));
+                        }
+                        while std::time::Instant::now() < due {
+                            std::hint::spin_loop();
+                        }
+                    }
+                    let sent_ns = (win_start.elapsed().as_nanos() as u64).max(1);
+                    if let Ok(mut m) = meter_bg.lock() {
+                        if let Some(slot) = m.send_times_ns.get_mut(i as usize) {
+                            *slot = sent_ns;
+                        }
+                    }
+                    if out_bg
+                        .try_send(Price {
+                            amount: (base_seq + i) as f64,
+                            currency: "USD".into(),
+                            rate: label_owned.clone(),
+                        })
+                        .is_err()
+                    {
+                        return false;
+                    }
+                }
+                let now = std::time::Instant::now();
+                if window_end > now {
+                    std::thread::sleep(window_end - now);
+                }
+                true
+            })
+            .await
+            .unwrap_or(false);
+            // Allow the final display frame to commit cleanly.
+            sleep(Duration::from_millis(50)).await;
+            let cpu_after = platform::main_thread(|_| thread_cpu_ns())
+                .await
+                .unwrap_or(cpu_before);
+            let elapsed_s = win_start.elapsed().as_secs_f64().max(0.001);
+            let (commits, mut lats) = if let Ok(mut m) = self.stream_meter.lock() {
+                m.active = false;
+                (m.commits, std::mem::take(&mut m.latencies_ns))
+            } else {
+                (0, Vec::new())
+            };
+            lats.sort_unstable();
+            let lats_u128: Vec<u128> = lats.iter().map(|&x| x as u128).collect();
+            let s2f_p50_ms = pct_u128(&lats_u128, 50, 100) as f64 / 1_000_000.0;
+            let s2f_p95_ms = pct_u128(&lats_u128, 95, 100) as f64 / 1_000_000.0;
+            let commits_per_s = commits as f64 / elapsed_s;
+            let main_cpu_ms_per_s =
+                (cpu_after.saturating_sub(cpu_before) as f64 / 1_000_000.0) / elapsed_s;
+            if rate_hz == 10_000 {
+                commits_10k_per_s = commits_per_s;
+            }
+            summary.push(format!(
+                "{label}(commits={commits_per_s:.1}/s,n={commits},main={main_cpu_ms_per_s:.2}ms/s,s2f_p50={s2f_p50_ms:.2}ms,p95={s2f_p95_ms:.2}ms)"
+            ));
+            if !send_res {
+                return Err(Error::code(
+                    "E_STREAMS",
+                    format!("{label} send closed early"),
+                ));
+            }
+        }
         let every = self.every_done.load(Ordering::Acquire);
         let table = self.table_done.load(Ordering::Acquire);
         let bytes = self.bytes_done.load(Ordering::Acquire);
-        let detail = format!("{price_report} | every={every} table_rows={table} bytes={bytes}B");
-        if price_report == "pending" || every != 12 || table != 2 || bytes != 16 {
+        let detail = format!(
+            "{} | every={every} table_rows={table} bytes={bytes}B",
+            summary.join(" ")
+        );
+        if every != 12 || table != 2 || bytes != 16 || commits_10k_per_s > 150.0 {
             return Err(Error::code("E_STREAMS", detail));
         }
         ok("STREAMS OK", detail)

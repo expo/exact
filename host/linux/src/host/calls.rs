@@ -37,6 +37,14 @@ pub trait Calls {
     fn poll(&mut self) {}
 
     #[cfg(feature = "app-code")]
+    fn poll_frame(&mut self) {}
+
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        false
+    }
+
+    #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         None
     }

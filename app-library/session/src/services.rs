@@ -70,6 +70,13 @@ pub trait PlatformMainBackend: Send {
     fn close_opening(&mut self, opening: u64);
 }
 
+#[path = "mailbox_packages.rs"]
+mod mailbox_packages;
+pub use mailbox_packages::{
+    CompiledCallReply, CompiledPackageMailbox, CompiledPackageRequest, CompiledSubEvent,
+    MailboxPackageBackend,
+};
+
 /// Composes an HTTP [`Services`] core with any subset of Step 5 capability backends.
 pub struct ServiceBundle<H> {
     http: H,

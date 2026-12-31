@@ -57,7 +57,7 @@ pub(crate) struct AppLibraryState {
     ))]
     life_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>>,
     #[cfg(any(test, exact_app_packages))]
-    packages_mailbox: crate::library_services::CompiledPackageMailbox,
+    pub(crate) packages_mailbox: crate::library_services::CompiledPackageMailbox,
     #[cfg(any(test, exact_app_packages))]
     packages_dirty: Arc<std::sync::atomic::AtomicBool>,
     epoch: u64,
@@ -230,6 +230,7 @@ impl Session {
         {
             #[cfg(exact_app_http)]
             let http = self.app_libraries.http.clone();
+            #[cfg_attr(not(any(test, exact_app_packages)), allow(unused_mut))]
             let mut config = self
                 .app_libraries
                 .services
@@ -363,10 +364,11 @@ impl Session {
         self.dispatch_parked_app_calls(queued, now_ms);
     }
 
-    /// Delivers ready answers, streams, refreshes, and package wakes from compiled app libraries.
+    /// Delivers ready answers, non-latest streams, refreshes, and package wakes from compiled app
+    /// libraries. `latest-value` stream samples stay buffered until [`Self::wake_app_libraries_frame`].
     pub fn wake_app_libraries(&mut self, now_ms: u64) -> bool {
         let fenced = self.sync_auth_fence_at(now_ms);
-        let answered = self.drain_app_libraries();
+        let answered = self.drain_app_libraries(false);
         if answered {
             self.pump_loader(now_ms);
         }
@@ -378,6 +380,25 @@ impl Session {
         #[cfg(not(any(test, exact_app_packages)))]
         let pkg_dirty = false;
         fenced || answered || pkg_dirty
+    }
+
+    /// Flushes coalesced `latest-value` stream samples on a display frame (Choreographer tick or
+    /// hidden fallback) (LLP 1279 step 5c).
+    pub fn wake_app_libraries_frame(&mut self, now_ms: u64) -> bool {
+        let fenced = self.sync_auth_fence_at(now_ms);
+        let answered = self.drain_app_libraries(true);
+        if answered {
+            self.pump_loader(now_ms);
+        }
+        fenced || answered
+    }
+
+    /// Whether any `latest-value` stream has an undelivered sample waiting for the next frame.
+    pub fn has_pending_latest_streams(&self) -> bool {
+        match &self.app_libraries.state {
+            State::Pending(_) => false,
+            State::Ready(libraries) => libraries.has_pending_latest_streams(),
+        }
     }
 
     pub fn app_libraries_idle(&self) -> bool {
@@ -395,7 +416,7 @@ impl Session {
         }
     }
 
-    pub(crate) fn drain_app_libraries(&mut self) -> bool {
+    pub(crate) fn drain_app_libraries(&mut self, flush_latest: bool) -> bool {
         self.sync_app_libraries_account(false);
         let mut progressed = false;
         #[cfg(any(test, exact_app_streams))]
@@ -411,7 +432,7 @@ impl Session {
             if let State::Ready(libraries) = &mut self.app_libraries.state {
                 let engine = &self.engine;
                 libraries.retain(|cap| engine.check_reply_admitted(cap).is_ok());
-                libraries.drain_streams(true, |notice| {
+                libraries.drain_streams(flush_latest, |notice| {
                     ops.push(match notice {
                         exact_library_session::StreamNotice::Opened { cap, lossless } => {
                             StreamOp::Opened(cap.clone(), lossless)
@@ -441,7 +462,22 @@ impl Session {
             use exact_library_session::StreamSampleData;
             match op {
                 StreamOp::Opened(cap, lossless) => {
-                    let _ = self.engine.open_stream_read(&cap, lossless);
+                    if self.engine.open_stream_read(&cap, lossless)
+                        == exact_engine_api::Verdict::AppRefused
+                    {
+                        let rejected = cap.info().ticket;
+                        if let State::Ready(libraries) = &mut self.app_libraries.state {
+                            libraries.retain(|live| live.info().ticket != rejected);
+                        }
+                        let _ = self.engine.deliver(
+                            &cap,
+                            exact_engine_api::Reply::Called(Err(exact_engine_api::CallFailure::new(
+                                exact_engine_api::CallFailureKind::Unavailable,
+                                "compiled source opened a stream, which this caller cannot receive",
+                            ))),
+                        );
+                        progressed = true;
+                    }
                 }
                 StreamOp::Sample(cap, seq, sample) => {
                     match sample {
@@ -575,7 +611,7 @@ impl Session {
         for _ in 0..16 {
             let fenced = self.engine.sync_auth_fence();
             self.sync_app_libraries_account(fenced);
-            let mut progressed = self.drain_app_libraries();
+            let mut progressed = self.drain_app_libraries(false);
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
                 &mut self.transport,

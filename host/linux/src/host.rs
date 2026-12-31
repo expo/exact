@@ -1461,6 +1461,19 @@ impl<
         self.engine.armed_deadline().map(|arm| arm.time.at_ms)
     }
 
+    /// Whether any compiled `latest-value` stream has a buffered sample waiting for the next frame.
+    #[cfg(feature = "app-code")]
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.calls.has_pending_latest_streams()
+    }
+
+    /// Flushes coalesced `latest-value` compiled stream samples on a display frame (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    pub fn flush_latest_streams(&mut self) -> Result<(), String> {
+        self.calls.poll_frame();
+        self.settle()
+    }
+
     /// The lent clock reads `now_ms`: run the timer that is due, if one is.
     pub fn wake(&mut self, now_ms: f64) -> Result<(), String> {
         if let Some(arm) = self

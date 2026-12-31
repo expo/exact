@@ -172,6 +172,8 @@ pub struct Libraries<Cap> {
     open: Vec<(Library, Carrier)>,
     /// Precomputed flat-record list layouts for library-owned sources.
     layouts: BTreeMap<String, Vec<Option<exact_slab::RowLayout>>>,
+    /// Contract mutation targets, which cannot receive a live stream.
+    mutations: std::collections::BTreeSet<String>,
     plan_set: bool,
     /// Immediate argument failures queued for delivery through the same `answers()` loop.
     failed: Vec<(Cap, EngineReply)>,
@@ -227,29 +229,35 @@ struct StreamTicketState {
 #[derive(Default)]
 struct StreamInbox {
     states: BTreeMap<u64, StreamTicketState>,
-    /// Tickets that currently have a pending `Opened`, `every` item, `latest` item, or `terminal`.
-    dirty: VecDeque<u64>,
-    dirty_set: std::collections::BTreeSet<u64>,
+    /// Tickets with an immediate event (`Opened`, `Every` sample, `Ended`, or `Failed`).
+    immediate: VecDeque<u64>,
+    immediate_set: std::collections::BTreeSet<u64>,
+    /// Tickets with a buffered `Latest` sample waiting for the next display frame.
+    latest_dirty: std::collections::BTreeSet<u64>,
 }
 
 impl StreamInbox {
-    fn mark_dirty(&mut self, ticket: u64) -> bool {
-        if self.dirty_set.insert(ticket) {
-            self.dirty.push_back(ticket);
+    fn mark_immediate(&mut self, ticket: u64) -> bool {
+        if self.immediate_set.insert(ticket) {
+            self.immediate.push_back(ticket);
             true
         } else {
             false
         }
     }
 
+    fn mark_latest(&mut self, ticket: u64) -> bool {
+        let was_empty = self.latest_dirty.is_empty();
+        self.latest_dirty.insert(ticket);
+        was_empty
+    }
+
     fn has_pending_latest(&self) -> bool {
-        self.states.values().any(|s| s.latest.is_some())
+        !self.latest_dirty.is_empty()
     }
 
     fn has_immediate(&self) -> bool {
-        self.states
-            .values()
-            .any(|s| !s.opened_emitted || !s.every.is_empty() || s.terminal.is_some())
+        !self.immediate.is_empty()
     }
 }
 
@@ -306,7 +314,7 @@ impl Answered {
                             terminal: None,
                         },
                     );
-                    inbox.mark_dirty(ticket)
+                    inbox.mark_immediate(ticket)
                 }
                 StreamEvent::Sample(sample) => {
                     let Some(state) = inbox.states.get_mut(&ticket) else {
@@ -314,17 +322,12 @@ impl Answered {
                     };
                     match state.kind {
                         StreamKind::Latest => {
-                            let was_empty = state.latest.is_none();
                             state.latest = Some(sample);
-                            if was_empty {
-                                inbox.mark_dirty(ticket)
-                            } else {
-                                false
-                            }
+                            inbox.mark_latest(ticket)
                         }
                         StreamKind::Every { .. } => {
                             state.every.push_back(sample);
-                            inbox.mark_dirty(ticket)
+                            inbox.mark_immediate(ticket)
                         }
                     }
                 }
@@ -333,14 +336,14 @@ impl Answered {
                         return;
                     };
                     state.terminal = Some(Ok(()));
-                    inbox.mark_dirty(ticket)
+                    inbox.mark_immediate(ticket)
                 }
                 StreamEvent::Failed(why) => {
                     let Some(state) = inbox.states.get_mut(&ticket) else {
                         return;
                     };
                     state.terminal = Some(Err(map_failure(why)));
-                    inbox.mark_dirty(ticket)
+                    inbox.mark_immediate(ticket)
                 }
             }
         };
@@ -376,6 +379,7 @@ impl<Cap> Libraries<Cap> {
         Self {
             open: Vec::new(),
             layouts: BTreeMap::new(),
+            mutations: std::collections::BTreeSet::new(),
             plan_set: false,
             failed: Vec::new(),
             asked: BTreeMap::new(),
@@ -396,10 +400,15 @@ impl<Cap> Libraries<Cap> {
         self.notify_idle = true;
     }
 
-    /// Computes table layouts for installed library sources from `plan`.
+    /// Computes table layouts and non-streamable mutation targets from `plan`.
     pub fn set_plan(&mut self, plan: &exact_plan::Plan) {
         self.layouts =
             tables::source_layouts(plan, self.open.iter().flat_map(|(lib, _)| lib.sources()));
+        self.mutations = plan
+            .mutations
+            .iter()
+            .map(|m| plan.str(m.name).to_owned())
+            .collect();
         self.plan_set = true;
     }
 
@@ -540,7 +549,13 @@ impl<Cap> Libraries<Cap> {
     /// Asks the owning library for `source` and returns `true`, or leaves it untouched and returns
     /// `false` when no library offers it.
     pub fn ask(&mut self, ticket: u64, cap: Cap, source: &str, args: Vec<u8>) -> bool {
-        self.ask_tables(ticket, cap, source, args, Vec::new())
+        self.ask_tables(ticket, cap, source, args, Vec::new(), true)
+    }
+
+    /// Asks the owning library for one-shot `source` without accepting a stream (`Work::StreamOpen`
+    /// fails immediately naming the source).
+    pub fn ask_one_shot(&mut self, ticket: u64, cap: Cap, source: &str, args: Vec<u8>) -> bool {
+        self.ask_tables(ticket, cap, source, args, Vec::new(), false)
     }
 
     fn ask_tables(
@@ -550,23 +565,30 @@ impl<Cap> Libraries<Cap> {
         source: &str,
         args: Vec<u8>,
         tables: Vec<Table>,
+        allow_stream: bool,
     ) -> bool {
         let Some(owner) = self.owner(source) else {
             return false;
         };
         let answered = self.answered.clone();
-        let answered_stream = self.answered.clone();
-        let id = self.open[owner].1.ask_streaming(
-            source,
-            args,
-            tables,
-            move |answer| {
+        let id = if allow_stream {
+            let answered_stream = self.answered.clone();
+            self.open[owner].1.ask_streaming(
+                source,
+                args,
+                tables,
+                move |answer| {
+                    answered.give(ticket, answer);
+                },
+                move |event| {
+                    answered_stream.give_stream(ticket, event);
+                },
+            )
+        } else {
+            self.open[owner].1.ask(source, args, tables, move |answer| {
                 answered.give(ticket, answer);
-            },
-            move |event| {
-                answered_stream.give_stream(ticket, event);
-            },
-        );
+            })
+        };
         self.asked.insert(ticket, (owner, id, cap));
         true
     }
@@ -585,10 +607,18 @@ impl<Cap> Libraries<Cap> {
                 continue;
             }
             let ticket = ticket_of(&call.capability);
+            let allow_stream = !self.mutations.contains(&call.target);
             if let Some(layouts) = self.layouts.get(&call.source) {
                 match tables::split_call_args(&call.source, layouts, &call.args) {
                     Ok((args, tables)) => {
-                        self.ask_tables(ticket, call.capability, &call.source, args, tables);
+                        self.ask_tables(
+                            ticket,
+                            call.capability,
+                            &call.source,
+                            args,
+                            tables,
+                            allow_stream,
+                        );
                     }
                     Err(why) => {
                         let first = self.failed.is_empty();
@@ -605,7 +635,14 @@ impl<Cap> Libraries<Cap> {
                     }
                 }
             } else {
-                self.ask(ticket, call.capability, &call.source, call.args);
+                self.ask_tables(
+                    ticket,
+                    call.capability,
+                    &call.source,
+                    call.args,
+                    Vec::new(),
+                    allow_stream,
+                );
             }
         }
         if woke_failed {
@@ -642,7 +679,8 @@ impl<Cap> Libraries<Cap> {
                 .unwrap_or_else(|e| e.into_inner());
             for ticket in dropped_tickets {
                 inbox.states.remove(&ticket);
-                inbox.dirty_set.remove(&ticket);
+                inbox.immediate_set.remove(&ticket);
+                inbox.latest_dirty.remove(&ticket);
             }
         }
     }
@@ -682,16 +720,25 @@ impl<Cap> Libraries<Cap> {
                 .streams
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let dirty = std::mem::take(&mut inbox.dirty);
-            inbox.dirty_set.clear();
-            let mut requeue = Vec::new();
+            let mut tickets: Vec<u64> = std::mem::take(&mut inbox.immediate).into_iter().collect();
+            inbox.immediate_set.clear();
+            if flush_latest {
+                let latest = std::mem::take(&mut inbox.latest_dirty);
+                for ticket in latest {
+                    if !tickets.contains(&ticket) {
+                        tickets.push(ticket);
+                    }
+                }
+            }
 
-            for ticket in dirty {
+            for ticket in tickets {
                 if !self.asked.contains_key(&ticket) {
                     inbox.states.remove(&ticket);
+                    inbox.latest_dirty.remove(&ticket);
                     continue;
                 }
                 let Some(state) = inbox.states.get_mut(&ticket) else {
+                    inbox.latest_dirty.remove(&ticket);
                     continue;
                 };
                 if !state.opened_emitted {
@@ -701,9 +748,11 @@ impl<Cap> Libraries<Cap> {
                         lossless: matches!(state.kind, StreamKind::Every { .. }),
                     });
                 }
+                let mut clear_latest = false;
                 match state.kind {
                     StreamKind::Latest => {
                         if flush_latest || state.terminal.is_some() {
+                            clear_latest = true;
                             if let Some(sample) = state.latest.take() {
                                 state.sequence += 1;
                                 events.push(Pending::Sample {
@@ -712,8 +761,6 @@ impl<Cap> Libraries<Cap> {
                                     sample: convert_sample(sample),
                                 });
                             }
-                        } else if state.latest.is_some() {
-                            requeue.push(ticket);
                         }
                     }
                     StreamKind::Every { .. } => {
@@ -731,16 +778,18 @@ impl<Cap> Libraries<Cap> {
                         }
                     }
                 }
-                if let Some(terminal) = state.terminal.take() {
+                let terminal = state.terminal.take();
+                if clear_latest {
+                    inbox.latest_dirty.remove(&ticket);
+                }
+                if let Some(terminal) = terminal {
                     match terminal {
                         Ok(()) => events.push(Pending::Ended(ticket)),
                         Err(failure) => events.push(Pending::Failed(ticket, failure)),
                     }
                     inbox.states.remove(&ticket);
+                    inbox.latest_dirty.remove(&ticket);
                 }
-            }
-            for ticket in requeue {
-                inbox.mark_dirty(ticket);
             }
         }
 

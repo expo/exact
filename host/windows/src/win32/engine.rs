@@ -248,6 +248,8 @@ pub(super) fn engine<C: crate::Sources>(
         let (mut delivered, mut hold, mut dragging) = (Some(0), None, false);
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
+        #[cfg(feature = "app-code")]
+        let mut last_stream_frame: Option<Duration> = None;
         let mut minimized = false;
         #[cfg(feature = "resident")]
         let mut page = size;
@@ -556,6 +558,27 @@ pub(super) fn engine<C: crate::Sources>(
                 observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();
+            #[cfg(feature = "app-code")]
+            let stream_due = if display.host.has_pending_latest_streams() {
+                let period = if minimized {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_secs_f64(appearance::frame_time() / 1000.0)
+                };
+                let due = last_stream_frame.map(|last| last + period).unwrap_or(clock);
+                if clock >= due {
+                    display.host.flush_latest_streams()?;
+                    last_stream_frame = Some(clock);
+                    if display.host.stale() {
+                        pending.get_or_insert_with(|| targets.capture(Input::Tick));
+                    }
+                    None
+                } else {
+                    Some(due)
+                }
+            } else {
+                None
+            };
             let deadline = display
                 .host
                 .deadline()
@@ -571,6 +594,8 @@ pub(super) fn engine<C: crate::Sources>(
             let sample = sample.into_iter().chain(motion.map(|wait| clock + wait));
             #[cfg(feature = "hints")]
             let sample = sample.into_iter().chain(display.hint_due());
+            #[cfg(feature = "app-code")]
+            let sample = sample.into_iter().chain(stream_due);
             input = if let Some(event) = pending.take() {
                 event
             } else {

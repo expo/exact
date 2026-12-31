@@ -43,9 +43,24 @@ final class MacCalls: AppWorker {
       }
       return
     }
-    if let session = host.session, !pumpMacSessionCalls(raw, session) {
-      if draft == .saving { draft = .paused }
-      host.presentRefusal("The app worker stopped. Reopen this window.")
+    if let session = host.session {
+      if !pumpMacSessionCalls(raw, session) {
+        if draft == .saving { draft = .paused }
+        host.presentRefusal("The app worker stopped. Reopen this window.")
+      } else {
+        scheduleStreamFrame { [weak self, weak host] in
+          guard let self, let host, host.callsStorage === self, self.draft != .paused,
+            !macWorkspaceComposing(host), let session = host.session
+          else { return false }
+          if !pumpLibraryStreamFrame(self.raw, session) {
+            if self.draft == .saving { self.draft = .paused }
+            host.presentRefusal("The app worker stopped. Reopen this window.")
+            return false
+          }
+          host.take()
+          return hasPendingLibraryLatestStream(self.raw)
+        }
+      }
     }
   }
 }

@@ -118,6 +118,16 @@ impl exact_app::__private::App for Step5cApp {
                     });
                     Ok(exact_app::__private::Answer::StreamDone)
                 }
+                "latest_then_end" => {
+                    let out = Stream::<f64>::open_for_current_call();
+                    std::thread::spawn(move || {
+                        let _ = out.try_send(1.0);
+                        std::thread::sleep(Duration::from_millis(80));
+                        let _ = out.try_send(2.0);
+                        out.close();
+                    });
+                    Ok(exact_app::__private::Answer::StreamDone)
+                }
                 "every_backpressure" => {
                     let out = EveryStream::<f64>::open_with_capacity(4);
                     std::thread::spawn(move || {
@@ -140,6 +150,12 @@ impl exact_app::__private::App for Step5cApp {
                     out.close();
                     Ok(exact_app::__private::Answer::StreamDone)
                 }
+                "every_blocking_on_turn" => {
+                    let out = EveryStream::<f64>::open_with_capacity(1);
+                    out.try_send(1.0).unwrap();
+                    let err = out.send_blocking(2.0).unwrap_err();
+                    Err(err)
+                }
                 "refresh_probe" => {
                     refresh("pkg_parallel_and_events");
                     refresh("foreign_unowned_source");
@@ -150,6 +166,26 @@ impl exact_app::__private::App for Step5cApp {
                     .join()
                     .unwrap();
                     Ok(exact_app::__private::Value::Text("refreshed".into()).into())
+                }
+                "main_drop_before_start" => {
+                    static DROPPED_CLOSURE_RAN: AtomicBool = AtomicBool::new(false);
+                    DROPPED_CLOSURE_RAN.store(false, Ordering::SeqCst);
+                    {
+                        let mut fut = std::pin::pin!(platform::main_thread(|_| {
+                            DROPPED_CLOSURE_RAN.store(true, Ordering::SeqCst);
+                            42u32
+                        }));
+                        // Poll once so `EXACT_PLATFORM_MAIN` is queued, then drop the future
+                        // before the host main thread runs the closure!
+                        let waker = std::task::Waker::noop();
+                        let mut cx = std::task::Context::from_waker(waker);
+                        let _ = std::future::Future::poll(fut.as_mut(), &mut cx);
+                    }
+                    // Yield one turn so the host receives & drains the queued closure, then report
+                    // whether the dropped future's closure body ran.
+                    let ran = platform::main_thread(|_| DROPPED_CLOSURE_RAN.load(Ordering::SeqCst))
+                        .await?;
+                    Ok(exact_app::__private::Value::Bool(ran).into())
                 }
                 other => Err(Error::code("E_UNKNOWN", other)),
             }
@@ -165,9 +201,12 @@ extern "C" fn step5c_entry(_: *const abi::Platform) -> *const abi::Library {
                 "pkg_parallel_and_events",
                 "platform_probe",
                 "latest_burst",
+                "latest_then_end",
                 "every_backpressure",
+                "every_blocking_on_turn",
                 "bytes_zero_copy",
                 "refresh_probe",
+                "main_drop_before_start",
             ]),
             &[],
         )
@@ -533,4 +572,216 @@ fn step5c_packages_platform_streams_and_refresh_end_to_end() {
 
     drop(libs);
     main_join.join().unwrap();
+}
+
+#[test]
+fn send_blocking_on_turn_thread_returns_error_instead_of_hanging() {
+    let (done_tx, done_rx) = mpsc::channel::<Result<String, String>>();
+    std::thread::spawn(move || {
+        let (wake_tx, wake_rx) = mpsc::channel::<()>();
+        let mut libs = Libraries::<u64>::new(move || {
+            let _ = wake_tx.send(());
+        });
+        let app = step5c_app_libraries();
+        unsafe {
+            libs.install(&app, &abi::Platform::NONE, |_| {
+                Ok((
+                    move |replies: Replies| ServiceBundle::new(NoNetwork(replies.clone()), replies),
+                    (),
+                ))
+            })
+            .unwrap();
+        }
+        assert!(libs.ask(
+            1,
+            1,
+            "every_blocking_on_turn",
+            Value::list(vec![]).to_bytes()
+        ));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut failed_msg = None;
+        while failed_msg.is_none() && Instant::now() < deadline {
+            libs.drain_streams(true, |n| {
+                if let StreamNotice::Failed { failure, .. } = n {
+                    failed_msg = Some(failure.message);
+                }
+            });
+            if failed_msg.is_none() {
+                let _ = wake_rx.recv_timeout(Duration::from_millis(10));
+            }
+        }
+        let outcome = failed_msg.ok_or_else(|| "expected StreamNotice::Failed".to_owned());
+        let _ = done_tx.send(outcome);
+    });
+    let msg = done_rx
+        .recv_timeout(Duration::from_millis(800))
+        .expect("send_blocking on the turn thread hung instead of returning an error")
+        .expect("expected error text reply");
+    assert!(
+        msg.contains("send(..).await"),
+        "error should advise send(..).await, got: {msg}"
+    );
+}
+
+#[test]
+fn stream_source_called_without_stream_receiver_fails_immediately_naming_source() {
+    let lib = unsafe { crate::Library::new(step5c_entry(&abi::Platform::NONE)).unwrap() };
+    let carrier = crate::Carrier::start(lib, |replies| NoNetwork(replies));
+    let (tx, rx) = mpsc::channel();
+    carrier.ask(
+        "latest_burst",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |ans| {
+            let _ = tx.send(ans);
+        },
+    );
+    let answer = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("stream source without stream receiver hung or dropped answer");
+    match answer {
+        Err(crate::Failure::Unavailable(msg)) => {
+            assert!(
+                msg.contains("latest_burst"),
+                "failure message must name the source, got: {msg}"
+            );
+        }
+        Err(other) => {
+            panic!("expected Failure::Unavailable naming latest_burst, got Err({other:?})")
+        }
+        Ok(_) => panic!("expected Failure::Unavailable naming latest_burst, got Ok(_)"),
+    }
+}
+
+#[test]
+fn main_thread_future_drop_before_start_stops_closure_from_running() {
+    struct QueuedMainBackend {
+        pending: Vec<(MainClosure, Token)>,
+    }
+    impl PlatformMainBackend for QueuedMainBackend {
+        fn run_main(&mut self, token: Token, closure: MainClosure, replies: &Replies) {
+            self.pending.push((closure, token));
+            // Drain once both the dropped future's closure AND the follow-up probe are queued!
+            if self.pending.len() >= 2 {
+                let handles = abi::PlatformHandles::empty(abi::platform_kind::MACOS);
+                for (c, tok) in self.pending.drain(..) {
+                    c.run_with(&handles);
+                    replies.give_service(tok, ServiceReply::PlatformMain(Ok(())));
+                }
+            }
+        }
+        fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
+    }
+
+    let (wake_tx, wake_rx) = mpsc::channel::<()>();
+    let mut libs = Libraries::<u64>::new(move || {
+        let _ = wake_tx.send(());
+    });
+    let app = step5c_app_libraries();
+    unsafe {
+        libs.install(&app, &abi::Platform::NONE, |_| {
+            Ok((
+                move |replies: Replies| {
+                    ServiceBundle::new(NoNetwork(replies.clone()), replies).with_platform_main(
+                        QueuedMainBackend {
+                            pending: Vec::new(),
+                        },
+                    )
+                },
+                (),
+            ))
+        })
+        .unwrap();
+    }
+
+    assert!(libs.ask(
+        1,
+        1,
+        "main_drop_before_start",
+        Value::list(vec![]).to_bytes()
+    ));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut ran: Option<bool> = None;
+    while ran.is_none() && Instant::now() < deadline {
+        for (id, rep) in libs.answers() {
+            if id == 1 {
+                if let exact_engine_api::Reply::Called(Ok(bytes)) = rep {
+                    if let Ok(Value::Bool(b)) = Value::from_bytes(&bytes) {
+                        ran = Some(b);
+                    }
+                }
+            }
+        }
+        if ran.is_none() {
+            let _ = wake_rx.recv_timeout(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(
+        ran,
+        Some(false),
+        "dropping a main_thread future before its closure starts MUST stop the closure body from running"
+    );
+}
+
+#[test]
+fn latest_stream_wakes_immediately_for_end_while_sample_waits_for_frame() {
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w_c = wakes.clone();
+    let (wake_tx, wake_rx) = mpsc::channel::<()>();
+    let mut libs = Libraries::<u64>::new(move || {
+        w_c.fetch_add(1, Ordering::SeqCst);
+        let _ = wake_tx.send(());
+    });
+    let app = step5c_app_libraries();
+    unsafe {
+        libs.install(&app, &abi::Platform::NONE, |_| {
+            Ok((
+                move |replies: Replies| ServiceBundle::new(NoNetwork(replies.clone()), replies),
+                (),
+            ))
+        })
+        .unwrap();
+    }
+    assert!(libs.ask(1, 1, "latest_then_end", Value::list(vec![]).to_bytes()));
+
+    // Wait until sample 1.0 has arrived, draining ONLY non-frame (`flush_latest = false`)!
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut opened = false;
+    let mut samples_before_frame = 0usize;
+    while (!opened || !libs.has_pending_latest_streams()) && Instant::now() < deadline {
+        libs.drain_streams(false, |n| match n {
+            StreamNotice::Opened { .. } => opened = true,
+            StreamNotice::Sample { .. } => samples_before_frame += 1,
+            _ => {}
+        });
+        if !opened || !libs.has_pending_latest_streams() {
+            let _ = wake_rx.recv_timeout(Duration::from_millis(5));
+        }
+    }
+    assert!(
+        opened,
+        "Opened must go immediately without waiting for frame"
+    );
+    assert_eq!(
+        samples_before_frame, 0,
+        "latest-value sample must NOT flush on non-frame drain"
+    );
+    assert!(libs.has_pending_latest_streams());
+
+    // Drain any queued wake tokens, then wait for Ended to wake us IMMEDIATELY (without a frame tick).
+    while wake_rx.try_recv().is_ok() {}
+    let wakes_before_end = wakes.load(Ordering::SeqCst);
+    wake_rx.recv_timeout(Duration::from_millis(500)).expect(
+        "StreamEvent::Ended MUST wake the host immediately even while a latest sample is pending",
+    );
+    assert!(wakes.load(Ordering::SeqCst) > wakes_before_end);
+
+    let mut ended = false;
+    libs.drain_streams(false, |n| {
+        if matches!(n, StreamNotice::Ended { .. }) {
+            ended = true;
+        }
+    });
+    assert!(ended, "Ended must deliver immediately on non-frame drain");
 }
