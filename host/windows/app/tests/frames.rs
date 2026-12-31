@@ -7,7 +7,7 @@ use exact_linux::{
 };
 use exact_plan::EventKind::*;
 use exact_windows::{
-    frames::{Content, Heard, Measured, Shown},
+    frames::{Content, Heard, Measured, Shown, Start},
     Display, Held, Input,
 };
 use exact_windows_api::describe;
@@ -524,6 +524,136 @@ fn seeded_the_app_takes_the_links_of_a_document() {
         &mut app,
         "Link 4 push https://pages.test/open from about:blank"
     ));
+}
+
+#[test]
+fn seeded_an_app_decides_about_each_step_that_a_page_starts() {
+    let link = Start {
+        to: "https://pages.test/two",
+        app: None,
+        stays: false,
+        redirected: false,
+        pressed: true,
+    };
+    assert_eq!(link.asks(), Some("push"));
+    let script = Start {
+        pressed: false,
+        ..link
+    };
+    assert_eq!(script.asks(), Some("automatic"));
+    // WebView2 says of a page that the app asks for that the person started it.
+    for (to, app) in [
+        ("https://pages.test/two", "https://pages.test/two"),
+        ("https://pages.test/", "https://PAGES.test"),
+        ("about:blank", "about:blank"),
+    ] {
+        let app = Some(app);
+        let start = Start { to, app, ..link };
+        assert!(start.ours() && start.asks().is_none(), "{to}");
+    }
+    // The page can start one of its own before that of the app starts.
+    let app = Some("https://pages.test/one");
+    assert_eq!(Start { app, ..script }.asks(), Some("automatic"));
+    let sent = Start {
+        app: Some(link.to),
+        redirected: true,
+        ..link
+    };
+    assert_eq!(sent.asks(), Some("redirect"));
+    // The app has allowed what the history holds.
+    let stays = Start {
+        stays: true,
+        ..link
+    };
+    assert_eq!(stays.asks(), None);
+    // The page loads again before the page of the app starts, which still needs no answer.
+    let app = Some("https://pages.test/one");
+    let again = Start { app, ..stays };
+    assert!(again.asks().is_none() && !again.ours());
+    let to = "https://pages.test/one";
+    assert_eq!(Start { to, app, ..link }.asks(), None);
+    // An address that no server has is not that of the app.
+    let to = "https://person@pages.test/one";
+    assert_eq!(
+        Start {
+            to,
+            app: Some(to),
+            ..link
+        }
+        .asks(),
+        Some("push")
+    );
+}
+
+#[test]
+fn seeded_the_app_answers_each_step_of_a_web_page_once() {
+    let mut app = open("decide");
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let browser = opened.clone();
+    (app.host).on_browse(move |url| browser.borrow_mut().push(url.to_owned()));
+    let page = shown(&mut app, "page");
+    assert!(page.listens && page.asks);
+    let tell = |app: &mut Display<Standard>, step: &str| {
+        let told = Told {
+            url: "https://pages.test/ways".into(),
+            ..pressed(step)
+        };
+        if let Some(message) = app.targets().told(page.document, Some(7), told) {
+            app.deliver(message, |frame, _| Ok(frame)).unwrap();
+        }
+    };
+    let steps = [
+        "push\nhttps://pages.test/two",
+        "automatic\nhttps://pages.test/two",
+        "redirect\nhttps://pages.test/two",
+    ];
+    for (count, step) in (1..).zip(steps) {
+        tell(&mut app, step);
+        let step = step.replace('\n', " ");
+        assert!(says(
+            &mut app,
+            &format!("Asked {count} {step} from https://pages.test/ways")
+        ));
+        assert!(app.asks().is_empty());
+    }
+    tell(&mut app, "push\nhttps://pages.test/two?allow");
+    let goes = Ask::Navigate("https://pages.test/two?allow".into());
+    assert_eq!(app.asks(), [(page.document, goes)]);
+    assert!(app.asks().is_empty());
+    assert_eq!(shown(&mut app, "page").document, page.document);
+
+    // Only a press lets the action open the browser.
+    for step in ["automatic", "redirect", "push"] {
+        assert!(opened.borrow().is_empty(), "{step}");
+        tell(&mut app, &format!("{step}\nhttps://pages.test/open"));
+    }
+    assert_eq!(opened.take(), ["https://pages.test/open"]);
+
+    // Of the steps that a page starts by itself, the app gets the last one that it has not read.
+    let (targets, script) = (app.targets(), |step: &str| Told {
+        url: "https://pages.test/ways".into(),
+        ..pressed(step)
+    });
+    let first = targets.told(
+        page.document,
+        None,
+        script("automatic\nhttps://pages.test/a"),
+    );
+    let next = targets.told(
+        page.document,
+        None,
+        script("automatic\nhttps://pages.test/b"),
+    );
+    assert!(next.is_none());
+    app.deliver(first.unwrap(), |frame, _| Ok(frame)).unwrap();
+    let last = "Asked 8 automatic https://pages.test/b from https://pages.test/ways";
+    assert!(says(&mut app, last));
+
+    // The action removes the page, so its answer goes nowhere, and a late report says nothing.
+    tell(&mut app, "push\nhttps://pages.test/two?leave");
+    assert!(app.frames().is_empty() && app.asks().is_empty());
+    tell(&mut app, "push\nhttps://pages.test/two?allow");
+    assert!(app.asks().is_empty());
 }
 
 #[test]

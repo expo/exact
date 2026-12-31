@@ -1,4 +1,4 @@
-//! The fixtures `frame`, `talk`, `pages`, `browse`, `mail` and `chapter` in the packaged program, with the WebView2
+//! The fixtures `frame`, `talk`, `pages`, `browse`, `decide`, `mail` and `chapter` in the packaged program, with the WebView2
 //! of this computer. Its pages ask nothing of the network but of this test.
 use super::*;
 use std::{
@@ -258,6 +258,10 @@ const PAGE_ONE: &str = r#"<p>Page one<p id="ran"></p><a href="/two">Two</a> <a h
   const turn = () => { history.pushState(null, "", "?turned"); document.title = "Turned"; };
 </script>"#;
 
+const WAYS: &str = r#"<p>Ways</p><a href="/two">Two</a> <a href="/two?window" target="_blank">Window</a>
+<button onclick="setTimeout(() => location = '/two?script', 6000)">Script</button>
+<form action="/two?form" method="post"><button>Send</button></form><a href="/two?allow">Allow</a>"#;
+
 /// Answer for `pages.test` on this computer alone, at the port that this returns.
 fn serve() -> (u16, Arc<Served>) {
     let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pages");
@@ -317,6 +321,9 @@ fn answer(
                 ),
             )
         }
+        // Every way that a page can leave.
+        Some("/ways") => ("200 OK", WAYS.to_owned()),
+        Some("/turn") => ("302 Found\r\nLocation: /two?allow", String::new()),
         Some("/gone") => ("404 Not Found", "<p>Nothing here".to_owned()),
         Some("/late") => ("200 OK", "<p>Page late".to_owned()),
         _ => (members, "<p>Members only".to_owned()),
@@ -611,6 +618,53 @@ fn seeded_the_app_hears_what_a_web_page_does() -> Result<()> {
         close(window)
     }
     packaged("browse", check)
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_the_app_decides_where_a_web_page_goes() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let (port, served) = serve();
+        let window = Window::open_with(desktop, program, Some(&[(QUIET.0, &mapped(port))]))?;
+        window.shows("Ways");
+        window.shows("1 arrived");
+        let press = |name: &str| -> Result<()> {
+            let button: IUIAutomationInvokePattern = window.pattern(name, UIA_InvokePatternId);
+            button.Invoke()
+        };
+        let asks = |count: u32, step: &str| {
+            window.shows(&format!(
+                "Asked {count} {step} from https://pages.test/ways"
+            ));
+        };
+        press("Two")?;
+        asks(1, "push https://pages.test/two");
+        press("Window")?;
+        asks(2, "push https://pages.test/two?window");
+        press("Send")?;
+        asks(3, "push https://pages.test/two?form");
+        // By then the press before it counts no longer.
+        press("Script")?;
+        asks(4, "automatic https://pages.test/two?script");
+        window.shows("Ways");
+        window.shows("1 arrived");
+        assert_eq!(served.visits.load(Ordering::Relaxed), 0);
+        press("Allow")?;
+        window.shows("Page two, visit 1");
+        window.shows("2 arrived");
+        asks(5, "push https://pages.test/two?allow");
+        // What the app allowed before needs no answer.
+        window.press("Return")?;
+        window.shows("Ways");
+        window.shows("3 arrived");
+        // The app asks for a page whose server sends it on.
+        window.press("Turn")?;
+        asks(6, "redirect https://pages.test/two?allow");
+        window.shows("Page two, visit 2");
+        window.shows("4 arrived");
+        close(window)
+    }
+    packaged("decide", check)
 }
 
 #[test]

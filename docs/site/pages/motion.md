@@ -299,6 +299,21 @@ component Ring:
 - On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
 - On iOS a shape with both dashes and `pathLength` changes its geometry at once. `exact check ios` refuses a transition of it, because the length of a dash would change in every frame.
 
+To animate a colour on iOS, put the transition on the shape that binds `fill`. This also works with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Press Turn once. After three seconds the left rectangle matches the blue one on the right. Press again to turn it back to red.
+
+```contract
+component App:
+  state blue = false
+  action turn:
+    blue = !blue
+  view:
+    column padding=24 gap=16:
+      svg width=300 height=100 viewBox="0 0 300 100":
+        rect width=140 height=100 fill=(blue ? "#0000ff" : "#ff0000") transition="fill 3s linear"
+        rect x=160 width=140 height=100 fill="#0000ff"
+      button "Turn" press=turn
+```
+
 `pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS, macOS, Android, Linux and Windows:
 
 ```contract
@@ -1160,7 +1175,7 @@ On iOS and the web, a `long-press` on a button, or on an element inside one, tak
 
 On Linux, put a sequence such as `gesture="long-press(duration=0.3); pan; sequence(0, 1)"` and the `longpress` handler on a container inside the button, such as a `column`. A hold there runs `longpress` without pressing the button, and a tap still presses it. Linux refuses a `gesture` on the button itself, and a `long-press` without the `pan` and `sequence(0, 1)`.
 
-With `swipe(both, knee=64)`, the matching handler runs if you release the element at least 64 logical pixels to either side of its original position. That is the position its `translate` gives it: a card with `translate="40px 0px"` starts at 40 and returns to 40. On iOS, macOS, Android and the web, add `commit=110` to leave the element 110 logical pixels from that position in the direction of the swipe.
+With `swipe(both, knee=64)`, the matching handler runs if you release the element at least 64 logical pixels to either side of its original position. That is the position its `translate` gives it: a card with `translate="40px 0px"` starts at 40 and returns to 40. On iOS, macOS, Android and the web, add `commit=110` to leave the element 110 logical pixels from that position in the direction of the swipe. For two directions write one `swipe(both)`. The check refuses `swipe(left); swipe(right)`, because only the first would run.
 
 To let the distance follow the width of the element, write it as a percentage: with `swipe(both, knee=25%)`, it is 80 on a card 320 wide and 150 on a card 600 wide. The share is over 0% and at most 100% of the element's laid-out width with its padding and border, before any `scale`. The width at the start of the drag counts for the whole drag. `commit` stays a number. Write the percentage in the app's source: a gesture whose text arrives with data takes a number.
 

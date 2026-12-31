@@ -234,8 +234,8 @@ pub fn documents(
             }
         }
         if let Some(web) = page {
-            if navigates && frame_veto(plan, node) != Some(false) {
-                return Err(refuse(FOLLOWS));
+            if frame_veto(plan, node).is_none() {
+                return Err(refuse(DECIDES));
             }
             if exact_core_plan::presentation::fits_document(plan, &node) {
                 return Err(refuse(FITS));
@@ -479,9 +479,7 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     }
     let events = [&FRAME_EVENTS[..], &[Message, Newwindow]].concat();
     let page = frame(plan, node, &events, true, refuse)?;
-    let veto = frame_veto(plan, node).ok_or_else(|| {
-        refuse("must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it")
-    })?;
+    let veto = frame_veto(plan, node).ok_or_else(|| refuse(DECIDES))?;
     if let Some(value) = setting(plan, &node, PropId::FrameNavigation) {
         if value != Some("all") || !page.navigates || !veto {
             return Err(refuse(
@@ -577,8 +575,8 @@ const FITS: &str = r#"takes its height only from a document of the app. Give a w
 
 const VETO: &str = r#"takes `preventDefault()` on a sandboxed HTTPS or data:text/html page or an HTTPS page with a `partition`. Omit `newwindow=` and `messageOrigins` or remove `preventDefault()`"#;
 
-const FOLLOWS: &str =
-    "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";
+const DECIDES: &str =
+    "must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it";
 
 // Lowering appends a third argument to iframe posts and emits None for
 // an omitted ignoreCache. Canvas posts have only the text and surface name.

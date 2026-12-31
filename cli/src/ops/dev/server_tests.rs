@@ -5,7 +5,7 @@ fn dev_server_reads_public_url_from_environment() {
     const EXPECTED: &str = "EXACT_TEST_EXPECTED_PUBLIC_URL";
     if let Ok(expected) = std::env::var(EXPECTED) {
         let dir = tempfile::tempdir().unwrap();
-        let result = DevServer::bind(dir.path().into(), Some(0), false);
+        let result = DevServer::bind(dir.path().into(), Some(0), false, false);
         if expected.is_empty() {
             assert!(result
                 .err()
@@ -111,7 +111,7 @@ fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
     let public = Ipv4Addr::new(172, 32, 0, 1);
     for lan in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let server = DevServer::bind(dir.path().into(), Some(0), lan).unwrap();
+        let server = DevServer::bind(dir.path().into(), Some(0), lan, false).unwrap();
         let bound = server.bound;
         assert_eq!(bound.ip().is_loopback(), !lan);
         if lan {
@@ -137,7 +137,7 @@ fn lan_dev_accepts_an_implicit_port_only_for_http_port_80() {
 }
 
 fn serve_files(dir: &Path) -> DevServer {
-    let server = DevServer::bind(dir.into(), Some(0), false).unwrap();
+    let server = DevServer::bind(dir.into(), Some(0), false, false).unwrap();
     *server.state.active.lock().unwrap() = Arc::new(ActiveState {
         retained: vec![dir.into()],
         ..ActiveState::default()
@@ -285,7 +285,7 @@ fn an_image_outlives_a_build_that_changed_nothing() {
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>"#,
     );
     write("app.contract", &view("One"));
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
     for _ in 0..2 {
@@ -297,7 +297,8 @@ fn an_image_outlives_a_build_that_changed_nothing() {
     let edited = server.refresh();
     assert!(edited.passed, "{}", edited.summary);
     // The first site, for a page that still shows it, and the edited one.
-    assert_eq!(fs::read_dir(&server.run_root).unwrap().count(), 2);
+    let sites = fs::read_dir(&server.run_root).unwrap().flatten();
+    assert_eq!(sites.filter(|entry| entry.path().is_dir()).count(), 2);
 }
 
 #[test]
@@ -316,7 +317,7 @@ fn a_web_build_counts_the_warnings_that_check_explains() {
         outcome.warnings
     };
     write("app.contract", &view(&(hands.to_owned() + moves)));
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let two = "warning: run `exact check web` to read 2 compiler warnings";
     let first = server.refresh();
     assert!(first.summary.contains(two), "{}", first.summary);
@@ -361,7 +362,7 @@ component Home:
     fs::write(app.path().join("app.json"), manifest).unwrap();
     let checked = crate::run(&["check".into(), "web".into()], app.path());
     assert_eq!(checked.findings.len(), 1, "{:?}", checked.findings);
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let built = server.refresh();
     assert!(built.passed, "{}", built.summary);
     let one = "warning: run `exact check web` to read 1 compiler warning";
@@ -387,7 +388,7 @@ fn a_font_outlives_the_removal_of_every_build() {
     )
     .unwrap();
     write("One");
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
     fs::remove_dir_all(app.path().join(".exact")).unwrap();
@@ -445,7 +446,7 @@ impl Demo {{
     let current_rev = |server: &DevServer| server.state.active.lock().unwrap().revision.clone();
 
     write_rs("v1");
-    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(root.into(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
     let rev1 = current_rev(&server);
@@ -589,7 +590,7 @@ fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
     )
     .unwrap();
 
-    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(root.into(), Some(0), false, false).unwrap();
     server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
@@ -719,7 +720,7 @@ impl Demo {
         fs::write(root.join("app.contract"), page).unwrap();
     };
     edit("bundled");
-    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(root.into(), Some(0), false, false).unwrap();
     assert!(
         server.ios_compiler.is_some(),
         "run with EXACT_DEV_EMIT_IOS=1"
@@ -780,7 +781,7 @@ fn ios_poll_skips_a_web_build_with_a_broken_ios_import() {
     let card = "component Card:\n  view:\n    text \"First\"\n";
     write("card.contract", card);
     write("card.ios.contract", card);
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
     let version = "/__exact_dev/ios/version";
     assert_eq!(request(&server, "GET", version, "").2, "");
@@ -858,7 +859,7 @@ component Card:
 
     let mut inputs = InputWatch::new(&app);
     inputs.opens(Some("web"));
-    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
     let mut publish = |manual| {
         inputs.rebuild(manual, |watch| {
@@ -911,7 +912,7 @@ fn a_release_preview_loads_a_listed_route_apart() {
     };
     write("app.json", &manifest(r#","host":{"web":{"offline":true}}"#));
     write("app.contract", &view("if top(nav).name == \"admin\""));
-    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
     let get = |server: &DevServer, path: &str| {
         let active = Arc::clone(&server.state.active.lock().unwrap());
         match resolve_request(&active, path) {

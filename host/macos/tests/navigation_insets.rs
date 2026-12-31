@@ -16,6 +16,10 @@ mod dashes;
 #[path = "links/loops.rs"]
 mod loops;
 
+#[cfg(target_os = "macos")]
+#[path = "links/redirects.rs"]
+mod redirects;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");

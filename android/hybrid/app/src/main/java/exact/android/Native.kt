@@ -8,6 +8,7 @@ import android.text.Layout
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import kotlin.math.ceil
@@ -419,6 +420,7 @@ open class TextMeasurer(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 0,
         cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END, room: Float = 0f, wraps: Boolean = true,
+        rtl: Boolean = false,
     ): StaticLayout {
         val natural = lineHeight == 0f
         val lines = if (FONT_LINES && natural && text is String && paint.hasLineGap) SpannableString(text) else text
@@ -438,6 +440,7 @@ open class TextMeasurer(
             .setAlignment(align)
             .setIncludePad(false)
             .setUseLineSpacingFromFallbacks(natural)
+        if (rtl) builder.setTextDirection(TextDirectionHeuristics.RTL)
         if (maxLines > 0) {
             builder.setMaxLines(maxLines)
             if (ellipsize) builder.setEllipsize(cut)
