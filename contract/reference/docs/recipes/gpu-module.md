@@ -382,9 +382,10 @@ once with the new values and the surface draws once. It stays mounted.
 A colour outside sRGB is clipped to it. `AccentColor` is the nearest `accent-color`, else the
 design's colour for it, else the system's. On macOS a surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
 blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
-desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android
-and Linux, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`, while
-the surface takes the nearest `accent-color`.
+desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android,
+Linux and Windows, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`.
+The surface takes the nearest `accent-color`. An inner `accent-color="auto"` restores the design’s
+colour for the surface.
 
 A chart then needs no colour of its own for dark mode or for another look. The design has them all:
 

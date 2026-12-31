@@ -227,6 +227,10 @@ impl Palette {
                 _ => Some(c.text),
             };
         }
+        self.app_role(role)
+    }
+
+    fn app_role(self, role: exact_scene::ColourRole) -> Option<u32> {
         TerminalCompanion::neutral_role(role, self.dark, self.accent.map(|pair| self.pick(pair)))
     }
 
@@ -277,11 +281,19 @@ impl Palette {
         self,
         colour: exact_core_plan::SurfaceColour<'_>,
     ) -> Option<[u8; 4]> {
-        let value = colour.own.as_deref().unwrap_or(&colour.value);
-        let rgba = exact_core_plan::scheme_colour(value, self.dark).or_else(|| {
-            let id = exact_core_plan::surface_role(value)?;
-            self.role(exact_scene::ColourRole::of(id as u32 + 1)?)
-        })?;
+        // Host::palette has no system accent, so `auto` clears an inherited accent.
+        let local = self
+            .accent
+            .filter(|_| colour.value.eq_ignore_ascii_case("AccentColor"));
+        let rgba = if let Some(pair) = local {
+            self.pick(pair)
+        } else {
+            let value = colour.own.as_deref().unwrap_or(&colour.value);
+            exact_core_plan::scheme_colour(value, self.dark).or_else(|| {
+                let id = exact_core_plan::surface_role(value)?;
+                self.app_role(exact_scene::ColourRole::of(id as u32 + 1)?)
+            })?
+        };
         Some(
             self.contrast()
                 .map_or(rgba, |c| shown(rgba, c.window))

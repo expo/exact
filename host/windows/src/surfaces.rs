@@ -746,7 +746,7 @@ theme
       box width=20 height=10 background-color="surface.board"
       box width=20 height=10 background-color="stripe"
       box width=20 height=10 background-color="board.dot"
-      canvas surface=board(ink=color("AccentColor"), background=color("surface.board"), stripe=color("stripe"), dot=color("board.dot"), night=night) message=change width=20 height=10
+      canvas surface=board(ink=color("AccentColor"), background=color("surface.board"), stripe=color("stripe"), dot=color("board.dot"), clear=color("#00000000"), face=color("ButtonFace"), night=night) message=change width=20 height=10
       canvas surface=plain(on=true) width=20 height=10
 "##).unwrap();
         let (mut page, outputs) = mount_plan(contract::compile_path(&entry).unwrap());
@@ -765,10 +765,18 @@ theme
             });
             let names = ["ink", "background", "stripe", "dot"];
             let mut declared = names.map(Arg::color).to_vec();
-            declared.push(Arg::boolean("night"));
+            declared.extend([
+                Arg::color("clear"),
+                Arg::color("face"),
+                Arg::boolean("night"),
+            ]);
             let args = Args::read("board", &declared, packets.next().unwrap()).unwrap();
             assert!(packets.next().is_none());
             assert_eq!(args.boolean("night").unwrap(), night);
+            assert_eq!(args.color("clear").unwrap(), [0; 4]);
+            if let Some(theme) = page.host.palette().contrast() {
+                assert_eq!(args.color("face").unwrap(), theme.window.to_be_bytes());
+            }
             for (i, name) in names.into_iter().enumerate() {
                 let rgba = frame.pixel(5, 5 + i as i32 * 10).unwrap().rotate_left(8);
                 assert_eq!(rgba, expected[i], "{name}");
@@ -803,6 +811,53 @@ theme
         send(&mut page, Input::Expose);
         check(&page, true, dark);
         assert!(page.view.surfaces.live[1].inbox.inputs().is_empty());
+    }
+
+    #[test]
+    fn a_local_accent_precedes_the_design_until_auto() {
+        use exact_gpu_surface::{Arg, Args};
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("app.forma"),
+            r#"forma t
+
+axes
+  palette = calm | vivid
+
+theme
+  AccentColor = light-dark(#0055cc, #66aaff)
+  stripe = #123456
+    when palette=vivid: #654321
+"#,
+        )
+        .unwrap();
+        let entry = root.path().join("app.contract");
+        std::fs::write(
+            &entry,
+            r##"component App:
+  view:
+    column accent-color="#226688" -exact-mode="palette=vivid":
+      box width=20 height=10 background-color="AccentColor"
+      canvas surface=board(ink=color("AccentColor"), stripe=color("stripe")) width=20 height=10
+      column accent-color="auto":
+        canvas surface=board(ink=color("AccentColor"), stripe=color("stripe")) width=20 height=10
+"##,
+        )
+        .unwrap();
+        let (mut page, _outputs) = mount_plan(contract::compile_path(&entry).unwrap());
+        for (dark, design) in [(false, 0x0055ccffu32), (true, 0x66aaffff)] {
+            page.host.set_dark(dark);
+            send(&mut page, Input::Expose);
+            let frame = &page.host.presented().unwrap().frame;
+            assert_eq!(frame.pixel(5, 5).unwrap().rotate_left(8), design);
+            for (index, ink) in [0x226688ff, design].into_iter().enumerate() {
+                let bytes = &page.view.surfaces.live[index].args;
+                let args =
+                    Args::read("board", &[Arg::color("ink"), Arg::color("stripe")], bytes).unwrap();
+                assert_eq!(args.color("ink").unwrap(), ink.to_be_bytes());
+                assert_eq!(args.color("stripe").unwrap(), 0x654321ffu32.to_be_bytes());
+            }
+        }
     }
 
     fn mount_plan(plan: exact_plan::Plan) -> (Display, Vec<Out>) {
