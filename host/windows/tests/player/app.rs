@@ -446,6 +446,25 @@ fn seeded_horizontal_steps_stop_before_a_new_owner_or_intervening_message() {
         app.dispatch(Input::Expose, |f, _| Ok(f)).unwrap();
         app
     };
+    // Plain arrows still share a frame with Caps Lock on. Both key records keep it.
+    let locked = source
+        .replace("move(key: string)", "move(key: string, e: KeyboardEvent)")
+        .replace(
+            r#"if key == "ArrowRight":"#,
+            r#"if key == "ArrowRight" && e.getModifierState("CapsLock"):"#,
+        );
+    let mut app = open(&locked);
+    let caps = Held {
+        locks: exact_core_plan::CAPS_LOCK,
+        ..Held::NONE
+    };
+    let targets = app.targets();
+    let arrow = || targets.capture(Input::Stroke("ArrowRight", caps, false));
+    let mut second = Some(arrow());
+    let event = app.sample(arrow(), &mut None, || second.take()).unwrap();
+    app.deliver(event, |f, _| Ok(f)).unwrap();
+    assert_eq!(app.host.text("count").as_deref(), Some("2"));
+
     let shortcut = format!("{source}      if count == 2:\n        button \"New\" press=activate aria-keyshortcuts=\"ArrowRight\"\n");
     let remount = source.replace(
         "button \"First\"",

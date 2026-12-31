@@ -38,6 +38,9 @@ pub struct Stated {
     pub scale: Option<[f32; 2]>,
 }
 
+/// Transforms of the boxes sampled by the player, including those still at the identity.
+pub type TargetPoses = std::collections::BTreeMap<(u32, u32), [f64; 6]>;
+
 pub struct Motion {
     engine: Engine,
     /// By node. [`Self::follow`] plays the way there and back.
@@ -242,6 +245,17 @@ impl Motion {
             ends.finish();
         }
         self.engine.set_still(still);
+    }
+
+    pub fn target_poses(&self) -> TargetPoses {
+        self.effects
+            .iter()
+            .map(|(&node, effect)| {
+                let shift = [1., 0., 0., 1., effect.dx.into(), effect.dy.into()];
+                let generation = self.nodes[&node].0;
+                ((node, generation), effect.pose.map_or(shift, Pose::matrix))
+            })
+            .collect()
     }
 
     pub fn effect(&self, node: u32) -> Effect {

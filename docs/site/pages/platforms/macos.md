@@ -138,8 +138,6 @@ Buttons in a page's `header` go in the window's toolbar. If the first of them ap
 
 The Mac host requires macOS 14.0 or later. Set `host.macos.minimumOS` to a later version if your app needs one. Omitting it targets macOS 14.0.
 
-Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host. A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs neither setting.
-
 ```json
 {
   "host": {
@@ -150,6 +148,18 @@ Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as
   }
 }
 ```
+
+Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for).
+
+By default, macOS allows plain HTTP to a loopback address, such as `http://127.0.0.1:3000`, and blocks it to other hosts. This applies to pictures, HTTP data sources, web views and native modules. To allow more, set one of these keys to `true` in `host.macos.appTransportSecurity`:
+
+- `allowsLocalNetworking` permits local hosts.
+- `allowsArbitraryLoadsInWebContent` permits any host, only in web views. You can combine it with `allowsLocalNetworking`.
+- `allowsArbitraryLoads` lifts the block for the whole app and takes precedence over the other two.
+
+The [`Browser` view](../../../@main/modules/PACKAGES.md#exactwebview) refuses an `http:` address in `src` with any of these keys, unless the host is `127.0.0.1`. To show another plain HTTP page, create a `WKWebView` in a [native view of your own](../../../@main/modules/AUTHORING.md#build-a-widget).
+
+A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs none of these keys. A request from `app.ts` to a public host needs HTTPS even with them.
 
 ### Ignore the click that activates the window
 

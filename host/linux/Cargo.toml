@@ -270,6 +270,8 @@ reminders = ["services", "dep:exact-linux-api"]
 # A click on a reminder brings back the window at the reminder's page.
 reminder-clicks = ["reminders", "kept-window"]
 nearby = ["providers"]
+# Open the app at login, and follow that setting.
+login-item = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "provider-images", "dep:exact-fs", "dep:qrcodegen"]
 provider-images = ["services", "exact-linux-api/providers"]
@@ -283,7 +285,7 @@ query-needs = ["queries", "dep:exact-secrets"]
 # The same over the desktop keyring.
 query-secrets = ["query-needs", "exact-secrets/linux-service"]
 # The files of the app for the live queries.
-query-files = ["queries", "exact-engine-carrier/files"]
+query-files = ["queries", "exact-engine-carrier/files", "exact-linux-api/saved-pictures", "dep:exact-fs"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
 # Transitions, animations, transforms and gestures in the window with commands of an app with live

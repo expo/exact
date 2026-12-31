@@ -194,6 +194,16 @@ pub struct Enlarged {
 }
 
 impl Enlarged {
+    /// For a picture that has the box's first pixel, and then one of so many on each axis, or one for all.
+    pub(crate) fn every(every: [u32; 2], size: [u32; 2]) -> Self {
+        let one = 1 << PLACE;
+        Self {
+            from: [one; 2],
+            step: every.map(|every| one.checked_div(every).unwrap_or(0)),
+            size,
+        }
+    }
+
     /// For a pixel of the box on one axis: the two of the picture, and the part of the second in 2048.
     pub fn at(&self, axis: usize, pixel: u32) -> ([u32; 2], u32) {
         let place = self.from[axis] + pixel * self.step[axis];
@@ -435,6 +445,18 @@ impl RasterKey {
             size,
             shape: edges,
             whole: edges,
+            mask: false,
+            soft: Soft::default(),
+        }
+    }
+
+    /// Of a picture that the renderer makes by itself, by the name of what it looks like.
+    pub(crate) fn wash(name: [u32; 4], size: [u32; 2]) -> Self {
+        Self {
+            picture: u32::MAX,
+            size,
+            shape: name,
+            whole: [0; 4],
             mask: false,
             soft: Soft::default(),
         }

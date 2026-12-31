@@ -29,9 +29,39 @@ pub fn keeps_files(app: &App) -> bool {
     grants(app).lines().any(|line| line.starts_with("fs."))
 }
 
+/// The window sees the worker's readable files and each linked module's own pictures.
+#[cfg(feature = "saved-pictures")]
+pub fn open_pictures(app: &mut App, _plan: &Plan, folder: Option<std::path::PathBuf>) {
+    #[cfg(feature = "providers")]
+    if receipt(app).is_none() {
+        app.images.open_saved(_plan, folder);
+        return;
+    }
+    #[cfg_attr(not(feature = "providers"), allow(unused_mut))]
+    let mut reads = grants(app)
+        .lines()
+        .filter(|line| line.split_whitespace().next() == Some("fs.read"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    #[cfg(feature = "providers")]
+    for name in images::saving_modules(_plan).collect::<std::collections::BTreeSet<_>>() {
+        reads.push_str(&format!("\nfs.read app:/data/modules/{name}"));
+    }
+    app.images.folder = (!reads.is_empty()).then(|| {
+        Box::new(images::Saved {
+            root: folder,
+            reads: Some(reads.into()),
+            #[cfg(feature = "providers")]
+            decoders: Default::default(),
+        })
+    });
+}
+
 /// Each ends the protocol of a presenter that sends requests beside live queries.
 pub const READS: &str = "+reads";
 pub const SENDS: &str = "+sends";
+
+pub const TRANSFERS: &str = "+transfers";
 
 /// Ends the protocol of a presenter that moves boxes beside live queries.
 pub const MOTION: &str = "+motion";
@@ -51,7 +81,15 @@ pub fn window_parts(app: &App, plan: &Plan) -> Vec<(&'static str, &'static str)>
     };
     let moves = interactions(plan, false).motion;
     let moves = moves.then_some((MOTION, MOTION_REPAIR));
-    transport.into_iter().chain(moves).collect()
+    let transfers = exact_core_plan::native_tables::plan_uses_transfers(plan).then_some((
+        TRANSFERS,
+        "Install the Linux query presenter with the `transfers` Cargo feature for drop targets.",
+    ));
+    transport
+        .into_iter()
+        .chain(moves)
+        .chain(transfers)
+        .collect()
 }
 
 pub fn receipt(app: &App) -> Option<&Receipt> {
@@ -116,7 +154,8 @@ pub fn drawing(app: &App) -> Option<(&activity::Drawing, bool)> {
 /// A context menu alone is an optional part of the smaller presenters.
 pub(super) fn provider(_app: &App, _plan: &Plan) -> Provider {
     #[cfg(feature = "query-clock")]
-    if presenter::needs_commands(_plan)
+    if exact_core_plan::native_tables::plan_uses_transfers(_plan)
+        || presenter::needs_commands(_plan)
         || cfg!(feature = "tray") && status_item(_plan)
         || interactions(_plan, false).motion
         || transport(_app, _plan) != Transport::Offline

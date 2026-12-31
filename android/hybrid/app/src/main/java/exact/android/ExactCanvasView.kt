@@ -1326,7 +1326,11 @@ class ExactCanvasView(
         super.onWindowVisibilityChanged(visibility)
         if (MOTION_RESULTS) scene.motionResults?.schedule(this)
         // Go on, before the next draw, with the keyframes that nobody could see.
-        if (KEYFRAMES && visibility == VISIBLE) gestures.syncFromScene()
+        if (KEYFRAMES && visibility == VISIBLE) {
+            // Uptime stopped during sleep. Rejoin the session clock before drawing.
+            if (ANIMATION_START) gestures.rejoinSession()
+            gestures.syncFromScene()
+        }
         if (LAYOUT_PANS && visibility != VISIBLE) gestures.cancelLayoutPan(downHit, drain = true)
         if (visibility != VISIBLE) takeAwayPointers()
         if (INTEREST && visibility != VISIBLE) endHint()

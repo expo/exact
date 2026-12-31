@@ -72,16 +72,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         under.map(|slot| reader.get(slot).map_or(id, |_| slot))
     }
 
-    /// The innermost element under a point of the border box of `node`, also outside `node`.
-    fn under(&self, node: u32, aim: [f32; 2]) -> Option<SlotId> {
-        let (aim, session) = (aim.map(f64::from), self.session.as_ref()?);
-        match self.points()?.over(node, aim) {
-            Some(over) => self.view.numbers.resolve(&session.reader(), over?),
-            // Only the host knows where it shows an open popover.
-            None => Self::event_target::<false>(&self.view, session, node, Some(aim)),
-        }
-    }
-
     /// Tell an element of the shown scene about the pointer.
     pub fn contact(&mut self, node: u32, contact: &Contact) -> Result<bool, String> {
         let event = self.contact_event(node, contact);

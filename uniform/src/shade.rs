@@ -1,7 +1,7 @@
 //! The shadow of a text, that of all that a box shows, and a blur of what an element shows (LLP
 //! 1172.023.007 D14).
 use crate::{
-    BorderPart, Image, Item, Manner, Outline, Page, Quad, Shadow, Shape, Use,
+    BorderPart, Image, Item, Manner, Outline, Page, Quad, Shadow, Shape, Use, Wash,
     atlas::MaskKey,
     blur::{blur, reach},
     lower::{Fade, Group},
@@ -412,6 +412,9 @@ pub(crate) fn soften(
                     page.push_shadow(Shadow::blurred(outer, deviation, group, quad.colour));
                 }
             }
+            Item::Image(index) if page.wash(&page.images[*index as usize]).is_some() => {
+                return Err("a blur of a gradient".into());
+            }
             Item::Image(index) => {
                 let Some((image, parts)) = whole_picture(page, &items[at - 1..]) else {
                     continue;
@@ -500,7 +503,9 @@ fn parts_of(page: &Page, item: &Item) -> Vec<Part> {
             parts.map(part).collect()
         }
         Item::Image(index) => {
-            vec![Part::of(&page.images[*index as usize].shape, &none, 255)]
+            let image = &page.images[*index as usize];
+            let opacity = page.wash(image).map_or(255, Wash::opacity);
+            vec![Part::of(&image.shape, &none, opacity)]
         }
         Item::Gradient(index) => {
             let gradient = &page.gradients[*index as usize];
@@ -602,8 +607,10 @@ impl Casting<'_> {
             let Some(clips) = self.clips(group, edges) else {
                 continue;
             };
-            if let (Item::Image(index), []) = (item, &clips[..]) {
-                let image = self.page.images[*index as usize];
+            if let (Item::Image(index), []) = (item, &clips[..])
+                && let image = self.page.images[*index as usize]
+                && self.page.wash(&image).is_none()
+            {
                 match images.last_mut().map(|(last, _)| (last.with(&image), last)) {
                     Some((Some(both), last)) => *last = both,
                     _ => images.push((image, opacity)),

@@ -1351,3 +1351,62 @@ fn windows_build_links_forget_only_when_used() {
         assert_eq!(flags.contains(&"--cfg=exact_forget"), expected);
     }
 }
+
+fn keyframe_plan(timed: bool) -> exact_plan::Plan {
+    let start = if timed {
+        " -exact-animation-start-time=1000"
+    } else {
+        ""
+    };
+    contract::compile(&format!(
+        "keyframes show:\n  to opacity=1\ncomponent App:\n  view:\n    box animation=\"show 1s\"{start}\n"
+    )).unwrap()
+}
+
+#[test]
+fn timed_keyframes_select_the_clock_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for timed in [false, true] {
+        let plan = keyframe_plan(timed);
+        let features = Features::for_plan(&plan);
+        assert!(features.link_flags.contains(&"--cfg=exact_clock"));
+        assert_eq!(
+            exact_core_link::command::answer(&plan, "--has-clock"),
+            Some(true)
+        );
+        let files = features.kotlin_sources(&root, dir.path()).unwrap();
+        assert_eq!(
+            files.contains(&root.join("keyframes/AnimationStart.kt")),
+            timed
+        );
+        assert_eq!(files.contains(&root.join("AnimationStartStub.kt")), !timed);
+        assert_eq!(
+            features
+                .link_flags
+                .contains(&"--cfg=exact_android_animation_start"),
+            timed
+        );
+    }
+}
+
+#[test]
+fn timed_keyframes_require_the_clock_in_dex() {
+    let exports = "00000100 T Java_exact_android_KeyframesNative_play\n\
+                   00000200 T Java_exact_android_KeyframesNative_fill\n";
+    for timed in [true, false] {
+        let plan = keyframe_plan(timed);
+        for class in [None, Some("AnimationStartKt"), Some("AnimationStartStubKt")] {
+            let dex = std::iter::once("KeyframesNative")
+                .chain(class)
+                .map(|name| format!("exact.android.{name}"))
+                .collect();
+            let result = crate::hybrid_verify::jni::verify(&plan, false, &dex, exports);
+            assert_eq!(
+                result.is_ok(),
+                class == timed.then_some("AnimationStartKt"),
+                "{timed} {class:?} {result:?}"
+            );
+        }
+    }
+}
