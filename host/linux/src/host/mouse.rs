@@ -95,7 +95,16 @@ struct Hold {
     corner: Corner,
     at: (f32, f32),
     modifiers: u8,
-    dragged: bool,
+    drag: Drag,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    None,
+    // The window saw a drag and a return to the same point in one batch.
+    // Suppress the click, but wait for a distinct move before taking capture.
+    Returned,
+    Captured,
 }
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
@@ -145,7 +154,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             corner,
             at,
             modifiers: keys.bits(),
-            dragged: false,
+            drag: Drag::None,
         });
         self.point_at(
             node,
@@ -198,14 +207,18 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let last = self.mouse.last.replace(at);
         if last == Some(at) || self.gripping() {
             if let Tracking::Held(hold) = &mut self.mouse.tracking {
-                hold.dragged |= button.dragged();
+                if button.dragged() && hold.drag == Drag::None {
+                    hold.drag = Drag::Returned;
+                }
             }
             return Ok(());
         }
         if let Tracking::Held(mut c) = before {
             // The first move past the threshold still names the box under the pointer.
-            let motion = Motion::since(at, c.at, c.dragged);
-            c.dragged |= button.dragged();
+            let motion = Motion::since(at, c.at, c.drag == Drag::Captured);
+            if button.dragged() || c.drag == Drag::Returned {
+                c.drag = Drag::Captured;
+            }
             self.follow_hold(&mut c, at, keys);
             self.mouse.tracking = Tracking::Held(c);
             if self.lives(&c) {
@@ -292,13 +305,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             self.follow_hold(&mut c, at, keys);
         }
         let hears = self.handlers(c.node);
-        let drags = hears.moves && c.dragged;
+        let drags = hears.moves && c.drag != Drag::None;
         let event = match end {
             None if hears.cancel => EventKind::Pointercancel,
             _ => EventKind::Pointerup,
         };
         if self.lives(&c) {
-            let motion = Motion::since(c.at, previous, drags);
+            let motion = Motion::since(c.at, previous, hears.moves && c.drag == Drag::Captured);
             self.point_at(c.node, c.corner, event, c.at, c.modifiers, false, motion)?;
         }
         Ok(drags)

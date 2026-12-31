@@ -280,6 +280,7 @@ impl<
     pub fn sample_horizontal<'a>(
         &mut self,
         name: &str,
+        held: Held,
         next: impl FnMut() -> Option<&'a str>,
     ) -> Result<Option<(After, bool)>, String> {
         if self.stale() || !self.ready_for_moves() {
@@ -288,7 +289,7 @@ impl<
         let Some(owner) = self.horizontal_owner(name) else {
             return Ok(None);
         };
-        self.sample_steps(name, next, |host, key| {
+        self.sample_steps(name, held, next, |host, key| {
             host.horizontal_owner(key).as_ref() == Some(&owner)
         })
     }
@@ -304,6 +305,7 @@ impl<
     pub fn sample_moves<'a>(
         &mut self,
         name: &str,
+        held: Held,
         grid: Option<&str>,
         next: impl FnMut() -> Option<&'a str>,
     ) -> Result<Option<(After, bool)>, String> {
@@ -331,7 +333,7 @@ impl<
             } else {
                 return Ok(None);
             };
-            return self.sample_steps(name, next, |host, key| {
+            return self.sample_steps(name, held, next, |host, key| {
                 ARROWS.contains(&key) && host.arrow_owner(key, grid) == Some(owner)
             });
         }
@@ -348,7 +350,7 @@ impl<
         // A fast reply to this step must not overtake a key already
         // ahead of its wake in the window queue.
         self.defer_replies = true;
-        let first = self.stroke(name, Held::default(), false);
+        let first = self.stroke(name, held, false);
         self.defer_replies = false;
         let after = first?;
         let second = (after == After::Stay && self.prevented)
@@ -360,7 +362,7 @@ impl<
                 && (grid.is_none() || self.unanswered() == 0)
                 && Some(owner) == self.arrow_owner(key, grid)
             {
-                return Ok(Some((self.stroke(key, Held::default(), false)?, true)));
+                return Ok(Some((self.stroke(key, held, false)?, true)));
             }
         }
         self.settle()?;
@@ -373,6 +375,7 @@ impl<
     fn sample_steps<'a>(
         &mut self,
         name: &str,
+        held: Held,
         mut next: impl FnMut() -> Option<&'a str>,
         accepts: impl Fn(&Self, &str) -> bool,
     ) -> Result<Option<(After, bool)>, String> {
@@ -381,7 +384,7 @@ impl<
         let mut remaining = 4;
         let (after, consumed) = loop {
             self.defer_replies = true;
-            let step = self.stroke(key, Held::default(), false);
+            let step = self.stroke(key, held, false);
             self.defer_replies = false;
             let after = step?;
             remaining -= 1;

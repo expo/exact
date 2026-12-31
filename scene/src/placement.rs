@@ -148,13 +148,16 @@ impl crate::Snapshot {
     }
 
     /// The innermost element at a point of the border box of `node`. `hears` is whether an
-    /// element takes the pointer.
+    /// element takes the pointer. A host without transform rows supplies each child's pose.
     pub fn innermost(
         &self,
         node: u32,
         mut point: [f64; 2],
         mut travel: impl FnMut(u32) -> [f64; 2],
         hears: impl Fn(u32) -> bool,
+        #[cfg(not(any(exact_native, exact_core_product)))] pose: impl Fn(
+            &crate::Node,
+        ) -> Option<[f64; 6]>,
     ) -> u32 {
         let mut at = node;
         while let Some(item) = self.item(at) {
@@ -164,7 +167,12 @@ impl crate::Snapshot {
             }
             let under = item.children.iter().filter_map(|&child| {
                 let node = &self.item(child)?.node;
-                let map = self.sides.placement(Some(Placement::at(0., 0.)), node, [0.; 2])?;
+                #[allow(unused_mut)]
+                let mut map = self.sides.placement(Some(Placement::at(0., 0.)), node, [0.; 2])?;
+                #[cfg(not(any(exact_native, exact_core_product)))]
+                if let Some(pose) = pose(node) {
+                    map.pose(pose);
+                }
                 let local @ [x, y] = map.within(point);
                 let inside =
                     (0.0..node.width.into()).contains(&x) && (0.0..node.height.into()).contains(&y);

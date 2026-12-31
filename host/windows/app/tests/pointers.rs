@@ -874,6 +874,11 @@ fn mouse_contact_and_movement_use_layout_pixels() {
         &mut display,
         [
             MouseDown(15, 30, NONE),
+            drag(15, 30, NONE),
+            MouseUp(15, 30, NONE),
+            MouseDown(15, 30, NONE),
+            // A batch can end back at the press point, without delivering a move.
+            drag(15, 30, NONE),
             drag(30, 15, NONE),
             drag(60, 15, NONE),
             MouseUp(63, 18, NONE),
@@ -881,7 +886,10 @@ fn mouse_contact_and_movement_use_layout_pixels() {
     );
     assert_eq!(
         display.host.text("log").unwrap(),
-        "thumb 1x1 0,0;thumb 1x1 10,-10;rail 1x1 20,0;rail 1x1 2,2;"
+        concat!(
+            "thumb 1x1 0,0;thumb 1x1 0,0;",
+            "thumb 1x1 0,0;thumb 1x1 10,-10;rail 1x1 20,0;rail 1x1 2,2;"
+        )
     );
 }
 

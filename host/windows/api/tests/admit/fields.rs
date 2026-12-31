@@ -178,7 +178,7 @@ fn a_decorated_package_needs_a_runner_that_knows_ranges() {
     let source = SOURCE;
     let bare = source.replace(" decorations=marks", "");
     let package = |source: &str| encode(&App::default(), &plan(source), &Art::default()).unwrap();
-    let mut decorated = package(source);
+    let decorated = package(source);
     let plain = package(&bare);
     let header = |bytes: &[u8]| {
         let end = bytes[32..].iter().position(|&b| b == b'\n').unwrap();
@@ -221,15 +221,22 @@ fn a_decorated_package_needs_a_runner_that_knows_ranges() {
     for bytes in [&plain, &decorated, &keys, &both] {
         decode(bytes, Runner::Standard).unwrap();
     }
-    let protocol = header(&decorated);
-    let at = decorated
-        .windows(protocol.len())
-        .position(|s| s == protocol.as_bytes())
-        .unwrap();
-    decorated[at..at + protocol.len()].copy_from_slice(header(&plain).as_bytes());
-    let digest = Sha256::digest(&decorated[32..]);
-    decorated[..32].copy_from_slice(&digest);
-    assert!(decode(&decorated, Runner::Standard)
-        .unwrap_err()
-        .contains("protocol"));
+    for (bytes, other, mismatch) in [
+        (&decorated, &plain, "field decorations"),
+        (&keys, &plain, "event fields"),
+        (&plain, &keys, "event fields"),
+    ] {
+        let protocol = header(bytes);
+        let at = bytes
+            .windows(protocol.len())
+            .position(|s| s == protocol.as_bytes())
+            .unwrap();
+        let mut changed = bytes.clone();
+        changed.splice(at..at + protocol.len(), header(other).bytes());
+        let digest = Sha256::digest(&changed[32..]);
+        changed[..32].copy_from_slice(&digest);
+        assert!(decode(&changed, Runner::Standard)
+            .unwrap_err()
+            .contains(mismatch));
+    }
 }

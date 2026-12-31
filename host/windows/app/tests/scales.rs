@@ -69,6 +69,7 @@ fn a_box_grows_on_one_axis_and_takes_the_pointer_where_it_shows() {
     let mut display = open(&page("scale=\"2 1\""));
     assert_eq!(red(&display), Some([80, 50, 160, 70]));
     // The half that the scale added. The offset is in the box's own units.
+    // Only a mouse move enters the box. Repeat the position to test hover without a drag.
     send(&mut display, MouseDown(84, 60, NONE));
     send(&mut display, MouseMove(84, 60, NONE, Button::Down));
     send(&mut display, MouseUp(84, 60, NONE));
@@ -469,4 +470,30 @@ fn a_literal_calculation_follows_the_window_size() {
     assert_eq!(pixel(&display, 120, 260), RED);
     send(&mut display, Size(400, 200));
     assert_eq!(pixel(&display, 120, 160), RED);
+}
+
+#[test]
+fn a_pointer_names_the_child_where_the_transform_draws_it() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action down(e: PointerEvent):
+    log = `${log}${e.target} ${e.offsetX};`
+  action clicked(e: MouseEvent):
+    log = `${log}${e.target};`
+  view:
+    column:
+      button id="rail" aria-label="Rail" width=300 height=60 padding=0 border-width=0 align-items="start" justify-content="start" pointerdown=down press=clicked:
+        box id="thumb" width=40 height=60 translate="100px 0px" scale="2 1":
+          box id="tip" width=10 height=60
+      text log testId="log"
+"#,
+    );
+    press(&mut display, 90, 20);
+    press(&mut display, 110, 20);
+    press(&mut display, 10, 20);
+    assert_eq!(
+        display.host.text("log").unwrap(),
+        "tip 90;tip;thumb 110;thumb;rail 10;rail;"
+    );
 }

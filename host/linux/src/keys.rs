@@ -63,6 +63,11 @@ impl Held {
         [self.shift, self.control, self.alt, self.meta]
     }
 
+    /// A bare key can still have Caps Lock or Num Lock on.
+    pub fn bare(self) -> bool {
+        self.types() && !self.shift
+    }
+
     /// No modifier but Shift, which types a key's other character.
     pub fn types(self) -> bool {
         !(self.control || self.alt || self.meta)
