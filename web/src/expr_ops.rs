@@ -720,6 +720,23 @@ pub(super) fn lower_ops(
                         _ => plan.type_(TypesId(id)).fields.len as usize,
                     };
                     let values = stack.split_off(stack.len().checked_sub(n).ok_or("list items")?);
+                    // A comparison consumes two records of the same type. If no other
+                    // arm can supply the right one, compare the scalar fields directly.
+                    if i.op == Opcode::Record
+                        && n == 1
+                        && values[0].scalar
+                        && !scope.page
+                        && !scope.string_choices
+                        && ops.get(at + 1).is_some_and(|next| {
+                            matches!(next.op, Opcode::Eq | Opcode::Ne)
+                                && !joins.last().is_some_and(|j| j.end == next.pc)
+                                && !callbacks.last().is_some_and(|c| c.0 == next.pc)
+                        })
+                    {
+                        let left = pop(&mut stack)?;
+                        stack.push(left.project(plan, 0));
+                        return Ok(values.into_iter().next());
+                    }
                     if i.op == Opcode::Record
                         && n > 1
                         && scope.authored_data.live()

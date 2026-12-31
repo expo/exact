@@ -9,7 +9,7 @@ use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
     MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
 };
-use exact_plan::{Code, Opcode, Stdlib, TypeKind, Value};
+use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 
 /// `form` with `{0}`, `{1}` and `{2}` replaced by the arguments, in one pass.
 pub(crate) fn print(form: &str, args: &[impl AsRef<str>]) -> String {
@@ -536,6 +536,7 @@ pub(super) fn filter_query(
             LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
             | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal
             | JumpIfFalse | Jump => (),
+            Record if plan.type_(TypesId(op.args[0] as u32)).fields.len == 1 => (),
             LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
             _ => return Option::None,
         }

@@ -295,6 +295,41 @@ component App:
 }
 
 #[test]
+fn find_compares_one_field_and_skips_the_rest_of_the_rows() {
+    let raw = contract::compile(
+        r#"enum Phase = Open | Closed
+component Lookup:
+  state rows = [Phase.Closed, Phase.Open]
+  state active = false
+  derive hit = rows.find(row => row == Phase.Open)
+  derive others = rows.filter(row => row != Phase.Open)
+  derive chosen = rows.filter(row => row == (active ? Phase.Open : Phase.Closed))
+  view:
+    text others.length.toString()
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
+    let (hit, others, chosen) = (read(0), read(1), read(2));
+    assert!(!hit.contains("equal(") && !others.contains("equal("));
+    assert_eq!(chosen.matches("s1").count(), 1, "test the condition once");
+    crate::tests::run_js(&format!(
+        r#"{equal}
+        const closed = ["Closed"], open = ["Open"], s0 = [closed, open, open];
+        for (const s1 of [true, false]) {{
+            const selected = {chosen};
+            if (selected.length !== (s1 ? 2 : 1) || selected[0] !== (s1 ? open : closed))
+                throw Error("conditional record");
+        }}
+        if ({others}.length !== 1) throw Error("other phases");
+        Object.defineProperty(s0, 2, {{ get() {{ throw Error("read past match"); }} }});
+        if ({hit} !== open) throw Error("first open");"#,
+        equal = crate::derive::equality(),
+    ));
+}
+
+#[test]
 fn filter_presence_skips_only_unobservable_tail_rows() {
     let lower = |expr: &str, development| lower_lookup(expr, "hit", development);
     let mut probe = String::new();
