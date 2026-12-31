@@ -53,6 +53,7 @@ export function plain(): number { return 7 }
   mutation first as shape number then enqueue
   mutation second as shape number then resetOnly
   mutation changed as shape number
+  derive status = match changed { case some(n) => n, case none => 0 }
   derive refused = match failure(visits) { case some(f) => f.message, case none => "" }
   derive outcome = match failure(changed) { case some(f) => f.message, case none => "" }
   action replied:
@@ -706,8 +707,12 @@ fn issuer_fragments_are_local_on_direct_and_redirected_hops() {
 
 const CHAT_READER: &str = r#"
 import { fetch } from "exact:fetch"
+import { fetch as request } from "exact:http"
 export const grants = "net.fetch http://127.0.0.1:PORT"
-export function change(): number { return 0 }
+export async function change(): Promise<number> {
+  const response = await request("http://127.0.0.1:PORT/api/me", {})
+  return response.status
+}
 export function visit(draft: string) {
   return draft === "follow" || draft === "lazy" ? follow(draft) : 0
 }
@@ -929,7 +934,20 @@ fn account_readers_follow_their_window_and_login() {
         first.send(vec![1]).unwrap();
         other.send(vec![2, 3]).unwrap();
         until!(shows!(a, 1.) && shows!(b, 2.));
-        carrier.hold.store(false, SeqCst);
+
+        world.provider().expire_access();
+        post(engine!(a), "write", None);
+        post(engine!(b), "write", None);
+        until!(carrier.held() == 2);
+        carrier.release();
+        until!([a, b]
+            .into_iter()
+            .all(|id| engine!(id).derive("status") == Some(&Value::Number(200.))));
+        assert_eq!(world.provider().refreshes(), 1);
+        first.send(vec![7]).unwrap();
+        other.send(vec![8]).unwrap();
+        until!(shows!(a, 2.) && shows!(b, 3.));
+
         post(engine!(a), "restart", None);
         until!(carrier.cancels().contains(&id) && shows!(a, 0.));
         carrier.hold.store(true, SeqCst);
@@ -939,7 +957,7 @@ fn account_readers_follow_their_window_and_login() {
         origin.close_window(a);
         until!(carrier.cancels().contains(&second));
         other.send(vec![5]).unwrap();
-        until!(shows!(b, 3.));
+        until!(shows!(b, 4.));
         carrier.hold.store(false, SeqCst);
         origin.open_window(c, "/");
         until!(origin.mount_in(c) != 0 && origin.outstanding() == 0 && origin.settled());
