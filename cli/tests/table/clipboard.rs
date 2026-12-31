@@ -90,6 +90,7 @@ fn rich_clipboard_calls_answer_on_supported_hosts() {
         "exact check ios",
         "exact check macos",
         "exact check linux",
+        "exact check android",
         "exact test",
     ] {
         let (out, _) = run(op, &files);
@@ -106,7 +107,7 @@ component App:
 "#;
     let ungranted =
         r#"{"app":{"id":"dev.exact.copy","name":"Copy"},"packages":["@exact/clipboard"]}"#;
-    for host in ["ios", "macos", "linux", "web"] {
+    for host in ["ios", "macos", "android", "linux", "web"] {
         let check = |manifest: &str| {
             let files = [
                 ("app.json", manifest.as_bytes()),
@@ -127,7 +128,6 @@ component App:
         panic!()
     };
     for (host, refused, instead) in [
-        ("android", 2, "`readText`"),
         ("windows", 3, "`copyText`"),
         ("web", 1, "asking to read it"),
     ] {
@@ -202,7 +202,7 @@ export async function linked(): Promise<boolean> {
             assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
         }
         for (host, instead) in [
-            ("android", "call `readText`"),
+            ("android", "`clipboardKinds`"),
             ("linux", "`clipboardKinds`"),
             ("web", "asking to read it"),
             ("windows", "paste into"),

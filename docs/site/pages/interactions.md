@@ -2194,6 +2194,8 @@ Assigning a different item closes the first dialog and opens a fresh one, which 
 
 To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
 
+On Linux and Windows, removing an order also removes the button that opened the dialog, so nothing has the focus afterwards. The next Tab goes to the order below it, and Shift-Tab to the one above. In a [toolbar or grid](controls.md#toolbars-and-grids), the nearest button takes the focus at once. To choose another control, call `focus("id")` in `finish`.
+
 This works on the web, iOS, macOS, Android, Linux and Windows and in [terminal apps](platforms/terminal.md). On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets
@@ -2292,6 +2294,17 @@ component App:
     link href="/report" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a81f.pdf"], names=["Report.pdf"]):
       text "Report.pdf"
 ```
+
+On macOS and iOS, offer a link with the attachment so a file manager can take the file and an editor can take the address. With the same saved file and read grant, write:
+
+```contract
+component App:
+  view:
+    link href="/report" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a81f.pdf"], names=["Report.pdf"], url="https://example.org/report"):
+      text "Report.pdf"
+```
+
+Use `text="Quarterly report"` in place of `url` for a caption. Both fields offer plain text. An HTTP or HTTPS address also travels as a URL. Only the first file carries the extra value. Anyone receiving the drag can read it. On Linux, leave out `url` and `text` when dragging files.
 
 - On macOS, iOS and Linux, `files` takes paths below `app:/data/`. Add a line such as `fs.read app:/data/mail` to the `grants` export of `app.ts`. On Linux the app must use `exact:http`.
 - On macOS and iOS you can also drag files below `app:/tmp/` without a grant. A `dropAccept="x-exact/file"` target in the same app can take copies from `app:/data/` and `app:/tmp/`.
