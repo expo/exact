@@ -3,6 +3,7 @@ use super::*;
 
 /// Whether a key down lets an action open a picker, as the repeats of a held key do
 /// (https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event).
+#[cfg(any(exact_native, exact_engine_development, not(exact_core_no_std)))]
 pub(in super::super) fn key_is_press(key: &str) -> bool {
     key != "Escape"
 }
