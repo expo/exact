@@ -9,8 +9,8 @@ final class ReadingTextView: UITextView {
   }
 
   override func copy(_ sender: Any?) {
-    guard let label = sentence?.copyText(selectedRange) else { return super.copy(sender) }
-    UIPasteboard.general.string = label
+    guard let maskedText = sentence?.maskedText else { return super.copy(sender) }
+    if selectedRange.length > 0 { UIPasteboard.general.string = maskedText(selectedRange) }
   }
 
   override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {

@@ -91,7 +91,7 @@ class ReadingText {
     const hidden = hiddenSpans && new Set(hiddenSpans);
     for (const [id, base, isSpan] of this.bases) {
       const blank = isSpan && hidden?.has(id);
-      if (isSpan && (hidden || base.firstElementChild)) {
+      if (isSpan && (blank || base.firstElementChild)) {
         this.mask(base, blank ? placeholder || '□' : '');
       }
       // An inline box is taller than its characters and reaches into the reading.

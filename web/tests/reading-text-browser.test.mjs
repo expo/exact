@@ -176,32 +176,44 @@ describe(engine, () => {
       const element = document.createElement('div');
       element.style.cssText = 'width:40px;font-size:20px';
       document.body.replaceChildren(element);
-      const props = {revealed: ['today'], scale: 0.9, placeholder: '空欄', runs: [
+      const props = {revealed: ['today'], scale: 0.9, runs: [
         {id: 'today', base: '今日', reading: 'きょう', spans: [
           {id: 'first', start: 0, end: 1}, {id: 'second', start: 1, end: 2},
         ]},
         {id: 'read', base: '読む', spans: [{id: 'verb', start: 0, end: 1}]},
-        {id: 'other', base: '明', spans: [{id: 'other', start: 0, end: 1}]},
+        {id: 'other', base: '未来', spans: [{id: 'other', start: 0, end: 2}]},
       ]};
       const events = {emit: (_, id) => { window.picked = id; }};
       const view = new roster['reading-text'].view({element, props, events});
-      window.hide = hiddenSpans => view.setProps({...props, hiddenSpans});
+      window.hide = (hiddenSpans, placeholder) => view.setProps({...props, hiddenSpans, placeholder});
     }, source);
     const boxes = () => page.locator('[role=button], rt').evaluateAll(nodes =>
       nodes.map(node => node.getBoundingClientRect().toJSON()));
     const shown = await boxes();
-    for (const [ids, expected] of [
-      [['first', 'second', 'verb'], '空欄空欄空欄む明'],
-      [['second', 'verb'], '今空欄空欄む明'],
-      [[], '今日読む明'],
+    expect(await page.evaluate(() => {
+      const word = document.querySelectorAll('[role=button]')[3].firstChild;
+      getSelection().setBaseAndExtent(word, 0, word, 2);
+      hide([]);
+      return getSelection().toString();
+    })).toBe('未来');
+    for (const [ids, expected, placeholder] of [
+      [['first', 'second', 'verb'], '空欄空欄空欄む未来', '空欄'],
+      [['second', 'verb'], '今空欄空欄む未来', '空欄'],
+      [[], '今日読む未来'],
+      [['other'], '今日読む□'],
+      [['other'], '今日読む□', ''],
     ]) {
-      await page.evaluate(ids => hide(ids), ids);
+      await page.evaluate(args => hide(...args), [ids, placeholder]);
       expect(await boxes()).toEqual(shown);
+      const visibility = await page.locator('[role=button]').evaluateAll(nodes =>
+        nodes.map(node => getComputedStyle(node.firstElementChild ?? node).visibility));
+      expect(visibility).toEqual(['first', 'second', 'verb', 'other'].map(id => ids.includes(id) ? 'hidden' : 'visible'));
+      expect(await page.locator('rt').isVisible()).toBe(true);
       expect(await page.locator('rt').innerText()).toBe('きょう');
       if (ids.length) {
         const spoken = await page.locator('p').ariaSnapshot();
-        expect(spoken).not.toMatch(/[日読]/);
-        expect(spoken).toContain('空欄');
+        expect(spoken).not.toMatch(ids.includes('other') ? /未来/ : /[日読]/);
+        expect(spoken).toContain(placeholder || '□');
       }
       if (ids.includes('first')) {
         await part('空欄').first().tap();

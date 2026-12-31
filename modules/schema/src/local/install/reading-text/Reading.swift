@@ -17,7 +17,7 @@ final class ReadingTextModule: ExactModule {
   }
 }
 
-private struct Part {
+private struct Part: Equatable {
   let id: String
   let range: NSRange
 }
@@ -73,7 +73,7 @@ private final class Blanks: NSObject, NSTextContentStorageDelegate {
   init(_ document: Document, parts: [Part], placeholder: String) {
     source = document.text as NSString
     self.parts = parts
-    self.placeholder = placeholder.isEmpty ? "□" : placeholder
+    self.placeholder = placeholder
   }
 
   var storageText: String {
@@ -178,19 +178,11 @@ final class Sentence: LocalReadingText_ReadingText {
     }
     let replace = sameRuns != true || props?.singleLine != next.singleLine
     if replace { document = try Document(next.runs) }
-    let maskChanged =
-      replace || props?.placeholder != next.placeholder
-      || !(props?.hiddenSpans ?? []).elementsEqual(next.hiddenSpans ?? []) {
-        $0.utf8.elementsEqual($1.utf8)
-      }
-    if maskChanged, let document, blanks != nil || next.hiddenSpans?.isEmpty == false {
-      let ids = Set((next.hiddenSpans ?? []).map { Data($0.utf8) })
-      let parts = ids.isEmpty ? [] : document.spans.filter { ids.contains(Data($0.id.utf8)) }
-      blanks =
-        parts.isEmpty ? nil : Blanks(document, parts: parts, placeholder: next.placeholder ?? "□")
-    }
+    let previousBlanks = blanks
+    updateBlanks(next, replace: replace)
+    let replaceText = replace || blanks !== previousBlanks
     let restyle =
-      maskChanged || props?.scale != next.scale || typography != nextFont
+      replaceText || props?.scale != next.scale || typography != nextFont
       || props?.color != next.color
     typography = nextFont
     foreground = ink
@@ -207,11 +199,28 @@ final class Sentence: LocalReadingText_ReadingText {
       ? [] : (document.bases + document.spans).filter { marked.contains(Data($0.id.utf8)) }
     color = fill
     if restyle || (reveal && next.singleLine) {
-      style(replace: maskChanged)
+      style(replace: replaceText)
     } else if reveal {
       annotate()
     }
     page.refresh()
+  }
+
+  private func updateBlanks(_ next: Props, replace: Bool) {
+    guard let document, let hidden = next.hiddenSpans, !hidden.isEmpty else {
+      blanks = nil
+      return
+    }
+    let sameIDs = props?.hiddenSpans?.elementsEqual(hidden) { $0.utf8.elementsEqual($1.utf8) }
+    if !replace, sameIDs == true, props?.placeholder == next.placeholder { return }
+    let ids = Set(hidden.map { Data($0.utf8) })
+    let parts = document.spans.filter { ids.contains(Data($0.id.utf8)) }
+    let placeholder = next.placeholder.flatMap { $0.isEmpty ? nil : $0 } ?? "□"
+    if parts.isEmpty {
+      blanks = nil
+    } else if replace || blanks?.parts != parts || blanks?.placeholder != placeholder {
+      blanks = Blanks(document, parts: parts, placeholder: placeholder)
+    }
   }
 
   private func style(replace: Bool, traitsChanged: Bool = false) {
@@ -405,7 +414,7 @@ final class Sentence: LocalReadingText_ReadingText {
     blanks.map { $0.label(NSRange(location: 0, length: $0.source.length)) }
   }
 
-  func copyText(_ range: NSRange) -> String? { blanks?.label(range) }
+  var maskedText: ((NSRange) -> String)? { blanks?.label }
 
   func lookupActions<Action>(
     addingTo actions: [Action]?, make: (String, @escaping () -> Bool) -> Action

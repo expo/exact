@@ -421,7 +421,10 @@ import ExactAppModules
     try instance.setProps(props)
     fit(60)
     let places = (0..<5).map(box)
+    text.selectAll(nil)
     props["placeholder"] = "空欄"
+    try instance.setProps(props)
+    precondition(text.selectedRange() == NSRange(0..<5))
     for (ids, expected, name, help) in [
       (#"["first","second","verb"]"#, "空欄空欄空欄む明", "空欄 1", "空欄空欄 きょう"),
       (#"["second","verb"]"#, "今空欄空欄む明", "今 1", "今空欄 きょう"),
@@ -446,7 +449,28 @@ import ExactAppModules
         click()
         awaitClick()
         precondition(messages.count == 1 && messages[0].contains("first"))
+        text.setSelectedRange(NSRange(0..<0))
+        precondition(!text.writeSelection(to: board, types: [.string]))
+        text.selectedRanges = [NSValue(range: NSRange(0..<1)), NSValue(range: NSRange(2..<4))]
+        props["hiddenSpans"] = #"["verb","first","second"]"#
+        try instance.setProps(props)
+        precondition(text.selectedRanges.count == 2)
+        precondition(!text.writeSelection(to: board, types: [.rtf]))
+        precondition(board.string(forType: .string) == expected)
+        precondition(text.writeSelection(to: board, types: text.writablePasteboardTypes))
+        precondition(board.string(forType: .string) == "空欄空欄む")
       }
+    }
+    try replace([kana("word", "今日", end: 2), kana("end", "も")])
+    props["hiddenSpans"] = #"["word-part"]"#
+    for placeholder in [nil, ""] {
+      props["placeholder"] = placeholder
+      try instance.setProps(props)
+      text.selectAll(nil)
+      precondition(text.accessibilityValue() == "□も")
+      precondition(text.accessibilityCustomActions()?.first?.name == "□ 1")
+      precondition(text.writeSelection(to: board, types: [.string]))
+      precondition(board.string(forType: .string) == "□も")
     }
   }
 }

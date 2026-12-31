@@ -29,11 +29,13 @@ import UIKit
     page.frame = scroll.bounds
     var fill = "light-dark(#ffe08a, #6b5200)"
     var styled = false
-    func show(_ visible: Bool, blanks: [String]? = nil) throws -> [CGRect] {
+    func show(_ visible: Bool, blanks: [String]? = nil, placeholder: String? = nil) throws
+      -> [CGRect]
+    {
       try instance.update(
         .init(
           runs: runs, revealed: visible ? ["tokyo", "today"] : [],
-          hiddenSpans: blanks, placeholder: "空欄",
+          hiddenSpans: blanks, placeholder: placeholder,
           highlighted: visible ? ["capital"] : [], highlightColor: fill,
           lang: styled ? "ja" : nil, fontFamily: styled ? "Missing Reading Face" : nil,
           fontSize: styled ? "-exact-scaled(21px, -exact-headline)" : nil,
@@ -93,7 +95,7 @@ import UIKit
     }
     checkFont()
     text.selectAll(nil)
-    text.copy(nil)
+    precondition(text.text(in: text.selectedTextRange!) == "明日は東京に行きます。")
     precondition(messages.isEmpty)
     precondition(lookup.actionHandler?(lookup) == true)
     precondition(messages.count == 1 && messages[0].contains("capital"))
@@ -214,7 +216,7 @@ import UIKit
     let reading = ink(ruby)
     precondition(reading.contains(true))
     let first = ink(full[0])
-    _ = try show(true, blanks: ["first", "second", "verb"])
+    _ = try show(true, blanks: ["first", "second", "verb"], placeholder: "空欄")
     precondition(places() == full && text.accessibilityHint == "空欄空欄 きょう")
     precondition(text.accessibilityValue == "空欄空欄空欄む")
     precondition(ink(ruby) == reading && ink(full[0]) != first)
@@ -225,13 +227,23 @@ import UIKit
     messages.removeAll()
     let hit = CGPoint(x: full[0].midX, y: full[0].midY)
     precondition(instance.span(at: hit) == "first")
-    _ = try show(true, blanks: ["second", "verb"])
+    _ = try show(true, blanks: ["second", "verb"], placeholder: "空欄")
     precondition(places() == full && text.accessibilityValue == "今空欄空欄む")
     precondition(ink(ruby) == reading, "ruby")
     precondition(ink(full[0]) == first, "first")
     precondition(ink(full[1]) == second, "second")
     text.selectAll(nil)
-    precondition(instance.copyText(text.selectedRange) == "今空欄空欄む")
+    text.copy(nil)
+    _ = try show(true, blanks: ["verb", "second"], placeholder: "空欄")
+    precondition(text.selectedRange == NSRange(0..<4))
+    runs[0] = ReadingRun(
+      id: "today", base: "今日", reading: "きょう",
+      spans: [ReadingSpan(id: "word", start: 0, end: 2)])
+    for placeholder in [nil, ""] {
+      _ = try show(true, blanks: ["word"], placeholder: placeholder)
+      precondition(text.accessibilityValue == "□読む" && text.accessibilityHint == "□ きょう")
+      precondition(text.accessibilityCustomActions?.first?.name == "□ 1")
+    }
     print("passed")
   }
 }
