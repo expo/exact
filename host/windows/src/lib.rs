@@ -775,6 +775,8 @@ impl Program {
             ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             #[cfg(feature = "surfaces")]
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "controls")]
+            ("showPicker", 1) => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
             #[cfg(feature = "motion")]
@@ -891,6 +893,8 @@ pub enum Input {
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
+    #[cfg(all(windows, feature = "surfaces"))]
+    canvas: Arc<std::sync::Mutex<Option<surfaces::composition::Target>>>,
     #[cfg(feature = "semantics")]
     tree: tree::Slot,
     #[cfg(feature = "button-access")]
@@ -938,6 +942,8 @@ pub struct Targets {
 }
 
 pub struct Message {
+    #[cfg(all(windows, feature = "surfaces"))]
+    composition: Option<Box<(Arc<()>, surfaces::composition::Update)>>,
     #[cfg(feature = "semantics")]
     element: Option<tree::Request>,
     #[cfg(all(windows, feature = "text-drag"))]

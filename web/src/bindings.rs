@@ -152,6 +152,36 @@ pub(crate) fn retained_each(plan: &Plan) -> bool {
         r.kind == exact_plan::RegionKind::Each && crate::regions::included(plan, r.parent, r.arm)
     })
 }
+
+/// Only retained rows can repeat the comparison of a fresh surface list.
+pub(crate) fn compares_surface_lists(plan: &Plan) -> bool {
+    plan.regions.iter().any(|row| {
+        if row.kind != exact_plan::RegionKind::Each
+            || !crate::regions::included(plan, row.parent, row.arm)
+        {
+            return false;
+        }
+        let arms = row.arms.iter();
+        let reads = arms
+            .flat_map(|arm| codes(plan, None, Some(arm)).0)
+            .collect();
+        let mut found = false;
+        crate::active::visit(plan, reads, |ops, _| {
+            found |= ops.windows(2).any(|pair| {
+                if pair[0].op != Opcode::LoadResource || pair[1].op != Opcode::Field {
+                    return false;
+                }
+                let resource = &plan.resources[pair[0].args[0] as usize];
+                plan.str(resource.source) == exact_plan_analysis::surface_record::SOURCE
+                    && plan
+                        .field_type(resource.ty, pair[1].args[0] as usize)
+                        .is_some_and(|ty| plan.type_(ty).kind == exact_plan::TypeKind::List)
+            });
+        });
+        found
+    })
+}
+
 pub(crate) fn scoped(plan: &Plan) -> bool {
     plan.facts.cold_region.is_none()
         && !crate::binding_elide::passive_lists(plan)
@@ -356,7 +386,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
+    let inputs = crate::derive::printed_inputs(plan, code, scope)?;
     Ok(ValueBinding {
         js: value,
         cache: Some((id, inputs)),

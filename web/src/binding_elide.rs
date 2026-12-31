@@ -30,7 +30,7 @@ pub(crate) fn elide_value_binding(
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
         // A row can compare the entire viewport while this binding reads only its width.
         let norm = if crate::resource::sources::platforms(plan) {
-            crate::derive::inputs(plan, code, scope)?
+            crate::derive::binding_inputs(plan, code, scope)?.values
         } else {
             crate::bindings::inputs(plan, vec![code], scope)?
         };
@@ -50,37 +50,45 @@ pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
     scalar_leaf(plan, code, false).is_some()
 }
 
+/// Neither literal adds an input beyond the condition.
+pub(crate) fn literal_choice(ops: &[exact_plan::bytecode::Instruction]) -> bool {
+    use Opcode as Op;
+    let [guard, body @ .., end] = ops else {
+        return false;
+    };
+    if guard.op != Op::LoadDerive || end.op != Op::Return {
+        return false;
+    }
+    // An inlined function can bind its argument to a local.
+    let choice = match body {
+        [bind, read, inner @ .., drop]
+            if bind.op == Op::BindLocal
+                && read.op == Op::LoadLocal
+                && read.args[0] == 0
+                && drop.op == Op::DropLocal =>
+        {
+            inner
+        }
+        _ => body,
+    };
+    let literal = |op| matches!(op, Op::Bool | Op::Number | Op::Str | Op::None);
+    matches!(choice, [branch, yes, jump, no]
+        if branch.op == Op::JumpIfFalse && jump.op == Op::Jump && literal(yes.op) && literal(no.op))
+}
+
 fn scalar_leaf(plan: &Plan, code: Code, cached_condition: bool) -> Option<()> {
     let ops = crate::plan::decode(plan, code).ok()?;
     (1..=MAX_LEAF_OPS).contains(&ops.len()).then_some(())?;
-    // A flat row already reads the cached condition. Neither literal adds
-    // another input, so the choice needs no cache entry of its own.
+    if cached_condition && literal_choice(&ops) {
+        return Some(());
+    }
     if cached_condition && ops[0].op == Opcode::LoadDerive {
         use Opcode as Op;
-        let literal = |op| matches!(op, Op::Bool | Op::Number | Op::Str | Op::None);
         let (end, body) = ops[1..].split_last()?;
         // Formatting a cached boolean depends only on that flag.
         if matches!(body, [call] if call.op == Op::Call
             && call.args[0] == Stdlib::ToString as u64 && end.op == Op::Return
             && plan.type_(plan.derives[ops[0].args[0] as usize].ty).kind == TypeKind::Bool)
-        {
-            return Some(());
-        }
-        let choice = match body {
-            // An inlined function can bind its argument to a local.
-            [bind, read, inner @ .., drop]
-                if bind.op == Op::BindLocal
-                    && read.op == Op::LoadLocal
-                    && read.args[0] == 0
-                    && drop.op == Op::DropLocal =>
-            {
-                inner
-            }
-            _ => body,
-        };
-        if matches!(choice, [branch, yes, jump, no]
-            if branch.op == Op::JumpIfFalse && jump.op == Op::Jump && end.op == Op::Return
-                && literal(yes.op) && literal(no.op))
         {
             return Some(());
         }

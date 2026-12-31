@@ -308,6 +308,18 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         ("box.items.isEmpty() ? 1 : 0", vec![0, 0, 0], 1),
         ("box.items.length > 0 ? 1 : 0", vec![1, 1, 1], 1),
         ("box.items.length > 2 ? 1 : 0", vec![0, 0, 1], 2),
+        ("box.items.at(1.7) ?? 0", vec![4, 5, 4], 3),
+        ("box.items.at(-1) ?? 0", vec![4, 5, 1], 3),
+        (
+            "(box.items.at(0) ?? 0) + sum(box.items)",
+            vec![10, 11, 19],
+            3,
+        ),
+        (
+            "sum([0].map(i => box.items).at(0) ?? [0])",
+            vec![7, 8, 12],
+            3,
+        ),
         (
             "match first(box.items) { case some(n) => n, case none => 0 }",
             vec![3, 3, 7],
@@ -368,6 +380,18 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
             ));
         }
         assert!(execute(&script), "{body}: {script}");
+        if body == "box.items.at(1.7) ?? 0" {
+            let reuse = format!(
+                "{script}s0=[[2],10,[8,4,1],false];if({expr}!==4||$work.derives[0]!==3)process.exit(1);"
+            );
+            assert!(execute(&reuse));
+            assert!(!execute(&reuse.replace("s0?.[2]?.at(1.7)", "s0?.[2]")));
+        }
+        if body == "box.items.at(-1) ?? 0" {
+            let seed = script.replace("s0?.[2]?.at(-1)", "s0?.[2]?.[0]");
+            assert_ne!(script, seed);
+            assert!(!execute(&seed));
+        }
         if body == "box.inner.value" {
             let seed = script.replace("derived(0,k,s0?.[0]?.[0],", "derived(0,k,0,");
             assert_ne!(script, seed);
@@ -404,6 +428,7 @@ component App:
   resource feed = read(cursor) pages cursor: string next page => page.token limit 3 as shape Page
   derive rows = feed.map(page => page.items).flat()
   derive count = feed.length + rows.length
+  derive recent = feed.at(-1)
   view:
     text count.toString()
 "#,
@@ -415,6 +440,7 @@ component App:
     let scope = Scope::default();
     let code = plan.derives[1].body;
     let deps = inputs(&plan, code, &scope).unwrap();
+    assert_eq!(deps, inputs(&plan, plan.derives[2].body, &scope).unwrap());
     let body = crate::expr::lower(&plan, code, &scope).unwrap();
     let script = format!(
         r#"
@@ -781,6 +807,7 @@ component App:
       for p in products key=p.id:
         let available = !p.hidden && p.count > 0
         let first = p.label < p.code
+        let label = available ? "Available" : "Sold out"
         let title = p.hidden ? "Hidden" : (display.enabled ? p.label : display.fallback)
         let hidden = !available && p.count > 0
         let showCode = !hidden
@@ -788,8 +815,13 @@ component App:
         let pair = available && available
         let four = pair && pair
         let eight = four && four
+        let order = first ? "First" : "Last"
+        let check = `${p.label}${p.code}` == "AppleP"
+        let checked = check ? "Yes" : "No"
+        text order
+        text checked
         text title
-        text (available ? "Available" : "Sold out")
+        text label
         text (first ? p.label : p.code)
         text (showCode && choose && eight ? "Code" : "Price")
 "#,
@@ -800,7 +832,7 @@ component App:
         plan.facts.development = development;
         plan.facts.joined.set(true).unwrap();
         plan.facts.derive_cache.set(true);
-        for i in 0..9 {
+        for i in 0..13 {
             define(&plan, i).unwrap();
         }
         let script = format!(
@@ -808,21 +840,25 @@ component App:
 const $work={{derives:{{}}}};
 let s0=[true,"Offline"];
 const item=(count,hidden)=>[[1,count,hidden,"Apple","P"]];
-const read=(count,hidden)=>d0('p',item(count,hidden));
-if(!read(1,false)||read(0,false)||read(1,true)) process.exit(1);
+const read=(count,hidden)=>d2('p',item(count,hidden));
+if(read(1,false)!=='Available'||read(0,false)!=='Sold out'||read(1,true)!=='Sold out') process.exit(1);
 if(deriveCache.size!=={expected}) process.exit(2);
 if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
-if(d2('p',item(1,false))!=="Apple"||d2('p',item(1,true))!=="Hidden") process.exit(4);
+if(d3('p',item(1,false))!=="Apple"||d3('p',item(1,true))!=="Hidden") process.exit(4);
 s0=[false,"Closed"];
-if(d2('p',item(1,false))!=="Closed"||deriveCache.size!==2*{expected}+1) process.exit(5);
-if(!d4('p',item(1,false))||d4('p',item(1,true))) process.exit(6);
-if(!d5('p',item(1,false))||d5('p',item(0,false))) process.exit(7);
-if(!d8('p',item(1,false))||d8('p',item(1,true))) process.exit(8);
-if(deriveCache.size!=={expected}*6+3) process.exit(9);
+if(d3('p',item(1,false))!=="Closed"||deriveCache.size!=={expected}+1+{extra}) process.exit(5);
+if(!d5('p',item(1,false))||d5('p',item(1,true))) process.exit(6);
+if(!d6('p',item(1,false))||d6('p',item(0,false))) process.exit(7);
+if(!d9('p',item(1,false))||d9('p',item(1,true))) process.exit(8);
+if(deriveCache.size!=={extra}*7+3) process.exit(9);
+const before=deriveCache.size;
+if(d10('p',item(1,false))!=="First"||deriveCache.size!==before+{extra}) process.exit(10);
+if(d12('p',item(1,false))!=="Yes"||deriveCache.size!==before+{extra}+2) process.exit(11);
 "#,
             prelude(&plan),
             runtime(false, false, false),
-            expected = usize::from(development),
+            expected = 2 * usize::from(development),
+            extra = usize::from(development),
         );
         assert!(execute(&script), "{script}");
     }

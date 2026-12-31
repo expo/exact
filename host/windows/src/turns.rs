@@ -774,7 +774,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     if let Some(v) = view.as_deref_mut() {
         // An action can change just a canvas argument, without making a new frame.
         let pixels = if native { dest } else { host.size() };
-        v.surfaces.sync(host, pixels)?;
+        v.surfaces.sync(host, pixels, dest)?;
         v.surfaces.post(host);
         #[cfg(feature = "canvas-capture")]
         v.surfaces.capture(host);

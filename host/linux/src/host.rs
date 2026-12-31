@@ -1052,7 +1052,11 @@ impl<
         self.apply_aims();
         #[cfg(feature = "focus-groups")]
         self.recover_stops(stops.unwrap_or_default());
-        #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+        #[cfg(any(
+            feature = "commands",
+            feature = "surface-snapshots",
+            feature = "toggles"
+        ))]
         {
             let commands = self.engine.take_host_commands();
             self.resolved_commands(commands);

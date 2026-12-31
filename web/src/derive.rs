@@ -178,7 +178,20 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
 }
 
 pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<String>, String> {
-    Ok(binding_inputs(plan, code, scope)?.values)
+    Ok(printed_inputs(plan, code, scope)?.values)
+}
+
+/// The page prints these inputs, so it also defines the field reader they call.
+pub(crate) fn printed_inputs(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+) -> Result<BindingInputs, String> {
+    let inputs = binding_inputs(plan, code, scope)?;
+    if inputs.values.iter().any(|s| s.starts_with("$rf(")) {
+        crate::expr::Helper::ResourceField.require(plan);
+    }
+    Ok(inputs)
 }
 
 #[derive(PartialEq)]
@@ -334,6 +347,21 @@ pub(crate) fn binding_inputs(
                 .is_some_and(|suffix| suffix.starts_with("?.["))
         });
     }
+    // Shorten paths after sorting and removing covered fields so each
+    // remaining read stays in place and the calls pay for the helper.
+    if values.len() >= 4
+        && values
+            .iter()
+            .filter_map(|s| resource_field(s))
+            .nth(3)
+            .is_some()
+    {
+        for input in &mut values {
+            if let Some((id, field, rest)) = resource_field(input) {
+                *input = format!("$rf({id},{field}){rest}");
+            }
+        }
+    }
     Ok(BindingInputs {
         values,
         separate_frame: !lexical
@@ -342,6 +370,13 @@ pub(crate) fn binding_inputs(
             && scope.uses_route_frames(plan)
             && !plan.facts.development,
     })
+}
+
+// Only the first field is shared. Nested fields keep their optional access.
+fn resource_field(input: &str) -> Option<(&str, &str, &str)> {
+    let (id, path) = input.strip_prefix("resources[")?.split_once("].value?.[")?;
+    let (field, rest) = path.split_once(']')?;
+    Some((id, field, rest))
 }
 
 // A refusing input stays at the body read. Its declared dependencies still
@@ -486,9 +521,7 @@ fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bo
             Opcode::Number if i.number == f64::from(i.number as u32) => {
                 &format!("?.[{}]", i.number as u32)
             }
-            Opcode::Number if i.number < 0.0 && i.number.fract() == 0.0 => {
-                &format!("?.at({})", i.number)
-            }
+            Opcode::Number => &format!("?.at({})", exact_plan::bytecode::js_number(i.number)),
             Opcode::LoadSlot if plan.slots[i.args[0] as usize].owner.is_none() => {
                 let Ok(index) = slots(plan).binary_search(&(i.args[0] as u32)) else {
                     return view;
@@ -848,7 +881,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 && !thunk
                 && frames
                 && !crate::expr::Helper::ListSteps.needed(plan)
-                && item_or_derive(plan, d.body);
+                && item_or_derive(plan, d.body)
+            || release_scalar
+                && frames
+                && plan.type_(d.ty).kind == TypeKind::String
+                && !declared.ordered
+                && plan.facts.derive_cache.get()
+                && crate::plan::decode(plan, d.body)
+                    .is_ok_and(|ops| crate::binding_elide::literal_choice(&ops));
         let checked = !uncached
             && !plan.facts.development
             && !plan.facts.test_hooks
