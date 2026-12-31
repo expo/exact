@@ -17,6 +17,7 @@ mod sites;
 mod structure;
 mod typeset;
 mod update;
+pub(crate) mod visibility;
 pub(super) use sites::Sites;
 
 impl<const SELECT: u32> Sites<SELECT> {
@@ -28,7 +29,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         sides: &mut exact_scene::Sides,
     ) -> Result<Item, String> {
         let kind = if site.node_type == NodeType::Control as u8 {
-            Self::kind(&self.plan, site, Some(&host.row), self.hidden_text)
+            Self::kind(&self.plan, site, Some(&host.row), self.hidden_text())
                 .map_err(fault)?
                 .0
         } else {
@@ -67,6 +68,29 @@ impl<const SELECT: u32> Sites<SELECT> {
         let record = |flags| Node::new(node, generation, kind as u32, flags, x, y, width, height);
         if const { SELECT & exact_core_plan::HIDDEN_TEXT != 0 } && site.hidden {
             return finish(record(exact_scene::flag::AUTHOREDINERT), host.children);
+        }
+        if self.projects_visibility() && visibility::hidden(&core.reader(), row.id) {
+            // An empty box keeps its frame. Inertness covers children too, so only
+            // a leaf or a control that owns its caption can take it unconditionally.
+            let inert = host.children.is_empty()
+                || site.node_type != NodeType::View as u8
+                || row.properties.flag(PropId::Inert as u16) == Some(true);
+            let flags = if inert {
+                exact_scene::flag::AUTHOREDINERT
+            } else {
+                0
+            };
+            let empty = Node::new(
+                node,
+                generation,
+                Kind::Box as u32,
+                flags,
+                x,
+                y,
+                width,
+                height,
+            );
+            return finish(empty, host.children);
         }
         if cfg!(exact_text_root) {
             let text = row.text.try_string().map_err(fault)?;

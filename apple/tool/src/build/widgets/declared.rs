@@ -59,9 +59,9 @@ pub(in crate::build) fn library_refreshes(
     entries: &Entries,
     host: app_code::Host,
 ) -> Result<Vec<String>> {
-    if app_code::detect_for(app_dir, host)
+    if app_code::detect_all_for(app_dir, host)
         .map_err(Failure::check)?
-        .is_none()
+        .is_empty()
     {
         return Ok(Vec::new());
     }
@@ -521,10 +521,11 @@ pub(super) fn package(
             minimum: minimum_os,
             plan: None,
         };
-        let objects = code
-            .objects(!ctx.options.development)
+        let (objects, flags) = code
+            .objects_with_flags(!ctx.options.development)
             .map_err(Failure::check)?;
         args.extend(objects.iter().map(|path| path.display().to_string()));
+        args.extend(flags);
     }
     if choices || presses {
         fs::write(ctx.out.join("protocols.json"), INTENTS)?;
@@ -589,7 +590,7 @@ pub(in crate::build) fn package_watch(
     minimum_os: &str,
     work: &Path,
     swift_cache_root: &Path,
-    app_code_objects: Option<&[PathBuf; 2]>,
+    app_code: Option<(&[PathBuf], &[String])>,
 ) -> Result<()> {
     let Some(filtered) = watch_manifest(manifest) else {
         return Ok(());
@@ -647,9 +648,10 @@ pub(in crate::build) fn package_watch(
     let session = watch_session(simulator, has_library, app_http)?;
     args.push(session.display().to_string());
     if has_library {
-        let objects = app_code_objects
-            .ok_or("missing compiled app code objects for watch widget extension")?;
+        let (objects, flags) =
+            app_code.ok_or("missing compiled app code objects for watch widget extension")?;
         args.extend(objects.iter().map(|path| path.display().to_string()));
+        args.extend(flags.iter().cloned());
     }
     if choices {
         fs::write(widget_work.join("protocols.json"), INTENTS)?;

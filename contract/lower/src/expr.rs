@@ -879,6 +879,9 @@ fn compile_call(
         return record(l, asm, name, args, scope, locals);
     }
     if let (contract_types::BUILTIN_SOME, [value]) = (name, args) {
+        if let Some(choice) = contract_types::optional_choice(value, scope, &l.types.shapes) {
+            return compile(l, asm, &choice, scope, locals);
+        }
         let held = compile(l, asm, value, scope, locals)?;
         if matches!(held, Ty::Option(_)) {
             return Ok(held);
