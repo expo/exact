@@ -352,3 +352,14 @@ fn list_rotor_seeks_unmounted_rows() {
         exercise_list_fixture(worker, "FarRotor", &source, include_str!("FarRotor.swift"));
     }
 }
+
+#[test]
+#[ignore = "asks a running AppKit window to close and its app to quit"]
+fn beforeunload_reviews_close_and_quit() {
+    exercise_list_fixture(
+        false,
+        "Unload",
+        include_str!("unload.contract"),
+        include_str!("UnloadWindow.swift"),
+    );
+}
