@@ -81,6 +81,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.tier2, "GlyphText"),
         (s.uniform, "Uniform"),
         (s.uniform, "DrawnTexts"),
+        (s.uniform && s.paragraph_links, "DrawnParagraph"),
         (s.character_ranges, "CharacterRange"),
         (s.definitions, "Definitions"),
         (s.definitions && s.tier2, "GlyphDefinitions"),
@@ -110,6 +111,10 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.tier2, "apple/selection/GlyphLayout.swift"),
         (s.uniform, "apple/uniform/Pages.swift"),
         (s.tier2, "apple/selection/GlyphInks.swift"),
+        (
+            s.uniform && s.paragraph_links,
+            "apple/selection/MeasuredLines.swift",
+        ),
         (
             s.tier2 && s.character_ranges,
             "apple/selection/GlyphCharacter.swift",

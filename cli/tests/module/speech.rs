@@ -148,4 +148,24 @@ test "the browser has no recognizer":
     );
     let (passed, said) = run("test");
     assert!(passed, "{said}");
+
+    write(
+        "app.contract",
+        r#"use microphoneTranscript, MicrophoneTranscript from "local/speech"
+
+component App:
+  resource me = microphoneTranscript() as shape MicrophoneTranscript
+  view:
+    text me.text
+"#,
+    );
+    let (passed, said) = run("check macos");
+    assert!(passed, "{said}");
+    for host in ["ios", "android", "web"] {
+        let (passed, said) = run(&format!("check {host}"));
+        assert!(
+            !passed && said.contains("microphoneTranscript") && said.contains("stopListening"),
+            "{host}: {said}"
+        );
+    }
 }

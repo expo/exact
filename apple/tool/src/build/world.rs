@@ -12,6 +12,17 @@ pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world.h")
 }
 
+fn model_header(messages: &str) -> Option<&'static str> {
+    core_product::artifacts(messages, "exact_apple_world")
+        .any(|row| {
+            row["target"]["name"] == "exact_apple_world"
+                && row["features"]
+                    .as_array()
+                    .is_some_and(|features| features.iter().any(|f| f == "models"))
+        })
+        .then_some(include_str!("../../../world/include/exact_world_models.h"))
+}
+
 /// The value at a JSON pointer in the manifest that the build reads.
 pub(crate) fn manifest_range(app_dir: &Path, pointer: &str) -> Option<Range> {
     use serde_json::value::RawValue;
@@ -1062,13 +1073,15 @@ pub(super) fn build_archive_with_options(
         "the world table for {target} did not build (Cargo's output is above); fix: each package a worlds row names exports `pub fn {ENTRY}`, an `exact_apple_world::WorldMake`");
     // Cargo names the archive it wrote, so no path inside the target directory is assumed.
     let name = TABLE_PACKAGE.replace('-', "_");
-    let archive = core_product::archives(&String::from_utf8_lossy(&output.stdout), &name)
+    let messages = String::from_utf8_lossy(&output.stdout);
+    let archive = core_product::archives(&messages, &name)
         .next()
         .ok_or_else(|| "Cargo did not report the world archive")?;
     let dirs: Vec<_> = world_dirs.into_values().collect();
     let snapshot = include_str!("../../../world/include/exact_world_snapshot.h");
     let declared: String = [
         (true, header()),
+        (true, model_header(&messages).unwrap_or_default()),
         (snapshot_capture, snapshot),
         (two_contacts, contact_header()),
         (surface::has_drawer(worlds), surface::header()),

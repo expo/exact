@@ -2427,10 +2427,12 @@ names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe
 Inside a route, leave it unsaid: the host keeps the route's content clear of the status bar
 and its bars (UIKit's inset on the route's scroller, else the route's padding), and a
 scroller's end clear of the home indicator, as a hand-built screen is. `env()` is CSS's, in
-any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
-under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
-nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). Under the default
+`viewport-fit="auto"` it is 0 on Android. On iOS it can still be the window's inset, as in an
+app with tabs, and as padding inside a route it then doubles the gap: read
+`var(--exact-safe-area-inset-top)`, which is 0 where the route is already clear. Under the
+root's `viewport-fit="cover"` it is the device's insets, and a route's content goes under
+the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
 `env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where

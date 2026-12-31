@@ -21,6 +21,13 @@ pub(in crate::desktop) fn hollow(widget: &Widget, on: bool) {
     }
 }
 
+/// Whether the box shows nothing itself.
+#[cfg(feature = "uniform")]
+pub(in crate::desktop) fn hollowed(widget: &Widget) -> bool {
+    let group = widget.downcast_ref::<Group>();
+    group.is_some_and(|group| group.imp().hollow.get())
+}
+
 /// Give a box this name, and take the focus from it or give it back.
 pub(in crate::desktop) fn take_name(widget: &Widget, on: bool, name: &str, focusable: bool) {
     if focusable {

@@ -202,7 +202,8 @@ impl Selected {
                 return Self::of(&BuildAction::ModuleHost(dir, true))
             }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
-            BuildAction::LinkPath { core: true, .. }
+            BuildAction::LinkInteractive(_)
+            | BuildAction::LinkPath { core: true, .. }
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),

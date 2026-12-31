@@ -22,8 +22,8 @@ mod accents;
 use accents::terminal_accent;
 pub use accents::{accent_follows_dial, app_accent};
 pub(crate) use accents::{
-    accent_pair, appkit_pair, fixed_role_pair, literal_pair, own_colour, resolve_role_pair,
-    terminal_pair, theme_colour_value, theme_pairs,
+    accent_pair, appkit_pair, fixed_role_pair, literal_pair, own_colour, platform_token,
+    resolve_role_pair, terminal_pair, theme_colour_value, theme_pairs,
 };
 use accents::{fixed_or_pair, palette_role};
 #[path = "box_values.rs"]
@@ -467,12 +467,6 @@ fn set(
         }
         return Some(Declaration::Palette(colors.into()));
     }
-    let platform_fallback = |colour| match colour {
-        ColorValue::Platform(id) if allow_roles != Roles::Scene => {
-            Some(roles::platform(id)?.fallback)
-        }
-        c => Some(c),
-    };
     if matches!(
         id,
         K::BackgroundImage | K::BoxShadow | K::TextShadow | K::Filter
@@ -501,11 +495,7 @@ fn set(
             Some(ColorValue::Role(id)) if allow_roles != Roles::Scene => {
                 Some(ShadowColour::Pair(resolve_role_pair(plan, id)?))
             }
-            Some(c) => fixed_or_pair(
-                platform_fallback(c)?,
-                ShadowColour::Fixed,
-                ShadowColour::Pair,
-            ),
+            Some(c) => fixed_or_pair(c, ShadowColour::Fixed, ShadowColour::Pair),
         };
         let alpha = |x, y, blur, ink| {
             Some(ShadowLayer {
@@ -635,6 +625,7 @@ fn set(
         K::FontVariantCaps => Some(|p| p.font_variant_caps as u16),
         K::SymbolVariant => Some(|p| p.symbol_variant as u16),
         K::AllowsTightening => Some(|p| p.allows_tightening as u16),
+        K::ViewThatFits => Some(|p| p.view_that_fits as u16),
         K::MaxTextSize => Some(|p| p.max_text_size as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
@@ -675,7 +666,7 @@ fn set(
             K::TextColor => !allow_roles.keeps_name(plan, name),
             _ => matches!(id, K::PlaceholderColor | K::TextDecorationColor),
         })
-        .and_then(|name| (super::THEME.colour)(plan, name))
+        .and_then(|name| (super::THEME.colour)(plan, name).or_else(|| platform_token(plan, name)))
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
     if let Some(text) = value.as_str() {
@@ -701,8 +692,13 @@ fn set(
                     && plan.str(r.role).is_empty()
                     && plan.str(r.name) == text.trim()
             });
+        // A mode of a token can be a platform colour. An attribute cannot.
+        #[cfg(exact_theme_modes)]
+        let mode = *binding == exact_core_plan::modes::INK;
+        #[cfg(not(exact_theme_modes))]
+        let mode = false;
         if lower.contains("color(--")
-            || text.contains("-exact-platform-color(")
+            || (!mode && text.contains("-exact-platform-color("))
             || (box_property.is_some_and(|p| {
                 let whole = lower.trim();
                 (p.border_width_side().is_none() || whole != "-exact-hairline")
@@ -760,7 +756,7 @@ fn set(
         K::TextDecorationColor => match patch.text_decoration_color {
             None => return Some(Declaration::Clear),
             Some(ColorValue::Role(role)) => StyleValue::ColorPair(resolve_role_pair(plan, role)?),
-            Some(c) => StyleValue::ColorPair(literal_pair(platform_fallback(c)?)?),
+            Some(c) => StyleValue::ColorPair(literal_pair(c)?),
         },
         K::TextColor => match patch.text_color {
             ColorValue::Role(id)
@@ -784,11 +780,7 @@ fn set(
                 StyleValue::ColorRole(id + 1)
             }
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
-            c => fixed_or_pair(
-                platform_fallback(c)?,
-                StyleValue::Color,
-                StyleValue::ColorPair,
-            )?,
+            c => fixed_or_pair(c, StyleValue::Color, StyleValue::ColorPair)?,
         },
         K::PointerEvents => match patch.get(id) {
             RowValue::Enum(word @ ("auto" | "none")) => {

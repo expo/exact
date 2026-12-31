@@ -108,8 +108,8 @@ private struct StopEarly: Error {}
 private struct CarelessCrash: Error {}
 
 private final class Careless: App {
-  private var heldTable: Table?
-  private var closeCheckTable: Table?
+  private var heldTable: RawTable?
+  private var closeCheckTable: RawTable?
   private var lentOutcome: Result<Value, any Error>?
   private var borrower: CheckedContinuation<Value, any Error>?
   private var trackDeinit = false
@@ -137,7 +137,7 @@ private final class Careless: App {
     }
   }
 
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+  func call(source: String, args: [Value], tables: [RawTable]) async throws -> Value {
     switch source {
     case "keep twice":
       let table = tables[0]
@@ -481,7 +481,7 @@ private final class Careless: App {
 private final class Waiting: App {
   init(afterFailure: Bool) {}
 
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+  func call(source: String, args: [Value], tables: [RawTable]) async throws -> Value {
     if source == "jobs" {
       return .number(Double(ExactApp.lastTurnJobCount()))
     }

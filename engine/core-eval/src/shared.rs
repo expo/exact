@@ -138,21 +138,77 @@ mod cache {
 
     struct Eligibility {
         found: Vec<Option<bool>>,
+        counted: bool,
         checked: CheckedInputs,
     }
 
     impl Shareable {
-        fn get(&self, plan: &Plan, derive: u32) -> bool {
+        fn get(&self, plan: &Plan, derive: u32, ordinary: bool) -> bool {
             let mut cache = self.0.borrow_mut();
-            let Eligibility { found, checked } = cache
-                .get_or_insert_with(|| {
-                    Box::new(Eligibility {
-                        found: readers(plan),
-                        checked: CheckedInputs::default(),
-                    })
+            let state = cache.get_or_insert_with(|| {
+                Box::new(Eligibility {
+                    found: alloc::vec![None; plan.derives.len()],
+                    counted: false,
+                    checked: CheckedInputs::default(),
                 })
-                .as_mut();
-            *found[derive as usize].get_or_insert_with(|| candidate(plan, derive, checked))
+            });
+            let id = derive as usize;
+            if let Some(share) = state.found[id] {
+                return share;
+            }
+            let share = candidate(plan, derive, &mut state.checked);
+            // An executing load in a derive, callback or arm already proves
+            // reuse is possible. Only a plain binding needs a second site.
+            if share && ordinary && !state.counted {
+                for (known, reader) in state.found.iter_mut().zip(readers(plan)) {
+                    if known.is_none() {
+                        *known = reader;
+                    }
+                }
+                state.counted = true;
+            }
+            *state.found[id].get_or_insert(share)
+        }
+    }
+
+    #[test]
+    fn only_a_plain_binding_needs_the_reader_count() {
+        use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, TypeKind};
+
+        let mut b = PlanBuilder::new(0, 1);
+        let number = b.primitive(TypeKind::Number);
+        let mut price = Asm::new();
+        price.number(2.75).call(Stdlib::Floor);
+        let body = b.code(price);
+        let row = b.derive("row", number, body);
+        let tax = b.derive("tax", number, body);
+        for id in [row, tax] {
+            b.set_derive_unsettled(id, None);
+        }
+        let mut nested = Asm::new();
+        nested.load_derive(row);
+        let code = b.code(nested);
+        b.derive("total", number, code);
+        let mut plain = Asm::new();
+        plain.load_derive(tax);
+        let binding = BindingsRow {
+            kind: BindingKind::Style,
+            id: 0,
+            expr: b.code(plain),
+            written: true,
+        };
+        b.node(0, None, None, 0, &[binding], &[], None);
+        let plan = b.finish().unwrap();
+
+        for plain_first in [false, true] {
+            let cache = Shareable::default();
+            if plain_first {
+                assert!(!cache.get(&plan, tax.0, true));
+            }
+            assert!(cache.get(&plan, row.0, false));
+            assert_eq!(cache.0.borrow().as_ref().unwrap().counted, plain_first);
+            assert!(!cache.get(&plan, tax.0, true));
+            assert!(cache.get(&plan, row.0, false));
         }
     }
 
@@ -207,7 +263,12 @@ mod cache {
         cut: u16,
         body: impl FnOnce(&mut Frame<'_>) -> Result<Value, Trap>,
     ) -> Result<Value, Trap> {
-        if !f.scope.shareable().is_some_and(|s| s.get(f.plan, derive)) {
+        let ordinary = region.is_none() && cut == 0 && f.depth == 0 && f.callbacks.is_empty();
+        if !f
+            .scope
+            .shareable()
+            .is_some_and(|s| s.get(f.plan, derive, ordinary))
+        {
             return body(f);
         }
         if let Some(value) = kept(f, derive, region, cut) {
