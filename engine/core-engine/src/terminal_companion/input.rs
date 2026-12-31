@@ -82,6 +82,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         )
     }
 
+    /// Whether the field hears `paste`, and then whether its action reads the HTML.
+    pub fn terminal_pastes(&self, node: u32) -> Option<bool> {
+        let (session, slot) = self.mounted_node(node)?;
+        session.handler(slot, EventKind::Paste)?;
+        Some(exact_core_plan::paste_html_required(&self.plan))
+    }
+
+    /// `html` counts only where an action reads it. No file comes with the text.
+    pub fn terminal_paste(
+        &mut self,
+        node: u32,
+        text: &str,
+        html: Option<&str>,
+    ) -> Result<(), String> {
+        let Some(reads_html) = self.terminal_pastes(node) else {
+            return Ok(());
+        };
+        let (_, slot) = self.mounted_node(node).expect("a field that hears `paste`");
+        if self.locked_field(slot) {
+            return Ok(());
+        }
+        let mut fields = vec![Value::str(text), Value::list(vec![])];
+        if reads_html {
+            fields.push(html.map_or(Value::NONE, |html| Value::some(Value::str(html))));
+        }
+        let event = Value::record(fields);
+        self.companion_dispatch_at(slot, EventKind::Paste, Some(event), &[])
+    }
+
     pub fn terminal_marked(&mut self, node: u32, text: &str) -> Result<(), String> {
         let Some((_, slot)) = self.mounted_node(node) else {
             return Ok(());

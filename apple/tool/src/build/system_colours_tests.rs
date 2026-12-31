@@ -283,3 +283,35 @@ component App:
     }
     assert_eq!(vectors(&plan), BTreeSet::from([id]));
 }
+
+#[test]
+fn only_backdrops_naming_a_colour_for_this_host_link_the_lookup() {
+    for color in [
+        "#ff00ff",
+        "veil",
+        "-exact-platform-color(ios systemTealColor, #ff00ff)",
+    ] {
+        let plan = contract::compile(&format!(
+            r#"theme:
+  veil="-exact-platform-color(ios tintColor, #ff00ff)"
+component App:
+  view:
+    dialog aria-label="Grid":
+      ::backdrop:
+        background-color="{color}"
+      text "Grid"
+"#
+        ))
+        .unwrap();
+        for (mac, host) in [(true, "macos"), (false, "ios")] {
+            let named = exact_core_plan::backdrops::names_colour(&plan, host);
+            assert_eq!(named, !mac && color != "#ff00ff");
+            let mut swift = String::new();
+            if named {
+                emit_backdrop_colours(mac, &mut swift);
+            }
+            assert_eq!(swift.contains("exact_snapshot_backdrop_colour"), named);
+            assert_eq!(swift.contains("systemTealColor"), named);
+        }
+    }
+}

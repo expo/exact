@@ -301,3 +301,50 @@ fn a_native_button_refuses_them_and_other_names_point_here() {
         assert!(error.message.contains(new), "{old}: {error:?}");
     }
 }
+
+const PAIR: &str = r#"component App:
+  state at = 0
+  derive pages = at == 0 ? "pages" : "none"
+  action next:
+    at = at + 1
+  view:
+    row gap=8:
+      button "Previous" buttonStyle="glass" -exact-glass-union=pages press=next disabled=(at == 0)
+      button "Next" buttonStyle="clear-glass" -exact-glass-union=pages press=next
+"#;
+
+#[test]
+fn only_apple_hosts_join_the_glass_of_named_buttons() {
+    let help = super::vocab::stdout(&super::vocab::vocab(&["-exact-glass-union"]));
+    assert!(help.contains("iOS and macOS"), "{help}");
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, PAIR).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        let result = contract::check_plan_target(&plan, host, Some(&map), path);
+        if matches!(host, "ios" | "macos") {
+            result.unwrap();
+        } else {
+            let refusal = &result.unwrap_err()[0].message;
+            assert!(refusal.contains("Remove `-exact-glass-union`"), "{refusal}");
+        }
+    }
+}
+
+#[test]
+fn a_glass_union_takes_only_buttons_with_plain_glass() {
+    for (from, to) in [
+        ("buttonStyle=\"clear-glass\"", ""),
+        (
+            "buttonStyle=\"clear-glass\"",
+            "buttonStyle=\"prominent-glass\"",
+        ),
+        (
+            "buttonStyle=\"clear-glass\"",
+            "buttonStyle=(at == 0 ? \"glass\" : \"plain\")",
+        ),
+        ("row gap=8:", "row gap=8 -exact-glass-union=pages:"),
+    ] {
+        let error = contract::compile(&PAIR.replace(from, to)).unwrap_err();
+        assert_eq!(error.id, "lower-glass-union", "{to}: {error}");
+    }
+}

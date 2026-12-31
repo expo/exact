@@ -125,7 +125,8 @@ fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
                     text if text.eq_ignore_ascii_case("currentcolor") => {
                         Some(Some(Colour::Current))
                     }
-                    text => crate::backdrops::backdrop_color(plan, text)
+                    text => crate::backdrops::colour(plan, text)
+                        .and_then(crate::colour_text)
                         .map(Colour::Pair)
                         .map(Some),
                 }

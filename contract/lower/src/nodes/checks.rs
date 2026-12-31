@@ -70,10 +70,15 @@ impl Lowerer<'_> {
         let Some(a) = expanded.iter().find(|a| a.name == "-exact-video-cuts") else {
             return Ok(());
         };
-        if tag != "video" || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos")) {
+        if tag != "video"
+            || !matches!(
+                self.cx.shortcut_platform,
+                None | Some("ios" | "macos" | "android" | "linux" | "web")
+            )
+        {
             return err(
                 "lower-attr-tag",
-                "Remove `-exact-video-cuts` or use it on a video in a standalone iOS or macOS app.",
+                "Remove `-exact-video-cuts` or use it on a video on the web, in a standalone iOS or macOS app or in an Android or Linux app.",
                 a.span,
             );
         }
@@ -157,8 +162,13 @@ impl Lowerer<'_> {
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
         if let Some(a) = expanded.iter().find(|a| a.name == "-exact-navigation") {
-            if tag != "iframe" || !matches!(self.cx.shortcut_platform, None | Some("android")) {
-                return err("lower-attr-tag", "Remove `-exact-navigation`. Only an Android iframe can report automatic navigation attempts.", a.span);
+            if tag != "iframe"
+                || !matches!(
+                    self.cx.shortcut_platform,
+                    None | Some("ios" | "macos" | "android" | "linux" | "windows")
+                )
+            {
+                return err("lower-attr-tag", "Remove `-exact-navigation`. It belongs on an iframe in an Android, Linux, Windows or standalone iOS or macOS app.", a.span);
             }
             if !matches!(&a.value, Expr::Str(word, _) if word == "all") {
                 return err(

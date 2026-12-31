@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
+    /// The strings that the calls of a shared component pass for each prop.
+    passed: RefCell<HashMap<u32, Option<Value>>>,
     reached: Cell<OnceCell<std::sync::Arc<crate::active::Reached>>>,
     writes: Cell<crate::plan::NumberChecks>,
 }
@@ -112,7 +114,47 @@ impl Entry {
             }
             _ => return,
         };
+        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
+            self.among = passed(plan, id as u32);
+        }
     }
+}
+
+/// The strings that the calls of a shared component pass for the prop `id`, where the build knows
+/// them all. A prop that a caller passes on has the strings of the caller's own calls.
+fn passed(plan: &Plan, id: u32) -> Option<Value> {
+    let (def, prop) = plan.component_prop(id)?;
+    if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
+        return known.clone();
+    }
+    let mut probe = plan.unselected();
+    probe.facts.styles.clone_from(&plan.facts.styles);
+    let mut found = Vec::new();
+    let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
+    let closed = calls.all(|call| {
+        let mut scope = Scope::at_use(&probe, call);
+        scope.string_choices = true;
+        scope.validate_only = true;
+        // Any style makes lowering keep the types of the values.
+        scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
+        let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
+        finite_lower(
+            &probe,
+            arg,
+            &scope,
+            &mut |value| {
+                if !found.contains(value) {
+                    found.push(value.clone());
+                }
+                Ok(String::new())
+            },
+            None,
+        )
+        .is_ok()
+    });
+    let known = closed.then(|| Value::list(found));
+    (plan.facts.styles.passed.borrow_mut()).insert(id, known.clone());
+    known
 }
 
 fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
@@ -707,7 +749,11 @@ pub(crate) fn finite_lower(
                 crate::projection::styles::css_name(id),
                 if matches!(id, X | Y) { "" } else { "||v<0" },
             ))
-        } else if let Some(id) = cx.scope.numeric_style.filter(|_| numeric) {
+        } else if let Some(id) = cx
+            .scope
+            .numeric_style
+            .filter(|_| numeric && !cx.scope.validate_only)
+        {
             *cx.traps = true;
             numeric_css(cx.plan, id, value, dimension, cx.scope.block_gutter, map)
         } else if let Some(Swatch { id, reset, arm }) = &cx.scope.swatch {

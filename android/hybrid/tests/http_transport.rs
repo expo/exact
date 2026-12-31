@@ -17,6 +17,26 @@ fn hybrid_root() -> PathBuf {
 }
 
 #[test]
+fn wire_failure_numbers_keep_their_meaning() {
+    use exact_engine_api::FailureKind;
+    for (code, expected) in [
+        (0, FailureKind::Network),
+        (1, FailureKind::Refused),
+        (2, FailureKind::Timeout),
+        (3, FailureKind::Decode),
+        (4, FailureKind::Unsent),
+        (5, FailureKind::Network),
+        (u32::MAX, FailureKind::Network),
+    ] {
+        assert_eq!(
+            exact_android::failure_kind_from_wire(code),
+            expected,
+            "{code}"
+        );
+    }
+}
+
+#[test]
 fn activity_wires_launch_workers_and_platform_exit_before_content_attachment() {
     // The JVM has no Activity or window manager. Check only their wiring here.
     // SplashExitTest drives frame commits, handoff and teardown.
@@ -136,7 +156,7 @@ fn android_http_settlement_redaction_and_handle_registration_contracts_hold() {
         );
     }
     assert!(
-        platform.contains("classifyHttpEngineError(error)"),
+        platform.contains("classifyHttpEngineError(error,"),
         "PlatformHttpEngineBackend.kt must classify HttpException into bounded category"
     );
 
@@ -216,7 +236,7 @@ component App:
 /// The host may repeat a read whose connection closed, also one that is a POST. It must not
 /// repeat a write.
 #[test]
-fn a_request_of_a_mutation_is_a_write_unless_it_is_a_get() {
+fn a_mutation_uses_the_shared_http_write_rule() {
     let plan = contract::compile(
         r#"type Word = { word: string }
 
@@ -237,15 +257,26 @@ source clear() -> Word:
 source visit() -> Word:
   url "https://words.example/visit"
 
+source override_read() -> Word:
+  url "https://words.example/override-read"
+  header "X-HTTP-Method-Override" "POST"
+
+source override_write() -> Word:
+  url "https://words.example/override-write"
+  header "X-HTTP-Method-Override" "POST"
+
 component App:
   resource found = search("a") as shape Word else empty()
+  resource overridden = override_read() as shape Word else empty()
   mutation bought as shape Word
   mutation cleared as shape Word
   mutation visited as shape Word
+  mutation changed as shape Word
   action go:
     send bought = buy("a")
     send cleared = clear()
     send visited = visit()
+    send changed = override_write()
   view:
     column:
       text found.word
@@ -283,9 +314,11 @@ component App:
         writes,
         [
             ("https://words.example/search", false),
+            ("https://words.example/override-read", false),
             ("https://words.example/buy", true),
             ("https://words.example/clear", true),
             ("https://words.example/visit", false),
+            ("https://words.example/override-write", true),
         ]
     );
 }

@@ -41,6 +41,17 @@ const LISTENER: &str = r#"<script>(() => {
   document.currentScript.remove();
 })()</script>"#;
 
+// A direct submit skips the submit event. Chromium can announce the GET
+// with its fields before enforcing form-action. Only a dialog stays local.
+const DIRECT_SUBMIT: &str = r#"<script>(() => {
+  const submit = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function() {
+    if (Element.prototype.getAttribute.call(this, "method")?.toLowerCase() === "dialog")
+      submit.call(this);
+  };
+  document.currentScript.remove();
+})()</script>"#;
+
 /// What an `iframe` shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Content {
@@ -63,7 +74,7 @@ pub struct Shown {
     pub scripts: bool,
     /// The app listens to what this page of the web does, or takes the links of this document.
     pub listens: bool,
-    /// The app decides where this page of the web goes.
+    /// The app hears every step of a document or decides where a web page goes.
     pub asks: bool,
     /// How the keyboard came to it, while it has the focus of the page.
     pub entry: Option<Entry>,
@@ -174,6 +185,7 @@ struct Open {
     page: Page,
     document: u64,
     content: Content,
+    asks: bool,
     loaded: bool,
 }
 
@@ -219,8 +231,8 @@ impl Frames {
             let open = match old.filter(|old| old.page.same(&page)) {
                 Some(old) => Open { page, ..old },
                 None => {
-                    let web = host.web_page(&page);
-                    self.open(page, web)
+                    let (web, asks) = host.page_policy(&page);
+                    self.open(page, web, asks)
                 }
             };
             self.open.push((node, open));
@@ -229,7 +241,7 @@ impl Frames {
     }
 
     /// Open the document of a page, also when it is open already.
-    fn open(&mut self, page: Page, web: bool) -> Open {
+    fn open(&mut self, page: Page, web: bool, asks: bool) -> Open {
         self.documents += 1;
         // The scripts of a document cannot guess the number of the next one.
         let document = self.numbers.hash_one(self.documents) >> 33;
@@ -239,7 +251,11 @@ impl Frames {
             let bundled = &self.web.as_ref().unwrap().documents;
             let first = page.scripts.then(|| {
                 let number = document.to_string();
-                LISTENER.replace("DOCUMENT", &number)
+                let mut first = LISTENER.replace("DOCUMENT", &number);
+                if asks {
+                    first.push_str(DIRECT_SUBMIT);
+                }
+                first
             });
             let html = page.html(bundled, &first.unwrap_or_default());
             // WebView2 takes at most 2 MiB, with two bytes for each letter and the end.
@@ -250,6 +266,7 @@ impl Frames {
             page,
             document,
             content,
+            asks,
             loaded: false,
         }
     }
@@ -266,7 +283,7 @@ impl Frames {
                 content: open.content.clone(),
                 scripts: open.scripts(),
                 listens: open.page.listens && open.content != Content::Nothing,
-                asks: open.page.asks,
+                asks: open.asks,
                 entry: host.page_entry(*node),
                 area: Rect::default(),
                 clip: Rect::default(),
@@ -303,7 +320,7 @@ impl Frames {
                 Ask::Navigate(_) | Ask::Traverse(_) | Ask::Stop | Ask::Refused if !web => (),
                 Ask::Reload { .. } if !web => {
                     let page = open.page.clone();
-                    self.open[at].1 = self.open(page, false);
+                    self.open[at].1 = self.open(page, false, open.asks);
                 }
                 ask => sent.push((open.document, ask)),
             }

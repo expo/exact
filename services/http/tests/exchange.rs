@@ -312,3 +312,88 @@ fn seeded_exchange_refuses_metadata_private_literals_and_non_local_plain_http() 
         "{err:?}"
     );
 }
+
+#[test]
+fn unsent_uses_the_additive_network_error_tag() {
+    use exact_service_http::NetErrorKind;
+    assert_eq!(NetErrorKind::Unsent as u8, 10);
+    assert_eq!(NetErrorKind::from_u8(10), NetErrorKind::Unsent);
+}
+
+#[test]
+fn an_unsent_redirect_hop_does_not_make_the_exchange_unsent() {
+    use exact_service_http::{HopError, NetErrorKind};
+    for status in [301, 302, 303, 307, 308] {
+        let mut exchange = HttpExchange::new(
+            session("net.fetch https://api.example.com"),
+            "app",
+            "https://api.example.com/start",
+            "POST",
+            vec![],
+            HopBody::Empty,
+            HopDest::Stream,
+            None,
+            HopTimeout::Idle,
+        )
+        .unwrap();
+        let mut first = exchange.next_hop().unwrap();
+        let error = || HopError::new(NetErrorKind::Unsent, "not sent");
+        assert_eq!(exchange.fail_hop(&first, error()).0, NetErrorKind::Unsent);
+        assert_eq!(
+            exchange
+                .accept_head(
+                    &mut first,
+                    status,
+                    vec![("Location".into(), "/again".into())]
+                )
+                .unwrap(),
+            HeadOutcome::Redirect
+        );
+        let mut next = exchange.next_hop().unwrap();
+        assert_eq!(
+            exchange.fail_hop(&next, error()),
+            (
+                NetErrorKind::NoConnection,
+                "the connection failed; a server may have the request".into()
+            ),
+            "{status}"
+        );
+        exchange.accept_head(&mut next, 401, vec![]).unwrap();
+        assert_eq!(
+            exchange.fail_hop(&next, error()).0,
+            NetErrorKind::NoConnection
+        );
+    }
+}
+
+#[test]
+fn only_a_401_leaves_an_unsent_failure_possible_after_headers() {
+    use exact_service_http::{HopError, NetErrorKind};
+    for (status, expected) in [
+        (200, NetErrorKind::NoConnection),
+        (401, NetErrorKind::Unsent),
+        (500, NetErrorKind::NoConnection),
+    ] {
+        let mut exchange = HttpExchange::new(
+            session("net.fetch https://api.example.com"),
+            "app",
+            "https://api.example.com/write",
+            "POST",
+            vec![],
+            HopBody::Empty,
+            HopDest::Stream,
+            None,
+            HopTimeout::Idle,
+        )
+        .unwrap();
+        let mut hop = exchange.next_hop().unwrap();
+        exchange.accept_head(&mut hop, status, vec![]).unwrap();
+        assert_eq!(
+            exchange
+                .fail_hop(&hop, HopError::new(NetErrorKind::Unsent, "not sent"))
+                .0,
+            expected,
+            "{status}"
+        );
+    }
+}

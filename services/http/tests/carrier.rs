@@ -199,7 +199,14 @@ fn seeded_http_carrier_enforces_redirects_header_stripping_ssrf_and_size_caps() 
     ] {
         let session = CapSecSession::new(policy.clone());
         let transport = Arc::new(MockTransport {
-            dns: BTreeMap::from([("api.example.com".into(), vec![bad_ip])]),
+            dns: BTreeMap::from([(
+                "api.example.com".into(),
+                vec![
+                    "1.1.1.1".parse().unwrap(),
+                    bad_ip,
+                    "2606:4700::1".parse().unwrap(),
+                ],
+            )]),
             seen_requests: Mutex::new(Vec::new()),
             hops_sent: AtomicUsize::new(0),
             responder: Box::new(|_| panic!("send_hop must never run on blocked resolved IP")),

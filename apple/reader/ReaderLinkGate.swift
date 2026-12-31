@@ -3,6 +3,7 @@ import WebKit
 
 /// A local document never waits for the app to decide whether it can leave.
 @MainActor class ReaderLinkGate: ExactWebViewNavigationGate, WKScriptMessageHandler {
+  var reportsAll = false
   var report: ((UInt64, String) -> Bool)?
   private(set) var waiting: [String] = []
   private(set) var retry: Task<Void, Never>?
@@ -63,10 +64,14 @@ import WebKit
     let pressed = takePress()
     let policy = await super.decision(
       url, type, fromMain: fromMain, toMain: toMain, current: current)
-    if pressed, policy == .cancel, !detached, type == .linkActivated, fromMain, toMain == true,
+    guard policy == .cancel, !detached, fromMain, toMain == true,
       fragment(current) != nil, let url, eligible(url)
-    {
+    else { return policy }
+    // A passive document has no tap observer. Only a link activation implies a press.
+    if pressed && (type == .linkActivated || (reportsAll && scriptedLinks && type == .other)) {
       enqueue(url.absoluteString)
+    } else if reportsAll && (type == .other || type == .linkActivated) {
+      enqueue("automatic\n" + url.absoluteString)
     }
     return policy
   }

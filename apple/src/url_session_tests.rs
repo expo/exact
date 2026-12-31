@@ -5,7 +5,7 @@ use exact_grants::{HttpMethod, Origin};
 use exact_service_authority::CapSecSession;
 use exact_service_http::{CarrierError, ExactHttpCarrier};
 use std::ffi::{c_char, CStr, CString};
-use std::net::Ipv6Addr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::{sync::Arc, time::Duration};
 
@@ -180,6 +180,7 @@ pub(super) fn request(url: &str, host: &str, port: u16) -> HttpRequest {
     HttpRequest {
         url: url.into(),
         origin: Origin::new("http", host, port),
+        alternatives: vec![],
         method: HttpMethod::Get,
         headers: vec![],
         body: vec![],
@@ -258,6 +259,7 @@ fn swift_sender_honors_the_selected_address_and_heap_limit() {
     #[cfg(all(not(feature = "data-actor"), not(exact_core_product)))]
     cancellation_stops_a_hop_before_the_reply(&sender);
     each_hop_reaches_the_address_the_carrier_selected(&sender);
+    one_post_uses_the_next_address(&sender);
     a_device_is_reached_through_loopback_and_its_refusal_is_told(&sender);
     response_headers_share_the_body_limit(&sender);
     upload::tests::an_app_file_goes_out_in_parts(&sender, &owner, &home);
@@ -297,6 +299,77 @@ fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender<()>) {
     for server in servers {
         server.join().unwrap();
     }
+}
+
+fn one_post_uses_the_next_address(sender: &Sender<()>) {
+    struct Network(Sender<()>);
+    impl HttpTransport for Network {
+        fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+            assert_eq!(host, "localhost");
+            Ok(vec![Ipv6Addr::LOCALHOST.into(), Ipv4Addr::LOCALHOST.into()])
+        }
+
+        fn send_hop(
+            &self,
+            req: &HttpRequest,
+            ip: IpAddr,
+            reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+        ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
+            self.0.send_hop(req, ip, reserve)
+        }
+    }
+
+    let session =
+        exact_service_http::fetch_session_from_grants("net.fetch local-network development")
+            .unwrap()
+            .unwrap();
+    let carrier = ExactHttpCarrier::new(session, Arc::new(Network(sender.clone())));
+    let second = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = second.local_addr().unwrap().port();
+    let url = format!("http://localhost:{port}/order");
+    let post = || carrier.fetch_simple("app", &url, "POST", vec![], 4096);
+    // First a refusal, then a full accept queue. On Darwin a backlog of one
+    // leaves the second TCP handshake pending until the server takes the first.
+    for stalled in [false, true] {
+        let _queued = stalled.then(|| {
+            let first =
+                socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None).unwrap();
+            let addr = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+            first.bind(&addr.into()).unwrap();
+            first.listen(1).unwrap();
+            (TcpStream::connect(addr).unwrap(), first)
+        });
+        let listener = second.try_clone().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut socket = accept(&listener);
+            let head = read_head(&mut socket);
+            assert!(head.starts_with("POST /order HTTP/1.1"));
+            assert!(head
+                .to_lowercase()
+                .contains(&format!("host: localhost:{port}\r\n")));
+            socket
+                .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+        let start = std::time::Instant::now();
+        assert_eq!(post().unwrap().status, 201);
+        let elapsed = start.elapsed();
+        eprintln!("POST after stalled={stalled}: {elapsed:?}");
+        assert!(elapsed < Duration::from_millis(750));
+        if stalled {
+            assert!(elapsed >= Duration::from_millis(100));
+        }
+        server.join().unwrap();
+        second.set_nonblocking(true).unwrap();
+        assert_eq!(
+            second.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+    drop(second);
+    assert!(
+        matches!(post(), Err(CarrierError::Transport(why)) if why.starts_with("Connection refused"))
+    );
 }
 
 /// A relay on the device's address could not be bound, and one on this machine's address would be
