@@ -50,6 +50,11 @@ fn linux_refuses_actions_on_an_element_that_is_pressed() {
             r#"view role="option" aria-label="Example" press=play aria-actions"#,
             true,
         ),
+        // A `summary` is the button that opens its `details`.
+        (
+            "details open=playing toggle=play:\n        summary \"More\" aria-actions",
+            true,
+        ),
         (
             r#"view role="option" aria-label="Example" tabindex=0 aria-actions"#,
             false,
@@ -74,7 +79,8 @@ fn linux_refuses_actions_on_an_element_that_is_pressed() {
                     refusal.message.contains("Move `aria-actions` to a `text`"),
                     "{refusal}"
                 );
-                assert!(map.is_none() || refusal.span.line == 7);
+                let line = 7 + element.matches('\n').count() as u32;
+                assert!(map.is_none() || refusal.span.line == line);
             }
         }
     }

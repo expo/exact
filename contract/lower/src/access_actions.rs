@@ -170,7 +170,7 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                     path: path.clone(),
                     instance: *instance,
                     attr,
-                    presses: matches!(tag.as_str(), "button" | "link")
+                    presses: matches!(tag.as_str(), "button" | "link" | "summary")
                         || (attrs.iter()).any(|a| a.name == "press" || a.name == "href"),
                 });
             }
