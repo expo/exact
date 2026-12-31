@@ -45,19 +45,12 @@ pub struct Stated {
 /// Transforms of the boxes sampled by the player, including those still at the identity.
 pub type TargetPoses = std::collections::BTreeMap<(u32, u32), [f64; 6]>;
 
-/// Only a page with a session start needs to remember which plays have already joined it.
-#[derive(Default)]
-struct Starts {
-    /// Milliseconds by which the session leads the frame clock.
-    ahead: f64,
-    named: HashMap<u64, u32>,
-}
-
 pub struct Motion {
     #[cfg(feature = "motion-ends")]
     exits: Option<Box<exits::Exits>>,
     engine: Engine,
-    starts: Option<Box<Starts>>,
+    /// The session start that each play has joined. Only for a page that declares one.
+    starts: Option<Box<HashMap<u64, u32>>>,
     revision: u64,
     /// Only for a page with visibility declarations or keyframes.
     hidden: Option<Box<BTreeSet<u32>>>,
@@ -222,15 +215,6 @@ impl Motion {
             ends.retire(|key| tracks(engine, key, &SLOTS, lists.get(&key)));
         }
         Ok(())
-    }
-
-    /// The session clock is `ahead` of the times that [`Self::advance`] takes, in milliseconds.
-    /// Returns whether an animation has to take its place on it with the next [`Self::follow`].
-    pub fn join_session(&mut self, ahead: f64) -> bool {
-        self.starts.as_mut().is_some_and(|starts| {
-            starts.ahead = ahead;
-            !std::mem::take(&mut starts.named).is_empty()
-        })
     }
 
     /// When a frame can differ from the last sample, in milliseconds. This is the time of that
@@ -429,15 +413,15 @@ impl Motion {
             }
             match (&mut self.starts, paint.animation_start) {
                 (Some(starts), Some(start)) => {
-                    let now = self.engine.sample_time() * 1000. + starts.ahead;
+                    let now = self.engine.sample_time() * 1000.;
                     let elapsed = since_start(now, start) / 1000.;
-                    let restart = starts.named.insert(key, start) != Some(start);
+                    let restart = starts.insert(key, start) != Some(start);
                     self.engine
                         .set_animations_at(key, &animations, elapsed, restart)
                 }
                 (starts, _) => {
                     if let Some(starts) = starts {
-                        starts.named.remove(&key);
+                        starts.remove(&key);
                     }
                     self.engine.set_animations(key, &animations)
                 }
@@ -571,7 +555,7 @@ impl Motion {
                 }
                 self.engine.remove(key(id, generation));
                 if let Some(starts) = &mut self.starts {
-                    starts.named.remove(&key(id, generation));
+                    starts.remove(&key(id, generation));
                 }
                 self.lists.remove(&key(id, generation));
                 #[cfg(feature = "motion-ends")]

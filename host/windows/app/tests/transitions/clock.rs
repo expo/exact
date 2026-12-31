@@ -1,4 +1,4 @@
-//! The clock of the player, and that of the session (LLP 1055.003).
+//! The player on the session's clock (LLP 1055.003).
 use super::*;
 
 #[test]
@@ -14,7 +14,6 @@ fn a_page_whose_boxes_only_rest_has_no_player() {
     assert!(!played(r#"scale=2 transition="none" animation="none""#));
 }
 
-/// The clock of the motion and that of `performanceNow()` begin at different times.
 #[test]
 fn keyframes_start_at_a_time_of_the_session() {
     const NOTE: &str =
@@ -48,7 +47,7 @@ component App:
         let left = |y| window.row(y, |c| c == RED).map(|[left, _]| left);
         [60, 110, 160, 210].map(left)
     };
-    window.display.join_session(58_000.);
+    window.now.set(58_000.);
     window.wait(FRAME);
     assert_eq!(at(&window), [Some(100), None, None, Some(100)]);
     // It sleeps until the start.
@@ -69,7 +68,12 @@ component App:
     // The first pauses where it is, and the last meets the clock again.
     window.click("hold");
     assert_eq!(at(&window), [Some(200), Some(200), Some(200), Some(175)]);
-    window.wait(500.);
+    // Animations go off and return. The paused note is back in its place.
+    window.display.reduce_motion(true, false).unwrap();
+    window.wait(FRAME);
+    assert_eq!(at(&window), [Some(300); 4]);
+    window.display.reduce_motion(false, false).unwrap();
+    window.wait(500. - FRAME);
     assert_eq!(at(&window), [Some(200), Some(250), Some(250), Some(225)]);
     window.click("hold");
     assert_eq!(at(&window), [Some(250), Some(250), Some(250), Some(225)]);

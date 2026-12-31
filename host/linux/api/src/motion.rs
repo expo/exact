@@ -298,8 +298,8 @@ fn lists(
 pub(super) fn check(p: &Plan) -> Result<(), String> {
     for n in p.nodes.iter().filter(|n| gestured(p, n)) {
         let played = |b: exact_plan::BindingsRow| {
-            use StyleId::{Animation, ExitAnimation, Transition};
-            [Transition, Animation, ExitAnimation]
+            use StyleId::{Animation, AnimationStartTime, ExitAnimation, Transition};
+            [Transition, Animation, AnimationStartTime, ExitAnimation]
                 .into_iter()
                 .any(|style| b.is_style(style))
         };

@@ -1033,6 +1033,10 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
         ("box transition=\"border-color 1s\"", "border-color"),
         ("box transition=\"all 1s\"", "transition: all"),
         ("dialog id=\"d\" scale=2", "a dialog takes no"),
+        (
+            "dialog id=\"d\" -exact-animation-start-time=500",
+            "a dialog takes no",
+        ),
         ("dialog id=\"d\" translate=\"0px 8px\"", "a dialog takes no"),
     ] {
         let source = format!("component App\n  view\n    {view}\n");
@@ -1326,5 +1330,80 @@ component App
         let expected = [Some(note), Some(held), Some(again), late];
         assert_eq!(places(STEP, steps), expected, "{steps} steps");
         assert_eq!(places(STEP * steps, 1), expected, "one step for {steps}");
+    }
+}
+
+/// With animations off a note shows its end. One that is paused is back in its place afterwards.
+#[test]
+fn a_paused_note_keeps_its_place_when_animations_return() {
+    let source = r##"keyframes pass:
+  from translate="0px 0px"
+  to translate="40px 0px"
+component App
+  state paused = false
+  task start mount
+    after(1000, pause)
+  action pause
+    paused = true
+  view
+    column
+      box width=10 height=10 background-color="black" animation=(paused ? "pass 2s linear both paused" : "pass 2s linear both") -exact-animation-start-time=0
+      box width=10 height=10 background-color="black" animation="pass 2s linear both" -exact-animation-start-time=0
+      box width=10 height=10 background-color="black" animation="pass 2s linear both paused" -exact-animation-start-time=2000
+"##;
+    // The first one pauses before animations go off, or while they are.
+    for off_at in [1200, 500] {
+        let mut frames = open(source);
+        let places = |frames: &mut Frames| {
+            let frame = frames.frame();
+            [5, 15, 25].map(|y| (0..64).find(|&x| pixel(&frame, x, y) == [0, 0, 0, 255]))
+        };
+        let mut around = Surroundings::default();
+        frames.advance(Duration::from_millis(off_at)).unwrap();
+        around.reduced_motion = true;
+        frames.surround(&around).unwrap();
+        assert_eq!(places(&mut frames), [Some(40); 3], "{off_at}");
+        frames
+            .advance(Duration::from_millis(1500 - off_at))
+            .unwrap();
+        assert_eq!(places(&mut frames), [Some(40); 3], "{off_at}");
+        around.reduced_motion = false;
+        frames.surround(&around).unwrap();
+        assert_eq!(
+            places(&mut frames),
+            [Some(20), Some(30), Some(0)],
+            "{off_at}"
+        );
+    }
+}
+
+#[test]
+fn a_note_forgets_a_start_that_the_app_takes_away() {
+    let source = r##"keyframes pass:
+  from translate="0px 0px"
+  to translate="40px 0px"
+component App
+  state away = false
+  task start mount
+    after(500, leave)
+  task again when away
+    after(500, come)
+  action leave
+    away = true
+  action come
+    away = false
+  view
+    column
+      box width=10 height=10 background-color="black" animation="pass 2s linear both" -exact-animation-start-time=(away ? none : 0)
+      box width=10 height=10 background-color="black" animation=(away ? "none" : "pass 2s linear both") -exact-animation-start-time=0
+      box width=10 height=10 background-color="black" animation="pass 2s linear -1s both" -exact-animation-start-time=1500
+"##;
+    let mut frames = open(source);
+    for expected in [[5, 5, 0], [15, 0, 5], [25, 25, 15]] {
+        frames.advance(Duration::from_millis(250)).unwrap();
+        let frame = frames.frame();
+        let places = [5, 15, 25].map(|y| (0..64).find(|&x| pixel(&frame, x, y) == [0, 0, 0, 255]));
+        assert_eq!(places, expected.map(Some));
+        frames.advance(Duration::from_millis(250)).unwrap();
     }
 }

@@ -198,19 +198,11 @@ impl Player {
 }
 
 impl<C: Sources> crate::Display<C> {
-    /// Take the time of the page's motion from `clock`, in milliseconds that never go back.
+    /// Take the time of the page's motion from `clock`, in milliseconds that never go back. An
+    /// animation with a start needs the clock of `performanceNow()`.
     pub fn motion_clock(&mut self, clock: impl Fn() -> f64 + 'static) {
         if let Some(player) = &mut self.view.motion {
             player.clock = Box::new(clock);
-        }
-    }
-
-    /// The session clock reads `now` milliseconds, for animations that start at a time of it.
-    pub fn join_session(&mut self, now: f64) {
-        if let Some(player) = &mut self.view.motion {
-            if player.motion.join_session(now - (player.clock)()) {
-                player.change = Some(player.at);
-            }
         }
     }
 

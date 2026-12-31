@@ -176,7 +176,9 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         let dialog = bindings()
             .any(|b| b.is_prop(PropId::SemanticTag) && b.direct_text(plan) == Some("dialog"));
         // The painter draws a dialog's own surface, and does not move that.
-        if dialog && bindings().any(|b| b.style_id().is_some_and(crate::host::motion::moves)) {
+        let moves =
+            |style| crate::host::motion::moves(style) || style == StyleId::AnimationStartTime;
+        if dialog && bindings().any(|b| b.style_id().is_some_and(moves)) {
             return Err("a dialog takes no transition, animation or transform in frames. Put them on a box inside it".into());
         }
     }

@@ -660,10 +660,7 @@ impl State {
             }
         }
         for (key, shown) in &mut self.boxes {
-            if let Some(track) = &mut shown.list {
-                track.present(&self.engine);
-                moved |= shown.turn(&self.engine, *key);
-            }
+            moved |= shown.turn(&self.engine, *key);
         }
         moved
     }
@@ -929,6 +926,9 @@ impl Player {
         let now = now.max(state.engine.now());
         state.engine.present_frame(now).ok()?;
         state.engine.advance(now).ok()?;
+        for track in state.boxes.values_mut().filter_map(|m| m.list.as_mut()) {
+            track.present(&state.engine);
+        }
         // The stage of the uniform renderer looks after each layout for what has changed.
         if state.draw() || cfg!(feature = "uniform") {
             self.request_pose();

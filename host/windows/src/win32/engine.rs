@@ -164,7 +164,7 @@ pub(super) fn engine<C: crate::Sources>(
     let now = move || start.elapsed().as_secs_f64() * 1000.0;
     display.host.lend_clock(Box::new(now))?;
     #[cfg(feature = "motion")]
-    display.join_session(now());
+    display.motion_clock(now);
 
     #[cfg(feature = "warp")]
     let premultiplied = cfg!(feature = "quads")
