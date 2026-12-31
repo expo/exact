@@ -693,7 +693,7 @@ impl<
     /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
     /// makes another frame due, and a fast sender would never let the display return.
     fn settle_shown(&mut self) -> Result<(), String> {
-        self.settle_with(false, false)
+        self.settle_with(false, false, 0)
     }
 
     fn drain_input(&mut self) {
@@ -705,14 +705,14 @@ impl<
     }
 
     pub(crate) fn settle_from(&mut self, press: bool) -> Result<(), String> {
-        self.settle_with(press, true)
+        self.settle_with(press, true, 0)
     }
 
-    fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
+    fn settle_with(&mut self, press: bool, streams: bool, mut clicks: usize) -> Result<(), String> {
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         let mut activated = press;
-        for turn in 0..64 {
+        for turn in 0..64 + clicks {
             let press = std::mem::take(&mut activated);
             self.drain_input();
             #[cfg(feature = "picture-cache")]
@@ -795,6 +795,11 @@ impl<
             // A stream can send faster than the page settles, so each settling takes its
             // values once.
             let mail = self.take_mail(streams && turn == 0);
+            // Launch clicks head the mailbox. Each action keeps its own press, but all
+            // of them must reach the engine before we take the first revision.
+            if cfg!(feature = "reminder-clicks") {
+                clicks = clicks.saturating_sub(mail.len());
+            }
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
             #[cfg(any(feature = "web-reads", feature = "reads"))]
@@ -907,6 +912,9 @@ impl<
             // before taking a revision, without waiting for workers or a new wake.
             #[cfg(any(feature = "web-reads", feature = "reads"))]
             if pictures_only {
+                continue;
+            }
+            if cfg!(feature = "reminder-clicks") && clicks != 0 {
                 continue;
             }
             // `take` leaves later changes in the engine while a frame waits.

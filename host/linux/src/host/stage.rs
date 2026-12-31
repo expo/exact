@@ -898,8 +898,11 @@ impl<
         let mut host = Self::opened(engine, url, backends, size)?;
         host.windowed = true;
         #[cfg(feature = "reminder-clicks")]
-        host.calls
+        let clicks = host
+            .calls
             .connect_reminders(crate::providers::Opener(Arc::downgrade(&host.mailbox)));
+        #[cfg(not(feature = "reminder-clicks"))]
+        let clicks = 0;
         #[cfg(feature = "event-streams")]
         if let Some(declared) = host.calls.event_streams() {
             host.read_streams(declared);
@@ -908,7 +911,7 @@ impl<
         {
             host.place = place;
         }
-        host.settle()?;
+        host.settle_with(false, true, clicks)?;
         Ok(host)
     }
 

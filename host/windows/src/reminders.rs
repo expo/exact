@@ -2,19 +2,26 @@
 use crate::modules::{Context, Fields, Json, Opener, Service};
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "toast-activation")]
 mod activation;
+#[cfg(feature = "toast-activation")]
 pub use activation::Activation;
+#[cfg(feature = "toast-activation")]
 mod registration;
+#[cfg(feature = "toast-activation")]
 pub use registration::{manifest, LAUNCH};
-#[cfg(windows)]
+#[cfg(all(windows, feature = "toast-activation"))]
 mod server;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "toast-activation"))]
 pub use server::listen;
+#[cfg(all(windows, feature = "toast-activation"))]
+pub use toasts::unregister;
 #[cfg(windows)]
 mod toasts;
 #[cfg(windows)]
-pub use toasts::{allowed, unregister, Toasts};
+pub use toasts::{allowed, Toasts};
 
+#[cfg(any(windows, feature = "toast-activation"))]
 const KEPT: usize = 128;
 
 /// The button argument and its input. Both are empty for a click on the body.
@@ -23,6 +30,7 @@ pub type Click = Box<dyn FnOnce(&str, &str) + Send>;
 /// The part of the system that shows toasts. A tag names one toast of the app.
 pub trait Notifier: Send {
     /// Development sessions have no executable that Windows can reopen.
+    #[cfg(feature = "toast-activation")]
     fn activation(&self) -> Option<Activation> {
         None
     }
@@ -53,7 +61,10 @@ fn shows(setting: Result<i32, i32>) -> Option<bool> {
 /// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: Windows has no sender or toast of this app.
 const NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[cfg_attr(
+    feature = "toast-activation",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 struct Post {
     path: Option<String>,
     event: Option<Json>,
@@ -97,11 +108,12 @@ impl<N: Notifier> Service for Reminders<N> {
         let id = text("id").ok_or("Missing reminder id")?;
         let tag = tag(id);
         if operation == "cancelLocal" {
+            #[cfg(feature = "toast-activation")]
             if let Some(active) = self.0.activation() {
                 active.change(&tag, None, |_| self.0.remove(&tag))?;
-            } else {
-                self.0.remove(&tag)?;
+                return Ok(Json::Null);
             }
+            self.0.remove(&tag)?;
             return Ok(Json::Null);
         }
         let title = text("title").ok_or("Missing reminder title")?;
@@ -131,20 +143,21 @@ impl<N: Notifier> Service for Reminders<N> {
             event,
             actions,
         };
+        #[cfg(feature = "toast-activation")]
         if let Some(active) = self.0.activation() {
             active.change(&tag, Some(post), |key| {
                 let xml = xml(title, body, buttons, key);
                 self.0.show(context, &tag, &xml, None)
             })?;
-        } else {
-            let click: Click = Box::new(move |argument, reply| {
-                if let Some(click) = post.pressed(argument, reply) {
-                    click.deliver(&opener);
-                }
-            });
-            let xml = xml(title, body, buttons, "");
-            self.0.show(context, &tag, &xml, Some(click))?;
+            return Ok(Json::Null);
         }
+        let click: Click = Box::new(move |argument, reply| {
+            if let Some(click) = post.pressed(argument, reply) {
+                click.deliver(&opener);
+            }
+        });
+        let xml = xml(title, body, buttons, "");
+        self.0.show(context, &tag, &xml, Some(click))?;
         Ok(Json::Null)
     }
 }

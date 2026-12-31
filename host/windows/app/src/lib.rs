@@ -120,7 +120,7 @@ pub struct Standard {
     pub app_code: Option<exact_windows::AppCode>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
-    #[cfg(feature = "reminders")]
+    #[cfg(feature = "toast-activation")]
     pub activation: Option<exact_windows::reminders::Activation>,
     #[cfg(feature = "queries")]
     queries: Option<Box<modules::Provider>>,
@@ -223,11 +223,11 @@ impl Calls for Standard {
         }
     }
 
-    #[cfg(feature = "reminders")]
-    fn connect_reminders(&mut self, window: exact_windows::modules::Opener) {
-        if let Some(active) = &self.activation {
-            active.connect(window);
-        }
+    #[cfg(feature = "toast-activation")]
+    fn connect_reminders(&mut self, window: exact_windows::modules::Opener) -> usize {
+        self.activation
+            .as_ref()
+            .map_or(0, |active| active.connect(window))
     }
 
     #[cfg(any(feature = "reminders", feature = "taskbar-badge"))]
@@ -493,18 +493,12 @@ fn load(
             );
         }
         #[cfg(not(feature = "app-code"))]
-        return check_linked(bytes, runner, link);
+        return check_linked_for(bytes, runner, _request, None, None, link);
     }
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    #[cfg(feature = "app-code")]
-    {
-        let dir = path.parent().map(PathBuf::from);
-        check_linked_for(&bytes, runner, _request, dir.as_deref(), None, link)
-    }
-    #[cfg(not(feature = "app-code"))]
-    check_linked(&bytes, runner, link)
+    check_linked_for(&bytes, runner, _request, path.parent(), None, link)
 }
 
 #[test]
@@ -526,6 +520,14 @@ fn portable_load_uses_only_the_embedded_package() {
         )
     };
     assert_eq!(read(None).unwrap().0.id, app.id);
+    #[cfg(feature = "toast-activation")]
+    for request in [Request::ToastManifest, Request::UnregisterToasts] {
+        let (identity, _, _) = load(runner, request, Some(&bytes), None, None, |_, _, _| {
+            panic!("{request:?} linked the app's providers")
+        })
+        .unwrap();
+        assert_eq!(identity.id, app.id);
+    }
     assert!(read(Some("other.exact".into()))
         .err()
         .unwrap()
@@ -554,6 +556,15 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     app.app_code = Some(code);
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
+
+    #[cfg(feature = "toast-activation")]
+    for request in [Request::ToastManifest, Request::UnregisterToasts] {
+        let (identity, _, _) = load(runner, request, Some(&bytes), None, None, |_, _, _| {
+            panic!("{request:?} started the app")
+        })
+        .unwrap();
+        assert_eq!(identity.id, app.id);
+    }
 
     load(
         runner,
@@ -595,6 +606,11 @@ fn check_linked_for(
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
+    #[cfg(feature = "toast-activation")]
+    if matches!(_request, Request::ToastManifest | Request::UnregisterToasts) {
+        // Both commands need only the package identity. Leave app libraries and workers alone.
+        return Ok((app, plan, Standard::default()));
+    }
     #[cfg(feature = "app-code")]
     let _has_app_code = app.app_code.is_some();
     #[cfg(not(feature = "app-code"))]
@@ -665,7 +681,7 @@ fn check_linked_for(
         app_code: None,
         #[cfg(feature = "modules")]
         modules: None,
-        #[cfg(feature = "reminders")]
+        #[cfg(feature = "toast-activation")]
         activation: None,
         #[cfg(feature = "queries")]
         queries: None,

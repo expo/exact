@@ -44,15 +44,20 @@ component App:
       button "Back" id="back" press=back
 "#;
 
+#[cfg(not(feature = "toast-activation"))]
+type Activation = ();
+
 /// Holds one toast per tag, as Windows does.
 #[derive(Clone)]
 struct Screen {
+    #[cfg(feature = "toast-activation")]
     activation: Option<Activation>,
     toasts: Arc<Mutex<BTreeMap<String, (String, Option<Click>)>>>,
     changed: mpsc::Sender<()>,
 }
 
 impl Notifier for Screen {
+    #[cfg(feature = "toast-activation")]
     fn activation(&self) -> Option<Activation> {
         self.activation.clone()
     }
@@ -87,7 +92,7 @@ fn open_with(
     service: Box<dyn Service>,
     start: &str,
     source: &str,
-    activation: Option<Activation>,
+    activation: Option<(Activation, &str)>,
     wrap: impl FnOnce(Package) -> Package,
 ) -> Page {
     let app = tempfile::tempdir().unwrap();
@@ -122,10 +127,22 @@ fn open_with(
         Ok(vec![wrap(Package::linked(&schema, || service)?)])
     };
     let linked = check_linked(&bytes, runner, link("this build", packages, |_| None));
-    let (app, plan, mut page) = linked.unwrap();
-    page.activation = activation;
+    let (app, plan, page) = linked.unwrap();
+    let expected = activation.as_ref().map(|(_, label)| *label);
+    #[cfg(feature = "toast-activation")]
+    let page = {
+        let mut page = page;
+        page.activation = activation.map(|(active, _)| active);
+        page
+    };
     let program = Program::admit_with(plan, &app.start, &page).unwrap();
-    Page::open(|wake| Display::start(&program, page, SIZE, 96, Targets::default(), wake).unwrap())
+    Page::open(|wake| {
+        let display = Display::start(&program, page, SIZE, 96, Targets::default(), wake).unwrap();
+        if let Some(label) = expected {
+            assert_eq!(display.host.text("heard").as_deref(), Some(label));
+        }
+        display
+    })
 }
 
 struct Reminded {
@@ -154,12 +171,13 @@ impl Reminded {
 
     fn launch(
         source: &str,
-        activation: Option<Activation>,
+        activation: Option<(Activation, &str)>,
         wrap: impl FnOnce(Box<dyn Service>) -> Box<dyn Service>,
     ) -> Self {
         let (send, changed) = mpsc::channel();
         let screen = Screen {
-            activation: activation.clone(),
+            #[cfg(feature = "toast-activation")]
+            activation: activation.as_ref().map(|(active, _)| active.clone()),
             toasts: Arc::default(),
             changed: send,
         };
@@ -266,7 +284,7 @@ component App:
     scheduleLocal(id="42", title="Plain")
   view:
     column notificationclick=receive:
-      text heard
+      text heard id="heard"
       if top(nav).name == "note":
         text `Note ${top(nav).params.id}`
       button "Remind" id="remind" press=remind
@@ -471,12 +489,14 @@ component App:
     page.says("Reminders denied");
 }
 
+#[cfg(feature = "toast-activation")]
 fn listening(dir: &std::path::Path) -> Activation {
     let active = Activation::default();
     active.start(dir);
     active
 }
 
+#[cfg(feature = "toast-activation")]
 fn launch(xml: &str) -> &str {
     xml.split_once("launch=\"")
         .expect("a click must survive exit")
@@ -486,12 +506,13 @@ fn launch(xml: &str) -> &str {
         .unwrap()
 }
 
+#[cfg(feature = "toast-activation")]
 #[test]
 fn seeded_a_reply_after_exit_reaches_the_first_frame_once() {
     let dir = tempfile::tempdir().unwrap();
     let activator = || listening(dir.path());
-    let app = |active| Reminded::launch(BUTTONS, Some(active), |s| s);
-    let mut first = app(activator());
+    let app = |active, label| Reminded::launch(BUTTONS, Some((active, label)), |s| s);
+    let mut first = app(activator(), "Start page");
     let old = first.press("plain").pop().unwrap();
     let xml = first.press("remind").pop().unwrap();
     drop(first);
@@ -504,7 +525,7 @@ fn seeded_a_reply_after_exit_reaches_the_first_frame_once() {
     assert!(!active.wait(Duration::ZERO));
     assert!(active.press(&argument, "Café").unwrap());
     assert!(active.wait(Duration::ZERO));
-    let mut second = app(active.clone());
+    let mut second = app(active.clone(), "42|Note|Due|reply|Café|{}");
     let tree = second.page.display.targets().watch().tree();
     assert!(
         tree.items
@@ -521,6 +542,7 @@ fn seeded_a_reply_after_exit_reaches_the_first_frame_once() {
     assert!(!activator().press(&argument, "again").unwrap());
 }
 
+#[cfg(feature = "toast-activation")]
 #[test]
 fn seeded_two_clicks_share_one_launch_and_a_cancel_retires_the_ticket() {
     let dir = tempfile::tempdir().unwrap();
@@ -531,17 +553,17 @@ fn seeded_two_clicks_share_one_launch_and_a_cancel_retires_the_ticket() {
         )
         .replace(
             "  action remind:",
-            r#"  state heard = ""
+            r#"  state heard = "-"
   action receive(e: NotificationEvent):
     heard = `${heard}${e.id}`
   action remind:"#,
         )
         .replace(
             "    column:",
-            "    column notificationclick=receive:\n      text heard",
+            "    column notificationclick=receive:\n      text heard id=\"heard\"",
         );
-    let app = |active| Reminded::launch(&source, Some(active), |s| s);
-    let mut first = app(listening(dir.path()));
+    let app = |active, label| Reminded::launch(&source, Some((active, label)), |s| s);
+    let mut first = app(listening(dir.path()), "-");
     let cancelled = first.press("remind").pop().unwrap();
     first.press("clear");
     let route = first.press("remind").pop().unwrap();
@@ -558,9 +580,9 @@ fn seeded_two_clicks_share_one_launch_and_a_cancel_retires_the_ticket() {
     assert!(active.press(launch(&route), "").unwrap());
     assert!(claim().is_none());
     assert!(active.press(launch(&plain), "").unwrap());
-    let second = app(active);
+    let second = app(active, "-plain");
     let tree = second.page.display.targets().watch().tree();
-    for label in ["Note 42", "plain"] {
+    for label in ["Note 42", "-plain"] {
         assert!(
             tree.items.iter().any(|e| e.name == label),
             "{:?}",

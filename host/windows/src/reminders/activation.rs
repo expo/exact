@@ -18,6 +18,7 @@ struct Ticket {
 #[derive(Default)]
 struct State {
     file: Option<PathBuf>,
+    received: bool,
     pending: Vec<Post>,
     window: Option<Opener>,
 }
@@ -42,17 +43,19 @@ impl Activation {
         let Inbox { state, ready } = &*self.0;
         let state = state.lock().unwrap();
         let (state, _) = ready
-            .wait_timeout_while(state, limit, |s| s.pending.is_empty())
+            .wait_timeout_while(state, limit, |s| !s.received)
             .unwrap();
         !state.pending.is_empty()
     }
 
-    pub fn connect(&self, window: Opener) {
+    pub fn connect(&self, window: Opener) -> usize {
         let mut state = self.0.state.lock().unwrap();
+        let queued = state.pending.len();
         for click in state.pending.drain(..) {
             click.deliver(&window);
         }
         state.window = Some(window);
+        queued
     }
 
     pub(super) fn change(
@@ -99,12 +102,15 @@ impl Activation {
 
     /// Consume before dispatch. A replay, a replaced post or an unknown button does nothing.
     pub fn press(&self, argument: &str, reply: &str) -> Result<bool, String> {
+        let mut state = self.0.state.lock().unwrap();
+        // A retired ticket also ends the COM launch. The waiter checks pending under this lock.
+        state.received = true;
+        self.0.ready.notify_one();
         let (key, button) = match argument.split_once(':') {
             Some((_, "")) => return Ok(false),
             Some(pair) => pair,
             None => (argument, ""),
         };
-        let mut state = self.0.state.lock().unwrap();
         let file = state.file()?;
         let mut tickets = read(file)?;
         let Some(index) = tickets.iter().position(|t| t.key == key) else {
@@ -120,7 +126,6 @@ impl Activation {
             click.deliver(window);
         } else {
             state.pending.push(click);
-            self.0.ready.notify_one();
         }
         Ok(true)
     }
@@ -179,4 +184,17 @@ fn failed_changes_leave_the_original_post_and_two_receivers_have_one_winner() {
         assert_ne!(press(), other.join().unwrap());
     });
     assert!(!press());
+}
+
+#[test]
+fn a_retired_ticket_finishes_the_launch_without_opening_a_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let active = Activation::default();
+    active.start(dir.path());
+    assert!(!active.press("retired", "").unwrap());
+    let (send, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(active.wait(Duration::from_secs(15)));
+    });
+    assert_eq!(done.recv_timeout(Duration::from_secs(3)), Ok(false));
 }

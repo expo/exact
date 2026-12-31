@@ -66,20 +66,37 @@ impl Registration {
         set(&self.sender, "CustomActivator", &self.clsid)
     }
 
+    fn owns(&self, command: &str) -> bool {
+        if command == self.command {
+            return true;
+        }
+        // Opening the files resolves aliases and respects the directory's case rules.
+        let canonical = |command: &str| {
+            let suffix = format!(r#"" {LAUNCH}"#);
+            let program = command.strip_prefix('"')?.strip_suffix(&suffix)?;
+            std::fs::canonicalize(program).ok()
+        };
+        canonical(command).is_some_and(|path| canonical(&self.command).as_ref() == Some(&path))
+    }
+
     pub fn remove(
         &self,
         read: impl Fn(&str, &str) -> Result<Option<String>, String>,
         mut delete: impl FnMut(&str) -> Result<(), String>,
     ) -> Result<bool, String> {
-        let Some(command) = read(&self.server, "")? else {
+        let command = read(&self.server, "")?;
+        let activator = read(&self.sender, "CustomActivator")?;
+        if command.is_none() && activator.is_none() {
             return Ok(false);
-        };
-        if command != self.command
-            || read(&self.sender, "CustomActivator")?.as_deref() != Some(self.clsid.as_str())
+        }
+        if command.as_deref().is_some_and(|c| !self.owns(c))
+            || activator.as_ref().is_some_and(|id| id != &self.clsid)
         {
             return Err("Another copy owns these reminders. Remove them from that copy.".into());
         }
-        delete(&self.sender)?;
+        if activator.is_some() {
+            delete(&self.sender)?;
+        }
         delete(self.server.rsplit_once('\\').unwrap().0)?;
         Ok(true)
     }
@@ -129,4 +146,44 @@ fn packaged_and_portable_copies_have_distinct_stable_activators() {
     );
     assert_ne!(class(id, true), class(id, false));
     assert_ne!(class(id, false), class("org.example.other", false));
+}
+
+#[test]
+fn the_same_program_can_remove_its_registration_through_an_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("Notes.exe");
+    std::fs::write(&program, []).unwrap();
+    let alias = dir.path().join("notes.exe");
+    #[cfg(unix)]
+    if !alias.exists() {
+        std::os::unix::fs::symlink(&program, &alias).unwrap();
+    }
+    let first = Registration::new("org.example.notes", program.to_str().unwrap());
+    let alias = Registration::new("org.example.notes", alias.to_str().unwrap());
+    assert!(alias
+        .remove(
+            |_, name| Ok(Some(if name.is_empty() {
+                first.command.clone()
+            } else {
+                first.clsid.clone()
+            })),
+            |_| Ok(())
+        )
+        .unwrap());
+}
+
+#[test]
+fn the_sender_can_be_removed_after_its_server_disappears() {
+    let keys = Registration::new("org.example.notes", "Notes.exe");
+    let mut deleted = Vec::new();
+    assert!(keys
+        .remove(
+            |_, name| Ok((name == "CustomActivator").then(|| keys.clsid.clone())),
+            |key| {
+                deleted.push(key.to_owned());
+                Ok(())
+            }
+        )
+        .unwrap());
+    assert!(deleted.contains(&keys.sender));
 }

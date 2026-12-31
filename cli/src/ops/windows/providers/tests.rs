@@ -558,6 +558,20 @@ fn reminders_link_with_the_apps_name_and_icon() {
         "{module}"
     );
 
+    let dismiss = r#"use cancelLocal from "@exact/notifications"
+component App:
+  action clear:
+    cancelLocal(id="note-42")
+  view:
+    button "Clear" press=clear
+"#;
+    fs::write(root.join("app.contract"), dismiss).unwrap();
+    let (stage, manifest) = link("com.example.notes", "", false);
+    assert!(manifest.contains(r#""reminders""#));
+    assert!(!manifest.contains("toast-activation"));
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(!module.contains("with_activation"));
+
     let badge = guide_block("use setAppBadge, clearAppBadge");
     fs::write(root.join("app.contract"), badge).unwrap();
     let (stage, manifest) = link("com.example.notes", "", false);

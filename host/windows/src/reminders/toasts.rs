@@ -1,5 +1,7 @@
 //! Windows supplies the identity of an MSIX. A portable app registers its own.
-use super::{registration::Registration, Activation, Click, Context, Notifier, KEPT, NOT_FOUND};
+#[cfg(feature = "toast-activation")]
+use super::{registration::Registration, Activation};
+use super::{Click, Context, Notifier, KEPT, NOT_FOUND};
 use std::{collections::VecDeque, fs, path::Path, ptr::null_mut, sync::Mutex};
 use windows::{
     core::{Error, Interface, HSTRING},
@@ -20,6 +22,7 @@ pub struct Toasts {
     name: &'static str,
     icon: Option<&'static [u8]>,
     registered: bool,
+    #[cfg(feature = "toast-activation")]
     activation: Option<Activation>,
     /// A toast reports its click only while the program holds it.
     shown: VecDeque<(String, ToastNotification)>,
@@ -74,24 +77,30 @@ fn set(key: &str, field: &str, value: Option<&str>) -> Result<(), String> {
 pub(super) fn package_id() -> Result<Option<String>, String> {
     use windows_sys::Win32::{
         Foundation::{APPMODEL_ERROR_NO_APPLICATION, APPMODEL_ERROR_NO_PACKAGE},
-        Storage::Packaging::Appx::GetCurrentApplicationUserModelId,
+        Storage::Packaging::Appx::{
+            GetCurrentApplicationUserModelId, APPLICATION_USER_MODEL_ID_MAX_LENGTH,
+        },
     };
-    let mut buf = [0u16; 130];
+    let mut buf = [0u16; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize];
     let mut len = buf.len() as u32;
     // SAFETY: len gives the capacity in UTF-16 units, including the terminator.
     match unsafe { GetCurrentApplicationUserModelId(&mut len, buf.as_mut_ptr()) } {
         APPMODEL_ERROR_NO_APPLICATION | APPMODEL_ERROR_NO_PACKAGE => Ok(None),
-        ERROR_SUCCESS => Ok(Some(String::from_utf16_lossy(&buf[..len as usize - 1]))),
+        ERROR_SUCCESS => Ok(Some(String::from_utf16_lossy(
+            &buf[..(len as usize).saturating_sub(1)],
+        ))),
         code => Err(std::io::Error::from_raw_os_error(code as i32).to_string()),
     }
 }
 
+#[cfg(feature = "toast-activation")]
 fn registration(id: &str) -> Result<Registration, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let program = exe.to_str().ok_or("Move the app to a Unicode path.")?;
     Ok(Registration::new(id, program))
 }
 
+#[cfg(any(test, feature = "toast-activation"))]
 fn value(key: &str, field: &str) -> Result<Option<String>, String> {
     let mut buf = vec![0u16; 32768];
     let mut bytes = size_of_val(&buf[..]) as u32;
@@ -116,17 +125,24 @@ fn value(key: &str, field: &str) -> Result<Option<String>, String> {
     )))
 }
 
+#[cfg(feature = "toast-activation")]
 fn install(keys: &Registration) -> Result<(), String> {
     keys.install(|key, field, text| set(key, field, Some(text)))
 }
 
+#[cfg(feature = "toast-activation")]
 fn remove(keys: &Registration) -> Result<bool, String> {
     keys.remove(value, |key| {
         // SAFETY: Each terminated subkey belongs to the registered executable.
-        check(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) })
+        let code = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
+        if code == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        check(code)
     })
 }
 
+#[cfg(feature = "toast-activation")]
 pub fn unregister(id: &str, data: &Path) -> Result<(), String> {
     if package_id()?.is_some() {
         return Err("Uninstall this package through Windows Settings.".into());
@@ -181,11 +197,13 @@ impl Toasts {
             name,
             icon,
             registered: false,
+            #[cfg(feature = "toast-activation")]
             activation: None,
             shown: VecDeque::new(),
         }
     }
 
+    #[cfg(feature = "toast-activation")]
     pub fn with_activation(mut self, activation: Activation) -> Self {
         self.activation = Some(activation);
         self
@@ -215,6 +233,7 @@ impl Toasts {
             self.name,
             icon.as_ref().map(|(file, _)| &**file),
         )?;
+        #[cfg(feature = "toast-activation")]
         if self.activation.is_some() {
             install(&registration(self.id)?)?;
         }
@@ -259,6 +278,7 @@ fn toast(tag: &str, xml: &str, click: Option<Click>) -> windows::core::Result<To
 }
 
 impl Notifier for Toasts {
+    #[cfg(feature = "toast-activation")]
     fn activation(&self) -> Option<Activation> {
         self.activation.clone()
     }
@@ -282,6 +302,7 @@ impl Notifier for Toasts {
         }
         .map_err(failed)?;
         notifier.Show(&toast).map_err(failed)?;
+        #[cfg(feature = "toast-activation")]
         if self.activation.is_some() {
             return Ok(());
         }
@@ -352,6 +373,7 @@ mod tests {
         assert_eq!(read(&key.0, "IconUri"), None);
     }
 
+    #[cfg(feature = "toast-activation")]
     #[test]
     fn only_the_registered_copy_can_remove_the_sender_and_server() {
         let id = format!("org.exact.ToastTest.Remove.{}", std::process::id());
