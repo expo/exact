@@ -88,7 +88,7 @@ pub(super) fn hooks(
     row_hooks.window_scroll = census.list_windows.scroll;
     let list =
         crate::list_window::document_lists(plan).any(|node| crate::page_scroll::hears(plan, &node));
-    row_hooks.page_events = crate::page_scroll::events(
+    row_hooks.page_events = crate::page_scroll::events_with_presenter(
         plan,
         list,
         after_scroll,

@@ -745,12 +745,7 @@ pub(crate) fn runtime_for_plan(
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
-            page_events: crate::page_scroll::events(
-                plan,
-                false,
-                false,
-                crate::output::has_overlay_bindings(plan),
-            ),
+            page_events: crate::page_scroll::events(plan, false, false),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },

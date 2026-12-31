@@ -294,6 +294,19 @@ pub(crate) fn events(
     plan: &exact_plan::Plan,
     list: bool,
     after_scroll: bool,
+) -> Option<(String, String)> {
+    events_with_presenter(
+        plan,
+        list,
+        after_scroll,
+        crate::output::has_overlay_bindings(plan),
+    )
+}
+
+pub(crate) fn events_with_presenter(
+    plan: &exact_plan::Plan,
+    list: bool,
+    after_scroll: bool,
     presenter: bool,
 ) -> Option<(String, String)> {
     let page = sites(plan).any(|(_, node)| hears(plan, &node));
