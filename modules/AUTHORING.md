@@ -4056,7 +4056,7 @@ component App:
 
 ### Read a stream in `app.ts`
 
-On Linux and Windows, `app.ts` can read a stream of the app’s own module with
+On Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
 Contract cannot hold. This module sends binary messages:
 
@@ -4093,6 +4093,20 @@ impl Operations for Provider {
 }
 ```
 
+On the web, put this provider in `modules/link/web/index.mjs`. Each
+`yield` waits for the next read. If you wait for a network reply, pass the
+second argument’s `signal` to `fetch` so closing the page stops the request.
+
+```js
+export async function* packets({room}, {signal}) {
+  for (let i = 0; i < 13 && !signal.aborted; i++) {
+    yield {room, body: new Uint8Array(100).fill(i)};
+  }
+}
+```
+
+Both providers work with the same `app.ts`.
+
 ```ts
 import { packets } from "local/link";
 
@@ -4114,9 +4128,12 @@ and the `on_close` hooks run. The loop ends with the stream, also when no value
 came. If the provider answers with an `Err`, the loop throws an error with that
 text.
 
-One array can have at most 48 MiB, and must fit in the 64 MiB that `app.ts`
-has. A longer one makes the loop throw an error that names the limit, and closes
-the stream. iOS, macOS, Android and the web refuse to build an `app.ts` that
+On Linux and Windows one array can have at most 48 MiB and must fit in the
+64 MiB that `app.ts` has. A longer one makes the loop throw an error that
+names the limit and closes the stream. On the web, a `latest-value` stream
+gives the loop the latest sample for a frame, just as it does for a resource.
+
+iOS, macOS and Android refuse to build an `app.ts` that
 imports a stream, and `exact test` cannot run such a loop.
 
 ### Approve Android library declarations

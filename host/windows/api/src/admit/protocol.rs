@@ -23,16 +23,16 @@ fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> Strin
 }
 
 #[test]
-fn runners_with_different_admission_rules_have_different_protocols() {
-    for extra in ["setMode", "popover panels and submenus"] {
+fn runners_that_lack_a_rule_have_a_different_protocol() {
+    for rule in ["setMode", "hover records", "popover panels and submenus"] {
         let mut earlier = STANDARD.to_vec();
-        earlier.retain(|&rule| rule != extra);
+        earlier.retain(|&entry| entry != rule);
         for runner in [Runner::Plain, Runner::Standard] {
             for decorations in [false, true] {
                 assert_ne!(
                     digest(runner, decorations),
                     runner_digest(runner, &earlier, decorations),
-                    "{extra}"
+                    "{rule}"
                 );
             }
         }
