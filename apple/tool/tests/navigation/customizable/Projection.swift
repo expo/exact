@@ -43,8 +43,15 @@ extension ChromeBarItemsMain {
       bar.style == .editor && bar.customizationIdentifier == "editor" && groups.count == 2,
       "missing editor")
     check(
-      host.sharingBarItem(22, in: window)?.1 === share && host.showsActionItem(22, in: window),
-      "missing visible center anchor")
+      host.currentBarItem(22, in: window, openingMenu: true)?.1 === share,
+      "lost center menu")
+    if #available(iOS 17, *) {
+      check(
+        host.sharingBarItem(22, in: window)?.1 === share && host.showsActionItem(22, in: window),
+        "missing visible center anchor")
+    } else {
+      check(host.sharingBarItem(22, in: window) == nil, "unverified button anchored a popover")
+    }
     project("editor", locked: true)
     check(
       bar.centerWrites == writes && bar.centerItemGroups == groups
@@ -67,17 +74,15 @@ extension ChromeBarItemsMain {
     check(
       bar.style == .editor && bar.customizationIdentifier == "editor"
         && bar.centerItemGroups[0] !== groups[0], "cached items kept a different scope")
-    if #available(iOS 17, *) {
-      // A removed button stays in centerItemGroups without a presentation frame.
-      let printItem = ProjectedBarButton()
-      printItem.owner = page
-      printItem.title = "Print"
-      bar.centerItemGroups.append(
-        printItem.creatingOptionalGroup(
-          customizationIdentifier: "print", isInDefaultCustomization: false))
-      nav.view.layoutIfNeeded()
-      check(bar.anchor(for: printItem) == nil, "absent button still anchors an action")
-    }
+    // A removed button stays in centerItemGroups without a presentation frame.
+    let printItem = ProjectedBarButton()
+    printItem.owner = page
+    printItem.title = "Print"
+    bar.centerItemGroups.append(
+      printItem.creatingOptionalGroup(
+        customizationIdentifier: "print", isInDefaultCustomization: false))
+    nav.view.layoutIfNeeded()
+    check(bar.anchor(for: printItem) == nil, "absent button still anchors an action")
     var browser = header
     browser.title_mode = 4
     scene.chromeItems[22]?.flags = 1 | 3 << 23

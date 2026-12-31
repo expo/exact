@@ -1047,8 +1047,7 @@ fn title_buttons_match_the_release_selector() {
 
 #[test]
 fn customizable_header_publishes_ids_independently_of_the_document() {
-    let mut host = presented(
-        r#"routes nav:
+    let source = r#"routes nav:
   home "/"
 component App:
   state locked = false
@@ -1063,12 +1062,22 @@ component App:
             button "Done" testId="done" toolbarPlacement="pinned-trailing" press=toggle
             button "Share" id="share" testId="open" press=toggle
             button (locked ? "Read" : "Edit") id="筆:2" testId="pen" disabled=locked press=toggle
-"#,
-    );
+            button "Tools" id="tools" testId="tools" popovertarget="palette"
+            button "Options" id="more" testId="more" commandfor="options" command="show-modal"
+          column id="palette" popover="auto"
+          dialog id="options" aria-label="Options"
+"#;
+    let mut host = presented(source);
     let done = host.node("done");
     let (item, spec) = host.scene.row::<ChromeItem>(done).unwrap();
     assert_eq!((item.flags >> 23 & 3, item.flags >> 29 & 1), (1, 0));
     assert_eq!(spec, "4:Done0:0:");
+    for id in ["tools", "more"] {
+        let button = host.node(id);
+        let (item, spec) = host.scene.row::<ChromeItem>(button).unwrap();
+        assert_ne!(item.flags & (1 << 29), 0);
+        assert!(spec.ends_with(&format!("6:editor{}:{id}", id.len())));
+    }
     let pen = host.node("pen");
     for (disabled, title) in [(0, "Edit"), (2, "Read")] {
         let (item, spec) = host.scene.row::<ChromeItem>(pen).unwrap();
@@ -1076,5 +1085,17 @@ component App:
         assert_eq!(spec, &format!("4:{title}0:0:6:editor5:筆:2"));
         assert!(host.apply(&Op::Press("open")).contains("Accepted"));
         host.apply(&Op::Present);
+    }
+    for heading in [
+        r#"h1 "Document""#,
+        r#"h2 "Document" text-align="start""#,
+        r#"h2 "Document" text-align="left""#,
+    ] {
+        let mut page = presented(&source.replace(r#"h2 "Document""#, heading));
+        let share = page.node("open");
+        let item = page.scene.row::<ChromeItem>(share).unwrap().0;
+        let (row, title) = page.scene.row::<Chrome>(item.route).unwrap();
+        assert_eq!(title, "Document");
+        assert_eq!(row.title_mode, 0, "{heading}");
     }
 }

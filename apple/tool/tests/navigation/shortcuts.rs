@@ -200,20 +200,28 @@ fn customizable_navigation_items_follow_the_device_and_document() {
     let swift = root().join("apple/swift");
     let source = dir.path().join("Chrome.swift");
     let scene = dir.path().join("Harness.swift");
-    fs::write(&source, chrome).unwrap();
     fs::write(&scene, harness).unwrap();
+    let custom = dir.path().join("Customization.swift");
+    let editor = include_str!("../../../bar-customization/Customization.swift");
     files.extend([
-        source,
+        source.clone(),
         scene,
         swift.join("ChromeBadge.swift"),
-        swift.join("../bar-customization/Customization.swift"),
+        custom.clone(),
     ]);
-    let bin = dir.path().join("customization");
-    super::compile_swift(
-        &files.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
-        &["TEXT_STYLES", "BUTTON", "ALERTS", "CUSTOMIZATION"],
-        &bin,
-    );
+    let paths = files.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+    let compile = |name: &str, bar: &str, groups: &str| {
+        fs::write(&source, bar).unwrap();
+        fs::write(&custom, groups).unwrap();
+        let bin = dir.path().join(name);
+        super::compile_swift(
+            &paths,
+            &["TEXT_STYLES", "BUTTON", "ALERTS", "CUSTOMIZATION"],
+            &bin,
+        );
+        bin
+    };
+    let bin = compile("customization", &chrome, editor);
     for (model, idiom) in [("iPad", "pad"), ("iPhone 17 Pro", "phone")] {
         let device =
             super::own_simulator::create(Path::new("xcrun"), model).expect("simulator runtime");
@@ -222,5 +230,32 @@ fn customizable_navigation_items_follow_the_device_and_document() {
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains(idiom),
             "{model}: {output:?}"
         );
+        let seed = |from: &str, to: &str, failure: &str| {
+            let mutant = compile("seed", &chrome.replace(from, to), &editor.replace(from, to));
+            let output = super::run_on_sim(&device, &mutant);
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && error.contains(failure),
+                "{from}: {error}"
+            );
+        };
+        if idiom == "pad" {
+            seed(
+                "if bar.customizationIdentifier == scope",
+                "if false",
+                "lost group on permission change",
+            );
+            seed(
+                "if centerContains(self, item, openingMenu: openingMenu)",
+                "if false",
+                "lost center menu",
+            );
+        } else {
+            seed(
+                "guard UIDevice.current.userInterfaceIdiom == .pad",
+                "guard true",
+                "lost ordinary phone actions",
+            );
+        }
     }
 }

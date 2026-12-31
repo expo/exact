@@ -604,7 +604,11 @@ impl Navigation {
             } else {
                 None
             };
-            let title_mode = if let Some(mode) = style {
+            let customization = tree.customization_id(header);
+            // UIKit draws the editor title itself. Keep the ordinary inline title on iPhone.
+            let title_mode = if customization.is_some() {
+                0
+            } else if let Some(mode) = style {
                 mode
             } else if large {
                 1
@@ -671,7 +675,6 @@ impl Navigation {
                     if let Some(list) = shape.segments.filter(|_| TITLE_SEGMENTS) {
                         tree.publish_segments(sides, list, r.node, header);
                     }
-                    let customization = tree.customization_id(header);
                     let title = shape
                         .title_group
                         .filter(|_| crate::bar::TITLE_GROUPS)

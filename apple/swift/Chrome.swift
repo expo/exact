@@ -148,7 +148,7 @@ struct BarGroup: Equatable {
 }
 
 @MainActor @inline(__always) private func centerContains(
-  _: some UINavigationItem, _: UIBarButtonItem
+  _: some UINavigationItem, _: UIBarButtonItem, openingMenu _: Bool
 ) -> Bool { false }
 
 @MainActor private func applyHeaderStyle<T>(_: T, _: UInt32) {}
@@ -174,9 +174,9 @@ extension UINavigationItem {
     }
   }
 
-  func anchor(for item: UIBarButtonItem) -> UIBarButtonItem? {
+  func anchor(for item: UIBarButtonItem, openingMenu: Bool = false) -> UIBarButtonItem? {
     if usesCustomCenter(self) {
-      if centerContains(self, item) { return item }
+      if centerContains(self, item, openingMenu: openingMenu) { return item }
     } else if barPlacementMask != 0,
       centerItemGroups.contains(where: { $0.barButtonItems.contains(item) })
     {
@@ -733,6 +733,12 @@ extension SessionView {
     return hidden
   }
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? {
+    currentBarItem(id, in: window, openingMenu: false)
+  }
+
+  func currentBarItem(_ id: UInt32, in window: UIWindow, openingMenu: Bool) -> (
+    UIViewController, UIBarButtonItem
+  )? {
     guard let item = projectedBarItems[id] as? ProjectedBarButton, let controller = item.owner,
       controller.viewIfLoaded?.window === window,
       let nav = controller.navigationController, nav.topViewController === controller
@@ -744,7 +750,7 @@ extension SessionView {
     let bar = controller.navigationItem
     return barPlacementMask != 0 && bar.pinnedTrailingGroup?.barButtonItems.contains(item) == true
       || barPlacementMask != 0 && projectedOverflow(bar).contains(item)
-      || bar.anchor(for: item) != nil ? (controller, item) : nil
+      || bar.anchor(for: item, openingMenu: openingMenu) != nil ? (controller, item) : nil
   }
 
   var projectedBarItems: [UInt32: UIBarButtonItem] {

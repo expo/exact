@@ -292,6 +292,10 @@ header id="editor" toolbarPlacement="customizable":
 
 Give the header a literal `id` for each arrangement. Reuse it for documents that share the arrangement. Give each button a distinct literal `id` and put it directly in the header. Keep these IDs when you translate a label. [UIKit saves the arrangement](https://developer.apple.com/documentation/uikit/uinavigationitem/customizationidentifier) across launches. Use `disabled` for permissions so the button keeps its place. Pinned and overflow-only actions stay outside the editor.
 
+The title stays inline, even with an `h1` or a leading-aligned `h2`. A button can use `press`, `popovertarget` or `commandfor` with `command="show-modal"`. Include at least one customizable button besides the control named by `navigationBack`. On a pushed route, UIKit uses that control for Back.
+
+On iPadOS 17 and later, a popover can point to a visible button. On iPadOS 16 UIKit does not report the button’s frame, so a popover uses the page as its anchor.
+
 On iPhone the buttons keep their declared positions. For hosts other than iOS, omit `toolbarPlacement="customizable"`. On Mac, use a [window toolbar](platforms/macos.md#let-people-arrange-the-windows-toolbar).
 
 On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.

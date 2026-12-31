@@ -709,3 +709,36 @@ component App:
         refused("ios");
     }
 }
+
+#[test]
+fn customizable_header_counts_invokers_and_keeps_back_separate() {
+    let source = r#"routes nav:
+  home "/":
+    edit "/edit"
+component App:
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationBack="cancel" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header id="editor" toolbarPlacement="customizable":
+            button "Cancel" id="cancel" press=leave
+            h2 "Document"
+            BUTTON
+          dialog id="options" aria-label="Options"
+          column id="tools" popover="auto"
+"#;
+    let path = app("", "", source);
+    let check = |item| {
+        std::fs::write(&path, source.replace("BUTTON", item)).unwrap();
+        contract::compile_path_ported_for_target(&path, "ios")
+    };
+    check(r#"button "Tools" id="show" popovertarget="tools""#).unwrap();
+    check(r#"button "Options" id="open" commandfor="options" command="show-modal""#).unwrap();
+    let errors = check("").err().expect("only the system Back button");
+    assert!(
+        errors.iter().any(|e| e.message.contains("navigationBack")),
+        "{errors:?}"
+    );
+}

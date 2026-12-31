@@ -32,6 +32,7 @@ pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
         Spot::Root,
         Err("no route holds it"),
         Items::None,
+        None,
     );
     // A component used twice is inlined twice: one refusal for its source.
     let mut seen = BTreeSet::new();
@@ -150,6 +151,7 @@ impl Check<'_> {
         node: &Node,
         route: Result<Route<'_>, &'static str>,
         parent: Items,
+        back: Option<&Attr>,
     ) -> Items {
         let Node::Element {
             tag,
@@ -176,8 +178,8 @@ impl Check<'_> {
                     "needs the route's first native header. Move it there or remove the placement."
                 } else if literal(attrs, "id").is_none_or(|s| s.trim().is_empty()) {
                     "needs a stable literal id on the header. Use the same id across documents."
-                } else if !header_bar::customizable(children, self.styles) {
-                    "needs direct action buttons with distinct, nonempty literal ids. Use disabled to change permissions and keep the buttons in the header."
+                } else if !header_bar::customizable(children, self.styles, back) {
+                    "needs direct action buttons with distinct, nonempty literal ids. Include at least one button other than navigationBack, pinned and overflow actions."
                 } else {
                     continue;
                 };
@@ -287,6 +289,7 @@ impl Check<'_> {
         spot: Spot,
         route: Result<Route<'n>, &'static str>,
         items: Items,
+        back: Option<&'n Attr>,
     ) {
         for (index, node) in nodes.iter().enumerate() {
             let first_root = spot == Spot::Root && index == 0;
@@ -303,7 +306,7 @@ impl Check<'_> {
                     Err(why) => (Spot::Deeper, Err(why)),
                 };
                 for list in node.child_lists() {
-                    self.walk(list, place, spot, route, items);
+                    self.walk(list, place, spot, route, items, back);
                 }
                 continue;
             };
@@ -337,13 +340,18 @@ impl Check<'_> {
             } else {
                 route
             };
+            let back = attrs
+                .iter()
+                .rev()
+                .find(|a| a.name == "navigationBack")
+                .or(back);
             let spot = spot.element(first_root, attrs);
             let items = if self.preferences {
-                self.items(node, route, items)
+                self.items(node, route, items, back)
             } else {
                 Items::None
             };
-            self.walk(children, &next, spot, inside, items);
+            self.walk(children, &next, spot, inside, items, back);
         }
     }
 }

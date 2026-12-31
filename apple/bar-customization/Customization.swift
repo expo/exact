@@ -9,14 +9,17 @@ private var groupKey: UnsafeRawPointer {
   objc_getAssociatedObject(bar, groupKey) != nil
 }
 
-@MainActor func centerContains(_ bar: UINavigationItem, _ item: UIBarButtonItem) -> Bool {
+@MainActor func centerContains(
+  _ bar: UINavigationItem, _ item: UIBarButtonItem, openingMenu: Bool
+) -> Bool {
   guard let group = item.buttonGroup, !item.isHidden, !group.isHidden,
     bar.centerItemGroups.contains(group),
     let nav = (item as? ProjectedBarButton)?.owner?.navigationController
   else { return false }
   // Removing an item in the editor leaves both hidden flags clear.
   if #available(iOS 17, *) { return item.frame(in: nav.navigationBar)?.isEmpty == false }
-  return true
+  // On iPadOS 16 only UIKit opening the button's menu confirms it is present.
+  return openingMenu
 }
 
 @MainActor func installBarCustomization(
