@@ -28,7 +28,7 @@ nothing.
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
-| `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
+| `haptic` | Yes | Yes | Yes | Yes | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
@@ -1070,6 +1070,8 @@ component App:
 `"selection"`, `"impact"` (same as `"impact-medium"`), `"impact-light"`,
 `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`,
 `"success"`, `"warning"` or `"error"`.
+
+Linux and Windows accept the command without playing feedback.
 
 On the web, the command calls `navigator.vibrate` if the browser has it.
 Selection and impacts request one pulse, success and warning request two,

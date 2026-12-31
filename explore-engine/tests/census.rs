@@ -16,6 +16,8 @@ const INPUTS: &[(&str, &[&str])] = &[
         "Event",
         &[
             "Back",
+            // Only an authored test answers a screenshot request.
+            "Capture",
             "Clock",
             "ContextMenu",
             "DismissModal",

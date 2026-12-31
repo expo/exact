@@ -285,6 +285,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.list_shift(id)
     }
 
+    /// The first and last rows that a list with `keep-mounted` mounts for its port.
+    #[cfg(not(exact_core_no_std))]
+    pub fn port_rows(&self, node: u32) -> Option<[u32; 2]> {
+        let (session, id) = self.mounted_node(node)?;
+        let [first, last] = session
+            .port_rows(id)?
+            .map(|row| self.view.numbers.held(row));
+        first.zip(last).map(Into::into)
+    }
+
     /// Whether a display goes to the end of this list, or of this sideways scroll once its content
     /// is wider than its box.
     #[cfg(not(exact_core_no_std))]

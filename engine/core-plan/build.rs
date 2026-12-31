@@ -515,8 +515,10 @@ fn main() {
         println!("cargo:rustc-cfg=exact_window_rotors");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_selection");
+        println!("cargo:rustc-cfg=exact_list_primary");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
