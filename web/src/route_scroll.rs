@@ -506,7 +506,7 @@ pub(crate) fn scroll_session(
     let (runtime, capture, restore, commit) = if !places {
         (
             String::new(),
-            format!("{SAVE}({FOCUS});"),
+            format!("{SAVE}({FOCUS});}}"),
             "",
             "if(published&&moved&&traversing!==true/*native-pop{*/&&!target/*}else{*//*}native-pop*/)scrollTo({left:0,top:0,behavior:'instant'});",
         )
@@ -572,27 +572,26 @@ pub(crate) fn scroll_session(
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::page_scroll::session(plan, &crate::routes::session_template()?),
-        r#"function routeCapture(/*startup{*/event/*}else{*//*capture-event{*/event/*}else{*//*}capture-event*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*/||/*native-pop{*//*wide-lookup{*/pending&&event||/*}else{*//*}wide-lookup*/!pending&&/*}else{*//*}native-pop*/routeAddress()!==routeTop()[2])return;
+        r#"function routeCapture(/*startup{*/event/*}else{*//*capture-event{*/event/*}else{*//*}capture-event*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*/||/*native-pop{*/pending&&event||!pending&&/*}else{*//*}native-pop*/routeAddress()!==routeTop()[2])return;
 "#,
         pick(slide, "if(slideUpdate?.arrival)return;"),
         // A dialog outside the visit can be gone when the person comes back.
         "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=/*page-dialog{*/routeDialog()?[]:/*}else{*//*}page-dialog*/routePath(node);",
         // The browser omits symbol keys when it copies a visit into history.
         "/*native-pop{*/if(pending)return pending.opener=focus.length&&{focus};/*}else{*//*}native-pop*/",
-        pick(!places, "if(!focus.length)return;"),
-        "/*native-pop{*//*route-scroll{*/if(focus.length){/*}else{*//*}route-scroll*/
-          routeTop()[opener]=navigation.traverseTo?null:{focus};
-        /*route-scroll{*/}/*}else{*//*}route-scroll*//*}else{*//*}native-pop*/",
+        pick(!places || native, "if(focus.length){"),
+        pick(native, "routeTop()[opener]=navigation.traverseTo?null:{focus};"),
+        pick(places && native, "}"),
         &capture,
         r#"}
 /*page-dialog{*/const routeDialog=()=>r.querySelector(':is(dialog,[role$=dialog]):focus-within:not([/*frame*/],[/*frame*/] *)');
 /*}else{*//*}page-dialog*//*headings{*//*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*//*}else{*//*}headings*/
 function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||{};/*}else{*//*}native-pop*//*page-dialog{*/if(routeDialog())return;/*}else{*//*}page-dialog*//*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.tabIndex=-1;}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/}
-function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}route-scroll*//*}else{*//*}continuation*//*native-pop{*/request/*}else{*//*}native-pop*/){/*native-pop{*/if(!request)/*}else{*//*}native-pop*/routeRefocus(/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/());"#,
+/*inline-focus{*//*}else{*/function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}route-scroll*//*}else{*//*}continuation*//*native-pop{*/request/*}else{*//*}native-pop*/){/*native-pop{*/if(!request)/*}else{*//*}native-pop*/routeRefocus(/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/());"#,
         pick(direct, "if(r.isConnected&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,
         if retained { "routeScrollConfirm(false,routeTop());" } else { "" },
-        "}\n",
+        "}/*}inline-focus*/\n",
         &runtime,
         &select_template(include_str!("route-focus.js"), "scroll-task", task),
         &crate::page_scroll::session(plan, include_str!("route-commit.js")),
@@ -624,10 +623,8 @@ function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}r
     let source = select_template(&source, "opened", opened);
     let source = select_template(&source, "route-scroll", places);
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
-    // A late navigate event would walk the rows again after Back focused the opener.
-    let wide = single && repeats;
-    let source = select_template(&source, "capture-event", shell_travel || native && wide);
-    let source = select_template(&source, "wide-lookup", wide);
+    let source = select_template(&source, "capture-event", shell_travel || native);
+    let source = select_template(&source, "wide-lookup", single && repeats);
     let source = select_template(&source, "page-parts", repeats && names_parts);
     let source = select_template(&source, "stack-hash", plan.facts.route_options.stack_hash);
     let source = select_template(&source, "split-decl", columns);

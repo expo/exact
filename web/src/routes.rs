@@ -247,6 +247,11 @@ pub(crate) fn external_return(plan: &Plan) -> Option<String> {
         .map(|test| format!(r"if(typeof r==='string'&&!/\p{{Cc}}/u.test(r)&&{test}(r))return r;"))
 }
 
+// An embedded app can navigate to an earlier page without an authored Back.
+fn native_pop(plan: &Plan) -> bool {
+    operations(plan).shorten || plan.facts.development || one_document(plan)
+}
+
 fn navigation_helpers(
     plan: &Plan,
     scroll: bool,
@@ -258,6 +263,7 @@ fn navigation_helpers(
     let authored = has_navigate_handler(plan);
     let options = &plan.facts.route_options;
     let prepares = deferred && crate::regions::redirects(plan);
+    let links = has_href(plan) || options.embedded;
     let returns = authored && options.client_shell && plan.route_guards.is_empty();
     let choices = [
         ("page-fade", options.page_fade),
@@ -282,6 +288,8 @@ fn navigation_helpers(
         ("literal-region", literal_regions),
         ("tx-split", plan.facts.tx_split),
         ("deferred", deferred),
+        // The link's handler runs after the new entry releases a pending Back.
+        ("back-link", links && native_pop(plan)),
     ];
     let mut js = crate::bindings::hooks(
         select(include_str!("route-links.js"), &choices).trim_end(),
@@ -304,7 +312,7 @@ fn navigation_helpers(
     js.push_script(&select(include_str!("route-intercept.js"), &choices));
     js.push_str(choose(
         deferred,
-        "\nreturn true;};\nregionListen(navigation,'navigate',event=>{if(!regionLink(event))routeCapture();});\n",
+        "\nreturn true;};\nregionListen(navigation,'navigate',event=>{if(!regionLink(event))routeCapture(event);});\n",
         "\n});\n",
     ));
     Ok(js)
@@ -1046,8 +1054,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let fallback = plan.routes.iter().any(|r| r.notfound);
     let redo = plan.routes.len() > 1 || fallback || parameterized || !plan.query_params.is_empty();
     let ops = operations(plan);
-    // `navigate(url)` of an embedded app can return to a page below without any action.
-    let native = ops.shorten || plan.facts.development || one_document(plan);
+    let native = native_pop(plan);
     let routed_input = input(plan);
     let task = redo || routed_input || ops.store;
     let carry = routed_input || ops.store && ops.shorten;
@@ -1185,6 +1192,10 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // A pending request has no state for the next Back. Look up its new destination only
     // if it is still on screen at the end of the task.
     let source = select_template(&source, "native-pop", native);
+    // Only the browser traversal restores focus when no module, slide or scroller can delay it.
+    let deferred = options.data_module || options.has_continuation || plan.facts.tx_split;
+    let inline = !deferred && !plan.facts.route_options.slide && !crate::route_scroll::places(plan);
+    let source = select_template(&source, "inline-focus", inline);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
     let source = select_template(&source, "development", plan.facts.development);

@@ -789,7 +789,18 @@ ${secret ? '            input type="password" autocomplete="new-password" aria-l
           await show('Open', 'detail');
           await leave('detail');
           await filter.focus();
+          // The late navigate event belongs to the child. It must not read the parent's path.
+          const reads = await filter.evaluateHandle(node => {
+            const get = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'dataset').get;
+            let count = 0;
+            Object.defineProperty(node, 'dataset', {configurable: true, get() {
+              count++;
+              return get.call(this);
+            }});
+            return () => { delete node.dataset; return count; };
+          });
           expect(await arrive()).toBe('Filter');
+          expect(await reads.evaluate(finish => finish())).toBe(0);
           await page.keyboard.type('x');
           expect(await filter.inputValue()).toBe('x');
           await filter.fill('');
@@ -907,9 +918,11 @@ component App:
         column navigationKey=\`\${e.id}\`:
           h1 \`Page \${e.name}\`
           button "Back" press=leave
+          if e.name == "home":
+            link "Sale" href="/offers"
           for name in ["Product", "Another"] key=name:
             button name press=show("/product")
-${secret ? '      input type="password" autocomplete="new-password" aria-label="Secret"' : ''}
+${secret ? '      scroll height=80:\n        text "More" height=160\n      input type="password" autocomplete="new-password" aria-label="Secret"' : ''}
 `, cli));
     for (const site of sites) expect(site.ok, JSON.stringify(site.findings)).toBe(true);
   }, 120000);
@@ -969,6 +982,20 @@ ${secret ? '      input type="password" autocomplete="new-password" aria-label="
         expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Another');
         await page.evaluate(() => self.arrive());
         await at('/');
+        // An intercepted link changes the browser entry before the app handles it.
+        const sale = async () => {
+          await page.getByRole('link', {name: 'Sale'}).press('Enter');
+          await at('/offers');
+          await press('Back');
+          expect(await page.evaluate(focusedName)).toBe('Sale');
+        };
+        await sale();
+        await press('Product');
+        await press('Back');
+        expect(await page.evaluate(focusedName)).toBe('Product');
+        await sale();
+        await page.evaluate(() => self.arrive());
+        expect(await page.evaluate(focusedName)).toBe('Sale');
         expect(errors).toEqual([]);
       });
     } finally { await browser.close(); }
