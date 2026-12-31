@@ -1402,6 +1402,7 @@ MainActor.assumeIsolated {{ runProbe() }}
                 "/../transform/PanDirections.swift"
             ),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/BoxList.swift"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../tilt/BoxTilt.swift"),
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../transform/ListTransition.swift"

@@ -284,9 +284,17 @@ fn local(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
     !m.live && plan.str(m.package).starts_with("local/")
 }
 
-/// Whether TypeScript can make this call while it answers a source.
+/// Whether app code (TypeScript or compiled) can call or subscribe to this module row.
 fn imported(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
-    m.send && (local(plan, m) || !m.live && plan.str(m.package).starts_with("@exact/"))
+    let pkg = plan.str(m.package);
+    if m.send {
+        return local(plan, m) || pkg.starts_with("@exact/");
+    }
+    if m.live && (pkg.starts_with("@exact/") || pkg.starts_with("local/")) {
+        let source = plan.str(plan.source(m.source).name);
+        return !plan.resources.iter().any(|r| plan.str(r.source) == source);
+    }
+    false
 }
 
 pub(super) fn imported_modules(

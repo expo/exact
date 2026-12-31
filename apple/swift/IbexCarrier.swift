@@ -63,7 +63,25 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   }
 
   @MainActor func pump(_ session: UnsafeMutableRawPointer) -> Bool {
-    withWorker(start: true) { exact_mac_calls_pump($0.raw, session) } ?? false
+    withWorker(start: true) { worker in
+      let ok = exact_mac_calls_pump(worker.raw, session)
+      if ok {
+        worker.scheduleStreamFrame { [weak self] in
+          guard let self, let owner = self.owner, Self.attached(to: owner) === self,
+            let session = owner.session
+          else { return false }
+          let outcome = self.withWorker(start: false) { w -> (Bool, Bool) in
+            let flushed = pumpLibraryStreamFrame(w.raw, session)
+            return (flushed, flushed && hasPendingLibraryLatestStream(w.raw))
+          }
+          guard let (flushed, more) = outcome, flushed else { return false }
+          owner.take()
+          return more
+            || (self.withWorker(start: false) { hasPendingLibraryLatestStream($0.raw) } ?? false)
+        }
+      }
+      return ok
+    } ?? false
   }
 
   // After a reload a prompt can be the first use. Its completion must never start a worker.

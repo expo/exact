@@ -107,6 +107,11 @@ const MACOS: &[&str] = &[
     "windowFrameTextColor",
 ];
 
+/// The only class methods an Apple colour lookup may call.
+pub fn apple_class_colours(mac: bool) -> impl Iterator<Item = &'static str> {
+    COMMON.iter().chain(if mac { MACOS } else { IOS }).copied()
+}
+
 /// Check a syntactically valid platform name. Asset catalogues belong to the app.
 pub(crate) fn refusal(host: &str, name: &str) -> Option<String> {
     let (class, extra, other, other_host) = match host {

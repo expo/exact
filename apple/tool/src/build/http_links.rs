@@ -85,6 +85,17 @@ pub const LIBRARY_SERVICES_STUB: &str = "\
 @inline(__always) func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? { NSNull() }\n\
 @inline(__always) func closeLibraryServices(_ services: AnyObject?) {}\n";
 
+pub const LIBRARY_STREAMS_STUB: &str = "\
+@inline(__always) func makeLibraryStreamPacer(_ presenter: AnyObject?) -> AnyObject? { nil }\n\
+@inline(__always) func scheduleLibraryStreamFrame(_ pacer: AnyObject?, _ worker: UnsafeMutableRawPointer, _ flush: @escaping @MainActor () -> Bool) {}\n\
+@inline(__always) func cancelLibraryStreamFrame(_ pacer: AnyObject?) {}\n\
+@inline(__always) func pumpLibraryStreamFrame(_ worker: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer) -> Bool { true }\n\
+@inline(__always) func hasPendingLibraryLatestStream(_ worker: UnsafeMutableRawPointer) -> Bool { false }\n";
+
+pub const LIBRARY_STREAMS_HEADER: &str = "\
+bool exact_mac_calls_has_pending_latest(void *);\n\
+bool exact_mac_calls_pump_frame(void *, void *);\n";
+
 pub const LIBRARY_BG_OP_STUB: &str = "\
 @inline(__always) func exactLibraryBackgroundOp(_ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String, _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool) -> String? { \"Add background_tasks to app.json to schedule background work\" }\n";
 
@@ -100,6 +111,7 @@ typedef struct ExactAppleServicesHooks {\n\
   bool (*open_picked)(void *, const uint8_t *, size_t, bool, uint64_t *, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
   void (*release_picked)(void *, uint64_t);\n\
   bool (*bg_op)(void *, uint8_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, int64_t, bool, bool, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
+  void (*platform_main)(void *, void *, void (*)(void *, uint8_t, const void *, const void *, const void *, const void *), void (*)(void *), void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
 } ExactAppleServicesHooks;\n\
 typedef struct ExactAppleFolders {\n\
   const uint8_t *data; size_t data_len;\n\

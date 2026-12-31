@@ -192,6 +192,16 @@ impl Loader<'_, '_> {
         ) {
             issues.add("contract-module-target-unsupported", "/dataActor", reason);
         }
+        if matches!(target, Some("ios" | "macos"))
+            && !manifest.data_actor().is_empty()
+            && crate::delivery_file(app_root).exists()
+        {
+            issues.add(
+                "contract-module-target-unsupported",
+                "/dataActor",
+                "Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.",
+            );
+        }
         if let Some(host) =
             target.filter(|h| *h != "ios" && manifest.json.get("controls").is_some())
         {
@@ -671,6 +681,11 @@ impl Loader<'_, '_> {
         }
         if let Some(module) = data_module.filter(|_| primary) {
             if let Err(errors) = self.load_data_packages(module, target, Some(manifest)) {
+                self.edge_errors.extend(errors);
+            }
+        }
+        if primary {
+            if let Err(errors) = self.load_compiled_packages(target) {
                 self.edge_errors.extend(errors);
             }
         }

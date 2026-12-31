@@ -402,11 +402,12 @@ fn author_static_translate_requires_a_zero_z_offset() {
 fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [link, listbox, label, disclosure] = blocks(&reference, "contract")
+    let [link, list, listbox, label, disclosure] = blocks(&reference, "contract")
         .try_into()
-        .expect("the link, listbox, label and disclosure examples in the element reference");
+        .expect("the link, list, listbox, label and disclosure examples in the element reference");
     let markdown = guide();
     let manifest = blocks(&markdown, "json")[0];
+    checked_site(manifest, list, false).unwrap();
     checked_site(manifest, label, false).unwrap();
     let section = checked_site(manifest, disclosure, false).unwrap();
     contains(

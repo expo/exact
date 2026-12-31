@@ -734,7 +734,8 @@ class GestureController(
         val rw = ceil(wPx).toInt().coerceAtLeast(1)
         val rh = ceil(hPx).toInt().coerceAtLeast(1)
         val hw = canvas.isHardwareAccelerated
-        if (overlayCapturedRowId != liftedOriginRowId || overlayCapturedW != rw || overlayCapturedH != rh) {
+        // The uniform renderer has the row's tiles some frames after the row is lifted.
+        if (UNIFORM || overlayCapturedRowId != liftedOriginRowId || overlayCapturedW != rw || overlayCapturedH != rh) {
             val src = scene.nodes[liftedOriginRowId]
             if (src != null) {
                 if (hw) {

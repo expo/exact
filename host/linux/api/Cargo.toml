@@ -9,7 +9,8 @@ publish = false
 picture-cache = []
 # Reduce a large JPEG while it decodes. Only a program that reads photos links it.
 local-photos = ["dep:jpeg-decoder"]
-commands = []
+commands = ["field-decorations"]
+field-decorations = []
 # With `commands`, admit `openURL` in an app without an `iframe`.
 web-links = ["exact-core-plan/web-links"]
 # With `commands` or `providers`, admit menus in a window that shows a collection.
@@ -83,6 +84,6 @@ zune-jpeg = "0.5.15"
 sha2 = "0.10"
 
 [dev-dependencies]
-exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "queries", "videos"] }
+exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "queries", "signed-live", "signed-updates", "videos"] }
 contract = { path = "../../../contract/cli" }
 tempfile = "3"

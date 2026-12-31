@@ -556,6 +556,7 @@ fn specialize_app_code(
                 format!("app-{}", lang.id())
             };
             let m = code::build_code_module(
+                Some(app),
                 compiled,
                 used,
                 offered,
@@ -691,6 +692,7 @@ fn specialize_app_code(
                 format!("app-{}", lang.id())
             };
             let m = code::build_code_module(
+                Some(app),
                 compiled,
                 used,
                 offered,
@@ -775,6 +777,7 @@ fn specialize_app_code(
             .find_map(|(l, c)| (*l == *lang).then(|| c.clone()))
             .expect("compiled above");
         let m = code::build_code_module(
+            Some(app),
             compiled,
             used,
             offered,
