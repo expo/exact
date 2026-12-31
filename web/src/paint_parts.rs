@@ -61,6 +61,25 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
     else {
         return Ok(());
     };
+    if property == "font-size" {
+        let size =
+            contract_lower::dataset::hint_size(value).ok_or_else(|| format!("invalid {part}"))?;
+        let size = crate::projection::styles::comparison_css(
+            plan,
+            exact_kernel_style::StyleId::FontSize,
+            size,
+        )?;
+        let mut rules = plan.facts.part_rules.borrow_mut();
+        let field = format!("[{name}=\"{value}\"]");
+        // WebKit refreshes a fixed-size field's hint on a root resize only if an
+        // inherited length changes on the field. Table spacing has no effect on a
+        // text control and works in shadow roots, where @property is ignored.
+        if size.contains("rem") {
+            rules.insert(format!("{field}{{border-spacing:1rem}}"));
+        }
+        rules.insert(format!("{field}::placeholder{{font-size:{size}}}"));
+        return Ok(());
+    }
     if !contract_lower::dataset::part_value(property, value) {
         return Err(format!("invalid {part}"));
     }

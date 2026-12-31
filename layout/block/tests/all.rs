@@ -23,6 +23,7 @@ mod inline_edits;
 mod inline_repairs;
 mod measured_leaves;
 mod placed_reads;
+mod plain_text;
 mod prepared_cache;
 mod ratio_sizing;
 mod scroll_containers;

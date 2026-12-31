@@ -8,27 +8,20 @@ use exact_app::{files, secrets, Error};
 use exact_library_session::NoNetwork;
 use exact_service_files::AppFolders;
 use exact_service_secrets::native::{NativeSecretStore, SecretOptions};
+use std::cell::RefCell;
+use std::io::Read;
+use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[test]
 fn windowless_background_and_press_handlers_have_services_budget_expiration_and_seeded_faults() {
-    static HANG_STARTED: OnceLock<Mutex<Option<Arc<(Mutex<bool>, Condvar)>>>> = OnceLock::new();
-    static APP_DROPPED: OnceLock<Mutex<Option<Arc<(Mutex<bool>, Condvar)>>>> = OnceLock::new();
-
+    /// A handler that never answers connects to the address in its first argument. The app holds
+    /// the connection, which ends when the app is dropped.
     #[derive(Default)]
-    struct WindowlessApp;
-
-    impl Drop for WindowlessApp {
-        fn drop(&mut self) {
-            if let Some(cell) = APP_DROPPED.get() {
-                if let Some(gate) = cell.lock().unwrap().as_ref() {
-                    *gate.0.lock().unwrap() = true;
-                    gate.1.notify_all();
-                }
-            }
-        }
+    struct WindowlessApp {
+        watched: RefCell<Option<TcpStream>>,
     }
 
     impl exact_app::__private::App for WindowlessApp {
@@ -85,13 +78,9 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
                         ))
                         .into())
                     }
-                    ("bgHang", []) | ("pressHang", [_, _, _]) => {
-                        if let Some(cell) = HANG_STARTED.get() {
-                            if let Some(gate) = cell.lock().unwrap().as_ref() {
-                                *gate.0.lock().unwrap() = true;
-                                gate.1.notify_all();
-                            }
-                        }
+                    ("bgHang", [address]) | ("pressHang", [address, _, _]) => {
+                        let stream = TcpStream::connect(address.text().unwrap()).unwrap();
+                        *self.watched.borrow_mut() = Some(stream);
                         std::future::pending::<()>().await;
                         unreachable!()
                     }
@@ -102,20 +91,18 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
     }
 
     unsafe extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
-        static LIB: OnceLock<abi::Library> = OnceLock::new();
-        LIB.get_or_init(|| {
-            exact_app::__private::library::<WindowlessApp>(
-                exact_app::__private::exports(&[
-                    "bgSleep",
-                    "pressSleep",
-                    "bgSecretFile",
-                    "pressSecretFile",
-                    "bgHang",
-                    "pressHang",
-                ]),
-                &[],
-            )
-        })
+        // The host keeps the library for as long as the process runs.
+        Box::leak(Box::new(exact_app::__private::library::<WindowlessApp>(
+            exact_app::__private::exports(&[
+                "bgSleep",
+                "pressSleep",
+                "bgSecretFile",
+                "pressSecretFile",
+                "bgHang",
+                "pressHang",
+            ]),
+            &[],
+        )))
     }
 
     let tmp = tempfile::tempdir().unwrap();
@@ -218,93 +205,55 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
         assert_eq!(Value::from_bytes(ans.bytes()).unwrap().as_str(), Some(want));
     }
 
-    // 3. Both handler kinds stop at the time budget AND at OS expiration, releasing their thread.
+    // 3. Both handler kinds stop at the time budget and at an OS expiration. Each stop drops the
+    // app, which ends its connection.
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap().to_string();
+    let listed = |words: &[&str]| {
+        let words = words.iter().map(|word| Value::from(*word));
+        Value::list(words.collect()).to_bytes()
+    };
     for (handler, args) in [
-        ("bgHang", empty_args.as_slice()),
-        ("pressHang", press_args.as_slice()),
+        ("bgHang", listed(&[&address])),
+        ("pressHang", listed(&[&address, "tap", "go"])),
     ] {
-        // 3a. Budget stop + carrier thread release.
-        let dropped = Arc::new((Mutex::new(false), Condvar::new()));
-        *APP_DROPPED.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(dropped.clone());
-        let t0 = Instant::now();
-        let outcome = run_apple_background(
-            &libraries,
-            Some(&plan),
-            handler,
-            args,
-            Duration::from_millis(40),
-            None,
-            &config,
-            None,
-        )
-        .unwrap();
-        assert!(outcome.is_err(), "{handler} must stop at budget");
-        assert!(
-            t0.elapsed() < Duration::from_secs(2),
-            "{handler} budget stop took {:?}",
-            t0.elapsed()
-        );
-        let guard = dropped.0.lock().unwrap();
-        let (guard, _) = dropped
-            .1
-            .wait_timeout_while(guard, Duration::from_secs(2), |d| !*d)
+        for expires in [false, true] {
+            let cancel = BackgroundCancel::new();
+            let connections = server.try_clone().unwrap();
+            let expiration = expires.then(|| cancel.clone());
+            let watcher = std::thread::spawn(move || {
+                let (stream, _) = connections.accept().unwrap();
+                if let Some(cancel) = expiration {
+                    cancel.cancel();
+                }
+                stream
+            });
+            let begun = Instant::now();
+            let outcome = run_apple_background(
+                &libraries,
+                Some(&plan),
+                handler,
+                &args,
+                Duration::from_secs(if expires { 10 } else { 1 }),
+                expires.then_some(cancel),
+                &config,
+                None,
+            )
             .unwrap();
-        assert!(
-            *guard,
-            "{handler} carrier thread was not released on budget stop"
-        );
-
-        // 3b. Expiration cancel stop + carrier thread release.
-        let dropped = Arc::new((Mutex::new(false), Condvar::new()));
-        let started = Arc::new((Mutex::new(false), Condvar::new()));
-        *APP_DROPPED.get().unwrap().lock().unwrap() = Some(dropped.clone());
-        *HANG_STARTED
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-            .unwrap() = Some(started.clone());
-        let cancel = BackgroundCancel::new();
-        let cancel_bg = cancel.clone();
-        let started_t = started.clone();
-        let canceller = std::thread::spawn(move || {
-            let g = started_t.0.lock().unwrap();
-            let (g, _) = started_t
-                .1
-                .wait_timeout_while(g, Duration::from_secs(2), |s| !*s)
+            assert!(outcome.is_err(), "{handler} must stop, expires={expires}");
+            assert!(
+                begun.elapsed() < Duration::from_secs(5),
+                "{handler} took {:?}, expires={expires}",
+                begun.elapsed()
+            );
+            let mut stream = watcher.join().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
-            assert!(*g, "{handler} did not start");
-            cancel_bg.cancel();
-        });
-        let t0 = Instant::now();
-        let outcome = run_apple_background(
-            &libraries,
-            Some(&plan),
-            handler,
-            args,
-            Duration::from_secs(10),
-            Some(cancel),
-            &config,
-            None,
-        )
-        .unwrap();
-        canceller.join().unwrap();
-        assert!(outcome.is_err(), "{handler} must stop on expiration");
-        assert!(
-            t0.elapsed() < Duration::from_secs(2),
-            "{handler} expiration stop took {:?}",
-            t0.elapsed()
-        );
-        let guard = dropped.0.lock().unwrap();
-        let (guard, _) = dropped
-            .1
-            .wait_timeout_while(guard, Duration::from_secs(2), |d| !*d)
-            .unwrap();
-        assert!(
-            *guard,
-            "{handler} carrier thread was not released on expiration"
-        );
+            let ended = stream.read(&mut [0]);
+            assert_eq!(ended.unwrap(), 0, "{handler} must release its app");
+        }
     }
-    *APP_DROPPED.get().unwrap().lock().unwrap() = None;
-    *HANG_STARTED.get().unwrap().lock().unwrap() = None;
 
     // 4. W1 seeded faults:
     // 4a. Running without services (as the deleted `library_background.rs` did) fails both

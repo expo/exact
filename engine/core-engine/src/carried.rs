@@ -1324,12 +1324,18 @@ fn speaks_hint(kind: exact_scene::Kind, role: u32) -> bool {
 
 #[cfg(all(exact_access_options, not(exact_host_appkit)))]
 pub(super) fn places_touch(set: &dyn Set) -> bool {
-    column_text(set, PropId::AccessibilityActivationPoint).is_some()
+    [
+        PropId::AccessibilityActivationPoint,
+        PropId::AccessibilityDragPoints,
+        PropId::AccessibilityDropPoints,
+    ]
+    .into_iter()
+    .any(|id| column_text(set, id).is_some())
 }
 
 /// What a screen reader takes beside the advice, which it follows: the names for Voice
-/// Control, where a touch of VoiceOver starts, then the value of a button. The point is a
-/// share of the width and an offset, then the same of the height. U+0001 stands before each
+/// Control, the activation point and named drag locations, then the value of a button. Each
+/// point has a share and an offset for each axis. U+0001 stands before each
 /// part. A written value has its part even if it is empty, so that a host clears the last one.
 #[cfg(exact_access_options)]
 pub(super) fn access_options(
@@ -1348,14 +1354,29 @@ pub(super) fn access_options(
     let point = text(PropId::AccessibilityActivationPoint)?;
     let point = exact_schema::activation_point::parse(&point);
     let valued = set.is_some_and(|s| column_text(s, PropId::AccessibilityValue).is_some());
-    if labels.is_empty() && point.is_none() && !valued {
+    let drags = text(PropId::AccessibilityDragPoints)?;
+    let drops = text(PropId::AccessibilityDropPoints)?;
+    let mut locations = [("drag", &drags), ("drop", &drops)]
+        .into_iter()
+        .flat_map(|(kind, list)| {
+            list.split(';')
+                .filter_map(exact_schema::activation_point::named)
+                .map(move |location| (kind, location))
+        })
+        .peekable();
+    let has_locations = locations.peek().is_some();
+    if labels.is_empty() && point.is_none() && !valued && !has_locations {
         return Ok(advice);
     }
     let mut row = advice.unwrap_or_default() + "\u{1}" + &labels;
     if let Some([x, y]) = point {
         row += &format!("\u{1}{} {} {} {}", x.0, x.1, y.0, y.1);
-    } else if valued {
+    } else if valued || has_locations {
         row.push('\u{1}');
+    }
+    // Each named location follows the activation point on its own line.
+    for (kind, ([x, y], name)) in locations {
+        row += &format!("\n{kind} {} {} {} {} {name}", x.0, x.1, y.0, y.1);
     }
     if valued {
         row.push('\u{1}');

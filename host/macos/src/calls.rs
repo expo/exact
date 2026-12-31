@@ -308,7 +308,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
         selected.worker_engine => ["bool exact_worker_settled(void *, bool);\n"];
         presses => ["uint32_t exact_worker_take_dropped_presses(void *, bool);\n"];
         calls => [r#"bool exact_mac_calls_idle(void *);
-void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
+void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
 void exact_mac_calls_close(void *);
 "#];
     }

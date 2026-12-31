@@ -405,6 +405,8 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         &mut |_, _, _| false,
         quads,
         &|_| Effect::default(),
+        #[cfg(feature = "motion-ends")]
+        &[],
         reuse,
         None,
     );
@@ -484,7 +486,10 @@ pub struct View<'a> {
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
     #[cfg(feature = "artwork")]
-    pub artwork: Option<&'a crate::host::artwork::Artwork>,
+    pub artwork: Option<(
+        &'a crate::host::artwork::Artwork,
+        &'a crate::host::artwork::Drawings,
+    )>,
     /// The box that holds the topmost alert's buttons.
     #[cfg(feature = "dialogs")]
     pub actions: Option<u32>,
@@ -545,29 +550,6 @@ pub struct Surface {
 /// Paint the current view into a CPU frame with the platform's label painter.
 pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native) -> Painted {
     paint_surface(view, Some(surface), native)
-}
-
-fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Native) -> Painted {
-    let palette = Palette {
-        dark: surface.is_some_and(|s| s.dark),
-        ..Palette::default()
-    };
-    paint_with::<false>(
-        view,
-        #[cfg(feature = "smooth-view-pictures")]
-        crate::frame::Sampling::Smooth,
-        #[cfg(not(feature = "smooth-view-pictures"))]
-        Default::default(),
-        &Navigation::read(view.snapshot, view.companion, palette),
-        palette,
-        None,
-        Vec::new(),
-        native,
-        None,
-        &|_| Effect::default(),
-        None,
-        surface,
-    )
 }
 
 /// The whole pixels in which layout measured the lines of a label `width` pixels wide. Its
@@ -722,6 +704,7 @@ fn node<'scene, const HARDWARE: bool>(
     batch: &mut Option<&mut Vec<Quad>>,
     index: &std::cell::OnceCell<paint_scene::Index<'scene>>,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'scene Paint>),
+    #[cfg(feature = "motion-ends")] exits: &[crate::host::motion::exits::Leaving],
     previous: Option<&Painted>,
 ) {
     let snapshot = view.snapshot;
@@ -930,7 +913,7 @@ fn node<'scene, const HARDWARE: bool>(
         let (mut iw, mut ih) = (picture.width.into(), picture.height.into());
         // The file gives the size, which can have more pixels than the picture.
         #[cfg(feature = "artwork")]
-        if let Some((artwork, source)) = view.artwork.zip(source) {
+        if let Some(((artwork, _), source)) = view.artwork.zip(source) {
             if let Some(Ok((w, h))) = artwork.artist.borrow_mut().outcome(source) {
                 (iw, ih) = (w.into(), h.into());
             }
@@ -1203,9 +1186,13 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
     }
+    #[cfg(feature = "motion-ends")]
+    let leaving = exits.iter().any(|l| l.parent == id);
+    #[cfg(not(feature = "motion-ends"))]
+    let leaving = false;
     if !kind.drawn_by_role()
         && !composed
-        && (!item.children.is_empty() || record.flags & flag::SCROLLS != 0)
+        && (leaving || !item.children.is_empty() || record.flags & flag::SCROLLS != 0)
     {
         let mut below = Inherited {
             palette,
@@ -1330,8 +1317,26 @@ fn node<'scene, const HARDWARE: bool>(
                 continue;
             };
             node::<HARDWARE>(
-                view, out, child, from, false, navigation, native, batch, index, sample, None,
+                view,
+                out,
+                child,
+                from,
+                false,
+                navigation,
+                native,
+                batch,
+                index,
+                sample,
+                #[cfg(feature = "motion-ends")]
+                exits,
+                None,
             );
+        }
+        #[cfg(feature = "motion-ends")]
+        if leaving {
+            for l in exits.iter().filter(|l| l.parent == id) {
+                draw_exit::<HARDWARE>(view, out, l, below, native, batch);
+            }
         }
         #[cfg(feature = "poses")]
         if let Some(targets) = rounded {
