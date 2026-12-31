@@ -18,6 +18,8 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
         "Exact"
     };
     let fields = if play {
+        reject_if!(manifest.json.pointer("/host/android/glesFallback").and_then(|v| v.as_bool()) == Some(true) =>
+            "Play builds require Vulkan for games. Remove host.android.glesFallback or build a direct APK.");
         reject_if!(manifest.television() =>
             "A Play build cannot package host.android.television yet. Remove it, or build a direct APK with exact build android.");
         ":".into()

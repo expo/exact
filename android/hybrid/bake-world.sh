@@ -6,18 +6,33 @@ assets="$stage/assets/$world_game.assets"
 bake_world() {
     cargo run --offline --manifest-path "$world_manifest" -p "$world_crate" \
         --example bake_shaders -- "$@" || {
-        echo "Vulkan bake failed for $world_crate ($world_manifest)" >&2
+        echo "Game bake failed for $world_crate ($world_manifest)" >&2
         exit 1
     }
 }
 case "$world_baker" in
     shaders|assets)
-        set -- --contract vulkan "$shaders" --meta "$stage/bake.meta"
+        set --
         if [ "$world_baker" = assets ]; then
             bake_world --bake-assets "$assets"
-            set -- "$@" --assets "$assets"
+            set -- --assets "$assets"
         fi
-        bake_world "$@"
+        bake_world --contract vulkan "$shaders" --meta "$stage/bake.meta" "$@"
+        if [ "$vulkan_optional" = 1 ]; then
+            gles="$stage/assets/$world_game.gles.shaders"
+            bake_world --contract gles "$gles" --meta "$stage/gles.meta" "$@"
+            EXACT_GLES_BUNDLE_SHA256=$(python3 - "$gles" <<'PYEOF'
+import hashlib, sys
+from pathlib import Path
+print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
+PYEOF
+)
+            if ! grep -qx "bundle_sha256=$EXACT_GLES_BUNDLE_SHA256" "$stage/gles.meta"; then
+                echo "OpenGL ES bundle digest mismatch for $world_crate. Rebuild the shaders." >&2
+                exit 1
+            fi
+            export EXACT_GLES_BUNDLE_SHA256
+        fi
         ;;
     standalone)
         cargo run --offline --manifest-path "$root/game/Cargo.toml" \

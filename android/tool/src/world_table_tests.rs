@@ -167,3 +167,73 @@ exact-game-drift = "1"
         assert!(error.contains("exact_game_drift::"), "{error}");
     }
 }
+
+#[test]
+fn gles_fallback_requires_both_bundles_and_optional_vulkan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let out = app.join("world-table");
+    let options = HybridVerifyOptions {
+        app_dir: Some(app.into()),
+        unstripped_surface: Some("surface.so".into()),
+        ..Default::default()
+    };
+    let root = workspace().unwrap();
+    let mut tools = MockTools::world("org.example.cup", false);
+    let so = elf(16384);
+    let dex = minimal_dex("Ldev/exact/shell/ExactWorldSurface;");
+    let bundle = valid_shader_bundle();
+    let apk = |gles| {
+        let mut files = vec![
+            ("AndroidManifest.xml", b"manifest".as_slice(), 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
+            ("assets/world.name", b"chronobounce", 0),
+            ("assets/chronobounce.shaders", &bundle, 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ("lib/arm64-v8a/libexact_surface.so", &so, 0),
+        ];
+        if gles {
+            files.push(("assets/chronobounce.gles.shaders", b"gles", 0));
+        }
+        build_zip(&files, true)
+    };
+    declare(app, "chronobounce");
+    let default = resolve_expectations(&options).unwrap();
+    verify_hybrid_with(&apk(false), &options, &default, &tools).unwrap();
+    assert!(verify_hybrid_with(&apk(true), &options, &default, &tools).is_err());
+    let mut config = serde_json::json!({
+        "app": {"id":"org.example.cup","name":"Cup"},
+        "host": {"android":{"glesFallback":true}}
+    });
+    let config_file = app.join("app.json");
+    fs::write(&config_file, config.to_string()).unwrap();
+    assert!(generate_world_table(&root, app, &out)
+        .unwrap_err()
+        .contains("worlds.world"));
+    config["worlds"] = serde_json::json!({"world":"chronobounce"});
+    fs::write(&config_file, config.to_string()).unwrap();
+    assert!(crate::hybrid_settings(app, true)
+        .unwrap_err()
+        .contains("glesFallback"));
+    generate_world_table(&root, app, &out).unwrap().unwrap();
+    let row = fs::read_to_string(out.join("src/lib.rs")).unwrap();
+    assert!(row.contains("EXACT_GLES_BUNDLE_SHA256"));
+    let expected = resolve_expectations(&options).unwrap();
+    let mut cmd = Command::new("cargo");
+    expected.world.as_ref().unwrap().verify_command(
+        &mut cmd,
+        Path::new("chronobounce.gles.shaders"),
+        None,
+    );
+    assert!(cmd.get_args().any(|arg| arg == "gles"));
+    let verify =
+        |gles, tools: &MockTools| verify_hybrid_with(&apk(gles), &options, &expected, tools);
+    assert!(verify(true, &tools).unwrap_err().contains("required"));
+    tools.tree = tools
+        .tree
+        .replace("required(0x0101028e)=true", "required(0x0101028e)=false");
+    assert!(verify(false, &tools).unwrap_err().contains("gles.shaders"));
+    verify(true, &tools).unwrap();
+}

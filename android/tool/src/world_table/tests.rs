@@ -48,6 +48,7 @@ fn seeded_unsupported_or_malformed_worlds_declarations_fail_closed() {
                 package: "exact-game-plant-life".into(),
                 stem: "plant-life".into(),
                 multi_touch,
+                gles_fallback: false,
             })
         );
     }

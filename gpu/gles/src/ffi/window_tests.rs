@@ -365,8 +365,19 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
     clock.updates(true).unwrap();
     for generation in 1..=2 {
         assert_eq!(device.generation(), generation);
-        // SAFETY: recovery drops the previous EGL surface before reattachment.
-        unsafe { device.attach_android_surface(surface, window).unwrap() };
+        #[link(name = "android")]
+        unsafe extern "C" {
+            fn ANativeWindow_acquire(window: Ptr);
+        }
+        // SAFETY: the reader is live. Transfer one additional reference to EGL's window.
+        let owned = unsafe {
+            ANativeWindow_acquire(window);
+            exact_gpu_vulkan::AndroidWindow::from_owned_raw(std::ptr::NonNull::new(window).unwrap())
+        };
+        device.attach_window(surface, owned).unwrap();
+        assert!(!device.is_lost());
+        assert!(device.resize_window(SurfaceId(8)).is_err());
+        device.resize_window(surface).unwrap();
         let hz = NonZeroU32::new(30).unwrap();
         assert!(
             clock
@@ -396,6 +407,7 @@ fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
                     r.submission == SubmissionId(id) && matches!(r.body, ReplyBody::Fault { .. })
                 })
             };
+            assert!(device.is_lost());
             assert!(fault(1) && fault(2), "{replies:?}");
             assert!(
                 replies

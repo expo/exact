@@ -74,6 +74,9 @@ fn command(args: Vec<OsString>) -> Result<()> {
                         Baker::Assets => "assets",
                         Baker::Standalone => "standalone",
                     };
+                    if gen.spec.gles_fallback {
+                        println!("vulkan_optional=1");
+                    }
                     println!("world_baker={mode}");
                     println!(
                         "world_manifest={}",
