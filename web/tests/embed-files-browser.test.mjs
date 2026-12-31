@@ -162,6 +162,34 @@ component App:
     column:
       text (top(nav).name == "detail" ? "Detail page" : "Home page")
 `;
+// The offsets of the window, the end of a spring that a script plays, and the window's own facts.
+const windowed = `routes nav:
+  home "/"
+
+type Device = { keyboardHeight: number }
+
+component App:
+  resource device = exactViewport() as shape Device
+  state place = 300
+  state open = 0
+  state log = "none"
+  action further:
+    place = 700
+  action settle(target: number, velocity: number):
+    open = target
+    motion("card", then=said)
+  action said:
+    log = "ended"
+  view:
+    column height="100%":
+      header height=120:
+        button "Further" press=further
+        text \`\${log} \${device.keyboardHeight}\` testId="said"
+        box id="card" testId="card" width=100 height=40 translate=\`0px \${open}px\` gesture="detents(translate, 0, 40)" detentrelease=settle
+      scroll document scrollTop=place flex=1 min-height=0:
+        for i in range(100) key=i:
+          text \`Row \${i}\` height=50
+`;
 const MONO = 'fonts/exchequer-mono/ExchequerMono-Regular.ttf';
 // The second folder has every character that HTML or CSS could read as its own.
 const FIRST = '/apps/files/v1/', SECOND = "/apps/it's (v2)&copy/";
@@ -180,6 +208,7 @@ beforeAll(async () => {
   const app = (name, id, contract, ...flags) => publish(name, {'app.json': JSON.stringify({app: {name, id: `org.example.${id}`}}), 'app.contract': contract}, flags);
   names = {'/fits/': app('fits', 'fits', fits)};
   for (const history of ['hash', 'document']) names[`/${history}/`] = app(history, history, addressed, '--history', history);
+  names['/windowed/'] = app('windowed', 'windowed', windowed, '--history', 'document');
   for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
 }, 120_000);
 /** Builds the embedded app `name` from its files, and returns the folder of its output. */
@@ -560,4 +589,45 @@ test.each(['hash', 'document'])('an app in a frame follows the %s of its page', 
   expect(page.url()).toEndWith(history === 'hash' ? '/shop/item#/detail' : '/detail');
   await page.evaluate(() => window.history.back());
   await frame.getByText('Home page').waitFor();
+}), 60_000);
+
+test('an app in a frame uses the window of the frame', () => beside(async page => {
+  await page.setViewportSize({width: 1280, height: 500});
+  await page.evaluate(async () => {
+    window.history.replaceState(null, '', '/');
+    document.body.style.margin = 0;
+    window.frame = document.body.appendChild(document.createElement('iframe'));
+    // The frame is taller than the page's window, which no keyboard makes smaller.
+    frame.style.cssText = 'width:400px;height:800px;border:0;display:block;margin-top:100px';
+    document.body.append(Object.assign(document.createElement('div'), {style: 'height:5000px'}));
+    scrollTo(0, 60);
+    const {body} = frame.contentDocument;
+    body.style.margin = 0;
+    body.innerHTML = '<h1 style="margin:0;height:500px">Around</h1><div></div>';
+    (await import('/windowed/index.js')).mount(body.lastChild);
+  });
+  const at = async wanted => {
+    let seen;
+    const look = () => page.evaluate(() => [frame.contentWindow.scrollY, scrollY]);
+    await until(async () => (seen = await look()).join() === wanted.join(), 'offsets').catch(() => {});
+    expect(seen).toEqual(wanted);
+  };
+  const app = page.frameLocator('iframe');
+  // The app begins 500 pixels down.
+  await at([800, 60]);
+  await app.getByRole('button', {name: 'Further'}).click();
+  await at([1200, 60]);
+  await app.getByText('none 0', {exact: true}).waitFor();
+
+  const card = app.getByTestId('card');
+  await card.evaluate(async node => { while (!node.$gestureDetach) await new Promise(requestAnimationFrame); });
+  const {x, y} = await card.boundingBox();
+  await page.mouse.move(x + 60, y + 5);
+  await page.mouse.down();
+  for (const dy of [12, 24, 36]) await page.mouse.move(x + 60, y + 5 + dy);
+  await page.mouse.up();
+  expect(await card.evaluate(node => node.getAnimations().length)).toBe(1);
+  // Reduce Motion lands the spring, and that is its end.
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await app.getByText('ended 0', {exact: true}).waitFor();
 }), 60_000);

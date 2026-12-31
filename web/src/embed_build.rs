@@ -24,6 +24,19 @@ use crate::{
 /// Stands for the folder of `index.js` in the address of a published file, until [`beside_module`].
 const BESIDE: &str = "/{beside}/";
 
+/// What a script finds by its bare name in its own window. A host in a frame has another window.
+const WINDOW: &[&str] = &[
+    "Animation",
+    "devicePixelRatio",
+    "getSelection",
+    "innerHeight",
+    "innerWidth",
+    "scrollTo",
+    "scrollX",
+    "scrollY",
+    "visualViewport",
+];
+
 /// What the address of a published file starts with.
 pub(crate) fn root(plan: &Plan) -> &'static str {
     if plan.facts.route_options.embedded {
@@ -182,6 +195,9 @@ fn sanitize_embed_body(
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
         ("new IntersectionObserver(", "__io("),
+        // The motion runtime lands a spring at the change of the page's own query. That of a frame
+        // can still have the old answer then.
+        ("lessMotion=matchMedia(", "lessMotion=globalThis.matchMedia("),
         ("matchMedia(", "__media("),
         ("new BroadcastChannel(", "new __BC("),
     ];
@@ -310,6 +326,49 @@ fn rewrite_code(raw_js: &str, rules: &[(&str, &str)]) -> Result<String, String> 
     }
     js.push_str(&raw_js[copied..]);
     Ok(js)
+}
+
+/// Read what belongs to one window from that of the host. A name that the code declares is its own.
+fn of_host_window(js: &str) -> Result<String, String> {
+    use oxc_ast::AstKind;
+    use oxc_span::GetSpan;
+
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = parse(&arena, js)?;
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program)
+        .semantic;
+    let (scopes, nodes) = (semantic.scoping(), semantic.nodes());
+    let mut edits = Vec::new();
+    for (name, uses) in scopes.root_unresolved_references() {
+        let name = name.as_str();
+        for id in uses {
+            let node = scopes.get_reference(*id).node_id();
+            let (read, text) = match nodes.parent_kind(node) {
+                AstKind::StaticMemberExpression(member) if name == "globalThis" => {
+                    (member.property.name.as_str(), "window".into())
+                }
+                AstKind::ObjectProperty(property) if property.shorthand => {
+                    (name, format!("{name}:window.{name}"))
+                }
+                _ => (name, format!("window.{name}")),
+            };
+            if WINDOW.contains(&read) {
+                edits.push((nodes.kind(node).span(), text));
+            }
+        }
+    }
+    edits.sort_by_key(|(span, _)| span.start);
+    let mut out = String::with_capacity(js.len());
+    let mut copied = 0;
+    for (span, text) in edits {
+        out.push_str(&js[copied..span.start as usize]);
+        out.push_str(&text);
+        copied = span.end as usize;
+    }
+    out.push_str(&js[copied..]);
+    Ok(out)
 }
 
 fn parse<'a>(
@@ -611,9 +670,10 @@ function __faces(doc,signal){{\n\
     }
     // The address is that of the page that imports the module, and so are its events.
     let target = crate::control_emission::choose(
-        ["'popstate'", "'hashchange'"]
-            .iter()
-            .any(|event| sanitized_body.contains(event)),
+        embed.history != HistoryMode::Memory
+            && ["'popstate'", "'hashchange'"]
+                .iter()
+                .any(|event| sanitized_body.contains(event)),
         "/^(pop|hash)/.test(t)?globalThis:window",
         "window",
     );
@@ -746,13 +806,7 @@ export function mount(host,opts={{}}){{\n\
         ));
     }
 
-    // These names alone are those of the page that imports the module.
-    let own = ["innerWidth", "innerHeight", "getSelection("];
-    if own.iter().any(|name| out.contains(name)) {
-        let own = own.map(|name| (name, format!("window.{name}")));
-        out = rewrite_code(&out, &own.each_ref().map(|(from, to)| (*from, to.as_str())))?;
-    }
-    beside_module(out)
+    beside_module(of_host_window(&out)?)
 }
 
 #[cfg(test)]
