@@ -20,6 +20,7 @@
     guard host.snapshot != nil else { return .terminateNow }
     asking = true
     defer { asking = false }
+    _ = finishAppFieldComposition(host)
     guard host.commitActiveFieldDraft(), let session = host.session,
       let snapshot = host.snapshot, let id = snapshot.all.first(where: { snapshot.parent($0) < 0 }),
       let node = snapshot.node(id)

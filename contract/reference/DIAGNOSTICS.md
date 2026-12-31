@@ -2481,7 +2481,7 @@ component A:
 ### `type-close`
 
 ```text
-`cancelClose()` takes no arguments. It declines the pending window close or quit.
+`cancelClose()` takes no arguments. It declines a pending quit.
 `close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else
 ```
 

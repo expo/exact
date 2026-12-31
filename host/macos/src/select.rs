@@ -964,19 +964,6 @@ impl SelectedPlan {
         self.file_drops || self.archive_plan.file_picker || (self.picked_files && self.field_paste)
     }
 
-    /// Whether a button of the page can open a pull-down menu.
-    pub(crate) fn opens_page_menus(&self) -> bool {
-        self.page_menus && self.dialogs && self.native_hints
-    }
-
-    pub(crate) fn collects_menu_rows(&self) -> bool {
-        self.native_hints
-            && (self.context_menus
-                || self.page_menus
-                || self.menu_submenus
-                || (self.status_items && self.dialogs))
-    }
-
     pub(crate) fn worker_needs_faces(&self) -> bool {
         self.font_families
             || self.worker_font_weights.is_empty()
@@ -1006,6 +993,7 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.cancel_close && selected.transport, "MAC_QUIT_HTTP"),
         (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),
         (selected.archive_plan.reader_selection, "READER_SELECTION"),
         (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),

@@ -711,7 +711,7 @@ pub(super) fn check_command(
     if name == "cancelClose" && !args.is_empty() {
         return err(
             "type-close",
-            "`cancelClose()` takes no arguments. It declines the pending window close or quit.",
+            "`cancelClose()` takes no arguments. It declines a pending quit.",
             span,
         );
     }

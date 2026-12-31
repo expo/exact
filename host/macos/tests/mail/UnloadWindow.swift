@@ -28,14 +28,22 @@ extension ExactMacAppDelegate {
     let field = host.views[id] as! NSTextField
     check(window.makeFirstResponder(field))
     let editor = field.currentEditor() as! NSTextView
-    editor.insertText("edited", replacementRange: editor.selectedRange())
+    let options = Bundle.main.object(forInfoDictionaryKey: "ExactWindow") as? [String: Any]
+    let kept = options?["keepRunning"] as? Bool == true
+    if kept {
+      editor.insertText("edited", replacementRange: editor.selectedRange())
+    } else {
+      editor.setMarkedText(
+        "edited", selectedRange: NSRange(location: 6, length: 0),
+        replacementRange: editor.selectedRange())
+      check(editor.hasMarkedText())
+    }
     window.performClose(nil)
+    check(!editor.hasMarkedText(), "unfinished composition")
     check(window.isVisible && !host.retired, "close missed the draft")
     press("stay")
     var replies: [Bool] = []
-    let options = Bundle.main.object(forInfoDictionaryKey: "ExactWindow") as? [String: Any]
-    if options?["keepRunning"] as? Bool == true {
-      check(!macDefersQuit)
+    if kept && !macDefersQuit {
       window.orderOut(nil)
       check(reviewMacQuit { replies.append($0) } == .terminateCancel)
       check(window.isVisible && replies.isEmpty)
@@ -54,6 +62,27 @@ extension ExactMacAppDelegate {
       return
     }
     check(macDefersQuit)
+    if kept {
+      var returned = false
+      DispatchQueue.main.async {
+        let deadline = Date().addingTimeInterval(10)
+        var sent = false
+        let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+          MainActor.assumeIsolated {
+            check(Date() < deadline, "missing HTTP quit reply")
+            if !sent, let id = host.testIds.first(where: { $0.value == "upload" })?.key {
+              sent = host.performAccessiblePress(id)
+            }
+          }
+        }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        NSApp.terminate(nil)
+        timer.invalidate()
+        check(sent && window.isVisible && !host.retired)
+        returned = true
+      }
+      until("cancel quit after upload") { returned }
+    }
     for approve in [false, true] {
       let count = replies.count
       check(reviewMacQuit { replies.append($0) } == .terminateLater)
@@ -64,6 +93,13 @@ extension ExactMacAppDelegate {
         _ = RunLoop.main.run(mode: .modalPanel, before: deadline)
       }
       check(replies.count == count + 1 && replies.last == approve && !host.retired)
+    }
+    if kept {
+      check(window.isVisible, "quit approval hid the window")
+      window.performClose(nil)
+      press("finish")
+      until("approved close hides") { !window.isVisible }
+      showMacWindow(window)
     }
     check(reviewMacQuit { replies.append($0) } == .terminateLater)
     check(!allowsMacClose(window))
