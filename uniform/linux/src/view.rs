@@ -122,6 +122,11 @@ impl<P: Encoded> View<P> {
         })
     }
 
+    /// Whether a GPU draws the tiles, and not the processor. This waits until the device is open.
+    pub fn has_gpu(&mut self) -> bool {
+        self.gpu.real()
+    }
+
     /// Adds a surface with tiles of its own, for the page or a dialog, and gives its number.
     pub fn surface(&mut self) -> u32 {
         let surface = self.spare.pop().unwrap_or_else(|| Surface {

@@ -600,6 +600,28 @@ component App:
 }
 
 #[test]
+fn toolbar_search_button_requires_ios() {
+    let path = app(
+        "",
+        "",
+        r#"component App:
+  view:
+    row role="toolbar" toolbarPlacement="bottom":
+      input type="search" aria-label="Find" searchBarPlacement="button"
+"#,
+    );
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("ios").unwrap();
+    for host in ["macos", "web", "android"] {
+        let errors = check(host).err().expect("unsupported placement");
+        assert!(
+            errors[0].message.contains("Remove searchBarPlacement"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn search_placement_requires_one_editor_and_an_apple_presenter() {
     let view = r#"component App:
   state all = false

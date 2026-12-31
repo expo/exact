@@ -96,8 +96,8 @@ component App:
       for word in found key=word:
         text word testId="row"
 `, has:'remainingRows'},
-  viewport:{source:'type Facts = { width: number }\n' + list('text name testId="row"', {
-    actions:'  resource window = exactViewport() as shape Facts\n  derive wide = window.width > 600\n',
+  viewport:{source:'type Facts = { width: number }\n' + list('button (picked == name ? name + "!" : name) press=pick(name) testId="row"', {
+    actions:pick + '  resource window = exactViewport() as shape Facts\n  derive wide = window.width > 600\n',
     more:'      text (wide ? "wide" : "narrow")\n'}), has:'viewportOld'},
   answer:{source:`source load() -> string[]:
   url "https://rows.example/rows.json"
@@ -459,6 +459,44 @@ for (const [name, form] of Object.entries(forms)) test(`rows that stay do not mo
   word = 'a';
   await open('chromium', name, async page => expect(await removal(page)).toBe(0));
 }, 60000);
+
+test('unkeyed siblings stay ahead of the remaining viewport rows', async () => {
+  const skip = ['while(node&&node!==parent.end&&!node._viewportEdge&&!node.dataset?.k)', 'while(false)'];
+  for (const name of ['viewport', seed('viewport', skip)]) {
+    await open('chromium', name, async page => {
+      // A single sibling could also be skipped by the one-place move check.
+      await page.evaluate(() => at('row').before(document.createElement('aside'), document.createElement('aside')));
+      expect(await removal(page) === 0).toBe(name === 'viewport');
+    });
+  }
+});
+
+test('editing a viewport row keeps the ordered slots and focus', async () => {
+  await open('chromium', 'viewport', async page => {
+    expect(await page.evaluate(() => {
+      const row = at('row'), order = at('order'), slots = order._slots;
+      row.focus();
+      row.click();
+      const kept = !!slots && slots === order._slots;
+      at('last').click();
+      return [kept, order.textContent, document.activeElement === row];
+    })).toEqual([true, 'bcda!', true]);
+  });
+});
+
+test('a refused write to a viewport row leaves each row on the page once', async () => {
+  await open('chromium', 'viewport', async page => {
+    expect(await page.evaluate(() => {
+      const data = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data');
+      Object.defineProperty(CharacterData.prototype, 'data', {...data, set() { throw Error('refused'); }});
+      try { at('row').click(); }
+      finally { Object.defineProperty(CharacterData.prototype, 'data', data); }
+      const refused = at('order').textContent;
+      at('row').click();
+      return [refused, at('order').textContent];
+    })).toEqual(['abcd', 'a!bcd']);
+  });
+});
 
 test('rows removed after the others are placed would move them', async () => {
   for (const name of ['conditions', 'repeated']) {

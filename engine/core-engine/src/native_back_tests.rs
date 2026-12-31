@@ -274,6 +274,7 @@ component App:
         ("", "", [0, 0]),
         ("", late, [0, 1 << 15]),
         (stacked, "", [1 << 16, 0]),
+        (r#"searchBarPlacement="button""#, "", [1 << 28, 0]),
         (automatic, "", [0, 0]),
         ("hidesNavigationBar=false", "", [1 << 27, 0]),
         (
@@ -285,7 +286,7 @@ component App:
         let mut host = presented(&source(field, scopes));
         let flags = ["find", "scopes"].map(|id| {
             let node = host.node(id);
-            host.scene.row::<ChromeItem>(node).unwrap().0.flags & ((3 << 15) | (1 << 8) | (1 << 27))
+            host.scene.row::<ChromeItem>(node).unwrap().0.flags & ((3 << 15) | (1 << 8) | (3 << 27))
         });
         assert_eq!(flags, bits);
     }
@@ -838,6 +839,32 @@ component App:
             host.apply(&Op::Present);
             assert_eq!(title(&mut host), expected, "{press}");
         }
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn window_toolbar_projects_the_initial_display_mode() {
+    for (attribute, expected) in [
+        ("", 0),
+        (r#"value="both""#, 1),
+        (r#"value="icons""#, 2),
+        (r#"value="labels""#, 3),
+    ] {
+        let mut host = presented(&format!(
+            r#"component App:
+  state count = 0
+  action archive:
+    count = count + 1
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail" {attribute}:
+        button "Archive" id="archive" press=archive testId="archive"
+"#
+        ));
+        let id = host.node("archive");
+        let flags = host.scene.row::<ChromeItem>(id).unwrap().0.flags;
+        assert_eq!(flags >> 26 & 3, expected, "{attribute}");
     }
 }
 
