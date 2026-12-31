@@ -454,6 +454,12 @@ fn compile_member(
         asm.load_local(local as u16);
         return Ok(Ty::String);
     }
+    if field == "name" {
+        if let Some(id) = l.components.tab_name_prop(obj, scope) {
+            asm.load_derive(id);
+            return Ok(Ty::String);
+        }
+    }
     let t = compile(l, asm, obj, scope, locals)?;
     if let (Ty::Record(shape), Some(sites)) = (&t, &mut l.sites) {
         sites.read_event_field(shape, field, span, Some((obj, scope)));

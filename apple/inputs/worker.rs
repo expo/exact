@@ -1306,7 +1306,7 @@ impl WorkerSession {
             _ => false,
         };
         #[cfg(exact_mac_reader)]
-        let reader = mac::reader_target(&input);
+        let (reader, page) = mac::reader_target(&input);
         let event = Event::Shown {
             revision: target.revision,
             generation: target.generation,
@@ -1351,7 +1351,7 @@ impl WorkerSession {
             Err(Verdict::QueueFull | Verdict::Dropped) if measured => false,
             // Only a live reader retains these events for retry.
             #[cfg(exact_mac_reader)]
-            Err(Verdict::QueueFull) if reader.is_some_and(|t| meta.appkit.has_reader(t)) => false,
+            Err(Verdict::QueueFull) if reader.is_some_and(|t| meta.appkit.has_reader(t)) => page,
             Err(v) => {
                 self.error = format!("worker input {v:?}");
                 false

@@ -240,7 +240,7 @@ internal class HoverFeedback(
             to[at + 7] = look.ink
         }
 
-        fun restore() = with(node) {
+        fun restore(): Unit = with(node) {
             if (!painted) return
             painted = false
             borderColorTop = resting[0]

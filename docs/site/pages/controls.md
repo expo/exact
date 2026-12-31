@@ -497,7 +497,16 @@ Tap Find or focus the note and press ⌘F. Type `match`. With several editors on
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
 
-On iOS and macOS, leave out `line-height` to give taller glyphs room in a plain text area with a fixed height. This works with a custom font that has a line gap. Leave enough height after padding for one full line of the taller font. If it won’t fit, the editor keeps the original line height and marks can clip. With Poppins loaded, only the middle line can grow here. The editor scrolls inside its 72 px box, so typing leaves the rest of the page in place.
+In standalone iOS and macOS apps, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
+
+```contract
+component App:
+  state note = "One\nปู่ฎุ๋  بَّْٰٓ\nthree"
+  view:
+    textarea bind=note aria-label="Note" field-sizing="content" font-size=16
+```
+
+For a fixed height, allow enough space after padding for the tallest line. If that line won’t fit, the editor keeps its original height and marks can clip. With Poppins loaded, the emoji can make the middle line taller here. The editor scrolls inside its 72 px box.
 
 ```contract
 component App:

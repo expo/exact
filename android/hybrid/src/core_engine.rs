@@ -172,6 +172,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "alpha on a video requires --cfg exact_video_alpha"
     } else if !cfg!(exact_video_start) && native_tables::video_start(plan) {
         "-exact-video-start requires --cfg exact_video_start"
+    } else if !cfg!(exact_video_cuts) && native_tables::video_cuts(plan) {
+        "-exact-video-cuts requires --cfg exact_video_cuts"
     } else if !cfg!(exact_video_part) && native_tables::video_parts(plan).next().is_some() {
         "startTime and endTime require --cfg exact_video_part"
     } else if !cfg!(all(exact_canvas_images, exact_video_poster))

@@ -154,6 +154,7 @@ fn build_cached_in(
     census: &mut census::Census,
 ) -> Envelope {
     if let Some(cache) = &mut cache {
+        census.dev_previews = true;
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
         census.app_code = Some(std::mem::take(&mut cache.app_code));

@@ -1668,6 +1668,22 @@ unknown field `…` on `redirect`
 a computed `…` in a call's style is a number; write a percentage or a keyword as a literal, or choose between literals: `cond ? "100%" : "50%"`
 ```
 
+### `syntax-skip-invalid`
+
+```contract
+type Post = { id: string skip invalid }
+source posts() -> Post[]:
+  url "https://a.test/posts"
+component App:
+  resource posts = posts() as shape Post[]
+  view:
+    text posts.length.toString()
+```
+
+```text
+1:26 [syntax-skip-invalid] `skip invalid` leaves items out of a list. Write it after a list type, as in `Post[] skip invalid`
+```
+
 ### `syntax-slashdash-placement`
 
 ```contract
@@ -6938,6 +6954,12 @@ the rows of `…` come from `…`; write to an origin collection
 field `…` of shape `…` is `…`, which served collection `…` (at …) cannot hold: a served row holds a string, number or bool, or an option of one, in each field; an enum, an id, a nested record or a list is later work
 ```
 
+### `lower-collection-skip-invalid`
+
+```text
+remove `skip invalid` from `source …()`: a collection deletes the stored rows that its reply leaves out
+```
+
 ### `lower-collection-source`
 
 ```text
@@ -7623,6 +7645,18 @@ component App:
 
 ```text
 4:11 [lower-glass-group] Move `glassGroup` from `image` to an enclosing `box`, `row` or `column`.
+```
+
+### `lower-glass-union`
+
+```contract
+component App:
+  view:
+    row -exact-glass-union="pages"
+```
+
+```text
+3:9 [lower-glass-union] `-exact-glass-union` joins the glass of sibling buttons: write it on a `button` with `buttonStyle="glass"` or `"clear-glass"`
 ```
 
 ### `lower-grid-columns`
@@ -11143,9 +11177,9 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
-/dataActor: Only an iOS or macOS app whose collection belongs to an account can use dataActor beside a collection. Remove dataActor or the collection.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
+/dataActor: This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
@@ -11405,7 +11439,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-table`
 
 ```text
-rename …: it cannot begin with a message that has arms, and then U+001F
+rename …: it cannot begin with U+001F, or with a message that has arms and then U+001F
 ```
 
 ### `strings-unknown-key`

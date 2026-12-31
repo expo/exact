@@ -58,6 +58,8 @@ pub mod host;
     all(target_os = "linux", feature = "http-tls")
 ))]
 mod http_agent;
+#[cfg(all(test, feature = "web-writes"))]
+mod http_tests;
 #[cfg(any(test, feature = "script-worker"))]
 mod idle;
 pub mod keymap;

@@ -62,6 +62,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
     fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();
     for stub in [
         "VideoAlphaStubKt",
+        "VideoCutsStubKt",
         "VideoPartStubKt",
         "VideoStartStubKt",
         "VideoPictureStubKt",
@@ -76,6 +77,7 @@ pub fn check(jdk: &tools::Jdk, stub_video_classes: &Path) {
         "javap ExactVideoHost",
     );
     assert!(!plain_video.contains("VideoAlphaStubKt."));
+    assert!(!plain_video.contains("VideoCutsStubKt."));
     assert!(!plain_video.contains("VideoPartStubKt."));
     assert!(!plain_video.contains("VideoStartStubKt."));
     assert!(!plain_video.contains("VideoPictureStubKt."));

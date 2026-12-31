@@ -676,6 +676,7 @@ impl Columns {
                 let mut updated = ctx.arena.borrow(parent.fragment).clone();
                 updated.children = std::mem::take(&mut piece.children);
                 updated.overflow = bounds;
+                updated.provisional = Some(EstimateRevision::PART);
                 let id = ctx.arena.insert(updated);
                 self.refs.push(id);
                 self.children[at].fragment = id;
@@ -854,6 +855,7 @@ impl Columns {
             ctx.arena.insert(Fragment {
                 children: contents,
                 index: f.index + ordinal,
+                provisional: Some(EstimateRevision::PART),
                 size: LayoutSize { height, ..f.size },
                 overflow: LayoutRect {
                     height,
@@ -905,6 +907,7 @@ fn slice_leaf(
     } else {
         p.fragment = arena.insert(Fragment {
             index: leaf.index + ordinal,
+            provisional: Some(EstimateRevision::PART),
             size: LayoutSize {
                 height: kept,
                 ..leaf.size

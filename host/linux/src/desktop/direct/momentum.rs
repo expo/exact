@@ -2,6 +2,7 @@
 use super::display::Travel;
 use super::interaction::Amount;
 use super::*;
+use crate::desktop::scroll::wheel::{PAUSE, SLOP};
 
 /// How far the page moves for each pixel of a touchpad: `MAGIC_SCROLL_FACTOR` of GTK's scrolled
 /// window.
@@ -16,18 +17,39 @@ const SLOWEST: f64 = 20.;
 /// Recent steps of the fingers, by the compositor's clock.
 #[derive(Default)]
 pub(super) struct Track {
+    /// The scroller that has the gesture until its end.
     port: Option<Target>,
+    /// The last turn of a wheel, which does not say when it stops, and where its first one was.
+    turned: Option<(u32, [f32; 2])>,
     steps: std::collections::VecDeque<(u32, f64)>,
 }
 
 impl Track {
     fn add(&mut self, now: u32, dy: f64, port: Option<Target>) {
-        self.port = port;
+        self.port = port.or(self.port);
         self.steps.push_back((now, dy));
         let old = |(t, _): &(u32, f64)| now.wrapping_sub(*t) > RECENT;
         while self.steps.front().is_some_and(old) {
             self.steps.pop_front();
         }
+    }
+
+    /// The scroller that has the gesture to which a step belongs. `turn` is the time and the place
+    /// of a turn of a wheel.
+    fn held(&mut self, turn: Option<(u32, [f32; 2])>) -> Option<Target> {
+        let goes_on = match (self.turned, turn) {
+            (Some((last, [u, v])), Some((now, [x, y]))) => {
+                now.wrapping_sub(last) < PAUSE && f64::from((x - u).hypot(y - v)) < SLOP
+            }
+            (last, turn) => last.is_none() && turn.is_none(),
+        };
+        if !goes_on {
+            *self = Self::default();
+        }
+        if let Some((now, at)) = turn {
+            self.turned = Some((now, self.turned.map_or(at, |(_, first)| first)));
+        }
+        self.port
     }
 
     // The first step only marks when the motion began.
@@ -69,14 +91,19 @@ impl Model {
     pub fn wheel(&mut self, x: f32, y: f32, travel: Travel) {
         if travel.pixels != 0. || travel.notches != 0. {
             self.fling = None;
-        }
-        if travel.notches != 0. && !travel.finger {
-            self.scroll_by(x, y, Amount::Notches(travel.notches));
-        } else if travel.pixels != 0. {
             let pixels = travel.pixels * TOUCHPAD;
-            let port = self.scroll_by(x, y, Amount::Pixels(pixels));
+            let by = if travel.notches != 0. && !travel.finger {
+                Amount::Notches(travel.notches)
+            } else {
+                Amount::Pixels(pixels)
+            };
+            let turn = (!travel.finger).then_some((travel.time, [x, y]));
+            let held = self.fingers.held(turn);
+            let port = self.scroll_held(x, y, by, held);
             if travel.finger {
                 self.fingers.add(travel.time, pixels.into(), port);
+            } else {
+                self.fingers.port = port.or(held);
             }
         }
         if travel.ended {
@@ -86,7 +113,8 @@ impl Model {
 
     pub fn drag(&mut self, x: f32, y: f32, dy: f32, time: u32) {
         self.fling = None;
-        let port = self.scroll_by(x, y, Amount::Pixels(dy));
+        let held = self.fingers.held(None);
+        let port = self.scroll_held(x, y, Amount::Pixels(dy), held);
         self.fingers.add(time, dy.into(), port);
     }
 

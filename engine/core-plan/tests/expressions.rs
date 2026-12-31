@@ -972,3 +972,17 @@ fn a_dialog_whose_dataset_cannot_be_read_keeps_the_backdrop_of_its_plan() {
         assert!(!exact_core_plan::native_tables::editor_find(&decoded));
     }
 }
+
+#[test]
+fn a_platform_backdrop_needs_a_name_before_its_fallback() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Grid\"\n").unwrap();
+    for value in ["#123456", "light-dark(#123456, #abcdef)"] {
+        let invalid = format!("-exact-platform-color({value})");
+        assert_eq!(
+            exact_core_plan::backdrops::backdrop_color(&plan, &invalid),
+            None
+        );
+        let valid = format!("-exact-platform-color(ios tintColor, {value})");
+        assert_eq!(exact_core_plan::platform_fallback(&valid), Some(value));
+    }
+}

@@ -45,6 +45,7 @@ impl Failure {
                 prefix: name,
                 kind: match kind {
                     FailureKind::Network => None,
+                    FailureKind::Unsent => Some(FetchWord::Unsent),
                     FailureKind::Timeout => Some(FetchWord::Timeout),
                     FailureKind::Refused => Some(FetchWord::Refused),
                     FailureKind::Status => Some(FetchWord::Status),
@@ -1049,6 +1050,7 @@ impl Table {
                     Some(FetchWord::Refused) => FailureKind::Refused,
                     Some(FetchWord::Status) => FailureKind::Status,
                     Some(FetchWord::Decode) => FailureKind::Decode,
+                    Some(FetchWord::Unsent) => FailureKind::Unsent,
                 };
                 let rule = armed(failure(), Err(Failure::Fetch(kind)), *times);
                 self.fetch.filter(prefix, &None).rule.replace(rule)

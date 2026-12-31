@@ -380,7 +380,7 @@ class ImageStore(
     }
 
     /** Drops the pixels of the pictures of [url], which the uniform renderer has, if they can be decoded again. */
-    fun give(url: String) = synchronized(cache) {
+    fun give(url: String): Unit = synchronized(cache) {
         if (!UNIFORM || url !in deliveredInSession && bundledAssetPath(url) == null) return
         for ((key, image) in cache.snapshot()) {
             if (key.url != url || key in liveKeys || image.isGiven) continue
