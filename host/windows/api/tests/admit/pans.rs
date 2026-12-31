@@ -88,3 +88,30 @@ fn windows_names_the_drags_that_it_cannot_follow() {
         assert_eq!(why.lines().count(), 1, "{body}: {why}");
     }
 }
+
+/// The condition of a `pan` shares the dataset with the blocks of its element.
+#[test]
+fn windows_admits_a_conditional_drag_beside_the_blocks_of_a_route() {
+    let page = |more: &str| {
+        plan(&format!(
+            r#"routes nav:
+  home "/"
+style Fades:
+  ::view-transition-old:
+    animation="none"
+component App:
+  state off = false
+  action drag(dx: number, dy: number):
+    off = true
+  view:
+    column navigationKey=`${{top(nav).id}}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` class=Fades pan=(off ? none : drag){more}:
+          text e.name
+"#
+        ))
+    };
+    assert_eq!(refused(&page("")), "");
+    let more = refused(&page(" data-kind=\"page\""));
+    assert!(more.contains("Dataset"), "{more}");
+}

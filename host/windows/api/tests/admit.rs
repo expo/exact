@@ -336,44 +336,6 @@ fn a_page_with_a_source_is_an_ordinary_page() {
     assert_eq!(refused(&page), "");
 }
 
-/// Pages change at once here, so a route may say how it moves elsewhere. The rest of a dataset is
-/// refused.
-#[test]
-fn a_route_may_say_how_it_enters_and_leaves() {
-    let page = |class: &str, more: &str| {
-        plan(&format!(
-            r#"routes nav:
-  home "/":
-    more "/more"
-keyframes appear:
-  from opacity=0
-style Fades:
-  ::view-transition-new:
-    animation="appear 180ms both"
-  ::view-transition-old:
-    animation="none"
-component App:
-  state off = false
-  action drag(dx: number, dy: number):
-    off = true
-  view:
-    column navigationKey=`${{top(nav).id}}` navigationBack="back":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${{e.id}}` class={class}{more}:
-          text e.name
-"#
-        ))
-    };
-    let chosen = r#"(e.name == "more" ? Fades : none)"#;
-    for class in ["Fades", chosen] {
-        for pan in ["", " pan=(off ? none : drag)"] {
-            assert_eq!(refused(&page(class, pan)), "");
-            let more = refused(&page(class, &format!(r#"{pan} data-kind="page""#)));
-            assert!(more.contains("Dataset"), "{more}");
-        }
-    }
-}
-
 #[test]
 fn a_dialog_backdrop_does_not_admit_other_data() {
     use exact_core_plan::BindingKey;

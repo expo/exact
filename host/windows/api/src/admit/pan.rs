@@ -1,8 +1,7 @@
 //! Where Windows can follow a `pan`, and with which options (LLP 1271.005 D15).
 use super::*;
-use exact_core_plan::presentation::{
-    has_gesture, only_pan_condition, open_pans, starts_pan_at_side,
-};
+use exact_core_plan::page_motion::only_pan_condition;
+use exact_core_plan::presentation::{has_gesture, open_pans, starts_pan_at_side};
 
 const CONTROL: &str =
     "Windows does not send `pan` from a text field, a slider or an `iframe`, because it takes the mouse itself. Put `pan` on a box beside it or around it.";

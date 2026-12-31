@@ -1092,21 +1092,6 @@ pub fn only_fits_document(plan: &Plan, node: &NodesRow) -> bool {
     fits_document(plan, node) && crate::page_motion::only_keys(plan, node, [FRAME_SIZING])
 }
 
-/// Whether the dataset of `node` can hold nothing but the condition of its `pan` and the blocks of a
-/// route or a dialog.
-#[cfg(not(exact_core_no_std))]
-pub fn only_pan_condition(plan: &Plan, node: &NodesRow) -> bool {
-    use crate::{backdrops, page_motion, sites::dialog_block};
-    let [new, old] = page_motion::KEYS;
-    page_motion::only_keys(plan, node, ["exact-pan", new, old])
-        || dialog_block(plan, node)
-            && page_motion::only_keys(
-                plan,
-                node,
-                ["exact-pan", backdrops::COLOR, backdrops::FILTER],
-            )
-}
-
 /// Whether the dataset of `node` can say where its `pan` starts.
 #[cfg(not(exact_core_no_std))]
 pub fn starts_pan_at_side(plan: &Plan, node: &NodesRow) -> bool {
