@@ -231,7 +231,9 @@ class MacMenuView: SceneSelectView {
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
-            header.push_str(&exact_apple_tool::build::world_session_header("exact_session_"));
+            header.push_str(&exact_apple_tool::build::world_session_header(
+                "exact_session_",
+            ));
             swift_sources!(header; selected.surfaces => [&exact_apple_tool::build::surface_args_header("exact_session_")]);
         }
     }
