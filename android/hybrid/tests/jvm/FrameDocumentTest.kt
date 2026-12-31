@@ -12,10 +12,10 @@ internal object FrameDocumentTest {
         val host = ExactFrameHost(root, scene, canvas) { _, _, _, kind, value -> reports.add(kind to value) }
         fun taken() = reports.toList().also { reports.clear() }
         scene.videoTailHook = host
-        fun show(declared: String, veto: Boolean = false, flags: Byte = 63) {
+        fun show(declared: String, veto: Boolean = false, flags: Int = 63) {
             val source = declared.toByteArray()
             val frame = java.nio.ByteBuffer.allocate(22 + source.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            frame.putInt(0x46575845).putInt(3).put(if (veto) 100 else flags).putInt(source.size).put(source)
+            frame.putInt(0x46575845).putInt(3).put((if (veto) 100 else flags).toByte()).putInt(source.size).put(source)
             if (veto) frame.putInt(0).putInt(0).put(2)
             frame.flip()
             host(frame)
@@ -141,9 +141,10 @@ internal object FrameDocumentTest {
         check(taken().isEmpty())
         // Only the page of inline HTML has a private address. A later page can name it.
         scene.nodes[node.id] = node
-        show("data:text/html,Home")
+        show("data:text/html,Home", flags = 63 xor (2 shl FrameDocument.NAVIGATE))
         host.sync()
         val inline = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
+        check(!inline.webViewClient.shouldOverrideUrlLoading(inline, request(next)))
         val private = inline.url
         fun visit(url: String): String {
             inline.loadUrl(url)
@@ -192,47 +193,25 @@ internal object FrameDocumentTest {
         }
         check(taken().isEmpty())
         check(!reader.settings.supportMultipleWindows())
-
-        // A reader without a veto can leave the message and come back.
-        show(message, flags = 4)
-        host.sync()
-        val tab = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
-        val home = tab.url!!
-        val nav = tab.webViewClient
-        check(tab.settings.javaScriptEnabled)
-        check(!nav.shouldOverrideUrlLoading(tab, request(next)))
-        check(!tab.settings.javaScriptEnabled)
-        command(3)
-        check(tab.url == home && tab.settings.javaScriptEnabled)
-        // A 204 leaves the old page without a commit or an error callback.
-        check(!nav.shouldOverrideUrlLoading(tab, request(next)))
-        tab.webChromeClient!!.onProgressChanged(tab, 100)
-        check(tab.settings.javaScriptEnabled)
-        // WebView can finish a 204 without sending the last progress notification.
-        check(!nav.shouldOverrideUrlLoading(tab, request(next)))
-        val progress = tab.javaClass.getField("progressForTest")
-        progress.setInt(tab, 10)
-        nav.onPageFinished(tab, home)
-        check(!tab.settings.javaScriptEnabled)
-        progress.setInt(tab, 100)
-        nav.onPageFinished(tab, next)
-        check(tab.settings.javaScriptEnabled)
-        command(1, url = next)
-        check(!tab.settings.javaScriptEnabled)
-        nav.doUpdateVisitedHistory(tab, next, false)
-        command(2, delta = -1)
-        check(!tab.settings.javaScriptEnabled)
-        // The double moves its index immediately. Undo it to model a stop before commit.
-        tab.goBackOrForward(1)
-        command(3)
-        command(0)
-        check(tab.url == next && !tab.settings.javaScriptEnabled)
-        command(2, delta = -1)
-        nav.doUpdateVisitedHistory(tab, home, false)
-        check(tab.settings.javaScriptEnabled)
-        command(2, delta = 1)
-        check(!tab.settings.javaScriptEnabled)
-        nav.doUpdateVisitedHistory(tab, next, false)
+        for (scripts in 0..1) {
+            show(message, flags = (2 shl FrameDocument.NAVIGATE) or scripts)
+            host.sync()
+            val view = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
+            val client = view.webViewClient
+            val home = view.url!!
+            for (link in listOf(next, "https://other.example/")) {
+                check(client.shouldOverrideUrlLoading(view, request(link)))
+                check(taken() == listOf(3 to "1\n0\nabout:blank\n$link\n\n\n\n$message"))
+            }
+            check(client.shouldOverrideUrlLoading(view, request(next, pressed = false)))
+            check(client.shouldOverrideUrlLoading(view, request(next, redirect = true)))
+            check(!client.shouldOverrideUrlLoading(view, request("$home#note")))
+            check(taken().isEmpty() && !view.settings.supportMultipleWindows())
+            val policy = client.shouldInterceptRequest(view, request(home))!!.responseHeaders.getValue("Content-Security-Policy")
+            check("allow-scripts" in policy && "allow-forms" in policy)
+            check(("script-src 'nonce-" in policy) == (scripts == 0))
+            check("form-action 'none'" in policy && "frame-src 'none'" in policy)
+        }
         scene.nodes.remove(node.id)
         host.sync()
         check(canvas.previewConflictCheck()?.invoke(1) != true)

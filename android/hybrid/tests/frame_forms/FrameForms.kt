@@ -44,7 +44,7 @@ class FrameForms : Instrumentation() {
             <meta name="viewport" content="width=device-width">
             <style>body{margin:0}button{display:block;width:160px;height:48px}</style>
             <body>
-            ${if (scripts) "" else "<noscript>"}
+            ${if (scripts || veto) "" else "<noscript>"}
             <form action="$send">
               <button>Send</button>
               <button formmethod="post" formaction="$save">Save</button>
@@ -54,8 +54,8 @@ class FrameForms : Instrumentation() {
               <button type="button" onclick="later()">Later</button>
               <input name="reply" value="private">
             </form>
-            ${if (scripts) "" else "</noscript>"}
-            ${if (scripts) "" else "<iframe src='https://example.org/child'></iframe>"}
+            ${if (scripts || veto) "" else "</noscript>"}
+            <iframe src="https://example.org/child"></iframe>
             <script>
               document.title = "ran"
               const form = document.forms[0]
@@ -96,9 +96,9 @@ class FrameForms : Instrumentation() {
             activity.setContentView(web)
             web.requestFocus()
             web.settings.javaScriptEnabled = page.scripts || client.forms
-            web.settings.setSupportMultipleWindows(!veto)
+            web.settings.setSupportMultipleWindows(!page.veto)
             web.webViewClient = client
-            web.webChromeClient = object : FrameChrome() {
+            web.webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     check(message.message() != "child ran")
                     if (message.message() == "expired") expired.countDown()
@@ -127,7 +127,7 @@ class FrameForms : Instrumentation() {
             check(ready.await(30, SECONDS))
         }
         loaded()
-        check((child.count == 0L) == (!scripts && !veto))
+        check(child.count == 1L)
         fun tap(row: Int) {
             val density = activity.resources.displayMetrics.density
             val x = pos[0] + 80 * density
@@ -167,11 +167,7 @@ class FrameForms : Instrumentation() {
         tap(1)
         expect(FrameDocument.FORM, save)
         if (!scripts && !veto) {
-            // A reload can parse the document while the observer is off.
-            runOnMainSync {
-                client.leaving(web)
-                web.reload()
-            }
+            runOnMainSync { web.reload() }
             loaded()
             tap(0)
             expect(FrameDocument.FORM, send)

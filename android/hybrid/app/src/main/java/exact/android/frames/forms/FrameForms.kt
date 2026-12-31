@@ -6,13 +6,6 @@ import java.util.UUID
 
 internal const val FRAME_FORMS = true
 
-internal open class FrameChrome : WebChromeClient() {
-    // A 204 response ends a load without committing a document.
-    override fun onProgressChanged(view: WebView, progress: Int) {
-        if (progress == 100) (view.webViewClient as? FrameClient)?.settled(view)
-    }
-}
-
 internal open class FrameClient(
     page: FrameDocument,
     dispose: () -> Unit,
@@ -33,55 +26,19 @@ internal open class FrameClient(
         }
     }
 
-    // A history traversal can stop before the next document commits. Never
-    // enable scripts on the strength of a pending history entry.
-    fun leaving(view: WebView) {
-        if (forms && !page.scripts && !page.veto) view.settings.javaScriptEnabled = false
-    }
-
-    fun settled(view: WebView) {
-        if (nonce == null || page.scripts || page.veto) return
-        val inline = view.url?.substringBefore('#') == url
-        if (view.settings.javaScriptEnabled == inline) return
-        view.settings.javaScriptEnabled = inline
-        // Back may have parsed the message while scripts were disabled.
-        if (inline) view.evaluateJavascript(formObserver(nonce, false), null)
-    }
-
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-        if (super.shouldOverrideUrlLoading(view, request)) return true
-        if (request.isForMainFrame && request.url.toString().substringBefore('#') != url) leaving(view)
-        return false
-    }
-
-    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-        settled(view)
-        super.doUpdateVisitedHistory(view, url, isReload)
-    }
-
-    override fun onPageFinished(view: WebView, url: String) {
-        // A fast 204 can finish before WebView delivers its first progress notification.
-        if (forms && view.progress == 100) settled(view)
-        super.onPageFinished(view, url)
-    }
-
     override fun document(): WebResourceResponse {
         if (nonce == null) return super.document()
         val html = page.inlineHtml().decodeToString()
-        val parseOffline = !page.scripts && Regex("<(?:noscript|i?frame)", RegexOption.IGNORE_CASE).containsMatchIn(html)
+        val fallback = !page.scripts && html.contains("<noscript", ignoreCase = true)
         // WebView skips shouldOverrideUrlLoading for POST.
         val policy = buildString {
-            append("form-action 'none'")
-            if (!page.scripts) {
-                append("; script-src 'nonce-$nonce'; object-src 'none'")
-                if (page.veto || !parseOffline) append("; frame-src 'none'")
-                if (page.veto) append("; sandbox allow-popups allow-forms allow-scripts")
-            }
+            append("sandbox allow-popups allow-forms allow-scripts; form-action 'none'; frame-src 'none'; object-src 'none'")
+            if (!page.scripts) append("; script-src 'nonce-$nonce'")
         }
         val script = """<script nonce="$nonce">${formObserver(nonce, page.scripts)}</script>"""
         val end = page.doctypeEnd(html)
-        val body = if (parseOffline) {
-            // Let the browser parse fallbacks and sandbox children before mounting them.
+        val body = if (fallback) {
+            // Parse noscript with scripting off before mounting the fallback.
             val text = html.replace("&", "&amp;").replace("<", "&lt;")
             """${html.take(end)}<textarea hidden id="$nonce">$text</textarea>$script"""
         } else StringBuilder(html).insert(end, script).toString()
@@ -94,23 +51,12 @@ private fun formObserver(nonce: String, scripts: Boolean) = """
 (() => {
   document.currentScript?.remove()
   if (!$scripts) {
-    if (window["observer-$nonce"]) return
-    window["observer-$nonce"] = true
-    const show = () => {
-      const source = document.getElementById("$nonce")
-      if (!source) return
+    const source = document.getElementById("$nonce")
+    if (source) addEventListener("DOMContentLoaded", () => {
       const page = new DOMParser().parseFromString(source.value, "text/html")
       for (const fallback of page.querySelectorAll("noscript")) fallback.replaceWith(...fallback.childNodes)
-      for (const frame of page.querySelectorAll("iframe")) {
-        if (!frame.hasAttribute("sandbox")) frame.sandbox = "allow-forms allow-same-origin allow-top-navigation"
-        frame.sandbox.value = frame.sandbox.value.toLowerCase()
-        frame.sandbox.remove("allow-scripts")
-      }
-      for (const frame of page.querySelectorAll("frame")) frame.remove()
       document.replaceChild(page.documentElement, document.documentElement)
-    }
-    if (document.readyState === "loading") addEventListener("DOMContentLoaded", show)
-    else show()
+    })
   }
   const report = console.info.bind(console)
   const now = performance.now.bind(performance)

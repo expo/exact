@@ -92,6 +92,14 @@ pub(super) fn emit_media_and_vector_links(
         ));
         swift.push_str(include_str!("../../swift/ImageReports.swift"));
 
+        swift_sources!(swift; selected.preferred_symbol => [
+            include_str!("../../swift/PreferredSymbol.swift")
+        ]);
+        let tint = if selected.preferred_symbol {
+            "imgView.preferredInk(macImageTint(style, dark), host, snapshot, id, drawing)"
+        } else {
+            "macImageTint(style, dark)"
+        };
         let image_scale = optional(
             selected.share_template,
             "macTemplateImageScale(snapshot, id) ?? ",
@@ -154,7 +162,7 @@ pub(super) fn emit_media_and_vector_links(
   // New rows request images before attachment. Use the same display as recycled rows.
   let drawing = macViewAppearance(imgView.superview == nil ? host : imgView)
   let dark = drawing.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-  let tint = macImageTint(style, dark)
+  let tint = {tint}
   let revision = snapshot.header.revision
   let sessionId = snapshot.header.session
   let gen = node.generation

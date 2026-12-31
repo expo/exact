@@ -5966,6 +5966,7 @@ Omit `-exact-sheet-placement` on … to use the platform placement.
 ```text
 Use a positive number literal for form `width` or omit it.
 `…` cannot set a form sheet’s preferred width. Omit `width` to use the platform size.
+`…` presents an inspector as a sheet. Remove `width`, `minPane` and `maxPane` from the inspector route.
 use one `sizing="form"` or `sizing="page"` on a modal or modal-on-compact route (route `…`)
 ```
 
@@ -6917,7 +6918,7 @@ this target cannot open the origin collection `…`
 ```text
 A horizontal strip moves items within one list. Remove `reorderGroup` or use vertical lists.
 reordering is not built for a virtualized list in another's row
-… cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. Where virtualized strips are supported, use `direction="ltr"` to keep virtualization.
+… cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. On Android and Linux, a strip that stays virtualized needs `direction="ltr"` if the app can run from right to left.
 ```
 
 ### `lower-collection-served-write`
@@ -7707,6 +7708,7 @@ component Composer:
 A `ListActionEvent` in a menu needs string keys. Use a string key and bind the list to its string selection.
 A `ListActionEvent` in the menu of a list takes its keys when the menu opens. Remove `contextmenu`, and write `contextPopover` on the list alone.
 A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
+A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a virtualized list to its string selection.
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.
 Use a `ListActionEvent` on a button in a keyed list row, or in the `role="menu"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.

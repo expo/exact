@@ -190,7 +190,7 @@ internal class ExactFrameHost(
                 javaScriptEnabled = page.scripts || (FRAME_FORMS && client.forms)
             }
             web.webViewClient = client
-            web.webChromeClient = object : FrameChrome() {
+            web.webChromeClient = object : WebChromeClient() {
                 override fun onReceivedTitle(view: WebView, title: String?) {
                     if (state() != shown) send(FrameDocument.CHANGED)
                 }
@@ -246,12 +246,10 @@ internal class ExactFrameHost(
                         return refuse("navigate takes an http or https address")
                     }
                     page.ask()
-                    if (FRAME_FORMS) client.leaving(web)
                     web.loadUrl(url)
                 }
                 3 -> {
                     web.stopLoading()
-                    if (FRAME_FORMS) client.settled(web)
                     if (page.stop()) send(FrameDocument.FAILED, "AbortError", "stopLoading")
                 }
                 4 -> replies[command.delta]?.invoke(command.url)
@@ -269,7 +267,6 @@ internal class ExactFrameHost(
                         return send(FrameDocument.FAILED, "InvalidStateError", "no history entry at ${command.delta}")
                     }
                     page.ask()
-                    if (FRAME_FORMS) client.leaving(web)
                     if (command.delta == 0) {
                         web.reload()
                     } else {

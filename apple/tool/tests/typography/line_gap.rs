@@ -47,11 +47,13 @@ fn line_sources(entry: &str) -> [String; 8] {
         ]
         .concat(),
         read("swift/TextStyle.swift"),
-        read("swift/GrowingTextArea.swift")
-            .split("extension SessionView")
-            .next()
-            .unwrap()
-            .to_owned(),
+        ["GrowingTextArea", "InsetTextField"]
+            .map(|name| {
+                let source = read(&format!("swift/{name}.swift"));
+                let (control, _) = source.split_once("extension SessionView").unwrap();
+                control.to_owned()
+            })
+            .join("\n"),
         [
             &HARNESS.replace("static func main() {", entry),
             include_str!("NaturalLines.swift"),
@@ -271,6 +273,31 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
+            "guard box != own else { continue }",
+            "guard box != own, row.length == text.length else { continue }",
+            "FAIL: text area wrapped",
+        ),
+        (
+            LABELS,
+            "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
+            "text.length : text.length",
+            "FAIL: text area wrapped",
+        ),
+        (MEASURE, " && p.field < 2", "", "FAIL: text area breaks"),
+        (
+            HOOK,
+            "paragraph.field < 2 && ",
+            "",
+            "FAIL: text area breaks",
+        ),
+        (
+            EDITOR,
+            "var contentInsets = UIEdgeInsets.zero",
+            "var contentInsets = UIEdgeInsets.zero { didSet { clipsToBounds = true } }",
+            "FAIL: input cuts",
+        ),
+        (
+            LABELS,
             "CTFontGetLeading(font) > 0",
             "CTFontGetLeading(font) > 99",
             "FAIL: line gap over",
@@ -368,7 +395,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             MEASURE,
-            "paragraph = strutted(\n          paragraph, resolveFont(p.strut), p.whitespace, editorWidth: p.field >= 2 ? width : nil)",
+            "paragraph = strutted(paragraph, resolveFont(p.strut), p.whitespace)",
             "",
             "FAIL: mixed line",
         ),

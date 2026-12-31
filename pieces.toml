@@ -9071,3 +9071,24 @@ check = "cargo test -p exact-service-authority -p exact-service-http"
 seeded = "cargo test -p exact-service-authority -p exact-service-http seeded_"
 interface = "services/authority/src/lib.rs"
 ceiling = 1937
+
+[[piece]]
+path = "services/timers"
+check = "cargo test -p exact-service-timers"
+seeded = "cargo test -p exact-service-timers seeded_"
+interface = "services/timers/src/lib.rs"
+ceiling = 1000
+
+[[piece]]
+path = "services/secrets"
+check = "cargo test -p exact-service-secrets --all-features"
+seeded = "cargo test -p exact-service-secrets seeded_"
+interface = "services/secrets/src/lib.rs"
+ceiling = 1750
+
+[[piece]]
+path = "services/files"
+check = "cargo test -p exact-service-files"
+seeded = "cargo test -p exact-service-files seeded_"
+interface = "services/files/src/lib.rs"
+ceiling = 600

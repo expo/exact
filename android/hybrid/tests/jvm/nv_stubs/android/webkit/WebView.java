@@ -31,8 +31,6 @@ public class WebView extends ViewGroup {
         index++;
     }
     public String getUrl() { return index < 0 ? null : entries.get(index); }
-    public int progressForTest;
-    public int getProgress() { return progressForTest; }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public boolean canGoBack() { return canGoBackOrForward(-1); }
@@ -41,9 +39,6 @@ public class WebView extends ViewGroup {
         return index + steps >= 0 && index + steps < entries.size();
     }
     public void goBackOrForward(int steps) { index += steps; }
-    public void evaluateJavascript(String script, ValueCallback<String> callback) {
-        if (!settings.getJavaScriptEnabled()) throw new AssertionError("scripts disabled");
-    }
     public int reloadsForTest;
     public void reload() { reloadsForTest++; }
     public void onPause() {}

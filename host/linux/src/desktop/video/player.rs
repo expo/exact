@@ -4,7 +4,7 @@
 //!
 //! A web address plays to the end of its stream instead, and the player then moves. The demuxer of
 //! an HLS playlist takes only seeks that flush.
-use super::stream::{self, Room};
+use super::stream::{self, Guide};
 use exact_core_engine::VideoFacts;
 use exact_plan::EventKind;
 use gstreamer::{self as gst, prelude::*, Seqnum};
@@ -68,11 +68,10 @@ enum Turn {
 pub(in crate::desktop) struct Player(Sender<Turn>);
 
 impl Player {
-    /// Plays the file or the stream at `uri`. With a `room`, an HLS stream starts at the sharpest
-    /// rendition that fits it. `out` hears from several threads.
+    /// Plays the file or the stream at `uri`. `out` hears from several threads.
     pub fn open(
         uri: String,
-        room: Option<Room>,
+        guide: Guide,
         facts: VideoFacts,
         out: impl Fn(Said) + Send + Sync + 'static,
     ) -> Self {
@@ -81,7 +80,7 @@ impl Player {
         let out: Arc<dyn Fn(Said) + Send + Sync> = Arc::new(out);
         let run = move || {
             let open = |facts| {
-                let run = Run::open(&uri, room, facts, turns.clone(), out.clone());
+                let run = Run::open(&uri, guide.clone(), facts, turns.clone(), out.clone());
                 if let Err(why) = &run {
                     eprintln!("exact: video {uri}: {why}");
                     out(Said::Event(EventKind::Error, None));
@@ -173,6 +172,7 @@ struct Gate {
 
 struct Run {
     pipe: gst::Element,
+    guide: Guide,
     /// The video comes from a web address.
     remote: bool,
     /// The stream has too little data to play on.
@@ -218,7 +218,7 @@ impl Drop for Run {
 impl Run {
     fn open(
         uri: &str,
-        room: Option<Room>,
+        guide: Guide,
         facts: VideoFacts,
         turns: Sender<Turn>,
         out: Arc<dyn Fn(Said) + Send + Sync>,
@@ -282,9 +282,8 @@ impl Run {
                 .build(),
         );
         let pipe = pipeline(uri, &sink, facts.volume)?;
-        if let Some(room) = room {
-            stream::start_best(&pipe, room);
-        }
+        guide.pace(facts.rate);
+        guide.watch(&pipe);
         let bus = pipe.bus().unwrap();
         bus.set_sync_handler(move |_, message| {
             use gst::MessageType as M;
@@ -298,6 +297,7 @@ impl Run {
         });
         let run = Self {
             pipe,
+            guide,
             remote,
             starved: false,
             gate,
@@ -492,6 +492,9 @@ impl Run {
         let old = std::mem::replace(&mut self.facts, facts);
         if old.volume != self.facts.volume {
             self.pipe.set_property("volume", self.facts.volume);
+        }
+        if old.rate != self.facts.rate {
+            self.guide.pace(self.facts.rate);
         }
         let Some(length) = self.length else {
             if self.facts.part != WHOLE || self.facts.time.is_some() || self.facts.rate != 1. {

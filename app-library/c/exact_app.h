@@ -358,6 +358,8 @@ typedef struct exact_work_item_ {
     uint8_t *body;
     size_t body_len;
     bool has_body;
+    uint8_t *tail;
+    size_t tail_len;
     bool has_timeout;
     uint64_t timeout_ms;
     exact_slab_buf_ *owned_table;
@@ -402,6 +404,8 @@ typedef struct {
     exact_dispatch_fn_ dispatch;
 } exact_hooks_;
 
+struct exact_svc_state_;
+
 struct exact_runtime {
     exact_shared_ *shared;
     exact_hooks_ hooks;
@@ -412,6 +416,7 @@ struct exact_runtime {
     uint64_t next_req;
     exact_call *calls;
     exact_pending_req_ *reqs;
+    struct exact_svc_state_ *svc;
     exact_work_item_ *work_head;
     exact_work_item_ *work_tail;
     exact_arena_node_ *arena;
@@ -815,10 +820,13 @@ static inline void exact_rt_release_(void *raw) {
 static inline void exact_work_free_(exact_work_item_ *d) {
     exact_buf_free(&d->record);
     free(d->body);
+    free(d->tail);
     exact_slab_buf_release_(d->owned_table);
     exact_held_release_(d->held_table);
     free(d);
 }
+
+#include "exact_services.h"
 
 static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
     for (exact_work_item_ **p = &rt->work_head; *p; ) {
@@ -843,6 +851,7 @@ static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
             p = &(*p)->next;
         }
     }
+    exact_svc_drop_call_(rt, call_id);
     exact_call *c = exact_call_find_(rt, call_id);
     if (c) exact_call_unlink_(rt, c, true);
 }
@@ -1023,8 +1032,12 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                 exact_lock_release_(&rt->shared->mu);
             }
         } else {
-            for (uint32_t f = 1u; f < fields; f++) {
-                if (!exact_val_r_skip(&r)) { exact_arena_clear_(rt); return 2; }
+            int handled = exact_svc_handle_event_(rt, events, kind, fields, &r);
+            if (handled < 0) { exact_arena_clear_(rt); return 2; }
+            if (handled == 0) {
+                for (uint32_t f = 1u; f < fields; f++) {
+                    if (!exact_val_r_skip(&r)) { exact_arena_clear_(rt); return 2; }
+                }
             }
         }
     }
@@ -1059,8 +1072,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
 
     while (rt->work_head) {
         exact_work_item_ *item = rt->work_head;
-        size_t extra_rec = item->record.len
-            + (item->kind == EXACT_SEND ? 20u : (item->kind == EXACT_ANSWER_VIEW ? 9u : 0u));
+        size_t extra_rec = item->record.len + item->tail_len
+            + ((item->kind == EXACT_SEND || item->kind == EXACT_SECRET || item->kind == EXACT_FILE)
+                ? 20u : (item->kind == EXACT_ANSWER_VIEW ? 9u : 0u));
         size_t extra_body = item->has_body ? item->body_len : 0u;
 #ifdef __wasm__
         if (item->kind == EXACT_ANSWER_VIEW && item->owned_table) {
@@ -1137,6 +1151,31 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                 exact_val_w_f64(&rt->out_records, (double)item->timeout_ms);
             } else {
                 exact_val_w_none(&rt->out_records);
+            }
+        } else if (item->kind == EXACT_SECRET || item->kind == EXACT_FILE) {
+            if (item->has_body) {
+                if (rt->out_view_count == view_cap) {
+                    view_cap = view_cap ? view_cap * 2u : 8u;
+                    rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
+                    rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
+                    rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
+                    if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
+                }
+                size_t place = rt->out_view_count++;
+                rt->out_views[place].handle = 0;
+                rt->out_views[place].bytes.data = item->body;
+                rt->out_views[place].bytes.length = item->body_len;
+                rt->out_bodies[place] = item->body;
+                rt->out_slabs[place] = NULL;
+                item->body = NULL;
+                body_bytes += item->body_len;
+                exact_val_w_some(&rt->out_records);
+                exact_val_w_f64(&rt->out_records, (double)place);
+            } else {
+                exact_val_w_none(&rt->out_records);
+            }
+            if (item->tail && item->tail_len > 0) {
+                exact_buf_append(&rt->out_records, item->tail, item->tail_len);
             }
         } else if (item->kind == EXACT_ANSWER_VIEW && item->owned_table) {
             if (rt->out_view_count == view_cap) {
@@ -1272,6 +1311,7 @@ static inline void exact_rt_close_(void *raw) {
         if (p->on_drop) p->on_drop(p->userdata);
         free(p);
     }
+    exact_svc_close_(rt);
     while (rt->calls) exact_call_unlink_(rt, rt->calls, true);
     while (rt->work_head) {
         exact_work_item_ *w = rt->work_head;

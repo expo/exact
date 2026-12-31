@@ -36,13 +36,13 @@ enum Drawn {
 
 /// A stroke's properties (SVG 2 §13.5), in the shape's units.
 #[derive(Clone, Debug)]
-struct Pen {
-    width: f32,
-    cap: Cap,
-    join: Join,
-    miter: f32,
-    dashes: Vec<f32>,
-    offset: f32,
+pub(crate) struct Pen {
+    pub width: f32,
+    pub cap: Cap,
+    pub join: Join,
+    pub miter: f32,
+    pub dashes: Vec<f32>,
+    pub offset: f32,
 }
 
 impl Outline {
@@ -101,7 +101,7 @@ impl Outline {
             out.extend(parts.iter().map(|part| u64::from(part.to_bits())));
         };
         match &self.drawn {
-            Drawn::Fill(rule) => push(*rule as u64, &[]),
+            Drawn::Fill(rule) => push(u64::from(*rule == Rule::EvenOdd), &[]),
             Drawn::Stroke(pen) => {
                 push(2 + pen.cap as u64 * 3 + pen.join as u64, &[pen.width]);
                 push(pen.dashes.len() as u64, &pen.dashes);
@@ -186,7 +186,7 @@ fn plus(a: Point, b: Point, times: f64) -> Point {
 }
 
 /// The direction from one point to another and how far it is, or `None` between equal ones.
-fn direction(from: Point, to: Point) -> Option<(Point, f64)> {
+pub(crate) fn direction(from: Point, to: Point) -> Option<(Point, f64)> {
     let by = plus(to, from, -1.);
     let length = (by[0] * by[0] + by[1] * by[1]).sqrt();
     (length > 0.).then(|| (by.map(|part| part / length), length))
@@ -195,13 +195,13 @@ fn direction(from: Point, to: Point) -> Option<(Point, f64)> {
 /// Straight parts end to end. Each point says whether it is a corner of the outline, and not a
 /// point of a curve.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Contour {
-    points: Vec<(Point, bool)>,
+pub(crate) struct Contour {
+    pub points: Vec<(Point, bool)>,
     /// Whether anything is drawn from its first point, if only to where that is.
-    drawn: bool,
-    closed: bool,
+    pub drawn: bool,
+    pub closed: bool,
     /// Which way a contour of no length runs.
-    along: Option<Point>,
+    pub along: Option<Point>,
 }
 
 impl Contour {
@@ -269,7 +269,7 @@ fn contours(segments: &[Seg], scale: f64) -> Vec<Contour> {
 }
 
 /// The parts of a contour that its dashes draw.
-fn dashes(contour: &Contour, lengths: &[f32], offset: f32) -> Vec<Contour> {
+pub(crate) fn dashes(contour: &Contour, lengths: &[f32], offset: f32) -> Vec<Contour> {
     let lengths: Vec<f64> = lengths.iter().map(|length| f64::from(*length)).collect();
     let period: f64 = lengths.iter().sum();
     if period <= 0. || !period.is_finite() {
@@ -344,7 +344,7 @@ fn dashes(contour: &Contour, lengths: &[f32], offset: f32) -> Vec<Contour> {
 ///
 /// The union is that of a rectangle for each straight part, and of what each join and cap adds.
 /// Edges that two of these share cancel, which leaves the two sides of the stroke.
-fn stroke(contour: &Contour, pen: &Pen, scale: f64, close: &mut impl FnMut(&[Point])) {
+pub(crate) fn stroke(contour: &Contour, pen: &Pen, scale: f64, close: &mut impl FnMut(&[Point])) {
     let radius = f64::from(pen.width) / 2.;
     let beside = |[x, y]: Point| [-y * radius, x * radius];
     let points = &contour.points;
@@ -458,7 +458,7 @@ fn join(
 /// Points on a circle about the origin, from the first of these to the last, near enough to
 /// each other that straight lines between them are near the circle. Each is less than half a
 /// circle from the next.
-fn arc(points: &[Point], radius: f64, scale: f64) -> Vec<Point> {
+pub(crate) fn arc(points: &[Point], radius: f64, scale: f64) -> Vec<Point> {
     let mut points = points.to_vec();
     loop {
         // The middles between neighbours, where a straight line would be too far.

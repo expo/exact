@@ -42,6 +42,7 @@ pub(super) fn lower_ops(
     let check = std::cell::Cell::new(0..0);
     let mut joins: Vec<Join> = vec![];
     let mut found_at = None;
+    let mut indexed = None;
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Slots, String, usize, bool)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
@@ -67,8 +68,18 @@ pub(super) fn lower_ops(
     let defer_writes = scope.shared_stores
         || direct
         || action && analysis::defer_writes(plan, code, ops, ordered, transactional);
-    let straight_stores =
-        defer_writes && !scope.shared_stores && !direct && !ops.iter().any(|i| fns::target(i.op));
+    // A forward jump can skip a store before its target. A store at the
+    // join runs once even when a branch chooses its input.
+    let mut end = 0;
+    let straight_stores = defer_writes
+        && !scope.shared_stores
+        && !direct
+        && ops.iter().all(|i| {
+            if fns::target(i.op) {
+                end = end.max(i.args[0] as usize);
+            }
+            i.op != Opcode::StoreSlot || i.pc >= end
+        });
     // The loop that dispatches slot and operation pairs pays for itself
     // only when it replaces several closures. A shared body adds closures.
     let stores = ops.iter().filter(|i| i.op == Opcode::StoreSlot).count();
@@ -111,19 +122,22 @@ pub(super) fn lower_ops(
         }
         Ok(value)
     };
+    let remember_check = |start, end| {
+        if !scope.page && scope.budget.is_none() {
+            check.set(start..end);
+        }
+    };
     let checked = |value: &mut Entry, out: &mut String| {
         let start = out.len();
         save(value, out);
-        if !scope.page && scope.budget.is_none() {
-            check.set(start..out.len());
-        }
+        remember_check(start, out.len());
     };
     let prove_id_text = scope.proof_kind == Some(analysis::ProofKind::IdText)
         || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
     // Keep branch, opcode and result temporaries off the stack while
     // recursively lowering the body of an uncached derive.
     let mut remaining = ops.iter().enumerate().peekable();
-    while let Some((at, i)) = remaining.next() {
+    'ops: while let Some((at, i)) = remaining.next() {
         scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
         let mut close_branches = || -> Checked<()> {
             loop {
@@ -180,25 +194,37 @@ pub(super) fn lower_ops(
                                 yes.js.clone()
                             } else if staged {
                                 let mut names = String::new();
-                                for (out, result, tail) in [
-                                    (&mut yes_statements, &mut yes.js, join.check),
-                                    (&mut no_statements, &mut no.js, no_check),
-                                ] {
+                                let mut peel = |out: &mut String, result: &mut String, tail| {
                                     checked_arm(out, result, join.prefix, tail, &mut names);
+                                };
+                                peel(&mut yes_statements, &mut yes.js, join.check);
+                                if condition.subject.is_some()
+                                    || yes_statements.is_empty()
+                                    || yes_statements != no_statements
+                                {
+                                    peel(&mut no_statements, &mut no.js, no_check);
                                 }
                                 // A name beyond the shorter arm's range is free in that
                                 // arm. Let it write directly to the longer arm's result.
                                 let result = if join.used > no_used { &yes } else { &no };
-                                let name = if temporary_id(&result.js)
-                                    .is_some_and(|id| id >= join.used.min(no_used))
-                                {
-                                    result.js.clone()
-                                } else {
-                                    temporary()
-                                };
+                                let common = condition.subject.is_none()
+                                    && !yes_statements.is_empty()
+                                    && yes_statements == no_statements;
+                                let name = temporary_id(&result.js)
+                                    .filter(|&id| !common && id >= join.used.min(no_used))
+                                    .map_or_else(temporary, |_| result.js.clone());
                                 if yes_statements.is_empty() && no_statements.is_empty() {
                                     let value = condition.select(&yes.js, &no.js);
                                     statements.push_str(&format!("var {names}{name}={value};"));
+                                    remember_check(join.prefix, statements.len());
+                                    emit_branch = false;
+                                } else if common {
+                                    // Save the decision before the shared checks. The result
+                                    // needs a fresh name so the checks cannot overwrite it.
+                                    statements.push_str(&format!(
+                                        "var {names}{name}={};{yes_statements}{name}={name}?{}:{};",
+                                        condition.js, yes.js, no.js
+                                    ));
                                     emit_branch = false;
                                 } else {
                                     if !names.is_empty() {
@@ -218,6 +244,8 @@ pub(super) fn lower_ops(
                             };
                             let mut result = entry(js, yes.scalar && no.scalar);
                             result.style_type = yes.join_type(&no);
+                            result.text_bound =
+                                yes.text_bound.zip(no.text_bound).map(|(a, b)| a.max(b));
                             if scope.string_choices && (yes.empty || no.empty) {
                                 let empty = test.arm(yes.empty);
                                 result.empty = yes.empty && no.empty
@@ -232,6 +260,11 @@ pub(super) fn lower_ops(
                             result.carried = yes.carried && no.carried;
                             result.forwards = yes.forwards && no.forwards;
                             if pure {
+                                // Even when both arms agree, the test can still refuse.
+                                let on_true = yes.condition_taken.or_else(|| yes.literal_bool());
+                                let on_false = no.condition_taken.or_else(|| no.literal_bool());
+                                result.condition_taken =
+                                    on_true.filter(|out| Some(*out) == on_false);
                                 if let Some(taken) = test.selected_arm(scope) {
                                     stack.push(if taken { yes } else { no });
                                 } else {
@@ -283,26 +316,24 @@ pub(super) fn lower_ops(
                         callback = format!("(({names})=>{callback})()");
                     }
                     let call = format!("{call}{callback})");
-                    let result = if simple {
-                        call
-                    } else {
-                        // An effectful callback runs once even if its result is discarded.
-                        let result = format!("callback{}", i.pc);
-                        statements.push_str(&format!("var {result}={call};"));
-                        result
-                    };
-                    stack.push(Entry {
+                    let mut result = Entry {
                         style_type,
                         empty,
-                        ..entry(result, false)
-                    });
+                        ..entry(call, false)
+                    };
+                    if !simple {
+                        // Run the callback even when its result is discarded.
+                        checked(&mut result, &mut statements);
+                    }
+                    stack.push(result);
                 } else {
                     return Ok(());
                 }
             }
         };
         close_branches()?;
-        if let Some(shared) = fns::Call::at(plan, &mut calls, i.pc) {
+        // An inline wrapper can start at the same instruction as its first call.
+        while let Some(shared) = fns::Call::at(plan, &mut calls, i.pc) {
             if let Some((mut value, refuses)) =
                 shared.print(plan, &locals, ordered, counted, traps)?
             {
@@ -311,7 +342,7 @@ pub(super) fn lower_ops(
                 }
                 stack.push(value);
                 while remaining.next_if(|(_, i)| i.pc < shared.end).is_some() {}
-                continue;
+                continue 'ops;
             }
         }
         if !reads.is_empty() && analysis::changes_inputs(i.op, defer_writes) {
@@ -382,7 +413,7 @@ pub(super) fn lower_ops(
                     let local = locals.pop().ok_or("resource local")?;
                     if let Some((argument, start)) = local.binding {
                         if let Some(body) = stack.last_mut() {
-                            body.js = format!("(({})=>{})({argument})", local.js, body.js);
+                            body.js = printer::bind(plan, &local.js, &argument, &body.js);
                             body.const_literal = false;
                         } else {
                             let body = statements.split_off(start);
@@ -474,6 +505,20 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Map | Opcode::Filter => {
                     let source = pop(&mut stack)?;
+                    // Neither search can consume a lookup outside its own arm or callback.
+                    let boundary = joins
+                        .last()
+                        .map_or(usize::MAX, |j| j.end)
+                        .min(callbacks.last().map_or(usize::MAX, |c| c.0));
+                    if !counted && !plan.facts.development && scope.budget.is_none() {
+                        if let Some(index) =
+                            printer::column_index(&ops[at..], locals.len(), boundary)
+                        {
+                            indexed = Some(index);
+                            remaining.nth(1);
+                            return Ok(Some(source));
+                        }
+                    }
                     if let Some(slot) = printer::selection_slot(
                         plan,
                         code,
@@ -526,13 +571,9 @@ pub(super) fn lower_ops(
                         Helper::ListSteps.require(plan);
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
-                        // A join can supply a different list to the same first().
-                        let end = id as usize;
-                        if !joins.last().is_some_and(|j| j.end == end)
-                            && !callbacks.last().is_some_and(|c| c.0 == end)
-                            && printer::find_first(plan, &ops[at + 1..], end)
-                        {
-                            found_at = Some(end);
+                        found_at = printer::find_first(plan, &ops[at + 1..], id as usize)
+                            .filter(|&pc| pc < boundary);
+                        if found_at.is_some() {
                             format!("{list}.find(")
                         } else {
                             format!("{list}.filter(")
@@ -608,7 +649,8 @@ pub(super) fn lower_ops(
                         && !capture_thunk(plan, &plan.derives[id as usize]) =>
                 {
                     let d = &plan.derives[id as usize];
-                    let option = is_option(d.ty);
+                    let kind = plan.type_(d.ty).kind;
+                    let option = kind == TypeKind::Option;
                     let mut read = crate::derive::call(plan, id, scope)?;
                     // A callback changes its arguments but keeps the enclosing
                     // row. Read lazily so an empty list or skipped branch cannot
@@ -640,7 +682,7 @@ pub(super) fn lower_ops(
                     Some(Entry {
                         option,
                         callback_list: (d.owner.is_none() && index_list(d.ty)).then_some(('d', id)),
-                        ..entry(read, false)
+                        ..entry(read, printer::scalar_read(scope, kind))
                     })
                 }
                 Opcode::LoadDerive => {
@@ -655,7 +697,7 @@ pub(super) fn lower_ops(
                         || scope.optional_style
                         || scope.authored_data.enabled())
                     .then_some(Value::NONE),
-                    ..entry("null".into(), false)
+                    ..entry("null".into(), true)
                 }),
                 Opcode::Some => {
                     let mut value = pop(&mut stack)?;
@@ -991,7 +1033,20 @@ pub(super) fn lower_ops(
                     }
                     Some(value)
                 }
+                Opcode::Call if indexed.is_some_and(|(pc, _)| pc == i.pc) => {
+                    let (_, field) = indexed.take().unwrap();
+                    let key = pop(&mut stack)?.js;
+                    let rows = pop(&mut stack)?.js;
+                    let mut index = printer::search_field(&rows, field, &key);
+                    if ordered {
+                        checked(&mut index, &mut statements);
+                    }
+                    Some(index)
+                }
                 Opcode::Call if found_at == Some(i.pc) => {
+                    if id == Stdlib::At as u32 {
+                        pop(&mut stack)?;
+                    }
                     let value = pop(&mut stack)?;
                     Some(Entry {
                         option: true,

@@ -261,7 +261,11 @@ func loadBundledPlan() throws -> Data { Data([1]) }
     let read = |path: &str| adapted(&fs::read_to_string(root().join(path)).unwrap());
     let hook = adapted(&hook);
     let transport = read("apple/background/WakeHTTP.swift");
-    let host = read("apple/background/BackgroundHost.swift");
+    let host = format!(
+        "{}\n{}",
+        read("apple/background/BackgroundHost.swift"),
+        read("apple/background/BackgroundIbex.swift")
+    );
     let store = read("modules/packages/background/swift/ExactBackgroundStore.swift");
     let run = |hook: &str, transport: &str| -> std::result::Result<(), String> {
         let dir = tempfile::tempdir().unwrap();
