@@ -437,7 +437,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.scrolldragstart" => "Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",
         "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",
         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Android, Linux and Windows do. Here use `press` for a tap or `longpress` for a hold.",
-        "handlers.event.scrollsnapchange" => "The web, standalone iOS apps, macOS and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
+        "handlers.event.scrollsnapchange" => "The web, standalone iOS apps, macOS, Android and Windows report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
         "handlers.event.pinch" | "handlers.event.pinchrelease" => "The web, Android, iOS and macOS report a pinch. Here, put buttons beside it that run the same action.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web, Android and Linux answer what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "style.overscroll_behavior_x" | "style.overscroll_behavior_y" => "Leave it out for this host. Only the web takes `overscroll-behavior-x`, and only the web and macOS take `overscroll-behavior-y`. To keep it there, put the style in a file that a `use` line reads `by platform`.",
@@ -539,6 +539,26 @@ pub(super) fn prefer_style_refusals(
     if *count == 0 {
         missing.remove(COMPUTED);
     }
+}
+
+/// iOS opens a header's menu from the navigation bar only if each button there is the platform's
+/// own. Name the buttons that a style made a box, in place of the refusals of the menu.
+pub(super) fn name_bar_buttons(
+    ctx: &AdmissionContext<'_>,
+    refusals: &mut Vec<exact_apple_tool::IosAdmissionRefusal>,
+) {
+    let popover = Some("host.ios.unpresented-popover");
+    let menu = refusals.iter_mut().find(|r| r.key.as_deref() == popover);
+    let Some(menu) = menu else { return };
+    let boxed = ctx.map.boxed_bar_buttons(ctx.plan, &menu.nodes);
+    let Some((_, style)) = boxed.first() else {
+        return;
+    };
+    menu.message = format!("iOS opens this header's menu from the navigation bar only if each button in the header is the platform's own. This one is not: {style}.");
+    menu.guidance = Some("Take that style off, or write `appearance=\"none\"` on the `header` to draw it in the page.".into());
+    menu.nodes = boxed.into_iter().map(|(id, _)| id).collect();
+    let menus = |k: &String| k.starts_with("host.ios.unpresented-role.menu");
+    refusals.retain(|r| !r.key.as_ref().is_some_and(menus));
 }
 
 fn ios_module_refusal(

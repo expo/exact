@@ -508,6 +508,7 @@ selection_flags! {
         reveal_following: true from !plan.reveal_actions().is_empty(),
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
             || exact_core_plan::lists::has_scroll_from_end(plan),
+        smooth_positions: true derived(base.scroll_positions && has_style(plan, StyleId::ScrollBehavior)),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
         // A reveal that names an action is answered even where nothing scrolls.
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll")

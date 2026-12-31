@@ -1,6 +1,7 @@
 //! Local HTTP dev server with run-unique generations, `routes.json` resolution,
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
+use super::runs;
 use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
@@ -14,7 +15,7 @@ use std::{
         Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[cfg(not(windows))]
@@ -104,7 +105,7 @@ pub struct DevServer {
     bound: SocketAddr,
     public_url: String,
     /// Serve the pages of a release build, whose routes load as they do when published.
-    pub release: bool,
+    release: bool,
     generation: u64,
     session: exact_static_web::DevSession,
     ios_compiler: Option<Box<contract::CompileSession>>,
@@ -118,7 +119,12 @@ pub struct DevServer {
 }
 
 impl DevServer {
-    pub fn bind(app: PathBuf, requested_port: Option<u16>, lan: bool) -> Result<Self, String> {
+    pub fn bind(
+        app: PathBuf,
+        requested_port: Option<u16>,
+        lan: bool,
+        release: bool,
+    ) -> Result<Self, String> {
         let address = if lan {
             Ipv4Addr::UNSPECIFIED
         } else {
@@ -147,16 +153,22 @@ impl DevServer {
             .map_err(|e| format!("configure listener: {e}"))?;
         let (stop, wake) = shutdown_pair().map_err(|e| format!("create shutdown pair: {e}"))?;
 
-        let run_id = super::run_id();
+        let run_id = runs::run_id();
         let web_root = super::dev_cache(&app, "dev-web");
-        super::prune_stale_runs(&web_root);
         let run_root = web_root.join(format!("run-{run_id}"));
         fs::create_dir_all(&run_root).map_err(|e| format!("create {}: {e}", run_root.display()))?;
+        let ended = runs::ended(&web_root);
+        let kept = runs::take(&app, &ended, &run_root, release);
+        for run in ended {
+            let _ = fs::remove_dir_all(run);
+        }
 
         let state = Arc::new(Publication {
             changed: Condvar::new(),
             active: Mutex::new(Arc::new(ActiveState {
                 revision: format!("{run_id}-0"),
+                routes: kept.as_deref().map(read_routes).unwrap_or_default(),
+                retained: kept.into_iter().collect(),
                 ..ActiveState::default()
             })),
         });
@@ -169,7 +181,7 @@ impl DevServer {
             run_root,
             bound,
             public_url,
-            release: false,
+            release,
             generation: 0,
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
             ios_compiler: (std::env::var_os("EXACT_DEV_EMIT_IOS").as_deref() == Some("1".as_ref()))
@@ -190,6 +202,11 @@ impl DevServer {
         self.bound.port()
     }
 
+    /// Whether a site is up, which the last run can have left before the first build ends.
+    pub fn serves(&self) -> bool {
+        !self.state.active.lock().unwrap().retained.is_empty()
+    }
+
     pub fn rebuilds(&self) -> u64 {
         self.generation
     }
@@ -208,6 +225,7 @@ impl DevServer {
     fn publish(&mut self, force: bool) -> BuildOutcome {
         self.generation += 1;
         let gen = self.generation;
+        let started = SystemTime::now();
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
         let (mut envelope, mut source_paths) =
@@ -304,6 +322,7 @@ impl DevServer {
         if !publish_web {
             revision.clone_from(&active.revision);
         }
+        let mut shown = active.retained.last().cloned();
         if publish_web || ios_candidate.is_some() {
             next.revision.clone_from(&revision);
             if !publish_web {
@@ -319,11 +338,22 @@ impl DevServer {
                 }
             }
             let expired = (next.retained.len() > 2).then(|| next.retained.remove(0));
+            shown = next.retained.last().cloned();
             *self.state.active.lock().unwrap() = Arc::new(next);
             self.state.changed.notify_all();
             if let Some(dir) = expired {
                 let _ = fs::remove_dir_all(dir);
             }
+        }
+        if let Some(site) = shown.filter(|_| passed) {
+            runs::keep(
+                &self.app,
+                &self.run_root,
+                &site,
+                self.release,
+                &source_paths,
+                started,
+            );
         }
         BuildOutcome {
             source_paths,

@@ -1192,10 +1192,12 @@ impl LayoutJob {
     }
 
     /// The box to lay out again for a change of `node`: the one that asked it or, since a turn
-    /// that moves boxes may have taken `node` from it, the one that will ask it now.
+    /// that moves boxes may have taken `node` from it, the one that will ask it now. Until a new
+    /// root has records, those of the boxes in it can be from before such a turn.
     pub(super) async fn asker(&self, node: NodeKey, slices: &LayoutCheckpoints) -> Option<NodeKey> {
         let asked_by = (self.state.caches.observation(&node)).and_then(ObservedNode::parent);
-        if asked_by.is_some() && !self.state.txn.moved {
+        let is_known = !self.state.txn.moved && self.state.deferred.roots.is_empty();
+        if asked_by.is_some() && is_known {
             return asked_by;
         }
         let position = self.tree.style(node).position;
