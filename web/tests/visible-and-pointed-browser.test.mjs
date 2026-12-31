@@ -602,3 +602,66 @@ published('a pan starts only near the side it names', 'pan-start', `component Ap
     }
     await shows(page, 'receipt', '84|7|-40|262');
   });
+
+published('an element keeps out the pan around it', 'pan-stop', `component App:
+  state status = "Idle"
+  state open = false
+  action drag(dx: number, dy: number):
+    status = "Dragging"
+  action finish(vx: number, vy: number):
+    status = "Released"
+  action tap:
+    status = "Tapped"
+  action reset:
+    status = "Idle"
+  action flip:
+    open = !open
+  view:
+    column:
+      column pan=drag panrelease=finish touch-action="pan-y" width=300 height=200:
+        button "Card" testId="card" press=tap width=120 height=40
+        button "Open" testId="open" press=tap width=120 height=40 -exact-pan-start=(open ? "auto" : "none")
+        row testId="tools" -exact-pan-start="none" width=120 height=40:
+          button "Tool" testId="tool" press=tap width=60 height=40
+        text status testId="status"
+      button "Flip" press=flip
+      button "Reset" press=reset
+`, '/',
+  async page => {
+    const start = async id => {
+      await press(page, 'Reset');
+      await shows(page, 'status', 'Idle');
+      const box = await page.getByTestId(id).boundingBox();
+      return [box.x + 40, box.y + 20];
+    };
+    const drag = async id => {
+      const [x, y] = await start(id);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 100, y);
+      await page.mouse.move(x + 200, y);
+      await page.mouse.up();
+      return text(page, 'status');
+    };
+    const swipe = async id => {
+      const [x, y] = await start(id);
+      const touch = await page.context().newCDPSession(page);
+      const send = (type, ...touchPoints) => touch.send('Input.dispatchTouchEvent', {type, touchPoints});
+      await send('touchStart', {x, y});
+      await send('touchMove', {x: x + 100, y});
+      await send('touchMove', {x: x + 200, y});
+      await send('touchEnd');
+      return text(page, 'status');
+    };
+    for (const move of [drag, swipe]) {
+      expect(await move('card')).toBe('Released');
+      expect(await move('status')).toBe('Released');
+      expect(await move('open')).toBe('Idle');
+      expect(await move('tool')).toBe('Idle');
+      expect(await move('tools')).toBe('Idle');
+    }
+    await press(page, 'Open');
+    await shows(page, 'status', 'Tapped');
+    await press(page, 'Flip');
+    expect(await drag('open')).toBe('Released');
+  });

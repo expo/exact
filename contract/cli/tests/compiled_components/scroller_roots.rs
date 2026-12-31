@@ -104,9 +104,9 @@ fn a_scroller_that_reads_its_place_stays_inline() {
         ),
         ("bounded by the call", two, "    scroll flex=n:\n      text `${n}`\n"),
         (
-            "a window sized by the parent",
+            "a window that can scroll with the page",
             two,
-            "    list virtualized=true flex=1:\n      for i in [n] key=i:\n        text `${i}`\n",
+            "    list virtualized=true max-height=\"none\":\n      for i in [n] key=i:\n        text `${i}`\n",
         ),
         (
             "a grouped list",

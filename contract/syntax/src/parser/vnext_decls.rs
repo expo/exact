@@ -721,7 +721,13 @@ impl Parser<'_> {
         let mut base_url = String::new();
         let mut setting = None;
         let mut shared_lines: Vec<SourceLine> = Vec::new();
-        let mut endpoints: Vec<(String, Vec<Param>, TypeExpr, Vec<SourceLine>, Span)> = Vec::new();
+        let mut endpoints: Vec<(
+            String,
+            Vec<Param>,
+            (TypeExpr, Option<Span>),
+            Vec<SourceLine>,
+            Span,
+        )> = Vec::new();
         self.block_or_brace(|p| {
             if p.at_ident("source") {
                 let sspan = p.next().span;
@@ -749,6 +755,7 @@ impl Parser<'_> {
                     p.expect_word("shape")?;
                     p.type_expr()?
                 };
+                let skips = p.skip_invalid(&shape)?;
                 let parse_ep_line = |q: &mut Self| -> R<SourceLine> {
                     let (key, kspan) = q.ident()?;
                     if matches!(key.as_str(), "get" | "post" | "patch" | "put" | "delete") {
@@ -820,7 +827,7 @@ impl Parser<'_> {
                         });
                     }
                 };
-                endpoints.push((ep_name, params, shape, ep_lines, sspan));
+                endpoints.push((ep_name, params, (shape, skips), ep_lines, sspan));
             } else {
                 let (key, kspan) = p.ident()?;
                 let mut words = Vec::new();
@@ -919,7 +926,7 @@ impl Parser<'_> {
             }
             vec![SourceWord::Quoted(SourceWord::api_url(&base_url, path))]
         };
-        for (ep_name, params, shape, ep_lines, sspan) in endpoints {
+        for (ep_name, params, (shape, skips), ep_lines, sspan) in endpoints {
             let lowered_name = format!("{api_name}__{ep_name}");
             let mut merged_lines = Vec::new();
             let mut has_url = false;
@@ -989,6 +996,7 @@ impl Parser<'_> {
                 shape,
                 lines: merged_lines,
                 streamed: false,
+                skips,
                 span: sspan,
             });
         }

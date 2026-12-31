@@ -1,0 +1,11 @@
+--- a/delivery/src/prepare/macos.rs
++++ b/delivery/src/prepare/macos.rs
+@@ -131,7 +131,7 @@
+     let mut newest = None;
+     let mut sequence = None;
+     let mut status = None;
+-    if let Some(head) = record::open(&origin.join("update.json"))? {
++    if let Some(head) = None::<File> {
+         let prior: SignedUpdateMetadata =
+             serde_json::from_slice(&bounded(head, METADATA_JSON_LIMIT)?)?;
+         let config = configuration(installed);

@@ -123,13 +123,20 @@ fn journey(source: &str, steps: &Value, ids: &[&str]) -> Value {
             let index = step["reply"].as_u64().unwrap() as usize;
             let verdict = engine.deliver(
                 &work[index].capability,
-                Reply::Response {
-                    status: step["status"].as_u64().unwrap_or(200) as u16,
-                    headers: vec![],
-                    body: step["rawBody"].as_str().map_or_else(
-                        || serde_json::to_vec(&step["body"]).unwrap(),
-                        |text| text.as_bytes().to_vec(),
-                    ),
+                if let Some(kind) = step["kind"].as_str() {
+                    Reply::Failed {
+                        kind: serde_json::from_value(json!(kind)).unwrap(),
+                        message: "lost".into(),
+                    }
+                } else {
+                    Reply::Response {
+                        status: step["status"].as_u64().unwrap_or(200) as u16,
+                        headers: vec![],
+                        body: step["rawBody"].as_str().map_or_else(
+                            || serde_json::to_vec(&step["body"]).unwrap(),
+                            |text| text.as_bytes().to_vec(),
+                        ),
+                    }
                 },
             );
             if step["late"] == true {

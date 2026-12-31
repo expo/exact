@@ -1147,6 +1147,24 @@ pub unsafe extern "C" fn exact_snapshot_visit_shared_labels(
 }
 
 /// # Safety
+/// The snapshot and count are live. The name is borrowed until the next apply.
+#[cfg(exact_backdrop_colour)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_backdrop_colour(
+    raw: *const c_void,
+    node: u32,
+    count: *mut usize,
+) -> *const u8 {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let Some((_, name)) = scene.row::<exact_scene::BackdropColour>(node) else {
+        *count = 0;
+        return ptr::null();
+    };
+    *count = name.len();
+    name.as_ptr()
+}
+
+/// # Safety
 /// The caller holds the snapshot unchanged until it has copied the names.
 #[cfg(exact_mac_combobox)]
 #[no_mangle]

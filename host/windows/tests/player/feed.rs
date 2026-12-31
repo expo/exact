@@ -15,8 +15,9 @@ use players::{Playback, Players};
 use std::{
     cell::RefCell,
     future::{pending, poll_fn, ready, Future},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, Weak},
     task::{Context, Poll, Waker},
+    time::{Duration, Instant},
 };
 
 struct Feed;
@@ -38,9 +39,22 @@ impl Sources for Feed {
     }
 }
 
+/// Makes a double for each player that the page asks for.
+fn start(doubles: &RefCell<Vec<Double>>) -> Playback {
+    let (signal, rung) = mpsc::sync_channel(1);
+    let (state, signal) = (Arc::<Mutex<State>>::default(), Arc::new(signal));
+    state.lock().unwrap().timed = true;
+    doubles.borrow_mut().push(Double {
+        state: state.clone(),
+        signal: Arc::downgrade(&signal),
+        rung,
+    });
+    Playback { state, signal }
+}
+
 struct Double {
     state: Arc<Mutex<State>>,
-    signal: Arc<mpsc::SyncSender<()>>,
+    signal: Weak<mpsc::SyncSender<()>>,
     rung: mpsc::Receiver<()>,
 }
 
@@ -51,6 +65,28 @@ impl Double {
 
     fn complete(&self, load: u64, event: AudioEvent) -> bool {
         self.state.lock().unwrap().complete(load, event)
+    }
+
+    /// The window holds the only strong sender, so the worker ends with it.
+    fn gone(&self) -> bool {
+        self.signal.strong_count() == 0 && self.source().is_none()
+    }
+
+    /// Hand over a frame, as the decoder does while the clip plays.
+    fn show(&self, color: u32) {
+        let mut state = self.state.lock().unwrap();
+        let load = state.load;
+        state.validated(load);
+        state.running(load, true);
+        state.frames += 1;
+        state.frame(
+            load,
+            display::Picture {
+                width: 1,
+                height: 1,
+                pixels: vec![color],
+            },
+        );
     }
 
     fn load(&self) -> u64 {
@@ -87,17 +123,6 @@ fn each_video_has_a_player_and_a_new_source_cancels_only_its_own_open() {
     app.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
     let players = Players::connect(&mut app, &Feed.media().unwrap());
     let doubles = RefCell::new(Vec::<Double>::new());
-    let start = || {
-        let (signal, rung) = mpsc::sync_channel(1);
-        let (state, signal) = (Arc::<Mutex<State>>::default(), Arc::new(signal));
-        state.lock().unwrap().timed = true;
-        doubles.borrow_mut().push(Double {
-            state: state.clone(),
-            signal: signal.clone(),
-            rung,
-        });
-        Playback { state, signal }
-    };
     let gate = audio::Admission::default();
     let version = std::sync::atomic::AtomicU64::new(1);
     let accepts = || {
@@ -113,7 +138,7 @@ fn each_video_has_a_player_and_a_new_source_cancels_only_its_own_open() {
     };
     let turn = |app: &mut Display<Feed>| {
         let changed = players
-            .update(app, false, Some(&gate), start, || true)
+            .update(app, false, Some(&gate), || start(&doubles), || true)
             .unwrap();
         app.dispatch(Input::Tick, |frame, _| Ok(frame)).unwrap();
         changed
@@ -133,8 +158,7 @@ fn each_video_has_a_player_and_a_new_source_cancels_only_its_own_open() {
         let held = asked[i].clone();
         let load = double.load();
         let owner = || double.state.lock().unwrap().reader(load);
-        let signal = Arc::downgrade(&double.signal);
-        Opening::poll(open, owner, &signal, || async move {
+        Opening::poll(open, owner, &double.signal, || async move {
             let _held = held;
             pending().await
         })
@@ -261,4 +285,195 @@ fn a_playlist_that_comes_in_pieces_is_read_to_its_end() {
     };
     assert_eq!(read(100), b"#EXTM3U\n");
     assert_eq!(read(4), b"#EXT");
+}
+
+const FILMS: &str = r#"component Clip(name: string):
+  view:
+    video `https://example.com/${name}.mp4` autoplay=true width=80 height=40
+"#;
+
+/// A page whose players are doubles, and a turn of the window's loop.
+struct Films {
+    app: Display<Feed>,
+    players: Players,
+    doubles: RefCell<Vec<Double>>,
+}
+
+impl Films {
+    fn open(page: &str) -> Self {
+        let plan = contract::compile(&format!("{page}\n{FILMS}")).unwrap();
+        let mut app = Display::with_calls(plan, Feed, (320, 240), 96, || {}).unwrap();
+        app.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        let players = Players::connect(&mut app, &Feed.media().unwrap());
+        let mut films = Self {
+            app,
+            players,
+            doubles: RefCell::default(),
+        };
+        films.turn();
+        films
+    }
+
+    fn turn(&mut self) {
+        let start = || start(&self.doubles);
+        self.players
+            .update(&mut self.app, false, None, start, || true)
+            .unwrap();
+        self.app
+            .dispatch(Input::Tick, |frame, _| Ok(frame))
+            .unwrap();
+    }
+
+    fn click(&mut self, name: &str) {
+        click(&mut self.app, name);
+        self.turn();
+    }
+
+    /// The clips that have a player, in the order in which they got it.
+    fn playing(&self) -> Vec<String> {
+        let all = self.doubles.borrow();
+        let live = all.iter().filter(|double| !double.gone());
+        live.map(|double| {
+            let source = double.source().unwrap();
+            let name = source.strip_prefix("https://example.com/").unwrap();
+            name.strip_suffix(".mp4").unwrap().to_owned()
+        })
+        .collect()
+    }
+
+    fn keys(&self) -> Vec<String> {
+        let tracks = self.app.host.companion().audio.values();
+        tracks.map(display::paint::video_key).collect()
+    }
+
+    fn pixel(&self, y: i32) -> u32 {
+        let frame = &self.app.host.presented().unwrap().frame;
+        frame.pixel(20, y).unwrap() & 0xffffff
+    }
+
+    /// Whether the window holds a frame of the video. Asking drops the frame.
+    fn holds(&mut self, key: &str) -> bool {
+        assert!(!self.app.host.stale());
+        self.app.host.forget_picture(key);
+        self.app.host.stale()
+    }
+}
+
+#[test]
+fn a_video_in_a_branch_goes_with_its_player_and_starts_again() {
+    let mut films = Films::open(
+        r#"component App:
+  state open = false
+  action turn:
+    open = !open
+  view:
+    column align-items="start":
+      if open:
+        Clip(name="a")
+      button "Turn" press=turn testId="turn"
+"#,
+    );
+    assert!(films.doubles.borrow().is_empty());
+    films.click("turn");
+    assert_eq!(films.playing(), ["a"]);
+    films.doubles.borrow()[0].show(0x0000ffff);
+    films.turn();
+    assert_eq!(films.pixel(20), 0xff);
+    let first = films.keys().remove(0);
+
+    films.click("turn");
+    assert_eq!(films.playing(), [""; 0]);
+    assert!(!films.holds(&first));
+
+    films.click("turn");
+    assert_eq!(films.playing(), ["a"]);
+    // A new player opens the clip from its start, and no late event of the first reaches it.
+    assert_eq!(films.doubles.borrow().len(), 2);
+    assert_ne!(films.keys(), [first]);
+    assert_ne!(films.pixel(20), 0xff);
+}
+
+#[test]
+fn the_other_branch_shows_no_frame_of_the_first() {
+    let mut films = Films::open(
+        r#"component App:
+  state first = true
+  action turn:
+    first = !first
+  view:
+    column align-items="start":
+      if first:
+        Clip(name="a")
+      else:
+        Clip(name="b")
+      button "Turn" press=turn testId="turn"
+"#,
+    );
+    assert_eq!(films.playing(), ["a"]);
+    films.doubles.borrow()[0].show(0x0000ffff);
+    films.turn();
+    assert_eq!(films.pixel(20), 0xff);
+    films.click("turn");
+    assert_eq!(films.playing(), ["b"]);
+    assert_ne!(films.pixel(20), 0xff);
+}
+
+#[test]
+fn two_uses_of_a_component_play_at_once_and_one_can_leave() {
+    let mut films = Films::open(
+        r#"component App:
+  state both = true
+  action alone:
+    both = false
+  view:
+    column align-items="start":
+      Clip(name="a")
+      if both:
+        Clip(name="a")
+      button "Alone" press=alone testId="alone"
+"#,
+    );
+    assert_eq!(films.playing(), ["a", "a"]);
+    for (double, color) in films.doubles.borrow().iter().zip([0x0000ffff, 0x00ff00ff]) {
+        double.show(color);
+    }
+    films.turn();
+    assert_eq!([films.pixel(20), films.pixel(60)], [0xff, 0xff00]);
+    let keys = films.keys();
+    films.click("alone");
+    assert_eq!(films.playing(), ["a"]);
+    assert!(!films.doubles.borrow()[0].gone());
+    assert_eq!(films.pixel(20), 0xff);
+    assert!(!films.holds(&keys[1]));
+    assert!(films.holds(&keys[0]));
+}
+
+#[test]
+fn a_pager_plays_the_page_in_view() {
+    let mut films = Films::open(
+        r#"component App:
+  view:
+    scroll height=100 width=100 scroll-snap-type="y mandatory" testId="pager":
+      column:
+        for name in ["a", "b", "c"] key=name:
+          box height=100 scroll-snap-align="start":
+            Clip(name=name)
+"#,
+    );
+    assert_eq!(films.playing(), ["a"]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    for (delta, name) in [(100., "b"), (-100., "a")] {
+        films
+            .app
+            .dispatch(Input::Wheel(50, 50, delta), |frame, _| Ok(frame))
+            .unwrap();
+        // Both pages are in view while the scroller moves.
+        while films.playing() != [name] {
+            assert!(Instant::now() < deadline, "{:?}", films.playing());
+            std::thread::sleep(Duration::from_millis(5));
+            films.turn();
+        }
+    }
+    // The first page starts again, and the third never had a player.
+    assert_eq!(films.doubles.borrow().len(), 3);
 }

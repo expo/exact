@@ -1028,6 +1028,10 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         w,
         "        #[cfg(exact_send_keys)] self.validate_send_keys_in(code)?;"
     );
+    let _ = writeln!(
+        w,
+        "        #[cfg(exact_skipped_lists)] self.validate_skipped_lists()?;"
+    );
     let _ = writeln!(w, "        if (ADMITTED & table_id::FAILURE_MASK) != 0 {{ self.validate_mutation_failures()?; }}");
     let _ = writeln!(
         w,

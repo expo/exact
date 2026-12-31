@@ -13,6 +13,8 @@ pub(crate) mod offsets;
 mod project;
 #[cfg(all(exact_native, exact_window_rotors))]
 pub(crate) mod rotors;
+#[cfg(all(exact_tier2_text, feature = "uniform"))]
+mod run_boxes;
 mod sites;
 mod structure;
 mod typeset;
@@ -109,6 +111,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                     sides,
                     exact_scene::RouteMotion::new(node),
                     format!("{enter}\n{exit}"),
+                );
+            }
+        }
+        #[cfg(all(exact_native, exact_glass_unions))]
+        if kind == Kind::Button {
+            let name = carried_ref.and_then(|set| carried::column_text(set, PropId::GlassUnion));
+            if let Some(name) = name.filter(|name| name.with_str(|n| !matches!(n, "" | "none"))) {
+                insert(
+                    sides,
+                    exact_scene::GlassUnion::new(node),
+                    name.try_string().map_err(fault)?,
                 );
             }
         }
@@ -1420,7 +1433,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_tier2_text)]
         if kind == Kind::Text {
-            if let Some(wire) = core.glyph_lines(row.id) {
+            #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
+            if let Some(mut wire) = core.glyph_lines(row.id) {
+                #[cfg(feature = "uniform")]
+                self.run_boxes(core, row.id, &mut wire)?;
                 insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
             }
         }

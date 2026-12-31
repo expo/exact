@@ -46,10 +46,14 @@ paths = [
   "modules/packages",
   "modules/web",
   "plan/tables/format.json",
+  "plan/tests/skipped_lists.json",
   "plan/tests/support/digests.rs",
   "semantics/corpus/timers/reconnect.contract",
   "semantics/corpus/text/calendar-add.contract",
   "semantics/corpus/views/labelled-controls.contract",
+  "plan/observe/tests/persist.json",
+  "plan/observe/tests/support/cases.rs",
+  "engine/core-engine/tests/timeouts/write-failures.contract",
 ]
 
 reason = "Verifies LLP 1234/1235 static-web prerendering, exact-path 0-JS Markdown output, mixed static/interactive sites, closed-domain JS route codec parity, and --previous URL continuity."

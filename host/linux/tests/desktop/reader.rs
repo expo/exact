@@ -69,6 +69,7 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         (format!(r#""{data}" sandbox="""#), 0),
         (format!(r#""{data}" sandbox="" navigate=moved"#), 0),
         (r#""/note.html" sandbox="" navigate=stopped"#.into(), 1),
+        (format!(r#""{data}" sandbox="" navigate=stopped -exact-navigation="all""#), 0),
         (
             r#""/note.html" sandbox="allow-scripts" navigate=stopped"#.into(),
             1,
@@ -109,6 +110,7 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         let decides = handlers.contains("https:") && handlers.contains("navigate=stopped");
         let marked = package.windows(8).any(|text| text == b"-decides");
         assert_eq!(marked, decides, "{handlers}");
+        assert_eq!(package.windows(10).any(|text| text == b"-automatic"), handlers.contains("-exact-navigation"));
         // The files travel with the app.
         let (app, _) = decode(&package).unwrap();
         let shipped: Vec<_> = app.images.documents.into_values().collect();
