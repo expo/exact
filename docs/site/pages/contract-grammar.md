@@ -519,14 +519,16 @@ For a field in which only the tokens are special, such as a list of recipients, 
 atom mention prefix="@"
 
 component Recipients:
-  state to = "@ada and *you* "
+  state to = "Hi @ada"
   action edit(v: string):
     to = v
   view:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
 
-Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` and a space after the token to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+The field shows `Hi` followed by the pill `Ada`. A prefix token starts a line or follows whitespace. It can end the text, so you can paste `@ada` into an empty field. In `Hi @ada.` the period stays outside the pill. If you type `m` after `@ada`, the field looks for a face for `@adam` and shows the source if it finds none.
+
+Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
 
 Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
 
