@@ -9,17 +9,21 @@ import Foundation
   private var closed = false
 
   init(configuration: URLSessionConfiguration = .ephemeral) {
-    let configuration = configuration.copy() as! URLSessionConfiguration
-    self.configuration = configuration
+    self.configuration = Self.downloadConfiguration(configuration)
+  }
+
+  static func downloadConfiguration(_ base: URLSessionConfiguration) -> URLSessionConfiguration {
+    let configuration = base.copy() as! URLSessionConfiguration
     configuration.timeoutIntervalForResource = 30
     configuration.urlCache = nil
     configuration.httpCookieStorage = nil
     configuration.urlCredentialStorage = nil
+    return configuration
   }
 
   func send(_ canvas: OpaquePointer, place: String, url: URL?, answer: @escaping Answer) {
     guard !closed else { return answer(false, "The canvas is closed.") }
-    if let url, url.scheme?.lowercased() != "https" || url.host == nil {
+    if let url, url.scheme?.lowercased() != "https" || url.host?.isEmpty != false {
       return answer(false, "Use an HTTPS address for the model.")
     }
     guard active[place] != nil || active.count < 2 else {
@@ -29,13 +33,12 @@ import Foundation
       exact_world_model_begin(canvas, $0.baseAddress, $0.count, 96 << 20)
     }
     guard let handle else { return answer(false, "The world is not ready for models.") }
-    let request = ModelDownload(handle: handle, queue: submissions, answer: answer)
-    let previous = active.updateValue(request, forKey: place)
-    request.complete = { [weak self, weak request] shown, error in
-      guard let self, let request, self.active[place] === request else { return }
-      self.active[place] = nil
+    let request = ModelDownload(handle: handle, queue: submissions) {
+      [weak self] request, shown, error in
+      if self?.active[place] === request { self?.active[place] = nil }
       answer(shown, error)
     }
+    let previous = active.updateValue(request, forKey: place)
     request.start(url, configuration: configuration)
     previous?.cancel("Another request replaced this model.")
   }
@@ -48,10 +51,10 @@ import Foundation
   }
 }
 
-/// The worker owns the handle after the last chunk. A queued submission
-/// that is cancelled before it runs releases the handle here instead.
+/// Only the main actor appends, up to the task's final callback. From then on
+/// only the worker touches the handle. Its strong reference lasts through finish.
 private final class ModelStream: @unchecked Sendable {
-  var handle: OpaquePointer?
+  private(set) var handle: OpaquePointer?
   init(_ handle: OpaquePointer) { self.handle = handle }
   deinit {
     if let handle { exact_world_model_cancel(handle) }
@@ -74,16 +77,18 @@ private final class ModelStream: @unchecked Sendable {
 }
 
 @MainActor private final class ModelDownload: NSObject, @preconcurrency URLSessionDataDelegate {
-  let answer: WorldModels.Answer
-  var complete: WorldModels.Answer?
+  private var complete: ((ModelDownload, Bool, String?) -> Void)?
   private var stream: ModelStream?
   private var task: URLSessionDataTask?
   private let queue: DispatchQueue
 
-  init(handle: OpaquePointer, queue: DispatchQueue, answer: @escaping WorldModels.Answer) {
+  init(
+    handle: OpaquePointer, queue: DispatchQueue,
+    complete: @escaping (ModelDownload, Bool, String?) -> Void
+  ) {
     stream = ModelStream(handle)
     self.queue = queue
-    self.answer = answer
+    self.complete = complete
   }
 
   func start(_ url: URL?, configuration: URLSessionConfiguration) {
@@ -95,10 +100,15 @@ private final class ModelStream: @unchecked Sendable {
   }
 
   func cancel(_ reason: String) {
-    complete = nil
     task?.cancel()
+    reply(false, reason)
+  }
+
+  private func reply(_ shown: Bool, _ error: String?) {
+    let callback = complete
+    complete = nil
     stream = nil
-    answer(false, reason)
+    callback?(self, shown, error)
   }
 
   private func submit(_ load: Bool) {
@@ -107,7 +117,7 @@ private final class ModelStream: @unchecked Sendable {
     queue.async { [weak self, weak stream] in
       guard let stream else { return }
       let (shown, error) = stream.finish(load)
-      DispatchQueue.main.async { [weak self] in self?.complete?(shown, error) }
+      DispatchQueue.main.async { [weak self] in self?.reply(shown, error) }
     }
   }
 
@@ -117,6 +127,9 @@ private final class ModelStream: @unchecked Sendable {
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
     completionHandler(nil)
+    cancel(
+      "The server redirected the model request (HTTP \(response.statusCode)). Use a direct HTTPS address."
+    )
   }
 
   func urlSession(
@@ -125,11 +138,10 @@ private final class ModelStream: @unchecked Sendable {
   ) {
     guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
       completionHandler(.cancel)
-      complete?(
+      reply(
         false,
         "The server did not return a model (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0))."
       )
-      complete = nil
       return
     }
     completionHandler(.allow)
@@ -141,15 +153,13 @@ private final class ModelStream: @unchecked Sendable {
       exact_world_model_append(handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
     }
     if !accepted {
-      task?.cancel()
-      complete?(false, "The model exceeds 96 MiB.")
-      complete = nil
+      cancel("The model exceeds 96 MiB.")
     }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     self.task = nil
     guard complete != nil else { return }
-    if let error { complete?(false, error.localizedDescription) } else { submit(true) }
+    if let error { reply(false, error.localizedDescription) } else { submit(true) }
   }
 }
