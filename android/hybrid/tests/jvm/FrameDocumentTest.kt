@@ -1,5 +1,7 @@
 package exact.android
 
+import android.webkit.ConsoleMessage
+
 internal object FrameDocumentTest {
     @JvmStatic
     fun mount(canvas: ExactCanvasView) {
@@ -10,10 +12,10 @@ internal object FrameDocumentTest {
         val host = ExactFrameHost(root, scene, canvas) { _, _, _, kind, value -> reports.add(kind to value) }
         fun taken() = reports.toList().also { reports.clear() }
         scene.videoTailHook = host
-        fun show(declared: String, veto: Boolean = false) {
+        fun show(declared: String, veto: Boolean = false, flags: Byte = 63) {
             val source = declared.toByteArray()
             val frame = java.nio.ByteBuffer.allocate(22 + source.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            frame.putInt(0x46575845).putInt(3).put(if (veto) 100 else 63).putInt(source.size).put(source)
+            frame.putInt(0x46575845).putInt(3).put(if (veto) 100 else flags).putInt(source.size).put(source)
             if (veto) frame.putInt(0).putInt(0).put(2)
             frame.flip()
             host(frame)
@@ -174,11 +176,13 @@ internal object FrameDocumentTest {
         check(reader.settings.javaScriptEnabled && "script-src 'nonce-" in policy)
         check("form-action 'none'" in policy && "allow-forms" in policy && "unsafe-inline" !in policy)
         val nonce = policy.substringAfter("script-src 'nonce-").substringBefore("'")
-        val clientOfMessage = gate as FrameClient
-        for (ignored in listOf("other:$next", "$nonce:$address", "$nonce:mailto:reply")) {
-            clientOfMessage.console(reader, ignored)
+        val html = response.data.bufferedReader().use { it.readText() }
+        check("<script nonce=\"$nonce\">" in html && html.endsWith("</script>Message"))
+        check("addEventListener(\"submit\"" in html && "$nonce:" in html)
+        for (text in listOf("other:$next", "$nonce:$address", "$nonce:mailto:reply", "$nonce:$next")) {
+            val record = ConsoleMessage(text, address, 1, ConsoleMessage.MessageLevel.LOG)
+            check(reader.webChromeClient!!.onConsoleMessage(record))
         }
-        clientOfMessage.console(reader, "$nonce:$next")
         check(taken() == listOf(3 to "1\n8\nabout:blank\n$next\n\n\n\n$message"))
         command(1, url = next)
         check(reader.url == address)
@@ -188,6 +192,38 @@ internal object FrameDocumentTest {
         }
         check(taken().isEmpty())
         check(!reader.settings.supportMultipleWindows())
+
+        // A reader without a veto can leave the message and come back.
+        show(message, flags = 4)
+        host.sync()
+        val tab = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
+        val home = tab.url!!
+        val nav = tab.webViewClient
+        check(tab.settings.javaScriptEnabled)
+        check(!nav.shouldOverrideUrlLoading(tab, request(next)))
+        check(!tab.settings.javaScriptEnabled)
+        command(3)
+        check(tab.url == home && tab.settings.javaScriptEnabled)
+        // A 204 leaves the old page without a commit or an error callback.
+        check(!nav.shouldOverrideUrlLoading(tab, request(next)))
+        tab.webChromeClient!!.onProgressChanged(tab, 100)
+        check(tab.settings.javaScriptEnabled)
+        command(1, url = next)
+        check(!tab.settings.javaScriptEnabled)
+        nav.doUpdateVisitedHistory(tab, next, false)
+        command(2, delta = -1)
+        check(!tab.settings.javaScriptEnabled)
+        // The double moves its index immediately. Undo it to model a stop before commit.
+        tab.goBackOrForward(1)
+        command(3)
+        command(0)
+        check(tab.url == next && !tab.settings.javaScriptEnabled)
+        command(2, delta = -1)
+        nav.doUpdateVisitedHistory(tab, home, false)
+        check(tab.settings.javaScriptEnabled)
+        command(2, delta = 1)
+        check(!tab.settings.javaScriptEnabled)
+        nav.doUpdateVisitedHistory(tab, next, false)
         scene.nodes.remove(node.id)
         host.sync()
         check(canvas.previewConflictCheck()?.invoke(1) != true)

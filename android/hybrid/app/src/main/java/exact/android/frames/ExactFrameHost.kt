@@ -209,6 +209,11 @@ internal class ExactFrameHost(
                     return window != null
                 }
 
+                // A 204 response ends a load without committing a document.
+                override fun onProgressChanged(view: WebView, progress: Int) {
+                    if (progress == 100) client.settled(view)
+                }
+
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     client.console(web, message.message())
                     if (message.message() == BLOCKED) Log.w(TAG, BLOCKED)
@@ -246,11 +251,12 @@ internal class ExactFrameHost(
                         return refuse("navigate takes an http or https address")
                     }
                     page.ask()
-                    client.prepareNavigation(web, url)
+                    client.leaving(web)
                     web.loadUrl(url)
                 }
                 3 -> {
                     web.stopLoading()
+                    client.settled(web)
                     if (page.stop()) send(FrameDocument.FAILED, "AbortError", "stopLoading")
                 }
                 4 -> replies[command.delta]?.invoke(command.url)
@@ -268,14 +274,10 @@ internal class ExactFrameHost(
                         return send(FrameDocument.FAILED, "InvalidStateError", "no history entry at ${command.delta}")
                     }
                     page.ask()
+                    client.leaving(web)
                     if (command.delta == 0) {
                         web.reload()
                     } else {
-                        if (client.forms && !page.scripts && !page.veto) {
-                            val history = web.copyBackForwardList()
-                            val entry = history.getItemAtIndex(history.currentIndex + command.delta)
-                            client.prepareNavigation(web, entry.url)
-                        }
                         web.goBackOrForward(command.delta)
                     }
                 }

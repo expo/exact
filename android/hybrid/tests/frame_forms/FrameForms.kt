@@ -7,6 +7,7 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.webkit.*
 import java.net.ServerSocket
@@ -60,6 +61,7 @@ class FrameForms : Instrumentation() {
         runOnMainSync {
             web = WebView(activity)
             activity.setContentView(web)
+            web.requestFocus()
             web.settings.javaScriptEnabled = page.scripts || client.forms
             web.settings.setSupportMultipleWindows(!veto)
             web.webViewClient = client
@@ -75,18 +77,21 @@ class FrameForms : Instrumentation() {
             val event = events.poll(30, SECONDS)
             check(event == kind to destination) { "Expected $kind $destination, got $event" }
         }
-        expect(FrameDocument.LOAD, "")
-        val ready = CountDownLatch(1)
         val pos = IntArray(2)
-        runOnMainSync {
-            web.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
-                override fun onComplete(id: Long) {
-                    web.getLocationOnScreen(pos)
-                    ready.countDown()
-                }
-            })
+        fun loaded() {
+            expect(FrameDocument.LOAD, "")
+            val ready = CountDownLatch(1)
+            runOnMainSync {
+                web.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                    override fun onComplete(id: Long) {
+                        web.getLocationOnScreen(pos)
+                        ready.countDown()
+                    }
+                })
+            }
+            check(ready.await(30, SECONDS))
         }
-        check(ready.await(30, SECONDS))
+        loaded()
         fun tap(row: Int) {
             val density = activity.resources.displayMetrics.density
             val x = pos[0] + 80 * density
@@ -98,6 +103,18 @@ class FrameForms : Instrumentation() {
                 event.recycle()
             }
         }
+        for (selector in listOf("input", "button")) {
+            val focused = CountDownLatch(1)
+            runOnMainSync {
+                web.evaluateJavascript("document.querySelector('$selector').focus()") { focused.countDown() }
+            }
+            check(focused.await(30, SECONDS))
+            sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+            if (!scripts) expect(FrameDocument.FORM, send)
+        }
+        // A scripted page needs a pointer press. Return alone must leave Save first.
+        tap(1)
+        expect(FrameDocument.FORM, save)
         tap(0)
         expect(FrameDocument.FORM, send)
         tap(2)
@@ -105,6 +122,16 @@ class FrameForms : Instrumentation() {
         // A second destination makes a duplicate or an intervening report visible.
         tap(1)
         expect(FrameDocument.FORM, save)
+        if (!scripts && !veto) {
+            // A reload can parse the document while the observer is off.
+            runOnMainSync {
+                client.leaving(web)
+                web.reload()
+            }
+            loaded()
+            tap(0)
+            expect(FrameDocument.FORM, send)
+        }
         runOnMainSync {
             check(web.url == client.url && (web.title == "ran") == scripts)
             activity.setContentView(android.view.View(activity))

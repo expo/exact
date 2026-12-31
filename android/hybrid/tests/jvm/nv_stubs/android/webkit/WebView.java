@@ -39,6 +39,9 @@ public class WebView extends ViewGroup {
         return index + steps >= 0 && index + steps < entries.size();
     }
     public void goBackOrForward(int steps) { index += steps; }
+    public void evaluateJavascript(String script, ValueCallback<String> callback) {
+        if (!settings.getJavaScriptEnabled()) throw new AssertionError("scripts disabled");
+    }
     public int reloadsForTest;
     public void reload() { reloadsForTest++; }
     public void onPause() {}

@@ -30,8 +30,19 @@ internal class FrameClient(
         }
     }
 
-    fun prepareNavigation(view: WebView, destination: String) {
-        if (forms && !page.scripts) view.settings.javaScriptEnabled = destination.substringBefore('#') == url
+    // A history traversal can stop before the next document commits. Never
+    // enable scripts on the strength of a pending history entry.
+    fun leaving(view: WebView) {
+        if (forms && !page.scripts && !page.veto) view.settings.javaScriptEnabled = false
+    }
+
+    fun settled(view: WebView) {
+        if (nonce == null || page.scripts || page.veto) return
+        val inline = view.url?.substringBefore('#') == url
+        if (view.settings.javaScriptEnabled == inline) return
+        view.settings.javaScriptEnabled = inline
+        // Back may have parsed the message while scripts were disabled.
+        if (inline) view.evaluateJavascript(formObserver(nonce, false), null)
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -63,7 +74,7 @@ internal class FrameClient(
                 send(FrameDocument.NAVIGATE, "", "", destination)
             }
             if (page.veto) return true
-            prepareNavigation(view, destination)
+            if (destination.substringBefore('#') != url) leaving(view)
             page.ask()
             return false
         }
@@ -74,6 +85,7 @@ internal class FrameClient(
     override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) = page.start()
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        settled(view)
         val failure = page.commit()
         send(FrameDocument.CHANGED, "", "", "")
         if (failure != null) failed(failure)

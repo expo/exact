@@ -45,7 +45,7 @@ internal data class FrameDocument(
         val html = bytes.decodeToString()
         val end = Regex("""(?i)^\uFEFF?\s*<!doctype\s[^>]*>""").find(html)?.value?.length ?: 0
         val guard = if (scripts) "<script>$LINK_POLICY</script>" else ""
-        val listener = nonce?.let { formObserver(it) }.orEmpty()
+        val listener = nonce?.let { """<script nonce="$it">${formObserver(it, scripts)}</script>""" }.orEmpty()
         return StringBuilder(html).insert(end, listener + guard).toString().toByteArray()
     }
 
@@ -152,10 +152,13 @@ internal const val LINK_POLICY = """
 // Cancel before WebView can report a GET query as a link. Observe the event
 // as it bubbles so a form handler can cancel it first. The content policy
 // also covers submit(), which dispatches no event.
-private fun formObserver(nonce: String) = """
-<script nonce="$nonce">
+internal fun formObserver(nonce: String, scripts: Boolean) = """
 (() => {
-  document.currentScript.remove()
+  document.currentScript?.remove()
+  if (!$scripts) {
+    if (window["$nonce"]) return
+    window["$nonce"] = true
+  }
   const report = console.info.bind(console)
   const now = performance.now.bind(performance)
   const read = Function.call.bind(Element.prototype.getAttribute)
@@ -166,7 +169,7 @@ private fun formObserver(nonce: String) = """
     if (read(this, "method")?.toLowerCase() === "dialog") submit.call(this)
   }
   let until = 0
-  addEventListener("click", e => {
+  if ($scripts) addEventListener("click", e => {
     if (e.isTrusted && e.detail > 0) until = now() + 500
   }, true)
   addEventListener("submit", e => {
@@ -174,7 +177,7 @@ private fun formObserver(nonce: String) = """
     const attr = name => (e.submitter && read(e.submitter, "form" + name)) ?? read(e.target, name)
     if (attr("method")?.toLowerCase() === "dialog") return
     e.preventDefault()
-    if (now() >= until) return
+    if ($scripts && now() >= until) return
     until = 0
     const target = attr("target") ?? document.querySelector("base[target]")?.target
     if (target && target.toLowerCase() !== "_self") return
@@ -185,4 +188,4 @@ private fun formObserver(nonce: String) = """
     if (address.protocol === "https:" || address.protocol === "http:") report("$nonce:" + address.href)
   })
 })()
-</script>"""
+"""

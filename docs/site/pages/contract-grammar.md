@@ -2392,7 +2392,7 @@ component App
 
 On Android, iOS and macOS, `e.navigationType` is `"push"` for a link and `"form"` for a submitted form. With either sandbox setting, tapping or clicking **Send** below shows `https://example.com/send` and leaves the message in place. The frame sends no request. The action gets the HTTP or HTTPS address of the form or its submit button, without any field values. The form must target the same frame. With `sandbox="allow-scripts"`, Return alone does not count as a tap or click. A form that cancels submission in `onsubmit` gives no report. Check the type before opening a link in the browser.
 
-On Android this works with a `data:text/html` document that has `navigate=`. A form stays on the message even without `preventDefault()`. Links still follow the rule above. For example, to keep both forms and links on this message, put `preventDefault()` before the `if` and keep `sandbox=""`.
+On Android, use a `data:text/html` document with `navigate=`. With `sandbox=""`, pressing Enter in the reply field or on **Send** also reports the form. The message stays visible even without `preventDefault()`. To keep links on the message too, put `preventDefault()` before the `if` and keep `sandbox=""`.
 
 ```contract
 component App

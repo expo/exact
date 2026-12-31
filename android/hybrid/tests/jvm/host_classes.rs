@@ -54,6 +54,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         for name in [
             "ExactFrameHost.class",
             "FrameDocument.class",
+            "FrameClient.class",
             "CaretBinding.class",
             "CaretHint.class",
             "GestureController$StyleSlot.class",
