@@ -20,6 +20,17 @@ impl Plan {
     /// A compiler-owned viewport record. Its sole field names a zero-based split row.
     pub const SPLIT_READ: &str = "@splitCollapsed";
 
+    /// The Mac window supplies the two size flags of a split sidebar.
+    pub const SIDEBAR_SIZE: &str = "@sidebarSize";
+
+    /// A compiler-owned viewport record whose answer belongs to the window at launch.
+    pub fn is_split_viewport(&self, ty: crate::TypesId) -> bool {
+        matches!(
+            self.str(self.type_(ty).name),
+            Self::SPLIT_READ | Self::SIDEBAR_SIZE
+        )
+    }
+
     /// A compiler-owned Boolean slot, true while the person has the pane of a split hidden. The
     /// rest of its name is the zero-based split row.
     pub const PANE_HIDDEN: &str = "@paneHidden:";

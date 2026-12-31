@@ -318,3 +318,40 @@ assert.deepEqual(walk(root), ['Pick', 'Off', 'Off', 'Pick', 'On']);
 "#,
     );
 }
+
+#[test]
+fn covered_rows_take_the_key_and_position_from_the_traversal() {
+    let compiled = contract::compile(
+        r#"type Group = { id: number, values: number[] }
+routes nav:
+  tab home "/"
+  tab away "/away"
+  notfound
+component App:
+  state groups = [Group(id=5, values=[9, 9])]
+  view:
+    column:
+      for group, outer in groups key=group.id:
+        for value, inner in group.values key=inner:
+          text (value + outer).toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let mut membership = members::Membership::default();
+    let rows = members::tree(&plan, None, None, &scope, &mut membership).unwrap();
+    let code = rows.join(",");
+    assert!(
+        code.contains("v=>v[0]") && !code.contains(".map("),
+        "{code}"
+    );
+    crate::tests::run_js(&format!(
+        r#"const k="",items=[],s0=[[5,[9,9]]];
+function each(rows,key,emit){{return rows.flatMap((v,i)=>emit(v,key(v,null,i)+':0',null,i))}}
+const paths=[{code}].map(s=>JSON.parse(s.slice(2)).map(pair=>pair[1]).join('/'));
+if(paths.join()!=="5:0,5:0/0:0,5:0/1:0")throw Error(paths);"#
+    ));
+}

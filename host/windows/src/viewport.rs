@@ -91,6 +91,8 @@ impl Viewport {
 impl Targets {
     pub fn capture(&self, input: Input) -> Message {
         Message {
+            #[cfg(all(windows, feature = "surfaces"))]
+            composition: None,
             #[cfg(all(windows, feature = "text-drag"))]
             lift: None,
             #[cfg(feature = "button-access")]
