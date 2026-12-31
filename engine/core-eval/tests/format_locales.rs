@@ -554,3 +554,29 @@ fn text_calls_check_pairs_and_bound_the_expanded_utf8() {
         Err(Trap::StringTooLong { .. })
     ));
 }
+
+#[test]
+fn a_damaged_fallback_names_the_table_that_failed() {
+    use exact_plan::{input::PlanInput, table_id::ALL_MASK};
+    let mut b = PlanBuilder::new(0, 1);
+    let ty = b.primitive(TypeKind::String);
+    let init = b.constant(&Value::str("en"));
+    let slot = b.slot("#locale", ty, init);
+    b.set_locale(slot);
+    b.locale("en", false, "", &[("a", "Hello"), ("b", "Base")]);
+    b.locale("de", false, "", &[("a", "Hallo")]);
+    let mut bytes = b.finish().unwrap().encode();
+    let at = bytes.windows(4).position(|w| w == b"Base").unwrap();
+    bytes[at] = b'{';
+    let input = PlanInput::decode::<ALL_MASK>(&bytes).unwrap();
+    let p = input.plan();
+    let text = |key| {
+        call(
+            p,
+            Stdlib::T,
+            &[Value::str("de"), Value::str(key), Value::list(vec![])],
+        )
+    };
+    assert_eq!(text("a").unwrap(), Value::str("Hallo"));
+    assert!(text("b").unwrap_err().message(p).contains("`en`"));
+}

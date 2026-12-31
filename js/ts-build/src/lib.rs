@@ -1308,6 +1308,7 @@ fn bundle(
         grants,
         &snapshot.work.mounts,
         publication,
+        public_env.system_locale,
     );
     let (bundle_mjs, uses_intl, counts) = match admitted {
         Ok(admitted) if reasons.is_empty() => admitted,

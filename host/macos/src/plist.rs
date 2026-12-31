@@ -113,7 +113,9 @@ pub(crate) fn render_plan_plist(
         writeln!(menus, "  <key>ExactAccentColor</key><array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
     }
     for (name, value) in &packages.purposes {
-        string_entry(&mut menus, name, value);
+        if !config.info_keys.contains_key(name) {
+            string_entry(&mut menus, name, value);
+        }
     }
     for (name, value) in &config.apple_permissions {
         if !packages.purposes.contains_key(name) {
@@ -173,12 +175,18 @@ fn render(
         ("CFBundleVersion", &config.build_number),
         ("LSMinimumSystemVersion", &config.minimum_os),
     ] {
-        string_entry(&mut xml, key, value);
+        if !config.info_keys.contains_key(key) {
+            string_entry(&mut xml, key, value);
+        }
     }
-    xml.push_str("  <key>NSHighResolutionCapable</key>\n  <true/>\n");
-    string_entry(&mut xml, "NSPrincipalClass", "NSApplication");
+    if !config.info_keys.contains_key("NSHighResolutionCapable") {
+        xml.push_str("  <key>NSHighResolutionCapable</key>\n  <true/>\n");
+    }
+    if !config.info_keys.contains_key("NSPrincipalClass") {
+        string_entry(&mut xml, "NSPrincipalClass", "NSApplication");
+    }
     let flag = |xml: &mut String, key: &str, enabled, pad: &str| {
-        if enabled {
+        if enabled && !config.info_keys.contains_key(key) {
             writeln!(xml, "{pad}<key>{key}</key>\n{pad}<true/>").unwrap();
         }
     };
@@ -191,7 +199,7 @@ fn render(
     );
     let otp = "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac";
     flag(&mut xml, otp, config.explicit_otp_autofill, "  ");
-    if has_bundled_fonts {
+    if has_bundled_fonts && !config.info_keys.contains_key("ATSApplicationFontsPath") {
         string_entry(&mut xml, "ATSApplicationFontsPath", "assets/fonts");
     }
     if let Some(workspace) = &config.workspace {
@@ -241,7 +249,7 @@ fn render(
         }
         xml.push_str("  </array>\n");
     }
-    if !config.url_schemes.is_empty() {
+    if !config.url_schemes.is_empty() && !config.info_keys.contains_key("CFBundleURLTypes") {
         xml.push_str("  <key>CFBundleURLTypes</key>\n  <array>\n    <dict>\n      <key>CFBundleURLName</key>\n      <string>");
         xml.push_str(&xml_escape(&config.bundle_id));
         xml.push_str("</string>\n      <key>CFBundleURLSchemes</key>\n      <array>\n");
@@ -251,15 +259,17 @@ fn render(
         xml.push_str("      </array>\n    </dict>\n  </array>\n");
     }
     xml.push_str(menus);
-    write_transport_security(
-        &mut xml,
-        config.transport_security.allows_local_networking,
-        config.transport_security.allows_arbitrary_loads,
-        config
-            .transport_security
-            .allows_arbitrary_loads_in_web_content,
-    );
-    if languages.is_empty() {
+    if !config.info_keys.contains_key("NSAppTransportSecurity") {
+        write_transport_security(
+            &mut xml,
+            config.transport_security.allows_local_networking,
+            config.transport_security.allows_arbitrary_loads,
+            config
+                .transport_security
+                .allows_arbitrary_loads_in_web_content,
+        );
+    }
+    if languages.is_empty() && !config.info_keys.contains_key("CFBundleDevelopmentRegion") {
         let region = config
             .info_keys
             .get(exact_module_schema::local::LOCALIZATIONS)
@@ -267,7 +277,9 @@ fn render(
             .unwrap_or(&config.lang);
         string_entry(&mut xml, "CFBundleDevelopmentRegion", region);
     }
-    write_info_keys(&mut xml, &language_keys(languages));
+    let mut lang_keys = language_keys(languages);
+    lang_keys.retain(|k, _| !config.info_keys.contains_key(k));
+    write_info_keys(&mut xml, &lang_keys);
     write_info_keys(&mut xml, &config.info_keys);
     string_entry(&mut xml, "ExactStartURL", &config.start_url);
     xml.push_str("  <key>ExactWindow</key>\n  <dict>\n");
@@ -360,43 +372,79 @@ pub(crate) fn bundle_entitlements_with_extra(
     keychain: Option<&str>,
     extra: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> String {
-    let mut xml =
-        String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#);
+    use serde_json::Value;
+    let mut dict: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    let merge =
+        |dict: &mut std::collections::BTreeMap<String, Value>, k: String, v: Value| match dict
+            .entry(k)
+        {
+            std::collections::btree_map::Entry::Occupied(mut e) => {
+                if let (Value::Array(dst), Value::Array(src)) = (e.get_mut(), &v) {
+                    for item in src {
+                        if !dst.contains(item) {
+                            dst.push(item.clone());
+                        }
+                    }
+                } else {
+                    e.insert(v);
+                }
+            }
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(v);
+            }
+        };
     if let Some(app) = keychain {
         // The external signer substitutes the prefix authorized by both profiles.
         let prefix = "$(AppIdentifierPrefix)";
-        string_entry(
-            &mut xml,
-            "com.apple.application-identifier",
-            &format!("{prefix}{id}"),
+        merge(
+            &mut dict,
+            "com.apple.application-identifier".into(),
+            Value::String(format!("{prefix}{id}")),
         );
-        write!(
-            xml,
-            "<key>keychain-access-groups</key><array><string>{prefix}{}</string></array>",
-            xml_escape(app)
-        )
-        .unwrap();
+        merge(
+            &mut dict,
+            "keychain-access-groups".into(),
+            Value::Array(vec![Value::String(format!("{prefix}{app}"))]),
+        );
     }
     for name in &packages.entitlements {
-        write!(xml, "<key>{name}</key><true/>").unwrap();
+        merge(&mut dict, (*name).to_owned(), Value::Bool(true));
     }
-    write_info_keys(&mut xml, &packages.macos_icloud(id, development));
-    write_info_keys(&mut xml, extra);
+    for (k, v) in packages.macos_icloud(id, development) {
+        merge(&mut dict, k, v);
+    }
     if !groups.is_empty() {
-        xml.push_str("<key>com.apple.security.application-groups</key><array>");
-        for group in groups {
-            write!(xml, "<string>{}</string>", xml_escape(group)).unwrap();
-        }
-        xml.push_str("</array>");
+        merge(
+            &mut dict,
+            "com.apple.security.application-groups".into(),
+            Value::Array(
+                groups
+                    .iter()
+                    .map(|g| Value::String((*g).to_owned()))
+                    .collect(),
+            ),
+        );
     }
     if packages.apple_sign_in {
-        xml.push_str(
-            "<key>com.apple.developer.applesignin</key><array><string>Default</string></array>",
+        merge(
+            &mut dict,
+            "com.apple.developer.applesignin".into(),
+            Value::Array(vec![Value::String("Default".into())]),
         );
     }
     if let Some(domain) = &packages.passkey_domain {
-        write!(xml, "<key>com.apple.developer.associated-domains</key><array><string>webcredentials:{domain}</string></array>").unwrap();
+        merge(
+            &mut dict,
+            "com.apple.developer.associated-domains".into(),
+            Value::Array(vec![Value::String(format!("webcredentials:{domain}"))]),
+        );
     }
+    for (k, v) in extra {
+        merge(&mut dict, k.clone(), v.clone());
+    }
+    let mut xml =
+        String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#);
+    write_info_keys(&mut xml, &dict);
     xml.push_str("</dict></plist>");
     xml
 }

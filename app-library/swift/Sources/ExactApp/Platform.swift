@@ -6,6 +6,9 @@
 import CExactLibrary
 import os
 
+#if canImport(Darwin)
+  import Darwin
+#endif
 #if canImport(UIKit)
   import UIKit
 #endif
@@ -104,16 +107,47 @@ internal final class PendingMainClosure: @unchecked Sendable {
   }
 }
 
-private final class SwiftMainJob: @unchecked Sendable {
-  private let body: @Sendable (borrowing PlatformHandles) -> Void
+private typealias NonisolatedMainBody = (borrowing PlatformHandles) -> Void
 
-  init(_ body: @escaping @Sendable (borrowing PlatformHandles) -> Void) {
+private struct UnsafeHandlesBox: @unchecked Sendable {
+  let raw: exact_platform_handles
+}
+
+private final class SwiftMainJob: @unchecked Sendable {
+  private let body: @MainActor @Sendable (borrowing PlatformHandles) -> Void
+  private let cancelled: OSAllocatedUnfairLock<Bool>
+
+  init(
+    cancelled: OSAllocatedUnfairLock<Bool>,
+    _ body: @escaping @MainActor @Sendable (borrowing PlatformHandles) -> Void
+  ) {
+    self.cancelled = cancelled
     self.body = body
   }
 
   func run(_ handles: exact_platform_handles) {
+    let alreadyCancelled = cancelled.withLock { state -> Bool in
+      if state { return true }
+      state = true
+      return false
+    }
+    if alreadyCancelled {
+      return
+    }
+    #if canImport(Darwin)
+      if pthread_main_np() != 0 {
+        let box = UnsafeHandlesBox(raw: handles)
+        let fn = body
+        MainActor.assumeIsolated {
+          let borrowed = PlatformHandles(raw: box.raw)
+          fn(borrowed)
+        }
+        return
+      }
+    #endif
+    let nonisolatedBody = unsafeBitCast(body, to: NonisolatedMainBody.self)
     let borrowed = PlatformHandles(raw: handles)
-    body(borrowed)
+    nonisolatedBody(borrowed)
   }
 }
 
@@ -132,16 +166,18 @@ private let swiftMainDropTrampoline: exact_main_drop_fn = { userData in
 
 /// Access to the native host's own UI/main-thread handles.
 public enum Platform {
-  /// Runs `body` on the host's main thread, lending `PlatformHandles` for the duration of the
-  /// closure, and returns its result.
+  /// Runs `@MainActor` `body` on the host's main thread, lending `PlatformHandles` for the
+  /// duration of the closure, and returns its result. Cancelling the awaiting task before the
+  /// main thread starts `body` prevents it from running.
   public static func mainThread<R: Sendable>(
-    _ body: @escaping @Sendable (borrowing PlatformHandles) throws -> R
+    _ body: @escaping @MainActor @Sendable (borrowing PlatformHandles) throws -> R
   ) async throws -> R {
     guard let runtime = currentRuntimeOnTurnThread() else {
       throw ExactError.code("E_THREAD", "Platform.mainThread must run on the library's turn thread")
     }
     let resultBox = OSAllocatedUnfairLock<Result<R, any Error>?>(initialState: nil)
-    let job = SwiftMainJob { handles in
+    let cancelled = OSAllocatedUnfairLock<Bool>(initialState: false)
+    let job = SwiftMainJob(cancelled: cancelled) { handles in
       let outcome: Result<R, any Error>
       do {
         outcome = .success(try body(handles))
@@ -155,7 +191,12 @@ public enum Platform {
       drop_ctx: swiftMainDropTrampoline,
       user_data: Unmanaged.passRetained(job).toOpaque()
     )
-    try await runtime.platformMain(PendingMainClosure(raw))
+    defer {
+      cancelled.withLock { $0 = true }
+    }
+    try await runtime.platformMain(PendingMainClosure(raw)) {
+      cancelled.withLock { $0 = true }
+    }
     guard let outcome = resultBox.withLock({ $0 }) else {
       throw ExactError.code("E_CANCELLED", "mainThread closure did not complete")
     }

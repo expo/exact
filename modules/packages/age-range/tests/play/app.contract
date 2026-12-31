@@ -1,0 +1,17 @@
+use requestPlayAgeSignals, PlayAgeSignals from "@exact/age-range"
+
+component App:
+  mutation answer as shape PlayAgeSignals
+  action ask:
+    send answer = requestPlayAgeSignals(mandatoryOnly=true)
+  view:
+    column:
+      button "Check age" press=ask testId="ask"
+      match answer:
+        some(value):
+          text value.status testId="status"
+          text (value.significantChangeStatus ?? "none") testId="approval"
+          if value.status == "shared":
+            text `${value.lowerBound ?? 0}` testId="minimum"
+        none:
+          text "Ready"

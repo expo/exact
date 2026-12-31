@@ -342,6 +342,8 @@ fn only_a_sign_out_of_the_app_lets_its_text_outlive_the_login() {
     };
     let (input, _events) = mpsc::channel();
     let mut linked = linked::Linked::new(answers.services.unwrap(), input);
+    // The page offers a sign-in once the door has told it that nobody is signed in.
+    let _ = door.take_outbound();
     ask(&mut door, "sign-in");
     inside(&mut door);
 

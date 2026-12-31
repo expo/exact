@@ -17,7 +17,7 @@ internal class ExactTransforms {
         @Suppress("UNUSED_PARAMETER") scene: SceneState,
     ): Boolean = false
     fun hasAuthoredTransform(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
-    fun addStickyTo(@Suppress("UNUSED_PARAMETER") ids: MutableSet<Int>) {}
+    fun forEachSticky(@Suppress("UNUSED_PARAMETER") visit: (Int) -> Unit) {}
     fun hasTransform(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
     fun visual(@Suppress("UNUSED_PARAMETER") id: Int, base: GestureController.TransformState?) = base
     fun dx(@Suppress("UNUSED_PARAMETER") node: SceneNode): Float = 0f

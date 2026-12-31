@@ -3,6 +3,7 @@
 // --configuration runtimeClasspath for each partner (model, maps, push or both) with
 // -Ppartner=<partner> and optionally -Ppasskeys=immediate or -Ppasskeys=signal.
 // Without ML Kit use -Ppartner=map-push or -Ppartner=map-credentials (requires -Ppasskeys).
+// For Play Age Signals use map-age with or without immediate passkeys, or age with immediate passkeys.
 // Save gradle.lockfile as <partner>[-<passkeys>].lockfile except for the model alone.
 // For the detector add -Pfaces=true and save locks and verification metadata under faces/.
 // Without the prompt client use map-credentials, map-push, face-push or face (credentials only).
@@ -50,7 +51,7 @@ dependencies {
         runtimeClasspath 'com.google.guava:guava:33.5.0-android'
         runtimeClasspath 'androidx.concurrent:concurrent-futures:1.1.0'
     }
-    if (findProperty('partner') in ['maps', 'both', 'map-push', 'map-credentials']) {
+    if (findProperty('partner') in ['maps', 'both', 'map-push', 'map-credentials', 'map-age']) {
         runtimeClasspath('org.maplibre.gl:android-sdk-opengl:13.6.1!!') {
             exclude group: 'androidx.fragment'
         }
@@ -70,7 +71,10 @@ dependencies {
     if (project.hasProperty('faces')) {
         runtimeClasspath 'com.google.mlkit:face-detection:16.1.7!!'
     }
-    if (!(findProperty('partner') in ['map-push', 'map-credentials', 'face', 'face-push'])) {
+    if (findProperty('partner') in ['age', 'map-age']) {
+        runtimeClasspath 'com.google.android.gms:play-services-tasks:18.4.0'
+        runtimeClasspath 'com.google.android.gms:play-services-basement:18.9.0'
+    } else if (!(findProperty('partner') in ['map-push', 'map-credentials', 'face', 'face-push'])) {
         runtimeClasspath 'com.google.mlkit:genai-prompt:1.0.0!!'
     }
     runtimeClasspath 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2!!'

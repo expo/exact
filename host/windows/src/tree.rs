@@ -53,8 +53,11 @@ pub enum Kind {
         secure: bool,
     },
     Progress,
+    /// A list, or a list box of options.
     List,
     Row,
+    /// An option of the app's own list box.
+    Option,
     Dialog,
     Scroller,
     /// An `iframe`. Its content is that of another window.
@@ -65,7 +68,7 @@ pub enum Kind {
 impl Kind {
     pub fn presses(self) -> bool {
         use Kind::*;
-        matches!(self, Button | Link | Tab | Radio | Toggle)
+        matches!(self, Button | Link | Tab | Radio | Toggle | Option)
     }
 }
 
@@ -91,9 +94,12 @@ pub struct Element {
     pub state: u32,
     pub enabled: bool,
     pub multiline: bool,
+    /// A field with `role="combobox"`.
+    pub combo: bool,
     /// A field that shows its text but takes none.
     pub read_only: bool,
     pub focusable: bool,
+    /// It has the focus, or the element with the focus names it with `aria-activedescendant`.
     pub focused: bool,
     pub parent: Option<u32>,
     /// Indexes into the tree, in reading order.
@@ -111,6 +117,10 @@ pub struct Tree {
     fragments: HashMap<u32, Vec<Rect>>,
     /// The buttons that `aria-actions` names, by the node of the element that names them.
     actions: HashMap<u32, Vec<Id>>,
+    /// The element that keeps the focus while it names another as the active one.
+    keeper: Option<Id>,
+    /// What `aria-controls` names on such elements, such as a list of options.
+    controls: HashMap<u32, Vec<Id>>,
 }
 
 impl Tree {
@@ -137,6 +147,28 @@ impl Tree {
     pub fn actions(&self, id: Id) -> impl Iterator<Item = &Element> {
         let named = self.at(id).and_then(|e| self.actions.get(&e.id.node));
         named.into_iter().flatten().filter_map(|&id| self.at(id))
+    }
+
+    /// Whether this element has the focus and names another as the active one.
+    pub fn defers(&self, id: Id) -> bool {
+        self.keeper == Some(id)
+    }
+
+    /// Whether the element with the focus names another as the active one.
+    pub fn has_keeper(&self) -> bool {
+        self.keeper.is_some()
+    }
+
+    /// The elements that this one controls.
+    pub fn controls(&self, id: Id) -> impl Iterator<Item = &Element> {
+        let named = self.at(id).and_then(|e| self.controls.get(&e.id.node));
+        named.into_iter().flatten().filter_map(|&id| self.at(id))
+    }
+
+    /// Whether an element, or what it controls, is not as it was in `before`.
+    pub fn changed(&self, before: &Tree, id: Id) -> bool {
+        let controls = |tree: &Tree| tree.controls(id).map(|e| e.id).collect::<Vec<_>>();
+        before.at(id) != self.at(id) || controls(before) != controls(self)
     }
 
     /// The deepest element at a point of the window.
@@ -185,6 +217,8 @@ pub enum Action {
     Press,
     /// Close what this element expanded.
     Collapse,
+    /// Open or close the list of a field with `role="combobox"`.
+    Unfold(bool),
     CloseDialog,
     Focus,
     Show,
@@ -206,10 +240,17 @@ pub(super) struct Request {
 #[derive(Default)]
 struct Shown {
     tree: Arc<Tree>,
-    /// Whether an element of the app has `aria-actions`, once a tree is built.
-    acts: Option<bool>,
+    /// Whether an element of the app has `aria-actions`, and whether one has
+    /// `aria-activedescendant`, once a tree is built.
+    names: Option<Names>,
     #[cfg(windows)]
     window: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Names {
+    actions: bool,
+    active: bool,
 }
 
 #[derive(Clone, Default)]
@@ -275,9 +316,12 @@ impl Viewport {
             #[cfg(not(feature = "forms"))]
             None::<String>.filter(|_: &String| node == 0)
         };
-        let acts = || host.has_access_actions();
-        let acts = *slot.lock().unwrap().acts.get_or_insert_with(acts);
-        let tree = build(host, &written, grid, places, acts);
+        let names = || Names {
+            actions: host.has_access_actions(),
+            active: host.has_active_descendants(),
+        };
+        let names = *slot.lock().unwrap().names.get_or_insert_with(names);
+        let tree = build(host, &written, grid, places, names);
         let mut shown = slot.lock().unwrap();
         if *shown.tree == tree {
             return;
@@ -309,6 +353,7 @@ impl Viewport {
             #[cfg(feature = "tray")]
             Action::Collapse if host.unfolds(node).is_some() => host.fold(node),
             Action::Press | Action::Collapse => host.press(node)?,
+            Action::Unfold(open) => host.unfold(node, open)?,
             Action::CloseDialog => host.request_dialog_close(node, request.id.opening)?,
             Action::Scroll(moves) => {
                 // Resolve relative moves here so successive calls before a paint add up.
@@ -391,7 +436,7 @@ fn build<C: Sources>(
     written: &impl Fn(u32) -> Option<String>,
     grid: Grid,
     painted: &[Control],
-    acts: bool,
+    names: Names,
 ) -> Tree {
     let mut tree = Tree::default();
     for (name, opening) in host.dialog_openings() {
@@ -541,6 +586,8 @@ fn build<C: Sources>(
                 description,
                 keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
                 multiline: flags & flag::FIELDMULTILINE != 0,
+                combo: matches!(kind, Kind::Field { .. })
+                    && scene.role(node) == Some(Role::Combobox),
                 read_only: facts
                     .and_then(|m| m.preferences.as_ref())
                     .is_some_and(|p| p.read_only),
@@ -571,7 +618,7 @@ fn build<C: Sources>(
                 .map(|&child| (child, inside, part)),
         );
     }
-    let named = match acts {
+    let named = match names.actions {
         true => host.access_actions(tree.items.iter().map(|e| e.id.node)),
         false => Vec::new(),
     };
@@ -585,6 +632,23 @@ fn build<C: Sources>(
             .collect();
         if !offered.is_empty() {
             tree.actions.insert(node, offered);
+        }
+    }
+    if names.active {
+        for named in host.active_descendants(tree.items.iter().map(|e| e.id.node)) {
+            let place = |node: u32| tree.index.get(&node).map(|&at| at as usize);
+            let owner = place(named.owner).unwrap();
+            let lists = named.controls.into_iter().filter_map(place);
+            let lists: Vec<_> = lists.map(|at| tree.items[at].id).collect();
+            let active = named.active.and_then(place);
+            if !lists.is_empty() {
+                tree.controls.insert(named.owner, lists);
+            }
+            if let Some(active) = active.filter(|_| tree.items[owner].focused) {
+                tree.keeper = Some(tree.items[owner].id);
+                tree.items[owner].focused = false;
+                tree.items[active].focused = true;
+            }
         }
     }
     tree
@@ -647,7 +711,8 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Role::Button | Role::Menuitem => Kind::Button,
         Role::Image | Role::GraphicsDocument | Role::GraphicsSymbol => Kind::Image,
         Role::Progressbar | Role::Meter => Kind::Progress,
-        Role::List => Kind::List,
+        Role::List | Role::Listbox => Kind::List,
+        Role::Option => Kind::Option,
         Role::Listitem => Kind::Row,
         Role::Dialog | Role::Alertdialog => Kind::Dialog,
         _ if tag == Some("dialog") => Kind::Dialog,

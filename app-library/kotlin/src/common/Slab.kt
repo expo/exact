@@ -132,20 +132,105 @@ internal fun writeSlabHeader(
     putLongLE(buf, 56, totalBytes.toLong())
 }
 
+/** Sentinel marking an uncached nullable column on a slab-backed row. */
+object SlabUnset
+
+/** Shared backing reference held by slab-backed rows so each element stays valid for as long as the table. */
+class SlabSource internal constructor(
+    val access: SlabAccess,
+    val poolOffset: Int,
+    val poolLen: Int,
+    internal val hold: PlatformAutoHold?,
+) {
+    internal var directInvalidated: Boolean = false
+
+    fun checkValid() {
+        if (directInvalidated) throwDirectInvalid()
+        hold?.checkValid()
+    }
+
+    fun keepAlive() {
+        val h = hold
+        if (h != null) platformReachabilityFence(h)
+    }
+
+    fun readDouble(offset: Int): Double {
+        checkValid()
+        val v = access.getDoubleLE(offset)
+        keepAlive()
+        return v
+    }
+
+    fun readNullableDouble(rowOffset: Int, column: Int, offset: Int): Double? {
+        checkValid()
+        val v = if (slabIsNull(access, rowOffset, column)) null else access.getDoubleLE(rowOffset + offset)
+        keepAlive()
+        return v
+    }
+
+    fun readBool(offset: Int): Boolean {
+        checkValid()
+        val v = access.getIntLE(offset) != 0
+        keepAlive()
+        return v
+    }
+
+    fun readNullableBool(rowOffset: Int, column: Int, offset: Int): Boolean? {
+        checkValid()
+        val v = if (slabIsNull(access, rowOffset, column)) null else (access.getIntLE(rowOffset + offset) != 0)
+        keepAlive()
+        return v
+    }
+
+    fun readString(rowOffset: Int, offset: Int): String {
+        checkValid()
+        val v = slabReadString(access, rowOffset, poolOffset, poolLen, offset)
+        keepAlive()
+        return v
+    }
+
+    fun readNullableString(rowOffset: Int, column: Int, offset: Int): String? {
+        checkValid()
+        val v = if (slabIsNull(access, rowOffset, column)) null else slabReadString(access, rowOffset, poolOffset, poolLen, offset)
+        keepAlive()
+        return v
+    }
+
+    fun readStringLength(rowOffset: Int, offset: Int): Int {
+        checkValid()
+        val v = slabReadStringLength(access, rowOffset, offset)
+        keepAlive()
+        return v
+    }
+
+    fun readStringByte(rowOffset: Int, offset: Int, byteIndex: Int): Byte {
+        checkValid()
+        val v = slabReadStringByte(access, rowOffset, poolOffset, poolLen, offset, byteIndex)
+        keepAlive()
+        return v
+    }
+
+    private fun throwDirectInvalid(): Nothing {
+        throw IllegalStateException(
+            "these rows were only valid during the direct call; copy with toList() or toOwned()"
+        )
+    }
+}
+
 /** Column layout and IBSL v1 codec implemented by generated flat-record companion objects. */
-interface RowSchema<R : Any, Ref> {
+interface RowSchema<R : Any> {
     val contractName: String
     val schemaId: Long
     val rowStride: Int
     val hasNullMask: Boolean
 
-    fun readRef(access: SlabAccess, rowOffset: Int, poolOffset: Int, poolLen: Int): Ref
-    fun toOwned(ref: Ref): R
+    fun readRow(source: SlabSource, rowOffset: Int): R
+    fun toOwned(row: R): R
     fun utf8ByteCount(row: R): Int
     fun writeRow(row: R, writer: SlabRowWriter)
 }
 
-/** Low-level row reader helpers called by generated `*Row` lazy view classes. */
+/** Low-level row reader helpers called by generated flat-record classes. */
 fun slabIsNull(access: SlabAccess, rowOffset: Int, column: Int): Boolean =
     (access.getLongLE(rowOffset) and (1L shl column)) != 0L
 
@@ -189,17 +274,29 @@ fun slabReadStringByte(
 
 /** Mutable row sink writing columns into a row byte buffer and string pool. */
 class SlabRowWriter internal constructor(
-    private val rowBuf: ByteArray,
-    private val rowOffset: Int,
+    private var rowBuf: ByteArray,
+    private var rowOffset: Int,
     private val rowStride: Int,
     private val poolBuilder: ByteBuilder,
-    private var poolStartOffset: Int,
+    private val poolStartOffset: Int,
+    zeroRow: Boolean = true,
 ) {
     internal var asciiOnly: Boolean = true
         private set
 
     init {
-        for (i in 0 until rowStride) rowBuf[rowOffset + i] = 0
+        if (zeroRow) {
+            rowBuf.fill(0, rowOffset, rowOffset + rowStride)
+        }
+    }
+
+    internal fun reset(buf: ByteArray, offset: Int, zeroRow: Boolean) {
+        rowBuf = buf
+        rowOffset = offset
+        asciiOnly = true
+        if (zeroRow) {
+            buf.fill(0, offset, offset + rowStride)
+        }
     }
 
     fun setNull(column: Int) {
@@ -219,126 +316,229 @@ class SlabRowWriter internal constructor(
     }
 
     fun writeString(offset: Int, value: String) {
-        val utf8 = value.encodeToByteArray()
-        for (b in utf8) {
-            if ((b.toInt() and 0x80) != 0) {
-                asciiOnly = false
-                break
-            }
-        }
         val strOff = poolBuilder.size - poolStartOffset
-        poolBuilder.putBytes(utf8)
+        val before = poolBuilder.size
+        if (!poolBuilder.putUtf8AndCheckAscii(value)) {
+            asciiOnly = false
+        }
+        val byteLen = poolBuilder.size - before
         putIntLE(rowBuf, rowOffset + offset, strOff)
-        putIntLE(rowBuf, rowOffset + offset + 4, utf8.size)
+        putIntLE(rowBuf, rowOffset + offset + 4, byteLen)
+    }
+
+    /** Copies raw UTF-8 string bytes directly from another slab without decoding a [String]. */
+    fun copySlabString(
+        offset: Int,
+        srcAccess: SlabAccess,
+        srcRowOffset: Int,
+        srcPoolOffset: Int,
+        srcPoolLen: Int,
+        srcFieldOffset: Int,
+    ) {
+        val start = srcAccess.getIntLE(srcRowOffset + srcFieldOffset)
+        val length = srcAccess.getIntLE(srcRowOffset + srcFieldOffset + 4)
+        val strOff = poolBuilder.size - poolStartOffset
+        if (length <= 0 || start < 0 || start.toLong() + length.toLong() > srcPoolLen.toLong()) {
+            putIntLE(rowBuf, rowOffset + offset, strOff)
+            putIntLE(rowBuf, rowOffset + offset + 4, 0)
+            return
+        }
+        poolBuilder.ensure(length)
+        if (!srcAccess.copyRangeCheckingAscii(srcPoolOffset + start, length, poolBuilder.data, poolBuilder.size)) {
+            asciiOnly = false
+        }
+        poolBuilder.advance(length)
+        putIntLE(rowBuf, rowOffset + offset, strOff)
+        putIntLE(rowBuf, rowOffset + offset + 4, length)
+    }
+}
+
+private class SlabIterator<R : Any>(
+    private val schema: RowSchema<R>,
+    private val source: SlabSource,
+    private var rowOffset: Int,
+    private val rowStride: Int,
+    private val endOffset: Int,
+) : Iterator<R> {
+    override fun hasNext(): Boolean = rowOffset < endOffset
+
+    override fun next(): R {
+        source.checkValid()
+        val off = rowOffset
+        if (off >= endOffset) throw NoSuchElementException()
+        rowOffset = off + rowStride
+        return schema.readRow(source, off)
     }
 }
 
 /**
- * Zero-copy borrowed view over an IBSL v1 table in direct functions (`Rows<Order>`).
+ * Zero-copy read-only [List] view over an IBSL v1 table (used in direct functions and [Table.rows]).
  *
- * Generated `ExactTypes.kt` defines `operator fun Rows<R>.get(index: Int)` and
- * `operator fun Rows<R>.iterator()` returning zero-copy lazy row cursors.
+ * Implements [List] and [RandomAccess] so standard `kotlin.collections` operations (`filter`,
+ * `map`, `sortedBy`, `firstOrNull`, indexed access) work directly without copying untouched
+ * columns. A [Rows] obtained from [Table.rows] retains its owning [Table] for as long as the view
+ * or any row from it stays reachable. A [Rows] passed to a synchronous direct function is valid
+ * only during that direct call; copy rows with [toList] or `toOwned()` before keeping them after
+ * return.
  */
 class Rows<R : Any> internal constructor(
-    internal val schema: RowSchema<R, *>,
+    internal val schema: RowSchema<R>,
     internal val access: SlabAccess,
     internal val header: SlabHeader,
-) {
-    val size: Int get() = header.rowCount
-    val isEmpty: Boolean get() = header.rowCount == 0
+    internal val source: SlabSource,
+) : AbstractList<R>(), RandomAccess {
+    private val rowsOffset: Int = header.rowsOffset
+    private val rowStride: Int = schema.rowStride
+
+    override val size: Int = header.rowCount
     val byteLength: Int get() = access.byteLength
 
-    fun <Ref> refAt(typedSchema: RowSchema<R, Ref>, index: Int): Ref {
-        if (index < 0 || index >= header.rowCount) {
-            throw IndexOutOfBoundsException("row index $index out of range 0..<${header.rowCount}")
-        }
-        val rowOff = header.rowsOffset + index * typedSchema.rowStride
-        val poolLen = header.poolEnd - header.poolOffset
-        return typedSchema.readRef(access, rowOff, header.poolOffset, poolLen)
+    /** Marks a direct-call borrowed view invalid when its direct bridge returns. */
+    fun invalidateDirect() {
+        source.directInvalidated = true
     }
 
-    fun rowAt(index: Int): R {
-        @Suppress("UNCHECKED_CAST")
-        val s = schema as RowSchema<R, Any?>
-        return s.toOwned(refAt(s, index))
+    override fun get(index: Int): R {
+        source.checkValid()
+        if (index < 0 || index >= size) {
+            throw IndexOutOfBoundsException("row index $index out of range 0..<$size")
+        }
+        return schema.readRow(source, rowsOffset + index * rowStride)
     }
+
+    override fun iterator(): Iterator<R> {
+        source.checkValid()
+        return SlabIterator(schema, source, rowsOffset, rowStride, rowsOffset + size * rowStride)
+    }
+
+    fun rowAt(index: Int): R = schema.toOwned(get(index))
 
     fun toList(): List<R> {
-        val out = ArrayList<R>(header.rowCount)
-        for (i in 0 until header.rowCount) out.add(rowAt(i))
+        source.checkValid()
+        val n = size
+        val out = ArrayList<R>(n)
+        var off = rowsOffset
+        try {
+            for (i in 0 until n) {
+                out.add(schema.toOwned(schema.readRow(source, off)))
+                off += rowStride
+            }
+        } finally {
+            source.keepAlive()
+        }
         return out
     }
 
     companion object {
-        fun <R : Any> openDirect(schema: RowSchema<R, *>, access: SlabAccess): Rows<R>? {
+        fun <R : Any> openDirect(schema: RowSchema<R>, access: SlabAccess): Rows<R>? {
             val hdr = SlabHeader.open(access, schema.schemaId, schema.rowStride, schema.hasNullMask)
                 ?: return null
-            return Rows(schema, access, hdr)
+            val src = SlabSource(
+                access,
+                hdr.poolOffset,
+                hdr.poolEnd - hdr.poolOffset,
+                null,
+            )
+            return Rows(schema, access, hdr, src)
         }
     }
 }
 
 /**
- * An immutable IBSL v1 table of flat Contract rows (LLP 1279 D4).
+ * An immutable IBSL v1 [List] of flat Contract rows (LLP 1279 D4).
  *
- * Reading incoming tables is zero-copy on JVM/Android. Storing a [Table] on the app instance
- * automatically keeps it alive across turns; calling [close] releases an Exact-owned table early.
+ * Implements [List] and [RandomAccess]: standard `kotlin.collections` chains such as
+ * `trips.filter { it.km > 5 }.sortedBy { it.name }` run directly on the table without copying
+ * rows up front, and each returned element keeps the backing slab valid until the table is
+ * explicitly closed. Storing a [Table] on the app instance automatically keeps it alive across
+ * turns; calling [close] releases an Exact-owned table early.
  */
 class Table<R : Any> internal constructor(
-    internal val schema: RowSchema<R, *>,
+    internal val schema: RowSchema<R>,
     internal val access: SlabAccess,
     internal val header: SlabHeader,
     internal val ownedBytes: ByteArray?,
     internal val nativeHandle: Long,
     internal val autoHold: PlatformAutoHold?,
-) : AutoCloseable {
-    val size: Int get() = header.rowCount
-    val isEmpty: Boolean get() = header.rowCount == 0
+) : AbstractList<R>(), RandomAccess, AutoCloseable {
+    private val rowsOffset: Int = header.rowsOffset
+    private val rowStride: Int = schema.rowStride
+    internal val source: SlabSource =
+        SlabSource(access, header.poolOffset, header.poolEnd - header.poolOffset, autoHold)
+
+    override val size: Int = header.rowCount
     val byteLength: Int get() = access.byteLength
 
     fun rows(): Rows<R> {
         autoHold?.checkValid()
-        return Rows(schema, access, header)
+        return Rows(schema, access, header, source)
     }
 
-    fun <Ref> refAt(typedSchema: RowSchema<R, Ref>, index: Int): Ref {
+    override fun get(index: Int): R {
         autoHold?.checkValid()
-        if (index < 0 || index >= header.rowCount) {
-            throw IndexOutOfBoundsException("row index $index out of range 0..<${header.rowCount}")
+        if (index < 0 || index >= size) {
+            throw IndexOutOfBoundsException("row index $index out of range 0..<$size")
         }
-        val rowOff = header.rowsOffset + index * typedSchema.rowStride
-        val poolLen = header.poolEnd - header.poolOffset
-        return typedSchema.readRef(access, rowOff, header.poolOffset, poolLen)
+        return schema.readRow(source, rowsOffset + index * rowStride)
     }
 
-    fun rowAt(index: Int): R {
-        @Suppress("UNCHECKED_CAST")
-        val s = schema as RowSchema<R, Any?>
-        return s.toOwned(refAt(s, index))
+    override fun iterator(): Iterator<R> {
+        autoHold?.checkValid()
+        return SlabIterator(schema, source, rowsOffset, rowStride, rowsOffset + size * rowStride)
     }
+
+    fun rowAt(index: Int): R = schema.toOwned(get(index))
 
     fun toList(): List<R> {
-        val out = ArrayList<R>(header.rowCount)
-        for (i in 0 until header.rowCount) out.add(rowAt(i))
+        autoHold?.checkValid()
+        val n = size
+        val out = ArrayList<R>(n)
+        var off = rowsOffset
+        try {
+            for (i in 0 until n) {
+                out.add(schema.toOwned(schema.readRow(source, off)))
+                off += rowStride
+            }
+        } finally {
+            source.keepAlive()
+        }
         return out
     }
 
     /** Copies the raw IBSL v1 bytes of this table. */
     fun copyBytes(): ByteArray {
         autoHold?.checkValid()
-        return ownedBytes?.copyOf() ?: access.copyAllBytes()
+        return try {
+            ownedBytes?.copyOf() ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
     }
 
     /** Internal ABI bridge for generated `ExactDirectBridge` return marshaling. */
-    fun directNativeHandle(): Long = nativeHandle
+    fun directNativeHandle(): Long {
+        autoHold?.checkValid()
+        return nativeHandle
+    }
 
     /** Internal ABI bridge for generated `ExactDirectBridge` return bytes. */
-    fun directBytes(): ByteArray = ownedBytes ?: access.copyAllBytes()
+    fun directBytes(): ByteArray {
+        autoHold?.checkValid()
+        return try {
+            ownedBytes ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
+    }
 
     /** Opens a mutable copy-on-write editor for this table. */
     fun edit(): TableEditor<R> {
         autoHold?.checkValid()
-        val copy = ownedBytes?.copyOf() ?: access.copyAllBytes()
+        val copy = try {
+            ownedBytes?.copyOf() ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
         return TableEditor(schema, copy, header)
     }
 
@@ -353,11 +553,32 @@ class Table<R : Any> internal constructor(
             val passthrough = autoHold.passthroughValue()
             if (passthrough != null) return passthrough
         }
-        return Value.Table(ownedBytes ?: access.copyAllBytes())
+        val bytes = try {
+            ownedBytes ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
+        return Value.Table(bytes)
+    }
+
+    /** Converts this table to a zero-copy stream sample wire payload. */
+    fun intoStreamWire(): StreamSampleWire {
+        if (autoHold != null) {
+            val passthrough = autoHold.passthroughValue()
+            if (passthrough is Value.AutoHeldTable) {
+                return StreamSampleWire.ExactHandle(passthrough.hold, isBytes = false)
+            }
+        }
+        val bytes = try {
+            ownedBytes ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
+        return StreamSampleWire.OwnedView(bytes, isBytes = false)
     }
 
     companion object {
-        fun <R : Any> empty(schema: RowSchema<R, *>): Table<R> {
+        fun <R : Any> empty(schema: RowSchema<R>): Table<R> {
             val buf = ByteArray(SLAB_HEADER_BYTES)
             writeSlabHeader(
                 buf = buf,
@@ -381,40 +602,99 @@ class Table<R : Any> internal constructor(
             return Table(schema, SlabAccess.fromBytes(buf), hdr, buf, 0L, null)
         }
 
-        fun <R : Any> fromList(schema: RowSchema<R, *>, rows: List<R>): Table<R> {
-            val b = TableBuilder(schema, rows.size)
-            for (r in rows) b.push(r)
-            return b.finish()
+        fun <R : Any> fromList(schema: RowSchema<R>, rows: List<R>): Table<R> {
+            val rowCount = rows.size
+            if (rowCount == 0) return empty(schema)
+            val stride = schema.rowStride
+            val rowsOff = align8(SLAB_HEADER_BYTES + rowCount * SLAB_DIR_ENTRY_BYTES)
+            val poolOff = align8(rowsOff + rowCount * stride)
+            var expectedPool = 0
+            for (i in 0 until rowCount) {
+                expectedPool += schema.utf8ByteCount(rows[i])
+            }
+            val total = align8(poolOff + expectedPool)
+            val out = ByteArray(total)
+            val pool = ByteBuilder.wrap(out, poolOff)
+            val writer = SlabRowWriter(out, rowsOff, stride, pool, poolOff, zeroRow = false)
+            var asciiOnly = true
+            var dirEpochOff = SLAB_HEADER_BYTES + 8
+            var rowOff = rowsOff
+            for (i in 0 until rowCount) {
+                out[dirEpochOff] = 1
+                dirEpochOff += SLAB_DIR_ENTRY_BYTES
+                writer.reset(out, rowOff, zeroRow = false)
+                schema.writeRow(rows[i], writer)
+                if (!writer.asciiOnly) asciiOnly = false
+                rowOff += stride
+            }
+            val actualPoolLen = pool.size - poolOff
+            val finalTotal = align8(poolOff + actualPoolLen)
+            val finalBuf = if (pool.data === out && finalTotal == total) {
+                out
+            } else {
+                val resized = ByteArray(finalTotal)
+                out.copyInto(resized, destinationOffset = 0, startIndex = 0, endIndex = poolOff)
+                if (actualPoolLen > 0) {
+                    pool.data.copyInto(resized, destinationOffset = poolOff, startIndex = poolOff, endIndex = pool.size)
+                }
+                resized
+            }
+            writeSlabHeader(
+                buf = finalBuf,
+                schemaId = schema.schemaId,
+                rowCount = rowCount,
+                rowStride = stride,
+                hasNullMask = schema.hasNullMask,
+                asciiOnly = asciiOnly,
+                rowsOffset = rowsOff,
+                poolOffset = poolOff,
+                poolLen = actualPoolLen,
+                totalBytes = finalTotal,
+            )
+            val hdr = SlabHeader(
+                rowCount = rowCount,
+                rowsOffset = rowsOff,
+                poolOffset = poolOff,
+                poolEnd = poolOff + actualPoolLen,
+                flags = (if (asciiOnly) SLAB_FLAG_ASCII_ONLY else 0) or
+                    (if (schema.hasNullMask) SLAB_FLAG_HAS_NULL_MASK else 0),
+            )
+            return Table(schema, SlabAccess.fromBytes(finalBuf), hdr, finalBuf, 0L, null)
         }
 
-        fun <R : Any> fromRaw(schema: RowSchema<R, *>, raw: RawTable): Table<R> =
+        fun <R : Any> fromRaw(schema: RowSchema<R>, raw: RawTable): Table<R> =
             openTypedTableFromRaw(schema, raw)
 
         fun <R : Any> fromDirect(
-            schema: RowSchema<R, *>,
+            schema: RowSchema<R>,
             handle: Long,
             access: SlabAccess,
         ): Table<R>? {
             val hdr = SlabHeader.open(access, schema.schemaId, schema.rowStride, schema.hasNullMask)
                 ?: return null
-            return if (handle != 0L) {
-                Table(schema, access, hdr, null, handle, null)
-            } else {
-                val copy = access.copyAllBytes()
-                Table(schema, SlabAccess.fromBytes(copy), hdr, copy, 0L, null)
+            if (handle != 0L) {
+                val hold = PlatformAutoHold.forNativeSlab(handle)
+                if (hold != null) {
+                    return Table(schema, access, hdr, null, handle, hold)
+                }
             }
+            val copy = access.copyAllBytes()
+            return Table(schema, SlabAccess.fromBytes(copy), hdr, copy, 0L, null)
         }
     }
 }
 
 /** Incrementally builds a typed IBSL v1 [Table]. */
 class TableBuilder<R : Any>(
-    private val schema: RowSchema<R, *>,
+    private val schema: RowSchema<R>,
     initialCapacity: Int = 0,
 ) {
-    private var rowBytes = ByteArray((initialCapacity.coerceAtLeast(4)) * schema.rowStride)
+    private val stride = schema.rowStride
+    private var rowBytes = ByteArray((initialCapacity.coerceAtLeast(4)) * stride)
     private var rowBytesLen = 0
+    private var dirtyPrefix = 0
     private val pool = ByteBuilder(initialCapacity.coerceAtLeast(4) * 16)
+    private val writer = SlabRowWriter(rowBytes, 0, stride, pool, 0, zeroRow = false)
     private var rowCount = 0
     private var asciiOnly = true
 
@@ -422,7 +702,6 @@ class TableBuilder<R : Any>(
     val isEmpty: Boolean get() = rowCount == 0
 
     fun push(row: R) {
-        val stride = schema.rowStride
         val needed = rowBytesLen + stride
         if (needed > rowBytes.size) {
             var cap = rowBytes.size.coerceAtLeast(stride * 4)
@@ -430,10 +709,12 @@ class TableBuilder<R : Any>(
             rowBytes = rowBytes.copyOf(cap)
         }
         val poolSaved = pool.size
-        val writer = SlabRowWriter(rowBytes, rowBytesLen, stride, pool, 0)
+        val needsZero = rowBytesLen < dirtyPrefix
+        writer.reset(rowBytes, rowBytesLen, zeroRow = needsZero)
         try {
             schema.writeRow(row, writer)
         } catch (t: Throwable) {
+            rowBytes.fill(0, rowBytesLen, needed)
             pool.truncate(poolSaved)
             throw t
         }
@@ -449,8 +730,10 @@ class TableBuilder<R : Any>(
         val poolLen = pool.size
         val total = align8(poolOff + poolLen)
         val out = ByteArray(total)
+        var dirEpochOff = SLAB_HEADER_BYTES + 8
         for (r in 0 until rowCount) {
-            putLongLE(out, SLAB_HEADER_BYTES + r * SLAB_DIR_ENTRY_BYTES + 8, 1L)
+            out[dirEpochOff] = 1
+            dirEpochOff += SLAB_DIR_ENTRY_BYTES
         }
         rowBytes.copyInto(out, destinationOffset = rowsOff, startIndex = 0, endIndex = rowBytesLen)
         if (poolLen > 0) {
@@ -460,7 +743,7 @@ class TableBuilder<R : Any>(
             buf = out,
             schemaId = schema.schemaId,
             rowCount = rowCount,
-            rowStride = schema.rowStride,
+            rowStride = stride,
             hasNullMask = schema.hasNullMask,
             asciiOnly = asciiOnly,
             rowsOffset = rowsOff,
@@ -476,6 +759,7 @@ class TableBuilder<R : Any>(
             flags = (if (asciiOnly) SLAB_FLAG_ASCII_ONLY else 0) or
                 (if (schema.hasNullMask) SLAB_FLAG_HAS_NULL_MASK else 0),
         )
+        if (rowBytesLen > dirtyPrefix) dirtyPrefix = rowBytesLen
         rowCount = 0
         rowBytesLen = 0
         pool.clear()
@@ -486,20 +770,20 @@ class TableBuilder<R : Any>(
 
 /** Mutable editor for an existing typed IBSL v1 [Table]. */
 class TableEditor<R : Any> internal constructor(
-    private val schema: RowSchema<R, *>,
+    private val schema: RowSchema<R>,
     private var buf: ByteArray,
     private var header: SlabHeader,
 ) {
     private val pool = ByteBuilder((header.poolEnd - header.poolOffset).coerceAtLeast(64))
+    private val writer = SlabRowWriter(buf, 0, schema.rowStride, pool, 0, zeroRow = false)
     private var asciiOnly: Boolean = (header.flags and SLAB_FLAG_ASCII_ONLY) != 0
 
     init {
         val existingPoolLen = header.poolEnd - header.poolOffset
         if (existingPoolLen > 0) {
             pool.ensure(existingPoolLen)
-            for (i in 0 until existingPoolLen) {
-                pool.putByte(buf[header.poolOffset + i].toInt() and 0xff)
-            }
+            buf.copyInto(pool.data, destinationOffset = 0, startIndex = header.poolOffset, endIndex = header.poolEnd)
+            pool.advance(existingPoolLen)
         }
     }
 
@@ -513,7 +797,7 @@ class TableEditor<R : Any> internal constructor(
         val rowOff = header.rowsOffset + index * schema.rowStride
         val savedRow = buf.copyOfRange(rowOff, rowOff + schema.rowStride)
         val savedPool = pool.size
-        val writer = SlabRowWriter(buf, rowOff, schema.rowStride, pool, 0)
+        writer.reset(buf, rowOff, zeroRow = true)
         try {
             schema.writeRow(row, writer)
         } catch (t: Throwable) {

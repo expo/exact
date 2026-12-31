@@ -731,15 +731,22 @@ pub(crate) fn split(
         .filter_map(|(route, (module, agrees))| Some((route, module.filter(|_| agrees)?)))
         .collect();
     let mut views = BTreeMap::new();
-    let shared = if shell || modules.len() > 1 {
-        super::data_library::share(&modules, &RUNTIME_NAMES)?
+    let mut shared = if shell || modules.len() > 1 {
+        super::data_library::share(&modules, &RUNTIME_NAMES, true)?
     } else {
         None
     };
+    let mut split = None;
+    if let Some((library, rest)) = &shared {
+        split = super::data_arms::split(library, rest, &mut views, plan, census)?;
+        // The entries of a table stand apart only for views to take them.
+        if views.is_empty() && !shell && library.contains(super::derive_tables::APART) {
+            shared = super::data_library::share(&modules, &RUNTIME_NAMES, false)?;
+        }
+    }
     let library = match shared {
-        Some((library, split)) => {
-            modules = split;
-            let split = super::data_arms::split(&library, &modules, &mut views, plan, census)?;
+        Some((library, rest)) => {
+            modules = rest;
             let mut library = split.unwrap_or(library);
             if !views.is_empty() {
                 share_start(&mut library, &mut modules)?;
