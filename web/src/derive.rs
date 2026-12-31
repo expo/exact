@@ -363,7 +363,8 @@ pub(crate) fn binding_inputs(
     if !plan.facts.development {
         values.dedup_by(|field, record| {
             field.strip_prefix(record.as_str()).is_some_and(|suffix| {
-                suffix.starts_with("?.[") || matches!(suffix, "?.length" | "?.length>0")
+                suffix.starts_with("?.[")
+                    || matches!(suffix, "?.length" | "?.length>0" | r#"==="""#)
             })
         });
     }
@@ -523,7 +524,8 @@ fn projected(
     // The next call or index at the boundary consumes the mapped list,
     // not the final read inside its callback.
     let mut reads = ops.iter().take_while(|i| i.pc < end).copied().peekable();
-    if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
+    let navigation = value == "nav";
+    if navigation && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
         value = "routeTop()".into();
     }
     while let Some(i) = reads.next_if(|i| i.op == Opcode::Field) {
@@ -533,6 +535,20 @@ fn projected(
         suffix: value,
         row_depth: None,
     };
+    // Equality and inequality with "" observe the same two states. A separate
+    // read of the text still contributes its full value.
+    let mut test = reads.clone();
+    if !navigation
+        && test.next().is_some_and(|i| {
+            i.op == Opcode::Str && plan.str(exact_plan::StrId(i.args[0] as u32)).is_empty()
+        })
+        && test
+            .next()
+            .is_some_and(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
+    {
+        view.suffix.push_str(r#"==="""#);
+        return view;
+    }
     if !collection {
         return view;
     }

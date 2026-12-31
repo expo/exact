@@ -423,3 +423,29 @@ if(deriveCache.size!=={}) process.exit(2);
         assert!(execute(&script), "{script}");
     }
 }
+
+#[test]
+fn typing_past_empty_keeps_only_the_reads_that_see_the_text() {
+    let compiled = contract::compile(
+        r#"type Answer = { label: string }
+component App:
+  state draft = ""
+  resource reply = suggest(draft) as shape Answer
+  derive total = draft == "" ? 0 : range(12).filter(i => i > 2).length
+  derive hasLabel = reply.label != ""
+  derive caption = draft == "" ? "Title" : draft
+  action edit(word: string):
+    draft = word
+  view:
+    column:
+      input aria-label="Title" input=edit value=draft
+      text `${total} ${hasLabel} ${caption}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |id: usize| inputs(&plan, plan.derives[id].body, &Scope::default()).unwrap();
+    assert_eq!(read(0), [r#"s0==="""#]);
+    assert_eq!(read(1), [r#"resources[0].value?.[0]==="""#]);
+    assert_eq!(read(2), ["s0"]);
+}
