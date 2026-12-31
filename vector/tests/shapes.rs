@@ -307,7 +307,7 @@ fn a_drawing_keeps_its_clips_and_the_gradients_of_each_item() {
     let element = |node, parent, part: &Part| Element { node, parent, site: part.site, shape: &shape };
     let items =
         [element(1, None, group), element(2, Some(1), circle), element(3, None, group), element(4, Some(3), circle)];
-    let Now { record, clips, gradients, from } = drawing.now(&items);
+    let Now { record, clips, gradients, from, .. } = drawing.now(&items);
     let clipped: Vec<_> = clips.keys().map(|&node| record.nodes[usize::from(node)].shape.is_some()).collect();
     assert_eq!(clipped, [false, false], "the group of the loop, and the group that a painted shape stands in");
     assert!(clips.values().eq(lowered.clips.values()));

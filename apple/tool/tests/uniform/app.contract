@@ -66,6 +66,9 @@ component Home(visitId: string):
 component Detail(visitId: string):
   inject:
     goBack: action()
+  state turned = false
+  action turn:
+    turned = !turned
   view:
     column navigationKey=visitId navigationBar="none" position="absolute" inset=0 overflow-y="auto" background-color="#ffffff":
       row background-color="#808080" transform="translateX(40px)":
@@ -100,6 +103,11 @@ component Detail(visitId: string):
             stop offset=0 stop-color="#804000"
             stop offset=1 stop-color="#804000"
           rect width=40 height=20 fill="url(#brown)" clip-path="url(#left)"
+      row:
+        text "Turning"
+        svg width=40 height=20 viewBox="0 0 40 20":
+          rect width=40 height=20 fill=(turned ? "#0000ff" : "#ff0000") transition="fill 3s linear"
+      button "Turn" press=turn testId="turn"
       button "Back" id="back" press=goBack testId="back"
 
 component Titled(visitId: string):

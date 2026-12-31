@@ -1,6 +1,7 @@
 //! Drawings of a desktop host, whose shapes can follow the state of an app.
 
 use crate::{
+    course::{Course, Mover},
     lower::{dashes, dashes::to_user_units, Lowered},
     record::*,
 };
@@ -42,6 +43,8 @@ pub struct Now {
     pub gradients: Arc<[Gradient]>,
     /// The place in the elements of the one that gives each row of the record its value.
     pub from: Vec<Option<usize>>,
+    /// The values that have a transition.
+    pub motions: Vec<(Mover, Motion)>,
 }
 
 /// A record with its clips and gradients, and the `pathLength` of its shapes whose dashes or outlines
@@ -52,6 +55,7 @@ pub struct Drawing {
     clips: Arc<Clips>,
     gradients: Arc<[Gradient]>,
     path_lengths: BTreeMap<u16, f32>,
+    motions: Arc<[Motion]>,
     /// What each element inside a loop draws, by site.
     templates: BTreeMap<u32, Template>,
     /// Whether the log names a stroke of too many dashes.
@@ -75,13 +79,14 @@ const SOLID: &str = "An SVG stroke of more than 1,000 dashes and gaps is drawn s
 
 impl Drawing {
     pub fn read(bytes: &[u8]) -> Result<Self, &'static str> {
-        let Baked { record, clips, gradients, path_lengths, parts } = decode_drawing(bytes)?;
+        let Baked { record, clips, gradients, path_lengths, parts, motions } = decode_drawing(bytes)?;
         let templates = copies::templates(&record, &parts);
         Ok(Self {
             record: Arc::new(record),
             clips: Arc::new(clips),
             gradients: gradients.into(),
             path_lengths,
+            motions: motions.into(),
             templates,
             reported: Default::default(),
         })
@@ -133,17 +138,26 @@ impl Drawing {
         !self.templates.is_empty()
     }
 
-    /// The record with the values that each shape has now. `elements` are in document order.
+    /// The record with the values that each shape has now. `elements` are in document order. A value with a
+    /// transition is where that ends.
     pub fn now(&self, elements: &[Element<'_>]) -> Now {
+        self.on_course(elements, &mut Course::default())
+    }
+
+    /// [`Self::now`] with the outlines and the dash offsets on their way. The renderer asks for the colours.
+    pub fn on_course(&self, elements: &[Element<'_>], course: &mut Course) -> Now {
         if self.has_loops() {
-            let copies::Copies { record, clips, gradients, from, path_lengths } = copies::of(self, elements);
-            let record = self.fill(&Arc::new(record), &path_lengths, &from, elements);
-            return Now { record, clips: Arc::new(clips), gradients: gradients.into(), from };
+            let copies::Copies { record, clips, gradients, from, path_lengths, motions } = copies::of(self, elements);
+            let record = self.fill(&Arc::new(record), &path_lengths, &from, elements, (&motions, course));
+            return Now { record, clips: Arc::new(clips), gradients: gradients.into(), from, motions };
         }
         let from = |row: &Row| elements.iter().position(|e| e.site == row.site);
         let from: Vec<_> = self.record.rows.iter().map(from).collect();
-        let record = self.fill(&self.record, &self.path_lengths, &from, elements);
-        Now { record, clips: self.clips.clone(), gradients: self.gradients.clone(), from }
+        let root = elements.first().map_or(0, |root| root.node);
+        let motions = self.motions.iter().map(|motion| (Mover { node: root, place: motion.node }, *motion));
+        let motions: Vec<_> = motions.collect();
+        let record = self.fill(&self.record, &self.path_lengths, &from, elements, (&motions, course));
+        Now { record, clips: self.clips.clone(), gradients: self.gradients.clone(), from, motions }
     }
 
     fn fill(
@@ -152,6 +166,7 @@ impl Drawing {
         path_lengths: &BTreeMap<u16, f32>,
         from: &[Option<usize>],
         elements: &[Element<'_>],
+        (motions, course): (&[(Mover, Motion)], &mut Course),
     ) -> Arc<Record> {
         let mut now = record.clone();
         let mut bound = BTreeSet::new();
@@ -165,11 +180,8 @@ impl Drawing {
             match row.what {
                 Dynamic::Radius(_) => {
                     let r = metric(0);
-                    if let Geometry::Ellipse { cx, cy, rx, ry } = &mut shape.geometry {
+                    if let Geometry::Ellipse { rx, ry, .. } = &mut shape.geometry {
                         (*rx, *ry) = (r, r);
-                        if !(r > 0.0 && cx.abs().max(cy.abs()) + r <= RUNTIME_MAX_COORD) {
-                            shape.geometry = Geometry::Path(Vec::new());
-                        }
                     }
                 }
                 Dynamic::Path(_) => {
@@ -190,8 +202,26 @@ impl Drawing {
                 Dynamic::Fill | Dynamic::Stroke | Dynamic::Color => {}
             }
         }
+        for (mover, Motion { node, what, timing }) in motions {
+            let Some(shape) = Arc::make_mut(&mut now).nodes[usize::from(*node)].shape.as_mut() else { continue };
+            match what {
+                Moving::Outline => course.outline(*mover, *timing, &mut shape.geometry),
+                Moving::DashOffset => course.dash_offset(*mover, *timing, &mut shape.dash_offset),
+                Moving::Fill | Moving::Stroke => {}
+            }
+        }
         for n in bound {
             let shape = Arc::make_mut(&mut now).nodes[usize::from(n)].shape.as_mut().expect("a row names a shape");
+            let shows = match shape.geometry {
+                Geometry::Ellipse { cx, cy, rx, ry } => {
+                    rx > 0.0 && ry > 0.0 && cx.abs().max(cy.abs()) + rx.max(ry) <= RUNTIME_MAX_COORD
+                }
+                Geometry::Rect { w, h, .. } => w > 0.0 && h > 0.0,
+                Geometry::Path(_) => true,
+            };
+            if !shows {
+                shape.geometry = Geometry::Path(Vec::new());
+            }
             if shape.dashes.is_empty() {
                 continue;
             }

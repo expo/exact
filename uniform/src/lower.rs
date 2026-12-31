@@ -955,7 +955,14 @@ fn draw(
                         ..VectorPart::default()
                     }];
                     let of = (*node, &part[..]);
-                    crate::vector::vector(of, shape, drawing, manner, group, (out, fades))?;
+                    crate::vector::vector(
+                        of,
+                        shape,
+                        (drawing, &vectors.course),
+                        manner,
+                        group,
+                        (out, fades),
+                    )?;
                 }
             }
             Figure::Picture(picture) => {
@@ -973,7 +980,14 @@ fn draw(
             Figure::Vector(vector) => {
                 let (drawing, parts) = (vectors.element(vector.site)?, &vector.parts[..]);
                 let of = (*node, parts);
-                crate::vector::vector(of, shape, drawing, manner, group, (out, fades))?;
+                crate::vector::vector(
+                    of,
+                    shape,
+                    (drawing, &vectors.course),
+                    manner,
+                    group,
+                    (out, fades),
+                )?;
             }
         }
         let symbol = matches!(&**figure, Figure::Picture(picture) if picture.kind == SYMBOL);

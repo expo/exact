@@ -264,5 +264,6 @@ pub unsafe extern "C" fn exact_uniform_refresh(
         Again::No => 0,
         Again::Next => 1,
         Again::Later => 2,
+        Again::Moves => 3,
     }
 }

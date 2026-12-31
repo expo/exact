@@ -1,7 +1,7 @@
 //! The record of a drawing with the shapes of each item that its loops have now.
 
 use super::{Drawing, Element};
-use crate::record::*;
+use crate::{course::Mover, record::*};
 use std::collections::{BTreeMap, HashMap};
 
 /// The nodes and the rows that the record holds once for an element inside a loop.
@@ -34,11 +34,12 @@ pub(super) struct Copies {
     pub gradients: Vec<Gradient>,
     pub from: Vec<Option<usize>>,
     pub path_lengths: BTreeMap<u16, f32>,
+    pub motions: Vec<(Mover, Motion)>,
 }
 
 impl Copies {
-    /// Adds a node, and what the drawing has for it.
-    fn push(&mut self, drawing: &Drawing, i: u16, parent: Option<u16>, paint: impl Fn(Paint) -> Paint) {
+    /// Adds a node, and what the drawing has for it. `of` is the node of the scene that it is from.
+    fn push(&mut self, drawing: &Drawing, i: u16, of: u32, parent: Option<u16>, paint: impl Fn(Paint) -> Paint) {
         let at = self.record.nodes.len() as u16;
         let mut node = Node { parent, ..drawing.record.nodes[usize::from(i)].clone() };
         if let Some(shape) = &mut node.shape {
@@ -46,6 +47,8 @@ impl Copies {
         }
         self.record.nodes.push(node);
         self.path_lengths.extend(drawing.path_lengths.get(&i).map(|&units| (at, units)));
+        let motions = drawing.motions.iter().filter(|motion| motion.node == i);
+        self.motions.extend(motions.map(|motion| (Mover { node: of, place: i }, Motion { node: at, ..*motion })));
         self.clips.extend(drawing.clips.get(&i).map(|clip| (at, clip.clone())));
         if let Ok(place) = drawing.gradients.binary_search_by_key(&i, |gradient| gradient.node) {
             let mut gradient = Gradient { node: at, ..drawing.gradients[place].clone() };
@@ -83,7 +86,9 @@ pub(super) fn of(drawing: &Drawing, elements: &[Element<'_>]) -> Copies {
         gradients: Vec::new(),
         from: Vec::new(),
         path_lengths: BTreeMap::new(),
+        motions: Vec::new(),
     };
+    let root = elements.first().map_or(0, |root| root.node);
     // The new places of the rows and nodes outside loops.
     let mut rows = HashMap::new();
     for (row, i) in source.rows.iter().zip(0u16..) {
@@ -102,7 +107,7 @@ pub(super) fn of(drawing: &Drawing, elements: &[Element<'_>]) -> Copies {
         let at = out.record.nodes.len() as u16;
         nodes.insert(i, at);
         let paint = |paint| moved(paint, |row| rows.get(&row).copied().unwrap_or(row));
-        out.push(drawing, i, node.parent.map(|p| nodes[&p]), paint);
+        out.push(drawing, i, root, node.parent.map(|p| nodes[&p]), paint);
         for &e in groups.get(&i).into_iter().flatten() {
             let element = &elements[e];
             let template = &drawing.templates[&element.site];
@@ -134,7 +139,7 @@ pub(super) fn of(drawing: &Drawing, elements: &[Element<'_>]) -> Copies {
             };
             for i in template.node..template.node + template.nodes {
                 let parent = if i == template.node { parent } else { base };
-                out.push(drawing, i, Some(parent), paint);
+                out.push(drawing, i, element.node, Some(parent), paint);
             }
         }
     }

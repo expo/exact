@@ -318,7 +318,7 @@ typealias UniformFont =
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    var (more, later) = (false, false)
+    var (more, later, moves) = (false, false, false)
     for (top, part) in parts {
       guard let view = part.view, view.window != nil, !view.bounds.isEmpty else { continue }
       let area = CGRect(origin: .zero, size: view.bounds.size)
@@ -335,10 +335,11 @@ typealias UniformFont =
         look.space.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) })
       more = more || again == 1
       later = later || again == 2
+      moves = moves || again == 3
     }
     exact_uniform_draw(view)
     if later, !more { tidy() }
-    let rests = !more && left == 0
+    let rests = !more && !moves && left == 0
     if link?.isPaused != rests { link?.isPaused = rests }
     return more
   }

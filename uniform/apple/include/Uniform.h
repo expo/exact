@@ -73,7 +73,8 @@ void exact_uniform_carry(void *view, uint32_t node, void *layer, void *whole, fl
 // a point. `ground` is the opaque colour behind it, as 0xRRGGBBAA, or 0 where that is not one
 // colour. `display` is the CGColorSpace of the window, which its display shows as it is, or null for
 // sRGB. Returns when to call it again though nothing else changes: 0 for never, 1 for the next
-// refresh, and 2 for never, but exact_uniform_tidy a little later.
+// refresh, 2 for never, but exact_uniform_tidy a little later, and 3 for the next frame, because a
+// drawing moves.
 uint32_t exact_uniform_refresh(void *view, uint32_t part, uint32_t width, uint32_t height, float scale,
                              bool dark, uint32_t ground, const void *display);
 

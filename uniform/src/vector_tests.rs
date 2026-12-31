@@ -85,6 +85,16 @@ fn given(
 ) -> Result<Page, String> {
     let mut vectors = Vectors::default();
     vectors.insert(40, Drawing::read(bytes).unwrap());
+    held(&vectors, frame, parts, scheme)
+}
+
+/// The same with drawing 40 of an app.
+fn held(
+    vectors: &Vectors,
+    frame: exact_painted::Frame,
+    parts: Vec<VectorPart>,
+    scheme: Scheme,
+) -> Result<Page, String> {
     let mut drawing = crate::tests::boxed(Default::default());
     drawing.rectangle = frame;
     drawing.figure = Some(Box::new(Figure::Vector(Vector { site: 40, parts })));
@@ -100,7 +110,7 @@ fn given(
         },
     };
     let none = Pictures::default();
-    let (page, refused) = lower_rest(&[drawing], &[], &none, &vectors, manner);
+    let (page, refused) = lower_rest(&[drawing], &[], &none, vectors, manner);
     refused.into_iter().next().map_or(Ok(page), Err)
 }
 
@@ -619,6 +629,41 @@ fn a_clip_path_shows_what_any_of_its_shapes_covers_and_those_around_it() {
     across[10] = blue(128);
     across[11..].fill(None);
     assert_eq!(row(&under, 0), across);
+}
+
+#[test]
+fn a_colour_with_a_transition_is_on_its_way_until_its_end() {
+    let mut shape = shape(Paint::Row(0));
+    shape.fill_opacity = 0.5;
+    let mut lowered = built(
+        vec![node(None, 1., Some(shape))],
+        Default::default(),
+        vec![],
+    );
+    let what = Dynamic::Fill;
+    lowered.record.rows.push(Row { site: 40, what });
+    let mut motion = record::Motion {
+        node: 0,
+        what: Moving::Fill,
+        timing: Default::default(),
+    };
+    motion.timing.duration = 1.;
+    lowered.motions.push(motion);
+    let mut vectors = Vectors::default();
+    vectors.insert(40, Drawing::read(&lowered.encode().unwrap()).unwrap());
+    let at = |now, fill| {
+        vectors.course.borrow_mut().seek(now, false);
+        let part = VectorPart {
+            fill: [1, fill, fill],
+            ..part(40)
+        };
+        let page = held(&vectors, (0., 0., 8., 4.), vec![part], Scheme::Light).unwrap();
+        (drawn(page)[0].0, vectors.course.borrow().moves())
+    };
+    assert_eq!(at(0., 0xff0000ff), ([255, 0, 0, 128], false));
+    assert_eq!(at(1., 0x0000ffff), ([255, 0, 0, 128], true));
+    assert_eq!(at(1.25, 0x0000ffff), ([191, 0, 64, 128], true));
+    assert_eq!(at(2., 0x0000ffff), ([0, 0, 255, 128], false));
 }
 
 #[test]

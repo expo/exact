@@ -19,7 +19,7 @@ use exact_uniform::{
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CACurrentMediaTime, CALayer};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -34,6 +34,19 @@ const USER_INITIATED: u32 = 0x19;
 
 unsafe extern "C" {
     safe fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+}
+
+#[cfg(not(target_os = "macos"))]
+unsafe extern "C" {
+    /// Whether a person has asked for less motion (UIKit).
+    #[link_name = "UIAccessibilityIsReduceMotionEnabled"]
+    safe fn reduces_motion() -> bool;
+}
+
+/// AppKit's build has no drawing with a transition.
+#[cfg(target_os = "macos")]
+fn reduces_motion() -> bool {
+    false
 }
 
 /// Without it a thread is slower and nothing else changes.
@@ -66,6 +79,9 @@ struct Surface {
     /// has changed since.
     changed: bool,
     lowered: Option<(Scheme, f32)>,
+    /// The scheme of the last page, and whether a drawing in it was on its way to another look.
+    shown: Option<Scheme>,
+    moves: bool,
     /// What views of their own show and what is in this part is over, in paint order: other parts, and
     /// nodes that the host shows itself.
     apart: Vec<u32>,
@@ -111,6 +127,8 @@ impl Views {
 pub enum Again {
     No,
     Next,
+    /// At the next frame, because a drawing moves.
+    Moves,
     /// Only [`View::tidy`], a little later.
     Later,
 }
@@ -152,6 +170,8 @@ impl Surface {
             corner: None,
             changed: true,
             lowered: None,
+            shown: None,
+            moves: false,
             apart: vec![],
             asked: HashSet::new(),
             placed: false,
@@ -398,6 +418,12 @@ impl View {
         }
         self.letters(revision);
         let elements: Vec<_> = self.states.iter().map(|it| self.element(it.1)).collect();
+        let course = self.vectors.course.borrow();
+        let drawn: HashMap<_, _> = course
+            .nodes()
+            .map(|node| (node, self.element(node)))
+            .collect();
+        drop(course);
         self.scene.apply(revision).inspect_err(|why| {
             self.scene = Snapshot::default();
             // The host answers any other failure with a whole scene.
@@ -411,6 +437,9 @@ impl View {
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
         self.states = states;
+        let mut course = self.vectors.course.borrow_mut();
+        course.retain(|node| drawn[&node] == self.element(node));
+        drop(course);
         Ok(())
     }
 
@@ -684,9 +713,14 @@ impl View {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
         };
-        if surface.lowered != Some((scheme, scale))
+        if surface.moves
+            || surface.lowered != Some((scheme, scale))
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
+            // The colours of the other scheme are there at once.
+            let is_still = surface.shown != Some(scheme) || reduces_motion();
+            let course = self.vectors.course.get_mut();
+            course.seek(CACurrentMediaTime(), is_still);
             let read = surface.read.as_ref();
             let page = read.map(|(read, _)| self.page(read, shift, scheme, scale));
             if let Some((page, refused)) = page {
@@ -698,7 +732,10 @@ impl View {
                 }
             }
             surface.lowered = Some((scheme, scale));
+            surface.shown = Some(scheme);
+            surface.moves = self.vectors.course.get_mut().moves();
         }
+        let moves = surface.moves;
         self.surfaces.insert(top, surface);
         let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
         self.workers.give(GIVEN, |key, pixels| {
@@ -723,6 +760,7 @@ impl View {
             None => [0, 0],
         };
         let later = |gpu: &Gpu| match gpu.waits() {
+            _ if moves => Again::Moves,
             true => Again::Later,
             false => Again::No,
         };
@@ -755,7 +793,7 @@ impl View {
         self.workers.ask(plan.wanted);
         match busy {
             true => Again::Next,
-            false if !self.closing.is_empty() => Again::Later,
+            false if !moves && !self.closing.is_empty() => Again::Later,
             false => later(&self.gpu),
         }
     }
