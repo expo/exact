@@ -307,7 +307,10 @@ pub(crate) fn media_for(plan: &exact_plan::Plan) -> Option<Box<Media>> {
         .iter()
         .any(|node| {
             use exact_core_plan::vocab::NodeType;
-            node.node_type == NodeType::Image as u8 || node.node_type == NodeType::Svg as u8
+            node.node_type == NodeType::Image as u8
+                || node.node_type == NodeType::Svg as u8
+                // It can have a poster.
+                || cfg!(feature = "videos") && node.node_type == NodeType::Video as u8
         })
         .then(Box::default)
 }

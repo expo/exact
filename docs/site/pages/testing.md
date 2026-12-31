@@ -55,6 +55,8 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 
 | Step | What it does |
 | --- | --- |
+| `answer capture "ink" "app:/data/picture.png" with 64x32` | Delivers the requested path and PNG dimensions to the capture handler. |
+| `fail capture "ink" "app:/data/picture.png" with "UnknownError" "Disk full"` | Delivers an error and an optional message instead. |
 | `stored secret "auth.token" "abc"` | Seeds a declared secret before launch. Use a made-up value. |
 | `expect stored secret "auth.token" none` | Checks that the secret is absent. |
 | `fail secret "totp.entries" as unavailable` | Fails the next `exact:secrets` operation on that name and keeps its value. The test fails when no operation uses it. |
@@ -226,6 +228,37 @@ with `PermissionDenied`, and `clearAppBadge` still succeeds.
 An app that hears [`notificationshow`](../../@main/modules/PACKAGES.md#hear-that-a-reminder-appeared)
 hears each granted reminder at once, or when `clock` reaches its `at`. After
 `prefer visibility-state hidden` the reminder appears unheard.
+
+**Answer a screenshot request**
+
+Suppose Save calls `captureScreenshot("ink", "app:/data/picture.png")`. Its
+`capture` handler sets `result = e.error == "" ? e.path : e.error` and
+calls `writeImage` only on success. Run these tests with `exact test`.
+They need no window, pixels or files.
+
+```text
+test "a completed capture delivers its path":
+  answer call "writeImage" with null
+  tap "save"
+  clock settle
+  expect state result == "pending"
+  answer capture "ink" "app:/data/picture.png" with 64x32
+  expect state result == "app:/data/picture.png"
+  expect sent writeImage times == 1
+
+test "a failed render copies nothing":
+  tap "save"
+  fail capture "ink" "app:/data/picture.png" with "UnknownError" "Disk full"
+  expect state result == "UnknownError"
+  expect sent writeImage times == 0
+```
+
+Use the canvas or iframe’s `id`. Each reply takes the oldest pending
+request with that ID, path and clip. Omit the clip for the whole element.
+For a crop, put `clip 1 2 20 10` before `with` to check x, y, width and
+height in layout units. A full capture then fails the step. The size
+after `with` is in pixels. On failure the handler gets the requested
+path, zero dimensions, the error name and the message (empty if omitted).
 
 ### Test a local view
 
@@ -566,7 +599,7 @@ If an answer does not match the type that the app declares, the resource fails. 
 
 A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. If a reply takes a derive or a list past them, the app cannot use the reply and `exact test` prints a warning that names it and its line. The test fails only if one of its steps does. A text whose own expression passes the limit is left empty without a warning, so check the texts too. Write such a test file with a script.
 
-Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
+Each launch, reload, user input or capture reply starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
 While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method, the URL and the body. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
 

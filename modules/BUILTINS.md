@@ -1307,8 +1307,8 @@ component App:
     video src="https://example.com/movie.mp4" controls=true
 ```
 
-`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
-and Android keep it between 0.25 and 4. `currentTime` is a position in
+`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS,
+Android and Linux keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
 On the web, in a standalone iOS or Mac app, on Android and in a Linux
@@ -1358,7 +1358,7 @@ component App:
 
 `ratechange` also fires when the app itself sets another speed. It works on
 the web and in a standalone iOS or Mac app. Android's playback controls have
-no speed menu, so `exact check android` refuses it.
+no speed menu and Linux draws none, so `exact check` refuses it there.
 
 Between your own changes, the player keeps what the viewer chose. A new
 `loop` leaves a video paused or muted, and at its speed and volume.
@@ -1366,7 +1366,7 @@ Between your own changes, the player keeps what the viewer chose. A new
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
-accept `disablepictureinpicture` and `poster`.
+accept `disablepictureinpicture` and `poster`, and Linux accepts `poster`.
 
 On Android and in standalone iOS apps, set
 `canStartPictureInPictureAutomaticallyFromInline=true` on the main video
@@ -1407,7 +1407,7 @@ page. Close it to stop playback and save the position for your return.
 If you paused in the window, the video stays paused when you return or
 scroll it out of view and back, even without inline controls.
 
-On Android and in standalone iOS and Mac apps, the poster uses the video's
+On Android and Linux and in standalone iOS and Mac apps, the poster uses the video's
 `object-fit`. It stays until the video first plays or moves to another time
 and the player has a frame to show. Changing `src` restores the poster.
 If the picture fails to load, the video plays without it.
