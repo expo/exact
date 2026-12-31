@@ -1,5 +1,5 @@
-use crate::plan::Plan;
-use exact_plan::Opcode;
+use super::{Plan, Scope, Version};
+use exact_plan::{ArmsId, Code, Opcode};
 
 #[derive(PartialEq)]
 pub(super) enum ModeTest {
@@ -82,4 +82,73 @@ fn comparison_key(
         }
         _ => None,
     }
+}
+
+/// Compare the leading selections separately, keeping the guard and all
+/// remaining reads as inputs. A test cannot take operands across a join.
+pub(super) fn row_choices(
+    plan: &Plan,
+    scope: &Scope,
+    derive: &exact_plan::DerivesRow,
+    kind: Version,
+    choices: &mut Vec<(String, String)>,
+    pending: &mut Vec<(Code, Option<ArmsId>)>,
+) -> Option<Code> {
+    use Opcode::{Bool, Jump, JumpIfFalse, LoadDerive, LoadSlot};
+    if !super::projects_rows(plan, scope, kind) {
+        return None;
+    }
+    let arm = derive.owner?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
+        .map(Result::unwrap)
+        .peekable();
+    let mut end = u64::from(derive.body.len);
+    let mut first = ops.next()?;
+    if let Some(branch) =
+        ops.next_if(|i| matches!(first.op, LoadSlot | LoadDerive) && i.op == JumpIfFalse)
+    {
+        end = branch.args[0];
+        first = ops.next()?;
+    }
+    let start = first.pc as u32;
+    let mut consumed = None;
+    while let Some(choice) = super::row_choice(plan, scope, arm, first, &mut ops) {
+        let next = ops.peek()?.pc;
+        if next as u64 > end {
+            break;
+        }
+        choices.push(choice);
+        consumed = Some(next as u32);
+        // A disjunction skips a literal arm before its next comparison.
+        let Some(branch) = ops.next_if(|i| i.op == JumpIfFalse) else {
+            break;
+        };
+        let jump = if ops.next_if(|i| i.op == Bool).is_some() {
+            let Some(jump) = ops.next_if(|i| i.op == Jump) else {
+                break;
+            };
+            if ops.peek()?.pc as u64 != branch.args[0] {
+                break;
+            }
+            jump
+        } else {
+            branch
+        };
+        end = end.min(jump.args[0]);
+        first = ops.next()?;
+    }
+    let n = consumed?;
+    if start != 0 {
+        pending.push((
+            Code {
+                len: start,
+                ..derive.body
+            },
+            derive.owner,
+        ));
+    }
+    Some(Code {
+        offset: derive.body.offset + n,
+        len: derive.body.len - n,
+    })
 }

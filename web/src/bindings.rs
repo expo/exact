@@ -6,7 +6,7 @@ use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-comparisons.rs"]
 mod comparisons;
-use comparisons::{mode_test, ModeTest};
+use comparisons::{mode_test, row_choices, ModeTest};
 #[path = "binding-constants.rs"]
 mod constants;
 pub(crate) use constants::{
@@ -437,30 +437,16 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// A row can track the result of a selection or progress comparison.
-// The guard and the rest of the expression can have other dependencies.
 fn row_choice(
     plan: &Plan,
     scope: &Scope,
-    derive: &exact_plan::DerivesRow,
-    kind: Version,
-    pending: &mut Vec<(Code, Option<ArmsId>)>,
+    arm: ArmsId,
+    first: exact_plan::bytecode::Instruction,
+    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
 ) -> Option<(String, String)> {
     use exact_plan::Opcode::{
-        Eq, Field, Ge, Gt, JumpIfFalse, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
+        Eq, Field, Ge, Gt, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
     };
-    if !projects_rows(plan, scope, kind) {
-        return None;
-    }
-    let arm = derive.owner?;
-    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
-        .map(Result::unwrap)
-        .peekable();
-    let mut first = ops.next()?;
-    let guard = ops.next_if(|i| matches!(first.op, LoadSlot | LoadDerive) && i.op == JumpIfFalse);
-    if guard.is_some() {
-        first = ops.next()?;
-    }
     let selection = (first.op == LoadSlot
         || first.op == LoadDerive && plan.derives[first.args[0] as usize].owner.is_none())
     .then_some(first);
@@ -474,7 +460,7 @@ fn row_choice(
     if item.op == LoadDerive {
         let source = &plan.derives[item.args[0] as usize];
         let [row, field] = crate::plan::pair(plan, source.body)?;
-        if source.owner != derive.owner || row.op != LoadItem || field.op != Field {
+        if source.owner != Some(arm) || row.op != LoadItem || field.op != Field {
             return None;
         }
         item = row;
@@ -504,7 +490,7 @@ fn row_choice(
         return None;
     }
     let id = read.args[0] as u32;
-    let (ty, value) = match read.op {
+    let (ty, value, local) = match read.op {
         LoadSlot if !crate::leaf_updates::left_to_leaves(plan, id) => {
             let slot = &plan.slots[id as usize];
             if slot.owner.is_some() {
@@ -513,17 +499,22 @@ fn row_choice(
                 if !scope.instances
                     || scope.visit.is_some()
                     || !plan.instance_value(id)
-                    || u64::from(plan.frame_cut(derive.owner, slot.owner)?) <= item.args[0]
+                    || u64::from(plan.frame_cut(Some(arm), slot.owner)?) <= item.args[0]
                 {
                     return None;
                 }
             }
             let index = crate::resource::slots(plan).binary_search(&id).ok()?;
-            (slot.ty, scope.slot(plan, id, index))
+            (
+                slot.ty,
+                scope.slot(plan, id, index),
+                slot.owner.map(|_| index),
+            )
         }
         LoadDerive if crate::derive::selection_input(plan, id) => (
             plan.derives[id as usize].ty,
             crate::derive::call(plan, id, scope).ok()?,
+            None,
         ),
         _ => return None,
     };
@@ -564,27 +555,7 @@ fn row_choice(
         // Equality and inequality in either order change together.
         None => format!("{row}==={value}"),
     };
-    let consumed = ops.next()?.pc as u32;
-    if let Some(jump) = guard {
-        if jump.args[0] < u64::from(consumed) {
-            return None;
-        }
-        pending.push((
-            Code {
-                len: first.pc as u32,
-                ..derive.body
-            },
-            derive.owner,
-        ));
-    }
-    pending.push((
-        Code {
-            offset: derive.body.offset + consumed,
-            len: derive.body.len - consumed,
-        },
-        derive.owner,
-    ));
-    Some((input, value))
+    Some((input, local.map(instance_version).unwrap_or(value)))
 }
 
 fn projects_rows(plan: &Plan, scope: &Scope, kind: Version) -> bool {
@@ -711,10 +682,10 @@ fn version_inputs(
                 let input = if !crate::derive::validates(plan, id)
                     && !crate::derive::pending_group(plan, id)
                 {
-                    if let Some(choice) = row_choice(plan, scope, row, kind, &mut pending) {
-                        choices.push(choice);
-                    } else if effects.nonliteral {
-                        pending.push((row.body, row.owner));
+                    if effects.nonliteral {
+                        let rest = row_choices(plan, scope, row, kind, &mut choices, &mut pending)
+                            .unwrap_or(row.body);
+                        pending.push((rest, row.owner));
                     }
                     None
                 } else if kind != Version::Resource || effects.resource {
