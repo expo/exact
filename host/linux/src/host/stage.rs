@@ -3,6 +3,14 @@ use super::*;
 #[cfg(feature = "native-fields")]
 use exact_core_engine::EditorCommand;
 
+#[cfg(feature = "contrast")]
+#[derive(Default)]
+pub(super) struct WindowColours {
+    pub(super) design: Option<[u32; 2]>,
+    pub(super) accent: Option<u32>,
+    pub(super) contrast: Option<Box<crate::paint::Contrast>>,
+}
+
 pub(super) enum Aim {
     Element(Aimed, String),
     /// A command for the window's own editor, first by the field's `id`.
@@ -208,16 +216,14 @@ impl<
             dark: self.scheme.unwrap_or(self.dark),
             window: self.windowed,
             #[cfg(feature = "contrast")]
-            contrast: match self.desktop {
-                crate::paint::Desktop::Contrast(theme) => Some(theme),
-                _ => None,
-            },
+            contrast: self.desktop.contrast.as_deref().copied(),
             #[cfg(feature = "contrast")]
-            default_accent: match self.desktop {
-                crate::paint::Desktop::Accent(rgba) => rgba.map(|c| [c; 2]),
-                crate::paint::Desktop::Design(pair) => Some(pair),
-                crate::paint::Desktop::Contrast(_) => None,
-            },
+            default_accent: self
+                .desktop
+                .design
+                .or_else(|| self.desktop.accent.map(|c| [c; 2])),
+            #[cfg(not(feature = "contrast"))]
+            default_accent: exact_core_link::app_accent(self.engine.plan()),
             #[cfg(feature = "clear-ground")]
             clear: self.clear,
             ..Default::default()
@@ -233,33 +239,28 @@ impl<
         }
     }
 
-    /// Show the system's colours in place of the app's, or stop.
+    /// A contrast theme covers the accent until the theme ends.
     #[cfg(feature = "contrast")]
     pub fn set_contrast(&mut self, contrast: Option<crate::paint::Contrast>) {
-        self.set_desktop(
-            contrast
-                .map(crate::paint::Desktop::Contrast)
-                .unwrap_or_default(),
-        );
+        if self.desktop.contrast.as_deref() != contrast.as_ref() {
+            self.desktop.contrast = contrast.map(Box::new);
+            self.recolour();
+        }
     }
 
     #[cfg(feature = "contrast")]
-    pub fn set_desktop(&mut self, mut desktop: crate::paint::Desktop) {
+    pub fn set_desktop(&mut self, desktop: crate::paint::Desktop) {
         use crate::paint::Desktop;
-        if matches!(desktop, Desktop::Accent(_)) {
-            match self.desktop {
-                Desktop::Design(_) => return,
-                Desktop::Contrast(_) => {
-                    if let Some(pair) = exact_core_link::app_accent(self.engine.plan()) {
-                        desktop = Desktop::Design(pair);
-                    }
+        match desktop {
+            Desktop::Contrast(theme) => self.set_contrast(Some(theme)),
+            Desktop::Accent(accent) => {
+                let covered = self.desktop.contrast.take().is_some();
+                let changed = self.desktop.design.is_none() && self.desktop.accent != accent;
+                if covered || changed {
+                    self.desktop.accent = accent;
+                    self.recolour();
                 }
-                Desktop::Accent(_) => {}
             }
-        }
-        if self.desktop != desktop {
-            self.desktop = desktop;
-            self.recolour();
         }
     }
 

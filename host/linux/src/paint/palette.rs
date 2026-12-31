@@ -18,7 +18,6 @@ pub struct Contrast {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Desktop {
     Accent(Option<u32>),
-    Design([u32; 2]),
     Contrast(Contrast),
 }
 
@@ -310,8 +309,8 @@ impl Palette {
         TerminalCompanion::neutral_role(role, self.dark, self.accent_for(role))
     }
 
-    /// The accent that `role` follows here: the nearest `accent-color`. `AccentColor` and the ink
-    /// on it follow the desktop's without one.
+    /// The nearest `accent-color` wins. Links, the accent and its ink fall back to the
+    /// design's accent, then the desktop's.
     fn accent_for(self, role: exact_scene::ColourRole) -> Option<u32> {
         use exact_scene::ColourRole::{AccentColor, AccentColorText, Link, LinkText};
         let default = matches!(role, AccentColor | AccentColorText | Link | LinkText);

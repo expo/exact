@@ -112,9 +112,10 @@ impl<
             #[cfg(feature = "text-cuts")]
             cuts: exact_core_engine::Cuts::of(engine.plan()),
             #[cfg(feature = "contrast")]
-            desktop: exact_core_link::app_accent(engine.plan())
-                .map(crate::paint::Desktop::Design)
-                .unwrap_or_default(),
+            desktop: stage::WindowColours {
+                design: exact_core_link::app_accent(engine.plan()),
+                ..Default::default()
+            },
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,

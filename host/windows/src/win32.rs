@@ -635,9 +635,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
-    let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
+    let settings = theme::settings().ok();
+    #[cfg(feature = "system-theme")]
+    let _theme = theme::watch(settings.as_ref(), targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
     let _look = targets.look.watch(
+        settings,
         hwnd,
         exact_core_plan::plan_reads_orientation(app.program.app.plan()),
     );

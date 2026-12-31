@@ -341,6 +341,8 @@ fn a_new_system_accent_repaints_controls_and_links() {
     column gap=8 align-items="start":
       input type="checkbox" checked=true aria-label="Done" testId="box"
       input type="checkbox" switch checked=true aria-label="Sound" testId="switch"
+      input type="radio" checked=true name="size" aria-label="Small" testId="radio"
+      input type="range" value=50 aria-label="Level" width=100 height=20 testId="slider"
       progress value=0.5 aria-label="Load" width=100 height=20 testId="bar"
       link "Help" href="https://example.org" testId="link"
 "#,
@@ -350,7 +352,7 @@ fn a_new_system_accent_repaints_controls_and_links() {
             .host
             .set_desktop(paint::Desktop::Accent(Some(accent)));
         show(&mut display);
-        for name in ["box", "switch", "bar", "link"] {
+        for name in ["box", "switch", "radio", "slider", "bar", "link"] {
             assert!(count(&display, name, accent >> 8) > 0, "{name}");
         }
     }
@@ -358,4 +360,7 @@ fn a_new_system_accent_repaints_controls_and_links() {
     show(&mut display);
     assert!(count(&display, "link", SYSTEM.link >> 8) > 0);
     assert!(count(&display, "switch", SYSTEM.highlight >> 8) > 0);
+    display.host.set_contrast(None);
+    show(&mut display);
+    assert!(count(&display, "link", 0xffcc00) > 0);
 }

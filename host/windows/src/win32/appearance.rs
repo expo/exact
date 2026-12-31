@@ -263,7 +263,12 @@ impl Look {
     }
 
     /// `turns` is whether the app reads how the display is turned.
-    pub(super) fn watch(self: &Arc<Self>, hwnd: HWND, turns: bool) -> Option<Watch> {
+    pub(super) fn watch(
+        self: &Arc<Self>,
+        settings: Option<UISettings>,
+        hwnd: HWND,
+        turns: bool,
+    ) -> Option<Watch> {
         if turns {
             let shown = monitor(hwnd);
             let now = turn(shown);
@@ -277,8 +282,6 @@ impl Look {
         self.still.store(still(), Ordering::Release);
         self.active
             .store(unsafe { GetForegroundWindow() } == hwnd, Ordering::Release);
-        let settings = theme::settings().ok();
-        self.read_colours(settings.as_ref());
         let settings = settings?;
         self.read_text(&settings);
         let (look, window) = (Arc::downgrade(self), hwnd as usize);
@@ -310,7 +313,7 @@ impl Look {
         use windows_sys::Win32::Graphics::Dwm::DwmGetColorizationColor;
         crate::colours::update(
             &self.colours,
-            contrast(),
+            contrast,
             || {
                 let colour = settings?.GetColorValue(UIColorType::Accent).ok()?;
                 Some([colour.R, colour.G, colour.B])

@@ -40,8 +40,16 @@ fn update(settings: &UISettings, targets: &Targets) -> bool {
     changed
 }
 
-pub(super) unsafe fn watch(targets: Targets, tx: Weak<Sender<Message>>) -> Option<Watch> {
-    let settings = settings().ok()?;
+pub(super) unsafe fn watch(
+    settings: Option<&UISettings>,
+    targets: Targets,
+    tx: Weak<Sender<Message>>,
+) -> Option<Watch> {
+    let Some(settings) = settings else {
+        #[cfg(feature = "appearance")]
+        targets.look.read_colours(None);
+        return None;
+    };
     let window = targets.clone();
     let changed = TypedEventHandler::<UISettings, _>::new(move |source, _| {
         if let (Some(settings), Some(tx)) = (source.as_ref(), tx.upgrade()) {
@@ -53,10 +61,9 @@ pub(super) unsafe fn watch(targets: Targets, tx: Weak<Sender<Message>>) -> Optio
         Ok(())
     });
     let cookie = settings.ColorValuesChanged(&changed).ok();
-    if let Some(dark) = app_dark_mode(&settings) {
-        targets.dark.store(dark, Ordering::Release);
-    }
-    Some(Watch(settings, cookie?))
+    // Subscribe first so a change during the initial read reaches the window.
+    update(settings, &targets);
+    Some(Watch(settings.clone(), cookie?))
 }
 
 /// Windows draws a dark title bar only while this is set.
