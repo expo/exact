@@ -35,7 +35,8 @@ printf '%s\n' "$has_pan" "$f" "$rustflags""#,
     ] {
         for (pan, scheme) in [(false, false), (false, true), (true, false), (true, true)] {
             let bit = |value: bool| if value { "1" } else { "0" };
-            let out = Command::new("sh")
+            let mut shell = Command::new("sh");
+            shell
                 .args(["-eu", "-c", &select])
                 .env("stage", ".")
                 .env("use_core", "1")
@@ -45,6 +46,7 @@ printf '%s\n' "$has_pan" "$f" "$rustflags""#,
                 .env("has_native_views", "1")
                 .env("has_local_calls", "0")
                 .env("has_ibc", "0")
+                .env("has_data_actor", "0")
                 .env("has_markdown", "0")
                 .env("text_root", "0")
                 .env("gestures", "0")
@@ -54,11 +56,8 @@ printf '%s\n' "$has_pan" "$f" "$rustflags""#,
                 .env("export_kit", "")
                 .env("rustflags", "")
                 .env("has_pan", bit(pan))
-                .env("viewport_scheme", bit(scheme))
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{:?}", out.stderr);
-            let output = String::from_utf8(out.stdout).unwrap();
+                .env("viewport_scheme", bit(scheme));
+            let output = run_checked(&mut shell, "select Android host features");
             let mut lines = output.lines();
             assert_eq!(lines.next(), Some(bit(!product || pan)));
             let file = if !product || scheme {

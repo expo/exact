@@ -721,6 +721,7 @@ pub struct CoreArchivePlan {
     pub mac_table: bool,
     pub mac_save: bool,
     pub mac_meter: bool,
+    pub mac_combobox: bool,
     pub mac_access_sets: bool,
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
@@ -1169,6 +1170,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
+        (mac && plan.mac_combobox, "exact_mac_combobox"),
         (mac && plan.mac_access_sets, "exact_access_sets"),
         (
             mac && plan.mac_sidebar_sections,

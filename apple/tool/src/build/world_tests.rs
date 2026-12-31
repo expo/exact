@@ -590,6 +590,14 @@ fn ld_r_isolation_command_and_symbol_audit_enforce_world_only_exports() {
         darwin_platform("aarch64-apple-ios-sim"),
         Some(("arm64", "ios-simulator", "16.0", "iphonesimulator"))
     );
+    assert_eq!(
+        darwin_platform("aarch64-apple-tvos"),
+        Some(("arm64", "tvos", "16.0", "appletvos"))
+    );
+    assert_eq!(
+        darwin_platform("aarch64-apple-tvos-sim"),
+        Some(("arm64", "tvos-simulator", "16.0", "appletvsimulator"))
+    );
     let args = ld_r_args(
         Path::new("/tmp/libw.a"),
         Path::new("/tmp/world.o"),
@@ -1347,4 +1355,43 @@ fn only_the_world_library_with_models_exports_the_worker_calls() {
     assert_eq!(exports.difference(&base).count(), 4);
     assert!(world_audit::verify_isolated_exports(&exports, &base).is_err());
     assert!(world_audit::verify_isolated_exports(&base, &exports).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires Xcode Metal tools and both arm64 tvOS Rust targets"]
+fn chronobounce_tvos_world_objects_match_their_sdk() {
+    let dir = tempfile::tempdir().unwrap();
+    for (target, platform) in [
+        ("aarch64-apple-tvos-sim", "TVOSSIMULATOR"),
+        ("aarch64-apple-tvos", "TVOS"),
+    ] {
+        let out = dir.path().join(target);
+        let (object, _) = crate::build::build_target_world_archive_with_options(
+            &root().join("apps/chronobounce"),
+            &surface::Given::default(),
+            target,
+            &out,
+            false,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let bundle = fs::read(
+            out.join("world-table")
+                .join(world_audit::shader_bundle_filename(0)),
+        )
+        .unwrap();
+        let bytes = fs::read(&object).unwrap();
+        assert!(
+            !world_audit::find_embedded_ranges(&bytes, &[bundle]).is_empty(),
+            "{target}"
+        );
+        let info = xcrun(&["vtool", "-show-build"], &[&object]).unwrap();
+        assert!(
+            info.lines()
+                .any(|line| line.trim() == format!("platform {platform}")),
+            "{info}"
+        );
+    }
 }

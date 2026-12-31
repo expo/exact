@@ -217,15 +217,21 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
 
 #[test]
 fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
-    use product::code_links::{header, NO_DIGEST, NO_NORMALIZE, NO_URL};
+    use product::code_links::{header, NO_DIGEST, NO_LOCALE, NO_NORMALIZE, NO_URL};
     let linked = |omitted: &str| {
         let selection = product::Selection::fixed(&[header(false), omitted].concat());
-        [selection.url, selection.digest, selection.normalize]
+        [
+            selection.url,
+            selection.digest,
+            selection.normalize,
+            selection.locale,
+        ]
     };
-    assert_eq!(linked(""), [true, true, true]);
-    assert_eq!(linked(NO_URL), [false, true, true]);
-    assert_eq!(linked(NO_DIGEST), [true, false, true]);
-    assert_eq!(linked(NO_NORMALIZE), [true, true, false]);
+    assert_eq!(linked(""), [true; 4]);
+    assert_eq!(linked(NO_URL), [false, true, true, true]);
+    assert_eq!(linked(NO_DIGEST), [true, false, true, true]);
+    assert_eq!(linked(NO_NORMALIZE), [true, true, false, true]);
+    assert_eq!(linked(NO_LOCALE), [true, true, true, false]);
 }
 
 #[test]

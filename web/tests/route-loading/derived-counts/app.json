@@ -1,0 +1,9 @@
+{
+  "app": {
+    "id": "example.dt.shell",
+    "name": "DT Shell"
+  },
+  "web_routes": {
+    "client_shell": true
+  }
+}

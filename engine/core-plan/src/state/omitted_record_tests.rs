@@ -8,9 +8,9 @@ const ELEMENTS: &[(&str, Option<&str>, &str)] = &[
     (
         r#"column testId="target" EVENT"#,
         None,
-        "pointerdown pointerup pointercancel pointermove contextmenu dblclick panrelease hover \
-         wheel drop dragenter dragover dragleave keydown keycapture keyup copy cut paste focus \
-         blur focusin focusout resize intersect midimessage",
+        "pointerdown pointerdowncapture pointerup pointercancel pointermove contextmenu dblclick \
+         panrelease hover wheel drop dragenter dragover dragleave keydown keycapture keyup copy \
+         cut paste focus blur focusin focusout resize intersect midimessage",
     ),
     (
         r#"scroll height=80 scroll-snap-type="y mandatory" testId="target" EVENT"#,
