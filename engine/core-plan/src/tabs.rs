@@ -252,6 +252,8 @@ struct Mounted {
 struct Tabbed {
     #[cfg(test)]
     passes: core::cell::Cell<usize>,
+    #[cfg(test)]
+    visits: core::cell::Cell<usize>,
     forest: Box<dyn Any>,
     /// The panels' declarations, sorted.
     panels: Vec<u32>,
@@ -401,6 +403,8 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     Ok(Box::new(Tabbed {
         #[cfg(test)]
         passes: Default::default(),
+        #[cfg(test)]
+        visits: Default::default(),
         read,
         forest: program,
         panels,
@@ -992,6 +996,8 @@ fn facts_of(
     let mut stack: Vec<(&Node<Value>, Option<u32>, bool)> =
         nodes.iter().rev().map(|n| (n, None, true)).collect();
     while let Some((n, up, direct)) = stack.pop() {
+        #[cfg(test)]
+        tabbed.visits.set(tabbed.visits.get() + 1);
         // The sites required to render cover the whole path to each
         // selection input. Only the render knows the holes and row wrappers.
         if holes.is_empty()

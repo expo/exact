@@ -28,6 +28,8 @@ impl List {
         if !Rc::ptr_eq(&self.items, &old.items) {
             self.drop_sections();
         }
+        #[cfg(test)]
+        let before = crate::state::work_tests::allocation_count();
         let (mut survivors, mut rendered_rows, mut in_order, mut last_prior) = (0, 0, true, None);
         for (_, prior, fresh) in &children {
             if let Some(at) = *prior {
@@ -65,6 +67,14 @@ impl List {
                 if let Child::Row(i) = m.child {
                     removed.push(address(&self.site.path, &old.row(i).identity));
                 }
+            }
+        }
+        #[cfg(test)]
+        if !in_order && departed == 0 && rendered_rows == 0 {
+            // A pure reorder needs just the retention flags.
+            if let Some(start) = before {
+                let allocations = crate::state::work_tests::allocation_count().unwrap() - start;
+                assert!(allocations <= 1, "{allocations} allocations for a reorder");
             }
         }
         let mut mounted = Vec::with_capacity(children.len());

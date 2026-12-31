@@ -1022,47 +1022,53 @@ fn a_section_index_skips_hidden_rows_and_shares_confirmed_heights() {
 
 #[test]
 fn a_value_refresh_keeps_the_height_index_and_moves_follow_row_identity() {
-    let mut rows = Loop::new("rows");
-    let len = WHOLE + 2;
-    let refresh = |items: Vec<usize>, value| Occurrences {
-        len: items.len(),
-        keyed: items
-            .into_iter()
-            .enumerate()
-            .map(|(i, id)| {
-                (
-                    i,
-                    Keyed {
-                        identity: Rc::from(id.to_string()),
-                        key: Value::Number(id as f64),
-                        item: Value::Number(value),
-                        bytes: 0,
-                        own: true,
-                    },
-                )
-            })
-            .collect(),
-        runs: None,
+    let edit = |len: usize| {
+        let mut rows = Loop::new("rows");
+        let refresh = |items: Vec<usize>, value| Occurrences {
+            len: items.len(),
+            keyed: items
+                .into_iter()
+                .enumerate()
+                .map(|(i, id)| {
+                    (
+                        i,
+                        Keyed {
+                            identity: Rc::from(id.to_string()),
+                            key: Value::Number(id as f64),
+                            item: Value::Number(value),
+                            bytes: 0,
+                            own: true,
+                        },
+                    )
+                })
+                .collect(),
+            runs: None,
+        };
+        rows.take(refresh((0..len).collect(), 1.));
+        let mid = len / 2;
+        rows.measure(mid, 12.);
+        rows.measure(mid + 1, 24.);
+        rows.index(ROW);
+        rows.held = Some(1);
+        let before = rows.extents.clone();
+        rows.take(refresh((0..len).collect(), 2.));
+        assert!(Rc::ptr_eq(&before, &rows.extents));
+        assert!(rows.indexed);
+        assert_eq!(rows.held, Some(1));
+        let mut moved: Vec<_> = (0..len).collect();
+        moved.swap(mid, mid + 1);
+        moved.insert(mid + 1, len);
+        let next = refresh(moved, 3.);
+        let allocations = crate::state::work_tests::allocations(|| rows.take(next));
+        assert!(!rows.indexed);
+        assert_eq!(rows.held, None);
+        assert_eq!(rows.extents[mid].size, 24.);
+        assert!(!rows.extents[mid + 1].known);
+        assert_eq!(rows.extents[mid + 2].size, 12.);
+        rows.take(refresh(Vec::new(), 4.));
+        assert!(rows.extents.is_empty());
+        assert!(allocations > 0);
+        allocations
     };
-    rows.take(refresh((0..len).collect(), 1.));
-    rows.measure(1, 12.);
-    rows.measure(2, 24.);
-    rows.index(ROW);
-    rows.held = Some(1);
-    let before = rows.extents.clone();
-    rows.take(refresh((0..len).collect(), 2.));
-    assert!(Rc::ptr_eq(&before, &rows.extents));
-    assert!(rows.indexed);
-    assert_eq!(rows.held, Some(1));
-    let mut moved: Vec<_> = (0..len).collect();
-    moved.swap(1, 2);
-    moved.insert(2, len);
-    rows.take(refresh(moved, 3.));
-    assert!(!rows.indexed);
-    assert_eq!(rows.held, None);
-    assert_eq!(rows.extents[1].size, 24.);
-    assert!(!rows.extents[2].known);
-    assert_eq!(rows.extents[3].size, 12.);
-    rows.take(refresh(Vec::new(), 4.));
-    assert!(rows.extents.is_empty());
+    assert_eq!(edit(WHOLE + 2), edit(512));
 }

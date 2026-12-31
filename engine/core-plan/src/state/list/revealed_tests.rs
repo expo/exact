@@ -1301,7 +1301,9 @@ fn a_window_keeps_survivors_in_order_across_moves_and_insertions() {
     let mut previous = BTreeMap::new();
     for keys in [&[0, 1, 2, 3][..], &[2, 4, 0, 3], &[3, 0, 4, 2], &[]] {
         let values = Value::list(keys.iter().map(|&i| Value::Number(i as f64)).collect());
-        s.action(exact_plan::ActionsId(0), &[values]).unwrap();
+        crate::state::work_tests::allocations(|| {
+            s.action(exact_plan::ActionsId(0), &[values]).unwrap();
+        });
         settle(&mut s, list, 0.);
         let reader = s.reader();
         let children = reader.child_order(list);

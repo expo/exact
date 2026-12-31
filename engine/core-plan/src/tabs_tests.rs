@@ -102,6 +102,20 @@ fn a_panel_no_tab_names_opens_beside_the_one_its_root_chooses() {
         "          button height=24 aria-controls",
         "          column role=\"note\"\n            text \"Choices\"\n            button height=24 aria-controls",
     );
+    #[cfg(debug_assertions)]
+    {
+        let visits = |width| {
+            let extra =
+                "          column\n".to_owned() + &"            text \"Extra\"\n".repeat(width);
+            let wide = nested.replace("          column role", &(extra + "          column role"));
+            let s = panel_windows(&contract::compile(&wide).unwrap());
+            let tabbed = s.region_program().downcast_ref::<super::Tabbed>().unwrap();
+            tabbed.visits.get()
+        };
+        let narrow = visits(1);
+        assert!(narrow > 0);
+        assert_eq!(narrow, visits(64));
+    }
     for source in [source, &shortcut, &nested] {
         let s = panel_windows(&contract::compile(source).unwrap());
         let open = ["first", "a", "b", "last"].map(|n| s.target(&format!("body-{n}")).is_some());
