@@ -291,6 +291,8 @@ Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `nu
 
 Constructors, JSON data files, source answers and bound collections use the default only when the field is missing. An explicit JSON `null` means `none` for `T?` and fails for `T`. The generated TypeScript answer type and JSON Schema allow omission. The resulting record always has the field. Adding a default leaves stored rows subject to the usual migration checks.
 
+A field’s name is also its key in JSON. It can start with `$`, as in `type Reaction = { $type: string, subject: string }`, and you read it as `reaction.$type`. The names of states, parameters and types cannot, and neither can a field in a [native module](../../@main/modules/AUTHORING.md).
+
 Two records are equal when every field is equal. A trailing comma after the last field is optional. The page shows `Fix login` and `Closing changes it` because `closed` and `ticket` differ in `done`.
 
 ### Enums
@@ -1028,11 +1030,13 @@ A router is a value. An action moves to another screen by assigning a new router
 
 Use `reset` when a person signs in or out. In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer. `reset` does not stop a mutation of the root, so [set it to `none`](sign-in.md#drop-the-answer-to-a-write-at-sign-out) in the sign-out.
 
+`reset` also sets every resource back to its `else` value and asks again if its `when` still holds, so nothing that the last person loaded stays on the screen. An answer from the build is asked for again too.
+
 `reset` also ends every visit. On the web, an older page that loads again after it opens as a new visit with empty fields. That includes a draft that the same person has in another tab.
 
 A tab or window that is open during the `reset` keeps its screen and takes the new values of the `persist` states. When it hears of the `reset`, it also sets every resource back to its `else` value and asks again. The last person's rows then go, also when a cookie holds the session. A tab in the background does this when the browser runs it again. A native window does it at once if the same action changes a `persist` state, and otherwise the next time it is used.
 
-If a cookie holds the session, call `reset` in the `then` of the mutation that ends it. Before that, the server can still answer another tab or window with the last person's rows.
+If a cookie holds the session, call `reset` in the `then` of the mutation that ends it. Before that, the server can still answer the new requests with the last person's rows.
 
 To take the screen away as well, put a [guard](sign-in.md#show-screens-only-to-signed-in-people) on its route. An open tab then goes to the sign-in route and stays there when somebody signs in again in another tab. On native hosts the other windows close, except the first one, which opens the location of the `reset`.
 
@@ -2055,7 +2059,7 @@ component Note:
 
 A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
-A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame. Windows refuses that list style. Use a `column` or a virtualized list when targeting all six hosts.
+A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame.
 
 Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
 

@@ -3056,7 +3056,7 @@ main pane widths and table visibility. It uses no column autosave name
 and writes neither setting. Save each chosen width even when
 the window can only display a narrower pane.
 
-The four dimensions in `host.macos.window` measure content in points.
+The dimensions in `host.macos.window` measure content in points.
 `width` and `height` set the main window's opening size. Apply `minWidth`
 and `minHeight` to the main window and every named window with
 [`NSWindow.contentMinSize`](https://developer.apple.com/documentation/appkit/nswindow/contentminsize)
@@ -3072,7 +3072,7 @@ limit follows the new limit when the toolbar goes away. A page with
 
 `menus::settings_link_opens_and_reuses_its_own_window` checks clicks,
 menu commands, keys, pane titles, reopening and distinct names at one URL.
-A `host.macos.window.named` entry overrides the four content dimensions by
+A `host.macos.window.named` entry overrides the content dimensions by
 link target. Reserve `main` for the defaults on `host.macos.window`.
 Resolve missing dimensions against those defaults before validation.
 Check group membership in `close()` because AppKit detaches the tab before
@@ -3083,6 +3083,29 @@ after its selected tab. The test checks a 540 by 560 opening size and
 minimum.
 `mail::list_windows_on_appkit` and `mail::list_windows_on_main` check page
 names, navigation of an existing window and sign-out on both engine paths.
+
+Set `idealWidth` and `idealHeight` together for Window → Zoom. Named
+windows inherit each dimension from the main window. Both dimensions
+must meet the resulting minimum. Settings disables Zoom, so it inherits
+neither dimension and refuses an explicit ideal size. Unnamed windows
+keep the system standard frame.
+
+Link the command and
+[`windowWillUseStandardFrame`](https://developer.apple.com/documentation/appkit/nswindowdelegate/windowwillusestandardframe%28_%3Adefaultframe%3A%29)
+only for the shared development host and apps that can open a window
+with an ideal size. Check the address and target on the same link.
+A computed target can open any named window. Omit unused ideal sizes
+from the bundle so the shared host offers the same menu as a release.
+On each Zoom, convert content to a frame with the window’s current toolbar.
+For a page beside a sidebar, add the same title bar allowance as for the
+minimum. A page in cover mode needs none.
+Keep the top left corner where possible and fit the frame inside the
+rectangle AppKit supplies for the current display. Return that rectangle
+unchanged for a window without an ideal size. AppKit keeps the user’s frame
+for the next Zoom. `menus::zoom_uses_the_ideal_content_size` checks both
+directions before and after resizing beyond the ideal width.
+`menus::zoom_accounts_for_the_sidebar_toolbar` measures the page below
+and behind the toolbar and checks named and unnamed windows.
 
 For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
 true. The main and named windows open with a hidden title and an empty unified
@@ -3098,12 +3121,32 @@ On Back and when AppKit exits full screen, apply the current page’s toolbar
 to that window alone.
 
 `menus::hidden_title_survives_reopening_and_toolbar_changes` checks two
-reopenings with and without cover, then removes the last toolbar item and
+reopenings with and without cover, zooms a restored window to the display’s
+width, then removes the last toolbar item and
 checks all three window buttons in both toolbar styles.
 `mail::bar::fullscreen_review_releases_the_empty_toolbar` checks the window
 buttons and the page’s top inset in two windows. Back must restore the same
 toolbar with one change to the content layout rectangle. The check also
 simulates AppKit restoring stale toolbar state on either side of Back.
+
+With `host.macos.window.autoHideToolbar` set to true, the window delegate
+asks AppKit to [reveal the toolbar with the menu bar](https://developer.apple.com/documentation/appkit/nsapplication/presentationoptions-swift.struct/autohidetoolbar)
+when the window enters a full-screen Space. The green button and
+`requestFullscreen()` reach the same delegate. Leave hidden and empty
+toolbars alone. Keep the toolbar, its items and its saved arrangement
+intact. Remember visibility on each window for the transition and restore
+it on exit after applying the current page’s controls. Discard the saved
+visibility if entry fails. The shared development host reads the bundle
+setting. A release links the hover behavior only when the app opts in
+and uses a native toolbar. This includes the toolbar that adaptive tabs
+install for the sidebar toggle and tracking separator.
+
+`mail::seeded_the_window_enters_and_leaves_full_screen` checks the options,
+moves one of two commands, presses it in full screen and checks both
+initial visibility states. `mail::bar::fullscreen_review_releases_the_empty_toolbar`
+checks a failed entry and two windows sharing a delegate with different
+visibility. `tab_selection::only_plans_that_ask_for_a_sidebar_link_one`
+checks that the sidebar alone can select the hover behavior.
 
 `host.macos.window.trafficLights` defaults to true. When false, a named
 window uses full-size content and hides the title, separator and three

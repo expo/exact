@@ -171,7 +171,7 @@ The struct lives as long as the app runs, or until the person signs out of an ac
 
 Do not keep an app's data in a `static`. A `static` outlives a sign-out.
 
-To keep data between launches, use a [collection](data.md) in an app without `app.rs`, or send it to your server. An app with `app.rs` cannot declare a collection yet.
+To keep data between launches, declare a [collection](data.md) beside `app.rs` (your Rust sources receive collection rows and return values that Contract writes to the collection), or send data to your server.
 
 ## Send a request
 
@@ -554,13 +554,26 @@ For web pages rendered at build time (`render=build` or `web.url_states`), Exact
 
 Everywhere else, `app.rs` runs on the person's own device, also when its answers never change.
 
-### Current limits
+### Combining `app.rs` with other Exact features
 
-Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
+`app.rs` works alongside Exact's other features wherever the host supports them:
 
-- collections, signed updates, `dataActor`, and a data-query crate in `rust.module.package` (a drawing-only `export_draw!` crate for a 2D canvas is allowed beside `app.rs`)
-- on an iPhone, also a canvas under `surfaces` or `worlds`, a shader canvas, and a prebuilt host pack
+- **Collections:** Declare `collection` beside `app.rs` on macOS, iOS, Android, Linux, and `exact test`. Rust sources read collection rows and answer mutations that Contract writes back through the engine, without requiring `app.ts`.
+- **Canvases and drawings:** Combine `app.rs` with 2D `export_draw!` crates, Rust 3D `worlds`, `surfaces`, `@exact/shader` on the web, and `host.linux.drawing` on Linux.
+- **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. Exact pins the compiled source text, exported types, grants, and dependencies by digest (`delivery_digest`, LLP 1172.014 E7) and refuses any update whose digest differs — even a changed comment refuses an update to installed apps, because changed code may behave differently. To publish updates for an installed version, publish them from the commit that version was built from.
+- **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
+- **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
+- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, the web, and `exact test`.
+- **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
 
-On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
+### Publishing to app stores
 
-`exact dev` cannot run an app on an iPhone. Use the Simulator, or build for the phone.
+- **iOS App Store and App Drop:** `exact build ios --release --profile app-store` (from source or via `toolchain/mobile_worker.py ios` and `--store-input`) and `exact build ios --profile app-drop` link compiled app code into an `.xcarchive` or `.ipa` and preserve its DWARF line-table symbols in `.app.dSYM` and `symbols.zip`.
+- **Google Play:** `toolchain/mobile_worker.py android` and `exact build android --release --profile play --store-input ...` package a 16 KiB-aligned `libexact_app_code.so` and unstripped `.dbg` symbol metadata in the `.aab` and `symbols.zip` for every ABI declared in `host.android.abis` (`arm64-v8a`, `armeabi-v7a`).
+- **Mac App Store:** `exact build macos --release --profile app-store` statically links compiled app code (no nested `AppCode.dylib`), extracts compiled library DWARF into `.dSYM.zip`, and applies the App Sandbox with `com.apple.security.network.client` only when `net.fetch` is granted (without `network.server`).
+
+### Platform and packaging limits
+
+- Prebuilt host packs (`--host-pack`) on Apple hosts and Windows cannot link compiled app code; omit `--host-pack` to build from source.
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android, Linux, and Windows, and 2D `export_draw!` canvases on macOS).
+- `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs from an installed Exact toolchain without a source checkout.

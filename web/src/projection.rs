@@ -93,6 +93,7 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
+    pub(crate) bound_scroll: bool,
     pub(crate) press_haptic: bool,
     pub(crate) file_symbol: Option<props::artwork::Retry>,
     pub(crate) command_key: bool,
@@ -587,6 +588,24 @@ pub(crate) fn project_plan<'p>(
     let motion = &plan.facts.motion;
     let exits = motion.publish_closing(&mut page, plan, context.census);
     motion.publish_layouts(&mut page, plan, context.census);
+    // Decide after the shared activation. Only a document showing a bound box
+    // needs its position in place before the first gesture.
+    page.boot.cold &= !page.bound_scroll;
+    let waits = context.census.split_regions || context.census.data_regions;
+    if page.bound_scroll && (!live || waits) {
+        // A session keeps a manual scroll where it wants the same offsets. A shell
+        // opens for many addresses, so its session can want others: it jumps there.
+        let remember = pick(
+            live,
+            "n._opened={scrollLeft:left&&+left,scrollTop:top&&+top};",
+        );
+        let leave = pick(live && !page.adopts, "document.currentScript.remove();");
+        page.run_fixed(&format!(
+            "for(const n of ({root}).querySelectorAll('[data-exact-top],[data-exact-left]')){{\
+             const {{exactLeft:left,exactTop:top}}=n.dataset;{remember}\
+             n.scrollTo({{top,left,behavior:'instant'}})}}{leave}"
+        ));
+    }
     crate::page_scroll::publish(plan, &mut page);
     crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
     crate::animation_start::SCRIPT.publish(plan, &mut page, context.census);

@@ -223,11 +223,12 @@ fn the_words_of_an_element_have_both_its_colours() {
         role,
         colour,
     };
-    text.inks = vec![
+    let inks = vec![
         ink(2, GREY, 0, [GREY, BLUE]),
         ink(3, GREY, 0, [GREY, LIME]),
         ink(4, 5, 5, [0; 2]),
     ];
+    text.decor.get_or_insert_default().inks = inks;
     let of = |node, of, role, _| {
         assert_eq!((node, of, role), (24, Use::Ink, 5));
         Some([0x111111ff, 0x222222ff])
@@ -284,7 +285,7 @@ fn the_nearest_scheme_in_a_scene_wins() {
     };
     let ask = |scene: &Snapshot| {
         let role = |number| (number == 6).then_some([LIME, BLUE]);
-        let (of, all) = in_scene(scene, role);
+        let (of, all) = in_scene(scene, |_, number| role(number));
         let own = [1, 2, 3, 4].map(|node| of(node, Use::Ground, 0, [GREY, RED]).unwrap());
         assert_eq!(of(1, Use::Ink, 7, [0; 2]), None);
         (all, own, of(3, Use::Ink, 6, [0; 2]).unwrap())

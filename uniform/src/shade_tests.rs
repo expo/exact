@@ -149,7 +149,7 @@ fn a_blurred_shadow_is_what_is_over_it_blurred_by_a_gaussian() {
     let most = furthest(&page);
     assert!(most < 1.5, "{most}");
     // Letters that are clear cast it too, and so does a box that has nothing else.
-    text.colour = Some(TextColour::new(7, 0, 0));
+    text.colour = Some([0; 2]);
     assert!(furthest(&plain(std::slice::from_ref(&text))) < 1.5);
     let bare = Drawing {
         decor: None,
@@ -444,7 +444,7 @@ fn a_blurred_text_is_its_letters_blurred_by_a_gaussian() {
     };
     let mut text = written("Wave", &style);
     text.rectangle.1 = 30.;
-    text.colour = Some(TextColour::new(7, 0x1122_3344, 0));
+    text.colour = Some([0x1122_3344, 0]);
     let sharp = covered(letters(&plain(std::slice::from_ref(&text))), SIDE);
     let page = plain(&[soft(2.5, text)]);
     assert!(matches!(page.items[..], [Item::Shade(_)]));

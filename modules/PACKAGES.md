@@ -944,17 +944,23 @@ write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
 ### `@exact/calls`
 
 An incoming call can ring a standalone iOS app even when the app is closed.
-You can keep a [local call history](https://github.com/expo/exact/blob/main/modules/packages/calls/tests/ios/history.contract).
 Account collections, Canvas drawers in `data/` and other hosts cannot use
 `callEvents`.
 
-First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios).
-Then add `@exact/calls` to `packages` in `app.json`, and add `app.launch` and
-`device.calls-push` to `grants` alongside the transport's grants. Enable Push
-Notifications for the app ID and rebuild with a matching provisioning profile.
+First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios)
+that requires both `device.calls` and `media.microphone`, and keep those grants
+and the microphone purpose. Then add `@exact/calls` to `packages` in `app.json`,
+and add `app.launch` and `device.calls-push` to `grants`. Enable Push
+Notifications for the app ID and sign a new build with a matching provisioning
+profile.
 
-Call the transport from the app so the build links it. Here the root
-component forwards each call event to `signalCall` in the [example transport](https://github.com/expo/exact/blob/main/modules/packages/calls/tests/ios/modules/transport/module.contract).
+Keep one `callEvents()` resource on the root component and keep the transport
+in use in the same app so the build links it. In the
+[example transport](packages/calls/tests/ios/modules/transport/module.contract),
+`signalCall` is an asynchronous operation that takes the call ID and kind. Use
+it to start signaling on `answer`, reject the call on `decline` and release
+media on `end`. Key the task on both fields so two incoming calls with
+different IDs each reach the transport.
 
 ```contract
 use callEvents, CallEvent from "@exact/calls"
@@ -972,14 +978,104 @@ component App:
 
 `CallEvent` is
 `{ kind: string, id: string, displayName: string, video: bool, token: string }`.
-When `kind` is `token`, send the token to your server for VoIP pushes.
-An empty token on this event revokes the registration. The other events
-(`incoming`, `answer`, `decline` and `end`) carry the call ID instead.
+When `event.kind` is `token`, send `event.token` to your server over an
+authenticated connection. It is the hexadecimal VoIP token. An empty token
+revokes the registration. The other events (`incoming`, `answer`, `decline`
+and `end`) carry `id`, `displayName` and `video` instead.
 
-Keep the resource on the root component. A call can start the subscription
-before a window opens. The first window takes it over. Another window or
-a second subscription gets `busy`. See
-[the push payload, the order of the events and how to test on a locked phone](https://github.com/expo/exact/blob/main/modules/packages/calls/README.md).
+#### Send a VoIP push payload
+
+Use the APNs environment for the build, push type `voip`, topic
+`<bundle id>.voip` and expiration `0`. Send a fresh UUID for every call.
+
+```json
+{
+  "aps": {},
+  "exact-call": {
+    "id": "04d6934d-e146-488f-b671-5bb609bfdf29",
+    "displayName": "Front desk",
+    "video": false
+  }
+}
+```
+
+The host
+[reports the call to CallKit](https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit)
+inside the PushKit callback. In a standalone app, the first valid call starts a
+session at `/` if no window has opened. The first window takes over that
+session and its subscription. If the session fails to open, the host logs the
+failure and ends the call as failed once CallKit accepts it. Canvas apps still
+need a scene.
+
+Before the first scene, use a Contract action that calls the Swift module
+directly, as in the example above. Make any network request in that module.
+The carriers for `app.ts`, app Rust queries and Contract HTTP requests start
+with the scene. Wait for CallKit to activate audio before starting the
+microphone, and
+[forward activation and deactivation](AUTHORING.md#bring-a-call-transport-to-ios)
+to the media engine.
+
+#### Keep a local call history
+
+With a local collection, the host opens the database after reporting the call.
+The subscription waits for the initial read so the first event can write a row,
+even if a scene connects without laying out its window. The first window uses
+the same database and reader. Keep signaling in the Swift module that requires
+`device.calls`. Other local providers cannot run alongside a collection. If
+file protection prevents the open, the call fails and the app receives no
+actions from it.
+
+On iOS, an account collection restores the login when the scene becomes active.
+It cannot verify the recipient of a call before a window opens, so it cannot
+use `callEvents`. Adding `storage.files` does not enable calls.
+
+To keep a local call history, add this declaration above `component App` and
+write the event in `forward`. The
+[complete example](packages/calls/tests/ios/history.contract) shows the rows in
+a virtualized list.
+
+```text
+type Entry = {
+  id: string,
+  kind: string,
+}
+
+collection history: Entry key id origin:
+  order (id)
+```
+
+```text
+  action forward:
+    write history.add(Entry(kind=event.kind))
+    signalCall(id=event.id, kind=event.kind)
+```
+
+#### Event order, single reader and queue limits
+
+An `incoming` event is followed by `decline` or by `answer` and then `end`. A
+report failure or provider reset can also end a call before answer. An invalid
+UUID, blank name, missing field, nonboolean `video` value or duplicate UUID
+produces a separate failed report and no app event. A UUID stays in use while
+the call is active or any of its events remain unread. For example, if Answer
+and End arrive while the database opens, a retry with the same UUID cannot
+start a second call.
+
+Only one window can read `callEvents`. Another window or a second subscription
+gets `busy`. After cancellation, the first window can subscribe again and read
+the next queued event.
+
+The queue holds 32 events, including space reserved for each active call's
+remaining actions and one slot for a token. When full, a new token supersedes
+the last unread token. If there is no room for a new call and its actions, the
+host still reports it to CallKit and immediately ends it as failed. The app
+receives no events for that call.
+
+#### Test on a locked iPhone
+
+The queue lives in the launched process. Test on a signed iPhone with the app
+process stopped and the phone locked. Try Answer and End, then Decline on a
+second call. Check on your server that each action arrived once with the
+expected ID before unlocking. Open the app and check that no action runs again.
 
 ### `@exact/clipboard`
 
@@ -2902,17 +2998,19 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
-On Android and the web, set `frameRate` to the preview rate you prefer
-in frames per second. Omit it for the camera default. Android chooses the
-nearest upper limit available at the preview size and prefers the highest
-minimum on a tie. The web asks the browser for an ideal rate. You can
-change the rate while the preview runs. During recording, the recorder
-chooses the rate. The latest preview request takes effect when it stops.
+On iOS, Android and the web, set `frameRate` to the preview rate you prefer
+in frames per second. Omit it for the camera default. On iOS the camera
+keeps the preview size and uses the closest rate its formats support at
+that size. Android chooses the nearest upper limit available at the
+preview size and prefers the highest minimum on a tie. The web asks the
+browser for an ideal rate. You can change the rate while the preview runs.
+During recording, the recorder chooses the rate. The latest preview
+request takes effect when it stops.
 
 `settingschange` reports the picture size and nominal rate when the camera
-opens and when the rate changes. The web also reports video size changes.
-Resizing the view alone crops or scales the same picture. Omit both
-`frameRate` and `settingschange` on iOS.
+opens, when you switch lenses and when the rate changes. On iOS and the
+web it also reports changes in picture size. Resizing the view alone
+crops or scales the same picture.
 
 ```contract
 use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
@@ -2939,7 +3037,10 @@ component App:
         text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
 ```
 
-The example shows zero for an unknown rate. On Android,
+The example shows zero for an unknown rate. On iOS, `settings.frameRate`
+comes from the active camera’s minimum frame duration. The list shows
+the size and rate ranges available for video output. For example, a
+15–60 range at 1280 × 720 includes 24 fps. On Android,
 `settings.frameRate` is the upper limit of the current exposure range,
 or `none` if the camera gives no range. `settings.facingMode` is the
 direction the camera reports. A browser may omit it even when the app
@@ -3934,7 +4035,7 @@ add the grant and mode to `app.json` and rebuild the app.
 A Swift module using `CKSyncEngine` needs only these entries alongside its
 CloudKit settings. To run a Contract action in a standalone iOS app with a
 single window, bind `pushmessage` on the outermost node of the root component.
-A local collection can wake for [incoming calls](packages/calls/README.md)
+A local collection can wake for [incoming calls](#keep-a-local-call-history)
 through the Swift transport. It cannot run `pushmessage` because the
 collection host cannot track the action’s HTTP requests before a window opens.
 
@@ -5058,7 +5159,7 @@ component App:
   view:
     column:
       text "お茶を飲む"
-      button "Open card" press=checkPair
+      button "Translate" press=checkPair
       if status == "supported":
         button "Set up" press=prepare
       text translation
@@ -5072,13 +5173,14 @@ is unavailable for the pair or the OS is too old.
 Call `prepareTranslation` from a press. Only this operation can request
 a download. It returns the current status, which can still be `supported`
 during a download. If setup fails or the reader declines, keep Set up
-available. Check again when the card opens.
+available. Check `translationStatus` again when you show the text.
 
 `translate` uses only installed languages. If a language disappears,
 the mutation fails without a prompt. `TranslatedText` contains the
-supplied `id` and the translated `text`. For a list of cards, use a
-fresh ID per visit, clear the previous translation when switching cards
-and display a reply only if its ID matches the current visit.
+supplied `id` and the translated `text`. The example uses `"tea"` because
+it always translates the same sentence. If the text or language pair can
+change, clear the previous translation and use a fresh ID for each request.
+Display a reply only if its ID matches the current request.
 
 ### `@exact/webview`
 

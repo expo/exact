@@ -1,6 +1,9 @@
 use crate::Host;
 
 const PARTS: &str = r##"component App:
+  state runs = 0
+  action run:
+    runs = runs + 1
   view:
     column testId="page" background-color="Canvas" border="1px solid":
       column testId="night" color-scheme="dark" accent-color="#123456" background-color="light-dark(#ffffff, #223344)":
@@ -9,6 +12,10 @@ const PARTS: &str = r##"component App:
           text "Plain" testId="plain" color="light-dark(#102030, #fedcba)"
       button aria-label="Off" appearance="none" disabled=true:
         text "Off" testId="quiet" color="#102030"
+      button testId="ground" press=run appearance="none" background-color="#102030":
+        text "On" testId="on" color="#ffffff"
+      link testId="ref" href="/other":
+        text "Other" testId="other" color="#102030"
 "##;
 
 /// A reader that asks for one node after another gets what the walk over the page has.
@@ -62,4 +69,8 @@ fn high_contrast_replaces_the_platforms_colours_as_it_does_the_apps() {
     assert_eq!(words("plain", LinkText, [0; 2]), 0x000003ff);
     assert_eq!(words("quiet", Own, [0x102030ff; 2]), 0x000004ff);
     assert_eq!(words("plain", Own, [0; 2]), 0);
+    assert_eq!(words("on", Own, [0xffffffff; 2]), 0x000006ff);
+    assert_eq!(words("other", Own, [0x102030ff; 2]), 0x000003ff);
+    let ground = |name| each(node(name)).shade(Own, [0x102030ff; 2], |c| c.window);
+    assert_eq!(["page", "ground"].map(ground), [0x000001ff, 0x000005ff]);
 }

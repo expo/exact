@@ -81,6 +81,7 @@ helpers! {
     Locale => include_str!("canonical-locale.js"),
     Graphemes => "const $segments=s=>Array.from($clusters.segment(s),c=>[c.segment,c.index]);",
     // A page holds well-formed text, so removing a mark never joins two surrogate halves.
+    FoldLatinAccents => "const $foldLatinAccents=s=>s.normalize('NFD').replace(/(\\p{Script=Latin})\\p{Mn}+/gu,'$1').normalize();",
     FoldAccents => "const $foldAccents=s=>s.replace(/[^\\uac00-\\ud7a3]+/g,p=>p.normalize('NFD').replace(/\\p{Mn}/gu,''));",
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
@@ -140,6 +141,15 @@ helpers! {
     UseKey => "function $uk(k,u){return(k?.length>2?k.slice(0,-1)+',':'[')+'[\"u\",'+u+']]'}",
     RecordUpdate => "function $ru(b,n,...p){const r=b.slice(0,n);for(let i=0;i<p.length;i+=2)r[p[i]]=p[i+1];return r}",
     // Each takes the counter of its turn, charges the steps of one list call and answers as the call does.
+    // The comparison cannot refuse or spend steps. Charge even the rows after the match.
+    ActionFind => "function $af(s,a,f){s(a.length);for(let i=0;i<a.length;i++)if(f(a[i],i))return a[i]}",
+    // -1 requests the last match. A field requests the first projected value,
+    // but its map still costs one step per match after all predicates finish.
+    CountedLookup => concat!(
+        "function $pick(s,a,k,g){let at=-1,n=0;for(let i=0;i<a.length;i++){s(1);",
+        "if(g(a[i],i)){if(!n||k<0)at=i;n++}}if(!n)return null;",
+        "if(k<0)return a[at]??null;s(n);return a[at][k]??null}"
+    ),
     CountedRange => "function $cr(s,a){if(Number.isInteger(a)&&a>=0)s(a);return $range(a)}",
     CountedJoin => "function $cj(s,a,b,l){s(a.length);return $checkedJoin(a,b,l)}",
     CountedSum => "function $cm(s,a){s(a.length);return a.reduce((t,x)=>t+x,0)}",
@@ -402,6 +412,7 @@ pub(crate) fn call_form(
         Stdlib::Slice => Some(Slice),
         Stdlib::FirstGraphemes => Some(FirstGraphemes),
         Stdlib::CanonicalLocale => Some(Locale),
+        Stdlib::FoldLatinAccents => Some(FoldLatinAccents),
         Stdlib::FoldAccents => Some(FoldAccents),
         Stdlib::Graphemes => Some(Graphemes),
         Stdlib::ParseNumber => Some(Number),

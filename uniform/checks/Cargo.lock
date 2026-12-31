@@ -852,6 +852,7 @@ dependencies = [
  "oxc_span",
  "serde",
  "serde_json",
+ "sha2",
  "syn 2.0.119",
  "toml",
 ]
@@ -924,6 +925,7 @@ name = "exact-painted"
 version = "0.1.0"
 dependencies = [
  "exact-scene",
+ "exact-schema",
 ]
 
 [[package]]

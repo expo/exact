@@ -88,7 +88,7 @@ export function declaredSplitTests({ test, afterAll }) {
   function homeTest(variant, width, title, check, browsers) {
     regressionTest(variant, width, title, async (page, url) => {
       await page.goto(url.href);
-      await check(page);
+      await check(page, url);
     }, browsers);
   }
 
@@ -118,11 +118,10 @@ export function declaredSplitTests({ test, afterAll }) {
 
   declaredSplitFocusTests({ regressionTest, engines, fillFilter, frames });
 
-  regressionTest('split-default', 800, 'shows the default child without a visit', async (page, url) => {
+  homeTest('split-default', 800, 'shows the default child without a visit', async (page, url) => {
     const row = page.getByRole('link', { name: 'All Decks' });
     const title = page.getByRole('heading', { name: 'All Decks' });
     const deck = page.getByText('One deck');
-    await page.goto(url.href);
     await frames(page);
     assert.equal(await row.getAttribute('aria-current'), 'page');
     assert.ok(await title.isVisible());
@@ -336,13 +335,12 @@ export function declaredSplitTests({ test, afterAll }) {
     return getComputedStyle(pane).visibility === 'visible' && !pane.inert ? [box.left, box.width] : null;
   }));
 
-  regressionTest('split-live', 1024, 'moves its columns when a pane asks for another width', async (page, url) => {
+  homeTest('split-live', 1024, 'moves its columns when a pane asks for another width', async page => {
     const check = async (width, cause) => {
       await frames(page);
       assert.deepEqual(await lefts(page), width ? [[0, width], [width, 1024 - width]] : [null, [0, 1024]], cause);
       assert.equal(new URL(page.url()).pathname, '/detail');
     };
-    await page.goto(url.href);
     await page.getByRole('button', { name: 'Open' }).click();
     await check(320, 'the declared width');
     const sidebar = page.getByRole('button', { name: 'Sidebar' });
@@ -381,8 +379,7 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(await sizes(), ['--exact-detail-offset']);
   });
 
-  regressionTest('split-live-bounded', 1024, 'bounds the width a pane asks for', async (page, url) => {
-    await page.goto(url.href);
+  homeTest('split-live-bounded', 1024, 'bounds the width a pane asks for', async page => {
     const observed = await page.getByTestId('list').evaluateHandle(list => {
       let writes = 0;
       const observer = new MutationObserver(records => writes += records.length);
@@ -526,7 +523,7 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(new URL(page.url()).pathname, '/detail', 'the first list takes a press');
   }, engines);
 
-  regressionTest('split-hide-first', 1024, 'keeps the divider in use when another list closes', async (page, url) => {
+  homeTest('split-hide-first', 1024, 'keeps the divider in use when another list closes', async (page, url) => {
     // A press from script leaves the focus and the pointer where they are, as a timer or shortcut does.
     const press = async name => {
       await page.getByRole('button', { name, exact: true }).last().evaluate(button => button.click());
@@ -535,7 +532,6 @@ export function declaredSplitTests({ test, afterAll }) {
     const divider = page.getByRole('separator').last();
     const width = () => divider.getAttribute('aria-valuenow').then(Number);
     const focused = () => divider.evaluate(node => document.activeElement === node);
-    await page.goto(url.href);
     await page.getByRole('button', { name: 'Detail' }).click();
     await divider.focus();
     await press('Restart');
@@ -637,9 +633,8 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(boxes, [[240, 660], [240, 660]]);
   }, engines);
 
-  for (const role of ['link', 'button']) regressionTest('split-' + role, 800,
-    `refreshes a revealed list after opening a detail with a ${role}`, async (page, url) => {
-      await page.goto(url.href);
+  for (const role of ['link', 'button']) homeTest('split-' + role, 800,
+    `refreshes a revealed list after opening a detail with a ${role}`, async page => {
       await page.getByRole(role).click();
       await page.getByTestId('detail').waitFor();
       await resizeAndPaint(page, 599);
@@ -788,6 +783,11 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.ok(await page.getByTestId(destination).isVisible(), 'the push committed');
       assert.deepEqual(await page.evaluate(() => window.mountedAtBlur), [false], 'blur once before mount');
       if (variant.startsWith('filter-')) assert.equal(await saved.textContent(), '1');
+      if (variant === 'filter-readonly') {
+        await page.keyboard.press('Tab');
+        assert.ok(await page.getByTestId('more').evaluate(node => node.matches(':focus')), 'Tab enters the detail');
+        assert.equal(await saved.textContent(), '1', 'no second save of the read-only filter');
+      }
     });
   }
 
@@ -811,8 +811,7 @@ export function declaredSplitTests({ test, afterAll }) {
     });
   }, 45_000);
 
-  regressionTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async (page, url) => {
-    await page.goto(url.href);
+  homeTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async page => {
     const list = page.getByTestId('list-scroll'), detail = page.getByTestId('detail-scroll');
     const top = box => box.evaluate(node => node.scrollTop);
     const scroll = (box, y) => box.evaluate((node, y) => (node.scrollTop = y, node.scrollTop), y);
@@ -839,9 +838,8 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await top(list), 127, 'Back returns to the place in the list');
   }, engines);
 
-  regressionTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
+  homeTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
     const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));
-    await page.goto(url.href);
     await page.getByTestId('open-sheet').evaluate(node => node.click());
     assert.equal(new URL(page.url()).pathname, '/sheet');
     await page.getByTestId('tab-other').click();
@@ -945,8 +943,7 @@ export function declaredSplitTests({ test, afterAll }) {
 
   for (const variant of ['empty-tabs', 'shared-detail', 'field-tab', 'guarded-tab']) {
     regressionTest(variant, 900, `gives the active tab its input and separator (${variant})`, async (page, url) => {
-      let admit;
-      const admitted = new Promise(resolve => { admit = resolve; });
+      const { promise: admitted, resolve: admit } = Promise.withResolvers();
       await page.route('https://session.example/check', async route => {
         await admitted;
         await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { ok: true } });

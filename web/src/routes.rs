@@ -3,13 +3,14 @@ pub(crate) use crate::control_emission::select_template;
 use crate::control_emission::{choose, pick, select};
 use crate::events::Template;
 use crate::resource::sources;
-use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
+use crate::route_scroll::{client, private_paths, scalar_session, scroll_session};
 use crate::{
     active::{events::replace_once, reached, single_visit, visit_row},
     census::Census,
     diagnostic::unsupported,
     plan::{has_prop, Plan},
     projection::{nodes, props, Page},
+    resource_heading,
 };
 use exact_kernel_style::PropId;
 use exact_plan::{Opcode, Plan as RawPlan, RenderPolicy, RoutesRow, TypeKind};
@@ -1047,18 +1048,10 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let ops = operations(plan);
     // `navigate(url)` of an embedded app can return to a page below without any action.
     let native = ops.shorten || plan.facts.development || one_document(plan);
-    let kinds = scroll_kinds(plan);
     let routed_input = input(plan);
-    let place_scroll_in_task = redo || routed_input || ops.store;
-    let mut source = scroll_session(
-        plan,
-        &kinds,
-        crate::route_scroll::enabled(plan),
-        place_scroll_in_task,
-        routed_input || ops.store && ops.shorten,
-        native,
-        options.kept_windows,
-    )?;
+    let task = redo || routed_input || ops.store;
+    let carry = routed_input || ops.store && ops.shorten;
+    let mut source = scroll_session(plan, task, carry, native, options.kept_windows)?;
     source = select_template(&source, "overlay-scroll", overlay);
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
     // A list beside its detail is not on top.
@@ -1095,6 +1088,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "split-editor", editor);
     let source = select_template(&source, "split-ime", split::composition(plan));
     let source = select_template(&source, "editor-only", !shell);
+    let source = select_template(&source, "late-field", resource_heading::late_field(plan));
     let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());
     let source = select_template(&source, "blur-handler", embed || !blur.is_empty());
@@ -1127,7 +1121,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "fallback", fallback);
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
-    let source = select_template(&source, "answers", sources::drops_answers(plan));
+    let source = sources::mark_reset(plan, &source)?;
     let source = select_template(&source, "router-store", ops.store);
     let source = select_template(&source, "project-router", ops.capture_on_write);
     let source = select_template(&source, "guard-reset", refusable_tabs(plan));
@@ -1213,12 +1207,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let visits = owner.or(visits).map(|row| row.0.to_string());
     let source = source.replace("/*visit-loop*/", visits.as_deref().unwrap_or("null"));
     let source = select_template(&source, "frame-walk", framed);
-    let headed = crate::resource_heading::possible(plan);
-    let source = select_template(&source, "headings", headed);
-    // `routeLanded` is the heading that the latest arrival focused, until the person leaves it. A
-    // blurred window keeps its active element. When a turn removes the heading, it is false, and an
-    // autofocus field gets one chance to take the focus.
-    let source = select_template(&source, "late-field", headed && shell && autofocus);
+    let source = select_template(&source, "headings", resource_heading::possible(plan));
     let framed = framed || visits.is_some();
     let source = select_template(&source, "frame-record", plan.facts.development || framed);
     let source = select_template(&source, "visit-frame", framed);

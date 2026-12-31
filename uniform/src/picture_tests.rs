@@ -12,7 +12,6 @@ pub(super) fn shown(fit: u32) -> exact_painted::Picture {
         source: "photo".into(),
         fit,
         tint: None,
-        extend: 0,
     }
 }
 

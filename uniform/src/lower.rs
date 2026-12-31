@@ -6,7 +6,9 @@ use crate::{
     rules::{LINE_THROUGH, Place, UNDERLINE, rules},
     wash::wash,
 };
-use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, Form, LineInk, POSED};
+use exact_painted::{
+    APART, Clip, Clipper, Drawing, Faded, Figure, Form, LineInk, POSED, SYMBOL, VectorPart,
+};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
@@ -40,7 +42,7 @@ pub struct Shape {
 }
 
 /// One fill: `outer` less `hole`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Quad {
     pub outer: Shape,
     /// The padding box when the fill is a border. Empty for a background.
@@ -104,6 +106,16 @@ pub enum Item {
     Border(u32),
     /// The shadow of a text or of what is in a box, which can be several masks.
     Shade(u32),
+}
+
+impl Item {
+    #[inline]
+    pub(crate) fn letter(&self) -> Option<&Glyph> {
+        match self {
+            Self::Glyph(glyph) => Some(glyph),
+            _ => None,
+        }
+    }
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -441,9 +453,6 @@ impl Placed {
 /// The tallest font whose glyphs are kept from page to page, in device pixels.
 const TALLEST: f32 = 512.;
 
-/// `ImageSource`'s kind for a symbol.
-const SYMBOL: u32 = 2;
-
 /// The widest and tallest raster of a picture, in device pixels. A larger one has several. A tinted one's
 /// sides are in one number of 24 bits.
 pub(crate) const WIDEST: u32 = 4095;
@@ -675,7 +684,7 @@ pub(crate) fn lower_some(
     // The scene gives a clip's edges. Its corners are those inside the box's border.
     let corners = |drawing: &Drawing| {
         // What cuts a box itself leaves a rectangle of it, without the box's corners.
-        if skip_host && host_drawn(drawing) || drawing.within == Some(drawing.node) {
+        if skip_host && drawing.has_own_view() || drawing.within == Some(drawing.node) {
             return None;
         }
         let paint = drawing.paint.as_ref()?;
@@ -732,7 +741,7 @@ pub(crate) fn lower_some(
     // The outermost first.
     let mut open: Vec<Open> = vec![];
     for drawing in list {
-        if skip_host && host_drawn(drawing) {
+        if skip_host && drawing.has_own_view() {
             continue;
         }
         let mut around: Vec<_> =
@@ -865,13 +874,6 @@ fn looks_of(looks: &[Look], node: u32) -> impl Iterator<Item = &Look> + Clone {
         .take_while(move |look| look.node == node)
 }
 
-fn host_drawn(drawing: &Drawing) -> bool {
-    let own_view = drawing
-        .unread
-        .is_some_and(|what| exact_painted::VIEWS.contains(&what));
-    drawing.drawn_by_role.is_some() || own_view
-}
-
 /// Adds what one node draws in a group, or says what of it this renderer does not draw.
 fn draw(
     drawing: &Drawing,
@@ -896,7 +898,6 @@ fn draw(
         heading: _,
         colour,
         roles: _,
-        inks: own,
         figure,
         drawn_by_role,
         unread,
@@ -941,7 +942,29 @@ fn draw(
     }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
+        let at = out.items.len();
         match &**figure {
+            // A symbol has the colour of a text. The host shows one that it gives no drawing of.
+            Figure::Picture(picture) if picture.kind == SYMBOL => {
+                if let Some(drawing) = vectors.named(&picture.source) {
+                    let current = picture
+                        .tint
+                        .map_or([0; 3], |[light, dark]| [1, light, dark]);
+                    let part = [VectorPart {
+                        current,
+                        ..VectorPart::default()
+                    }];
+                    let of = (*node, &part[..]);
+                    crate::vector::vector(
+                        of,
+                        shape,
+                        (drawing, &vectors.course),
+                        manner,
+                        group,
+                        (out, fades),
+                    )?;
+                }
+            }
             Figure::Picture(picture) => {
                 if pictures.find(&picture.source).is_none() {
                     lacks.push(Lack {
@@ -950,31 +973,44 @@ fn draw(
                         group: group as usize,
                     });
                 }
-                let at = out.items.len();
                 for image in images(picture, shape, pictures, group, scheme, scale)? {
                     out.push_image(image);
                 }
-                for look in looks() {
-                    if let Other::Tint(colours) = look.other {
-                        let colour = colours[scheme as usize].to_be_bytes();
-                        changes.push(look.changes(To::Colour(at..out.items.len(), colour)));
-                    }
-                }
             }
             Figure::Vector(vector) => {
-                let vector = (*node, vector);
-                crate::vector::vector(vector, shape, vectors, manner, group, (out, fades))?;
+                let (drawing, parts) = (vectors.element(vector.site)?, &vector.parts[..]);
+                let of = (*node, parts);
+                crate::vector::vector(
+                    of,
+                    shape,
+                    (drawing, &vectors.course),
+                    manner,
+                    group,
+                    (out, fades),
+                )?;
             }
         }
+        let symbol = matches!(&**figure, Figure::Picture(picture) if picture.kind == SYMBOL);
+        for look in looks() {
+            let colours = match look.other {
+                Other::Tint(colours) => colours,
+                Other::Ink(colours) if symbol => colours,
+                _ => continue,
+            };
+            let colour = colours[scheme as usize].to_be_bytes();
+            changes.push(look.changes(To::Colour(at..out.items.len(), colour)));
+        }
     }
-    // A paragraph of several runs has lines and no text of its own.
+    // A paragraph of several runs has lines and no text of its own. A text without lines and without
+    // a place is not on the page, such as the title that a navigation bar shows.
     let Some(lines) = lines else {
-        return match text.as_ref().is_some_and(|text| !text.is_empty()) {
+        let has_place = rectangle.2 > 0. && rectangle.3 > 0.;
+        return match has_place && text.as_ref().is_some_and(|text| !text.is_empty()) {
             true => Err("text that the engine did not lay out".into()),
             false => Ok(()),
         };
     };
-    let colour = colour.map_or(INK, |colour| [colour.light, colour.dark]);
+    let colour = colour.unwrap_or(INK);
     let corner = [rectangle.0, rectangle.1];
     let inks = |letters: Range<usize>| {
         for look in looks() {
@@ -984,6 +1020,7 @@ fn draw(
             }
         }
     };
+    let own = decor.as_deref().map_or(&[][..], |decor| &decor.inks);
     // A link has a number that the scene does not.
     let own = |run: &ExglRun| {
         let at = run.glyphs.first().map_or(0, |glyph| glyph.source_start);
@@ -1098,12 +1135,6 @@ fn images(
     scheme: Scheme,
     scale: f32,
 ) -> Result<Vec<Image>, &'static str> {
-    if picture.kind == SYMBOL {
-        return Err("a symbol");
-    }
-    if picture.extend != 0 {
-        return Err("a picture that extends beyond its box");
-    }
     let fit = match picture.fit {
         0 | 1 => Fit::Fill,
         2 => Fit::Contain,

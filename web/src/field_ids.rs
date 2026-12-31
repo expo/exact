@@ -222,6 +222,7 @@ pub(crate) fn mount(plan: &Plan) -> crate::events::Mount {
     crate::events::Mount {
         hosted: options.hosted,
         embedded: options.embedded,
+        styled_markdown: plan.facts.replies.styled_markdown(),
         pointer_fields: read_authored(authored(plan), &fields),
     }
 }

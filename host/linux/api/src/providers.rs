@@ -58,9 +58,16 @@ impl Linked {
     }
 
     pub fn envelope(&self) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
+        self.envelope_for(false)
+    }
+
+    pub fn envelope_for(
+        &self,
+        has_app_code: bool,
+    ) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
         self.collection
             .as_deref()
-            .map(|bytes| origin::validated(bytes, self.module.is_some(), true))
+            .map(|bytes| origin::validated(bytes, self.module.is_some() || has_app_code, true))
             .transpose()
     }
 
@@ -259,10 +266,8 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         _ => return Err("Missing Linux module binding".into()),
     };
     if data.has_queries() {
-        if data.collection.is_some() || data.module.is_some() || reminders(plan) {
-            return Err(
-                "Linux Rust queries need an app without a collection, app.ts and reminders.".into(),
-            );
+        if data.collection.is_some() || data.module.is_some() {
+            return Err("Linux Rust queries need an app without a collection or app.ts.".into());
         }
         if !exact_core_plan::has_app_sources(plan) {
             return Err(
@@ -273,9 +278,9 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
     }
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
-        if data.collection.is_some() || data.has_queries() {
+        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
             return Err(
-                "Use compiled app code without collections or rust.module.package on Linux.".into(),
+                "Use only local reminders and the clipboard with Linux collections.".into(),
             );
         }
         if let Some(module) = &data.module {
@@ -286,21 +291,27 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             }
             #[cfg(feature = "script")]
             {
-                if app.images.remote() || !plan.fetches.is_empty() {
+                if data.collection.is_none() && (app.images.remote() || !plan.fetches.is_empty()) {
                     return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
                 }
                 app_code::verify_script(plan, module, &code.sources)?;
                 return Ok(());
             }
         }
-        if let Some(missing) = exact_core_plan::app_source_names(plan)
-            .find(|name| !code.sources.iter().any(|s| s == name))
-        {
-            return Err(format!(
-                "Linux compiled app code package does not list declared source `{missing}`"
-            ));
+        if !data.has_queries() {
+            if let Some(missing) = exact_core_plan::app_source_names(plan)
+                .find(|name| !code.sources.iter().any(|s| s == name))
+            {
+                return Err(format!(
+                    "Linux compiled app code package does not list declared source `{missing}`"
+                ));
+            }
         }
-        return network(app, plan);
+        return if data.collection.is_some() {
+            Ok(())
+        } else {
+            network(app, plan)
+        };
     }
     if data.collection.is_some() || data.module.is_some() {
         if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
@@ -423,7 +434,11 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
         module: (!code.is_empty()).then(|| code.to_vec()),
         collection: (collection == 1).then(|| bytes.to_vec()),
     };
-    let plan = match linked.envelope()? {
+    #[cfg(feature = "app-code")]
+    let has_app_code = header.app.app_code.is_some();
+    #[cfg(not(feature = "app-code"))]
+    let has_app_code = false;
+    let plan = match linked.envelope_for(has_app_code)? {
         Some(envelope) => envelope.into_plan(),
         None => Plan::decode(bytes).map_err(|e| format!("{e:?}"))?,
     };
@@ -431,13 +446,7 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
     Ok((validate_header::<true, true>(header, &plan)?, plan))
 }
 
-/// Files the app can show, and the decoder of each module that owns them.
-#[derive(Clone)]
-pub struct Saved {
-    /// None if the session has no folder for the app's data.
-    pub root: Option<std::path::PathBuf>,
-    pub decoders: std::collections::BTreeMap<String, Decoder>,
-}
+pub use super::images::Saved;
 
 pub type Decoder = std::sync::Arc<
     dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>>
@@ -445,12 +454,6 @@ pub type Decoder = std::sync::Arc<
         + Sync
         + std::panic::RefUnwindSafe,
 >;
-
-impl std::fmt::Debug for Saved {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Saved").field(&self.root).finish()
-    }
-}
 
 impl Saved {
     /// What can decode the picture of `source`. A file that a module saved is for that module

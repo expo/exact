@@ -418,6 +418,7 @@ final class SessionView: SessionViewBase {
     attachRangeReader(self, raw)
     enableAppListPlacement(self, raw)
     updateWindowTextScale()
+    guard startMacCalls(self, planData) else { return }
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
   }
@@ -1124,7 +1125,8 @@ final class SessionView: SessionViewBase {
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppText(self, target, value, snapshot) else { return false }
+    let text = limitedText(appSearchField(self, nodeId) ?? views[nodeId], value)
+    guard postAppText(self, target, text, snapshot) else { return false }
     take()
     return true
   }

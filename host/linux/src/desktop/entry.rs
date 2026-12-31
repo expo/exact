@@ -232,9 +232,10 @@ fn beside_queries(provider: api::Provider) -> impl Iterator<Item = &'static str>
         cfg!(feature = "reads").then_some(api::live::READS),
         cfg!(feature = "sends").then_some(api::live::SENDS),
         cfg!(feature = "query-motion").then_some(api::live::MOTION),
+        cfg!(feature = "transfers").then_some(api::live::TRANSFERS),
     ];
     #[cfg(not(feature = "query-clock"))]
-    let parts = [None; 3];
+    let parts = [None; 4];
     parts
         .into_iter()
         .flatten()

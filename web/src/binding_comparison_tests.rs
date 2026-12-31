@@ -138,3 +138,78 @@ fn numeric_tests_keep_the_boundary_until_another_read_needs_the_value() {
     assert_eq!(keys(0, 2), ["s0"]);
     assert_eq!(keys(0, 3), ["s0"]);
 }
+
+#[test]
+fn an_inline_selection_keeps_other_rows_and_the_other_reads_of_its_expression() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"type Track = { id: number }
+component App:
+  state picked = 0
+  state volume = 2
+  action play(id: number):
+    picked = id
+  action louder:
+    volume = volume + 1
+  view:
+    column:
+      button "Louder" press=louder
+      for track, i in [Track(id=0), Track(id=1), Track(id=2)] key=track.id:
+        button press=play(track.id) aria-pressed=(picked == track.id):
+          if i == picked:
+            text "Now"
+          text (track.id != picked ? "Play" : `Level ${volume}`)
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [louder, , second, third] = buttons(root);
+const before = third._row;
+assert.ok(before);
+second.onclick(ev());
+assert.deepEqual(walk(root), ['Louder', 'Play', 'Now', 'Level 2', 'Play']);
+assert.equal(buttons(root)[3]._row, before);
+louder.onclick(ev());
+assert.deepEqual(walk(root), ['Louder', 'Play', 'Now', 'Level 3', 'Play']);
+"#,
+    );
+}
+
+#[test]
+fn rows_keep_one_label_comparison_until_a_read_needs_the_value() {
+    let compiled = contract::compile(
+        r#"component App:
+  state note = ""
+  derive code = note.toLowerCase()
+  derive sale = code == "sale"
+  derive regular = code != "sale"
+  derive sample = code == "sample"
+  derive label = sale ? "Sale" : code
+  view:
+    column:
+      input bind=note aria-label="Note"
+      text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope::default();
+    let read = |ids: &[usize]| {
+        let codes = || ids.iter().map(|&i| plan.derives[i].body).collect();
+        let view = inputs(&plan, codes(), &scope).unwrap();
+        let text = version_inputs(&plan, codes(), &scope, Version::Text, false).unwrap();
+        assert_eq!(text.values, view);
+        let guard = vec![plan.derives[1].body];
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert_eq!(members.values, view);
+        view
+    };
+    assert_eq!(read(&[1, 2]), [r#""sale"===d0('')"#]);
+    assert_eq!(read(&[1, 3]), ["d0('')"]);
+    assert_eq!(read(&[1, 4]), ["d0('')"]);
+    assert_eq!(read(&[4, 2]), ["d0('')"]);
+}
