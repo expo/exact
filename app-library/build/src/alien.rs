@@ -30,8 +30,6 @@ pub fn find_alien(env: &[(&str, &str)]) -> Result<PathBuf, String> {
         candidates.push(PathBuf::from("alien"));
         if let Ok(home) = std::env::var("HOME") {
             let h = PathBuf::from(home);
-            candidates.push(h.join("projects/app-code-tools/alien/alien/bin/alien"));
-            candidates.push(h.join("projects/app-code-tools/alien/bin/alien"));
             candidates.push(h.join(".alien/bin/alien"));
             candidates.push(h.join(".local/bin/alien"));
         }
@@ -101,6 +99,234 @@ fn alien_stdlib_dir(alien_bin: &Path) -> Option<PathBuf> {
     lib.is_dir().then_some(lib)
 }
 
+/// Lists top-level module names shipped in Alien's standard library (`lib/`).
+fn alien_stdlib_modules(alien_bin: &Path) -> BTreeSet<String> {
+    let mut mods = BTreeSet::new();
+    let Some(lib_dir) = alien_stdlib_dir(alien_bin) else {
+        return mods;
+    };
+    if let Ok(entries) = fs::read_dir(&lib_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("aln") {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    mods.insert(stem.to_ascii_lowercase());
+                }
+            } else if p.is_dir() {
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    mods.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    mods
+}
+
+/// Extracts the declared `(module <name> ...)` name from an Alien helper file, if present.
+fn declared_module_name(text: &str) -> Option<String> {
+    for raw in text.lines() {
+        let line = raw.split(';').next().unwrap_or("").trim();
+        if let Some(rest) = line.strip_prefix("(module") {
+            if rest.starts_with(char::is_whitespace) {
+                let tok = rest
+                    .trim_start()
+                    .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+                    .next()
+                    .unwrap_or("");
+                if !tok.is_empty() {
+                    return Some(tok.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn validate_helper_aln(
+    src: &Path,
+    body: &str,
+    stdlib_mods: &BTreeSet<String>,
+    seen_names: &mut std::collections::BTreeMap<String, PathBuf>,
+) -> Result<String, String> {
+    let fname = src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("invalid Alien helper filename: {}", src.display()))?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let declared = declared_module_name(body).map(|m| m.to_ascii_lowercase());
+    for mod_name in std::iter::once(stem.as_str()).chain(declared.as_deref()) {
+        if mod_name.starts_with("exact_") {
+            return Err(format!(
+                "Alien helper `{fname}` uses reserved Exact module name `{mod_name}`; rename it so it does not start with `exact_`."
+            ));
+        }
+        if stdlib_mods.contains(mod_name) {
+            return Err(format!(
+                "Alien helper `{fname}` collides with Alien standard library module `{mod_name}`; rename the helper module."
+            ));
+        }
+    }
+    let canon = src.canonicalize().unwrap_or_else(|_| src.to_path_buf());
+    let key = fname.to_ascii_lowercase();
+    if let Some(prev) = seen_names.get(&key) {
+        if prev != &canon {
+            return Err(format!(
+                "duplicate Alien helper file `{fname}` ({} and {}).",
+                prev.display(),
+                canon.display()
+            ));
+        }
+    } else {
+        seen_names.insert(key, canon);
+    }
+    Ok(fname.to_owned())
+}
+
+const WRAPPER_HEADER_LINES: usize = 2;
+
+fn is_alien_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'?' | b'!' | b'+' | b'*' | b'/')
+}
+
+fn find_def_line(app_aln_text: &str, sym_lower: &str) -> Option<usize> {
+    for (idx, raw) in app_aln_text.lines().enumerate() {
+        let code = raw.split(';').next().unwrap_or("").trim_start();
+        for kw in ["(def ", "(def- ", "(defmacro ", "(struct ", "(data "] {
+            if let Some(after_kw) = code.strip_prefix(kw) {
+                let rest = after_kw.trim_start();
+                let rest = rest.strip_prefix('(').unwrap_or(rest);
+                let name = rest
+                    .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+                    .next()
+                    .unwrap_or("");
+                if name.eq_ignore_ascii_case(sym_lower) {
+                    return Some(idx + 1);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_ident_line(app_aln_text: &str, sym_lower: &str) -> Option<(usize, usize)> {
+    for (idx, raw) in app_aln_text.lines().enumerate() {
+        let code = raw.split(';').next().unwrap_or("");
+        let lower = code.to_ascii_lowercase();
+        let bytes = lower.as_bytes();
+        let mut start = 0usize;
+        while let Some(rel) = lower[start..].find(sym_lower) {
+            let pos = start + rel;
+            let end = pos + sym_lower.len();
+            let left_ok = pos == 0 || !is_alien_ident_char(bytes[pos - 1]);
+            let right_ok = end == bytes.len() || !is_alien_ident_char(bytes[end]);
+            if left_ok && right_ok {
+                return Some((idx + 1, pos + 1));
+            }
+            start = pos + 1;
+        }
+    }
+    None
+}
+
+pub(crate) fn rewrite_alien_diagnostic(raw: &str, app_aln_text: &str, stage_dir: &Path) -> String {
+    let stage_prefix = format!("{}/", stage_dir.display());
+    let wrapper_path = format!("{stage_prefix}exact_user_app.aln:");
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut shift_next_gutter = false;
+
+    for orig_line in raw.lines() {
+        let mut line = orig_line.to_owned();
+
+        // 1. Shift compiler file:line:col locations referencing staged exact_user_app.aln.
+        let mut hit_wrapper_span = false;
+        for needle in [&wrapper_path, "exact_user_app.aln:"] {
+            while let Some(pos) = line.find(needle) {
+                let after = &line[pos + needle.len()..];
+                let digits_len = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+                if digits_len > 0 {
+                    let line_no: usize = after[..digits_len].parse().unwrap_or(1);
+                    let shifted = line_no.saturating_sub(WRAPPER_HEADER_LINES).max(1);
+                    line = format!("{}app.aln:{shifted}{}", &line[..pos], &after[digits_len..]);
+                    hit_wrapper_span = true;
+                } else {
+                    line = format!("{}app.aln:{}", &line[..pos], after);
+                }
+            }
+        }
+
+        // 2. Shift source snippet gutter lines (`  4 | ...`) right after a wrapper span.
+        if !hit_wrapper_span && shift_next_gutter {
+            let trimmed = line.trim_start();
+            let digits_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if digits_len > 0 && trimmed[digits_len..].starts_with(" | ") {
+                if let Ok(line_no) = trimmed[..digits_len].parse::<usize>() {
+                    let shifted = line_no.saturating_sub(WRAPPER_HEADER_LINES).max(1);
+                    let lead = &line[..line.len() - trimmed.len()];
+                    line = format!("{lead}{shifted}{}", &trimmed[digits_len..]);
+                }
+            } else if !trimmed.starts_with('|') && !trimmed.is_empty() {
+                shift_next_gutter = false;
+            }
+        }
+        if hit_wrapper_span {
+            shift_next_gutter = true;
+        }
+
+        // 3. Rewrite `exact_user_app/<fn>` to `app.aln:<line> (<fn>)`.
+        while let Some(pos) = line.find("exact_user_app/") {
+            let after = &line[pos + "exact_user_app/".len()..];
+            let sym_len = after
+                .bytes()
+                .take_while(|&b| is_alien_ident_char(b) && b != b'/')
+                .count();
+            let sym = &after[..sym_len];
+            let repl = if !sym.is_empty() {
+                if let Some(lno) = find_def_line(app_aln_text, &sym.to_ascii_lowercase()) {
+                    format!("app.aln:{lno} ({sym})")
+                } else {
+                    format!("app.aln ({sym})")
+                }
+            } else {
+                "app.aln".to_owned()
+            };
+            line = format!("{}{repl}{}", &line[..pos], &after[sym_len..]);
+        }
+
+        // 3b. When the compiler reports `Unbound variable: <sym>` with no file/line, locate it in app.aln.
+        if !hit_wrapper_span && !line.contains("app.aln:") {
+            if let Some(pos) = line.find("Unbound variable: ") {
+                let sym = line[pos + "Unbound variable: ".len()..]
+                    .split(|c: char| c.is_whitespace() || c == ')' || c == ',')
+                    .next()
+                    .unwrap_or("");
+                if !sym.is_empty() {
+                    if let Some((lno, col)) =
+                        find_ident_line(app_aln_text, &sym.to_ascii_lowercase())
+                    {
+                        line = format!("{}app.aln:{lno}:{col}: {}", &line[..pos], &line[pos..]);
+                    }
+                }
+            }
+        }
+
+        // 4. Strip internal stage dir prefix from sibling helper paths and hide any leftover wrapper name.
+        line = line.replace(&stage_prefix, "");
+        line = line.replace("exact_user_app.aln", "app.aln");
+        line = line.replace("exact_user_app", "app.aln");
+        out_lines.push(line);
+    }
+
+    let mut out = out_lines.join("\n");
+    if raw.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
 /// Maps an Exact target triple to Alien v0.1.1's `--target` triple.
 pub(crate) fn alien_target(target: &str) -> Result<&'static str, String> {
     match target {
@@ -140,7 +366,6 @@ pub fn rewrite_wasm_exact_imports(wasm: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(wasm.len() + 16);
     out.extend_from_slice(&wasm[..8]);
     let mut pos = 8usize;
-    let mut saw_import_section = false;
 
     while pos < wasm.len() {
         let sid = wasm[pos];
@@ -152,7 +377,6 @@ pub fn rewrite_wasm_exact_imports(wasm: &[u8]) -> Result<Vec<u8>, String> {
             .ok_or_else(|| format!("truncated Wasm section {sid}"))?;
         let payload = &wasm[next_pos..end];
         if sid == 2 {
-            saw_import_section = true;
             let rewritten = rewrite_import_section(payload)?;
             out.push(2);
             write_uleb(&mut out, rewritten.len() as u32);
@@ -164,7 +388,6 @@ pub fn rewrite_wasm_exact_imports(wasm: &[u8]) -> Result<Vec<u8>, String> {
         }
         pos = end;
     }
-    let _ = saw_import_section;
     Ok(out)
 }
 
@@ -320,6 +543,8 @@ fn wrap_user_app_module(raw_app_aln: &str, exports: &[String]) -> String {
 }
 
 struct PreparedAlien {
+    stage_dir: PathBuf,
+    app_aln_text: String,
     entry_aln: PathBuf,
     bridge_c: PathBuf,
     c_sources: Vec<PathBuf>,
@@ -334,6 +559,7 @@ struct PreparedAlien {
 impl Package<'_> {
     fn prepare_alien_stage(
         &self,
+        alien: &Path,
         stage_dir: &Path,
         cfg: &code_config::CodeConfig,
         is_wasm: bool,
@@ -345,6 +571,15 @@ impl Package<'_> {
 
         let gen = render_alien_all(self.app, plans)?;
         let sdk_dir = self.root.join("app-library/alien");
+        let stdlib_mods = alien_stdlib_modules(alien);
+        let mut staged_files: BTreeSet<String> = BTreeSet::new();
+        let mut stage_write = |fname: &str, contents: &str| -> Result<PathBuf, String> {
+            staged_files.insert(fname.to_owned());
+            let dst = stage_dir.join(fname);
+            write_changed(&dst, contents)?;
+            Ok(dst)
+        };
+
         let plat_src = if is_wasm {
             sdk_dir.join("exact_plat_wasm.aln")
         } else {
@@ -352,7 +587,7 @@ impl Package<'_> {
         };
         let plat_text =
             fs::read_to_string(&plat_src).map_err(|e| format!("{}: {e}", plat_src.display()))?;
-        write_changed(&stage_dir.join("exact_plat.aln"), &plat_text)?;
+        stage_write("exact_plat.aln", &plat_text)?;
 
         for name in [
             "exact_abi.aln",
@@ -368,44 +603,46 @@ impl Package<'_> {
         ] {
             let p = sdk_dir.join(name);
             let txt = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            write_changed(&stage_dir.join(name), &txt)?;
+            stage_write(name, &txt)?;
         }
 
-        write_changed(&stage_dir.join("exact_types.aln"), &gen.types_aln)?;
-        let entry_aln = stage_dir.join("exact_entry.aln");
-        write_changed(
-            &entry_aln,
+        stage_write("exact_types.aln", &gen.types_aln)?;
+        let entry_aln = stage_write(
+            "exact_entry.aln",
             if is_wasm {
                 &gen.entry_wasm_aln
             } else {
                 &gen.entry_native_aln
             },
         )?;
-        let bridge_c = stage_dir.join("exact_alien_bridge.c");
-        write_changed(&bridge_c, &gen.bridge_c)?;
+        let bridge_c = stage_write("exact_alien_bridge.c", &gen.bridge_c)?;
 
         let mut watched = Vec::new();
         let app_aln = self.app.join("app.aln");
         let app_text =
             fs::read_to_string(&app_aln).map_err(|e| format!("{}: {e}", app_aln.display()))?;
         let wrapped = wrap_user_app_module(&app_text, &gen.user_exports);
-        write_changed(&stage_dir.join("exact_user_app.aln"), &wrapped)?;
+        stage_write("exact_user_app.aln", &wrapped)?;
         watched.push(app_aln.canonicalize().unwrap_or(app_aln));
 
+        let mut seen_helpers = std::collections::BTreeMap::new();
         // Copy sibling `.aln` files from the app folder so `(import helper)` works directly.
         if let Ok(entries) = fs::read_dir(self.app) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("aln") {
-                    if let Some(name) = p.file_name() {
-                        if name != "app.aln" {
-                            let body = fs::read_to_string(&p)
-                                .map_err(|e| format!("{}: {e}", p.display()))?;
-                            write_changed(&stage_dir.join(name), &body)?;
-                            watched.push(p.canonicalize().unwrap_or(p));
-                        }
-                    }
-                }
+            let mut siblings: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension().and_then(|s| s.to_str()) == Some("aln")
+                        && p.file_name().and_then(|s| s.to_str()) != Some("app.aln")
+                })
+                .collect();
+            siblings.sort();
+            for p in siblings {
+                let body = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                let fname = validate_helper_aln(&p, &body, &stdlib_mods, &mut seen_helpers)?;
+                stage_write(&fname, &body)?;
+                watched.push(p.canonicalize().unwrap_or(p));
             }
         }
 
@@ -416,11 +653,8 @@ impl Package<'_> {
             if ext == "aln" {
                 let body =
                     fs::read_to_string(src).map_err(|e| format!("{}: {e}", src.display()))?;
-                let name = src
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("extra.aln");
-                write_changed(&stage_dir.join(name), &body)?;
+                let fname = validate_helper_aln(src, &body, &stdlib_mods, &mut seen_helpers)?;
+                stage_write(&fname, &body)?;
             } else if ext == "c" {
                 if is_wasm {
                     return Err(format!(
@@ -431,6 +665,25 @@ impl Package<'_> {
                 c_sources.push(src.clone());
             }
             watched.push(src.canonicalize().unwrap_or_else(|_| src.clone()));
+        }
+
+        // Remove any stale files left in stage_dir from prior builds so deleted helpers cannot import.
+        if let Ok(entries) = fs::read_dir(stage_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let keep = name
+                    .to_str()
+                    .map(|s| staged_files.contains(s))
+                    .unwrap_or(false);
+                if !keep {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        let _ = fs::remove_dir_all(&p);
+                    } else {
+                        let _ = fs::remove_file(&p);
+                    }
+                }
+            }
         }
 
         let is_apple = self.target.contains("-apple-");
@@ -478,6 +731,8 @@ impl Package<'_> {
         }
 
         Ok(PreparedAlien {
+            stage_dir: stage_dir.to_path_buf(),
+            app_aln_text: app_text,
             entry_aln,
             bridge_c,
             c_sources,
@@ -497,12 +752,12 @@ impl Package<'_> {
         let check_dir = self.work.join("alien").join(self.target).join("check");
         let stage_dir = check_dir.join("stage");
         let cfg = code_config::load(self.app, "alien", self.target)?;
-        let prep = self.prepare_alien_stage(&stage_dir, &cfg, is_wasm)?;
+        let prep = self.prepare_alien_stage(&alien, &stage_dir, &cfg, is_wasm)?;
         let out_obj = check_dir.join(if is_wasm { "check.wasm" } else { "check.o" });
         self.run_alien_compile(&alien, atarget, is_wasm, false, &prep, &out_obj)?;
         if is_wasm {
             let raw = fs::read(&out_obj).map_err(|e| format!("read {}: {e}", out_obj.display()))?;
-            let _ = rewrite_wasm_exact_imports(&raw)?;
+            rewrite_wasm_exact_imports(&raw)?;
         }
         Ok(())
     }
@@ -517,7 +772,7 @@ impl Package<'_> {
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
 
         let cfg = code_config::load(self.app, "alien", self.target)?;
-        let prep = self.prepare_alien_stage(&stage_dir, &cfg, is_wasm)?;
+        let prep = self.prepare_alien_stage(&alien, &stage_dir, &cfg, is_wasm)?;
         let library = out_dir.join(self.crate_type.artifact(self.target));
 
         if is_wasm {
@@ -632,6 +887,7 @@ impl Package<'_> {
             .arg("--file")
             .arg(&prep.entry_aln);
         run(cmd, "compile app.aln")
+            .map_err(|e| rewrite_alien_diagnostic(&e, &prep.app_aln_text, &prep.stage_dir))
     }
 
     fn native_cc_and_ar(&self) -> Result<(Command, Command), String> {

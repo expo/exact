@@ -1,21 +1,11 @@
 ;; Plan Value binary encoder & decoder + stack-safe list utilities for Exact Alien SDK
 ;; (LLP 1279 D1, D3). Matches `exact-plan` Value encoding v1 (`EXACT_NUMBER`..`EXACT_RECORD`, LE).
 (module exact_pv
-  (export PV_NUMBER PV_BOOL PV_TEXT PV_UNIT PV_NONE PV_SOME PV_LIST PV_RECORD
-          PvVal PvNum PvBool PvText PvUnit PvNone PvSome PvList PvRec
+  (export PvVal PvNum PvBool PvText PvUnit PvNone PvSome PvList PvRec
           pv-w-num pv-w-bool pv-w-str pv-w-unit pv-w-none pv-w-some pv-w-list pv-w-rec pv-w-val
           pv-r-num pv-r-bool pv-r-str pv-r-unit pv-r-opt pv-r-list pv-r-rec pv-r-skip pv-r-val
-          pv-f64-finite? pv-err
+          pv-f64-finite?
           pv-list-rev-append pv-list-rev pv-list-append)
-
-  (def PV_NUMBER () -> i64 0)
-  (def PV_BOOL () -> i64 1)
-  (def PV_TEXT () -> i64 2)
-  (def PV_UNIT () -> i64 3)
-  (def PV_NONE () -> i64 4)
-  (def PV_SOME () -> i64 5)
-  (def PV_LIST () -> i64 6)
-  (def PV_RECORD () -> i64 7)
 
   ;; Generic dynamic Plan Value AST for host service metadata & extra payloads.
   (data PvVal
@@ -47,9 +37,6 @@
   (def pv-f64-finite? ((x f64)) -> bool
     (let ((bits (f64->bits x)))
       (not (= (u64-and bits 9218868437227405312) 9218868437227405312))))
-
-  (def pv-err ((msg str)) -> any
-    (cons 'err msg))
 
   ;; --- Writer helpers (pure affine strbuf) ---
   (def pv-w-num ((sb strbuf) (x f64)) -> strbuf

@@ -8,7 +8,7 @@
           Rows make-Rows Rows-ptr Rows-len Rows-stride Rows-has-null
           Rows-row-count Rows-rows-off Rows-pool-off Rows-pool-len
           SlabBuilder
-          slab-utf8-valid? slab-utf8-ascii? slab-ptr-utf8-valid?
+          slab-utf8-valid? slab-ptr-utf8-valid?
           slab-open-ptr slab-table-from-view slab-table-from-direct slab-table-from-preowned
           slab-table-open slab-table-retain slab-table-release slab-table-len
           slab-rows-len slab-rows-is-null slab-rows-f64 slab-rows-bool slab-rows-str
@@ -108,9 +108,6 @@
 
   (def slab-utf8-valid? ((s str)) -> bool
     (utf8-loop s 0 (len s)))
-
-  (def slab-utf8-ascii? ((s str)) -> bool
-    (= (bytes-find-non-ascii s 0) (len s)))
 
   (def- ptr-utf8-loop ((p int) (i int) (n int)) -> bool !ffi
     (if (>= i n)

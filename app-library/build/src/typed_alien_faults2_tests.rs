@@ -1048,3 +1048,309 @@ int main(void) {{
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn b9_build_hygiene_no_personal_path_prunes_stale_stage_and_refuses_collisions() {
+    // 1. No personal directory path hardcoded in find_alien.
+    let alien_rs = fs::read_to_string(repo_root().join("app-library/build/src/alien.rs")).unwrap();
+    assert!(
+        !alien_rs.contains("projects/app-code-tools"),
+        "alien.rs must not hardcode a personal projects/app-code-tools path"
+    );
+
+    if !crate::test_compiler(Language::Alien) {
+        return;
+    }
+
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let string = b.primitive(exact_plan::TypeKind::String);
+    b.source("ping", &[], string);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+    let target = host_target();
+
+    // 2. Deleted helper .aln must not remain in stage and still import.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let work = dir.path().join("work");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.b9stale","name":"B9Stale"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("helper_mod.aln"),
+            "(module helper_mod (export msg) (def msg () -> str \"hi\"))\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.aln"),
+            "(import exact_app)\n(import helper_mod)\n(def exact-sources () -> str \"ping\")\n(def ping () -> Task (task-ok (msg)))\n",
+        )
+        .unwrap();
+
+        let pkg = Package {
+            app: &app,
+            root: repo_root(),
+            work: &work,
+            target: &target,
+            crate_type: CrateType::Cdylib,
+            env: &[],
+            plans: Some(&plans),
+        };
+        pkg.check_alien(&app.join("app.aln")).unwrap();
+
+        // Remove helper_mod.aln while app.aln still imports it: must fail!
+        fs::remove_file(app.join("helper_mod.aln")).unwrap();
+        let err = pkg
+            .check_alien(&app.join("app.aln"))
+            .expect_err("deleted helper_mod.aln must not still import from stale stage");
+        assert!(
+            err.contains("helper_mod") || err.contains("Module"),
+            "unexpected error after deleting helper_mod.aln: {err}"
+        );
+    }
+
+    // 3. Helper named exact_* must be refused by name.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let work = dir.path().join("work");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.b9exact","name":"B9Exact"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("exact_custom.aln"),
+            "(module exact_custom (export x) (def x () -> i64 1))\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.aln"),
+            "(import exact_app)\n(def exact-sources () -> str \"ping\")\n(def ping () -> Task (task-ok \"ok\"))\n",
+        )
+        .unwrap();
+
+        let err = Package {
+            app: &app,
+            root: repo_root(),
+            work: &work,
+            target: &target,
+            crate_type: CrateType::Cdylib,
+            env: &[],
+            plans: Some(&plans),
+        }
+        .check_alien(&app.join("app.aln"))
+        .expect_err("helper named exact_* must be refused");
+        assert!(
+            err.contains("exact_custom"),
+            "refusal should name offending helper exact_custom: {err}"
+        );
+    }
+
+    // 4. Helper colliding with Alien stdlib module (e.g. str.aln) must be refused by name.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let work = dir.path().join("work");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.b9std","name":"B9Std"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("str.aln"),
+            "(module str (export x) (def x () -> i64 1))\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.aln"),
+            "(import exact_app)\n(def exact-sources () -> str \"ping\")\n(def ping () -> Task (task-ok \"ok\"))\n",
+        )
+        .unwrap();
+
+        let err = Package {
+            app: &app,
+            root: repo_root(),
+            work: &work,
+            target: &target,
+            crate_type: CrateType::Cdylib,
+            env: &[],
+            plans: Some(&plans),
+        }
+        .check_alien(&app.join("app.aln"))
+        .expect_err("helper colliding with Alien stdlib module `str` must be refused");
+        assert!(
+            err.contains("str"),
+            "refusal should name offending stdlib collision `str`: {err}"
+        );
+    }
+}
+
+#[test]
+fn b10_dead_code_removed_from_alien_bridge_sdk_and_builder() {
+    let root = repo_root();
+    let bridge = fs::read_to_string(root.join("app-library/alien/exact_alien_bridge.h")).unwrap();
+    for dead in [
+        "_MSC_VER",
+        "exact_alien_rc_load_",
+        "exact_alien_slab_refcount",
+        "exact_alien_exports_ptr",
+        "exact_alien_exports_len",
+        "exact_alien_call_wake",
+        "EXACT_ALIEN_ERR_INVALID",
+        "EXACT_ALIEN_ERR_TABLE",
+        "EXACT_ALIEN_ERR_UTF8",
+    ] {
+        assert!(
+            !bridge.contains(dead),
+            "exact_alien_bridge.h still contains dead item `{dead}`"
+        );
+    }
+
+    let entry_rs =
+        fs::read_to_string(root.join("app-library/build/src/codegen_alien_entry.rs")).unwrap();
+    assert!(
+        !entry_rs.contains("_WIN32"),
+        "codegen_alien_entry.rs still contains dead _WIN32 branch"
+    );
+
+    let alien_rs = fs::read_to_string(root.join("app-library/build/src/alien.rs")).unwrap();
+    assert!(
+        !alien_rs.contains("saw_import_section"),
+        "alien.rs still contains dead saw_import_section"
+    );
+
+    for entry in fs::read_dir(root.join("app-library/alien")).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().and_then(|s| s.to_str()) == Some("aln") {
+            let txt = fs::read_to_string(&p).unwrap();
+            for dead in [
+                "owned-slabs",
+                "plat-slab-unique?",
+                "plat-batch-size",
+                "plat-wake",
+                "c-slab-refcount",
+                "c-call-wake",
+                "slab-utf8-ascii?",
+                "pv-err",
+                "json-escape-ptr",
+            ] {
+                assert!(
+                    !txt.contains(dead),
+                    "{} still contains dead item `{dead}`",
+                    p.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn b11_compiler_diagnostics_name_app_aln_with_line_and_hide_wrapper() {
+    if !crate::test_compiler(Language::Alien) {
+        return;
+    }
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let string = b.primitive(exact_plan::TypeKind::String);
+    b.source("notes", &[], string);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+    let target = host_target();
+
+    // 1. Type error in `notes` on line 5 of app.aln.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let work = dir.path().join("work");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.b11a","name":"B11A"}}"#,
+        )
+        .unwrap();
+        // Line 1: (import exact_app)
+        // Line 2:
+        // Line 3: (def exact-sources () -> str "notes")
+        // Line 4:
+        // Line 5: (def notes () -> Task
+        // Line 6:   (+ "bad" 1))
+        let app_aln = "(import exact_app)\n\n(def exact-sources () -> str \"notes\")\n\n(def notes () -> Task\n  (+ \"bad\" 1))\n";
+        fs::write(app.join("app.aln"), app_aln).unwrap();
+
+        let err = Package {
+            app: &app,
+            root: repo_root(),
+            work: &work,
+            target: &target,
+            crate_type: CrateType::Cdylib,
+            env: &[],
+            plans: Some(&plans),
+        }
+        .check_alien(&app.join("app.aln"))
+        .expect_err("type error must fail");
+        assert!(
+            !err.contains("exact_user_app"),
+            "diagnostic must not expose wrapper module `exact_user_app`:\n{err}"
+        );
+        assert!(
+            err.contains("app.aln:5"),
+            "diagnostic must name `app.aln:5` for `notes`:\n{err}"
+        );
+        assert!(
+            err.contains("notes"),
+            "diagnostic must preserve function name `notes`:\n{err}"
+        );
+    }
+
+    // 2. Unbound variable on line 6 of app.aln (compiler reports line 8 in wrapper -> must shift to 6).
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let work = dir.path().join("work");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.b11b","name":"B11B"}}"#,
+        )
+        .unwrap();
+        let app_aln = "(import exact_app)\n\n(def exact-sources () -> str \"notes\")\n\n(def notes () -> Task\n  (no-such-helper 1))\n";
+        fs::write(app.join("app.aln"), app_aln).unwrap();
+
+        let err = Package {
+            app: &app,
+            root: repo_root(),
+            work: &work,
+            target: &target,
+            crate_type: CrateType::Cdylib,
+            env: &[],
+            plans: Some(&plans),
+        }
+        .check_alien(&app.join("app.aln"))
+        .expect_err("unbound variable must fail");
+        assert!(
+            !err.contains("exact_user_app"),
+            "diagnostic must not expose wrapper module `exact_user_app`:\n{err}"
+        );
+        assert!(
+            err.contains("app.aln:6:"),
+            "diagnostic must report shifted line `app.aln:6:` (not wrapper line 8):\n{err}"
+        );
+    }
+
+    // 3. Direct span & gutter shift check when the compiler emits `--> .../stage/exact_user_app.aln:8:4`.
+    let shifted = crate::alien::rewrite_alien_diagnostic(
+        "LispError: Unbound variable: foo\n  --> /tmp/s/exact_user_app.aln:8:4\n  8 |   (foo 1))\n",
+        "(import exact_app)\n",
+        Path::new("/tmp/s"),
+    );
+    assert!(
+        !shifted.contains("exact_user_app")
+            && shifted.contains("--> app.aln:6:4")
+            && shifted.contains("  6 |   (foo 1))"),
+        "span/gutter rewrite failed:\n{shifted}"
+    );
+}

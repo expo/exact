@@ -603,12 +603,7 @@ pub(crate) fn render_bridge_c(ir: &AppIr) -> String {
          \x20   exact_alien_close_,\n\
          \x20   exact_alien_drop_view_,\n\
          }};\n\n\
-         #if defined(_WIN32)\n\
-         #define EXACT_ALIEN_EXPORT_ __declspec(dllexport)\n\
-         #else\n\
-         #define EXACT_ALIEN_EXPORT_ __attribute__((visibility(\"default\")))\n\
-         #endif\n\n\
-         EXACT_ALIEN_EXPORT_ const exact_library *exact_library_alien(const exact_platform *platform) {{\n\
+         __attribute__((visibility(\"default\"))) const exact_library *exact_library_alien(const exact_platform *platform) {{\n\
          \x20   (void)platform;\n\
          \x20   (void)exact_alien_alien_lib_init();\n\
          \x20   return &exact_alien_library_;\n\

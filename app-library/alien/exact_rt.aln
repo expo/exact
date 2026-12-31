@@ -45,7 +45,7 @@
     WatchSt make-WatchSt WatchSt-id WatchSt-owner-scope WatchSt-waiter WatchSt-queue
     WatchSt-with-owner-scope WatchSt-with-waiter WatchSt-with-queue
     KeepWaiter make-KeepWaiter KeepWaiter-waiter KeepWaiter-tbl
-    Rt make-Rt Rt-opening Rt-wake-ctx Rt-wake-fn Rt-after-failure Rt-user-app
+    Rt make-Rt Rt-after-failure Rt-user-app
     Rt-dispatch-fn Rt-turn-seq Rt-next-id Rt-clock Rt-life-state
     Rt-scopes Rt-calls Rt-joins Rt-races Rt-http-waiters Rt-http-progress
     Rt-streams Rt-timers Rt-svc-waiters Rt-ws-map Rt-life-waiters Rt-life-subs
@@ -59,7 +59,7 @@
     Rt-with-watches Rt-with-kept-exact Rt-with-keep-waiters Rt-with-runq
     Rt-with-turn-views Rt-with-work Rt-with-spilled Rt-with-work-bufs Rt-with-work-slabs
     make-init-rt rt-load rt-save alloc-id
-    call-source-name push-work push-simple-work push-call-work finish-call-fail-direct
+    call-source-name push-work push-simple-work finish-call-fail-direct
     enqueue-item resume-ok resume-err
     scope-alive? rt-scope-call-id scope-new scope-finish scope-cancel
     scope-add-http scope-del-http scope-add-stream scope-del-stream
@@ -215,9 +215,6 @@
     (tbl Table))
 
   (struct Rt
-    (opening int)
-    (wake-ctx int)
-    (wake-fn int)
     (after-failure bool)
     (user-app any)
     (dispatch-fn fn)
@@ -257,10 +254,10 @@
                 (make-map) (make-map) (make-map) (make-map)
                 (make-map)))
 
-  (def make-init-rt ((opening int) (wake-ctx int) (wake-fn int) (init-app any) (dispatch-fn fn)) -> Rt
+  (def make-init-rt ((init-app any) (dispatch-fn fn)) -> Rt
     (let ((clk0 (make-Clock 0.0 0.0 0.0 0.0 (list 0 0 0 0 0 0 0 0)))
           (root-scope (make-empty-scope 0 -1 0 nil)))
-      (make-Rt opening wake-ctx wake-fn nil init-app dispatch-fn
+      (make-Rt nil init-app dispatch-fn
                0 0 clk0 (LIFE_FOREGROUND)
                (map-put (make-map) 0 root-scope)
                (make-map) (make-map) (make-map) (make-map) (make-map)
@@ -296,9 +293,6 @@
 
   (def push-simple-work ((rt Rt) (rec str)) -> Rt
     (push-work rt (make-WorkRec rec "" 0 "" 0 0 0 0 "")))
-
-  (def push-call-work ((rt Rt) (call-id i64) (rec str)) -> Rt
-    (push-work rt (make-WorkRec rec "" 0 "" 0 0 0 call-id (call-source-name rt call-id))))
 
   (def finish-call-fail-direct ((rt Rt) (call-id i64) (code str) (msg str)) -> Rt
     (let* ((sb0 (strbuf-new 64))

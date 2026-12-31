@@ -6,7 +6,7 @@
 (module exact_json
   (export JVal JNull JBool JNum JStr JArr JObj
           JSON_MAX_DEPTH
-          json-parse json-err-path json-escape-ptr
+          json-parse json-err-path
           json-w-null json-w-bool json-w-f64 json-w-str
           json-check-f64)
 
@@ -26,19 +26,6 @@
   (data JFrame
     (JFArr (acc (list JVal)))
     (JFObj (key str) (acc (map str JVal))))
-
-  (def json-escape-ptr ((seg str)) -> str
-    (let ((n (len seg)))
-      (esc-ptr-loop seg 0 n (strbuf-new (+ n 4)))))
-
-  (def- esc-ptr-loop ((s str) (i i64) (n i64) (sb strbuf)) -> str
-    (if (>= i n)
-      (strbuf-to-str sb)
-      (let ((c (char-code-at s i)))
-        (cond
-          ((= c 126) (esc-ptr-loop s (+ i 1) n (strbuf-push-str! sb "~0")))
-          ((= c 47) (esc-ptr-loop s (+ i 1) n (strbuf-push-str! sb "~1")))
-          (t (esc-ptr-loop s (+ i 1) n (strbuf-push-byte! sb c)))))))
 
   (def json-err-path ((path str) (msg str)) -> str
     (if (= (len path) 0)

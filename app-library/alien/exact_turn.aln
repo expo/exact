@@ -393,10 +393,8 @@
 
   ;; --- Public lifecycle entry points ---
   (def rt-open ((host-ptr int) (init-app any) (dispatch-fn fn)) -> int !ffi
-    (let* ((opening (if (= host-ptr 0) 0 (ffi-read-u64 host-ptr 0)))
-           (wake-ctx (if (= host-ptr 0) 0 (plat-read-ptr host-ptr 8)))
-           (wake-fn (if (= host-ptr 0) 0 (plat-read-ptr host-ptr (+ 8 (plat-ptr-size)))))
-           (rt (make-init-rt opening wake-ctx wake-fn init-app dispatch-fn))
+    (let* ((_ host-ptr)
+           (rt (make-init-rt init-app dispatch-fn))
            (h (ffi-handle-new rt)))
       (if (= h 0)
         0

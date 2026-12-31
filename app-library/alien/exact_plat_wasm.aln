@@ -2,21 +2,19 @@
 ;; Staged as `exact_plat.aln` on `wasm32-unknown-unknown` builds.
 ;; Declares only the two imports permitted by Exact's plain WebAssembly contract (`read`, `wake`).
 (module exact_plat
-  (export plat-is-wasm plat-ptr-size plat-view-size plat-batch-size
+  (export plat-is-wasm plat-ptr-size plat-view-size
           plat-direct-arg-size plat-direct-str-len-off
           plat-read-usize plat-write-usize plat-read-ptr plat-write-ptr
           plat-buf-alloc plat-buf-realloc plat-buf-free
           plat-slab-alloc plat-slab-ptr plat-slab-len plat-slab-retain
-          plat-slab-release plat-slab-unique?
-          plat-memcpy-big plat-read-view-into plat-read-view-str plat-wake)
+          plat-slab-release
+          plat-memcpy-big plat-read-view-into plat-read-view-str)
 
   (extern-c wasm-read "read" ((handle u64) (from u32) (len u32) (into c-ptr)) -> i32)
-  (extern-c wasm-wake "wake" ((opening u64)) -> void)
 
   (def plat-is-wasm () -> bool t)
   (def plat-ptr-size () -> i64 4)
   (def plat-view-size () -> i64 16)
-  (def plat-batch-size () -> i64 16)
   (def plat-direct-arg-size () -> i64 16)
   (def plat-direct-str-len-off () -> i64 4)
 
@@ -91,9 +89,6 @@
           (ffi-write-i32 h 0 (- rc 1)))
         0)))
 
-  (def plat-slab-unique? ((h int)) -> bool !ffi
-    (if (= h 0) nil (= (ffi-read-u32 h 0) 1)))
-
   (def plat-memcpy-big ((dst int) (src int) (n int)) -> i64 !ffi
     (if (<= n 0) 0 (progn (ffi-memcpy dst src n) 0)))
 
@@ -119,9 +114,4 @@
                 (let ((s (if (= rc 0) (ffi-read-str tmp len) "")))
                   (ffi-free-buf tmp len)
                   s))))
-          ""))))
-
-  (def plat-wake ((fn-ptr int) (ctx int) (opening int)) -> i64 !ffi
-    (let ((_ fn-ptr) (__ ctx))
-      (wasm-wake opening)
-      0)))
+          "")))))
