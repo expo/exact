@@ -70,6 +70,7 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
   private let queue: DispatchQueue
   private let session = AVCaptureSession()
   private let output = AVCaptureVideoDataOutput()
+  private var tracker = FaceTracker()
   private var observers: [NSObjectProtocol] = []
 
   @MainActor init(owner: FaceTrackingModule, queue: DispatchQueue) {
@@ -167,13 +168,137 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
   ) {
     guard let image = buffer.imageBuffer else { return }
     let time = buffer.presentationTimeStamp.seconds
-    let size = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
-    let handler = VNImageRequestHandler(cvPixelBuffer: image)
     do {
-      let values = try FaceFrame.detect(handler, size: size)
+      let values = try tracker.detect(image)
       deliver(values, at: time)
     } catch {
       DispatchQueue.main.async { self.owner?.failed(self) }
+    }
+  }
+}
+
+private func area(_ box: CGRect) -> CGFloat { box.width * box.height }
+
+private struct FaceTracker {
+  private var previousBox = CGRect.null
+  private var left = SIMD4<Float>(0, 0, 0, 1)
+  private var right = SIMD4<Float>(0, 0, 0, 1)
+
+  mutating func detect(_ image: CVPixelBuffer) throws -> SIMD64<Float>? {
+    let size = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
+    let face = try FaceFrame.detect(VNImageRequestHandler(cvPixelBuffer: image), size: size)
+    guard let face else {
+      self = FaceTracker()
+      return nil
+    }
+    return sample(face, image: image)
+  }
+
+  mutating func sample(_ face: FaceFrame, image: CVPixelBuffer? = nil) -> SIMD64<Float> {
+    // The largest face can change without an empty frame. Carry a blink
+    // forward only if the overlap covers at least half of each face box.
+    let box = face.boundingBox
+    if area(previousBox.intersection(box)) < max(area(previousBox), area(box)) / 2 {
+      self = FaceTracker()
+    }
+    previousBox = box
+    var values = face.weightsAndHead
+    let restore = CGAffineTransform(rotationAngle: CGFloat(face.roll))
+    func turn(_ eye: CGRect, _ pupil: CGPoint?, previous: SIMD4<Float>) -> SIMD4<Float> {
+      guard eye.width > 0, let pupil, eye.contains(pupil) else { return previous }
+      var down = (eye.midY - pupil.y) / eye.width
+      var right = (pupil.x - eye.midX) / eye.width
+      // Vision's pupil follows the lids vertically. Measure the shift of
+      // the whites inside the opening for pitch. Across the eye, the pupil
+      // and whites move apart, so use half their separation for yaw.
+      if let image, let white = whites(image, eye, restore) {
+        // A bright patch outside the opening can be skin over a closed eye.
+        guard eye.contains(white) else { return previous }
+        down = (white.y - eye.midY) / eye.width * 0.9
+        right = (pupil.x - white.x) / eye.width * 0.5
+      }
+      guard down.isFinite, right.isFinite else { return previous }
+      // As on Android, use fractions of eye width as half-angle tangents.
+      func limit(_ value: CGFloat) -> Float { Float(min(0.3, max(-0.3, value))) }
+      return simd_normalize(SIMD4(limit(down), limit(right), 0, 1))
+    }
+    left = turn(face.leftEye, face.leftPupil, previous: left)
+    right = turn(face.rightEye, face.rightPupil, previous: right)
+    for i in 0..<4 {
+      values[56 + i] = left[i]
+      values[60 + i] = right[i]
+    }
+    return values
+  }
+
+  // Sample a fixed grid in the leveled eye. Vision counts up from the
+  // bottom of the picture, while pixel buffer rows start at the top.
+  private func whites(_ image: CVPixelBuffer, _ eye: CGRect, _ restore: CGAffineTransform)
+    -> CGPoint?
+  {
+    guard CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return nil }
+    defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+    let width = CVPixelBufferGetWidth(image)
+    let height = CVPixelBufferGetHeight(image)
+    let step: Int
+    let channel: Int
+    switch CVPixelBufferGetPixelFormatType(image) {
+    case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+      kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+      // Vision's image coordinates must address a full-resolution luma plane.
+      guard CVPixelBufferGetPlaneCount(image) > 0,
+        CVPixelBufferGetWidthOfPlane(image, 0) == width,
+        CVPixelBufferGetHeightOfPlane(image, 0) == height
+      else { return nil }
+      (step, channel) = (1, 0)
+    case kCVPixelFormatType_422YpCbCr8:
+      (step, channel) = (2, 1)
+    case kCVPixelFormatType_32BGRA:
+      (step, channel) = (4, 1)
+    default: return nil
+    }
+    let base =
+      step == 1 ? CVPixelBufferGetBaseAddressOfPlane(image, 0) : CVPixelBufferGetBaseAddress(image)
+    guard let base else { return nil }
+    let row =
+      step == 1 ? CVPixelBufferGetBytesPerRowOfPlane(image, 0) : CVPixelBufferGetBytesPerRow(image)
+    guard width > 0, row / step >= width, height <= Int.max / row else { return nil }
+    let columns = 21
+    let rows = 11
+    let unit = eye.width / CGFloat(columns - 1)
+    func x(_ i: Int) -> Int { i % columns - columns / 2 }
+    func y(_ i: Int) -> Int { i / columns - rows / 2 }
+    return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: columns * rows) { pixels in
+      var sum = 0
+      var peak = 0
+      for i in pixels.indices {
+        let point = CGPoint(
+          x: eye.midX + CGFloat(x(i)) * unit, y: eye.midY + CGFloat(y(i)) * unit
+        ).applying(restore)
+        guard point.x >= 0, point.x < CGFloat(width), point.y >= 0, point.y < CGFloat(height) else {
+          return nil
+        }
+        let offset = (height - 1 - Int(point.y)) * row + Int(point.x) * step + channel
+        let value = base.load(fromByteOffset: offset, as: UInt8.self)
+        pixels[i] = value
+        sum += Int(value)
+        peak = max(peak, Int(value))
+      }
+      let mean = sum / pixels.count
+      guard peak - mean >= 12 else { return nil }
+      let threshold = (mean + peak) / 2
+      var sumX = 0
+      var sumY = 0
+      var total = 0
+      for i in pixels.indices {
+        let weight = max(0, Int(pixels[i]) - threshold)
+        sumX += weight * x(i)
+        sumY += weight * y(i)
+        total += weight
+      }
+      return CGPoint(
+        x: eye.midX + CGFloat(sumX) * unit / CGFloat(total),
+        y: eye.midY + CGFloat(sumY) * unit / CGFloat(total))
     }
   }
 }
@@ -182,21 +307,23 @@ private struct FaceFrame {
   let rightEye: CGRect
   let leftEye: CGRect
   let lips: CGRect
+  var boundingBox = CGRect.null
   var mouth = CGRect.null
   var rightBrow: [CGPoint] = []
   var leftBrow: [CGPoint] = []
+  var rightPupil: CGPoint?
+  var leftPupil: CGPoint?
   var yaw: Float = 0
   var pitch: Float = 0
   var roll: Float = 0
 
-  static func detect(_ handler: VNImageRequestHandler, size: CGSize) throws -> SIMD64<Float>? {
+  static func detect(_ handler: VNImageRequestHandler, size: CGSize) throws -> FaceFrame? {
     // The landmarks-only detector rounds yaw to 45 degrees and omits pitch.
     let faces = VNDetectFaceRectanglesRequest()
     try handler.perform([faces])
-    func area(_ face: VNFaceObservation) -> CGFloat {
-      face.boundingBox.width * face.boundingBox.height
+    guard let face = faces.results?.max(by: { area($0.boundingBox) < area($1.boundingBox) }) else {
+      return nil
     }
-    guard let face = faces.results?.max(by: { area($0) < area($1) }) else { return nil }
     let request = VNDetectFaceLandmarksRequest()
     request.inputFaceObservations = [face]
     try handler.perform([request])
@@ -208,20 +335,39 @@ private struct FaceFrame {
       for index in points.indices { points[index] = points[index].applying(level) }
       return points
     }
+    // A sloping closed lid can have a tall bounding box. Ignore the
+    // pupil when the average lid gap is below a tenth of the eye width.
+    func eye(_ outline: VNFaceLandmarkRegion2D?, _ pupil: VNFaceLandmarkRegion2D?) -> (
+      CGRect, CGPoint?
+    ) {
+      let contour = points(outline)
+      let box = bounds(contour)
+      guard var previous = contour.last else { return (box, nil) }
+      var twiceArea: CGFloat = 0
+      for point in contour {
+        twiceArea += previous.x * point.y - point.x * previous.y
+        previous = point
+      }
+      return (box, abs(twiceArea) >= 0.2 * box.width * box.width ? points(pupil).first : nil)
+    }
     // In an unmirrored frame the person's right eye is on the image's left.
+    let (right, rightPupil) = eye(marks.leftEye, marks.leftPupil)
+    let (left, leftPupil) = eye(marks.rightEye, marks.rightPupil)
     return FaceFrame(
-      rightEye: bounds(points(marks.leftEye)), leftEye: bounds(points(marks.rightEye)),
-      lips: bounds(points(marks.innerLips)), mouth: bounds(points(marks.outerLips)),
+      rightEye: right, leftEye: left,
+      lips: bounds(points(marks.innerLips)), boundingBox: face.boundingBox,
+      mouth: bounds(points(marks.outerLips)),
       rightBrow: points(marks.leftEyebrow), leftBrow: points(marks.rightEyebrow),
+      rightPupil: rightPupil, leftPupil: leftPupil,
       yaw: face.yaw?.floatValue ?? 0, pitch: face.pitch?.floatValue ?? 0, roll: roll
-    ).values
+    )
   }
 
   private static func bounds(_ points: some Sequence<CGPoint>) -> CGRect {
     points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
   }
 
-  var values: SIMD64<Float> {
+  var weightsAndHead: SIMD64<Float> {
     var sample = SIMD64<Float>.zero
     func weight(_ ratio: CGFloat) -> Float {
       ratio.isFinite ? Float(min(1, max(0, ratio))) : 0
@@ -267,8 +413,6 @@ private struct FaceFrame {
     if (0..<4).allSatisfy({ rotation[$0].isFinite }) {
       for i in 0..<4 { sample[52 + i] = rotation[i] }
     }
-    sample[59] = 1
-    sample[63] = 1
     return sample
   }
 }

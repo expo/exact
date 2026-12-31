@@ -595,6 +595,10 @@ scope a standard package grant to an origin.
 
 ### `@exact/vision`
 
+For live avatar animation on iOS, macOS or Android, install
+[`face-tracking`](AUTHORING.md#install-a-device-module). It delivers expression
+weights and head and eye rotations directly to a native renderer.
+
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
 five calls. The web supports `cropImage` and `resizeImage`. Android supports
 those two and `detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
@@ -3868,8 +3872,9 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. Windows delivers clicks on the last 128 toasts while the app
-runs, even when its window is hidden.
+the action. A built Windows app hears clicks on its last 128 toasts.
+A click brings a hidden window forward or starts the app after exit.
+Development builds need the app to be running.
 
 On Android a reminder with a handler stays available after the activity
 finishes. A tap starts the app if needed and runs the action once the root

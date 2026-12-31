@@ -114,8 +114,6 @@ pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
-#[cfg(feature = "slider")]
-pub use calls::SliderValue;
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
 #[cfg(feature = "slider")]
@@ -646,6 +644,20 @@ impl<
         exact_core_plan::access_actions(self.engine.plan())
     }
 
+    /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
+    #[cfg(feature = "places")]
+    pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {
+        let generation = self.live_generation(node);
+        exact_core_engine::spin_to(to, |key| {
+            if let Some(key) = key {
+                self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+            }
+            // A frame can wait for the display, so `companion` may be behind.
+            let live = self.engine.node_generation(node) == generation && self.usable(node);
+            Ok(self.engine.spin_value(node).filter(|_| live))
+        })
+    }
+
     /// The node an author named with `id` or `testId`, in the applied revision.
     pub fn find(&self, name: &str) -> Option<u32> {
         self.companion.nodes.iter().find_map(|(&id, m)| {
@@ -708,7 +720,7 @@ impl<
     /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
     /// makes another frame due, and a fast sender would never let the display return.
     fn settle_shown(&mut self) -> Result<(), String> {
-        self.settle_with(false, false)
+        self.settle_with(false, false, 0)
     }
 
     fn drain_input(&mut self) {
@@ -720,14 +732,16 @@ impl<
     }
 
     pub(crate) fn settle_from(&mut self, press: bool) -> Result<(), String> {
-        self.settle_with(press, true)
+        self.settle_with(press, true, 0)
     }
 
-    fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
+    fn settle_with(&mut self, press: bool, streams: bool, clicks: usize) -> Result<(), String> {
+        #[cfg(feature = "reminder-clicks")]
+        let mut clicks = clicks;
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         let mut activated = press;
-        for turn in 0..64 {
+        for turn in 0..64 + clicks {
             let press = std::mem::take(&mut activated);
             self.drain_input();
             #[cfg(feature = "picture-cache")]
@@ -809,7 +823,12 @@ impl<
             // What a function answered at once is here already; the rest arrives later.
             // A stream can send faster than the page settles, so each settling takes its
             // values once.
-            let mail = self.take_mail(streams && turn == 0);
+            let mail = self.take_mail(streams && (turn == 0 || clicks != 0));
+            // A reply can precede a launch click. Only clicks advance the first frame.
+            #[cfg(feature = "reminder-clicks")]
+            if clicks != 0 {
+                clicks = clicks.saturating_sub(Mail::launch_clicks(&mail));
+            }
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
             #[cfg(any(feature = "web-reads", feature = "reads"))]
@@ -926,6 +945,9 @@ impl<
             // before taking a revision, without waiting for workers or a new wake.
             #[cfg(any(feature = "web-reads", feature = "reads"))]
             if pictures_only {
+                continue;
+            }
+            if cfg!(feature = "reminder-clicks") && clicks != 0 {
                 continue;
             }
             // `take` leaves later changes in the engine while a frame waits.

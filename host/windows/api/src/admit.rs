@@ -394,6 +394,7 @@ const STANDARD: &[&str] = &[
     "appearance none on a radiogroup",
     "appearance none on a list",
     "a color input and a select in showPicker, and showPicker from a key",
+    "web pages that ask the app before each step",
 ];
 
 struct Report<'a> {
@@ -777,6 +778,12 @@ impl Report<'_> {
                 continue;
             }
             if exact_core_plan::presentation::optional_sidebar(self.plan, node, &binding) {
+                continue;
+            }
+            if let Some(why) = exact_core_plan::spin_value_refusal(&binding, "Windows") {
+                if !exact_core_plan::is_own_spinbutton(self.plan, node) {
+                    self.refuse(why, Some(site));
+                }
                 continue;
             }
             match MENU.iter().any(|p| binding.is_prop(*p)) {

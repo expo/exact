@@ -32,6 +32,9 @@ fn moving(handlers: &str, moves: bool) -> exact_plan::Plan {
     seen = seen + 1
   action stopped:
     preventDefault()
+  action late:
+    if seen > 1:
+      preventDefault()
   action send:
     postMessage("Hi", "page")
   action again:
@@ -87,6 +90,10 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
             0,
         ),
         (
+            r#""https://example.invalid/" sandbox="" navigate=stopped"#.into(),
+            0,
+        ),
+        (
             r#""https://example.invalid/" sandbox="allow-scripts allow-same-origin""#.into(),
             0,
         ),
@@ -97,8 +104,13 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
     ] {
         let plan = moving(&handlers, handlers.contains("https:"));
         let app = describe(root, &plan, false).unwrap_or_else(|e| panic!("{handlers}: {e}"));
+        let package = encode(&app, &plan).unwrap();
+        // A presenter that cannot stop a web page refuses the marked package.
+        let decides = handlers.contains("https:") && handlers.contains("navigate=stopped");
+        let marked = package.windows(8).any(|text| text == b"-decides");
+        assert_eq!(marked, decides, "{handlers}");
         // The files travel with the app.
-        let (app, _) = decode(&encode(&app, &plan).unwrap()).unwrap();
+        let (app, _) = decode(&package).unwrap();
         let shipped: Vec<_> = app.images.documents.into_values().collect();
         assert_eq!(shipped, vec!["<p>Draft</p>"; files], "{handlers}");
     }
@@ -174,8 +186,12 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
         refused(&plan, &format!("`{event}=` only of a web page"));
     }
     refused(&moving(note, true), "This app has none");
-    let stops = check(&format!(r#""{web}" sandbox="" navigate=stopped"#));
-    refused(&stops, "Remove `preventDefault()`");
+    let decides = |handler: &str| check(&format!(r#""{web}" sandbox="" navigate={handler}"#));
+    describe(root, &decides("stopped"), false).unwrap();
+    refused(
+        &decides("late"),
+        "Move `preventDefault()` before any branch",
+    );
     fs::write(root.join("delivery.json"), "{}").unwrap();
     refused(&file, "delivery.json");
     fs::remove_file(root.join("delivery.json")).unwrap();

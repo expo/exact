@@ -77,6 +77,12 @@ pub trait Calls {
         None
     }
 
+    /// Attach the session and return the number of clicks queued for the first frame.
+    #[cfg(feature = "reminder-clicks")]
+    fn connect_reminders(&mut self, _window: crate::providers::Opener) -> usize {
+        0
+    }
+
     /// The window opens, so reminders can show without a call.
     #[cfg(feature = "reminders")]
     fn begin(

@@ -301,7 +301,7 @@ extension SessionView {
     // One report can cover a step of the reader and a change of layout.
     let moved = interactive || owesMovement(scroll)
     var completed = false
-    if !interactive && !scroll.isLiveScrolling && !scroll.swipe.moving {
+    if !interactive && !scroll.isLiveScrolling && scroll.lineWheel == nil && !scroll.swipe.moving {
       let listEnd = scroll.listRowCount > 0 && axis.maximum > 0 && offset == axis.maximum
       if node.flags & SceneFlag.scrollCompletion != 0 || listEnd {
         completed =
