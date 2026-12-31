@@ -16,7 +16,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SUITE_LANGUAGES: &[&str] = &["ts", "rust", "c", "cpp", "zig", "laser", "blood"];
+const SUITE_LANGUAGES: &[&str] = &[
+    "ts", "rust", "c", "cpp", "zig", "laser", "blood", "swift", "kotlin",
+];
 const SHARED_FILES: &[&str] = &["app.json", "app.contract", "app.test.contract"];
 
 fn repo_root() -> PathBuf {
@@ -219,9 +221,7 @@ fn seeded_suite_completeness_refuses_missing_and_orphan_programs() {
     assert!(err.contains("unknown_cap"), "{err}");
 }
 
-#[test]
-#[ignore = "compiles app code and runs browser suite; scheduled by app-library-suite"]
-fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
+pub(crate) fn run_suite_for_languages(requested: &[&str]) {
     check_suite_layout(&suite_root()).unwrap();
     let suite_hosts: Vec<Host> = Host::ALL
         .iter()
@@ -230,7 +230,7 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         .collect();
     assert!(!suite_hosts.is_empty());
 
-    let languages: Vec<&str> = SUITE_LANGUAGES
+    let languages: Vec<&str> = requested
         .iter()
         .copied()
         .filter(|&lang| {
@@ -319,6 +319,12 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         refused_checked, expected_refused,
         "expected {expected_refused} verified refused cells"
     );
+}
+
+#[test]
+#[ignore = "compiles app code and runs browser suite; scheduled by app-library-suite"]
+fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
+    run_suite_for_languages(SUITE_LANGUAGES);
 }
 
 #[test]
@@ -694,13 +700,13 @@ test "fresh library state per test":
         out.findings
     );
 
-    // 3. app.swift in `exact test` on macOS.
+    // 3. app.swift in `exact test` on macOS (at default macOS 14.0 floor).
     #[cfg(target_os = "macos")]
     {
         let swift = tempfile::tempdir().unwrap();
         fs::write(
             swift.path().join("app.json"),
-            r#"{"app":{"id":"dev.exact.test.swift","name":"SwiftTest"},"host":{"macos":{"minimumOS":"15.0"}}}"#,
+            r#"{"app":{"id":"dev.exact.test.swift","name":"SwiftTest"}}"#,
         )
         .unwrap();
         fs::write(
@@ -712,12 +718,8 @@ test "fresh library state per test":
             swift.path().join("app.swift"),
             r#"import ExactApp
 
-final class SwiftTest: ExactApp.App {
-  init(afterFailure: Bool) {}
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
-    if source == "hello" { return .text("from-swift") }
-    throw ExactError(code: "E_UNKNOWN", message: source)
-  }
+final class SwiftTest {
+  func hello() -> String { "from-swift" }
 }
 
 let exactApp = exactExport(SwiftTest.self, "hello")
@@ -733,37 +735,39 @@ let exactApp = exactExport(SwiftTest.self, "hello")
         assert_all_tests_passed(&out, "hostless app.swift");
     }
 
-    // 4. app.kt in hostless `exact test` is refused using the sentence from capabilities.toml.
-    let kt = tempfile::tempdir().unwrap();
-    fs::write(
-        kt.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.test.kt","name":"KtTest"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        kt.path().join("app.contract"),
-        "component App:\n  resource hello = hello() as shape string else empty()\n  view:\n    text hello testId=\"hello\"\n",
-    )
-    .unwrap();
-    fs::write(
-        kt.path().join("app.kt"),
-        "val exactApp = exactExport(::App, \"hello\")\n",
-    )
-    .unwrap();
-    fs::write(
-        kt.path().join("app.test.contract"),
-        "test \"kt\":\n  expect text \"hello\" == \"hi\"\n",
-    )
-    .unwrap();
-    let out = exact(&["test"], kt.path());
-    assert_ne!(out.exit_code, 0);
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message.contains("exact test cannot run app.kt")),
-        "expected table refusal for app.kt: {:?}",
-        out.findings
-    );
+    // 4. app.kt in hostless `exact test` via embedded JVM.
+    if exact_library_build::test_compiler(exact_library_build::Language::Kotlin) {
+        let kt = tempfile::tempdir().unwrap();
+        fs::write(
+            kt.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.test.kt","name":"KtTest"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            kt.path().join("app.contract"),
+            "component App:\n  resource hello = hello() as shape string else empty()\n  view:\n    text hello testId=\"hello\"\n",
+        )
+        .unwrap();
+        fs::write(
+            kt.path().join("app.kt"),
+            r#"import exact.app.*
+
+class KtTest {
+  fun hello(): String = "from-kotlin"
+}
+
+val exactApp = exactExport(::KtTest, "hello")
+"#,
+        )
+        .unwrap();
+        fs::write(
+            kt.path().join("app.test.contract"),
+            "test \"app.kt\":\n  expect text \"hello\" == \"from-kotlin\"\n",
+        )
+        .unwrap();
+        let out = exact(&["test"], kt.path());
+        assert_all_tests_passed(&out, "hostless app.kt");
+    }
 
     // 5. Missing app implementation failure does not speak of a data crate.
     let missing = tempfile::tempdir().unwrap();

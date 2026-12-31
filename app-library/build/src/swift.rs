@@ -1,8 +1,11 @@
-//! Swift compilation for `app.swift` on Apple targets, caching the `ExactApp` module so edits
-//! recompile only `app.swift` and its entry shim.
+//! Swift 6 compilation and checking for `app.swift` on Apple targets, caching `ExactApp` and
+//! generated `ExactTypes` modules so edits recompile only `app.swift` and `ExactEntry.swift`
+//! (LLP 1279 D1, D4, D6).
+
 use crate::{
-    apple_target, apple_triple, cached, collect_ext, depends, env_value, fingerprint,
-    is_system_path, run, write_changed, write_depfile, xcrun_sdk_path, Built, Package,
+    apple_target, apple_triple, cached, codegen::ContractPlans, codegen_swift, collect_ext,
+    depends, direct, direct_swift, env_value, fingerprint, ir, is_system_path, run, write_changed,
+    write_depfile, xcrun_sdk_path, Built, Language, Package,
 };
 use std::{
     collections::BTreeSet,
@@ -10,26 +13,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-
-const ENTRY_SWIFT: &str = "\
-import CExactLibrary
-import ExactApp
-
-private enum ExactAppEntry {
-  static let table: LibraryTable = makeLibrary(
-    exports: exactApp.exports,
-    functions: [],
-    open: { host in ExactApp.open(host: host, makeApp: exactApp.makeApp) }
-  )
-}
-
-@_cdecl(\"exact_library_swift\")
-public func exactLibrarySwift(
-  _: UnsafePointer<exact_platform>?
-) -> UnsafePointer<exact_library> {
-  ExactAppEntry.table.pointer
-}
-";
 
 fn swiftc_base(
     sdk_path: &Path,
@@ -39,29 +22,125 @@ fn swiftc_base(
     release: bool,
 ) -> Command {
     let mut cmd = Command::new("xcrun");
-    cmd.args(["swiftc", "-swift-version", "6", "-sdk"])
-        .arg(sdk_path)
-        .args(["-target", swift_target, "-module-cache-path"])
-        .arg(module_cache)
-        .args(["-parse-as-library", "-I"])
-        .arg(c_include)
-        .args(if release {
-            &["-O", "-whole-module-optimization"][..]
-        } else {
-            &["-Onone", "-gline-tables-only"][..]
-        });
+    cmd.args([
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-enable-upcoming-feature",
+        "NonisolatedNonsendingByDefault",
+        "-sdk",
+    ])
+    .arg(sdk_path)
+    .args(["-target", swift_target, "-module-cache-path"])
+    .arg(module_cache)
+    .args(["-parse-as-library", "-I"])
+    .arg(c_include)
+    .args(if release {
+        &["-O", "-whole-module-optimization"][..]
+    } else {
+        &["-Onone", "-gline-tables-only"][..]
+    });
     cmd
 }
 
+/// Renders `(ExactTypes.swift, ExactEntry.swift)` for `app.swift` from `plans` via the shared
+/// language-neutral [`ir::AppIr`].
+pub(crate) fn render_swift_generated(
+    app: &Path,
+    plans: &ContractPlans,
+) -> Result<(String, String), String> {
+    let swift_path = app.join(Language::Swift.file_name());
+    let text =
+        fs::read_to_string(&swift_path).map_err(|e| format!("{}: {e}", swift_path.display()))?;
+    let decl = direct_swift::parse_swift_export_header(&text)?;
+    let shapes = direct::contract_shapes(app)?;
+    let (direct_surface, labels) = direct_swift::inspect_swift_direct(&text, &decl, &shapes)?;
+    let app_ir = ir::build(plans, &decl, &direct_surface)?;
+    let types_src = codegen_swift::render_swift_types(&app_ir);
+    let entry_src = codegen_swift::render_swift_entry(&app_ir, &labels);
+    Ok((types_src, entry_src))
+}
+
+/// Combined generated Swift source for cache-key stamping in `host_test.rs`.
+pub fn swift_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
+    let (types, entry) = render_swift_generated(app, plans)?;
+    Ok(format!("{types}\n// --- ENTRY ---\n{entry}"))
+}
+
 impl Package<'_> {
+    pub(crate) fn check_swift(&self, source: &Path) -> Result<(), String> {
+        let plans = self.plans.ok_or_else(|| {
+            "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
+        })?;
+        let (sdk, swift_target) = apple_swift_target(self.target, self.env)?;
+        let sdk_path = xcrun_sdk_path(sdk)?;
+        let module_cache = self.work.join("swift-module-cache");
+        let sdk_out = self
+            .work
+            .join("swift-sdk")
+            .join(&swift_target)
+            .join("debug");
+        let out_dir = self.work.join("swift").join(self.target).join("check");
+        let types_out = out_dir.join("types");
+        for dir in [&module_cache, &sdk_out, &out_dir, &types_out] {
+            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+
+        let swift_root = self.root.join("app-library/swift");
+        let c_include = swift_root.join("Sources/CExactLibrary");
+        let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
+        let abi_header = self.root.join("app-library/abi/include/exact_library.h");
+        let _ = ensure_exact_app_sdk(
+            &sdk_out,
+            &sdk_path,
+            &swift_target,
+            &module_cache,
+            &c_include,
+            &abi_header,
+            &sdk_sources,
+            false,
+        )?;
+
+        let (types_src, entry_src) = render_swift_generated(self.app, plans)?;
+        let _ = ensure_exact_types_module(
+            &types_out,
+            &sdk_out,
+            &sdk_path,
+            &swift_target,
+            &module_cache,
+            &c_include,
+            &types_src,
+            false,
+        )?;
+
+        let source = source
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", source.display()))?;
+        let entry_swift = out_dir.join("ExactEntry.swift");
+        write_changed(&entry_swift, &entry_src)?;
+
+        let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, false);
+        cmd.args(["-typecheck", "-module-name", "ExactAppUser", "-I"])
+            .arg(&sdk_out)
+            .arg("-I")
+            .arg(&types_out)
+            .arg(&source)
+            .arg(&entry_swift);
+        run(cmd, "check app.swift")
+    }
+
     pub(crate) fn build_swift(&self, release: bool, source: &Path) -> Result<Built, String> {
+        let plans = self.plans.ok_or_else(|| {
+            "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
+        })?;
         let (sdk, swift_target) = apple_swift_target(self.target, self.env)?;
         let sdk_path = xcrun_sdk_path(sdk)?;
         let mode = if release { "release" } else { "debug" };
         let module_cache = self.work.join("swift-module-cache");
         let sdk_out = self.work.join("swift-sdk").join(&swift_target).join(mode);
         let out_dir = self.work.join("swift").join(self.target).join(mode);
-        for dir in [&module_cache, &sdk_out, &out_dir] {
+        let types_out = out_dir.join("types");
+        for dir in [&module_cache, &sdk_out, &out_dir, &types_out] {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
 
@@ -80,11 +159,23 @@ impl Package<'_> {
             release,
         )?;
 
+        let (types_src, entry_src) = render_swift_generated(self.app, plans)?;
+        let types_lib = ensure_exact_types_module(
+            &types_out,
+            &sdk_out,
+            &sdk_path,
+            &swift_target,
+            &module_cache,
+            &c_include,
+            &types_src,
+            release,
+        )?;
+
         let source = source
             .canonicalize()
             .map_err(|e| format!("{}: {e}", source.display()))?;
         let entry_swift = out_dir.join("ExactEntry.swift");
-        write_changed(&entry_swift, ENTRY_SWIFT)?;
+        write_changed(&entry_swift, &entry_src)?;
 
         let app_obj = out_dir.join("app_swift.o");
         let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, release);
@@ -96,6 +187,8 @@ impl Package<'_> {
             "-I",
         ])
         .arg(&sdk_out)
+        .arg("-I")
+        .arg(&types_out)
         .args(["-emit-dependencies", "-o"])
         .arg(&app_obj)
         .arg(&source)
@@ -120,6 +213,7 @@ impl Package<'_> {
                 "-O1",
             ])
             .arg(&app_obj)
+            .arg(&types_lib)
             .arg(&sdk_lib)
             .arg("-L")
             .arg(sdk_path.join("usr/lib/swift"));
@@ -140,6 +234,7 @@ impl Package<'_> {
                 .args(["libtool", "-static", "-o"])
                 .arg(&library)
                 .arg(&app_obj)
+                .arg(&types_lib)
                 .arg(&sdk_lib);
             run(libtool, "archive app.swift")?;
         }
@@ -150,6 +245,9 @@ impl Package<'_> {
             .unwrap_or_else(|_| self.work.into());
         let sdk_canon = sdk_path.canonicalize().unwrap_or_else(|_| sdk_path.clone());
         let mut watched = BTreeSet::from([source]);
+        for cf in &plans.contract_files {
+            watched.insert(cf.canonicalize().unwrap_or_else(|_| cf.clone()));
+        }
         if let Ok(raw_dep) = fs::read_to_string(out_dir.join("ExactAppUser.d")) {
             for dep in depends(&raw_dep) {
                 let canon = dep.canonicalize().unwrap_or(dep);
@@ -236,6 +334,51 @@ fn ensure_exact_app_sdk(
             .arg(&archive_path)
             .args(sdk_sources);
             run(cmd, "compile ExactApp")
+        },
+    )?;
+    Ok(archive_path)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ensure_exact_types_module(
+    types_out: &Path,
+    sdk_out: &Path,
+    sdk_path: &Path,
+    swift_target: &str,
+    module_cache: &Path,
+    c_include: &Path,
+    types_src: &str,
+    release: bool,
+) -> Result<PathBuf, String> {
+    let types_swift = types_out.join("ExactTypes.swift");
+    let module_path = types_out.join("ExactTypes.swiftmodule");
+    let archive_path = types_out.join("libExactTypes.a");
+    write_changed(&types_swift, types_src)?;
+
+    let sdk_stamp = fs::read_to_string(sdk_out.join("stamp")).unwrap_or_default();
+    let mode = if release { "release" } else { "debug" };
+    let stamp = fingerprint(&[swift_target, mode, &sdk_stamp, types_src], &[], &[])?;
+    cached(
+        &types_out.join("stamp"),
+        &stamp,
+        module_path.is_file() && archive_path.is_file(),
+        || {
+            let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            cmd.args([
+                "-emit-library",
+                "-static",
+                "-emit-module",
+                "-module-name",
+                "ExactTypes",
+                "-I",
+            ])
+            .arg(sdk_out)
+            .arg("-emit-module-path")
+            .arg(&module_path)
+            .arg("-o")
+            .arg(&archive_path)
+            .arg(&types_swift);
+            run(cmd, "compile ExactTypes")
         },
     )?;
     Ok(archive_path)

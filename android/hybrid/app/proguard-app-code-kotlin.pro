@@ -13,7 +13,6 @@
     public <init>(boolean);
     public static byte[] encodedExports();
 }
--keep class ExactAppEntry {
-    public <init>(boolean);
-    public static byte[] encodedExports();
+-keep class ExactDirectBridge {
+    public static *;
 }

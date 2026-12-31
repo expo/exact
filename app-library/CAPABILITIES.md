@@ -41,7 +41,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Answer an action
 
@@ -55,7 +55,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Several calls waiting
 
@@ -69,7 +69,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -93,7 +93,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -116,8 +116,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Tables
 
@@ -131,7 +131,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Keep a table past a turn
 
@@ -145,7 +145,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -170,12 +170,12 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 ## Minimum OS requirements
 
 | Language | Host | Minimum | Refusal |
 | --- | --- | --- | --- |
-| `app.swift` | macOS | 15.0 | app.swift requires macOS 15.0 or later; set host.macos.minimumOS to "15.0" or later in app.json. |
-| `app.swift` | iOS | 18.0 | app.swift requires iOS 18.0 or later; set host.ios.minimumOS to "18.0" or later in app.json. |
+| `app.swift` | macOS | 14.0 | app.swift requires macOS 14.0 or later; set host.macos.minimumOS to "14.0" or later in app.json. |
+| `app.swift` | iOS | 16.0 | app.swift requires iOS 16.0 or later; set host.ios.minimumOS to "16.0" or later in app.json. |
 | `app.swift` | watchOS | 26.0 | app.swift on watchOS requires watchOS 26.0 or later. |

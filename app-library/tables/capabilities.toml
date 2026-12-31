@@ -301,16 +301,16 @@ compiled = true
 [[host_minimum]]
 language = "swift"
 host = "macos"
-major = 15
-version = "15.0"
-refusal = "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json."
+major = 14
+version = "14.0"
+refusal = "app.swift requires macOS 14.0 or later; set host.macos.minimumOS to \"14.0\" or later in app.json."
 
 [[host_minimum]]
 language = "swift"
 host = "ios"
-major = 18
-version = "18.0"
-refusal = "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json."
+major = 16
+version = "16.0"
+refusal = "app.swift requires iOS 16.0 or later; set host.ios.minimumOS to \"16.0\" or later in app.json."
 
 [[host_minimum]]
 language = "swift"
@@ -422,7 +422,7 @@ linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remo
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
@@ -523,7 +523,7 @@ linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remo
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
@@ -624,7 +624,7 @@ linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remo
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
@@ -737,7 +737,7 @@ linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remo
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
@@ -832,24 +832,24 @@ linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_sessio
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
-hostless = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-macos = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-ios = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-watchos = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-android = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-web = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-linux = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-windows = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+hostless = { status = "works", tests = ["app-library/build/src/typed_swift_tests.rs::swift_table_builder_matches_golden_bytes_json_paths_and_direct_entry", "app-library/build/src/typed_swift_tests.rs::swift_check_catches_signature_errors_and_serial_fallback_stays_on_turn_thread"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-macos = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-ios = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-watchos = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-android = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-web = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-linux = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-windows = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+hostless = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_table_builder_matches_golden_bytes_json_paths_and_direct_entry", "app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_table_builder_matches_golden_bytes_json_paths_and_direct_entry"] }
+web = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
 [[capability]]
 id = "tables"
@@ -951,7 +951,7 @@ linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remo
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
@@ -1052,7 +1052,7 @@ linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remo
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
@@ -1157,7 +1157,7 @@ linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remo
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }

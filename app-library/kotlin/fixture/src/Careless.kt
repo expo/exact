@@ -7,7 +7,7 @@ import exact.app.Deferred
 import exact.app.ExactError
 import exact.app.ExactTestingApi
 import exact.app.Http
-import exact.app.Table
+import exact.app.RawTable
 import exact.app.Value
 import exact.app.async
 import exact.app.byteLength
@@ -23,8 +23,8 @@ private const val WASM_MAX_WORK_BYTES = 16 shl 20
 private const val OVER_16_MIB = 18 shl 20
 
 internal class Careless(afterFailure: Boolean) : App {
-    private var heldTable: Table? = null
-    private var closeCheckTable: Table? = null
+    private var heldTable: RawTable? = null
+    private var closeCheckTable: RawTable? = null
     private var lentOutcome: Result<Value>? = null
     private var borrower: Continuation<Value>? = null
     private var sharedToken: Deferred<String>? = null
@@ -50,7 +50,7 @@ internal class Careless(afterFailure: Boolean) : App {
         }
     }
 
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value {
+    override suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value {
         return when (source) {
             "keep twice" -> {
                 val t = tables[0]
@@ -331,7 +331,7 @@ internal class Careless(afterFailure: Boolean) : App {
 
 internal class Waiting(afterFailure: Boolean) : App {
     @OptIn(ExactTestingApi::class)
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value {
+    override suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value {
         if (source == "jobs") {
             return Value.Number(lastTurnJobCount().toDouble())
         }

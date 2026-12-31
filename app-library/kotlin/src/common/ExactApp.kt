@@ -12,8 +12,13 @@ import kotlin.coroutines.coroutineContext
  * and kept tables during shutdown.
  */
 interface App {
-    suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value
+    suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value
     fun close() {}
+}
+
+/** Optional interface for typed `app.kt` classes that want a cleanup hook when the opening closes. */
+interface ClosableApp {
+    fun close()
 }
 
 /**
@@ -49,9 +54,20 @@ object Http {
         fun header(name: String, value: String): Request =
             Request(method, url, headers + Header(name, value), body, timeout)
 
+        fun bearer(token: String): Request = header("Authorization", "Bearer $token")
+
         fun body(body: ByteArray): Request = Request(method, url, headers, body, timeout)
 
         fun body(body: String): Request = Request(method, url, headers, body.encodeToByteArray(), timeout)
+
+        fun <T> json(encoder: ExactJsonEncoder<T>, value: T): Request =
+            header("Content-Type", "application/json").body(encodeJsonBytes(encoder, value))
+
+        fun json(value: String): Request = json(JsonCodecs.string, value)
+
+        fun json(value: Double): Request = json(JsonCodecs.number, value)
+
+        fun json(value: Boolean): Request = json(JsonCodecs.bool, value)
 
         fun timeout(milliseconds: Long): Request =
             Request(method, url, headers, body, Timeout.Milliseconds(maxOf(1L, milliseconds)))
@@ -74,6 +90,16 @@ object Http {
             return null
         }
 
+        /** Decodes the reply body as strict UTF-8 text. */
+        fun text(): String = try {
+            body.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: Exception) {
+            throw ExactError.code("E_TEXT", "reply body is not valid UTF-8")
+        }
+
+        /** Decodes the reply body as strict RFC 8259 JSON using [decoder]. */
+        fun <T> json(decoder: ExactJsonDecoder<T>): T = decodeJson(decoder, body)
+
         override fun equals(other: Any?): Boolean =
             other is Reply && status == other.status && headers == other.headers && body.contentEquals(other.body)
 
@@ -84,9 +110,17 @@ object Http {
 
     fun get(url: String): Request = Request("GET", url)
 
+    fun post(url: String): Request = Request("POST", url)
+
     fun post(url: String, body: ByteArray): Request = Request("POST", url, emptyList(), body)
 
     fun post(url: String, body: String): Request = Request("POST", url, emptyList(), body.encodeToByteArray())
+
+    fun put(url: String): Request = Request("PUT", url)
+
+    fun patch(url: String): Request = Request("PATCH", url)
+
+    fun delete(url: String): Request = Request("DELETE", url)
 
     suspend fun send(
         method: String,
@@ -111,6 +145,9 @@ private fun asciiEqualsIgnoreCase(a: String, b: String): Boolean {
     }
     return true
 }
+
+/** Whether an earlier library of this session failed, so its state is gone. */
+fun afterFailure(): Boolean = currentAfterFailureFlag()
 
 /** Closes this library after the current turn. The next call opens a new one. */
 suspend fun reopen() {
@@ -274,18 +311,18 @@ data class Export(val isFunction: Boolean, val name: String, val digest: String)
     }
 }
 
-/** Exported sources and factory for an [App] type, named once in `app.kt` with [exactExport]. */
-class AppExport(
-    val sources: List<String>,
-    val makeApp: (Boolean) -> App,
-) {
-    fun encodedExports(): ByteArray =
-        Export.encode(sources.map { Export.source(it, "") })
-}
+/** Marker returned by [exactExport] in `app.kt`. The build generates typed dispatch in `ExactEntry.kt`. */
+object ExactExportMarker
 
-/** Names the [App] constructor and its exported sources once in `app.kt`. */
-fun exactExport(makeApp: (Boolean) -> App, vararg sources: String): AppExport =
-    AppExport(sources.toList(), makeApp)
+/** Names the app class and its exported Contract sources (and optional direct functions) once in `app.kt`. */
+fun <A : Any> exactExport(
+    makeApp: () -> A,
+    vararg sources: String,
+    direct: List<String> = emptyList(),
+): ExactExportMarker = ExactExportMarker
+
+/** Names exported synchronous direct functions in a direct-only `app.kt`. */
+fun exactExport(direct: List<String>): ExactExportMarker = ExactExportMarker
 
 internal suspend fun currentCallContext(): CallContext {
     val ctx = coroutineContext[CallContext]

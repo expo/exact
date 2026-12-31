@@ -3,7 +3,8 @@
 
 use crate::{
     blood, c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint,
-    host_target, laser, lock_work, zig, ContractPlans, CrateType, Host, Language, Package,
+    host_target, kotlin, laser, lock_work, swift, zig, ContractPlans, CrateType, Host, Language,
+    Package,
 };
 use std::{
     fs,
@@ -92,7 +93,18 @@ pub fn build_host_libraries(
                 })?;
                 Some(blood::blood_types_source(&app_canon, plans)?)
             }
-            _ => None,
+            Language::Swift => {
+                let plans = plans.ok_or_else(|| {
+                    "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
+                })?;
+                Some(swift::swift_types_source(&app_canon, plans)?)
+            }
+            Language::Kotlin => {
+                let plans = plans.ok_or_else(|| {
+                    "app.kt requires compiled Contract plans for exact.types.".to_owned()
+                })?;
+                Some(kotlin::kotlin_types_source(&app_canon, plans)?)
+            }
         };
 
         if let Ok(saved_deps) = read_deps(&deps_path) {
@@ -303,6 +315,27 @@ fn compute_stamp(
             if p.is_file() {
                 meta.push(p);
             }
+        }
+    }
+    if lang == Language::Swift {
+        if let Ok(sdk_files) =
+            crate::collect_ext(&root.join("app-library/swift/Sources/ExactApp"), "swift")
+        {
+            meta.extend(sdk_files);
+        }
+    }
+    if lang == Language::Kotlin {
+        for sub in [
+            "app-library/kotlin/src/common",
+            "app-library/kotlin/src/jvm",
+        ] {
+            if let Ok(sdk_files) = crate::collect_ext(&root.join(sub), "kt") {
+                meta.extend(sdk_files);
+            }
+        }
+        let shim = root.join("app-library/kotlin/shim/exact_kotlin_app.c");
+        if shim.is_file() {
+            meta.push(shim);
         }
     }
     let meta_refs: Vec<&Path> = meta.iter().map(PathBuf::as_path).collect();

@@ -3,6 +3,8 @@
 mod app_code_langs;
 #[path = "app_code_suite.rs"]
 mod app_code_suite;
+#[path = "app_code_swift_kotlin.rs"]
+mod app_code_swift_kotlin;
 #[path = "build_ios.rs"]
 mod build_ios;
 #[path = "convex_shapes.rs"]

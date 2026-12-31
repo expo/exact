@@ -1,8 +1,11 @@
-//! Kotlin compilation for `app.kt` on Android/JVM and browser WebAssembly.
-//! Reuses cached `exact-app.jar` and `wasm-klib` so edits recompile only `app.kt` and its entry.
+//! Kotlin compilation and checking for `app.kt` on Android/JVM, hostless `exact test` (via
+//! `libjvm`), and browser WebAssembly. Reuses cached `exact-app.jar`, `exact-types.jar`, and
+//! `wasm-klib` so edits recompile only `app.kt` and its entry (LLP 1279 D1, D4, D6).
+
 use crate::{
-    cached, collect_ext, env_value, fingerprint, lock_work, run, write_changed, write_depfile,
-    Built, Language, Package,
+    cached, codegen::ContractPlans, codegen_kotlin, collect_ext, direct, direct_kotlin, env_value,
+    fingerprint, ir, lock_work, run, write_changed, write_depfile, Built, CrateType, Language,
+    Package,
 };
 use std::{
     env, fs,
@@ -13,30 +16,6 @@ use std::{
 
 const CP_SEP: &str = if cfg!(windows) { ";" } else { ":" };
 
-const ENTRY_KT: &str = "\
-class ExactAppEntry(afterFailure: Boolean) : exact.app.App by exactApp.makeApp(afterFailure) {
-    companion object {
-        @JvmStatic fun encodedExports(): ByteArray = exactApp.encodedExports()
-    }
-}
-";
-
-const WASM_ENTRY_KT: &str = "\
-@file:OptIn(kotlin.wasm.ExperimentalWasmInterop::class)
-import exact.app.WasmLibrary
-import kotlin.wasm.WasmExport
-
-private val exactWasmLib: WasmLibrary by lazy {
-    WasmLibrary(exportsBytes = exactApp.encodedExports(), functionCount = 0, makeApp = exactApp.makeApp)
-}
-@WasmExport(\"exact_library\") fun exactLibrary(): Int = exactWasmLib.library()
-@WasmExport(\"exact_reserve\") fun exactReserve(length: Int): Int = exactWasmLib.reserve(length)
-@WasmExport(\"exact_open\") fun exactOpen(hostPtr: Int): Int = exactWasmLib.open(hostPtr)
-@WasmExport(\"exact_turn\") fun exactTurn(app: Int, eventsPtr: Int, workPtr: Int): Int = exactWasmLib.turn(app, eventsPtr, workPtr)
-@WasmExport(\"exact_release\") fun exactRelease(app: Int) = exactWasmLib.release(app)
-@WasmExport(\"exact_close\") fun exactClose(app: Int) = exactWasmLib.close(app)
-";
-
 pub(crate) struct KotlinTools {
     pub(crate) java_home: PathBuf,
     pub(crate) java: PathBuf,
@@ -45,6 +24,25 @@ pub(crate) struct KotlinTools {
     pub(crate) compiler_jar: PathBuf,
     pub(crate) stdlib_jar: PathBuf,
     pub(crate) stdlib_wasm_klib: PathBuf,
+}
+
+impl KotlinTools {
+    pub(crate) fn libjvm_path(&self) -> Option<PathBuf> {
+        let candidates = if cfg!(target_os = "macos") {
+            vec![
+                self.java_home.join("lib/server/libjvm.dylib"),
+                self.java_home.join("jre/lib/server/libjvm.dylib"),
+            ]
+        } else if cfg!(windows) {
+            vec![self.java_home.join("bin/server/jvm.dll")]
+        } else {
+            vec![
+                self.java_home.join("lib/server/libjvm.so"),
+                self.java_home.join("jre/lib/server/libjvm.so"),
+            ]
+        };
+        candidates.into_iter().find(|p| p.is_file())
+    }
 }
 
 /// Locates installed JDK and Kotlin compilers from `EXACT_JAVA_HOME` and `EXACT_KOTLIN_HOME`
@@ -117,12 +115,40 @@ pub fn check_kotlin_wasm_tools() -> Result<(), String> {
     Ok(())
 }
 
+/// Renders `(ExactTypes.kt, ExactEntry.kt / ExactWasmEntry.kt, AppIr)` from `plans` via the shared
+/// language-neutral [`ir::AppIr`].
+pub(crate) fn render_kotlin_generated(
+    app: &Path,
+    plans: &ContractPlans,
+    is_jvm: bool,
+) -> Result<(String, String, ir::AppIr), String> {
+    let kt_path = app.join(Language::Kotlin.file_name());
+    let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
+    let decl = direct_kotlin::parse_kotlin_export_header(&text)?;
+    let shapes = direct::contract_shapes(app)?;
+    let direct_surface = direct_kotlin::inspect_kotlin_direct(&text, &decl, &shapes)?;
+    let app_ir = ir::build(plans, &decl, &direct_surface)?;
+    let types_src = codegen_kotlin::render_kotlin_types(&app_ir, is_jvm);
+    let entry_src = if is_jvm {
+        codegen_kotlin::render_kotlin_jvm_entry(&app_ir)
+    } else {
+        codegen_kotlin::render_kotlin_wasm_entry(&app_ir)
+    };
+    Ok((types_src, entry_src, app_ir))
+}
+
+/// Combined generated Kotlin source for cache-key stamping in `host_test.rs` and `web/`.
+pub fn kotlin_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
+    let (types, entry, _) = render_kotlin_generated(app, plans, true)?;
+    Ok(format!("{types}\n// --- ENTRY ---\n{entry}"))
+}
+
 fn validated_kotlin_source(source: &Path) -> Result<PathBuf, String> {
     let source = source
         .canonicalize()
         .map_err(|e| format!("{}: {e}", source.display()))?;
     let text = fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
-    let _ = Language::Kotlin.sources_in(&text)?;
+    let _ = direct_kotlin::parse_kotlin_export_header(&text)?;
     Ok(source)
 }
 
@@ -183,7 +209,7 @@ pub(crate) fn ensure_exact_app_jar(
     let mut sources = collect_ext(&kotlin_root.join("src/common"), "kt")?;
     sources.extend(collect_ext(&kotlin_root.join("src/jvm"), "kt")?);
     let stamp = fingerprint(
-        &["jvm-17"],
+        &["jvm-17-v2"],
         &[&tools.java, &tools.compiler_jar, &tools.stdlib_jar],
         &sources,
     )?;
@@ -205,11 +231,126 @@ pub(crate) fn ensure_exact_app_jar(
     Ok(sdk_jar)
 }
 
+fn ensure_exact_types_jar(
+    types_out: &Path,
+    sdk_jar: &Path,
+    tools: &KotlinTools,
+    types_src: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(types_out).map_err(|e| format!("{}: {e}", types_out.display()))?;
+    let types_kt = types_out.join("ExactTypes.kt");
+    let types_jar = types_out.join("exact-types.jar");
+    write_changed(&types_kt, types_src)?;
+    let stamp = fingerprint(
+        &["kt-types-jvm-17", types_src],
+        &[sdk_jar, &tools.compiler_jar, &tools.stdlib_jar],
+        &[],
+    )?;
+    cached(
+        &types_out.join("stamp"),
+        &stamp,
+        types_jar.is_file(),
+        || {
+            let cp = format!(
+                "{}{CP_SEP}{}",
+                sdk_jar.display(),
+                tools.stdlib_jar.display()
+            );
+            run_kotlinc_jvm(
+                tools,
+                &cp,
+                &[],
+                &types_jar,
+                &[types_kt.clone()],
+                "compile ExactTypes.kt",
+            )
+        },
+    )?;
+    Ok(types_jar)
+}
+
+fn ensure_exact_types_wasm_klib(
+    types_out: &Path,
+    sdk_klib: &Path,
+    tools: &KotlinTools,
+    types_src: &str,
+) -> Result<PathBuf, String> {
+    let klib_dir = types_out.join("klib");
+    fs::create_dir_all(&klib_dir).map_err(|e| format!("{}: {e}", klib_dir.display()))?;
+    let types_kt = types_out.join("ExactTypes.kt");
+    write_changed(&types_kt, types_src)?;
+    let sdk_stamp = sdk_klib
+        .parent()
+        .and_then(|p| fs::read_to_string(p.join("wasm.stamp")).ok())
+        .unwrap_or_default();
+    let stamp = fingerprint(
+        &["kt-types-wasm", &sdk_stamp, types_src],
+        &[
+            &tools.kotlinc_js,
+            &tools.compiler_jar,
+            &tools.stdlib_wasm_klib,
+        ],
+        &[],
+    )?;
+    cached(
+        &types_out.join("wasm.stamp"),
+        &stamp,
+        klib_dir.join("default").is_dir(),
+        || {
+            let _ = fs::remove_dir_all(&klib_dir);
+            fs::create_dir_all(&klib_dir).map_err(|e| format!("{}: {e}", klib_dir.display()))?;
+            let libs = format!(
+                "{}{CP_SEP}{}",
+                tools.stdlib_wasm_klib.display(),
+                sdk_klib.display()
+            );
+            let mut cmd = kotlinc_wasm(tools, &libs, &klib_dir, "exact_types_wasm");
+            cmd.arg("-nopack").arg(&types_kt);
+            run(cmd, "compile ExactTypes.kt (wasm)")
+        },
+    )?;
+    Ok(klib_dir)
+}
+
 impl Package<'_> {
+    pub(crate) fn check_kotlin(&self, source: &Path) -> Result<(), String> {
+        let plans = self
+            .plans
+            .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
+        let tools = find_kotlin_tools()?;
+        let source = validated_kotlin_source(source)?;
+        let out_dir = self.work.join("kotlin").join(self.target).join("check");
+        fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+        let sdk_jar = ensure_exact_app_jar(self.root, self.work, &tools)?;
+        let (types_src, entry_src, _) = render_kotlin_generated(self.app, plans, true)?;
+        let types_jar =
+            ensure_exact_types_jar(&out_dir.join("types"), &sdk_jar, &tools, &types_src)?;
+        let entry_kt = out_dir.join("ExactEntry.kt");
+        write_changed(&entry_kt, &entry_src)?;
+        let check_jar = out_dir.join("check.jar");
+        let cp = format!(
+            "{}{CP_SEP}{}{CP_SEP}{}",
+            sdk_jar.display(),
+            types_jar.display(),
+            tools.stdlib_jar.display()
+        );
+        run_kotlinc_jvm(
+            &tools,
+            &cp,
+            &[],
+            &check_jar,
+            &[source, entry_kt],
+            "check app.kt",
+        )
+    }
+
     pub(crate) fn build_kotlin(&self, release: bool, source: &Path) -> Result<Built, String> {
         if self.target.starts_with("wasm32") {
             return self.build_kotlin_wasm(release, source);
         }
+        let plans = self
+            .plans
+            .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
         let tools = find_kotlin_tools()?;
         let mode = if release { "release" } else { "debug" };
         let out_dir = self.work.join("kotlin").join(self.target).join(mode);
@@ -217,12 +358,16 @@ impl Package<'_> {
 
         let source = validated_kotlin_source(source)?;
         let sdk_jar = ensure_exact_app_jar(self.root, self.work, &tools)?;
+        let (types_src, entry_src, app_ir) = render_kotlin_generated(self.app, plans, true)?;
+        let types_jar =
+            ensure_exact_types_jar(&out_dir.join("types"), &sdk_jar, &tools, &types_src)?;
         let entry_kt = out_dir.join("ExactEntry.kt");
-        write_changed(&entry_kt, ENTRY_KT)?;
+        write_changed(&entry_kt, &entry_src)?;
         let app_jar = out_dir.join("app.jar");
         let cp = format!(
-            "{}{CP_SEP}{}",
+            "{}{CP_SEP}{}{CP_SEP}{}",
             sdk_jar.display(),
+            types_jar.display(),
             tools.stdlib_jar.display()
         );
         run_kotlinc_jvm(
@@ -235,16 +380,50 @@ impl Package<'_> {
         )?;
 
         let stage_dir = self.work.join("kotlin");
-        fs::copy(&sdk_jar, stage_dir.join("exact-app.jar"))
-            .map_err(|e| format!("copy exact-app.jar: {e}"))?;
-        fs::copy(&app_jar, stage_dir.join("app.jar")).map_err(|e| format!("copy app.jar: {e}"))?;
+        let staged_sdk = stage_dir.join("exact-app.jar");
+        let staged_types = stage_dir.join("exact-types.jar");
+        let staged_app = stage_dir.join("app.jar");
+        fs::copy(&sdk_jar, &staged_sdk).map_err(|e| format!("copy exact-app.jar: {e}"))?;
+        fs::copy(&types_jar, &staged_types).map_err(|e| format!("copy exact-types.jar: {e}"))?;
+        fs::copy(&app_jar, &staged_app).map_err(|e| format!("copy app.jar: {e}"))?;
 
-        let shim_c = self.root.join("app-library/kotlin/shim/exact_kotlin_app.c");
+        let is_hostless_cdylib =
+            self.crate_type == CrateType::Cdylib && !self.target.contains("android");
+        let hostless_jars: Option<Vec<PathBuf>> = if is_hostless_cdylib {
+            let mut jars = Vec::with_capacity(4);
+            for p in [&sdk_jar, &types_jar, &app_jar, &tools.stdlib_jar] {
+                jars.push(p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+            }
+            Some(jars)
+        } else {
+            None
+        };
+        let libjvm = if is_hostless_cdylib {
+            let p = tools.libjvm_path().ok_or_else(|| {
+                format!(
+                    "EXACT_JAVA_HOME ({}) is missing lib/server/libjvm; hostless app.kt requires a full JDK.",
+                    tools.java_home.display()
+                )
+            })?;
+            Some(p.canonicalize().unwrap_or(p))
+        } else {
+            None
+        };
+
+        let entry_c_src = codegen_kotlin::render_kotlin_jni_entry_c(
+            &app_ir,
+            hostless_jars.as_deref(),
+            libjvm.as_deref(),
+        );
+        let entry_c = out_dir.join("exact_kotlin_entry.c");
+        write_changed(&entry_c, &entry_c_src)?;
+
+        let shim_dir = self.root.join("app-library/kotlin/shim");
         let lower = self.target.replace('-', "_");
         let cc_bin = env_value(self.env, &format!("CC_{lower}")).unwrap_or("clang");
         let ar_bin = env_value(self.env, &format!("AR_{lower}")).unwrap_or("ar");
 
-        let shim_o = out_dir.join("exact_kotlin_app.o");
+        let shim_o = out_dir.join("exact_kotlin_entry.o");
         let mut cc = Command::new(cc_bin);
         cc.args([
             "-std=c11",
@@ -254,7 +433,9 @@ impl Package<'_> {
         ])
         .arg(if release { "-O2" } else { "-O0" })
         .arg("-I")
-        .arg(self.root.join("app-library/abi/include"));
+        .arg(self.root.join("app-library/abi/include"))
+        .arg("-I")
+        .arg(&shim_dir);
         if !self.target.contains("android") {
             let jni_inc = tools.java_home.join("include");
             let md = if cfg!(target_os = "macos") {
@@ -264,24 +445,51 @@ impl Package<'_> {
             };
             cc.arg("-I").arg(&jni_inc).arg("-I").arg(jni_inc.join(md));
         }
-        cc.arg("-c").arg(&shim_c).arg("-o").arg(&shim_o);
+        cc.arg("-c").arg(&entry_c).arg("-o").arg(&shim_o);
         run(cc, "compile Kotlin JNI shim")?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
         let _ = fs::remove_file(&library);
-        let mut ar = Command::new(ar_bin);
-        ar.arg("rcs").arg(&library).arg(&shim_o);
-        run(ar, "archive app.kt shim")?;
+        if self.crate_type == CrateType::Cdylib {
+            let mut link = Command::new(cc_bin);
+            if self.target.contains("apple") {
+                link.args([
+                    "-dynamiclib",
+                    "-O1",
+                    "-Wl,-adhoc_codesign",
+                    "-Wl,-dead_strip",
+                    "-Wl,-exported_symbol,_exact_library_kotlin",
+                ]);
+            } else {
+                link.args(["-shared", "-O1", "-ldl", "-lm"]);
+            }
+            link.arg(&shim_o).arg("-o").arg(&library);
+            run(link, "link app.kt shim")?;
+        } else {
+            let mut ar = Command::new(ar_bin);
+            ar.arg("rcs").arg(&library).arg(&shim_o);
+            run(ar, "archive app.kt shim")?;
+        }
 
-        write_depfile(&library, [source.as_path()])?;
+        let mut files = vec![source];
+        for cf in &plans.contract_files {
+            let canon = cf.canonicalize().unwrap_or_else(|_| cf.clone());
+            if !files.contains(&canon) {
+                files.push(canon);
+            }
+        }
+        write_depfile(&library, files.iter().map(PathBuf::as_path))?;
         Ok(Built {
             library,
-            files: vec![source],
+            files,
             link_flags: Vec::new(),
         })
     }
 
     fn build_kotlin_wasm(&self, release: bool, source: &Path) -> Result<Built, String> {
+        let plans = self
+            .plans
+            .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
         check_kotlin_wasm_tools()?;
         let tools = find_kotlin_tools()?;
         let mode = if release { "release" } else { "debug" };
@@ -292,13 +500,21 @@ impl Package<'_> {
 
         let source = validated_kotlin_source(source)?;
         let sdk_klib_dir = ensure_exact_app_wasm_klib(self.root, self.work, &tools)?;
+        let (types_src, entry_src, _) = render_kotlin_generated(self.app, plans, false)?;
+        let types_klib_dir = ensure_exact_types_wasm_klib(
+            &out_dir.join("types"),
+            &sdk_klib_dir,
+            &tools,
+            &types_src,
+        )?;
         let entry_path = out_dir.join("ExactWasmEntry.kt");
-        write_changed(&entry_path, WASM_ENTRY_KT)?;
+        write_changed(&entry_path, &entry_src)?;
 
         let libs = format!(
-            "{}{CP_SEP}{}",
+            "{}{CP_SEP}{}{CP_SEP}{}",
             tools.stdlib_wasm_klib.display(),
-            sdk_klib_dir.display()
+            sdk_klib_dir.display(),
+            types_klib_dir.display()
         );
         let mut compile = kotlinc_wasm(&tools, &libs, &app_klib_dir, "exact_app_code");
         compile.arg("-nopack").arg(&source).arg(&entry_path);
@@ -315,10 +531,17 @@ impl Package<'_> {
         run(link, "link app.kt (wasm)")?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
-        write_depfile(&library, [source.as_path()])?;
+        let mut files = vec![source];
+        for cf in &plans.contract_files {
+            let canon = cf.canonicalize().unwrap_or_else(|_| cf.clone());
+            if !files.contains(&canon) {
+                files.push(canon);
+            }
+        }
+        write_depfile(&library, files.iter().map(PathBuf::as_path))?;
         Ok(Built {
             library,
-            files: vec![source],
+            files,
             link_flags: Vec::new(),
         })
     }
@@ -337,7 +560,7 @@ fn ensure_exact_app_wasm_klib(
     let mut sources = collect_ext(&kotlin_root.join("src/common"), "kt")?;
     sources.push(kotlin_root.join("src/wasm/Platform.kt"));
     let stamp = fingerprint(
-        &["wasm-js"],
+        &["wasm-js-v2"],
         &[
             &tools.java,
             &tools.kotlinc_js,
@@ -385,11 +608,11 @@ public final class ExactKotlinDevWorker {
             final StringBuilder d8Errors = new StringBuilder();
             try {
                 String[] p = line.split("\t");
-                String cp = p[0] + File.pathSeparator + p[1];
+                String cp = p[0];
                 List<String> kargs = new ArrayList<>(Arrays.asList(
-                    "-no-stdlib", "-no-reflect", "-jvm-target", "17", "-cp", cp, "-d", p[3]
+                    "-no-stdlib", "-no-reflect", "-jvm-target", "17", "-cp", cp, "-d", p[2]
                 ));
-                kargs.addAll(Arrays.asList(p).subList(6, p.length));
+                kargs.addAll(Arrays.asList(p).subList(5, p.length));
                 if (compiler.exec(toolPs, kargs.toArray(new String[0])) != ExitCode.OK) {
                     toolPs.flush();
                     proto.println("ERR\t" + encode(toolBuf.toString(StandardCharsets.UTF_8)));
@@ -405,13 +628,15 @@ public final class ExactKotlinDevWorker {
                     @Override public void warning(Diagnostic d) {}
                     @Override public void info(Diagnostic d) {}
                 };
-                D8.run(D8Command.builder(handler)
-                    .setMinApiLevel(Integer.parseInt(p[5]))
-                    .addLibraryFiles(Paths.get(p[2]))
-                    .addClasspathFiles(Paths.get(p[0]), Paths.get(p[1]))
-                    .addProgramFiles(Paths.get(p[3]))
-                    .setOutput(Paths.get(p[4]), OutputMode.DexIndexed)
-                    .build());
+                D8Command.Builder b = D8Command.builder(handler)
+                    .setMinApiLevel(Integer.parseInt(p[4]))
+                    .addLibraryFiles(Paths.get(p[1]))
+                    .addProgramFiles(Paths.get(p[2]))
+                    .setOutput(Paths.get(p[3]), OutputMode.DexIndexed);
+                for (String cpEntry : cp.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
+                    if (!cpEntry.isEmpty()) b.addClasspathFiles(Paths.get(cpEntry));
+                }
+                D8.run(b.build());
                 proto.println("OK");
             } catch (Throwable t) {
                 toolPs.flush();
@@ -572,10 +797,12 @@ impl KotlinDevCompiler {
         }
     }
 
-    /// Compiles ONLY `app.kt` and its generated `ExactEntry.kt` into `classes.dex` inside `dex_dir`.
+    /// Compiles `app.kt` alongside generated `ExactTypes.kt` and `ExactEntry.kt` into `classes.dex`
+    /// inside `dex_dir`.
     pub fn compile_dex(
         &mut self,
         app: &Path,
+        plans: &ContractPlans,
         min_api: u32,
         dex_dir: &Path,
     ) -> Result<(PathBuf, Vec<PathBuf>), String> {
@@ -588,17 +815,25 @@ impl KotlinDevCompiler {
         for dir in [&out_dir, dex_dir] {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+        let (types_src, entry_src, _) = render_kotlin_generated(app, plans, true)?;
+        let types_kt = out_dir.join("ExactTypes.kt");
         let entry_kt = out_dir.join("ExactEntry.kt");
-        write_changed(&entry_kt, ENTRY_KT)?;
+        write_changed(&types_kt, &types_src)?;
+        write_changed(&entry_kt, &entry_src)?;
         let app_jar = out_dir.join("app.jar");
-
-        let line = format!(
-            "{}\t{}\t{}\t{}\t{}\t{min_api}\t{}\t{}\n",
+        let cp = format!(
+            "{}{CP_SEP}{}{CP_SEP}{}",
             sdk_jar.display(),
             tools.stdlib_jar.display(),
+            self.android_jar.display()
+        );
+
+        let line = format!(
+            "{cp}\t{}\t{}\t{}\t{min_api}\t{}\t{}\t{}\n",
             self.android_jar.display(),
             app_jar.display(),
             dex_dir.display(),
+            types_kt.display(),
             source.display(),
             entry_kt.display()
         );

@@ -1353,7 +1353,9 @@ else
 
     set -- "$stage/app-classes.jar"
     if [ "$app_code_kotlin" = 1 ]; then
-        set -- "$@" "$app_code_work/kotlin/exact-app.jar" "$app_code_work/kotlin/app.jar"
+        for kjar in "$app_code_work/kotlin"/*.jar; do
+            [ ! -f "$kjar" ] || set -- "$@" "$kjar"
+        done
     fi
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)

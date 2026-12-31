@@ -8,7 +8,7 @@ import exact.app.Export
 import exact.app.Http
 import exact.app.Kept
 import exact.app.RawBytes
-import exact.app.Table
+import exact.app.RawTable
 import exact.app.Value
 import exact.app.awaitAll
 import exact.app.byteLength
@@ -92,7 +92,7 @@ class Notes(private val afterFailure: Boolean) : App {
         state.markClosing()
     }
 
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value {
+    override suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value {
         return when {
             source == "addNote" && args.size == 1 && tables.isEmpty() -> {
                 val title = args[0].text ?: throw ExactError.code("E_ARGUMENTS", source)

@@ -4,7 +4,7 @@ package exact.notes
 import exact.app.ExactError
 import exact.app.Http
 import exact.app.Kept
-import exact.app.Table
+import exact.app.RawTable
 import exact.app.Value
 import exact.app.async
 import exact.app.byteLength
@@ -42,7 +42,7 @@ internal suspend fun carelessPlatformCall(
     state: CarelessPlatformState,
     source: String,
     args: List<Value>,
-    tables: List<Table>,
+    tables: List<RawTable>,
 ): Value {
     return when (source) {
         "bg kept thread" -> {

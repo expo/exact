@@ -157,6 +157,7 @@ private class WorkItem(
     val tableBytes: ByteArray? = null,
     val answerHandle: Long? = null,
     val keptTable: Kept? = null,
+    val autoHold: PlatformAutoHold? = null,
 )
 
 private class ReplyEntry(val call: Long, val waiter: Waiter<Http.Reply>)
@@ -172,6 +173,7 @@ internal class Runtime(val shared: SharedState) {
     val dispatcher = LibraryDispatcher(shared)
 
     var currentTurn: Long = 0L
+    var afterFailure: Boolean = false
     var lastTurnJobCount: Int = 0
     var reopenRequested: Boolean = false
     var turnFailed: Boolean = false
@@ -348,7 +350,7 @@ internal class Runtime(val shared: SharedState) {
         app: App,
         source: String,
         args: List<Value>,
-        tables: List<Table>,
+        tables: List<RawTable>,
     ) {
         val state = CallState(id)
         calls[id] = state
@@ -394,6 +396,17 @@ internal class Runtime(val shared: SharedState) {
                                 ),
                                 answerHandle = value.kept.handle,
                                 keptTable = value.kept,
+                            )
+                            is Value.AutoHeldTable -> WorkItem(
+                                call = id,
+                                request = null,
+                                fields = mutableListOf(
+                                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
+                                    Value.Number(id.toDouble()),
+                                    Value.Number(value.hold.handle.toDouble()),
+                                ),
+                                answerHandle = value.hold.handle,
+                                autoHold = value.hold,
                             )
                             else -> WorkItem(
                                 call = id,
@@ -477,23 +490,30 @@ internal class Runtime(val shared: SharedState) {
     }
 
     internal fun deliverKept(handle: Long, ok: Boolean): Boolean {
-        val entry = keeping.remove(handle) ?: return false
-        if (ok) {
-            shared.addHolds(handle, entry.waiters.size)
-            for (waiter in entry.waiters) {
-                val kept = Kept(shared, handle, entry.length, entry.raw)
-                // If the waiter was already cancelled, close `kept` at once so its hold releases.
-                if (!waiter.resolve(Result.success(kept))) {
-                    kept.close()
+        val entry = keeping.remove(handle)
+        if (entry != null) {
+            if (ok) {
+                shared.addHolds(handle, entry.waiters.size)
+                for (waiter in entry.waiters) {
+                    val kept = Kept(shared, handle, entry.length, entry.raw)
+                    // If the waiter was already cancelled, close `kept` at once so its hold releases.
+                    if (!waiter.resolve(Result.success(kept))) {
+                        kept.close()
+                    }
                 }
+            } else {
+                val err = Result.failure<Kept>(
+                    ExactError("E_MEMORY", "Exact cannot keep another table")
+                )
+                for (waiter in entry.waiters) waiter.resolve(err)
             }
-        } else {
-            val err = Result.failure<Kept>(
-                ExactError("E_MEMORY", "Exact cannot keep another table")
-            )
-            for (waiter in entry.waiters) waiter.resolve(err)
+            return true
         }
-        return true
+        if (shared.consumeAutoKeepAck(handle)) {
+            if (!ok) turnFailed = true
+            return true
+        }
+        return false
     }
 
     private fun refuse(
@@ -561,6 +581,13 @@ internal class Runtime(val shared: SharedState) {
         val enforceBytes = PlatformLimits.enforceWasmByteLimit
         val maxBytes = PlatformLimits.maxBatchBytes
         val spare = 64
+
+        shared.pollAutoHolds()
+        val autoKeeps = shared.takePendingAutoKeeps()
+        for (handle in autoKeeps) {
+            appendControlRecord(Abi.WORK_KEEP, handle, recordsOut)
+            count++
+        }
 
         if (keeps.isNotEmpty()) {
             for (handle in keeps) {
@@ -694,6 +721,8 @@ internal class OpenSession(
      */
     fun turn(eventsReader: ByteReader, views: List<IncomingView>): Int {
         runtime.shared.beginTurn()
+        runtime.shared.pollAutoHolds()
+        val prevAfterFailure = pushAfterFailureFlag(runtime.afterFailure)
         try {
             val decoded = Value.decode(eventsReader) as? Value.List ?: run {
                 runtime.shared.endTurn()
@@ -724,7 +753,8 @@ internal class OpenSession(
             runtime.shared.endTurn()
             return 1
         } finally {
-            // Invalidate this turn's Table handles before returning and before any later close.
+            popAfterFailureFlag(prevAfterFailure)
+            // Invalidate this turn's RawTable handles before returning and before any later close.
             runtime.currentTurn++
         }
     }
@@ -761,9 +791,11 @@ internal class OpenSession(
             }
         }
 
-        // Wait for every thread started through `exact.app.thread`, then wait until no thread
-        // holds any `Kept` table (draining any continuations whose cleanup closes `Kept`).
+        // Wait for every thread started through `exact.app.thread`, then release GC-managed
+        // auto-holds (so unclosed Table<T> values never deadlock close), and wait until no thread
+        // holds any explicit `Kept` table.
         runtime.shared.joinAllThreads()
+        runtime.shared.releaseAllAutoHoldsOnClose()
         runtime.shared.waitForAllHoldsReleased { batch ->
             for (task in batch) {
                 try {
@@ -782,7 +814,13 @@ internal class OpenSession(
             Abi.EVENT_OPENED -> {
                 if (fields.size != 2) return false
                 val afterFailure = fields[1].bool ?: return false
-                app = makeApp(afterFailure)
+                runtime.afterFailure = afterFailure
+                val prev = pushAfterFailureFlag(afterFailure)
+                try {
+                    app = makeApp(afterFailure)
+                } finally {
+                    popAfterFailureFlag(prev)
+                }
                 true
             }
             Abi.EVENT_CALL -> {
@@ -792,13 +830,13 @@ internal class OpenSession(
                 val source = fields[2].text ?: return false
                 val args = (fields[3] as? Value.List)?.items ?: return false
                 val places = (fields[4] as? Value.List)?.items ?: return false
-                val tables = ArrayList<Table>(places.size)
+                val tables = ArrayList<RawTable>(places.size)
                 for (placeVal in places) {
                     val place = placeVal.wholeInt ?: return false
                     if (place < 0 || place >= views.size) return false
                     val view = views[place]
                     tables.add(
-                        Table(
+                        RawTable(
                             runtime = runtime,
                             turn = runtime.currentTurn,
                             handle = view.handle,
