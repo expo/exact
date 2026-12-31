@@ -169,7 +169,13 @@ impl Motion {
         let follows = timeline.and_then(|t| Follow::read(scene, companion, node, t));
         let [x, y, across, down] = style.translate.map(f64::from);
         let [wide, high] = style.scale.map(f64::from);
-        let transitions = style.transition.map(|text| Transitions::parse(&text));
+        let transitions = style.transition.map(|text| {
+            if companion.still_transitions() {
+                Ok(Transitions::initial())
+            } else {
+                Transitions::parse(&text)
+            }
+        });
         let list = |text: Option<String>| {
             let Some(text) = text else {
                 return Ok(Animations::NONE);

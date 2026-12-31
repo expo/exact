@@ -345,6 +345,9 @@ fn a_press_and_the_pointer_follow_the_box() {
     send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
     assert_eq!(window.text("log"), "in ");
     window.press(110, 60);
+    // A press outside ends the hover. Only a move enters the button again.
+    send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
+    assert_eq!(window.text("log"), "in out in ");
     window.press(180, 60);
     // A person pressed on the last frame, and the next one came first.
     let targets = window.display.targets();
@@ -615,6 +618,7 @@ fn a_page_whose_boxes_only_rest_has_no_player() {
         Rc::strong_count(&window.now) == 2
     };
     assert!(played(r#"scale=2 transition="scale 1s""#));
+    assert!(!played(r#"-exact-exit-animation="none""#));
     assert!(!played(r#"transform="skewX(5deg)" scale=(on ? 2 : 1)"#));
     assert!(!played(r#"scale=2 transition="none" animation="none""#));
 }
@@ -776,4 +780,97 @@ fn a_dialog_with_a_color_fades_whole() {
     window.wait(500.);
     let blue = pixel(&window.display, 200, 230) & 0xff;
     assert!(blue.abs_diff(behind / 2) <= 1, "{blue} over {behind}");
+}
+
+#[test]
+fn a_removed_button_leaves_only_its_picture() {
+    let source = format!(
+        r#"keyframes leave:
+  to opacity=0 translate="100px 0px"
+{}"#,
+        boxed(r#"-exact-exit-animation="leave 1s linear both""#)
+            .replace("      button id=", "      if !on:\n        button id=")
+    );
+    for reduced in [false, true] {
+        let mut window = Window::open(&source);
+        let watch = window.display.targets().watch();
+        window.display.reduce_motion(reduced, false).unwrap();
+        window.click("then");
+        assert!(!watch.tree().items.iter().any(|item| item.name == "Box"));
+        if !reduced {
+            window.wait(500.);
+            assert_eq!(window.text("ended"), "0");
+            let pink = pixel(&window.display, 160, 60);
+            assert!(matches!(pink, 0xff8080 | 0xff7f7f), "{pink:06x}");
+            window.press(160, 60);
+            assert_eq!(window.text("log"), "");
+            window.wait(500.);
+            assert_eq!(window.text("ended"), "1");
+            assert_eq!(window.due(), None);
+            assert_eq!(pixel(&window.display, 210, 60), 0xffffff);
+            window.click("turn");
+            window.click("turn");
+            window.wait(250.);
+            window.click("turn");
+            assert_eq!(pixel(&window.display, 120, 60), RED);
+            assert_ne!(pixel(&window.display, 150, 60), 0xffffff);
+            window.press(120, 60);
+            assert_eq!(window.text("log"), "hit ");
+            window.wait(750.);
+            assert_eq!(pixel(&window.display, 150, 60), 0xffffff);
+        } else {
+            assert_eq!(pixel(&window.display, 120, 60), 0xffffff);
+        }
+        assert_eq!(window.due(), None);
+    }
+}
+
+#[test]
+fn one_action_skips_only_its_transitions() {
+    let source =
+        boxed(r#"translate=(on ? "100px 0px" : "0px 0px") transition="translate 1s linear""#)
+            .replace(
+                "  action turnThen:",
+                "  action turnThen:\n    motion(transition=\"none\")",
+            );
+    let mut window = Window::open(&source);
+    window.click("then");
+    assert_eq!(pixel(&window.display, 220, 60), RED);
+    assert_eq!(window.text("ended"), "1");
+    assert_eq!(window.due(), None);
+    window.click("turn");
+    window.wait(500.);
+    assert_eq!(pixel(&window.display, 170, 60), RED);
+}
+
+#[test]
+fn the_outer_exit_holds_its_children_only_while_the_parent_stays() {
+    let source = r##"keyframes leave:
+  to translate="100px 50%" background-color="#0000ff"
+keyframes vanish:
+  to opacity=0
+component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    column width=400 height=400 background-color="white":
+      if step < 2:
+        column width=200:
+          if step == 0:
+            box width=100 height=40 background-color="#ff0000" -exact-exit-animation="leave 1s linear":
+              box width=100 height=20 background-color="#00ff00" -exact-exit-animation="vanish 100ms linear"
+          else:
+            box width=200 height=100 background-color="black"
+      button "Next" press=next testId="next" position="absolute" top=300
+"##;
+    let mut window = Window::open(source);
+    window.click("next");
+    window.wait(500.);
+    assert_eq!(pixel(&window.display, 25, 20), 0);
+    assert_eq!(pixel(&window.display, 125, 20), 0x00ff00);
+    assert_eq!(pixel(&window.display, 125, 40), 0x800080);
+    window.click("next");
+    assert_eq!(pixel(&window.display, 125, 20), 0xffffff);
+    assert_eq!(window.due(), None);
 }

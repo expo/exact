@@ -76,6 +76,7 @@ pub(super) const ANY: &[StyleId] = {
         TransformOrigin,
         Transition,
         Animation,
+        ExitAnimation,
         BorderWidthTop,
         BorderWidthRight,
         BorderWidthBottom,
@@ -356,7 +357,7 @@ impl Report<'_> {
             };
             return self.lists(b, site, |text| transition(text, on, uniform, changes));
         }
-        if style == StyleId::Animation {
+        if matches!(style, StyleId::Animation | StyleId::ExitAnimation) {
             if let AdmissionSite::NodeBinding(id, _) = site {
                 let node = self.plan.node(id);
                 let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
@@ -499,14 +500,17 @@ pub(super) fn fades_card(plan: &Plan, dialog: &NodesRow) -> bool {
 pub(super) fn moves(plan: &Plan, node: &NodesRow) -> bool {
     use Property::{Rotate, Scale, Translate};
     let mut found = false;
-    for b in node_bindings(plan, node).filter(|b| b.is_style(StyleId::Animation)) {
+    for b in node_bindings(plan, node)
+        .filter(|b| b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+    {
         binding_closed_values(plan, &b, |value| {
             let list = named_animations(plan, transition_text(&value)?)?;
-            found |= list.0.iter().any(|a| {
-                a.keyframes.transforms().next().is_some()
-                    || (a.keyframes.properties().iter())
-                        .any(|p| matches!(p, Rotate | Scale | Translate))
-            });
+            found |= b.is_style(StyleId::ExitAnimation) && !list.0.is_empty()
+                || list.0.iter().any(|a| {
+                    a.keyframes.transforms().next().is_some()
+                        || (a.keyframes.properties().iter())
+                            .any(|p| matches!(p, Rotate | Scale | Translate))
+                });
             Some(())
         });
     }

@@ -29,7 +29,12 @@ const SLOTS: [Property; 5] = [
     Property::BackgroundColor,
 ];
 
+#[cfg(feature = "motion-ends")]
+pub(crate) mod exits;
+
 pub struct Motion {
+    #[cfg(feature = "motion-ends")]
+    exits: Option<Box<exits::Exits>>,
     engine: Engine,
     /// The transitions of each declaration that has some. `None` follows the state.
     declared: HashMap<u32, Option<Transitions>>,
@@ -72,7 +77,14 @@ pub(super) fn moves(style: StyleId) -> bool {
     use StyleId::{Animation, Rotate, Scale, Transform, Transition, Translate, TranslatePercent};
     matches!(
         style,
-        Translate | TranslatePercent | Scale | Rotate | Transform | Transition | Animation
+        Translate
+            | TranslatePercent
+            | Scale
+            | Rotate
+            | Transform
+            | Transition
+            | Animation
+            | StyleId::ExitAnimation
     )
 }
 
@@ -135,6 +147,12 @@ impl Motion {
         }
         Ok(Some(Self {
             engine: Engine::new(),
+            #[cfg(feature = "motion-ends")]
+            exits: plan
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::ExitAnimation))
+                .then(Box::default),
             declared,
             listed,
             turns,
@@ -168,6 +186,8 @@ impl Motion {
         let next = self.engine.next_change().into_iter().chain(lists);
         #[cfg(feature = "motion-ends")]
         let next = next.chain(self.ends.as_ref().and_then(|e| e.next(&self.engine)));
+        #[cfg(feature = "motion-ends")]
+        let next = next.chain(self.exits.as_ref().and_then(|e| e.next()));
         next.reduce(f64::min).map(|at| at * 1000.)
     }
 
@@ -249,6 +269,10 @@ impl Motion {
         density: (f32, f32),
     ) -> Result<bool, String> {
         let refused = |why| format!("motion: {why:?}");
+        #[cfg(feature = "motion-ends")]
+        let leaving = self.leave(&host.snapshot, host.engine.plan(), density)?;
+        #[cfg(not(feature = "motion-ends"))]
+        let leaving = false;
         let mut effects = HashMap::with_capacity(self.effects.len());
         let mut nodes = HashMap::with_capacity(self.nodes.len());
         let mut rest = host.snapshot.roots().to_vec();
@@ -278,7 +302,11 @@ impl Motion {
                 .then(|| host.engine.painted_style(id, StyleId::Animation))
                 .flatten();
             let turns = written.and_then(|v| self.turns.get(transition_text(&v)?).cloned());
-            let listed = self.listed.contains(&declaration) || turns.is_some();
+            #[cfg(feature = "motion-ends")]
+            let has_exit = self.exits.is_some() && exits::name(&host.companion, id).is_some();
+            #[cfg(not(feature = "motion-ends"))]
+            let has_exit = false;
+            let listed = has_exit || self.listed.contains(&declaration) || turns.is_some();
             let list = match paint.transform_list {
                 Some(list) => TransformList::parse(&list.text)
                     .ok_or_else(|| format!("motion: cannot read transform {:?}", list.text))
@@ -295,6 +323,7 @@ impl Motion {
             let same = before.is_some_and(|(_, held)| calculation.stays(*held));
             nodes.insert(id, (generation, calculation));
             let transitions = match transitions {
+                Some(_) if host.companion.still_transitions() => Transitions::initial(),
                 Some(Some(fixed)) => fixed.clone(),
                 Some(None) => host
                     .engine
@@ -373,35 +402,20 @@ impl Motion {
                     ends.change(key, played, after);
                 }
             }
-            let sample = |property| self.engine.sampled_value(key, property).unwrap_or_default();
-            let at = sample(Property::Translate);
-            let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
-            let scale = sample(Property::Scale);
-            let shift = [at.x + at.z * width / 100., at.y + at.w * height / 100.];
-            let degrees = sample(Property::Rotate).x;
-            let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0. && list.is_none();
-            let whole = steps(shift, density).filter(|_| upright);
-            let pose = || {
-                Pose(exact_core_engine::compose_pose(
-                    shift,
-                    degrees,
-                    [scale.x, scale.y],
-                    exact_core_engine::pose_origin(&paint, size),
-                    list,
-                ))
-            };
-            let [dx, dy] = whole.unwrap_or_default();
-            let effect = Effect {
-                dx,
-                dy,
-                pose: whole.is_none().then(pose),
-                background: (shown != fill).then_some(shown),
-                opacity: Some(sample(Property::Opacity).x as f32),
-            };
+            let origin = exact_core_engine::pose_origin(&paint, size);
+            let effect = sample_effect(&self.engine, key, size, origin, fill, list, density);
+            #[cfg(feature = "motion-ends")]
+            if let Some(exits) = self.exits.as_mut().filter(|_| has_exit) {
+                exits.remember(key, origin, size, fill);
+            }
             effects.insert(id, effect);
         }
         for (&id, &(generation, _)) in &self.nodes {
             if nodes.get(&id).is_none_or(|(held, _)| *held != generation) {
+                #[cfg(feature = "motion-ends")]
+                if self.leaving().iter().any(|l| l.key == key(id, generation)) {
+                    continue;
+                }
                 self.engine.remove(key(id, generation));
                 self.lists.remove(&key(id, generation));
                 #[cfg(feature = "motion-ends")]
@@ -418,7 +432,11 @@ impl Motion {
             }
         }
         self.nodes = nodes;
-        let moved = effects != self.effects;
+        #[cfg(feature = "motion-ends")]
+        if let Some(exits) = &mut self.exits {
+            exits.save(&host.snapshot, &host.companion, &effects);
+        }
+        let moved = leaving || effects != self.effects;
         self.effects = effects;
         Ok(moved)
     }
@@ -426,5 +444,42 @@ impl Motion {
     #[cfg(feature = "motion-ends")]
     fn tracks(&self, key: u64) -> Vec<super::motion_ends::Track> {
         tracks(&self.engine, key, &SLOTS, self.lists.get(&key))
+    }
+}
+
+fn sample_effect(
+    engine: &Engine,
+    key: u64,
+    size: [f32; 2],
+    origin: [f64; 2],
+    fill: u32,
+    list: Option<exact_motion::transform::Affine>,
+    density: (f32, f32),
+) -> Effect {
+    let [width, height] = size.map(f64::from);
+    let sample = |property| engine.sampled_value(key, property).unwrap_or_default();
+    let at = sample(Property::Translate);
+    let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
+    let scale = sample(Property::Scale);
+    let shift = [at.x + at.z * width / 100., at.y + at.w * height / 100.];
+    let degrees = sample(Property::Rotate).x;
+    let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0. && list.is_none();
+    let whole = steps(shift, density).filter(|_| upright);
+    let pose = || {
+        Pose(exact_core_engine::compose_pose(
+            shift,
+            degrees,
+            [scale.x, scale.y],
+            origin,
+            list,
+        ))
+    };
+    let [dx, dy] = whole.unwrap_or_default();
+    Effect {
+        dx,
+        dy,
+        pose: whole.is_none().then(pose),
+        background: (shown != fill).then_some(shown),
+        opacity: Some(sample(Property::Opacity).x as f32),
     }
 }

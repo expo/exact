@@ -1053,6 +1053,8 @@ pub(super) fn project<const MOTION: bool>(
         },
         batch.then_some(&mut *fills),
         &|id| effects.get(id),
+        #[cfg(feature = "motion-ends")]
+        &[],
         None,
         Default::default(),
     );

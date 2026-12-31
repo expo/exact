@@ -577,7 +577,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             effect
         };
-        let plain = effects.is_none();
+        #[cfg(feature = "motion")]
+        let player = motion.as_ref().map(|m| &m.motion);
+        #[cfg(not(feature = "motion"))]
+        let player = None;
+        let plain = effects.is_none() && player.is_none();
         #[cfg(feature = "scales")]
         let plain = plain && !scales;
         #[cfg(feature = "dialog-blur")]
@@ -612,11 +616,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
                 forms.paint_fields(host, &mut labels.fields);
-                let mut painted = host.stage_native_layers::<HARDWARE>(
+                let mut painted = host.stage_presented_layers::<HARDWARE>(
                     pixels,
                     labels,
                     Some(&mut commands),
                     effect,
+                    player,
                 );
                 labels.ground.end(&mut painted.frame);
                 #[cfg(all(windows, feature = "uniform"))]
@@ -633,7 +638,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 )
             }
             _ if !plain => (
-                host.stage_native_layers::<HARDWARE>(
+                host.stage_presented_layers::<HARDWARE>(
                     pixels,
                     &mut Bitmap {
                         grid: Grid::ONE,
@@ -642,6 +647,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     },
                     batch.is_some().then_some(&mut commands),
                     effect,
+                    player,
                 ),
                 TextLayer::default(),
             ),

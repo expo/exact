@@ -291,6 +291,7 @@ const POINTER: &[EventKind] = &[
 const KEYED: (&str, u64) = ("scrollIntoView", 7);
 
 const COMMANDS: &[(&str, u64)] = &[
+    ("motion", 1),
     ("focus", 0),
     ("focus", 1),
     ("setSelectionRange", 3),
@@ -646,7 +647,7 @@ impl Report<'_> {
                 } else {
                     "that does not contain it"
                 };
-                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform` or the `animation` that changes them to a box {where_to}."), Some(site));
+                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform`, `animation` or `-exact-exit-animation` to a box {where_to}."), Some(site));
             }
         }
         if literal(self.plan, node, PropId::SemanticTag) == Some("dialog")
@@ -1195,7 +1196,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
-                false if name == "motion" => exact_core_link::MOTION_REPAIR.into(),
                 false => {
                     let repair = exact_core_plan::lists::repair_for(&format!("command.{name}"));
                     let repair = repair.map(|text| format!(" {text}.")).unwrap_or_default();

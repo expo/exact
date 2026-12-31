@@ -385,6 +385,8 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         &mut |_, _, _| false,
         quads,
         &|_| Effect::default(),
+        #[cfg(feature = "motion-ends")]
+        &[],
         reuse,
         None,
     );
@@ -545,6 +547,8 @@ fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Na
         native,
         None,
         &|_| Effect::default(),
+        #[cfg(feature = "motion-ends")]
+        &[],
         None,
         surface,
     )
@@ -702,6 +706,7 @@ fn node<'scene, const HARDWARE: bool>(
     batch: &mut Option<&mut Vec<Quad>>,
     index: &std::cell::OnceCell<paint_scene::Index<'scene>>,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'scene Paint>),
+    #[cfg(feature = "motion-ends")] exits: &[crate::host::motion::exits::Leaving],
     previous: Option<&Painted>,
 ) {
     let snapshot = view.snapshot;
@@ -1150,9 +1155,13 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
     }
+    #[cfg(feature = "motion-ends")]
+    let leaving = exits.iter().any(|l| l.parent == id);
+    #[cfg(not(feature = "motion-ends"))]
+    let leaving = false;
     if !kind.drawn_by_role()
         && !composed
-        && (!item.children.is_empty() || record.flags & flag::SCROLLS != 0)
+        && (leaving || !item.children.is_empty() || record.flags & flag::SCROLLS != 0)
     {
         let mut below = Inherited {
             palette,
@@ -1277,8 +1286,26 @@ fn node<'scene, const HARDWARE: bool>(
                 continue;
             };
             node::<HARDWARE>(
-                view, out, child, from, false, navigation, native, batch, index, sample, None,
+                view,
+                out,
+                child,
+                from,
+                false,
+                navigation,
+                native,
+                batch,
+                index,
+                sample,
+                #[cfg(feature = "motion-ends")]
+                exits,
+                None,
             );
+        }
+        #[cfg(feature = "motion-ends")]
+        if leaving {
+            for l in exits.iter().filter(|l| l.parent == id) {
+                draw_exit::<HARDWARE>(view, out, l, below, native, batch);
+            }
         }
         #[cfg(feature = "poses")]
         if let Some(targets) = rounded {

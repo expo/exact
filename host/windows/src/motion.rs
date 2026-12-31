@@ -15,7 +15,7 @@ use std::{
 const EARLIER: usize = 16;
 
 pub(crate) struct Player {
-    motion: Motion,
+    pub(crate) motion: Motion,
     /// Milliseconds since the window opened.
     clock: Box<dyn Fn() -> f64>,
     /// The time of the last sample.
@@ -41,7 +41,9 @@ impl Player {
     /// Nothing for a page in which nothing plays. Its boxes rest where [`Host::pose`] says.
     pub fn of(plan: &exact_plan::Plan) -> Result<Option<Box<Self>>, String> {
         let plays = |b: exact_plan::BindingsRow| {
-            let listed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
+            let listed = b.is_style(StyleId::Transition)
+                || b.is_style(StyleId::Animation)
+                || b.is_style(StyleId::ExitAnimation);
             let fixed = || literal_value(plan, &b);
             listed && fixed().is_none_or(|v| transition_text(&v) != Some("none"))
         };

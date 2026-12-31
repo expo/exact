@@ -78,7 +78,7 @@ fn lift<const HARDWARE: bool>(
 }
 
 impl Painted {
-    fn empty(frame: Frame) -> Self {
+    pub(super) fn empty(frame: Frame) -> Self {
         Self {
             frame,
             controls: Vec::new(),
@@ -118,6 +118,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     native: &mut impl Native,
     mut batch: Option<&mut Vec<Quad>>,
     effect: &impl Fn(u32) -> Effect,
+    #[cfg(feature = "motion-ends")] exits: &[crate::host::motion::exits::Leaving],
     previous: Option<&Painted>,
     presentation: Option<Surface>,
 ) -> Painted {
@@ -226,7 +227,18 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     lift::<HARDWARE>(&mut out.frame, &[], &mut batch, native);
     for &root in scene.roots() {
         node::<HARDWARE>(
-            view, &mut out, root, main_from, false, navigation, native, &mut batch, &index, sample,
+            view,
+            &mut out,
+            root,
+            main_from,
+            false,
+            navigation,
+            native,
+            &mut batch,
+            &index,
+            sample,
+            #[cfg(feature = "motion-ends")]
+            exits,
             previous,
         );
     }
@@ -273,6 +285,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                     &mut batch,
                     &index,
                     sample,
+                    #[cfg(feature = "motion-ends")]
+                    exits,
                     None,
                 );
             } else if native.separates_sidebar() {
@@ -297,6 +311,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                     &mut None,
                     &index,
                     sample,
+                    #[cfg(feature = "motion-ends")]
+                    exits,
                     None,
                 );
                 native.set_sidebar(false);
@@ -377,8 +393,19 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                         ..whole
                     };
                     node::<HARDWARE>(
-                        view, &mut out, id, from, true, navigation, native, &mut batch, &index,
-                        sample, None,
+                        view,
+                        &mut out,
+                        id,
+                        from,
+                        true,
+                        navigation,
+                        native,
+                        &mut batch,
+                        &index,
+                        sample,
+                        #[cfg(feature = "motion-ends")]
+                        exits,
+                        None,
                     );
                 }
                 continue;
@@ -400,7 +427,19 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             ..whole
         };
         node::<HARDWARE>(
-            view, &mut out, id, from, true, navigation, native, &mut batch, &index, sample, None,
+            view,
+            &mut out,
+            id,
+            from,
+            true,
+            navigation,
+            native,
+            &mut batch,
+            &index,
+            sample,
+            #[cfg(feature = "motion-ends")]
+            exits,
+            None,
         );
     }
     if native.records() {
@@ -419,4 +458,48 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         out.frame.materialize();
     }
     out
+}
+
+#[cfg(feature = "motion-ends")]
+pub(super) fn draw_exit<const HARDWARE: bool>(
+    view: &View<'_>,
+    out: &mut Painted,
+    l: &crate::host::motion::exits::Leaving,
+    below: Inherited,
+    native: &mut impl Native,
+    batch: &mut Option<&mut Vec<Quad>>,
+) {
+    let picture = &l.picture;
+    let old = View {
+        snapshot: &picture.scene,
+        companion: &picture.companion,
+        focus: None,
+        caret: None,
+        menus: None,
+        ..*view
+    };
+    let mut sample = |node| {
+        let effect = if node == l.id {
+            l.effect
+        } else {
+            picture.effects.get(&node).copied().unwrap_or_default()
+        };
+        (effect, old.snapshot.row::<Paint>(node).map(|r| &r.0))
+    };
+    let mut scratch = Painted::empty(std::mem::replace(&mut out.frame, Frame::new(0, 0, 0)));
+    node::<HARDWARE>(
+        &old,
+        &mut scratch,
+        l.id,
+        below,
+        false,
+        &Navigation::default(),
+        native,
+        batch,
+        &Default::default(),
+        &mut sample,
+        &[],
+        None,
+    );
+    out.frame = scratch.frame;
 }
