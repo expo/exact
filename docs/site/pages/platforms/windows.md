@@ -392,6 +392,7 @@ component App:
 - While the app runs, it shows the toast itself, and a click works as above.
 - After the app has closed, [Windows shows the toast](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled) five seconds after its time. A click on it does nothing, so say in the title what to do.
 - Windows drops a toast if the computer was off for more than five minutes after its time. The app shows it at its next start, one with `daily` once.
+- If the computer slept through the time while the app was closed, the app cannot tell whether Windows showed the toast. It does not show it again unless the person has signed in since.
 - `daily` follows the clock of the computer through daylight saving time and a new time zone. While the app is closed, Windows keeps the instants it was given, so a new time zone counts from the next start.
 - Windows gets the next 30 days of a `daily` reminder at each start and after each day that the app runs. After 30 days without a start, the toasts stop.
 - Deleting the app's folder does not stop the toasts that Windows holds. Offer a button that cancels them, as above.

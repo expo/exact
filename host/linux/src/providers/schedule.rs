@@ -149,9 +149,9 @@ fn instant(day: i64, time: i64, clock: &impl Clock) -> i64 {
     }
 }
 
-/// The arguments of the call, the time up to which the reminder has been shown, and the last time
-/// that the system holds.
-type Row = (Fields, i64, i64);
+/// The arguments of the call, the time up to which the reminder has been shown, and the first and
+/// last time that the system holds.
+type Row = (Fields, i64, [i64; 2]);
 type Rows = BTreeMap<String, Row>;
 
 /// The waiting reminders of the app. Its other processes wait for the lock.
@@ -238,7 +238,7 @@ impl<S: System, C: Clock> Timed<S, C> {
                 "Unavailable: {MAX_WAITING} reminders wait for their time. Cancel one first."
             ));
         }
-        let mut row = (args.clone(), now, 0);
+        let mut row = (args.clone(), now, [0; 2]);
         self.held.remove(id);
         // The app can close as soon as the call returns, before the worker wakes again.
         self.hand_over(ctx, id, &mut row, now);
@@ -293,27 +293,26 @@ impl<S: System, C: Clock> Timed<S, C> {
         });
         // Saved first, so that a full disk does not show a reminder again every minute.
         store.save()?;
-        let mut failed = Vec::new();
-        for (id, at, mut row) in due {
-            let held = at <= row.2;
+        let mut failed = false;
+        for (id, at, row) in due {
+            let held = row.2[0] <= at && at <= row.2[1];
             if held && !self.system.take(ctx, &id, at, now, at >= self.started) {
                 continue;
             }
             match self.reminders.invoke(ctx, local::SCHEDULE, &row.0) {
                 Err(e) if !e.starts_with("PermissionDenied") => {
                     self.report(e);
-                    row.2 = 0;
-                    store.rows.insert(id.clone(), row);
-                    failed.push(id);
+                    store.rows.insert(id, row);
+                    failed = true;
                 }
                 _ => {}
             }
         }
-        if failed.is_empty() {
+        if !failed {
             self.reported = None;
         }
         self.held.retain(|id, _| store.rows.contains_key(id));
-        for (id, row) in store.rows.iter_mut().filter(|(id, _)| !failed.contains(id)) {
+        for (id, row) in &mut store.rows {
             self.hand_over(ctx, id, row, now);
         }
         store.save()?;
@@ -321,7 +320,7 @@ impl<S: System, C: Clock> Timed<S, C> {
             let time = Time::read(&row.0).ok()??;
             time.next(now, 1, &self.clock).first().copied()
         });
-        let retry = (!failed.is_empty()).then(|| now + self.clock.rest().as_millis() as i64);
+        let retry = failed.then(|| now + self.clock.rest().as_millis() as i64);
         Ok(times.chain(retry).min())
     }
 
@@ -340,13 +339,13 @@ impl<S: System, C: Clock> Timed<S, C> {
         }
         match self.system.set(ctx, id, &row.0, &times) {
             Ok(()) => {
-                row.2 = times.last().copied().unwrap_or(0);
+                row.2 = [times.first(), times.last()].map(|at| at.copied().unwrap_or(0));
                 self.held.insert(id.into(), times);
             }
             Err(e) => {
                 self.report(e);
                 self.held.remove(id);
-                row.2 = 0;
+                row.2 = [0; 2];
             }
         }
     }

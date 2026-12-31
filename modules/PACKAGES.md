@@ -3682,7 +3682,7 @@ until any window or a later run of the app calls `cancelLocal` with its id or
   after a restart of the computer, let the person
   [open the app at login](../docs/site/pages/platforms/linux.md#open-at-login).
 - Windows holds the next 30 days of a reminder with `daily`, and a run of the app
-  adds the days after them. If nobody was signed in when a reminder came due, it shows at
+  adds the days after them. If the computer was off when a reminder came due, it shows at
   the next start of the app. [Show a reminder](../docs/site/pages/platforms/windows.md#remind-at-a-set-time)
   says what a click does.
 - An app on Linux or Windows can have 128 reminders that wait. Another one fails with
