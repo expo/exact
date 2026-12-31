@@ -56,11 +56,12 @@ scene=$(scene_dir)
 cp "$scene/Scene.h" "$scene/Scene.swift" target/score.plan "$trial/project.yml" target/tvos/
 xcodegen generate --spec target/tvos/project.yml
 xcodebuild -project target/tvos/Score.xcodeproj -scheme Score -destination "id=$TV" \
-  -derivedDataPath target/tvos/build test
+  -derivedDataPath target/tvos/build build
+xcrun simctl install "$TV" target/tvos/build/Build/Products/Debug-appletvsimulator/Score.app
 xcrun simctl launch "$TV" org.exact.trial.score
 ```
 
-The UI test reads the drawable size and frame counter from the mounted view. It presses Right and Select, checks the score, leaves with Menu and returns to the same game.
+To run the UI test, repeat the `xcodebuild` command with `test` in place of the final `build`. The test reads the drawable size and frame counter from the mounted view. It presses Right and Select, checks the score, leaves with Menu and returns to the same game.
 
 ## Launch just the scorekeeper on a simulator
 
