@@ -31,8 +31,10 @@ pub fn verify(given: &Request) -> Outcome {
         Err(refusal) => return Outcome::refused(vec![refusal]),
     };
     let only = request.string("target");
-    if let Some(out) = super::check::configured(request, "app.contract", false, only) {
+    if let Some(mut out) = super::check::configured(request, "app.contract", false, only) {
         if out.result["ok"] != true {
+            let entry = request.cwd.join("app.contract");
+            super::check::shapes::explain(&request.cwd, &entry, only, &mut out.findings);
             return Outcome::refused(out.findings);
         }
     }

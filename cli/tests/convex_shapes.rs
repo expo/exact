@@ -623,3 +623,342 @@ fn an_error_after_a_wide_letter_has_its_place() {
     let range = found.findings.iter().find(refused).unwrap().range.as_ref();
     assert!(ts[range.unwrap().start..].starts_with("tasks = "));
 }
+
+/// An app whose `Board` and whose root both read a list, with `api` as its backend.
+fn two_lists(shape: &str, sources: [&str; 2], api: &str) -> TempDir {
+    let ts = guide("Let Exact write the shapes", "app.ts");
+    let (head, _) = ts.split_once("export const tasks").unwrap();
+    let ts = format!(
+        "{head}export const tasks = () => client.live(api.tasks.list, {{}})\n\
+         export const done = () => client.live(api.tasks.done, {{}})\n"
+    );
+    let [first, second] = sources;
+    let contract = format!(
+        "{shape}component App:\n  resource list = {first}() as shape Task[] else empty()\n  \
+         resource old = {second}() as shape Task[] else empty()\n  view:\n    column:\n      \
+         for task in list key=task._id:\n        text task.text\n"
+    );
+    app(&ts, &contract, r#""tasks","done""#, api)
+}
+
+/// The backend of `two_lists`, with the fields of each answer.
+fn lists(tasks: &str, done: &str) -> String {
+    format!(
+        "tasks: {{\n  list: F<\"query\", \"public\", {{}}, {{ _id: string; text: string{tasks} }}[]>\n  \
+         done: F<\"query\", \"public\", {{}}, {{ _id: string; text: string{done} }}[]>\n}}"
+    )
+}
+
+const TASK: &str = "type Task = { _id: string, text: string, open: bool }\n\n";
+
+#[test]
+fn every_command_explains_a_shape_as_the_check_does() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let tests = "test \"first\":\n  tap \"Add\"\n\ntest \"second\":\n  tap \"Add\"\n";
+    let renamed = TASKS.replacen("text: string", "title: string", 1);
+    let commands = [
+        "build web",
+        "build ios --plan",
+        "build ios --sdk simulator",
+        "build macos",
+        "dev web --once",
+        "dev ios --once",
+        "test",
+        "test app.test.contract --target web --target ios",
+        "verify",
+    ];
+    for (contract, api) in [
+        (guide.to_owned(), renamed.as_str()),
+        (component(guide), TASKS),
+    ] {
+        for command in commands {
+            let app = tasks(&contract);
+            backend(&app, api);
+            fs::write(app.path().join("app.test.contract"), tests).unwrap();
+            let checked = check(&app);
+            let named: Vec<_> = checked.findings.iter().map(|d| &d.message).collect();
+            let args: Vec<String> = command.split(' ').map(Into::into).collect();
+            let found = exact_cli::run(&args, app.path());
+            let said = said(&found);
+            assert_eq!(found.verdict, Verdict::Findings, "{command}: {said}");
+            assert!(!said.contains("TypeScript type check"), "{command}: {said}");
+            // `exact test` stops at the first error of a contract.
+            let first = named[0].split(" [type-").next().unwrap();
+            assert!(said.contains(first), "{command}: {said}");
+            assert_eq!(fix(&app, &found), fix_of(&contract, api), "{command}");
+        }
+    }
+}
+
+/// What `exact check` and `exact fix` make of `contract`.
+fn fix_of(contract: &str, api: &str) -> String {
+    let app = tasks(contract);
+    backend(&app, api);
+    fix(&app, &check(&app))
+}
+
+#[test]
+fn a_test_names_the_shapes_of_the_app_in_another_folder() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let app = tasks(guide);
+    backend(&app, &TASKS.replacen("text: string", "title: string", 1));
+    let test = "test \"adds\":\n  tap \"Add\"\n";
+    fs::write(app.path().join("app.test.contract"), test).unwrap();
+    let above = app.path().parent().unwrap();
+    let folder = app.path().file_name().unwrap().to_str().unwrap();
+    let file = format!("{folder}/app.test.contract");
+    let found = exact_cli::run(&["test".into(), file], above);
+    assert!(
+        said(&found).starts_with("`Task` is old."),
+        "{}",
+        said(&found)
+    );
+    let range = found.findings[0].range.as_ref().unwrap();
+    assert_eq!(range.file, format!("{folder}/app.contract"));
+}
+
+#[test]
+fn a_build_that_fails_for_another_reason_names_no_shape() {
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let app = tasks(guide);
+    backend(&app, &TASKS.replacen("text: string", "title: string", 1));
+    let args = ["build", "web", "--installer-identity", "x"].map(String::from);
+    let found = exact_cli::run(&args, app.path());
+    assert_ne!(found.verdict, Verdict::Pass);
+    assert!(!said(&found).contains("is old"), "{}", said(&found));
+}
+
+#[test]
+fn functions_that_change_together_are_named_together() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let api = lists("; done: \"no\"", "; done: \"yes\"; by?: string");
+    let app = two_lists(TASK, ["tasks", "done"], &api);
+    let found = check(&app);
+    assert_eq!(
+        said(&found),
+        "`Task` is old. In what `tasks` and `done` answer, `open` is gone, `done` is new, as `done: enum<\"no\", \"yes\">`, `by` is new, as `by: string? = none`."
+    );
+    fix(&app, &found);
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+}
+
+#[test]
+fn functions_that_need_different_fields_are_both_named() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let api = lists("; open: boolean", "; open: string");
+    for sources in [["tasks", "done"], ["done", "tasks"]] {
+        let app = two_lists(TASK, sources, &api);
+        let found = check(&app);
+        let ty = |name| if name == "tasks" { "bool" } else { "string" };
+        let [a, b] = sources;
+        assert_eq!(
+            said(&found),
+            format!(
+                "One `Task` cannot fit `{a}` and `{b}`. `open` is `{}` in what `{a}` answers and `{}` in what `{b}` answers. Give one of them a shape of its own.",
+                ty(a),
+                ty(b)
+            )
+        );
+        assert!(found.findings[0].fixes.is_empty());
+    }
+    // A shape that is still to be written has the same answer, and following it helps.
+    let app = two_lists("", ["tasks", "done"], &api);
+    let found = check(&app);
+    assert!(
+        said(&found).contains("One `Task` cannot fit `tasks` and `done`."),
+        "{}",
+        said(&found)
+    );
+    assert!(found.findings.iter().all(|d| d.fixes.is_empty()));
+    let contract = fs::read_to_string(app.path().join("app.contract")).unwrap();
+    let apart = contract.replace("done() as shape Task[]", "done() as shape DoneTask[]");
+    fs::write(app.path().join("app.contract"), apart).unwrap();
+    let written = fix(&app, &check(&app));
+    assert!(written.contains("type DoneTask = {"), "{written}");
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+}
+
+#[test]
+fn a_field_that_one_function_lacks_is_named() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = two_lists(TASK, ["tasks", "done"], &lists("; open: boolean", ""));
+    let found = said(&check(&app));
+    assert!(
+        found.contains("`open` is in what `tasks` answers, but not in what `done` answers."),
+        "{found}"
+    );
+    // The checker refuses a new field that the shape lacks, so it cannot be left out either.
+    let more = lists("; open: boolean; due: number", "; open: boolean");
+    let app = two_lists(TASK, ["tasks", "done"], &more);
+    let found = check(&app);
+    assert!(
+        said(&found).contains("`due` is in what `tasks` answers, but not in what `done` answers."),
+        "{}",
+        said(&found)
+    );
+    assert!(found.findings[0].fixes.is_empty());
+}
+
+#[test]
+fn an_argument_that_needs_more_than_an_answer_has_is_named() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let contract = guide
+        .replace(
+            "  action water:",
+            "  action save(task: Task):\n    send added = add(task)\n  action water:",
+        )
+        .replace(
+            "add(NewTask(text=\"Water the plants\", kind=\"home\"))",
+            "add(first(list))",
+        )
+        .replace("  action water:\n    send added = add(first(list))\n", "")
+        .replace(
+            "button \"Add\" press=water",
+            "for task in list key=task._id:\n          button \"Save\" press=save(task)",
+        );
+    let app = tasks(&contract);
+    backend(
+        &app,
+        &TASKS.replacen("task: { kind", "task: { note: string; kind", 1),
+    );
+    let found = said(&check(&app));
+    assert!(
+        found.contains("One `Task` cannot fit `tasks` and `add`. `note` is in what `add` takes, but not in what `tasks` answers."),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_type_that_several_files_miss_is_declared_once() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let body = component(guide("Let Exact write the shapes", "app.contract"));
+    let body = body.replace(
+        "        button",
+        "        Board()\n        Card()\n        button",
+    );
+    let part = |name: &str| {
+        format!("component {name}:\n  resource other = tasks() as shape Task[] else empty()\n  view:\n    column:\n      for task in other key=task._id:\n        text task.text\n")
+    };
+    let app = tasks(&format!(
+        "use Board from \"./board.contract\"\nuse Card from \"./card.contract\"\n{body}"
+    ));
+    let write = |name: &str, text: String| fs::write(app.path().join(name), text).unwrap();
+    write("board.contract", part("Board"));
+    write("card.contract", part("Card"));
+    let found = check(&app);
+    // The errors that follow from the missing type have the fix too, such as that of the loop.
+    assert!(
+        said(&found).contains("[type-each-list]"),
+        "{}",
+        said(&found)
+    );
+    let written = fix(&app, &found);
+    let read = |name: &str| fs::read_to_string(app.path().join(name)).unwrap();
+    let all = [written, read("board.contract"), read("card.contract")].concat();
+    assert_eq!(all.matches("type Task = {").count(), 1, "{all}");
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}{all}", said(&after));
+}
+
+#[test]
+fn a_missing_type_of_an_imported_shape_repairs_the_whole_app() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let (task, rest) = guide.split_once("type NewTask").unwrap();
+    let app = tasks(&format!(
+        "use Task from \"./types.contract\"\n\ntype NewTask{rest}"
+    ));
+    let task = task.replace("  done: bool,", "  done: bool,\n  owner: Owner,");
+    fs::write(app.path().join("types.contract"), task).unwrap();
+    let owner = "done: boolean; owner: { name: string }";
+    backend(&app, &TASKS.replacen("done: boolean", owner, 1));
+    fix(&app, &check(&app));
+    let types = fs::read_to_string(app.path().join("types.contract")).unwrap();
+    assert!(types.contains("type Owner = { name: string }"), "{types}");
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+}
+
+/// Ends the server also when the test fails.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_running_dev_server_names_the_field_after_a_backend_change() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = tasks(guide("Let Exact write the shapes", "app.contract"));
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_exact"));
+    server
+        .args(["dev", "--no-interactive", "--port", "0"])
+        .current_dir(app.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut server = Server(server.spawn().unwrap());
+    let (send, lines) = std::sync::mpsc::channel();
+    let output = BufReader::new(server.0.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        output
+            .lines()
+            .map_while(Result::ok)
+            .try_for_each(|line| send.send(line))
+    });
+    let wait = |text: &str| {
+        let mut read = String::new();
+        while !read.contains(text) {
+            let line = lines.recv_timeout(std::time::Duration::from_secs(60));
+            read += &(line.unwrap_or_else(|e| panic!("{e} for {text:?} after {read}")) + "\n");
+        }
+        read
+    };
+    let serving = wait("serving http://");
+    let address = serving.split_once("http://").unwrap().1;
+    let address = address.split(['/', '\n']).next().unwrap().to_owned();
+    wait("built (");
+    backend(&app, &TASKS.replacen("text: string", "title: string", 1));
+    let old = "`Task` is old. In what `tasks` answers, `text` is now `title: string`.";
+    let read = wait(old);
+    assert!(!read.contains("TypeScript type check"), "{read}");
+    // An open page shows the same.
+    let mut page = std::net::TcpStream::connect(&address).unwrap();
+    write!(
+        page,
+        "GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut body = String::new();
+    page.read_to_string(&mut body).unwrap();
+    assert!(body.contains("is old. In what"), "{body}");
+    backend(&app, TASKS);
+    wait("built (");
+}
