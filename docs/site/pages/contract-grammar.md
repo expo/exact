@@ -1307,7 +1307,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 ### State and actions
 
-- Every read in an action sees the state from before the action. To use a new value, keep it in a `let`. Reading the state after writing it is refused (`analyze-read-after-assign`).
+- Every read in an action sees the state from before the action. To use a new value, keep it in a `let`. Reading the state after writing it is refused (`analyze-read-after-assign`), so write the assignments last.
 - In one block without branches, successive `draft = draft with { … }` updates can change different fields of the same record. To change one field twice, compute its final value and write it once.
 - An action's writes take effect together when it ends.
 - One path through an action sends a mutation at most once (`analyze-send-twice`), unless the mutation is `queue` or `parallel`.

@@ -461,7 +461,7 @@ A component's data has three kinds of name:
 
 ### Actions read the state before the action
 
-Every read in an action sees the state as it was when the action started, and every write takes effect when the action ends. So the compiler refuses a read of a state after the action writes it (`analyze-read-after-assign`). Use `let` to keep a value that later lines read. When an action that this one calls reads the state, pass it the value as an argument.
+Every read in an action sees the state as it was when the action started, and every write takes effect when the action ends. So the compiler refuses a read of a state after the action writes it (`analyze-read-after-assign`). Write the assignments, and the calls of actions that assign, at the end of the action. Use `let` for a new value that other lines need. When an action that this one calls reads the state, pass it the value as an argument.
 
 ```contract
 component App:
