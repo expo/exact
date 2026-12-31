@@ -174,35 +174,22 @@ pub(super) fn engine<C: crate::Sources>(
     thread::scope(|scope| {
         #[cfg(feature = "player")]
         let playback = audio.map(|files| {
+            let players = playback::Players::connect(&mut display, &files);
             let slot = targets.playback.clone();
-            let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
-            let movies = C::VIDEO.then(|| files.clone());
-            let playback = playback::Playback::start(
-                scope,
-                handle,
-                files,
-                C::MEDIA_TIME,
-                C::MEDIA_SEEK,
-                wake,
-                publish,
-            );
-            if C::MEDIA_SEEK {
-                display.host.on_media_seek(playback.seeker());
-            }
-            if let Some(files) = movies {
-                display.host.video_pictures_with(
-                    move |key| match &files {
-                        crate::MediaFiles::Snapshots(map) => {
-                            map.get(key).is_some_and(|file| file.mime == "video/mp4")
-                        }
-                        crate::MediaFiles::Selected(map) => {
-                            map.get(key).is_some_and(|file| file.mime == "video/mp4")
-                        }
-                    },
-                    playback.pictures(),
-                );
-            }
-            playback
+            let start_player = move || {
+                let slot = slot.clone();
+                let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
+                playback::Playback::start(
+                    scope,
+                    handle,
+                    files.clone(),
+                    C::MEDIA_TIME,
+                    C::MEDIA_SEEK,
+                    wake.clone(),
+                    publish,
+                )
+            };
+            (players, start_player)
         });
         scope.spawn(move || {
             let aware =
@@ -357,8 +344,8 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "picker-result")]
             let accepts = input.picker_acceptance();
             #[cfg(feature = "player")]
-            if let (Input::Expose, Some(player)) = (&input.input, &playback) {
-                player.expose();
+            if let (Input::Expose, Some((players, _))) = (&input.input, &playback) {
+                players.expose();
             }
             #[cfg(feature = "authored-tests")]
             {
@@ -493,61 +480,22 @@ pub(super) fn engine<C: crate::Sources>(
                 shortcut::queue(handle, &display, at)?;
             }
             #[cfg(feature = "player")]
-            if let Some(player) = &playback {
-                let companion = display.host.companion();
-                let mut tracks = companion.audio.values();
-                let track = tracks.next();
-                if tracks.next().is_some() {
-                    return Err("Windows supports one active media element.".into());
-                }
-                let settings = track.and_then(|t| companion.playback.get(&t.node));
-                let video = track.map(|t| t.node).filter(|node| {
-                    let meta = companion.nodes.get(node);
-                    C::VIDEO && meta.is_some_and(|m| m.semantic_tag.as_deref() != Some("audio"))
-                });
-                let video = video.map(|node| {
-                    let room = display.box_size(node);
-                    let shown = display.host.presented().and_then(|p| p.video);
-                    let target = if room.0 == 0 || room.1 == 0 {
-                        playback::Target::Hidden
-                    } else {
-                        let grid =
-                            display::frame::Grid::new(display.host.size(), display.view.shown);
-                        playback::Target::for_video(shown.filter(|v| v.node == node), grid)
-                    };
-                    playback::Video {
-                        room,
-                        target,
-                        part: settings.and_then(|s| s.part),
-                    }
-                });
-                let timed =
-                    C::MEDIA_TIME || C::MEDIA_RATE || video.is_some_and(|v| v.part.is_some());
-                let admission = targets.buttons.media().filter(|_| timed);
+            if let Some((players, start)) = &playback {
                 let pressed = display.host.pointer_pressed();
-                let idle = || {
-                    if timed && pending.is_none() {
-                        pending = rx.try_recv().ok();
-                    }
-                    timed && pending.is_none() && !pressed
-                };
-                let volume = settings.and_then(|s| s.volume);
-                let rate = track
-                    .filter(|_| C::MEDIA_RATE)
-                    .map(|_| settings.and_then(|s| s.rate).unwrap_or(1.));
-                let (event, clear) =
-                    player.update(track, volume, rate, video, minimized, admission, idle);
-                if let Some(track) = track.filter(|_| clear || event.is_some()).cloned() {
-                    if clear {
-                        display.host.forget_picture(&track.source);
-                    }
-                    let redraw = event.is_some() || display.host.stale();
-                    if let Some(event) = event {
-                        display.host.audio_event(&track, event)?;
-                    }
-                    if redraw {
-                        pending.get_or_insert_with(|| targets.capture(Input::Tick));
-                    }
+                let changed = players.update(
+                    &mut display,
+                    minimized,
+                    targets.buttons.media(),
+                    start,
+                    || {
+                        if pending.is_none() {
+                            pending = rx.try_recv().ok();
+                        }
+                        pending.is_none() && !pressed
+                    },
+                )?;
+                if changed {
+                    pending.get_or_insert_with(|| targets.capture(Input::Tick));
                 }
             }
             // The window has its messages about fields and documents by now.

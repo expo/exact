@@ -28,6 +28,25 @@ pub(super) fn initializers(
             .iter()
             .any(|df| df.slots.len > 0 && plan.component_def(df.def).arm == owner)
     {
+        // Mark a wide row once. These defaults are constant, so a field
+        // first read after the mount has the same value as at the mount.
+        if locals.len() >= 32
+            && plan.repeated(Some(owner))
+            && plan.direct_local_defaults()
+            && plan.router.is_none()
+            && plan.component_def_timers.is_empty()
+            && plan.conditional_mutations().is_empty()
+            && !plan
+                .slots
+                .iter()
+                .enumerate()
+                .any(|(id, slot)| slot.owner.is_some() && plan.delayed_slot(id))
+        {
+            let first = locals[0].0;
+            let mut rows = plan.facts.local_rows.borrow_mut();
+            rows.extend(locals.iter().map(|&(i, _)| (i, first)));
+            return vec![format!("routeLocal({first},k)")];
+        }
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
             let mutation = plan.conditional_mutations().get(&id);
@@ -140,35 +159,40 @@ fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
         return (!used(scope.frame_region(depth)?, field)).then_some(depth);
     }
 
-    // A separate loop can still capture large lists in its parent. Project
-    // only if the row reads none of them, regardless of field order.
-    let mut depth = 0;
-    while plan.region(scope.frame_region(depth)?).kind == RegionKind::When {
-        depth += 1;
-    }
-    let group = scope.frame_region(depth)?;
-    let parent = plan.region(group);
-    if parent.kind != RegionKind::Each {
-        return None;
-    }
-    let load = crate::plan::direct(plan, parent.subject)?;
-    let id = load.args[0] as usize;
-    let ty = match load.op {
-        Opcode::LoadDerive => plan.derives[id].ty,
-        Opcode::LoadSlot => plan.slots[id].ty,
-        _ => return None,
-    };
-    let item = plan.type_(plan.type_(ty).elem?);
-    let mut has_list = false;
-    for (i, field) in item.fields.iter().enumerate() {
-        if plan.type_(plan.field(field).ty).kind == TypeKind::List {
-            if used(group, Some(i as u64)) {
-                return None;
+    // An intervening loop can read the group's list in its own heading
+    // without any of its child rows needing that list.
+    for depth in 0.. {
+        let group = scope.frame_region(depth)?;
+        let parent = plan.region(group);
+        match parent.kind {
+            RegionKind::When => continue,
+            RegionKind::Each => {}
+            _ => return None,
+        }
+        let Some(load) = crate::plan::direct(plan, parent.subject) else {
+            continue;
+        };
+        let id = load.args[0] as usize;
+        let ty = match load.op {
+            Opcode::LoadDerive => plan.derives[id].ty,
+            Opcode::LoadSlot => plan.slots[id].ty,
+            _ => continue,
+        };
+        let item = plan.type_(plan.type_(ty).elem?);
+        let mut has_list = false;
+        for (i, field) in item.fields.iter().enumerate() {
+            if plan.type_(plan.field(field).ty).kind == TypeKind::List {
+                if used(group, Some(i as u64)) {
+                    return None;
+                }
+                has_list = true;
             }
-            has_list = true;
+        }
+        if has_list {
+            return Some(depth);
         }
     }
-    has_list.then_some(depth)
+    None
 }
 
 // A key and body reading only a group label need not compare the entire
@@ -200,13 +224,30 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
             _ => format!(",[{}]", env.join(",")),
         });
     }
+    let at = scope.frame_offset(plan, depth);
     let value = match fields {
         None => "undefined".into(),
         Some(fields) if fields.contains(&None) => return None,
         // Every child compares this record. Omit trailing unread fields
         // when the fields it needs already occupy the first positions.
-        Some(fields) if (0..).zip(fields).all(|(i, &field)| field == Some(i)) => {
+        Some(fields)
+            if fields.len() != 1 && (0..).zip(fields).all(|(i, &field)| field == Some(i)) =>
+        {
             format!("v.slice(0,{})", fields.len())
+        }
+        // Keep each field at its original offset. Through index 11 even a
+        // literal with only the last field filled is shorter than the map.
+        Some(fields) if fields.last()? < &Some(12) => {
+            let mut values = Vec::new();
+            for &i in fields.iter().flatten() {
+                values.resize_with(i as usize, || "0".to_owned());
+                values.push(format!("v[{i}]"));
+            }
+            let record = format!("[{}]", values.join(","));
+            if at == 0 {
+                return Some(format!(",items.map((v,i)=>i?v:{record})"));
+            }
+            record
         }
         Some(fields) => {
             let used = fields
@@ -218,7 +259,6 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
             format!("v.map((x,j)=>{used}?x:undefined)")
         }
     };
-    let at = scope.frame_offset(plan, depth);
     Some(format!(",items.map((v,i)=>i==={at}?{value}:v)"))
 }
 
@@ -614,6 +654,18 @@ pub(super) fn regions(
                 *body = Some(super::nested(plan, None, Some(arm), census, inner, split)?);
             }
         }
+        // A fixed condition binds no item. Its chosen arm supplies the whole
+        // array if there are no siblings or enclosing locals to initialize.
+        if let Some(&branch) = plan.baked_arms().get(&RegionsId(id as u32)) {
+            if view.scope.flat
+                && !view.scope.root_text
+                && (view.parent.is_some()
+                    || view.arm.is_some_and(|a| plan.local_slots(a).is_empty()))
+                && plan.sole_children(view.parent, view.arm) == Some((&[], &[id]))
+            {
+                return Ok(arms[branch].0.take());
+            }
+        }
         leave(view, census, lazy_window, &region, arms, rows)?;
     }
     Ok(None)
@@ -748,7 +800,10 @@ fn enter_arm(
     }
     let mut inner = scope.clone().in_arm(plan, arm);
     if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
-        inner.enclosing_list = region.inputs.as_ref().map(|inputs| inputs.list.clone());
+        // A condition adds no row, so its children still see the enclosing list.
+        if plan.regions[region.id].kind != RegionKind::When {
+            inner.enclosing_list = region.inputs.as_ref().map(|inputs| inputs.list.clone());
+        }
         // The list has already compared these inputs. Rows add their
         // own item, except when they omit part of the outer frame.
         let row = RegionsId(region.id as u32);

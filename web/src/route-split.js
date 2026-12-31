@@ -396,7 +396,10 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
     const node=routeSplitNodes.get(stack[i][0]);
     if(!node)continue;
     const isTop=i===cols.length-1,c=cols[i],name=stack[i][1],spec=routeSplits[name];
-    /*split-overlay{*/node.toggleAttribute('data-route-base',!!modal&&isTop);
+    /*split-overlay{*//*split-fullscreen{*/if(modal&&isTop){
+      const asked=routeSplitAskedModes();
+      node.dataset.routeBase=stack.some((v,j)=>j>=modal&&routeSplitKind(v,asked)==='fullscreen')?'fullscreen':'';
+    }else delete node.dataset.routeBase;/*}else{*/node.toggleAttribute('data-route-base',!!modal&&isTop);/*}split-fullscreen*/
     if(i>=cols.length){
       routeSplitInert(node,i!==stack.length-1);
       continue;

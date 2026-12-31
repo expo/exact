@@ -77,3 +77,21 @@ pub unsafe extern "C" fn Java_exact_android_UniformScenes_file(
 pub extern "C" fn exact_uniform_font(file: usize) -> exact_uniform_text::FontBytes {
     exact_uniform_text::bundled_bytes(file).into()
 }
+
+/// The colour of a role in the host's drawing, as 0xRRGGBBAA, or 0 where it has none. `accent` is the
+/// nearest `accent-color` around what has the role, or null.
+///
+/// # Safety
+/// `palette` has the words of a palette, and `accent` one colour as 0xRRGGBBAA.
+#[cfg(exact_dynamic_colours)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_uniform_colour(
+    palette: *const [i32; crate::dynamic_colours::DYNAMIC_PALETTE_WORDS],
+    role: u32,
+    dark: bool,
+    accent: *const u32,
+) -> u32 {
+    let (palette, accent) = (palette.as_ref(), accent.as_ref());
+    let palette = palette.map(|words| &words[..]).unwrap_or_default();
+    crate::dynamic_colours::apart(palette, role, dark, accent.copied()).unwrap_or_default()
+}

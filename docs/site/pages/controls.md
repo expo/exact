@@ -1316,7 +1316,20 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
 | `toolbar`, except with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom) | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
-| `img` and `image`, except on a layout box, `button`, `link` or `image` | macOS |
+| `img` and `image`, except on a button, a link, an `image` or a box that does not scroll | macOS |
+
+To present several texts as one picture, put `role="img"` and an `aria-label` on the box around them:
+
+```contract
+component App:
+  view:
+    row role="img" aria-label="Rated 2 of 3":
+      text "★"
+      text "★"
+      text "☆"
+```
+
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Windows, assistive technology gets one image named "Rated 2 of 3" and none of the texts inside. Android exposes the image and also each text. Linux exposes the texts, but does not present the box as an image.
 
 On iOS, put `role="row"` on a layout row and `press` on a button inside it.
 
@@ -1326,7 +1339,7 @@ These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `
 
 An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Without an accent from the app, Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
 
-Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. `AccentColorText` is then black or white, whichever has more contrast with it.
+Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. Without an accent from the app, text, fills, borders and symbols take the desktop's accent on Linux, and change when a person picks another one in the desktop's settings. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG. `AccentColorText` is then black or white, whichever has more contrast with it.
 
 The design's `AccentColor` can [follow a dial](forma.md#let-a-person-change-a-dial), so that a person picks the colour of the controls. In a native app, `accent-color="auto"` inside an element with another accent returns to the design's accent at the current hue. On the web, `auto` asks the browser to choose the accent. On iOS, when the design's accent follows a dial, the window takes the root element's accent. Setting `accent-color` on that element also tints alerts, menus and tab bars.
 

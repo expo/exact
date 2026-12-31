@@ -7,7 +7,7 @@ mod art;
 mod package;
 
 #[cfg(feature = "video")]
-pub use admit::video_source;
+pub use admit::video::Videos;
 pub use admit::{admit, scrolling, Refusal, Runner};
 pub use art::Art;
 #[cfg(feature = "app-code")]
@@ -47,13 +47,16 @@ pub const APP_CODE_FILE: &str = "exact_app_code.dll";
 /// Names the runner that can read a package. The digest covers
 /// the lists of what this crate accepts.
 pub fn protocol(runner: Runner) -> String {
-    package_protocol(runner, runner != Runner::Plain)
+    package_protocol(runner, runner != Runner::Plain, true)
 }
 
-// A field without ranges keeps its original package bytes.
-fn package_protocol(runner: Runner, decorations: bool) -> String {
+const EVENT_FACTS: &str = "/event-facts";
+
+// Leave the bytes of apps that read neither feature alone.
+fn package_protocol(runner: Runner, decorations: bool, events: bool) -> String {
+    let suffix = if events { EVENT_FACTS } else { "" };
     format!(
-        "exact-windows/{}/{}/{}",
+        "exact-windows/{}/{}/{}{suffix}",
         env!("CARGO_PKG_VERSION"),
         runner.name(),
         admit::protocol::digest(runner, decorations)

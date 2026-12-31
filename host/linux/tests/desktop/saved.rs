@@ -225,6 +225,7 @@ fn seeded_a_saved_picture_above_4_megapixels_loads() {
     writer.finish().unwrap();
     let mut images = api::Images::default();
     images.folder = Some(Box::new(api::providers::Saved {
+        reads: None,
         root: Some(folder.path().into()),
         decoders: Default::default(),
     }));
@@ -272,6 +273,7 @@ fn a_module_decodes_again_only_for_a_larger_box() {
     });
     let mut images = api::Images::default();
     images.folder = Some(Box::new(api::providers::Saved {
+        reads: None,
         root: Some(folder.path().into()),
         decoders: [("still".into(), decoder)].into(),
     }));
@@ -385,6 +387,7 @@ fn modules_decode_pictures_of_every_source_and_only_their_own_files() {
         (name.to_owned(), decoder)
     };
     images.folder = Some(Box::new(api::providers::Saved {
+        reads: None,
         root: Some(root.path().into()),
         decoders: [
             module("two", b"TWO", [0, 0, 255]),

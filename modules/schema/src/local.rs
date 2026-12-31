@@ -292,8 +292,14 @@ pub const PROGRAM: &str = "command";
 
 /// The names and absolute paths of the programs that the app may start.
 pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
-    grant_lines(manifest)
-        .filter_map(|line| line.strip_prefix(PROCESS_RUN)?.strip_prefix(' '))
+    grant_lines(manifest).flat_map(programs_in)
+}
+
+/// Programs granted by one line of the packaged manifest.
+pub fn programs_in(line: &str) -> impl Iterator<Item = &str> {
+    line.strip_prefix(PROCESS_RUN)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .into_iter()
         .flat_map(str::split_whitespace)
 }
 
@@ -1093,7 +1099,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
-        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows"),
+        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows" | "linux"),
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")

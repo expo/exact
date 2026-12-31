@@ -790,22 +790,16 @@ component App:
             assert!(expected.remove(stop));
             assert_eq!(lookup(stop), None);
         }
-        if !matches!(
-            host,
-            AdmissionHost::AppKit
-                | AdmissionHost::UIKit
-                | AdmissionHost::Gtk
-                | AdmissionHost::AndroidCanvas
-        ) {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
+            assert!(expected.insert("prop.decorations".into()));
+        } else {
             assert!(expected.remove("style.caret_color"));
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
         }
-        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
-            assert!(expected.insert("prop.decorations".into()));
-        }
-        if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
+        let mobile = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit);
+        if mobile {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
@@ -817,12 +811,11 @@ component App:
         let offset = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Portable);
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
-        assert_eq!(lookup("style.max_text_size").is_some(), apple);
-        assert!(apple || expected.remove("style.max_text_size"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), host == AdmissionHost::UIKit);
-        assert!(host == AdmissionHost::UIKit || expected.remove(start));
+        assert_eq!(lookup(start).is_some(), mobile);
+        assert!(mobile || expected.remove(start));
         for key in [
+            "style.max_text_size",
             "style.content_transition",
             "style.font_variant_caps",
             "style.symbol_variant",

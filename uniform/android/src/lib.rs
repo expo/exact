@@ -4,6 +4,9 @@
 mod bitmap;
 #[cfg(target_os = "android")]
 mod calls;
+#[cfg(any(target_os = "android", all(test, exact_scene_admission)))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod colours;
 #[cfg(target_os = "android")]
 mod decode;
 #[cfg(any(target_os = "android", test))]
