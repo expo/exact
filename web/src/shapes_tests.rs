@@ -544,7 +544,22 @@ component App:
       if top(nav).name == "home":
         First()
         Second()
-{counters}"#,
+{flags}{counters}"#,
+            flags = (0..FLAG_USES)
+                .map(|i| format!("        Flag{i}()\n"))
+                .collect::<String>()
+                + &(0..FLAG_USES)
+                    .map(|i| format!(
+                        r#"component Flag{i}:
+  state hot = false
+  action highlight(value: bool):
+    hot = value
+  view:
+    button "Flag" hover=highlight focus=highlight(true) blur=highlight(false)
+    text (hot ? "Active" : "Idle")
+"#
+                    ))
+                    .collect::<String>(),
             counters = ["First", "Second"]
                 .map(|name| format!(
                     r#"component {name}:
@@ -562,6 +577,10 @@ component App:
         false,
     );
     assert_eq!(page.matches("routeWrite(42,k,").count(), 1);
+    assert_eq!(page.matches("routeWrite($slot,k,p0);").count(), 3);
+    for slot in 4..4 + FLAG_USES {
+        assert_eq!(page.matches(&format!("(k,{slot}),event:")).count(), 3);
+    }
     // Both slots are read before the first write checks its number.
     assert!(page.contains(r#"(k,1,0,"count#1");"#) && page.contains(r#"(k,3,2,"count#2");"#));
 }
@@ -762,4 +781,76 @@ fn a_symbol_used_once_keeps_its_fields_in_its_own_record() {
     let js = crate::component_factories::component_dom::extract_scripts(&page);
     assert_eq!(js.matches("'data-symbol':").count(), 1);
     assert!(js.contains("attrs:{viewBox:"), "{js}");
+}
+
+#[test]
+fn shared_readers_keep_their_own_calls_and_skip_inactive_ones() {
+    let mut view = ViewFunctions::default();
+    let label = "shade ".repeat(88);
+    for (first, second) in [(2, 8), (3, 9)] {
+        let body = format!("return ($0=>d{first}(k)?d{second}($0):'d2() {label}')(k)");
+        view.declare("_,k", &body);
+    }
+    view.share_reads();
+    let js = view.take();
+    assert_eq!(js.matches(&label).count(), 1);
+    crate::tests::run_js(&format!(
+        r#"
+const d2 = k => k === 0, d8 = k => k + 1;
+const d3 = k => k === 1, d9 = k => {{if (k !== 1) throw Error("inactive"); return k + 2;}};
+{js}
+const assert = require("node:assert/strict");
+assert.equal(j0(null,0),1);
+assert.equal(j1(null,1),3);
+assert.equal(j1(null,0),"d2() {label}");
+"#
+    ));
+}
+
+#[test]
+fn a_published_page_shares_labels_that_call_different_derives() {
+    let mut source = String::from(
+        r#"component App:
+  state x = 0
+  derive first = x % 24
+  derive second = (x + 1) % 24
+  action step:
+    x = x + 1
+  view:
+    column:
+      button "Next" press=step
+      for i in range(1) key=i:
+        text `Value ${x + i}`
+"#,
+    );
+    // A page this large takes the single-session release path.
+    source.push_str(&"      text \"Row\"\n".repeat(48));
+    for name in ["first", "second"] {
+        let shades: String = (0..23)
+            .map(|i| format!("{name} == {i} ? \"Shade {i}\" : "))
+            .collect();
+        source.push_str(&format!("      text ({shades}\"Shade 23\")\n"));
+    }
+    let page = document(&app(&source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("Shade 22").count(), 1);
+}
+
+#[test]
+fn a_flag_handler_with_few_uses_keeps_its_slots_inline() {
+    for (count, shared) in [(1, false), (15, false), (16, true)] {
+        let mut view = ViewFunctions::default();
+        let mut presses: String = (0..count)
+            .map(|slot| view.flag_handler(Some(slot), "e=>routeWrite($slot,k,true)".into()))
+            .collect();
+        view.share_literals(&mut presses);
+        let expected: String = (0..count)
+            .map(|slot| match shared {
+                true => format!("j0(k,{slot})"),
+                false => format!("e=>routeWrite({slot},k,true)"),
+            })
+            .collect();
+        assert_eq!(presses, expected);
+        assert_eq!(view.take().is_empty(), !shared);
+    }
 }

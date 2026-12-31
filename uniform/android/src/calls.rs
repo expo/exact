@@ -4,11 +4,11 @@ use crate::{
     decode::Opened,
     pace::Due,
     screen::Screen,
-    view::{Acts, First, Moved, View, log},
+    view::{Acts, First, Moved, View, lent, log},
 };
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Placed, Revision};
-use exact_uniform::Scheme;
+use exact_uniform::{LetterKey, Scheme};
 use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{JNIEnv as RawEnv, jboolean, jfloat, jint, jintArray, jlong, jobject, jstring};
 use jni::{Env, EnvUnowned, errors::LogErrorAndDefault};
@@ -21,8 +21,9 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-/// A revision, and the engine's faces of Android's fonts when there are others than before.
-struct Given(Arc<Revision>, Option<Vec<String>>);
+/// A revision, the engine's faces of Android's fonts when there are others than before, and the letters
+/// in them that the revision brings, if [`First`] does not have those.
+struct Given(Arc<Revision>, Option<Vec<String>>, Option<Vec<LetterKey>>);
 
 /// What the host holds. The engine gives revisions on its own thread, and everything else is
 /// called on the one that draws.
@@ -79,13 +80,17 @@ unsafe extern "C" fn apply(
             .collect()
     });
     let revision = Arc::new(revision);
-    if revision.header.whole != 0 {
+    let letters = (revision.header.whole == 0).then(|| lent(&revision));
+    if letters.is_none() {
         let whole = revision.clone();
         let reads = thread::Builder::new().name("uniform scene".into());
         let reads = reads.spawn(move || First::read(&whole)).ok();
         *open.first.lock().unwrap() = reads.map(|reads| (revision.header.revision, reads));
     }
-    open.given.lock().unwrap().push(Given(revision, faces));
+    open.given
+        .lock()
+        .unwrap()
+        .push(Given(revision, faces, letters));
 }
 
 /// # Safety
@@ -236,7 +241,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_end(
     unsafe { held(view) }.end(top as u32);
 }
 
-/// The name of a font that is in the app and that the revisions given so far use, or null when the
+/// The name of a font that is in the app and that the scene of a revision uses, or null when the
 /// renderer has them all. The host answers with [`Java_exact_android_UniformNative_font`].
 ///
 /// # Safety
@@ -246,12 +251,9 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_face(
     env: EnvUnowned,
     _: JClass,
     open: jlong,
+    revision: jlong,
 ) -> jstring {
-    let given = unsafe { &*(open as *const Open) }.given.lock().unwrap();
-    let faces = given.iter().filter_map(|given| given.1.as_ref()).flatten();
-    let face = unsafe { held(open) }.face(faces).cloned();
-    drop(given);
-    string(env, face.as_ref())
+    string(env, unsafe { up_to(open, revision) }.face())
 }
 
 /// Gives a font of the app by that name: its file, or null if the app has none, the number of the
@@ -785,18 +787,20 @@ unsafe fn up_to<'a>(open: jlong, revision: jlong) -> &'a mut View {
     // Those after it are for a scene that the host does not show yet.
     let open = unsafe { &*(open as *const Open) };
     let mut given = open.given.lock().unwrap();
-    let later = given.partition_point(|Given(given, _)| given.header.revision <= revision as u64);
+    let later = given.partition_point(|Given(given, ..)| given.header.revision <= revision as u64);
     let later = given.split_off(later);
     let given = mem::replace(&mut *given, later);
-    for Given(revision, faces) in given {
+    for Given(revision, faces, letters) in given {
         if let Some(faces) = faces {
             view.faces(faces);
         }
         let mut first = open.first.lock().unwrap();
         let first = first.take_if(|(of, _)| *of == revision.header.revision);
         // Without what the thread has read, the view reads the scene itself and says what is wrong.
-        let first = first.and_then(|(_, reads)| reads.join().ok().flatten());
-        view.apply(&revision, first);
+        let mut first = first.and_then(|(_, reads)| reads.join().ok().flatten());
+        let read = || first.as_mut().map(|first| mem::take(&mut first.letters));
+        let letters = letters.or_else(read).unwrap_or_else(|| lent(&revision));
+        view.apply(&revision, first, letters);
     }
     view
 }

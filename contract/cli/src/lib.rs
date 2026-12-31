@@ -1198,8 +1198,8 @@ pub(crate) use bake_lint::lint_at;
 mod module_targets;
 pub use module_targets::{
     admit_saved_web_plan, binds_dialog, closes_bound_dialog, module_plan_map,
-    package_admission_path, reached_module_slices, saved_package_admission, saved_surface_calls,
-    uses_view_prop, web_package_bindings, MODULE_TARGETS,
+    package_admission_path, presenting_sources, reached_module_slices, saved_package_admission,
+    saved_surface_calls, uses_view_prop, web_package_bindings, MODULE_TARGETS,
 };
 
 /// Check the reached package declarations for the build's target; the web

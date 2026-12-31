@@ -64,7 +64,7 @@ internal object UniformNative {
     @JvmStatic external fun fields(view: Long, nodes: IntArray)
     @JvmStatic external fun lacks(view: Long, node: Int): Boolean
     @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap)
-    @JvmStatic external fun face(view: Long): String?
+    @JvmStatic external fun face(view: Long, revision: Long): String?
     @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
     /** Drops the pixels of a picture, and says if no thread reads them. [missing] names it when they are wanted again. */
     @JvmStatic external fun drop(view: Long, source: String): Boolean
@@ -323,7 +323,7 @@ internal class UniformPage {
         if (palette != null && palette !== coloured) UniformNative.colours(view, palette)
         coloured = palette
         val fonts = scene.tier2.renderer
-        giveFonts(fonts)
+        giveFonts(fonts, scene.revision)
         // A picture of what is zoomed is asked for as it is drawn.
         if (looked != scene.revision || SCROLL_ZOOM) givePictures(host)
         looked = scene.revision
@@ -748,9 +748,9 @@ internal class UniformPage {
     }
 
     /** Gives the fonts that are in the app, which have no file that the renderer could open. */
-    private fun giveFonts(fonts: GlyphTextRenderer) {
+    private fun giveFonts(fonts: GlyphTextRenderer, revision: Long) {
         while (true) {
-            val face = UniformNative.face(view) ?: return
+            val face = UniformNative.face(view, revision) ?: return
             val font = if (Build.VERSION.SDK_INT >= 31) fonts.resolveApi31Font(face) else null
             val axes = font?.axes.orEmpty().joinToString(",") { "'${it.tag}' ${it.styleValue}" }
             UniformNative.font(view, face, font?.buffer, font?.ttcIndex ?: 0, axes)
