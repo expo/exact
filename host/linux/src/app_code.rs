@@ -612,6 +612,7 @@ impl AppCode {
         if self.libraries.owner(source).is_none() {
             return Err(format!("No compiled app source named `{source}`"));
         }
+        self.life_pusher.set_window_active(false);
         let wake_flag = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
         let wake_ref = wake_flag.clone();
         let mb = Arc::new(Mailbox::default());

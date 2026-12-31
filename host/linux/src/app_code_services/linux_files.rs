@@ -232,32 +232,35 @@ unsafe fn export_gtk_surface(
     let oref = load_sym::<PtrFn>(gobj, c"g_object_ref").ok()?;
     let ounref = load_sym::<UnrefFn>(gobj, c"g_object_unref").ok()?;
 
+    // The compositor can answer after this function stops waiting, so GDK owns a share of the
+    // answer and drops it with the export.
+    type Answer = Mutex<Option<Option<String>>>;
     unsafe extern "C" fn on_wl(_: *mut c_void, h: *const c_char, d: *mut c_void) {
-        let st = &mut *d.cast::<(Option<String>, bool)>();
-        if !h.is_null() {
-            st.0 = CStr::from_ptr(h)
-                .to_str()
-                .ok()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-        }
-        st.1 = true;
+        let handle = (!h.is_null())
+            .then(|| CStr::from_ptr(h).to_str().ok())
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        *lock(&*d.cast::<Answer>()) = Some(handle);
     }
-    let mut st: (Option<String>, bool) = (None, false);
-    if exp(surface, on_wl, (&raw mut st).cast(), None) == 0 {
+    unsafe extern "C" fn drop_answer(d: *mut c_void) {
+        drop(Arc::from_raw(d.cast::<Answer>().cast_const()));
+    }
+    let answer: Arc<Answer> = Arc::default();
+    let shared = Arc::into_raw(answer.clone()).cast_mut().cast();
+    if exp(surface, on_wl, shared, Some(drop_answer)) == 0 {
         return None;
     }
     let ctx = glib::MainContext::default();
     for _ in 0..64 {
-        if st.1 {
+        if lock(&answer).is_some() {
             break;
         }
-        ctx.iteration(false);
-        if !st.1 {
+        if !ctx.iteration(false) {
             thread::sleep(std::time::Duration::from_millis(2));
         }
     }
-    let handle = st.0?;
+    let handle = lock(&answer).take().flatten()?;
     Some((
         format_wayland_parent(&handle),
         Some((
@@ -567,17 +570,19 @@ fn document_add_full_flags(is_dir: bool) -> u32 {
     (1 | 2 | 4) | if is_dir { DOC_FLAG_DIRECTORY } else { 0 }
 }
 
+/// The id of a file below the document portal's mount, `/run/user/<uid>/doc/<id>/` or
+/// `/run/flatpak/doc/<id>/`. A folder of the person can also be named `doc`.
 fn extract_portal_doc_id(path: &Path) -> Option<String> {
-    let mut comps = path.components();
-    while let Some(c) = comps.next() {
-        if c.as_os_str() == "doc" {
-            let s = comps.next()?.as_os_str().to_str()?;
-            if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                return Some(s.to_owned());
-            }
-        }
-    }
-    None
+    let runtime = Path::new("/run/user");
+    let below = match path.strip_prefix(runtime) {
+        Ok(rest) => rest.strip_prefix(rest.components().next()?).ok()?,
+        Err(_) => path.strip_prefix("/run/flatpak").ok()?,
+    };
+    let id = below.strip_prefix("doc").ok()?.components().next()?;
+    let id = id.as_os_str().to_str()?;
+    id.bytes()
+        .all(|b| b.is_ascii_alphanumeric())
+        .then(|| id.to_owned())
 }
 
 fn decode_file_uri(uri: &str) -> Option<PathBuf> {
@@ -790,6 +795,14 @@ mod tests {
             document_add_full_flags(true) & DOC_FLAG_DIRECTORY,
             DOC_FLAG_DIRECTORY
         );
+        for (path, id) in [
+            ("/run/user/1000/doc/1a2b/a.txt", Some("1a2b")),
+            ("/run/flatpak/doc/1a2b/a.txt", Some("1a2b")),
+            ("/home/ada/doc/notes/a.txt", None),
+            ("/usr/share/doc/bash/README", None),
+        ] {
+            assert_eq!(extract_portal_doc_id(Path::new(path)).as_deref(), id);
+        }
         assert_eq!(format_x11_parent(0x2a0_0003), "x11:2a00003");
         assert_eq!(format_wayland_parent("abc-123"), "wayland:abc-123");
     }

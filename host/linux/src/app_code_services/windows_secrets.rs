@@ -475,10 +475,11 @@ impl NativeSecretStore for WindowsSecretStore {
         {
             self.remove_dpapi_file(name)?;
         } else {
-            self.delete_cred(&target)?;
+            // The credential goes last: `read` prefers it, so a failure keeps the old value.
             let enc = dpapi_crypt(true, &target, &enveloped)?;
             write_file_atomic(&self.dpapi_path(name), &enc)
                 .map_err(|e| serr("E_IO", format!("commit DPAPI secret `{name}`: {e}")))?;
+            self.delete_cred(&target)?;
         }
         Ok(())
     }

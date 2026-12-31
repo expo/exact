@@ -447,7 +447,8 @@ fn unlock_dbus_path(service: &Service, path: &str, c: &Cancellable) -> AppResult
         ));
     }
     if !unlocked.iter().any(|p| p.as_str() == path) {
-        return Err(LinuxAppSecretError::Locked(
+        // `Locked` would make the caller ask again.
+        return Err(LinuxAppSecretError::Cancelled(
             "org.freedesktop.secrets keyring unlock was dismissed".into(),
         ));
     }
@@ -619,7 +620,7 @@ impl LinuxAppSecrets {
             }
             reg.0.insert(scope, c.clone());
         }
-        let out = {
+        let out = (|| {
             let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
             if slot.is_none() {
                 *slot = Some(AppSecretSession::open(&c)?);
@@ -638,7 +639,7 @@ impl LinuxAppSecrets {
                 }
                 Err(e) => Err(e),
             }
-        };
+        })();
         if scope != (0, 0) {
             let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
             reg.0.remove(&scope);

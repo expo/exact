@@ -396,9 +396,16 @@ fn linux_five_services_rust_c_and_benchmarks() {
             "E_CANCELLED"
         );
         t.join().unwrap();
+        let before = {
+            let mut s = mock.state();
+            s.unlock_dismissed = true;
+            s.unlock_calls
+        };
+        assert_eq!(cs.read("iso", &def).unwrap_err().code, "E_CANCELLED");
+        assert_eq!(mock.state().unlock_calls, before + 1, "asked once");
         {
             let mut s = mock.state();
-            (s.unlock_blocks, s.collection_locked) = (false, false);
+            (s.unlock_blocks, s.unlock_dismissed, s.collection_locked) = (false, false, false);
         }
         prod.delete("iso", &def).unwrap();
         dev.delete("iso", &def).unwrap();

@@ -74,17 +74,8 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    #[cfg(feature = "app-code-background")]
+    #[cfg_attr(not(feature = "app-code-background"), allow(unused_mut))]
     let (app, plan, mut _page) = load(
-        runner,
-        &request,
-        embedded,
-        embedded_app_code,
-        package,
-        |app, plan, page| link(request.clone(), app, plan, page),
-    )?;
-    #[cfg(not(feature = "app-code-background"))]
-    let (app, plan, _page) = load(
         runner,
         request,
         embedded,
@@ -125,7 +116,7 @@ fn run(
             };
             let empty_args = exact_plan::Value::list(Vec::new()).to_bytes();
             app_code.run_source_blocking(
-                &source,
+                source,
                 &empty_args,
                 std::time::Duration::from_secs(600),
             )?;

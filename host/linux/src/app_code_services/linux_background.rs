@@ -124,9 +124,7 @@ pub fn render_systemd_units(
         false,
     );
     let service_restart = if req_net {
-        format!(
-            "Type=exec\nRestart=on-failure\nRestartForceExitStatus={EX_TEMPFAIL}\nRestartSec=60s\n"
-        )
+        format!("Type=exec\nRestartForceExitStatus={EX_TEMPFAIL}\nRestartSec=60s\n")
     } else {
         "Type=oneshot\n".to_owned()
     };
@@ -261,8 +259,9 @@ impl DesktopBgOps for LinuxBgOps {
         }
         if !test_override {
             let timer_name = format!("{base}.timer");
+            // `start` leaves a timer that has fired, or that waits for another time, as it is.
             let action: &[&str] = if spec.one_shot {
-                &["start", &timer_name]
+                &["restart", &timer_name]
             } else {
                 &["enable", "--now", &timer_name]
             };
@@ -341,7 +340,8 @@ mod unit_tests {
             ) && svc.contains("ConditionFileIsExecutable=/opt/my%%app/$bin/exact\n")
                 && svc.contains("ConditionACPower=true\n")
                 && !svc.contains("After=network-online.target")
-                && svc.contains("RestartForceExitStatus=75\n"),
+                && svc.contains("RestartForceExitStatus=75\n")
+                && !svc.contains("Restart=on-failure"),
             "{svc}"
         );
         assert!(render_systemd_units(

@@ -88,6 +88,8 @@ pub struct MockState {
     pub portal_close_count: usize,
     pub collection_locked: bool,
     pub unlock_blocks: bool,
+    /// The person closes the unlock dialog.
+    pub unlock_dismissed: bool,
     pub unlock_calls: usize,
     pub last_portal_parent: String,
     pub last_doc_add_flags: u32,
@@ -308,10 +310,12 @@ fn handle_method(
                 .to_variant(),
             );
         }
-        ("org.freedesktop.Secret.Prompt", "Prompt")
-        | ("org.freedesktop.Secret.Session", "Close") => inv.return_value(None),
-        ("org.freedesktop.Secret.Prompt", "Dismiss") => {
+        ("org.freedesktop.Secret.Session", "Close") => inv.return_value(None),
+        ("org.freedesktop.Secret.Prompt", call @ ("Prompt" | "Dismiss")) => {
             inv.return_value(None);
+            if call == "Prompt" && !env.state.lock().unwrap().unlock_dismissed {
+                return;
+            }
             let sig = Variant::tuple_from_iter([
                 true.to_variant(),
                 Variant::from_variant(&Vec::<ObjectPath>::new().to_variant()),
