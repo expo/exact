@@ -57,14 +57,13 @@ pub(super) enum DiskResult {
         buf: Vec<u8>,
         res: Result<usize, String>,
     },
-    WroteEmptyFile(Result<u64, String>),
+    FileCommitted(Result<u64, String>),
     CreatedStaging(Result<StagingFile, String>),
     WroteStaging {
         staging: StagingFile,
         buf: Vec<u8>,
         res: Result<(), String>,
     },
-    CommittedStaging(Result<u64, String>),
 }
 
 type OnDiskDone = Box<dyn Fn(u64, u64, DiskResult) + Send + Sync>;
@@ -137,7 +136,7 @@ impl Drop for DiskWorker {
 
 fn run_job(job: DiskJob, deliver: &OnDiskDone, #[cfg(test)] delay: Duration) {
     #[cfg(test)]
-    let sleep_if = || {
+    let maybe_sleep = || {
         if !delay.is_zero() {
             thread::sleep(delay);
         }
@@ -151,7 +150,7 @@ fn run_job(job: DiskJob, deliver: &OnDiskDone, #[cfg(test)] delay: Duration) {
             length,
         } => {
             #[cfg(test)]
-            sleep_if();
+            maybe_sleep();
             deliver(
                 id,
                 gen,
@@ -166,17 +165,17 @@ fn run_job(job: DiskJob, deliver: &OnDiskDone, #[cfg(test)] delay: Duration) {
             mut buf,
         } => {
             #[cfg(test)]
-            sleep_if();
+            maybe_sleep();
             let res = read_upload_exact(&mut file, &mut buf, remaining);
             deliver(id, gen, DiskResult::ReadUpload { file, buf, res });
         }
         DiskJob::WriteEmptyFile { id, gen, path } => {
             #[cfg(test)]
-            sleep_if();
+            maybe_sleep();
             deliver(
                 id,
                 gen,
-                DiskResult::WroteEmptyFile(write_empty_file(&path, id)),
+                DiskResult::FileCommitted(write_empty_file(&path, id)),
             );
         }
         DiskJob::CreateStaging { id, gen, path } => {
@@ -198,8 +197,8 @@ fn run_job(job: DiskJob, deliver: &OnDiskDone, #[cfg(test)] delay: Duration) {
         }
         DiskJob::CommitStaging { id, gen, staging } => {
             #[cfg(test)]
-            sleep_if();
-            deliver(id, gen, DiskResult::CommittedStaging(staging.commit()));
+            maybe_sleep();
+            deliver(id, gen, DiskResult::FileCommitted(staging.commit()));
         }
         DiskJob::DropStaging(s) => drop(s),
         DiskJob::DropFile(f) => drop(f),

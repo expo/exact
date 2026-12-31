@@ -3,15 +3,18 @@
 use super::soup::{open_client, open_with_options, open_with_test_disk_delay};
 use super::soup_ffi::{classify_gerror, GError, SoupApi, G_IO_ERROR_CANCELLED};
 use super::soup_h2_bench::{
-    ca_pem_path, make_req, run_stream_req, start_h2_server, tls_server_config, H2Mode, TestServer,
+    ca_pem_path, req, run_stream, start_h2_server, tls_server_config, H2Mode, TestServer,
 };
 use super::soup_upload::MemUploadStream;
 use exact_grants::HttpMethod;
-use exact_service_http::{AsyncHttpClient, HopBody, HopDest, HopEvent, HopTimeout, NetErrorKind};
+use exact_service_http::{
+    AsyncHttpClient, HopBody, HopDest, HopError, HopEvent, HopRequest, HopTimeout, NetErrorKind,
+};
 use std::{
     fs,
     io::{Read, Write},
     net::{Ipv4Addr, TcpListener},
+    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc, Mutex,
@@ -20,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn read_http1_head(stream: &mut impl Read) -> (String, usize, Vec<u8>) {
+fn read_head(stream: &mut impl Read) -> (String, usize, Vec<u8>) {
     let (mut buf, mut tmp) = (Vec::new(), [0u8; 4096]);
     let end = loop {
         let n = stream.read(&mut tmp).unwrap_or(0);
@@ -48,8 +51,9 @@ fn read_http1_head(stream: &mut impl Read) -> (String, usize, Vec<u8>) {
 fn drain_body(stream: &mut impl Read, mut buf: Vec<u8>, cl: usize) -> Option<Vec<u8>> {
     let mut tmp = [0u8; 4096];
     while buf.len() < cl {
-        let want = (cl - buf.len()).min(tmp.len());
-        let n = stream.read(&mut tmp[..want]).ok()?;
+        let n = stream
+            .read(&mut tmp[..(cl - buf.len()).min(tmp.len())])
+            .ok()?;
         if n == 0 {
             return None;
         }
@@ -59,33 +63,67 @@ fn drain_body(stream: &mut impl Read, mut buf: Vec<u8>, cl: usize) -> Option<Vec
     Some(buf)
 }
 
-fn get_idle(port: u16, path: &str) -> exact_service_http::HopRequest {
-    make_req(
-        HttpMethod::Get,
-        "http",
-        port,
-        path,
-        HopBody::Empty,
-        HopDest::Stream,
-        HopTimeout::Idle,
-    )
+fn write_ok(w: &mut impl Write, body: &[u8]) {
+    let _ = write!(
+        w,
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let _ = w.write_all(body);
+    let _ = w.flush();
+}
+
+fn get(port: u16, path: &str) -> HopRequest {
+    req(HttpMethod::Get, "http", port, path)
+}
+
+fn put_stream(port: u16, path: &str, len: u64) -> HopRequest {
+    let mut r = req(HttpMethod::Put, "http", port, path);
+    r.body = HopBody::Stream { length: Some(len) };
+    r
+}
+
+fn put_file(port: u16, path: &str, file: &Path, len: u64) -> HopRequest {
+    let mut r = req(HttpMethod::Put, "http", port, path);
+    r.body = HopBody::File {
+        path: file.to_string_lossy().into_owned(),
+        start: 0,
+        length: Some(len),
+    };
+    r
+}
+
+fn get_file(port: u16, path: &str, dest: &Path) -> HopRequest {
+    let mut r = get(port, path);
+    r.dest = HopDest::File {
+        path: dest.to_string_lossy().into_owned(),
+    };
+    r
+}
+
+fn recv_ok(rx: mpsc::Receiver<Result<Vec<u8>, HopError>>) -> Vec<u8> {
+    rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap()
+}
+
+fn recv_err(rx: mpsc::Receiver<Result<Vec<u8>, HopError>>) -> HopError {
+    rx.recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap_err()
 }
 
 /// Findings #1, #2, #10, #13, #19: concurrent drop/cancel/start races and bounded eventfd count.
 #[test]
 fn review_1_2_10_13_19_drop_cancel_races_and_no_fd_leak() {
     let srv = TestServer::start(|mut s| {
-        let (head, _, _) = read_http1_head(&mut s);
-        if head.contains("/slow") {
+        if read_head(&mut s).0.contains("/slow") {
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 65536\r\n\r\npartial");
             let _ = s.flush();
             thread::sleep(Duration::from_millis(120));
         } else {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
-            let _ = s.flush();
+            write_ok(&mut s, b"ok");
         }
     });
-    let count_eventfds = || {
+    let count_efds = || {
         fs::read_dir("/proc/self/fd")
             .map(|d| {
                 d.flatten()
@@ -98,14 +136,14 @@ fn review_1_2_10_13_19_drop_cancel_races_and_no_fd_leak() {
             .unwrap_or(0)
     };
     drop(open_client().unwrap());
-    let fds_before = count_eventfds();
+    let before = count_efds();
     for round in 0..40 {
         let client = open_client().unwrap();
         let (c1, port) = (client.clone(), srv.port);
         let t = thread::spawn(move || {
             for k in 0..4u64 {
                 let id = round * 10 + k + 1;
-                c1.start(id, get_idle(port, "/slow"), Arc::new(|_| {}));
+                c1.start(id, get(port, "/slow"), Arc::new(|_| {}));
                 if k % 2 == 0 {
                     c1.cancel(id);
                 }
@@ -116,24 +154,21 @@ fn review_1_2_10_13_19_drop_cancel_races_and_no_fd_leak() {
         t.join().unwrap();
     }
     thread::sleep(Duration::from_millis(220));
-    let fds_after = count_eventfds();
+    let after = count_efds();
     assert!(
-        fds_after <= fds_before + 16,
-        "eventfd leak: before={fds_before} after={fds_after}"
+        after <= before + 16,
+        "eventfd leak: before={before} after={after}"
     );
 
     let client = open_client().unwrap();
     for i in 0..40u64 {
         let (a, b) = (1000 + i * 2, 1001 + i * 2);
-        client.start(a, get_idle(srv.port, "/slow"), Arc::new(|_| {}));
-        let c_cancel = client.clone();
-        let canceller = thread::spawn(move || c_cancel.cancel(a));
-        let brx = run_stream_req(&client, b, get_idle(srv.port, "/fast"));
+        client.start(a, get(srv.port, "/slow"), Arc::new(|_| {}));
+        let cc = client.clone();
+        let canceller = thread::spawn(move || cc.cancel(a));
+        let brx = run_stream(&client, b, get(srv.port, "/fast"));
         canceller.join().unwrap();
-        assert_eq!(
-            brx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap(),
-            b"ok"
-        );
+        assert_eq!(recv_ok(brx), b"ok");
     }
 }
 
@@ -141,8 +176,7 @@ fn review_1_2_10_13_19_drop_cancel_races_and_no_fd_leak() {
 #[test]
 fn review_3_15_idle_timeout_rearms_after_chunk1_and_during_small_upload() {
     let srv = TestServer::start(|mut s| {
-        let (head, _, _) = read_http1_head(&mut s);
-        if head.contains("/stall-chunk2") {
+        if read_head(&mut s).0.contains("/stall-chunk2") {
             let _ =
                 s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n");
             let _ = s.flush();
@@ -156,41 +190,24 @@ fn review_3_15_idle_timeout_rearms_after_chunk1_and_during_small_upload() {
             return;
         };
         let mut tls = rustls::StreamOwned::new(conn, tcp);
-        let (_, cl, rest) = read_http1_head(&mut tls);
-        if drain_body(&mut tls, rest, cl).is_none() {
-            return;
+        let (_, cl, rest) = read_head(&mut tls);
+        if drain_body(&mut tls, rest, cl).is_some() {
+            thread::sleep(Duration::from_millis(160));
+            write_ok(&mut tls, b"ok");
         }
-        thread::sleep(Duration::from_millis(160));
-        let _ = tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
-        let _ = tls.flush();
     });
 
     let client: Arc<dyn AsyncHttpClient> = open_with_options(Some(&ca_pem_path()), 250).unwrap();
     let t0 = Instant::now();
-    let err = run_stream_req(&client, 1, get_idle(srv.port, "/stall-chunk2"))
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-        .unwrap_err();
-    assert_eq!(err.kind, NetErrorKind::Timeout);
+    assert_eq!(
+        recv_err(run_stream(&client, 1, get(srv.port, "/stall-chunk2"))).kind,
+        NetErrorKind::Timeout
+    );
     assert!(t0.elapsed() < Duration::from_secs(2));
 
-    let rx2 = run_stream_req(
-        &client,
-        2,
-        make_req(
-            HttpMethod::Put,
-            "https",
-            tls_srv.port,
-            "/slow-small-put",
-            HopBody::Bytes(Arc::from(vec![b'P'; 16 * 1024])),
-            HopDest::Stream,
-            HopTimeout::Idle,
-        ),
-    );
-    assert_eq!(
-        rx2.recv_timeout(Duration::from_secs(4)).unwrap().unwrap(),
-        b"ok"
-    );
+    let mut r = req(HttpMethod::Put, "https", tls_srv.port, "/slow-small-put");
+    r.body = HopBody::Bytes(Arc::from(vec![b'P'; 16 * 1024]));
+    assert_eq!(recv_ok(run_stream(&client, 2, r)), b"ok");
 }
 
 /// Finding #5a: 8 concurrent multiplexed HTTP/2 streams complete with zero RefCell borrow panics.
@@ -200,16 +217,14 @@ fn review_5_multiplexed_http2_no_borrow_mut_panic() {
     let client: Arc<dyn AsyncHttpClient> = open_with_options(Some(&ca_pem_path()), 10_000).unwrap();
     let rxs: Vec<_> = (1..=8u64)
         .map(|id| {
-            let req = make_req(
-                HttpMethod::Get,
-                "https",
-                srv.port,
-                &format!("/m/{id}"),
-                HopBody::Empty,
-                HopDest::Stream,
-                HopTimeout::Idle,
-            );
-            (id, run_stream_req(&client, id, req))
+            (
+                id,
+                run_stream(
+                    &client,
+                    id,
+                    req(HttpMethod::Get, "https", srv.port, &format!("/m/{id}")),
+                ),
+            )
         })
         .collect();
     for (id, rx) in rxs {
@@ -226,18 +241,15 @@ fn review_5_multiplexed_http2_no_borrow_mut_panic() {
 /// <= 256 KiB pre-connect buffer, and `id == 0`.
 #[test]
 fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
-    let saw_clean_partial = Arc::new(AtomicBool::new(false));
+    let saw_clean = Arc::new(AtomicBool::new(false));
     let cancel_ready = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
-    let (clean_s, ready_s) = (saw_clean_partial.clone(), cancel_ready.clone());
+    let (clean_s, ready_s) = (saw_clean.clone(), cancel_ready.clone());
     let srv = TestServer::start(move |mut s| {
         let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-        let (head, cl, rest) = read_http1_head(&mut s);
+        let (head, cl, rest) = read_head(&mut s);
         if head.contains("/echo-order") {
             if let Some(body) = drain_body(&mut s, rest, cl) {
-                let _ = s.write_all(
-                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(),
-                );
-                let _ = s.write_all(&body);
+                write_ok(&mut s, &body);
             }
         } else if head.contains("/cancel-partial") {
             let (mut got, mut buf) = (rest.len(), [0u8; 4096]);
@@ -258,22 +270,15 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
                 clean_s.store(true, Ordering::SeqCst);
             }
         } else {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nid0!");
+            write_ok(&mut s, b"id0!");
         }
-        let _ = s.flush();
     });
     let client = open_client().unwrap();
-
-    // #20: id == 0
     assert_eq!(
-        run_stream_req(&client, 0, get_idle(srv.port, "/id0"))
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .unwrap(),
+        recv_ok(run_stream(&client, 0, get(srv.port, "/id0"))),
         b"id0!"
     );
 
-    // #4 + #6: ordered streaming upload + sibling GET from BodyWant
     let expected: Vec<u8> = (0..32u32)
         .flat_map(|i| format!("[chunk-{i:02}]").into_bytes())
         .collect();
@@ -285,24 +290,14 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
     let (got_ord, c_ord, port) = (Arc::new(Mutex::new(Vec::new())), client.clone(), srv.port);
     client.start(
         10,
-        make_req(
-            HttpMethod::Put,
-            "http",
-            port,
-            "/echo-order",
-            HopBody::Stream {
-                length: Some(expected.len() as u64),
-            },
-            HopDest::Stream,
-            HopTimeout::Idle,
-        ),
+        put_stream(port, "/echo-order", expected.len() as u64),
         Arc::new(move |ev| match ev {
             HopEvent::BodyWant { .. } => {
                 if !started_sib.swap(true, Ordering::SeqCst) {
-                    let rx = run_stream_req(&c_ord, 11, get_idle(port, "/id0"));
+                    let rx = run_stream(&c_ord, 11, get(port, "/id0"));
                     let stx = sib_tx.clone();
                     thread::spawn(move || {
-                        let _ = stx.send(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+                        let _ = stx.send(recv_ok(rx));
                     });
                 }
                 let idx = next_idx.fetch_add(1, Ordering::SeqCst);
@@ -324,19 +319,12 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
             _ => {}
         }),
     );
-    sib_rx
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap()
-        .unwrap();
     assert_eq!(
-        ord_rx
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .unwrap(),
-        expected
+        sib_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        b"id0!"
     );
+    assert_eq!(recv_ok(ord_rx), expected);
 
-    // #9: cancelled streaming upload never completes
     let (pushed, saw_reply) = (
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
@@ -344,17 +332,7 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
     let (sr_cb, c_cc) = (saw_reply.clone(), client.clone());
     client.start(
         12,
-        make_req(
-            HttpMethod::Put,
-            "http",
-            port,
-            "/cancel-partial",
-            HopBody::Stream {
-                length: Some(65_536),
-            },
-            HopDest::Stream,
-            HopTimeout::Idle,
-        ),
+        put_stream(port, "/cancel-partial", 65_536),
         Arc::new(move |ev| match ev {
             HopEvent::BodyWant { .. } if !pushed.swap(true, Ordering::SeqCst) => {
                 c_cc.push_body(12, b"partial-data".to_vec(), false)
@@ -374,27 +352,18 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
     }
     client.cancel(12);
     thread::sleep(Duration::from_millis(100));
-    assert!(!saw_clean_partial.load(Ordering::SeqCst) && !saw_reply.load(Ordering::SeqCst));
+    assert!(!saw_clean.load(Ordering::SeqCst) && !saw_reply.load(Ordering::SeqCst));
 
-    // #17: refused connection pulls <= 256 KiB before connect
     let dead = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let dead_port = dead.local_addr().unwrap().port();
     drop(dead);
     let (pulled, (dtx, drx)) = (Arc::new(AtomicUsize::new(0)), mpsc::channel());
     let (p_cb, c_dead) = (pulled.clone(), client.clone());
+    let mut r = put_stream(dead_port, "/nope", 4 * 1024 * 1024);
+    r.timeout = HopTimeout::LimitMs(3000);
     client.start(
         13,
-        make_req(
-            HttpMethod::Put,
-            "http",
-            dead_port,
-            "/nope",
-            HopBody::Stream {
-                length: Some(4 * 1024 * 1024),
-            },
-            HopDest::Stream,
-            HopTimeout::LimitMs(3000),
-        ),
+        r,
         Arc::new(move |ev| match ev {
             HopEvent::BodyWant { max_bytes } => {
                 let take = max_bytes.min(256 * 1024);
@@ -450,7 +419,7 @@ fn review_8_14_16_shrink_file_truncated_error_and_small_chunk_cap() {
     }
 
     let srv = TestServer::start(|mut s| {
-        let (head, cl, rest) = read_http1_head(&mut s);
+        let (head, cl, rest) = read_head(&mut s);
         if head.contains("/cut-cl") {
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n0123456789");
         } else if head.contains("/cut-chunk") {
@@ -467,25 +436,24 @@ fn review_8_14_16_shrink_file_truncated_error_and_small_chunk_cap() {
             }
             let _ = s.write_all(b"0\r\n\r\n");
         } else if head.contains("/sink") && drain_body(&mut s, rest, cl).is_some() {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            write_ok(&mut s, b"ok");
         }
         let _ = s.flush();
     });
     let client = open_client().unwrap();
 
-    for (id, path) in [(1u64, "/cut-cl"), (2u64, "/cut-chunk")] {
-        let err = run_stream_req(&client, id, get_idle(srv.port, path))
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(err.kind, NetErrorKind::NoConnection, "{path}: {err:?}");
+    for (id, path) in [(1u64, "/cut-cl"), (2, "/cut-chunk")] {
+        assert_eq!(
+            recv_err(run_stream(&client, id, get(srv.port, path))).kind,
+            NetErrorKind::NoConnection
+        );
     }
 
     let ((stx, srx), max_cap) = (mpsc::channel(), Arc::new(AtomicUsize::new(0)));
     let (mc, c) = (max_cap.clone(), client.clone());
     client.start(
         3,
-        get_idle(srv.port, "/small-chunks"),
+        get(srv.port, "/small-chunks"),
         Arc::new(move |ev| match ev {
             HopEvent::Chunk { bytes, done } => {
                 if !bytes.is_empty() && bytes.len() <= 512 {
@@ -507,26 +475,15 @@ fn review_8_14_16_shrink_file_truncated_error_and_small_chunk_cap() {
     assert!(max_cap.load(Ordering::SeqCst) <= 4096);
 
     let tmp = tempfile::tempdir().unwrap();
-    let shrink_path = tmp.path().join("shrink.bin");
-    fs::write(&shrink_path, vec![b'F'; 2 * 1024 * 1024]).unwrap();
-    let (sc, (ftx, frx), c) = (shrink_path.clone(), mpsc::channel(), client.clone());
-    let mut req = make_req(
-        HttpMethod::Put,
-        "http",
-        srv.port,
-        "/sink",
-        HopBody::File {
-            path: shrink_path.to_string_lossy().into_owned(),
-            start: 0,
-            length: Some(2 * 1024 * 1024),
-        },
-        HopDest::Stream,
-        HopTimeout::LimitMs(4000),
-    );
-    req.report_progress = true;
+    let sp = tmp.path().join("shrink.bin");
+    fs::write(&sp, vec![b'F'; 2 * 1024 * 1024]).unwrap();
+    let (sc, (ftx, frx), c) = (sp.clone(), mpsc::channel(), client.clone());
+    let mut r = put_file(srv.port, "/sink", &sp, 2 * 1024 * 1024);
+    r.timeout = HopTimeout::LimitMs(4000);
+    r.report_progress = true;
     client.start(
         4,
-        req,
+        r,
         Arc::new(move |ev| match ev {
             HopEvent::Progress { upload: true, .. } => {
                 let _ = fs::OpenOptions::new()
@@ -546,7 +503,7 @@ fn review_8_14_16_shrink_file_truncated_error_and_small_chunk_cap() {
     );
     let _ = fs::OpenOptions::new()
         .write(true)
-        .open(&shrink_path)
+        .open(&sp)
         .and_then(|f| f.set_len(16 * 1024));
     assert!(frx.recv_timeout(Duration::from_secs(6)).unwrap().is_err());
 }
@@ -556,12 +513,10 @@ fn review_8_14_16_shrink_file_truncated_error_and_small_chunk_cap() {
 fn review_12_22_no_timer_starvation_and_id_reuse_in_callback() {
     let block = Arc::new(vec![b'B'; 64 * 1024]);
     let srv = TestServer::start(move |mut s| {
-        let (head, _, _) = read_http1_head(&mut s);
+        let head = read_head(&mut s).0;
         if head.contains("/big") {
             let total = 32 * 1024 * 1024usize;
-            if s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n\r\n").as_bytes())
-                .is_ok()
-            {
+            if write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n\r\n").is_ok() {
                 for _ in 0..(total / block.len()) {
                     if s.write_all(&block).is_err() {
                         break;
@@ -571,65 +526,40 @@ fn review_12_22_no_timer_starvation_and_id_reuse_in_callback() {
         } else if head.contains("/hang") {
             thread::sleep(Duration::from_secs(3));
         } else if head.contains("/gen1") {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ngen1");
+            write_ok(&mut s, b"gen1");
         } else if head.contains("/gen2") {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ngen2");
+            write_ok(&mut s, b"gen2");
         }
-        let _ = s.flush();
     });
     let client = open_client().unwrap();
 
     let ((g2tx, g2rx), c1, port) = (mpsc::channel(), client.clone(), srv.port);
     client.start(
         42,
-        get_idle(port, "/gen1"),
+        get(port, "/gen1"),
         Arc::new(move |ev| {
             if let HopEvent::Head { .. } = ev {
                 c1.cancel(42);
-                let rx2 = run_stream_req(&c1, 42, get_idle(port, "/gen2"));
+                let rx2 = run_stream(&c1, 42, get(port, "/gen2"));
                 let tx2 = g2tx.clone();
                 thread::spawn(move || {
-                    let _ = tx2.send(rx2.recv_timeout(Duration::from_secs(5)).unwrap());
+                    let _ = tx2.send(recv_ok(rx2));
                 });
             }
         }),
     );
-    assert_eq!(
-        g2rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap(),
-        b"gen2"
-    );
+    assert_eq!(g2rx.recv_timeout(Duration::from_secs(5)).unwrap(), b"gen2");
 
-    let big_rx = run_stream_req(
-        &client,
-        50,
-        make_req(
-            HttpMethod::Get,
-            "http",
-            port,
-            "/big",
-            HopBody::Empty,
-            HopDest::Stream,
-            HopTimeout::None,
-        ),
-    );
+    let mut big_r = get(port, "/big");
+    big_r.timeout = HopTimeout::None;
+    let big_rx = run_stream(&client, 50, big_r);
+    let mut hang_r = get(port, "/hang");
+    hang_r.timeout = HopTimeout::LimitMs(150);
     let t0 = Instant::now();
-    let to_err = run_stream_req(
-        &client,
-        51,
-        make_req(
-            HttpMethod::Get,
-            "http",
-            port,
-            "/hang",
-            HopBody::Empty,
-            HopDest::Stream,
-            HopTimeout::LimitMs(150),
-        ),
-    )
-    .recv_timeout(Duration::from_secs(2))
-    .unwrap()
-    .unwrap_err();
-    assert_eq!(to_err.kind, NetErrorKind::Timeout);
+    assert_eq!(
+        recv_err(run_stream(&client, 51, hang_r)).kind,
+        NetErrorKind::Timeout
+    );
     assert!(t0.elapsed() < Duration::from_millis(800));
     let _ = big_rx.recv_timeout(Duration::from_secs(10));
 }
@@ -638,44 +568,33 @@ fn review_12_22_no_timer_starvation_and_id_reuse_in_callback() {
 #[test]
 fn review_11_timeout_wins_over_late_success_send_and_read() {
     let srv = TestServer::start(|mut s| {
-        let (head, _, _) = read_http1_head(&mut s);
-        if head.contains("/late-head") {
+        if read_head(&mut s).0.contains("/late-head") {
             thread::sleep(Duration::from_millis(80));
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate");
+            write_ok(&mut s, b"late");
         } else {
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n");
             let _ = s.flush();
             thread::sleep(Duration::from_millis(80));
             let _ = s.write_all(b"body");
+            let _ = s.flush();
         }
-        let _ = s.flush();
     });
     let client = open_with_options(None, 60_000).unwrap();
     let tmp = tempfile::tempdir().unwrap();
-    for (id, path, name, mark_after_head) in [
-        (1u64, "/late-head", "late-head.bin", false),
-        (2u64, "/late-body", "late-body.bin", true),
+    for (id, path, name, after_head) in [
+        (1u64, "/late-head", "h.bin", false),
+        (2, "/late-body", "b.bin", true),
     ] {
         let dest = tmp.path().join(name);
         let ((tx, rx), saw_head) = (mpsc::channel(), Arc::new(AtomicBool::new(false)));
         let (sh, cm) = (saw_head.clone(), client.clone());
         client.start(
             id,
-            make_req(
-                HttpMethod::Get,
-                "http",
-                srv.port,
-                path,
-                HopBody::Empty,
-                HopDest::File {
-                    path: dest.to_string_lossy().into_owned(),
-                },
-                HopTimeout::Idle,
-            ),
+            get_file(srv.port, path, &dest),
             Arc::new(move |ev| match ev {
                 HopEvent::Head { .. } => {
                     sh.store(true, Ordering::SeqCst);
-                    if mark_after_head {
+                    if after_head {
                         let cm = cm.clone();
                         thread::spawn(move || {
                             thread::sleep(Duration::from_millis(15));
@@ -692,7 +611,7 @@ fn review_11_timeout_wins_over_late_success_send_and_read() {
                 _ => {}
             }),
         );
-        if !mark_after_head {
+        if !after_head {
             thread::sleep(Duration::from_millis(15));
             client.force_timed_out_for_test(id);
         }
@@ -703,7 +622,7 @@ fn review_11_timeout_wins_over_late_success_send_and_read() {
                 .kind,
             NetErrorKind::Timeout
         );
-        assert!(!dest.exists() && (mark_after_head || !saw_head.load(Ordering::SeqCst)));
+        assert!(!dest.exists() && (after_head || !saw_head.load(Ordering::SeqCst)));
     }
 }
 
@@ -711,15 +630,14 @@ fn review_11_timeout_wins_over_late_success_send_and_read() {
 #[test]
 fn review_18_blocking_disk_io_does_not_stall_main_loop() {
     let srv = TestServer::start(|mut s| {
-        let (head, cl, rest) = read_http1_head(&mut s);
+        let (head, cl, rest) = read_head(&mut s);
         if head.contains("/file-dl") {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nfile");
+            write_ok(&mut s, b"file");
         } else if head.contains("/file-ul") && drain_body(&mut s, rest, cl).is_some() {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            write_ok(&mut s, b"ok");
         } else {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx");
+            write_ok(&mut s, b"x");
         }
-        let _ = s.flush();
     });
     let client: Arc<dyn AsyncHttpClient> =
         open_with_test_disk_delay(None, 60_000, Duration::from_millis(300)).unwrap();
@@ -729,17 +647,7 @@ fn review_18_blocking_disk_io_does_not_stall_main_loop() {
     let (dl_tx, dl_rx) = mpsc::channel();
     client.start(
         1,
-        make_req(
-            HttpMethod::Get,
-            "http",
-            srv.port,
-            "/file-dl",
-            HopBody::Empty,
-            HopDest::File {
-                path: dl_path.to_string_lossy().into_owned(),
-            },
-            HopTimeout::Idle,
-        ),
+        get_file(srv.port, "/file-dl", &dl_path),
         Arc::new(move |ev| match ev {
             HopEvent::FileDone { bytes_written } => {
                 let _ = dl_tx.send(Ok(bytes_written));
@@ -753,10 +661,7 @@ fn review_18_blocking_disk_io_does_not_stall_main_loop() {
     thread::sleep(Duration::from_millis(40));
     let t0 = Instant::now();
     assert_eq!(
-        run_stream_req(&client, 2, get_idle(srv.port, "/ping"))
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .unwrap(),
+        recv_ok(run_stream(&client, 2, get(srv.port, "/ping"))),
         b"x"
     );
     assert!(t0.elapsed() < Duration::from_millis(120));
@@ -768,37 +673,15 @@ fn review_18_blocking_disk_io_does_not_stall_main_loop() {
 
     let ul_path = tmp.path().join("slow-upload.bin");
     fs::write(&ul_path, vec![b'U'; 8192]).unwrap();
-    let ul_rx = run_stream_req(
-        &client,
-        3,
-        make_req(
-            HttpMethod::Put,
-            "http",
-            srv.port,
-            "/file-ul",
-            HopBody::File {
-                path: ul_path.to_string_lossy().into_owned(),
-                start: 0,
-                length: Some(8192),
-            },
-            HopDest::Stream,
-            HopTimeout::Idle,
-        ),
-    );
+    let ul_rx = run_stream(&client, 3, put_file(srv.port, "/file-ul", &ul_path, 8192));
     thread::sleep(Duration::from_millis(40));
     let t1 = Instant::now();
     assert_eq!(
-        run_stream_req(&client, 4, get_idle(srv.port, "/ping"))
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .unwrap(),
+        recv_ok(run_stream(&client, 4, get(srv.port, "/ping"))),
         b"x"
     );
     assert!(t1.elapsed() < Duration::from_millis(120));
-    assert_eq!(
-        ul_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap(),
-        b"ok"
-    );
+    assert_eq!(recv_ok(ul_rx), b"ok");
 }
 
 /// Findings #7, #9a, #9b: unique GType name, blocking read waits, cancel returns G_IO_ERROR_CANCELLED.
@@ -810,10 +693,10 @@ fn review_7_9_mem_stream_unique_gtype_blocking_read_and_cancel_error() {
 
     let mem = MemUploadStream::new(api, None, false, Arc::new(|| {}));
     let gstream = mem.into_gstream(api).unwrap();
-    let mem_push = mem.clone();
+    let mp = mem.clone();
     let pusher = thread::spawn(move || {
         thread::sleep(Duration::from_millis(40));
-        mem_push.push_chunk(b"hello-blocking".to_vec(), false);
+        mp.push_chunk(b"hello-blocking".to_vec(), false);
     });
     let (mut buf, mut err) = ([0u8; 32], std::ptr::null_mut::<GError>());
     let n = unsafe {
