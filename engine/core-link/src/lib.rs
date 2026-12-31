@@ -489,6 +489,9 @@ fn link_product<const EMIT: bool>(
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
     }
+    if p.has_kept_mutations() {
+        out.push_str(exact_plan::code_links::KEPT_MUTATIONS);
+    }
     if p.has_restoration_state() {
         out.push_str(exact_plan::code_links::RESTORATION_STATE);
     }

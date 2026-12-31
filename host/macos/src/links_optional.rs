@@ -141,6 +141,15 @@ struct MacScrollGeometry {
             true, "size_t", "list_rows", "void *, uint32_t, double *" => "let appListRows";
             true, "bool", "placed", "void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool" => "let appListPlaced";
         }
+        if selected.archive_plan.list_text && selected.native_hints {
+            bindings! { header, swift, prefix;
+                true, "size_t", "row_place", "void *, uint32_t" => "let appRowPlace";
+                true, "bool", "row_words", "void *, uint32_t, size_t, size_t, void *, void (*)(void *, size_t, uint32_t, const uint8_t *, size_t)" => "let appRowWords";
+                true, "void", "hold_rows", "void *, uint32_t" => "let appHoldRows";
+                true, "bool", "holds_rows", "void *" => "let appHoldsRows";
+            }
+            swift.push_str(include_str!("../swift/RowWords.swift"));
+        }
         writeln!(header, "{result} {prefix}place_lists(void *, double);").unwrap();
         writeln!(swift, r#"typealias ListPlacementRow = ExactSceneScrollPlacement
 func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {{ snapshot?.row(id, .scrollplacement) }}

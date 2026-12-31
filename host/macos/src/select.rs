@@ -312,6 +312,7 @@ selection_flags! {
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input, account_control] from exact_core_plan::lists::uses_selection(plan),
         list_primary: false [input, account_control] from plan.has_list_primary(),
+        list_text: true from exact_core_plan::uses_row_text(plan),
         list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),

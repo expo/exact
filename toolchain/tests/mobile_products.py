@@ -672,6 +672,36 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             with self.assertRaisesRegex(ValueError, "host.android.minSdkVersion"):
                 release.android_manifest(xml.replace("33", "29"), dict(drawn, minSdkVersion=29))
 
+    def test_play_tv_listing_matches_the_approved_app(self):
+        root, meta = self.prepared("android")
+        meta["rehearsal"] = True
+        path = self.app / "app.json"
+        config = json.loads(path.read_bytes())
+        config["host"] = {"android": {"television": {"banner": "assets/tv.png"}}}
+        path.write_bytes(release.encode(config))
+        meta["source"] = release.source_id(self.app)
+        approval = release.seal(root, meta)
+        approved = release.approve(self.app, root, approval, "android", "", "")
+        phone = self.android_xml(29)
+        tv = phone.replace('<application android:label="Shop"/>', """
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <uses-feature android:name="android.software.leanback" android:required="false"/>
+            <application android:label="Shop" android:banner="@drawable/exact_tv_banner">
+              <activity android:exported="true"><intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+              </intent-filter></activity>
+            </application>""")
+        release.android_manifest(tv, approved)
+        for part in ("exact_tv_banner", "LEANBACK_LAUNCHER", "action.MAIN", "category.LAUNCHER",
+                     "touchscreen", "software.leanback", 'false'):
+            with self.subTest(part=part), self.assertRaisesRegex(ValueError, "television"):
+                release.android_manifest(tv.replace(part, "other"), approved)
+        for part in ("android:banner", "LEANBACK_LAUNCHER"):
+            with self.subTest(part=part), self.assertRaisesRegex(ValueError, "television"):
+                release.android_manifest(tv.replace(part, "other"), meta)
+
     def test_android_sdk_levels_come_from_approved_app(self):
         root, meta = self.prepared("android")
         meta["rehearsal"] = True

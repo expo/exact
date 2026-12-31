@@ -116,7 +116,8 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     fs::write(
         &harness,
         SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("[{}]", updates.join(", ")))
-            + include_str!("../../swift/SessionCheck.swift"),
+            + include_str!("../../swift/SessionCheck.swift")
+            + include_str!("../../swift/StageCheck.swift"),
     )
     .unwrap();
 
@@ -404,12 +405,8 @@ func deliveryScriptRefusal(_ plan: Data, _ script: () -> Data?) -> String? {
   script() == Data("throws".utf8) ? "failed at load" : nil
 }
 func deliveryPlanFiles(_: DeliveryHost) -> [String] { planFiles }
-func deliveryAdmitsStage(_ h: UnsafeMutableRawPointer, _ sequence: UInt64,
-  _ digest: UnsafeBufferPointer<UInt8>) -> Bool {
-  exact_delivery_check_mac_plan(h, sequence, digest.baseAddress, digest.count) { bytes, count in
-    guard let bytes else { return false }
-    return Data(bytes: bytes, count: count) != Data("unsupported".utf8)
-  }
+func deliveryStageRefusal(_ plan: Data) -> String? {
+  plan == Data("unsupported".utf8) ? "style.value-unlinked" : nil
 }
 
 final class Box: @unchecked Sendable {

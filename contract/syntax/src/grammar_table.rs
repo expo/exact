@@ -22,6 +22,7 @@ pub const KEYWORDS: &[&str] = &[
     "by",
     "case",
     "chrome",
+    "closes",
     "collection",
     "component",
     "data",
@@ -45,6 +46,7 @@ pub const KEYWORDS: &[&str] = &[
     "in",
     "inject",
     "is",
+    "keep",
     VIEW_KEY,
     "keyframes",
     "let",
@@ -81,6 +83,7 @@ pub const KEYWORDS: &[&str] = &[
     "view",
     "when",
     "where",
+    "within",
     "with",
 ];
 

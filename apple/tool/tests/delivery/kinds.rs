@@ -26,6 +26,71 @@ fn canvas_checks_update_kinds() {
     check_update_kinds(true);
 }
 
+#[test]
+#[ignore = "launches a shared switch catalogue with signed updates on a Simulator"]
+fn switch_checks_updates_off_main() {
+    switch_update(false);
+}
+
+#[test]
+#[ignore = "launches a shared switch catalogue with signed updates on a Simulator"]
+fn shared_catalogue_checks_update_kinds() {
+    switch_update(true);
+}
+
+fn switch_update(add_input: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = r#"component App:
+  view:
+    column margin-top=24:
+      text "Embedded"
+      input type="checkbox" switch aria-label="On"
+"#;
+    let good = installed.replace("Embedded", "Updated");
+    let bad = good.replace("margin-top=24", r#"margin-top="-21474836.48%""#);
+    let (name, bad, reason) = if add_input {
+        (
+            "switch-input",
+            format!("{good}      input aria-label=\"Name\"\n"),
+            "node.TextInput",
+        )
+    } else {
+        ("switch-updates", bad, "margin-top")
+    };
+    let app = install(
+        dir.path(),
+        name,
+        installed,
+        [(&bad, None), (&good, None)],
+        "exact_uikit_switch_metrics",
+        ProductKind::Switch,
+    );
+    check_release(app, reason);
+}
+
+#[test]
+#[ignore = "launches a world with signed updates on a Simulator"]
+fn world_checks_update_kinds() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = r#"component App:
+  view:
+    column:
+      text "Embedded"
+      canvas surface=world() width=100 height=100
+"#;
+    let good = installed.replace("Embedded", "Updated");
+    let bad = format!("{installed}      input aria-label=\"Name\"\n");
+    let app = install(
+        dir.path(),
+        "world-updates",
+        installed,
+        [(&bad, None), (&good, None)],
+        "exact_apple_check_update",
+        ProductKind::World,
+    );
+    check_release(app, "node.TextInput");
+}
+
 fn check_update_kinds(canvas: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (name, extra, entry) = if canvas {
@@ -65,7 +130,11 @@ fn check_update_kinds(canvas: bool) {
         &installed,
         [(&bad, None), (&good, None)],
         entry,
-        canvas,
+        if canvas {
+            ProductKind::Canvas
+        } else {
+            ProductKind::Core
+        },
     );
     check_release(app, "node.TextInput");
 }
@@ -82,15 +151,26 @@ fn check_release((mut journey, origin, [bad, good]): (Journey, Origin, [Release;
     origin.serve(bad.json());
     let first = launch(&mut journey, "Embedded");
     first.screen("Embedded");
-    journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    let check = |journey: &Journey, launch: &Launch| {
+        let refusal = journey.logged(launch, "refused the update");
+        assert!(refusal.contains(kind), "{refusal}");
+    };
+    if scripted {
+        journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
+    } else {
+        journey.refused(1, None);
+        check(&journey, &first);
+    }
     journey.stop(&first);
     origin.serve(good.json());
     let kept = launch(&mut journey, "Embedded");
-    let refusal = journey.logged(&kept, "refused the update");
-    eprintln!("{refusal}");
-    assert!(refusal.contains(kind), "{refusal}");
+    if scripted {
+        check(&journey, &kept);
+    }
     kept.screen("Embedded");
     journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
+    let violations = journey.logged(&kept, "off the main thread");
+    assert!(!violations.contains("UIKit:Assert"), "{violations}");
     journey.stop(&kept);
     origin.serve(Vec::new());
     let updated = launch(&mut journey, "Updated");
@@ -113,9 +193,16 @@ fn a_search_toggle_cannot_report_a_swipe() {
         installed,
         [(&bad, None), (&good, None)],
         "exact_delivery_is_staged",
-        false,
+        ProductKind::Core,
     );
     check_release(app, "handlers.swipe-toggle");
+}
+
+enum ProductKind {
+    Core,
+    Canvas,
+    World,
+    Switch,
 }
 
 fn install<const N: usize>(
@@ -124,9 +211,9 @@ fn install<const N: usize>(
     installed: &str,
     updates: [(&str, Option<&[u8]>); N],
     entry: &str,
-    canvas: bool,
+    product: ProductKind,
 ) -> (Journey, Origin, [Release; N]) {
-    install_with(dir, name, installed, updates, entry, canvas, |_, _| {})
+    install_with(dir, name, installed, updates, entry, product, |_, _| {})
 }
 
 fn install_with<const N: usize>(
@@ -135,7 +222,7 @@ fn install_with<const N: usize>(
     installed: &str,
     updates: [(&str, Option<&[u8]>); N],
     entry: &str,
-    canvas: bool,
+    product: ProductKind,
     edit: impl Fn(u64, &mut [u8]),
 ) -> (Journey, Origin, [Release; N]) {
     let base = SystemTime::now()
@@ -144,10 +231,17 @@ fn install_with<const N: usize>(
         .as_secs()
         - 120;
     let keys = Keys::new();
-    let app = json!({
+    let mut app = json!({
         "app": {"id": "org.example.updates", "name": "Updates"},
-        "host": {"ios": {"updates": {"expressions": "any"}, "minimumOS": "26.0"}},
+        "host": {"ios": {"minimumOS": "26.0"}},
     });
+    match product {
+        ProductKind::World => app["worlds"] = json!({"world":"exact-game-vector-swarm"}),
+        ProductKind::Switch => {}
+        ProductKind::Core | ProductKind::Canvas => {
+            app["host"]["ios"]["updates"] = json!({"expressions":"any"});
+        }
+    }
     fs::write(dir.join("app.json"), app.to_string()).unwrap();
     let source = dir.join("app.contract");
     let mut seq = 1;
@@ -155,13 +249,18 @@ fn install_with<const N: usize>(
     let releases = updates.map(|(text, script)| {
         seq += 1;
         fs::write(&source, text).unwrap();
-        let mut plan = contract::compile_path(&source).unwrap().encode();
+        let candidate = contract::compile_path(&source).unwrap();
+        let world = matches!(product, ProductKind::World).then(|| {
+            build::world_table_name(exact_delivery::IOS_WORLDS, &candidate, "world").unwrap()
+        });
+        let mut plan = candidate.encode();
         edit(seq, &mut plan);
         let extra = script.map(|bytes| {
             blobs.insert(encode_hex(sha256(bytes)), bytes.to_vec());
             ("app.ibc", bytes)
         });
-        let release = keys.release_of(seq, base + 10 * seq, &plan, &[], extra);
+        let capabilities = world.as_deref().into_iter().collect::<Vec<_>>();
+        let release = keys.release_of(seq, base + 10 * seq, &plan, &capabilities, extra);
         let (digest, bytes) = release.blob.clone();
         blobs.insert(digest, bytes);
         release
@@ -174,7 +273,8 @@ fn install_with<const N: usize>(
         base,
     );
     fs::write(&source, installed).unwrap();
-    let app = build::build_path(OPTIONS, name, &source, !canvas).unwrap();
+    let core = matches!(product, ProductKind::Core | ProductKind::World);
+    let app = build::build_path(OPTIONS, name, &source, core).unwrap();
     assert!(
         !link::live(&link::link_map(&app), entry).is_empty(),
         "missing {entry}"
@@ -206,7 +306,7 @@ fn an_update_can_add_a_row_toggle_when_another_row_reports_swipes() {
         &installed,
         [(&next, None)],
         "exact_delivery_is_staged",
-        false,
+        ProductKind::Core,
     );
     origin.serve(update.json());
     let first = journey.launch();
@@ -252,7 +352,7 @@ export { label };"#;
         page,
         [(page, Some(&kept.bytes)), (page, Some(&good.bytes))],
         "exact_ibex_update_loads",
-        false,
+        ProductKind::Core,
     );
     check_release(app, "exact:secrets");
 }
@@ -285,13 +385,22 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     let next = installed
         .replace("count == 1", "count > 0 && count < 3")
         .replace("24", r#""env(safe-area-inset-top)""#);
-    let (mut journey, origin, [bad, good]) = install_with(
+    let calc = next.replace("env(safe-area-inset-top)", "calc(33.333% + 8px)");
+    let overflow = next
+        .replace("padding-top", "margin-top")
+        .replace("env(safe-area-inset-top)", "-21474836.48%");
+    let (mut journey, origin, [damaged, unlinked, outside, good]) = install_with(
         dir.path(),
         "f3-update-lengths",
         installed,
-        [(&next, None), (&next, None)],
+        [
+            (&next, None),
+            (&calc, None),
+            (&overflow, None),
+            (&next, None),
+        ],
         "exact_delivery_is_staged",
-        false,
+        ProductKind::Core,
         |sequence, plan| {
             if sequence == 2 {
                 let name = b"safe-area-inset-top";
@@ -300,18 +409,30 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
             }
         },
     );
-    origin.serve(bad.json());
-    let first = journey.launch();
-    assert_eq!(label_top(&first, "Today"), 24.);
-    journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
-    journey.stop(&first);
+    for (count, release, property) in [
+        (1, damaged, "padding-top"),
+        (2, unlinked, "padding-top"),
+        (3, outside, "margin-top"),
+    ] {
+        origin.serve(release.json());
+        let running = journey.launch();
+        assert_eq!(label_top(&running, "Today"), 24.);
+        journey.refused(count, None);
+        let refusal = journey.logged(&running, "refused the update");
+        eprintln!("{refusal}");
+        assert!(
+            refusal.contains(&format!("View element 0, {property} at offset")),
+            "{refusal}"
+        );
+        if count == 1 {
+            assert!(refusal.contains("style.value-unlinked"), "{refusal}");
+        }
+        journey.stop(&running);
+    }
     origin.serve(good.json());
     let kept = journey.launch();
-    let refusal = journey.logged(&kept, "refused the update");
-    eprintln!("{refusal}");
-    assert!(refusal.contains("style.value-unlinked"), "{refusal}");
     assert_eq!(label_top(&kept, "Today"), 24.);
-    journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
+    journey.until("sequence 5 staged", 30, |r| sequence(&r["a"]) == Some(5));
     journey.stop(&kept);
 
     origin.serve(Vec::new());
@@ -319,7 +440,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     // The default viewport already starts below the safe area.
     assert!(updated.tree["contentArea"][1].as_f64().unwrap() > 0.);
     assert_eq!(label_top(&updated, "Today"), 0.);
-    assert_eq!(sequence(&journey.record()["a"]), Some(3));
+    assert_eq!(sequence(&journey.record()["a"]), Some(5));
     journey.stop(&updated);
 }
 
@@ -343,7 +464,7 @@ fn a_covering_scroll_credits_updated_padding_once() {
         installed,
         [(&next, None)],
         "exact_delivery_is_staged",
-        false,
+        ProductKind::Core,
     );
     origin.serve(update.json());
     let first = journey.launch();

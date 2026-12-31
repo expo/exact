@@ -1236,15 +1236,7 @@ pub(super) fn link(
             registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
         }
         if own.config.uikit.delivery_check {
-            if worker_engine || canvas {
-                header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
-                let kinds = if canvas {
-                    exact_core_link::kinds(&plan)?.join(" ")
-                } else {
-                    String::new()
-                };
-                registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
-            }
+            hooks.link_update_check(&plan, !own.is_core(), &mut header, &mut registry)?;
             own.config.link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);

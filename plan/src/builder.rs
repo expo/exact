@@ -1154,6 +1154,12 @@ impl PlanBuilder {
         self.plan.slots[id.0 as usize].late = true;
     }
 
+    /// Declare a root mutation whose request survives interruption.
+    #[cfg(exact_kept_mutations)]
+    pub fn kept_mutation(&mut self, row: KeptMutationsRow) {
+        self.plan.kept_mutations.push(row);
+    }
+
     /// Keep a root slot in the window restoration record.
     #[cfg(exact_restoration_state)]
     pub fn restore_slot(&mut self, slot: SlotsId) {

@@ -16,10 +16,23 @@ extension ExactMacAppDelegate {
     func reader(_ name: String) -> MacParagraph {
       MacParagraph.reader(host.views[find(name)!] as! SceneTextView)!
     }
-    func click(_ paragraph: MacParagraph, _ offset: Int, control: Bool = false) -> NSEvent {
-      let rect = paragraph.firstRect(
-        forCharacterRange: NSRange(location: offset, length: 1), actualRange: nil)
-      precondition(rect.height > 0)
+    func check(_ ok: Bool, _ what: @autoclosure () -> String, line: Int = #line) {
+      if !ok { fatalError("line \(line): \(what())") }
+    }
+    func painted(_ name: String) -> SceneTextView {
+      let text = host.views[find(name)!] as! SceneTextView
+      check(MacParagraph.reader(text) == nil, "\(name) has a text view")
+      return text
+    }
+    func range(_ name: String) -> NSRange {
+      let text = host.views[find(name)!] as! SceneTextView
+      return MacParagraph.reader(text)?.selectedRange() ?? text.painted.range
+    }
+    func click(_ view: NSView, _ offset: Int, control: Bool = false) -> NSEvent {
+      let paragraph = view as? SceneTextView ?? view.superview as! SceneTextView
+      let box = paragraph.selectionBox(of: NSRange(location: offset, length: 1))!
+      let rect = window.convertToScreen(paragraph.convert(box, to: nil))
+      check(rect.height > 0, "no character at \(offset)")
       return NSEvent.mouseEvent(
         with: control ? .leftMouseDown : .rightMouseDown,
         location: window.convertPoint(fromScreen: NSPoint(x: rect.midX, y: rect.midY)),
@@ -33,11 +46,25 @@ extension ExactMacAppDelegate {
     window.becomeKey()
     window.layoutIfNeeded()
     let menus = host.menuHostStorage as! MacMenuHost
+    var lookups: [Bool] = []
+    let center = NotificationCenter.default
+    let token = center.addObserver(
+      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+    ) { note in
+      MainActor.assumeIsolated {
+        let menu = note.object as! NSMenu
+        lookups.append(menu.items.contains { $0.title.hasPrefix("Look Up") })
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.eventTracking.rawValue as CFString) {
+          menu.cancelTracking()
+        }
+      }
+    }
+    defer { center.removeObserver(token) }
     let selected = NSRange(location: 0, length: 4)
     for name in ["popover", "action"] {
-      let child = reader(name)
-      child.setSelectedRange(selected)
-      precondition(child.menu(for: click(child, 6)) == nil, "text menu took \(name)")
+      let child = painted(name)
+      child.setAccessibilitySelectedTextRange(selected)
+      window.sendEvent(click(child, 6))
       if name == "popover" {
         until("enclosing popover") { menus.activeContextMenu != nil }
         let menu = menus.activeContextMenu!
@@ -46,8 +73,9 @@ extension ExactMacAppDelegate {
       } else {
         until("enclosing action") { text("target") == "row" && text("clicks") == "1" }
       }
-      precondition(child.selectedRange() == selected)
+      check(child.painted.range == selected, "the menu of \(name) moved the selection")
     }
+    check(lookups.isEmpty, "the system's menu opened for the app's")
     let sentence = reader("sentence")
     precondition(window.makeFirstResponder(sentence))
     let book = NSRange(location: 3, length: 1)
@@ -72,26 +100,12 @@ extension ExactMacAppDelegate {
       precondition(sentence.writeSelection(to: board, types: sentence.writablePasteboardTypes))
       precondition(board.string(forType: .string) == "本")
     }
-    var lookups: [Bool] = []
-    let center = NotificationCenter.default
-    let token = center.addObserver(
-      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
-    ) { note in
-      MainActor.assumeIsolated {
-        let menu = note.object as! NSMenu
-        lookups.append(menu.items.contains { $0.title.hasPrefix("Look Up") })
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.eventTracking.rawValue as CFString) {
-          menu.cancelTracking()
-        }
-      }
-    }
-    defer { center.removeObserver(token) }
     var clicks = 4
     for control in [false, true] {
       for name in ["plain", "system", "blocked", "missing", "nested", "local", "outside"] {
-        let view = reader(name)
+        let view = name == "plain" ? painted(name) : reader(name)
         let selected = NSRange(location: 0, length: 4)
-        view.setSelectedRange(selected)
+        view.setAccessibilitySelectedTextRange(selected)
         lookups.removeAll()
         window.sendEvent(click(view, 6, control: control))
         if name != "plain" {
@@ -106,9 +120,9 @@ extension ExactMacAppDelegate {
         }
         if name == "plain" || name == "system" {
           precondition(lookups == [true], name)
-          precondition((view.selectedRange() == selected) == (name == "system"), name)
+          precondition((range(name) == selected) == (name == "system"), name)
         } else {
-          precondition(lookups.isEmpty && view.selectedRange() == selected, name)
+          precondition(lookups.isEmpty && range(name) == selected, name)
         }
         precondition(menus.activeContextMenu == nil && text("clicks") == String(clicks), name)
       }
@@ -178,12 +192,13 @@ extension ExactMacAppDelegate {
       window.layoutIfNeeded()
       for name in ["sentence", "plain", "system", "blocked", "missing", "nested", "local", "inner"]
       {
-        let paragraph = reader(name)
+        let view = host.views[find(name)!] as! SceneTextView
         let laidOut = host.snapshot!.node(find(name)!)!
-        let shown = paragraph.superview!.frame.size
+        let shown = view.frame.size
         guard shown.width > 0, abs(shown.width - CGFloat(laidOut.width)) <= 1,
-          abs(shown.height - CGFloat(laidOut.height)) <= 1, paragraph.frame.size == shown
-        else { fatalError("\(stage): \(name) is \(shown), its reader \(paragraph.frame.size)") }
+          abs(shown.height - CGFloat(laidOut.height)) <= 1,
+          MacParagraph.reader(view).map({ $0.frame.size == shown }) ?? (name == "plain")
+        else { fatalError("\(stage): \(name) is \(shown)") }
       }
     }
     checkSizes("with a constraint")
@@ -192,8 +207,8 @@ extension ExactMacAppDelegate {
     window.setContentSize(NSSize(width: size.width + 40, height: size.height))
     until("wider text") { host.snapshot!.node(find("plain")!)!.width > wide }
     checkSizes("after a resize")
-    let plain = reader("plain")
-    precondition(window.makeFirstResponder(nil) && window.firstResponder !== plain)
+    let plain = painted("plain")
+    check(window.makeFirstResponder(nil), "the focus")
     let spot = click(plain, 2).locationInWindow
     func press(_ kind: NSEvent.EventType) -> NSEvent {
       NSEvent.mouseEvent(
@@ -204,7 +219,7 @@ extension ExactMacAppDelegate {
     // The text view reads the release from the queue.
     NSApp.postEvent(press(.leftMouseUp), atStart: false)
     window.sendEvent(press(.leftMouseDown))
-    precondition(window.firstResponder === plain, "the press missed the text")
+    check(window.firstResponder is MacPageReader, "the press missed the text")
     print("Kept 本 through Save, dismissal and Copy. Checked native, cancelled and enclosing menus.")
   }
 }

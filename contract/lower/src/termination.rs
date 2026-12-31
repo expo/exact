@@ -879,6 +879,9 @@ impl<'a> Pass<'a> {
 
     fn requests(&mut self) {
         let plan = self.plan;
+        for (i, row) in plan.kept_mutations.iter().enumerate() {
+            let _ = self.clock_steps(Kind::KeptOwner, i, [row.owner]);
+        }
         let mut pages = plan.resource_pages.iter().peekable();
         for (i, row) in plan.resources.iter().enumerate() {
             let id = ResourcesId(i as u32);

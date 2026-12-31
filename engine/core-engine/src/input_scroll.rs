@@ -365,6 +365,46 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.list_rows(id)
     }
 
+    /// The node around each mounted row of the lists that select their rows, and its place.
+    #[cfg(exact_list_text)]
+    pub fn row_places(&self) -> impl Iterator<Item = (u32, usize)> + '_ {
+        self.session.iter().flat_map(|session| {
+            let reader = session.reader();
+            session
+                .row_places()
+                .into_iter()
+                .filter_map(move |(slot, at)| Some((reader.number(slot)?, at)))
+        })
+    }
+
+    /// The paragraphs of some rows, mounted or not (LLP 1252.000 D4).
+    #[cfg(exact_list_text)]
+    pub fn row_words(
+        &self,
+        list: u32,
+        rows: core::ops::Range<usize>,
+        found: &mut dyn FnMut(usize, Vec<exact_core_plan::RowText>),
+    ) -> bool {
+        self.mounted_node(list)
+            .and_then(|(session, list)| session.row_words(list, rows, found))
+            .is_some()
+    }
+
+    /// Starts to watch the rows of a list for a selection, or with None ends that.
+    #[cfg(exact_list_text)]
+    pub fn hold_rows(&mut self, list: Option<u32>) {
+        self.held_rows = list
+            .and_then(|node| self.mounted_node(node))
+            .and_then(|(session, list)| session.hold_rows(list));
+    }
+
+    /// Whether the held rows still have their items, or None without any.
+    #[cfg(exact_list_text)]
+    pub fn holds_rows(&mut self) -> Option<bool> {
+        let held = self.held_rows.as_mut()?;
+        Some(self.session.as_ref().is_some_and(|s| s.holds_rows(held)))
+    }
+
     /// Mark whether subsequent scroll reports come from active user interaction.
     pub fn set_scroll_interactive(&mut self, _active: bool) {
         #[cfg(exact_native)]
