@@ -2,7 +2,7 @@
 //! compiles this file into the provider's own crate if `module.contract` declares a stream.
 use super::{
     module::{Context, Json},
-    native::{array, write, Env, Object},
+    native::{array, frame, write, Env, Object},
     stream::{self, Line},
 };
 use std::{
@@ -78,15 +78,16 @@ impl Lines {
 }
 
 /// Wait for a value. It is null once the stream has ended, and empty if it has no encoding.
-pub unsafe fn next(env: Env, line: i64) -> Object {
+pub unsafe fn next(env: Env, line: i64, beside: bool) -> Object {
     let Some(value) = (unsafe { &*(line as *const Line) }).next() else {
         return null_mut();
     };
     let mut bytes = Vec::new();
-    if write(&value, &mut bytes, &mut None).is_none() {
-        bytes.clear();
+    let mut arrays = beside.then(Vec::new);
+    if write(&value, &mut bytes, &mut arrays).is_none() {
+        return unsafe { array(env, &[]) };
     }
-    unsafe { array(env, &bytes) }
+    unsafe { array(env, &frame(arrays, bytes)) }
 }
 
 pub unsafe fn close(line: i64) {

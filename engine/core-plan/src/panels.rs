@@ -44,7 +44,7 @@ pub fn native_bar(p: &Plan) -> u32 {
     use crate::vocab::PropId::{NavigationBar, NavigationKey, NavigationScroll};
     let bar = [NavigationKey, NavigationBar, NavigationScroll].map(|id| id as u16);
     let sets = |b: exact_plan::BindingsRow| b.kind == BindingKind::Prop && bar.contains(&b.id);
-    if p.bindings.iter().any(sets) {
+    if p.bindings.unique_iter().any(sets) {
         crate::NATIVE_BAR
     } else {
         0

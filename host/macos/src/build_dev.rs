@@ -498,3 +498,73 @@ fn dev_preview_without_fieldbook_workspace_or_store() {
     assert!(config.workspace.is_none() && !config.store && config.store_sources.is_empty());
     assert_eq!(config.window.width, 1160.);
 }
+
+#[test]
+fn dev_preview_checks_source_ownership_and_omits_unused_bytecode() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.rows","name":"Rows"},
+        "modules":["app-sources"],
+        "dataActor":{"scope":"session-reset","sources":["label"]}
+    });
+    write("app.json", &manifest.to_string());
+    let source = r#"component App:
+  resource value = label() as shape string
+  view:
+    text value
+
+preview "Row":
+  text "Sample"
+
+preview "Live":
+  App()
+"#;
+    write("app.contract", source);
+    let preview = |name| compile_presentation(dir, None, false, Some(name));
+    let refusal = || preview("Row").err().expect("expected refusal");
+    write("app.ts", "export function label() { return 1; }");
+    let stale = refusal();
+    assert!(matches!(stale, BuildError::Source(_)), "{stale}");
+    write(
+        "app.ts",
+        r#"import { read } from "exact:secrets";
+export const grants = "secret.keep vault.key biometry-current-set";
+export async function label() { return await read("vault.key") === null ? "" : "kept" }"#,
+    );
+    let policy = refusal().to_string();
+    assert!(
+        policy.contains("biometry-current-set") && policy.to_lowercase().contains("macos"),
+        "{policy}"
+    );
+    write("app.ts", "export function label() { return 'item'; }");
+    let live = preview("Live").err().unwrap().to_string();
+    assert!(live.contains("session actor for `label`"), "{live}");
+    let mut mixed = manifest.clone();
+    mixed["host"] = serde_json::json!({"macos":{"store":true,"storeSources":["saved"]}});
+    write("app.json", &mixed.to_string());
+    write("store.rs", "// store\n");
+    let with_store = source.replace(
+        "  view:\n    text value",
+        "  resource other = saved() as shape string\n  view:\n    column:\n      text value\n      text other",
+    );
+    write("app.contract", &with_store);
+    let row = preview("Row").unwrap();
+    let config = MacosAppConfig::load_mapped(dir, Some(&row.map)).unwrap();
+    let sample =
+        crate::calls::compile_mapped(&row.plan, dir, Some(&row.map), &config, false, false, None)
+            .unwrap_or_else(|e| panic!("{}", e.message));
+    assert!(sample.ibc.is_none());
+    write("app.json", &manifest.to_string());
+    write("app.contract", source);
+    write("app.rs", "struct App;\nexact_app::export!(App: label);\n");
+    let overlap = refusal().to_string();
+    assert!(
+        overlap.contains("app.rs and app.ts both answer `label`"),
+        "{overlap}"
+    );
+}

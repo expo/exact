@@ -274,12 +274,29 @@ call fails or the user declines.
   For example, use `values[2]` to raise the inner ends of both brows,
   `values[24]` for jaw opening and `values[8]` for left blink. The two stretch
   slots share one mouth width measurement.
-  Other weights stay at zero and both eye rotations stay at identity.
-  These estimates use landmark proportions and can vary by face and angle.
-  The provider requests up to 60 frames a second where the camera allows it
-  and drops late frames.
-  If you already installed the module, copy the `macos` directory from a fresh
-  install to preserve your renderer edits.
+  Other weights stay at zero.
+
+  In your Swift renderer, read the eye joints from the unwrapped sample.
+
+  ```swift
+  let leftEye = simd_quatf(vector: SIMD4(values[56], values[57], values[58], values[59]))
+  let rightEye = simd_quatf(vector: SIMD4(values[60], values[61], values[62], values[63]))
+  ```
+
+  Apply each rotation to the corresponding eye of the person, relative to
+  the head. Positive x turns the eyes down. Positive y turns them toward the
+  right of the unmirrored picture. Each eye holds its last direction during
+  a blink. The provider compares the largest face in consecutive frames.
+  If Vision loses the face or the two boxes overlap by less than half of
+  either box, each eye starts at identity until its pupil is visible.
+  This can happen when a different face becomes the largest or when the
+  person moves quickly.
+
+  The Mac estimates direction from the pupils, lids and visible whites of
+  the eyes. Lighting and camera angle can affect the result. The provider
+  requests up to 60 frames a second where the camera allows it and drops
+  late frames. To update an installed module, bring over `macos/Provider.swift`
+  from a fresh install and reapply your renderer edits.
 - On Android, approve `android.permission.CAMERA` in `android.permissions`.
   The installer supplies the Kotlin files and locked Gradle project.
   Follow the [model and manifest steps](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#bundle-the-model)
@@ -2945,6 +2962,9 @@ must be listed. An import used only for its type brings in no provider.
   iOS and macOS refuse it from a timer, a `focus`, a `blur` or the `input`
   of a `range` during a drag. A development build logs the refused call and
   the name of its action.
+  Android also refuses it from an event of a module's own view. There, use a
+  Contract button, or `async` for work that opens no screen, such as reading
+  the clipboard.
   Exact also refuses the call with `busy` while its window is hidden, the app
   is not active, or a sheet or another call's screen is in the way. The app's
   log says which.
@@ -3232,10 +3252,11 @@ fun appFile(app: Context, path: String): File? {
 }
 ```
 
-Pass `context.androidContext` as `app`. The file may not exist yet, so handle a
-failed read. On iOS and macOS, the path of a
-[picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/` and
-needs `withFile` instead.
+Pass `checkNotNull(context.androidContext)` as `app`. The value becomes `null`
+when the call or the screen ends, so read it before the function first suspends.
+The file may not exist yet, so handle a failed read. On iOS and macOS, the path
+of a [picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/`
+and needs `withFile` instead.
 
 ### Read a picked file in place
 
@@ -3781,7 +3802,8 @@ On Windows and Linux, a Rust provider can set `IMAGE_DECODER` in
 and return `None` for a format you do not read. The
 [Windows photo viewer](https://exact.expo.dev/docs/platforms/windows#use-a-rust-crate)
 shows how to return upright sRGB pixels for an `image` from a URL,
-the app's package, a file input or the provider's own folder.
+the app's package, a file input, a declared `source` or the provider's own folder.
+On the web, [one line in `web/` uses the same decoder](#use-the-rust-decoder-on-the-web).
 
 On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
 
@@ -4189,8 +4211,10 @@ export function implementation() {
 A module can read a picture format that the browser cannot, such as HEIC outside
 Safari. Export `decode` from `web/image-decoder.mjs`, `.js` or `.ts`, beside the
 module's `web/index`. An `image` then shows such a picture from the network, from
-`assets/` or from a file that the person chose. It keeps its `alt`, `object-fit`,
-`placeholder`, `load` and `error`.
+`assets/`, from a file that the person chose or from a
+[`source` that answers `Image`](https://exact.expo.dev/docs/learn/contract-for-humans/resources-and-mutations#show-a-picture-that-needs-a-header).
+It keeps its `alt`, `object-fit`, `placeholder`, `load` and `error`. If the module
+already has a decoder in Rust, [use that one](#use-the-rust-decoder-on-the-web).
 
 Here is a small format to try. The file has the text `DOT`, then the red, green
 and blue of one colour. Put this in `modules/dots/web/image-decoder.mjs`:
@@ -4245,7 +4269,10 @@ component App:
   picture stays until the new one is ready, or if that one fails. The app gets one
   `load`. A decoder can ignore the box and always return the whole picture, but
   each pixel takes four bytes of memory, so a photo of 12 megapixels takes 48 MB.
-- **Embedded apps.** An app built with [`--embed`](../web/REFERENCE.md) loads the
+- **Pictures that come back.** The page keeps up to 32 MiB of pictures that no
+  image shows any more, or the newest one alone if it is larger. An image that
+  returns to such an address needs no second decode.
+- **Embedded apps.** An app built with `exact build web --embed` loads the
   decoder from beside its `index.js`, also on a page in another folder or on
   another origin. That origin has to send `Access-Control-Allow-Origin` with the
   app's files. If the page has a `Content-Security-Policy`, allow `blob:` in its
@@ -4263,7 +4290,7 @@ component App:
   `import address from "./codec.wasm"` and
   `fetch(new URL(address, import.meta.url))`. Start and await the load inside
   `decode` so a failure reaches `error`. The file cannot use top-level `await`
-  or import `exact:rust` or `exact:modules`. If your server sends a
+  or import `exact:modules`. If your server sends a
   `Content-Security-Policy` header on the worker script, allow
   `'wasm-unsafe-eval'` in that script's `script-src`. The page does not need
   that permission for the decoder.
@@ -4298,15 +4325,44 @@ The source timeout also covers the call to learn the dimensions.
 
 If the browser cannot read the reply, the resource asks `decode` for a 1 by 1
 box to learn the original dimensions. Return a small picture with `natural`.
-If all decoders decline or one throws, the resource fails. Otherwise the example
+If all decoders decline or one throws, the resource fails, and the console names
+the address of the picture without its query. Otherwise the example
 shows 4000x3000 and asks for 80 by 60 pixels on a screen with two device pixels
 per CSS pixel. Images showing the same `shot.src` share that second decode.
-Removing the last image frees the displayed pixels. The resource keeps the
-original file until it gives up the address.
+A first answer that already has every pixel serves the images too. When the
+resource gives up the address, the page frees the file and its pixels.
 
 The decoder does not read a background picture, a `placeholder` or a map marker.
+
+#### Use the Rust decoder on the web
+
 Linux and Windows call [`IMAGE_DECODER`](https://exact.expo.dev/docs/platforms/linux#show-a-picture-that-a-module-saved)
-of the module's Rust provider instead.
+of the module's Rust provider. To use it on the web too, make this line the whole
+`web/image-decoder.mjs`:
+
+```js
+export { decode } from "exact:rust";
+```
+
+If a `#[cfg]` stands above the constant in `rust/lib.rs`, add the web to it:
+
+```rust
+#[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
+```
+
+The build compiles the decoder to a WebAssembly file of its own, which the page loads
+for the first picture that needs it. The other functions of the provider do not run
+there. They can use `context.data_dir()`, and the module's `web/index` can be a
+script without Rust.
+
+- The rules above hold: the box, the limits and `Some(Err(reason))` as the error.
+  `None` leaves the picture to the next module.
+- Each picture gets fresh memory of at most 256 MiB, so a panic fails that picture
+  alone. The console gets the text of the panic.
+- A crate must not import JavaScript. The build names such an import.
+- The decoder cannot start a thread or read a clock.
+- A module with a `stream` cannot use this import. Put the decoder into a module of
+  its own.
 
 ### Answer while other calls run
 
@@ -4548,8 +4604,54 @@ On Linux and Windows one array can have at most 48 MiB and must fit in the
 names the limit and closes the stream. On the web, a `latest-value` stream
 gives the loop the latest sample for a frame, just as it does for a resource.
 
-iOS, macOS and Android refuse to build an `app.ts` that
-imports a stream.
+iOS, macOS and Android refuse a stream import in `app.ts`. If each
+notification means “refresh this workspace”, subscribe in Contract and
+pass the revision to `app.ts`. It can ask the same provider for a binary
+snapshot. Use this when a newer snapshot can replace an older one.
+For ordered logs, keep a `lossless` stream of text or records in Contract.
+
+In `modules/workspace/module.contract`, declare both operations.
+
+```text
+module:
+  stream revisions(workspace: string): number latest-value
+  async snapshot(revision: number) -> bytes
+```
+
+In `app.ts`, read the revision from the second byte of this example frame.
+
+```ts
+import { snapshot } from "local/workspace";
+export async function readFrame(revision: number): Promise<number> {
+  const frame = await snapshot({ revision });
+  return frame[1];
+}
+```
+
+In `app.contract`, wait for the first revision before asking for a snapshot.
+
+```contract
+use revisions from "local/workspace"
+component App:
+  resource revision = revisions(workspace="notes") as shape number else empty()
+  resource latest = readFrame(revision) when current(revision) as shape number else empty()
+  view:
+    text `Revision ${latest}` testId="revision"
+```
+
+In `app.test.contract`, name the resource in `answer events` and the
+operation in `answer call`. The two snapshots contain the bytes
+`a1 29` and `a1 2a` in hexadecimal.
+
+```contract-test
+test "Read the frame for each revision":
+  answer events "revision" with [at 0 41, at 100 42]
+  answer call "snapshot" with "oSk="
+  expect text "revision" == "Revision 41"
+  answer call "snapshot" with "oSo="
+  clock +100
+  expect text "revision" == "Revision 42"
+```
 
 ### Show each value while the loop runs
 

@@ -1823,7 +1823,7 @@
     },
     "share_target": {
       "type": "object",
-      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps receive one link, its title and one plain text item through GET.",
+      "description": "The Web App Manifest's share target (LLP 1133.024 D1). A share opens `action` with the fields named in `params`. The published web manifest uses GET with text fields only. Standalone iOS apps receive one link, its title and one plain text item through GET, and Android apps one link or text with its title.",
       "required": [
         "action",
         "params"

@@ -880,6 +880,16 @@ fn a_second_collection_or_an_origin_beside_it_is_refused_at_the_second() {
     assert_eq!(refused_at(&unknown, "lower-collection-source", 6), Ok(()));
 }
 
+/// The store takes a row that the reply leaves out for a deleted one (LLP 1016.005 D4).
+#[test]
+fn a_reply_that_can_leave_rows_out_is_refused_at_the_collection() {
+    let source = edited(&[("-> Product[]:", "-> Product[] skip invalid:")]);
+    assert_eq!(
+        refused_at(&source, "lower-collection-skip-invalid", 6),
+        Ok(())
+    );
+}
+
 #[test]
 fn a_source_with_arguments_is_refused_at_the_call() {
     let source = edited(&[("from products()", "from products(1)")]);

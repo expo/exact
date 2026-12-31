@@ -53,6 +53,9 @@ typealias UniformFont =
   private(set) weak var host: SessionView?
   private var link: CADisplayLink?
   private var left = 0
+  private var hasShown = false
+  /// Whether no other thread uses the renderer until this one is done.
+  private var isAlone = false
   /// Whether the views hold a scene that is not laid out yet. They scroll while it is applied.
   private var applying = false
   /// When a scroll last refreshed the pages, and when the display link last stepped.
@@ -64,6 +67,8 @@ typealias UniformFont =
   private var given: [String: CGImage] = [:]
   /// The renderer's own fonts that text views took, by the face and the bits of the size.
   private var fonts: [UInt64: CTFont] = [:]
+  /// The session whose engine's thread has this view too.
+  private var shared: UnsafeMutableRawPointer?
   /// Holds what follows Show Borders on a Mac.
   var bordersSetting: NSObject?
   /// The appearance that the system's colours were read for.
@@ -133,12 +138,12 @@ typealias UniformFont =
   @objc private func displayChanged() {
     for part in parts.values { part.look = nil }
     coloured = ""
-    refresh()
+    alone { refresh() }
   }
 
   /// A setting changed, or another window has the keyboard now.
   func settingsChanged() {
-    if !applying { refresh() }
+    if !applying { alone { refresh() } }
   }
 
   deinit {
@@ -148,7 +153,13 @@ typealias UniformFont =
 
   func apply(_ revision: Revision, _ snapshot: Snapshot) {
     applying = true
-    if let session = host?.session { exact_uniform_fonts(view, session, uniformFont) }
+    if let session = host?.session {
+      exact_uniform_fonts(view, session, uniformFont)
+      if session != shared {
+        shared = session
+        shareUniform(view, session, snapshot.raw)
+      }
+    }
     if takes(revision.raw) { return }
     guard let whole = exact_snapshot_whole(snapshot.raw) else { return }
     _ = takes(whole)
@@ -193,13 +204,41 @@ typealias UniformFont =
   /// Shows the scene that was applied, in the pages and sheets that are up.
   func show() {
     applying = false
-    host.map(uniformOffer)
+    host.map { uniformOffer($0, all: !hasShown) }
+    hasShown = true
     left = Self.patience
-    settle()
+    // The views are at their new places, and what is drawn goes with them.
+    alone(waits: true) { settle() }
+  }
+
+  /// Does what refreshes the pages while no other thread uses the renderer. If one does, and this does not
+  /// wait for it, or if the host has yet to hear of the renderer's revision, the link's next step refreshes
+  /// them instead.
+  @discardableResult
+  private func alone(waits: Bool = false, hurries: Bool = false, _ body: () -> Void) -> Bool {
+    if isAlone {
+      body()
+      return true
+    }
+    guard exact_uniform_enter(view, waits, hurries) else {
+      if away == nil { link?.isPaused = false }
+      return false
+    }
+    isAlone = true
+    defer {
+      isAlone = false
+      exact_uniform_leave(view)
+    }
+    body()
+    return true
   }
 
   @objc private func step() {
     steppedAt = CACurrentMediaTime()
+    alone { stepAlone() }
+  }
+
+  private func stepAlone() {
     guard left > 0 else {
       // A scroll has shown this frame already.
       if scrolledAt <= link?.timestamp ?? .infinity { refresh() }
@@ -293,9 +332,11 @@ typealias UniformFont =
   }
 
   private func carry(_ host: SessionView) {
-    var gone = carried
-    for (id, view) in host.views {
-      guard let wider = uniformOverhang(host, id, view), let (layer, to) = uniformMoved(view)
+    var (gone, count) = (carried, 0)
+    let first = exact_uniform_scrollers(self.view, &count)
+    for id in UnsafeBufferPointer(start: first, count: count) {
+      guard let view = host.views[id], let wider = uniformOverhang(host, id, view),
+        let (layer, to) = uniformMoved(view)
       else { continue }
       if gone.removeValue(forKey: id)?.0 !== view {
         carried[id] = (view, uniformFollow(view) { [weak self] in self?.scrolled(id, view: $0) })
@@ -322,11 +363,16 @@ typealias UniformFont =
     } else if isLifted, !(on && scales) {
       lifted[node]?[state] = CACurrentMediaTime() + Self.landing
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.landing + 0.1) { [weak self] in
-        if let self, !applying { settle() }
+        if let self, !applying { settleSoon() }
       }
     }
     guard !applying else { return }
-    if lifts { settle() } else if changes { refresh() }
+    if lifts { settleSoon() } else if changes { alone { refresh() } }
+  }
+
+  /// Settles now, or at the link's next step.
+  private func settleSoon() {
+    if !alone({ settle() }) { left = max(left, 1) }
   }
 
   /// Whether the display link steps, and shows the next frame.
@@ -342,19 +388,22 @@ typealias UniformFont =
       let from = lookedAt[id] ?? to
       lookedAt[id] = from
       let half = CGSize(width: view.bounds.width / 2, height: view.bounds.height / 2)
-      if abs(to.x - from.x) > half.width || abs(to.y - from.y) > half.height { return settle() }
+      if abs(to.x - from.x) > half.width || abs(to.y - from.y) > half.height {
+        return settleSoon()
+      }
     }
     let changes = exact_uniform_scroll(self.view, id, Float(to.x), Float(to.y))
     guard changes, !applying, !steps else { return }
-    refresh()
-    scrolledAt = CACurrentMediaTime()
+    if alone({ refresh() }) { scrolledAt = CACurrentMediaTime() }
   }
 
   /// Draws all of what is up, for a picture of it. The link of a hidden window does not fire.
   func finish() {
-    settle()
-    let end = CACurrentMediaTime() + 1
-    while refresh(), CACurrentMediaTime() < end { usleep(1000) }
+    alone(hurries: true) {
+      settle()
+      let end = CACurrentMediaTime() + 1
+      while refresh(), CACurrentMediaTime() < end { usleep(1000) }
+    }
   }
 
   /// What is drawn of a node and what is in it, by itself and over nothing. Unless `whole`, it lacks what
@@ -414,7 +463,9 @@ typealias UniformFont =
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
       guard let self else { return }
       tidies = false
-      if exact_uniform_tidy(view) { tidy() }
+      var isLeft = true
+      alone { isLeft = exact_uniform_tidy(self.view) }
+      if isLeft { tidy() }
     }
   }
 }
@@ -445,6 +496,7 @@ enum UniformState: UInt32 {
   case over = 0
   case keyed = 1
   case held = 2
+  case off = 3
 }
 
 /// How the view that holds a drawing shows it. `ground` is the colour behind it, or 0 where that is

@@ -62,7 +62,7 @@ struct Known {
 }
 
 #[derive(Default)]
-struct Texts {
+pub(crate) struct Texts {
     /// By node, so that a text whose lines change on every page is kept once.
     known: QuickMap<u32, Known>,
     pages: u32,
@@ -70,6 +70,10 @@ struct Texts {
 
 thread_local! {
     static LOWERED: RefCell<Texts> = RefCell::default();
+}
+
+pub(crate) fn swap(texts: &mut Texts) {
+    LOWERED.with_borrow_mut(|lowered| std::mem::swap(lowered, texts));
 }
 
 /// Lets go of the texts that this thread keeps for its next page.

@@ -60,7 +60,7 @@ pub fn compact_parent(placement: &str) -> Option<&str> {
 }
 
 pub fn compact_tabs(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_prop(PropId::ToolbarPlacement)
             && b.direct_text(plan).and_then(compact_parent).is_some()
     })

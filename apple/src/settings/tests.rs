@@ -133,7 +133,7 @@ impl Drop for Cleanup {
 }
 
 #[test]
-fn a_kept_record_returns_only_under_the_same_fields() {
+fn a_kept_record_returns_by_field_name() {
     let open = |fields: &str| {
         let mut plan = contract::compile(&format!(
             "type Game = {{ {fields} }}\ncomponent App\n  state last: option<Game> = none persist\n  view\n    text \"a\"\n"
@@ -151,7 +151,13 @@ fn a_kept_record_returns_only_under_the_same_fields() {
     let value = Value::Option(Some(game.into()));
     store.save(&plan, id, &value);
     assert_eq!(store.load(&plan, id), Some(value));
-    assert_eq!(store.load(&open("by: string, title: string"), id), None);
+    assert_eq!(
+        store.load(&open("by: string, title: string"), id),
+        Some(Value::some(Value::record(vec![
+            Value::str("b"),
+            Value::str("t")
+        ])))
+    );
     // A component that edits the state through a binding reads the same record.
     let mut bound = contract::compile(
         "type Game = { title: string, by: string }\ncomponent App\n  state last: option<Game> = none persist\n  view\n    Edit(bind=last)\ncomponent Edit(shown: option<Game>, setShown: action(option<Game>)):\n  bind shown = setShown\n  view:\n    button \"Clear\" press=setShown(none)\n",

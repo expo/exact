@@ -233,7 +233,7 @@ pub fn drives_picture(plan: &Plan) -> bool {
 /// A video can float on Home, even without a command or handler.
 #[cfg(not(exact_core_no_std))]
 pub fn automatic_picture(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_prop(PropId::CanStartPictureInPictureAutomaticallyFromInline)
             && crate::literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
     })

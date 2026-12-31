@@ -1470,7 +1470,7 @@ fn ios_explains_visibility_keyframe_conflicts() {
 component App:
   view:
     column:
-      text "x" visibility="visible" animation="fadeAway 600ms both"
+      text "x" transition="opacity 1s" animation="fadeAway 600ms both"
 "#,
     );
     let refused = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
@@ -1478,9 +1478,9 @@ component App:
         refused
             .iter()
             .any(|r| r.key.as_deref() == Some("value.style.animation")
-                && r.guidance
-                    .as_deref()
-                    .is_some_and(|g| g.contains("Remove") && g.contains("visibility"))),
+                && r.guidance.as_deref().is_some_and(|g| g.contains("Remove")
+                    && g.contains("visibility")
+                    && g.contains("easing"))),
         "{refused:?}"
     );
 }

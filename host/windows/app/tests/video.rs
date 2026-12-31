@@ -292,3 +292,107 @@ fn the_window_opens_only_the_addresses_that_its_package_grants() {
     assert!(!files.remote("https://example.org/film.mp4"));
     assert!(!files.remote("assets/film.mp4"));
 }
+
+#[cfg(feature = "modules")]
+#[test]
+fn a_video_plays_beside_a_pasted_picture() {
+    use exact_module_schema::{local, Target};
+    use exact_windows::Display;
+    use exact_windows_api::{admit, encode, Art};
+    use exact_windows_app::{check_linked, modules::*};
+
+    /// Answers with a picture that the app keeps. A test has no clipboard to read.
+    struct Paste;
+    impl Service for Paste {
+        fn invoke(&mut self, _: &Context, name: &str, _: &Fields) -> Result<Json, String> {
+            assert_eq!(name, "readImage");
+            Ok(serde_json::json!({
+                "path": "app:/data/pasted.png", "type": "image/png", "width": 40, "height": 40,
+            }))
+        }
+    }
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    use exact_core_plan::clipboard_identity::PACKAGE_ID;
+    let source = format!(
+        r#"use readImage, ClipboardImage from "{PACKAGE_ID}"
+
+component App:
+  mutation pasted as shape ClipboardImage
+  derive path = match pasted {{ case some(picture) => picture.path ?? "", case none => "" }}
+  action paste:
+    send pasted = readImage()
+  view:
+    column align-items="start":
+      video "assets/clip.mp4" width=40 height=40
+      if path != "":
+        image path alt="Pasted picture" width=40 height=40 testId="pasted"
+      button "Paste" press=paste testId="paste"
+"#
+    );
+    let assets = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.example.paste", "name": "Paste"},
+        "packages": [PACKAGE_ID],
+        "grants": ["clipboard.read"]
+    });
+    std::fs::write(assets.path().join("app.json"), manifest.to_string()).unwrap();
+    let page = assets.path().join("app.contract");
+    std::fs::write(&page, source).unwrap();
+    let compiled = contract::compile_path_ported_for_target(&page, "windows").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("the page has no collection")
+    };
+    let app = exact_windows_api::App {
+        providers: Some("this build".into()),
+        ..exact_windows_api::describe(assets.path(), false).unwrap()
+    };
+    std::fs::create_dir(assets.path().join("assets")).unwrap();
+    std::fs::copy(
+        root.join("host/windows/tests/player/lines.mp4"),
+        assets.path().join("assets/clip.mp4"),
+    )
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        root.join("apps/apple-images/assets/sample.png"),
+        data.path().join("pasted.png"),
+    )
+    .unwrap();
+    let runner = admit(&plan, &app).unwrap();
+    let art = Art::collect(assets.path(), &plan).unwrap();
+    let bytes = encode(&app, &plan, &art).unwrap();
+    let id = format!("local/{}", exact_pkg_clipboard::PACKAGE_ID);
+    let declared = exact_pkg_clipboard::schema();
+    let mut schema = local::clipboard_provider(&plan, &id, declared, Target::Windows).unwrap();
+    // The page has no window that could be in front.
+    schema.operations[0].requires_foreground = false;
+    let schema = serde_json::to_vec(&schema).unwrap();
+    let packages = || Ok(vec![Package::linked(&schema, || Box::new(Paste))?]);
+    let linked = link("this build", packages, |_| Some(data.path().into()));
+    let (_, plan, standard) = check_linked(&bytes, runner, linked).unwrap();
+    let mut page = Page::open(|wake| {
+        let mut display = Display::with_calls(plan, standard, SIZE, 96, wake).unwrap();
+        let mut frame = Some(0x0000ffff);
+        display.host.video_pictures_with(
+            |key| key.starts_with("\0video/"),
+            Box::new(move |_| {
+                Some(exact_linux::Picture {
+                    width: 1,
+                    height: 1,
+                    pixels: vec![frame.take()?],
+                })
+            }),
+        );
+        display
+    });
+    click(&mut page.display, "paste");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while page.display.host.find("pasted").is_none() || pixel(&page.display, 20, 60) != 0xff0000 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        page.woken.recv_timeout(left).expect("the pasted picture");
+        send(&mut page.display, Input::Tick);
+        show(&mut page.display);
+    }
+    assert_eq!(pixel(&page.display, 20, 20), 0xff);
+}

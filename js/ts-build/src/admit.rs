@@ -411,7 +411,7 @@ fn admit(
     };
     let mut out = String::with_capacity(bundle_mjs.len());
     let mut runtime_keys = BTreeMap::new();
-    let bundle = if publication.confined() && origins.contains(&ModuleOrigin::NodeModules) {
+    let bundle = if publication.confined() {
         Bundle::confined_native(bundle_mjs, publication.actor())
             .map_err(|why| BuildError::new("contract-ts-admission", why))?
     } else {
@@ -501,12 +501,17 @@ fn admit(
             }
         };
         for line in report.runtime_keys {
-            let (source, _, _) = decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
-            let package =
-                node_module_pkg(&decoded.sources[source as usize].0).ok_or_else(malformed_map)?;
-            *runtime_keys
-                .entry(format!("node_modules/{package}"))
-                .or_default() += 1;
+            let owner = match origin {
+                ModuleOrigin::AppAuthored => "app".to_owned(),
+                ModuleOrigin::NodeModules => {
+                    let (source, _, _) =
+                        decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
+                    let package = node_module_pkg(&decoded.sources[source as usize].0)
+                        .ok_or_else(malformed_map)?;
+                    format!("node_modules/{package}")
+                }
+            };
+            *runtime_keys.entry(owner).or_default() += 1;
         }
         out.push_str(&admitted);
     }
