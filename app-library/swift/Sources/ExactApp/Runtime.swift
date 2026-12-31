@@ -43,6 +43,11 @@ internal struct WorkItem {
     case answerTable(SlabBox)
     case answerHandle(UInt64, Kept?, ExactHoldBox?)
     case platformMain(PendingMainClosure)
+    case httpOpen(fields: [Value], bodyBytes: [UInt8]?)
+    case packageOp(
+      kind: UInt8, id: UInt64, package: String, name: String, args: Value, views: [[UInt8]])
+    case streamEmitView(SlabBox, isBytes: Bool)
+    case streamEmitHandle(UInt64, ExactHoldBox?, isBytes: Bool)
   }
 
   let call: UInt64
@@ -265,6 +270,10 @@ internal final class Runtime: @unchecked Sendable {
   internal var lifeSubs: [UInt64: LifeSubState] = [:]
   internal var watchers: [UInt64: WatchState] = [:]
   internal var serviceReplies: [UInt64: (call: UInt64, slot: ServiceSlot)] = [:]
+  internal var net = NetState()
+  internal var nextPkgSub: UInt64 = 0
+  internal var pkgSubs: [UInt64: PackageSubState] = [:]
+  internal var streams: [UInt64: any AnyStreamSource] = [:]
 
   var opening: UInt64 {
     shared.host.opening
@@ -477,6 +486,9 @@ internal final class Runtime: @unchecked Sendable {
   }
 
   internal func recordCallResult(id: UInt64, value: Value) {
+    if case .streamDone = value {
+      return
+    }
     let payload: WorkItem.Payload
     switch value {
     case .table(let bytes):
@@ -509,7 +521,10 @@ internal final class Runtime: @unchecked Sendable {
   }
 
   internal func recordCallFailure(id: UInt64, error: Error) {
-    if let err = error as? ExactError {
+    if let stream = streams.removeValue(forKey: id) {
+      stream.closeFromHost()
+    }
+    if let err = error as? any ExactFailError {
       work.pushBack(
         WorkItem(
           call: id,
@@ -517,8 +532,8 @@ internal final class Runtime: @unchecked Sendable {
           payload: .record([
             .number(Double(EXACT_FAIL)),
             .number(Double(id)),
-            .text(err.code),
-            .text(err.message),
+            .text(err.exactCode),
+            .text(err.exactMessage),
           ]),
           body: nil,
           timeout: nil,
@@ -596,6 +611,11 @@ internal final class Runtime: @unchecked Sendable {
         serviceReplies.removeValue(forKey: req)
         entry.slot.fail(dropErr)
       }
+    }
+    dropCallNet(id: id)
+    dropCallPackages(id: id)
+    if let source = streams.removeValue(forKey: id) {
+      source.closeFromHost()
     }
     task?.cancel()
   }
@@ -703,6 +723,10 @@ internal final class OpenSession {
     runtime.watchers.removeAll()
     for (_, entry) in runtime.serviceReplies { entry.slot.fail(CancellationError()) }
     runtime.serviceReplies.removeAll()
+    runtime.clearNetOnClose()
+    runtime.clearPackagesOnClose()
+    for (_, src) in runtime.streams { src.closeFromHost() }
+    runtime.streams.removeAll()
     runtime.work.removeAll()
     runtime.keeps.removeAll()
 
@@ -911,6 +935,23 @@ internal final class OpenSession {
     for watchId in cleanups.watches {
       runtime.emitStopWatch(watchId)
     }
+    let netCleanups = runtime.shared.drainNetAndPackageCleanups()
+    for req in netCleanups.httpCancels {
+      runtime.httpCancelOnTurnThread(req)
+    }
+    for req in netCleanups.bodyEofs {
+      runtime.httpBodyChunk(requestId: req, chunk: nil, eof: true)
+    }
+    for sid in netCleanups.wsCloses {
+      runtime.wsCloseOnTurnThread(sid)
+    }
+    for subId in netCleanups.transferSubs {
+      runtime.unsubscribeTransferOnTurnThread(subId)
+    }
+    for subId in netCleanups.pkgSubs {
+      runtime.unsubscribePackageOnTurnThread(subId)
+    }
+    runtime.drainStreamsAndRefreshes()
 
     var more = false
     var emittedWork = 0
@@ -954,6 +995,95 @@ internal final class OpenSession {
           .number(Double(item.call)),
           .number(Double(req)),
           .number(Double(place)),
+        ]
+        _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
+        count += 1
+        emittedWork += 1
+
+      case .httpOpen(var fields, let bodyBytes):
+        if let bodyBytes {
+          let place = views.count
+          fields[6] = .list([
+            .number(Double(EXACT_HTTP_BODY_BYTES)),
+            .number(Double(place)),
+          ])
+          if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
+            recordsScratch.removeSubrange(start..<recordsScratch.count)
+            runtime.refuse(
+              call: item.call,
+              request: item.request,
+              code: "E_TOO_DEEP",
+              why: "value exceeds maximum nesting depth"
+            )
+            continue
+          }
+          views.append(.body(bodyBytes))
+        } else {
+          if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
+            recordsScratch.removeSubrange(start..<recordsScratch.count)
+            runtime.refuse(
+              call: item.call,
+              request: item.request,
+              code: "E_TOO_DEEP",
+              why: "value exceeds maximum nesting depth"
+            )
+            continue
+          }
+        }
+        count += 1
+        emittedWork += 1
+
+      case .packageOp(let kind, let opId, let pkg, let name, let args, let sideViews):
+        let basePlace = views.count
+        var places: [Value] = []
+        places.reserveCapacity(sideViews.count)
+        for i in 0..<sideViews.count {
+          places.append(.number(Double(basePlace + i)))
+        }
+        let fields: [Value] = [
+          .number(Double(kind)),
+          .number(Double(item.call)),
+          .number(Double(opId)),
+          .text(pkg),
+          .text(name),
+          args,
+          .list(places),
+        ]
+        if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
+          recordsScratch.removeSubrange(start..<recordsScratch.count)
+          runtime.refuse(
+            call: item.call,
+            request: item.request,
+            code: "E_TOO_DEEP",
+            why: "value exceeds maximum nesting depth"
+          )
+          continue
+        }
+        for v in sideViews {
+          views.append(.body(v))
+        }
+        count += 1
+        emittedWork += 1
+
+      case .streamEmitView(let box, let isBytes):
+        let place = views.count
+        views.append(.ownedTable(box))
+        let fields: [Value] = [
+          .number(Double(EXACT_STREAM_EMIT_VIEW)),
+          .number(Double(item.call)),
+          .number(Double(place)),
+          .bool(isBytes),
+        ]
+        _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
+        count += 1
+        emittedWork += 1
+
+      case .streamEmitHandle(let handle, _, let isBytes):
+        let fields: [Value] = [
+          .number(Double(EXACT_STREAM_EMIT_HANDLE)),
+          .number(Double(item.call)),
+          .number(Double(handle)),
+          .bool(isBytes),
         ]
         _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
         count += 1

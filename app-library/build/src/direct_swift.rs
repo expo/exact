@@ -102,12 +102,139 @@ pub(crate) fn parse_swift_export_header(text: &str) -> Result<ExportDecl, String
             "app.swift exports no source. Name one in exactExport, or remove app.swift.".into(),
         );
     }
+    let stream_sources = detect_swift_stream_sources(text, app_type.as_deref(), &sources);
     Ok(ExportDecl {
         app_type,
         sources,
         direct,
-        stream_sources: std::collections::BTreeMap::new(),
+        stream_sources,
     })
+}
+
+/// Inspects `app.swift` (and sibling Swift files) for methods matching exported sources whose
+/// trailing parameter is `Stream<T>` or `EveryStream<T>`.
+pub(crate) fn detect_swift_stream_sources(
+    text: &str,
+    app_type: Option<&str>,
+    sources: &[String],
+) -> std::collections::BTreeMap<String, crate::ir::StreamSourceIr> {
+    let mut found = std::collections::BTreeMap::new();
+    if app_type.is_none() || sources.is_empty() {
+        return found;
+    }
+    let clean = strip_swift_comments_and_strings(text);
+    for source_name in sources {
+        if let Some(params_raw) = find_swift_method_params(&clean, source_name) {
+            let params = split_top_level(&params_raw, ',');
+            if let Some(last) = params.last().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                if let Some((_, ty_part)) = last.split_once(':') {
+                    if let Some(info) = classify_swift_stream_param(ty_part) {
+                        found.insert(source_name.clone(), info);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn classify_swift_stream_param(ty_part: &str) -> Option<crate::ir::StreamSourceIr> {
+    let ty_no_default = ty_part.split('=').next().unwrap_or(ty_part).trim();
+    let mut ty_trimmed = ty_no_default;
+    for kw in ["borrowing", "consuming", "sending"] {
+        if let Some(rest) = ty_trimmed.strip_prefix(kw) {
+            if rest.starts_with(char::is_whitespace) {
+                ty_trimmed = rest.trim_start();
+            }
+        }
+    }
+    let compact: String = ty_trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    if let Some(inner) = strip_generic(&compact, &["ExactApp.EveryStream<", "EveryStream<"]) {
+        let is_bytes = matches!(inner.as_str(), "Bytes" | "ExactApp.Bytes");
+        return Some(crate::ir::StreamSourceIr {
+            mode: crate::ir::StreamMode::Every,
+            is_bytes,
+        });
+    }
+    if let Some(inner) = strip_generic(&compact, &["ExactApp.Stream<", "Stream<"]) {
+        let is_bytes = matches!(inner.as_str(), "Bytes" | "ExactApp.Bytes");
+        return Some(crate::ir::StreamSourceIr {
+            mode: crate::ir::StreamMode::Latest,
+            is_bytes,
+        });
+    }
+    None
+}
+
+/// Finds the parameter list of a method `func <name>(...)` at brace depth 1 (inside a class,
+/// struct, or extension body).
+fn find_swift_method_params(clean: &str, method_name: &str) -> Option<String> {
+    let bytes = clean.as_bytes();
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                brace_depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if brace_depth == 1 && clean[i..].starts_with("func") => {
+                let before_ok =
+                    i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                let after = i + 4;
+                let after_ok = after < bytes.len() && bytes[after].is_ascii_whitespace();
+                if before_ok && after_ok {
+                    let mut j = after;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let backtick = j < bytes.len() && bytes[j] == b'`';
+                    if backtick {
+                        j += 1;
+                    }
+                    if clean[j..].starts_with(method_name) {
+                        let name_end = j + method_name.len();
+                        let end_ok = if backtick {
+                            name_end < bytes.len() && bytes[name_end] == b'`'
+                        } else {
+                            name_end < bytes.len()
+                                && !(bytes[name_end].is_ascii_alphanumeric()
+                                    || bytes[name_end] == b'_')
+                        };
+                        if end_ok {
+                            let mut k = if backtick { name_end + 1 } else { name_end };
+                            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                                k += 1;
+                            }
+                            if k < bytes.len() && bytes[k] == b'(' {
+                                let params_start = k + 1;
+                                let mut depth = 1usize;
+                                k += 1;
+                                while k < bytes.len() && depth > 0 {
+                                    if bytes[k] == b'(' {
+                                        depth += 1;
+                                    } else if bytes[k] == b')' {
+                                        depth -= 1;
+                                    }
+                                    k += 1;
+                                }
+                                if depth == 0 {
+                                    return Some(clean[params_start..k - 1].to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn strip_label<'a>(item: &'a str, label: &str) -> Option<&'a str> {

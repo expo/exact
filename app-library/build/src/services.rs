@@ -278,7 +278,7 @@ pub(crate) fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
     }
 }
 
-fn collect_sibling_sources(app: &Path, ext: &str, skip_name: &str, out: &mut String) {
+pub(crate) fn collect_sibling_sources(app: &Path, ext: &str, skip_name: &str, out: &mut String) {
     let Ok(entries) = fs::read_dir(app) else {
         return;
     };
@@ -299,7 +299,7 @@ fn collect_sibling_sources(app: &Path, ext: &str, skip_name: &str, out: &mut Str
     }
 }
 
-fn collect_manifest_extra_sources(app: &Path, section: &str, out: &mut String) {
+pub(crate) fn collect_manifest_extra_sources(app: &Path, section: &str, out: &mut String) {
     let Ok(raw) = fs::read_to_string(app.join("app.json")) else {
         return;
     };
@@ -415,6 +415,29 @@ fn uses_http_code(code: &str) -> bool {
             "Http.delete(",
             "Http.request(",
             "Http.send(",
+            "Http.backgroundDownload(",
+            "Http.backgroundUpload(",
+            "Http.backgroundTransfers(",
+            "Http.backgroundTransfer(",
+            "Http.cancelBackgroundTransfer(",
+            "Http.forgetBackgroundTransfer(",
+            "Http.transferEvents(",
+            "HTTP.get(",
+            "HTTP.post(",
+            "HTTP.put(",
+            "HTTP.patch(",
+            "HTTP.delete(",
+            "HTTP.request(",
+            "HTTP.send(",
+            "HTTP.backgroundDownload(",
+            "HTTP.backgroundUpload(",
+            "HTTP.backgroundTransfers(",
+            "HTTP.backgroundTransfer(",
+            "HTTP.cancelBackgroundTransfer(",
+            "HTTP.forgetBackgroundTransfer(",
+            "HTTP.transferEvents(",
+            "WORK_HTTP_OPEN",
+            "WORK_TRANSFER",
             "Abi.SEND",
         ],
     )
@@ -426,10 +449,14 @@ fn uses_sockets_code(code: &str) -> bool {
         &[
             "exact_app::socket",
             "socket::connect(",
+            "Socket.connect(",
+            "Socket.open(",
             "EXACT_WS_CONNECT",
             "EXACT_WS_SEND",
             "EXACT_WS_READ",
             "EXACT_WS_CLOSE",
+            "WORK_WS_CONNECT",
+            "WORK_WS_SEND",
             "WS_CONNECT",
         ],
     )
@@ -453,11 +480,26 @@ fn uses_background_transfer_code(code: &str) -> bool {
             "cancel_background_transfer(",
             "forget_background_transfer(",
             "transfer_events(",
+            "HTTP.backgroundDownload(",
+            "HTTP.backgroundUpload(",
+            "HTTP.backgroundTransfers(",
+            "HTTP.backgroundTransfer(",
+            "HTTP.cancelBackgroundTransfer(",
+            "HTTP.forgetBackgroundTransfer(",
+            "HTTP.transferEvents(",
+            "Http.backgroundDownload(",
+            "Http.backgroundUpload(",
+            "Http.backgroundTransfers(",
+            "Http.backgroundTransfer(",
+            "Http.cancelBackgroundTransfer(",
+            "Http.forgetBackgroundTransfer(",
+            "Http.transferEvents(",
             "exact_transfer_forget(",
             "EXACT_TRANSFER",
             "EXACT_TRANSFER_START_DOWNLOAD",
             "EXACT_TRANSFER_START_UPLOAD",
             "EXACT_TRANSFER_FORGET",
+            "WORK_TRANSFER",
         ],
     )
 }
@@ -476,6 +518,13 @@ fn uses_tcp_udp_code(code: &str) -> bool {
             "AF_INET6",
             "SOCK_STREAM",
             "SOCK_DGRAM",
+            "ServerSocket",
+            "DatagramSocket",
+            "java.net.Socket",
+            "SocketChannel",
+            "DatagramChannel",
+            "NWListener",
+            "NWConnection",
         ],
     )
 }
@@ -624,6 +673,13 @@ fn uses_packages_code(code: &str) -> bool {
             "exact_package_subscribe(",
             "EXACT_PACKAGE_CALL",
             "EXACT_PACKAGE_SUBSCRIBE",
+            "import ExactPackages",
+            "ExactPackages.",
+            "Packages.call(",
+            "Packages.subscribe(",
+            "exact.packages.",
+            "WORK_PACKAGE_CALL",
+            "WORK_PACKAGE_SUBSCRIBE",
         ],
     )
 }
@@ -669,11 +725,15 @@ fn uses_refresh_code(code: &str) -> bool {
             "refresh(",
             "refresh_all(",
             "refresh_many(",
+            "refreshAll(",
+            "refreshMany(",
             "refresher(",
+            "Refresher",
             "exact_refresh(",
             "exact_refresh_all(",
             "exact_refresh_many(",
             "EXACT_REFRESH",
+            "WORK_REFRESH",
         ],
     )
 }

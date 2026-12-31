@@ -948,6 +948,14 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
     return .exactHold(storage as! ExactHoldBox)
   }
 
+  /// Converts this table into a zero-copy stream sample payload.
+  public func intoStreamWire() -> StreamSampleWire {
+    if let box = storage as? SlabBox {
+      return .ownedView(box, isBytes: false)
+    }
+    return .exactHandle(storage as! ExactHoldBox, isBytes: false)
+  }
+
   @inlinable
   internal var header: SlabHeader {
     if let box = storage as? SlabBox { return box.header }
@@ -1229,6 +1237,8 @@ public struct TableEditor<Row: ExactRow> {
     Table(slabBox: box)
   }
 }
+
+extension Table: ExactStreamPayload {}
 
 /// Validates and decodes an `exact_bytes` direct-function string argument.
 public func readDirectString(_ bytes: exact_bytes) -> String? {

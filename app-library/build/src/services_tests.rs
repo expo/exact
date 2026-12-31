@@ -336,3 +336,105 @@ fn services_need_detects_transfers_ignores_non_src_dirs_and_handles_c_comments()
             .contains("http::get")
     );
 }
+
+#[test]
+fn services_need_detects_5bc_for_swift_and_kotlin() {
+    let empty = serde_json::json!({});
+
+    // Swift 5b + 5c APIs
+    let sw = tempfile::tempdir().unwrap();
+    fs::write(
+        sw.path().join("app.swift"),
+        r#"import ExactApp
+import ExactPackages
+let exactApp = exactExport(App.self, "run")
+final class App {
+  func run(_ out: EveryStream<Double>) async throws {
+    _ = try await HTTP.backgroundDownload("https://a.test/f", to: "f").start()
+    _ = try await Socket.connect("wss://a.test/ws").open()
+    _ = try await Device.getInfo()
+    _ = try await Platform.mainThread { _ in 1 }
+    try refreshAll()
+    try await out.send(1.0)
+  }
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(sw.path(), &empty),
+        ServicesNeed {
+            sockets: true,
+            transfers: true,
+            packages: true,
+            platform: true,
+            streams: true,
+            refresh: true,
+            ..Default::default()
+        }
+    );
+    let err = check_service_grants(sw.path(), &empty, Some(Host::Ios)).unwrap_err();
+    assert!(
+        err.contains("net.fetch"),
+        "expected net.fetch refusal: {err}"
+    );
+    let with_fetch = serde_json::json!({ "grants": ["net.fetch https://a.test"] });
+    let err_ws = check_service_grants(sw.path(), &with_fetch, Some(Host::Ios)).unwrap_err();
+    assert!(
+        err_ws.contains("net.websocket"),
+        "expected net.websocket refusal: {err_ws}"
+    );
+
+    // Kotlin 5b + 5c APIs (including Web refusals for transfers, TCP/UDP, platform)
+    let kt = tempfile::tempdir().unwrap();
+    fs::write(
+        kt.path().join("app.kt"),
+        r#"import exact.app.*
+import exact.packages.Device
+val exactApp = exactExport(::App, "run")
+class App {
+  suspend fun run(out: Stream<Double>) {
+    Http.backgroundDownload("https://a.test/f", "f").start()
+    Socket.connect("wss://a.test/ws").open()
+    Device.getInfo()
+    Platform.mainThread { 1 }
+    refreshAll()
+    out.send(1.0)
+  }
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(kt.path(), &empty),
+        ServicesNeed {
+            sockets: true,
+            transfers: true,
+            packages: true,
+            platform: true,
+            streams: true,
+            refresh: true,
+            ..Default::default()
+        }
+    );
+    let with_all = serde_json::json!({
+        "grants": ["net.fetch https://a.test", "net.websocket wss://a.test"]
+    });
+    let web_tx_err = check_service_grants(kt.path(), &with_all, Some(Host::Web)).unwrap_err();
+    assert!(
+        web_tx_err.to_lowercase().contains("web") || web_tx_err.to_lowercase().contains("browser"),
+        "expected web transfer refusal: {web_tx_err}"
+    );
+
+    let kt_tcp = tempfile::tempdir().unwrap();
+    fs::write(
+        kt_tcp.path().join("app.kt"),
+        "import java.net.ServerSocket\nval exactApp = exactExport(::App, \"p\")\nclass App { fun p() { ServerSocket(0).close() } }\n",
+    )
+    .unwrap();
+    let web_tcp_err = check_service_grants(kt_tcp.path(), &empty, Some(Host::Web)).unwrap_err();
+    assert!(
+        web_tcp_err.to_lowercase().contains("tcp") || web_tcp_err.to_lowercase().contains("web"),
+        "expected web tcp refusal: {web_tcp_err}"
+    );
+}

@@ -934,3 +934,130 @@ struct LifeDriver {{
         }
     }
 }
+
+#[test]
+fn swift_typed_streams_and_packages_compile_and_reject_mismatched_bytes_type() {
+    if !crate::test_compiler(Language::Swift) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.swift5c","name":"Swift5c"}}"#,
+    )
+    .unwrap();
+
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let num = b.primitive(exact_plan::TypeKind::Number);
+    let string = b.primitive(exact_plan::TypeKind::String);
+    let tick = b.record("Tick", &[("n", num), ("label", string)]);
+    let ticks_list = b.list(tick);
+    b.source("latestTick", &[string], tick);
+    b.source("everyNum", &[num], num);
+    b.source("tableFeed", &[], ticks_list);
+    b.source("rawFeed", &[], string);
+    b.source("deviceName", &[], string);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+
+    let app_swift = r#"import ExactApp
+import ExactPackages
+import ExactTypes
+
+final class StreamApp {
+  func latestTick(_ tag: String, _ out: Stream<Tick>) async throws {
+    try out.push(Tick(n: 1.0, label: tag))
+  }
+
+  func everyNum(_ count: Double, _ out: EveryStream<Double>) async throws {
+    let n = Int(count)
+    for i in 1...max(n, 1) {
+      try await out.send(Double(i))
+    }
+  }
+
+  func tableFeed(_ out: Stream<Table<Tick>>) async throws {
+    var b = TableBuilder<Tick>(capacity: 1)
+    try b.push(Tick(n: 42.0, label: "ok"))
+    try out.push(b.finish())
+  }
+
+  func rawFeed(_ out: Stream<Bytes>) async throws {
+    try out.push(Bytes("hello"))
+  }
+
+  func deviceName() async throws -> String {
+    let info = try await ExactPackages.Device.getInfo()
+    return info.arch
+  }
+}
+
+let exactApp = exactExport(
+  StreamApp.self,
+  "latestTick",
+  "everyNum",
+  "tableFeed",
+  "rawFeed",
+  "deviceName"
+)
+"#;
+    fs::write(app.join("app.swift"), app_swift).unwrap();
+
+    let root = repo_root();
+    let target = host_target();
+    let work = dir.path().join("work");
+    let built = Package {
+        app: &app,
+        root,
+        work: &work,
+        target: &target,
+        crate_type: CrateType::Cdylib,
+        env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+        plans: Some(&plans),
+    }
+    .build_lang(Language::Swift, false)
+    .unwrap();
+    assert!(built.library.is_file());
+
+    // Negative check: `Stream<Bytes>` must be refused when Contract returns a non-string type.
+    let bad_app = dir.path().join("bad_app");
+    fs::create_dir_all(&bad_app).unwrap();
+    fs::write(
+        bad_app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.swift5c.bad","name":"Swift5cBad"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        bad_app.join("app.swift"),
+        r#"import ExactApp
+import ExactTypes
+
+final class BadStreamApp {
+  func everyNum(_ count: Double, _ out: Stream<Bytes>) async throws {
+    try out.push(Bytes("nope"))
+  }
+}
+
+let exactApp = exactExport(BadStreamApp.self, "everyNum")
+"#,
+    )
+    .unwrap();
+    let err = Package {
+        app: &bad_app,
+        root,
+        work: &work,
+        target: &target,
+        crate_type: CrateType::Cdylib,
+        env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+        plans: Some(&plans),
+    }
+    .build_lang(Language::Swift, false)
+    .err()
+    .expect("Stream<Bytes> with non-string Contract type must fail");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("Stream<Bytes>") || msg.contains("string"),
+        "expected Stream<Bytes> Contract type mismatch error, got: {msg}"
+    );
+}

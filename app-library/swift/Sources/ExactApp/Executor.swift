@@ -55,6 +55,14 @@ internal final class SharedState: @unchecked Sendable {
   private var closedPickedLeases: [UInt64] = []
   private var stoppedWatches: [UInt64] = []
   private var unsubscribedLifeSubs: [UInt64] = []
+  private var cancelledHttp: [UInt64] = []
+  private var httpBodyEofs: [UInt64] = []
+  private var closedSockets: [UInt64] = []
+  private var unsubscribedTransfers: [UInt64] = []
+  private var unsubscribedPkgSubs: [UInt64] = []
+  private var readyStreams: Set<UInt64> = []
+  private var refreshAllFlag = false
+  private var refreshNames: [String] = []
 
   init(host: exact_host) {
     self.host = host
@@ -227,7 +235,9 @@ internal final class SharedState: @unchecked Sendable {
     activeTid = 0
     let hasMoreWork =
       !queue.isEmpty || !free.isEmpty || !cancelledTimers.isEmpty || !endedLifeTasks.isEmpty
-      || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty
+      || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty || !cancelledHttp.isEmpty
+      || !httpBodyEofs.isEmpty || !closedSockets.isEmpty || !unsubscribedPkgSubs.isEmpty
+      || !readyStreams.isEmpty || refreshAllFlag || !refreshNames.isEmpty
     pthread_mutex_unlock(&mutex)
     return (autoKeeps, freed, hasMoreWork)
   }
@@ -247,7 +257,9 @@ internal final class SharedState: @unchecked Sendable {
     activeTid = 0
     let hasWork =
       !queue.isEmpty || !free.isEmpty || !cancelledTimers.isEmpty || !endedLifeTasks.isEmpty
-      || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty
+      || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty || !cancelledHttp.isEmpty
+      || !httpBodyEofs.isEmpty || !closedSockets.isEmpty || !unsubscribedPkgSubs.isEmpty
+      || !readyStreams.isEmpty || refreshAllFlag || !refreshNames.isEmpty
     pthread_mutex_unlock(&mutex)
     return hasWork
   }
@@ -309,6 +321,147 @@ internal final class SharedState: @unchecked Sendable {
       unsubscribedLifeSubs.append(subId)
     }
     pthread_mutex_unlock(&mutex)
+  }
+
+  func scheduleHttpCancel(_ requestId: UInt64) {
+    guard requestId != 0 else { return }
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    cancelledHttp.append(requestId)
+    let shouldWake = !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func scheduleHttpBodyEof(_ requestId: UInt64) {
+    guard requestId != 0 else { return }
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    httpBodyEofs.append(requestId)
+    let shouldWake = !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func scheduleWsClose(_ socketId: UInt64) {
+    guard socketId != 0 else { return }
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    closedSockets.append(socketId)
+    let shouldWake = !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func scheduleUnsubscribeTransfer(_ subId: UInt64) {
+    pthread_mutex_lock(&mutex)
+    if !closed {
+      unsubscribedTransfers.append(subId)
+    }
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func scheduleUnsubscribePackage(_ subId: UInt64) {
+    guard subId != 0 else { return }
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    unsubscribedPkgSubs.append(subId)
+    let shouldWake = !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func wakeStream(_ call: UInt64) {
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    let inserted = readyStreams.insert(call).inserted
+    let shouldWake = inserted && !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func pushRefreshAll() {
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    let needWake = !refreshAllFlag && refreshNames.isEmpty
+    refreshAllFlag = true
+    refreshNames.removeAll(keepingCapacity: true)
+    let shouldWake = needWake && !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func pushRefreshNames(_ names: [String]) {
+    pthread_mutex_lock(&mutex)
+    if closed || refreshAllFlag {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    let wasEmpty = refreshNames.isEmpty
+    for name in names where !name.isEmpty {
+      if !refreshNames.contains(name) {
+        refreshNames.append(name)
+      }
+    }
+    let shouldWake = wasEmpty && !refreshNames.isEmpty && !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func takeReadyStreamsAndRefreshes() -> (
+    streams: [UInt64], refreshAll: Bool, refreshNames: [String]
+  ) {
+    pthread_mutex_lock(&mutex)
+    let streams: [UInt64]
+    if readyStreams.isEmpty {
+      streams = []
+    } else {
+      streams = readyStreams.sorted()
+      readyStreams.removeAll(keepingCapacity: true)
+    }
+    let all = refreshAllFlag
+    refreshAllFlag = false
+    let names = refreshNames
+    if !names.isEmpty { refreshNames.removeAll(keepingCapacity: true) }
+    pthread_mutex_unlock(&mutex)
+    return (streams, all, names)
+  }
+
+  func drainNetAndPackageCleanups() -> (
+    httpCancels: [UInt64], bodyEofs: [UInt64], wsCloses: [UInt64], transferSubs: [UInt64],
+    pkgSubs: [UInt64]
+  ) {
+    pthread_mutex_lock(&mutex)
+    let hc = cancelledHttp
+    let be = httpBodyEofs
+    let wc = closedSockets
+    let ts = unsubscribedTransfers
+    let ps = unsubscribedPkgSubs
+    if !hc.isEmpty { cancelledHttp.removeAll(keepingCapacity: true) }
+    if !be.isEmpty { httpBodyEofs.removeAll(keepingCapacity: true) }
+    if !wc.isEmpty { closedSockets.removeAll(keepingCapacity: true) }
+    if !ts.isEmpty { unsubscribedTransfers.removeAll(keepingCapacity: true) }
+    if !ps.isEmpty { unsubscribedPkgSubs.removeAll(keepingCapacity: true) }
+    pthread_mutex_unlock(&mutex)
+    return (hc, be, wc, ts, ps)
   }
 
   func drainServiceCleanups() -> (

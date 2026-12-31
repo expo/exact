@@ -204,7 +204,7 @@ pub(crate) fn swift_ident(name: &str) -> String {
     }
 }
 
-fn swift_case_name(val: &str) -> String {
+pub(crate) fn swift_case_name(val: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut cur = String::new();
     for ch in val.chars() {
@@ -1010,7 +1010,7 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
         out.push_str("    default:\n      if false {\n");
         for s in pruned {
             let method = swift_ident(&s.name);
-            let param_tys: Vec<String> = s
+            let mut param_tys: Vec<String> = s
                 .params
                 .iter()
                 .map(|p| match &p.kind {
@@ -1020,7 +1020,15 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
                     }
                 })
                 .collect();
-            let ret_ty = if let Some(tbl) = &s.ret_table {
+            let ret_ty = if let Some(stream_info) = s.stream {
+                let elem_ty = swift_stream_elem_type(s, stream_info);
+                let stream_ty = match stream_info.mode {
+                    crate::ir::StreamMode::Latest => format!("Stream<{elem_ty}>"),
+                    crate::ir::StreamMode::Every => format!("EveryStream<{elem_ty}>"),
+                };
+                param_tys.push(stream_ty);
+                "Void".into()
+            } else if let Some(tbl) = &s.ret_table {
                 format!("Table<{}>", swift_ident(&tbl.name))
             } else {
                 match s.ret.as_ref() {
@@ -1050,7 +1058,7 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
     for s in ir
         .sources
         .iter()
-        .filter(|s| s.exported && s.active && s.params.len() <= 4)
+        .filter(|s| s.exported && s.active && s.stream.is_none() && s.params.len() <= 4)
     {
         emit_source_sync_arm(out, s);
     }
@@ -1115,6 +1123,16 @@ fn emit_source_sync_arm(out: &mut String, s: &SourceIr) {
     }
 }
 
+fn swift_stream_elem_type(s: &SourceIr, info: crate::ir::StreamSourceIr) -> String {
+    if info.is_bytes {
+        "Bytes".into()
+    } else if let Some(tbl) = &s.ret_table {
+        format!("Table<{}>", swift_ident(&tbl.name))
+    } else {
+        swift_type(s.ret.as_ref().unwrap_or(&TypeRef::Unit))
+    }
+}
+
 fn emit_source_arm(out: &mut String, s: &SourceIr) {
     let method = swift_ident(&s.name);
     let _ = writeln!(out, "    case {}:", swift_str(&s.name));
@@ -1156,6 +1174,26 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
                 call_args.push(format!("a{idx}"));
             }
         }
+    }
+
+    if let Some(stream_info) = s.stream {
+        let elem_ty = swift_stream_elem_type(s, stream_info);
+        let stream_ty = match stream_info.mode {
+            crate::ir::StreamMode::Latest => format!("Stream<{elem_ty}>"),
+            crate::ir::StreamMode::Every => format!("EveryStream<{elem_ty}>"),
+        };
+        param_tys.push(stream_ty.clone());
+        call_args.push("out".into());
+        let sig_params = param_tys.join(", ");
+        let _ = writeln!(
+            out,
+            "      let out = try {stream_ty}._openForCurrentCall()\n\
+             \x20     let exactFn: ({sig_params}) async throws -> Void = inner.{method}\n\
+             \x20     try await exactFn({})\n\
+             \x20     return .streamDone",
+            call_args.join(", ")
+        );
+        return;
     }
 
     let sig_params = param_tys.join(", ");

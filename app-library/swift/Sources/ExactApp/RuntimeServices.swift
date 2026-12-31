@@ -20,15 +20,20 @@ internal enum ServiceSlot {
   case fileOpenPicked(Waiter<ServiceDataReply>)
   case fileWatchStart(Waiter<ServiceDataReply>)
   case bg(Waiter<Value>)
-  case platformMain(Waiter<Void>)
+  case transfer(Waiter<Value>)
+  case package(Waiter<PackageReplyData>)
+  case platformMain(Waiter<Void>, (@Sendable () -> Void)?)
 
   func fail(_ error: any Error) {
     switch self {
     case .lifeTask(let w): w.resolve(.failure(error))
     case .secret(let w), .file(let w), .fileOpenPicked(let w), .fileWatchStart(let w):
       w.resolve(.failure(error))
-    case .bg(let w): w.resolve(.failure(error))
-    case .platformMain(let w): w.resolve(.failure(error))
+    case .bg(let w), .transfer(let w): w.resolve(.failure(error))
+    case .package(let w): w.resolve(.failure(error))
+    case .platformMain(let w, let onCancel):
+      onCancel?()
+      w.resolve(.failure(error))
     }
   }
 }
@@ -376,12 +381,15 @@ extension Runtime {
     return try await waiter.wait()
   }
 
-  func platformMain(_ closure: PendingMainClosure) async throws {
+  func platformMain(
+    _ closure: PendingMainClosure,
+    onCancel: (@Sendable () -> Void)? = nil
+  ) async throws {
     let call = CurrentContext.callID
     nextRequest += 1
     let number = nextRequest
     let waiter = Waiter<Void>()
-    serviceReplies[number] = (call: call, slot: .platformMain(waiter))
+    serviceReplies[number] = (call: call, slot: .platformMain(waiter, onCancel))
     work.pushBack(
       WorkItem(
         call: call,
@@ -392,7 +400,7 @@ extension Runtime {
         viewIndex: nil
       )
     )
-    try await waiter.wait()
+    try await waiter.wait(onCancel: onCancel)
   }
 
   func hearService(kindCode: Int32, fields: [Value], views: UnsafeBufferPointer<exact_view>) -> Bool
@@ -650,7 +658,7 @@ extension Runtime {
       else { return false }
       if let entry = serviceReplies.removeValue(forKey: req) {
         switch entry.slot {
-        case .platformMain(let waiter):
+        case .platformMain(let waiter, _):
           if ok {
             waiter.resolve(.success(()))
           } else {
@@ -662,14 +670,25 @@ extension Runtime {
       }
       return true
 
-    case Int32(EXACT_PACKAGE_RESULT), Int32(EXACT_PACKAGE_EVENT):
-      return fields.count == 7
+    case Int32(EXACT_PACKAGE_RESULT):
+      return hearPackageResult(fields: fields, views: views)
+
+    case Int32(EXACT_PACKAGE_EVENT):
+      return hearPackageEvent(fields: fields, views: views)
 
     case Int32(EXACT_STREAM_DEMAND):
-      return fields.count == 3
+      guard fields.count == 3,
+        let call = fields[1].whole,
+        let creditsRaw = fields[2].whole,
+        let credits = UInt32(exactly: creditsRaw)
+      else { return false }
+      if let source = streams[call] {
+        source.grantDemand(credits)
+      }
+      return true
 
     default:
-      return false
+      return hearNet(kindCode: kindCode, fields: fields, views: views)
     }
   }
 }
