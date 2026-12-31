@@ -8,9 +8,9 @@ use display as exact_linux;
 mod common;
 
 use common::{
-    bench_files_common, build_suite_row, call_text, median_us, open_suite_app, p95_us,
-    verify_b6_bg_dispatch, verify_files_row, verify_life_focus, verify_secrets_roundtrip,
-    verify_timers_row, wait_for_watch_hit, BuiltSuiteApp,
+    bench_files_common, bench_pair, build_suite_row, call_text, median_us, open_suite_app, p95_us,
+    verify_b6_bg_dispatch, verify_bg_row, verify_files_row, verify_life_focus,
+    verify_secrets_roundtrip, verify_timers_row, wait_for_watch_hit, BuiltSuiteApp,
 };
 use exact_library_build::Host as BuildHost;
 use exact_linux::{
@@ -104,35 +104,28 @@ fn bench_windows_timers() {
 
 fn bench_windows_life(life_built: &BuiltSuiteApp) {
     let mut reason: Vec<u16> = "bench\0".encode_utf16().collect();
-    let (mut direct_us, mut exact_us) = (Vec::with_capacity(50), Vec::with_capacity(50));
-    for _ in 0..50 {
-        let t0 = Instant::now();
-        let ctx = REASON_CONTEXT {
-            Version: 0,
-            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
-            Reason: REASON_CONTEXT_0 {
-                SimpleReasonString: PWSTR(reason.as_mut_ptr()),
-            },
-        };
-        unsafe {
-            let h = PowerCreateRequest(&ctx).unwrap();
-            let _ = PowerSetRequest(h, PowerRequestSystemRequired);
-            let _ = PowerClearRequest(h, PowerRequestSystemRequired);
-            let _ = CloseHandle(h);
-        }
-        direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
     let mut app = open_suite_app(life_built, None);
     let _ = call_text(&mut app, "probeBgTask", vec![]);
-    for _ in 0..50 {
-        let t0 = Instant::now();
-        assert_eq!(call_text(&mut app, "probeBgTask", vec![]), "life-ok");
-        exact_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
-    println!(
-        "[WIN_BENCH] life_power_request direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
-        e / d.max(0.1)
+    bench_pair(
+        "WIN_BENCH",
+        "life_power_request",
+        50,
+        || {
+            let ctx = REASON_CONTEXT {
+                Version: 0,
+                Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+                Reason: REASON_CONTEXT_0 {
+                    SimpleReasonString: PWSTR(reason.as_mut_ptr()),
+                },
+            };
+            unsafe {
+                let h = PowerCreateRequest(&ctx).unwrap();
+                let _ = PowerSetRequest(h, PowerRequestSystemRequired);
+                let _ = PowerClearRequest(h, PowerRequestSystemRequired);
+                let _ = CloseHandle(h);
+            }
+        },
+        || assert_eq!(call_text(&mut app, "probeBgTask", vec![]), "life-ok"),
     );
 }
 
@@ -155,11 +148,22 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
     if use_cred {
         let _ = unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) };
     }
-
-    let (mut direct_us, df) = (Vec::with_capacity(20), dpapi_dir.join("direct-bench.dpapi"));
-    for _ in 0..20 {
-        let t0 = Instant::now();
-        unsafe {
+    let df = dpapi_dir.join("direct-bench.dpapi");
+    let store = windows_secrets::WindowsSecretStore::new(
+        "dev.exact.bench.sec".into(),
+        false,
+        dpapi_dir.to_path_buf(),
+    );
+    let opts = SecretOptions::default();
+    bench_pair(
+        "WIN_BENCH",
+        if use_cred {
+            "secrets_256b_credman"
+        } else {
+            "secrets_256b_dpapi"
+        },
+        20,
+        || unsafe {
             if use_cred {
                 CredWriteW(&cred, 0).unwrap();
                 let mut out = ptr::null_mut();
@@ -207,31 +211,15 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
                 let _ = LocalFree(Some(HLOCAL(do_.pbData.cast())));
                 let _ = fs::remove_file(&df);
             }
-        }
-        direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-
-    let store = windows_secrets::WindowsSecretStore::new(
-        "dev.exact.bench.sec".into(),
-        false,
-        dpapi_dir.to_path_buf(),
-    );
-    let (opts, mut exact_us) = (SecretOptions::default(), Vec::with_capacity(20));
-    for _ in 0..20 {
-        let t0 = Instant::now();
-        store.write("k", &payload, &opts).unwrap();
-        assert_eq!(
-            store.read("k", &opts).unwrap().unwrap().len(),
-            payload.len()
-        );
-        store.delete("k", &opts).unwrap();
-        exact_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
-    println!(
-        "[WIN_BENCH] secrets_256b_{} direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
-        if use_cred { "credman" } else { "dpapi" },
-        e / d.max(0.1)
+        },
+        || {
+            store.write("k", &payload, &opts).unwrap();
+            assert_eq!(
+                store.read("k", &opts).unwrap().unwrap().len(),
+                payload.len()
+            );
+            store.delete("k", &opts).unwrap();
+        },
     );
 }
 
@@ -245,45 +233,40 @@ fn bench_windows_background(bg_built: &BuiltSuiteApp) {
             .status
             .success());
     };
-    let (mut direct_us, mut exact_us) = (Vec::with_capacity(5), Vec::with_capacity(5));
-    for _ in 0..5 {
-        let t0 = Instant::now();
-        run_sch(&[
-            "/Create",
-            "/TN",
-            r"\Exact\dev.exact.bench.direct\sync",
-            "/TR",
-            r"C:\Windows\System32\cmd.exe /c exit 0",
-            "/SC",
-            "ONCE",
-            "/ST",
-            "23:59",
-            "/F",
-        ]);
-        run_sch(&[
-            "/Delete",
-            "/TN",
-            r"\Exact\dev.exact.bench.direct\sync",
-            "/F",
-        ]);
-        direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
     let mut app = open_suite_app(
         bg_built,
         Some(PathBuf::from(r"C:\Windows\System32\cmd.exe")),
     );
-    for _ in 0..5 {
-        let t0 = Instant::now();
-        assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
-        assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
-        exact_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    let _ = clean_background_schedules("dev.exact.suite.background", false);
-    let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
-    println!(
-        "[WIN_BENCH] bg_schtasks_reg_unreg direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
-        e / d.max(0.1)
+    bench_pair(
+        "WIN_BENCH",
+        "bg_schtasks_reg_unreg",
+        5,
+        || {
+            run_sch(&[
+                "/Create",
+                "/TN",
+                r"\Exact\dev.exact.bench.direct\sync",
+                "/TR",
+                r"C:\Windows\System32\cmd.exe /c exit 0",
+                "/SC",
+                "ONCE",
+                "/ST",
+                "23:59",
+                "/F",
+            ]);
+            run_sch(&[
+                "/Delete",
+                "/TN",
+                r"\Exact\dev.exact.bench.direct\sync",
+                "/F",
+            ]);
+        },
+        || {
+            assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
+            assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
+        },
     );
+    let _ = clean_background_schedules("dev.exact.suite.background", false);
 }
 
 #[test]
@@ -368,39 +351,29 @@ fn windows_five_services_rust_c_and_benchmarks() {
         );
 
         let bg = build_suite_row("background", lang, BuildHost::Windows, "windows", release);
-        {
-            let bg_f =
-                windows_files::windows_app_folders("dev.exact.suite.background", false, None);
-            let _ = fs::remove_file(bg_f.data.join("private/bg-status.txt"));
-            let mut app = open_suite_app(&bg, Some(PathBuf::from(r"C:\Windows\System32\cmd.exe")));
-            assert_eq!(call_text(&mut app, "readWork", vec![]), "pending");
-            assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
-            assert!(windows_background::list_app_scheduled_tasks(
-                "dev.exact.suite.background",
-                false
-            )
-            .unwrap()
-            .iter()
-            .any(|t| t.contains("sync")));
-            let mut headless = open_suite_app(&bg, None);
-            assert_eq!(call_text(&mut headless, "bgTick", vec![]), "done");
-            assert_eq!(call_text(&mut app, "readWork", vec![]), "bg-done");
-            assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
-            assert!(windows_background::list_app_scheduled_tasks(
-                "dev.exact.suite.background",
-                false
-            )
-            .unwrap_or_default()
-            .is_empty());
-            let _ = call_text(&mut app, "scheduleWork", vec![]);
-            assert!(clean_background_schedules("dev.exact.suite.background", false).unwrap() >= 1);
-            assert!(windows_background::list_app_scheduled_tasks(
-                "dev.exact.suite.background",
-                false
-            )
-            .unwrap_or_default()
-            .is_empty());
-        }
+        let bg_f = windows_files::windows_app_folders("dev.exact.suite.background", false, None);
+        let _ = fs::remove_file(bg_f.data.join("private/bg-status.txt"));
+        verify_bg_row(
+            &bg,
+            PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+            || {
+                assert!(windows_background::list_app_scheduled_tasks(
+                    "dev.exact.suite.background",
+                    false
+                )
+                .unwrap()
+                .iter()
+                .any(|t| t.contains("sync")));
+            },
+            || {
+                assert!(windows_background::list_app_scheduled_tasks(
+                    "dev.exact.suite.background",
+                    false
+                )
+                .unwrap_or_default()
+                .is_empty());
+            },
+        );
         if lang == "rust" {
             rust_bg_built = Some(bg);
         }

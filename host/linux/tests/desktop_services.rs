@@ -8,15 +8,16 @@ mod common;
 mod dbus_mock;
 
 use common::{
-    bench_files_common, build_suite_row, call_text, encode_args, median_us, open_suite_app, p95_us,
-    verify_b6_bg_dispatch, verify_files_row, verify_life_focus, verify_secrets_roundtrip,
-    verify_timers_row, wait_for_watch_hit, BuiltSuiteApp,
+    bench_files_common, bench_pair, build_suite_row, call_text, encode_args, median_us,
+    open_suite_app, p95_us, verify_b6_bg_dispatch, verify_bg_row, verify_files_row,
+    verify_life_focus, verify_secrets_roundtrip, verify_timers_row, wait_for_watch_hit,
+    BuiltSuiteApp,
 };
 use dbus_mock::{dir_contains_bytes, PrivateDbusMock};
 use exact_library_build::Host as BuildHost;
 use exact_linux::{
     app_code_services::{
-        clean_background_schedules, linux_background, linux_files, linux_secrets, linux_tpm,
+        linux_background, linux_files, linux_secrets, linux_tpm,
         service_files::{DirAssetBackend, FileChange, HostFileService, PickRequest, PickedBackend},
         service_secrets::native::{
             HardwareKeyStore, KeyOptions, NativeSecretStore, SecretOptions, UnlockPolicy,
@@ -136,48 +137,40 @@ fn bench_linux_life(bus_addr: &str, life_built: &BuiltSuiteApp) {
         glib::{prelude::*, variant::Handle},
         prelude::*,
     };
-    let mut direct_us = Vec::with_capacity(20);
-    for _ in 0..20 {
-        let t0 = Instant::now();
-        let conn = gio::DBusConnection::for_address_sync(
-            bus_addr,
-            gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
-                | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
-            None,
-            gio::Cancellable::NONE,
-        )
-        .unwrap();
-        let (rep, fds) = conn
-            .call_with_unix_fd_list_sync(
-                Some("org.freedesktop.login1"),
-                "/org/freedesktop/login1",
-                "org.freedesktop.login1.Manager",
-                "Inhibit",
-                Some(&("sleep", "bench", "bench", "delay").to_variant()),
+    let mut app = open_suite_app(life_built, None);
+    let _ = call_text(&mut app, "probeBgTask", vec![]);
+    bench_pair(
+        "LINUX_BENCH",
+        "life_inhibit",
+        20,
+        || {
+            let conn = gio::DBusConnection::for_address_sync(
+                bus_addr,
+                gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                    | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
                 None,
-                gio::DBusCallFlags::NONE,
-                2_000,
-                gio::UnixFDList::NONE,
                 gio::Cancellable::NONE,
             )
             .unwrap();
-        let (Handle(idx),) = rep.get::<(Handle,)>().unwrap();
-        drop(fds.unwrap().get(idx).unwrap());
-        let _ = conn.close_sync(gio::Cancellable::NONE);
-        direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    let mut app = open_suite_app(life_built, None);
-    let _ = call_text(&mut app, "probeBgTask", vec![]);
-    let mut exact_us = Vec::with_capacity(20);
-    for _ in 0..20 {
-        let t0 = Instant::now();
-        assert_eq!(call_text(&mut app, "probeBgTask", vec![]), "life-ok");
-        exact_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
-    println!(
-        "[LINUX_BENCH] life_inhibit direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
-        e / d.max(0.1)
+            let (rep, fds) = conn
+                .call_with_unix_fd_list_sync(
+                    Some("org.freedesktop.login1"),
+                    "/org/freedesktop/login1",
+                    "org.freedesktop.login1.Manager",
+                    "Inhibit",
+                    Some(&("sleep", "bench", "bench", "delay").to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    2_000,
+                    gio::UnixFDList::NONE,
+                    gio::Cancellable::NONE,
+                )
+                .unwrap();
+            let (Handle(idx),) = rep.get::<(Handle,)>().unwrap();
+            drop(fds.unwrap().get(idx).unwrap());
+            let _ = conn.close_sync(gio::Cancellable::NONE);
+        },
+        || assert_eq!(call_text(&mut app, "probeBgTask", vec![]), "life-ok"),
     );
 }
 
@@ -216,41 +209,36 @@ fn bench_linux_secrets() {
         ),
     );
     let payload_str = std::str::from_utf8(&payload).unwrap();
-    let (mut direct_us, mut exact_us) = (Vec::with_capacity(20), Vec::with_capacity(20));
-    for _ in 0..20 {
-        let t0 = Instant::now();
-        let sv = SecValue::new(payload_str, "application/octet-stream");
-        let item = Item::create_sync(
-            &col,
-            Some(&schema),
-            std::collections::HashMap::from([
-                ("application", "dev.exact.bench.direct"),
-                ("name", "bench"),
-            ]),
-            "bench",
-            &sv,
-            ItemCreateFlags::REPLACE,
-            gio::Cancellable::NONE,
-        )
-        .unwrap();
-        item.load_secret_sync(gio::Cancellable::NONE).unwrap();
-        item.delete_sync(gio::Cancellable::NONE).unwrap();
-        direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    for _ in 0..20 {
-        let t0 = Instant::now();
-        store.write("bench", &payload, &opts).unwrap();
-        assert_eq!(
-            store.read("bench", &opts).unwrap().unwrap().len(),
-            payload.len()
-        );
-        store.delete("bench", &opts).unwrap();
-        exact_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
-    println!(
-        "[LINUX_BENCH] secrets_1kb_wrd direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
-        e / d.max(0.1)
+    bench_pair(
+        "LINUX_BENCH",
+        "secrets_1kb_wrd",
+        20,
+        || {
+            let sv = SecValue::new(payload_str, "application/octet-stream");
+            let item = Item::create_sync(
+                &col,
+                Some(&schema),
+                std::collections::HashMap::from([
+                    ("application", "dev.exact.bench.direct"),
+                    ("name", "bench"),
+                ]),
+                "bench",
+                &sv,
+                ItemCreateFlags::REPLACE,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+            item.load_secret_sync(gio::Cancellable::NONE).unwrap();
+            item.delete_sync(gio::Cancellable::NONE).unwrap();
+        },
+        || {
+            store.write("bench", &payload, &opts).unwrap();
+            assert_eq!(
+                store.read("bench", &opts).unwrap().unwrap().len(),
+                payload.len()
+            );
+            store.delete("bench", &opts).unwrap();
+        },
     );
 }
 
@@ -261,34 +249,29 @@ fn bench_linux_background(bg_built: &BuiltSuiteApp) {
         dir.join("direct-bench.service"),
         dir.join("direct-bench.timer"),
     );
-    let (mut direct_us, mut exact_us) = (Vec::with_capacity(50), Vec::with_capacity(50));
-    for _ in 0..50 {
-        let t0 = Instant::now();
-        fs::write(
-            &svc_p,
-            "[Unit]\nDescription=bench\n[Service]\nType=oneshot\nExecStart=/bin/true\n",
-        )
-        .unwrap();
-        fs::write(&tmr_p, "[Unit]\nDescription=bench\n[Timer]\nOnActiveSec=5s\n[Install]\nWantedBy=timers.target\n").unwrap();
-        fs::remove_file(&tmr_p).unwrap();
-        fs::remove_file(&svc_p).unwrap();
-        direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
     let mut app = open_suite_app(bg_built, Some(PathBuf::from("/usr/bin/true")));
     let _ = (
         call_text(&mut app, "scheduleWork", vec![]),
         call_text(&mut app, "cancelWork", vec![]),
     );
-    for _ in 0..50 {
-        let t0 = Instant::now();
-        assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
-        assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
-        exact_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
-    println!(
-        "[LINUX_BENCH] bg_systemd_reg_unreg direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
-        e / d.max(0.1)
+    bench_pair(
+        "LINUX_BENCH",
+        "bg_systemd_reg_unreg",
+        50,
+        || {
+            fs::write(
+                &svc_p,
+                "[Unit]\nDescription=bench\n[Service]\nType=oneshot\nExecStart=/bin/true\n",
+            )
+            .unwrap();
+            fs::write(&tmr_p, "[Unit]\nDescription=bench\n[Timer]\nOnActiveSec=5s\n[Install]\nWantedBy=timers.target\n").unwrap();
+            fs::remove_file(&tmr_p).unwrap();
+            fs::remove_file(&svc_p).unwrap();
+        },
+        || {
+            assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
+            assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
+        },
     );
 }
 
@@ -471,47 +454,34 @@ fn linux_five_services_rust_c_and_benchmarks() {
         );
 
         let bg = build_suite_row("background", lang, BuildHost::Linux, "linux", release);
-        {
-            let _ = fs::remove_file(
-                data_home.join("exact/apps/dev.exact.suite.background/private/bg-status.txt"),
-            );
-            let exe = Some(PathBuf::from("/usr/local/bin/exact-suite-bg"));
-            let mut app = open_suite_app(&bg, exe.clone());
-            assert_eq!(call_text(&mut app, "readWork", vec![]), "pending");
-            assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
-            let base = linux_background::systemd_unit_base(
-                "dev.exact.suite.background",
-                false,
-                "sync",
-                false,
-            );
-            let (svc_u, tmr_u) = (
-                systemd_dir.join(format!("{base}.service")),
-                systemd_dir.join(format!("{base}.timer")),
-            );
-            let (svc_t, tmr_t) = (
-                fs::read_to_string(&svc_u).unwrap(),
-                fs::read_to_string(&tmr_u).unwrap(),
-            );
-            assert!(
-                svc_t.contains("--background \"bgTick\"")
-                    && svc_t.contains("ConditionFileIsExecutable=/usr/local/bin/exact-suite-bg")
-                    && svc_t.contains("--require-network")
-                    && !svc_t.contains("After=network-online.target")
-                    && !tmr_t.contains("Persistent=true")
-            );
-            let mut headless = open_suite_app(&bg, exe);
-            assert_eq!(call_text(&mut headless, "bgTick", vec![]), "done");
-            assert_eq!(call_text(&mut app, "readWork", vec![]), "bg-done");
-            assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
-            assert!(!svc_u.exists() && !tmr_u.exists());
-            let _ = call_text(&mut app, "scheduleWork", vec![]);
-            assert_eq!(
-                clean_background_schedules("dev.exact.suite.background", false).unwrap(),
-                2
-            );
-            assert!(!svc_u.exists() && !tmr_u.exists());
-        }
+        let _ = fs::remove_file(
+            data_home.join("exact/apps/dev.exact.suite.background/private/bg-status.txt"),
+        );
+        let base =
+            linux_background::systemd_unit_base("dev.exact.suite.background", false, "sync", false);
+        let (svc_u, tmr_u) = (
+            systemd_dir.join(format!("{base}.service")),
+            systemd_dir.join(format!("{base}.timer")),
+        );
+        verify_bg_row(
+            &bg,
+            PathBuf::from("/usr/local/bin/exact-suite-bg"),
+            || {
+                let (svc_t, tmr_t) = (
+                    fs::read_to_string(&svc_u).unwrap(),
+                    fs::read_to_string(&tmr_u).unwrap(),
+                );
+                assert!(
+                    svc_t.contains("--background \"bgTick\"")
+                        && svc_t
+                            .contains("ConditionFileIsExecutable=/usr/local/bin/exact-suite-bg")
+                        && svc_t.contains("--require-network")
+                        && !svc_t.contains("After=network-online.target")
+                        && !tmr_t.contains("Persistent=true")
+                );
+            },
+            || assert!(!svc_u.exists() && !tmr_u.exists()),
+        );
         if lang == "rust" {
             rust_bg_built = Some(bg);
         }
@@ -529,12 +499,9 @@ fn linux_five_services_rust_c_and_benchmarks() {
         }
         let app_data = data_home.join("exact/apps/dev.exact.portal.test");
         fs::create_dir_all(&app_data).unwrap();
-        let picker1 = linux_files::LinuxPortalPicker::new_with_bus(
-            "dev.exact.portal.test".into(),
-            app_data.clone(),
-            Some(mock.address.clone()),
-        )
-        .with_parent_window_override("x11:1234abcd".into());
+        let picker1 = linux_files::LinuxPortalPicker::new("dev.exact.portal.test".into())
+            .with_bus_override(Some(mock.address.clone()))
+            .with_parent_window_override("x11:1234abcd".into());
         let items = picker1
             .pick(&PickRequest {
                 is_dir: false,
@@ -586,11 +553,10 @@ fn linux_five_services_rust_c_and_benchmarks() {
 
         mock.state().portal_blocks = true;
         let before_close = mock.state().portal_close_count;
-        let pa = Arc::new(linux_files::LinuxPortalPicker::new_with_bus(
-            "dev.exact.portal.cancel".into(),
-            app_data.clone(),
-            Some(mock.address.clone()),
-        ));
+        let pa = Arc::new(
+            linux_files::LinuxPortalPicker::new("dev.exact.portal.cancel".into())
+                .with_bus_override(Some(mock.address.clone())),
+        );
         let (pw, (tx, rx)) = (pa.clone(), mpsc::channel());
         let t = std::thread::spawn(move || {
             let _ = tx.send(pw.pick_for(99, 7, &PickRequest::default()));
@@ -609,11 +575,8 @@ fn linux_five_services_rust_c_and_benchmarks() {
         mock.state().portal_blocks = false;
         drop(picker1);
 
-        let picker2 = linux_files::LinuxPortalPicker::new_with_bus(
-            "dev.exact.portal.test".into(),
-            app_data,
-            Some(mock.address.clone()),
-        );
+        let picker2 = linux_files::LinuxPortalPicker::new("dev.exact.portal.test".into())
+            .with_bus_override(Some(mock.address.clone()));
         let reopened = picker2.open_picked(&bookmark, true).unwrap();
         assert_eq!(
             fs::read_to_string(reopened.path.unwrap()).unwrap(),
@@ -668,7 +631,6 @@ fn linux_five_services_rust_c_and_benchmarks() {
     let bf = linux_files::xdg_app_folders("dev.exact.bench.files", false, None);
     let bp = Arc::new(linux_files::LinuxPortalPicker::new(
         "dev.exact.bench.files".into(),
-        bf.data.clone(),
     ));
     bench_files_common("LINUX_BENCH", bf, bp);
     bench_linux_background(rust_bg_built.as_ref().unwrap());

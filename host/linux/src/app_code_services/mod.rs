@@ -384,59 +384,46 @@ pub fn clean_background_schedules(app_id: &str, dev: bool) -> Result<usize, Stri
     exact_linux_api::bg_names::clean_app_schedules(app_id, dev)
 }
 
-#[cfg(all(any(target_os = "linux", windows), feature = "app-code-files"))]
-pub(super) mod pick_state {
-    use exact_service_files::{FileError, PickedItem};
+#[cfg(all(
+    any(target_os = "linux", windows),
+    any(feature = "app-code-files", feature = "app-code-secrets")
+))]
+pub(super) mod cancel_tracker {
     use std::{
         collections::{BTreeMap, BTreeSet},
-        path::PathBuf,
-        sync::{
-            atomic::{AtomicU64, Ordering},
-            Mutex,
-        },
+        sync::Mutex,
     };
 
-    pub(in crate::app_code_services) struct PickBookkeeping<T> {
-        next_lease: AtomicU64,
-        leases: Mutex<BTreeMap<u64, PathBuf>>,
-        cancels: Mutex<(BTreeMap<(u64, u64), T>, BTreeSet<(u64, u64)>)>,
+    pub(in crate::app_code_services) struct CancelTracker<T> {
+        inner: Mutex<(BTreeMap<(u64, u64), T>, BTreeSet<(u64, u64)>)>,
     }
 
-    impl<T> Default for PickBookkeeping<T> {
+    impl<T> Default for CancelTracker<T> {
         fn default() -> Self {
             Self {
-                next_lease: AtomicU64::new(0),
-                leases: Mutex::default(),
-                cancels: Mutex::default(),
+                inner: Mutex::default(),
             }
         }
     }
 
-    impl<T> PickBookkeeping<T> {
-        pub(in crate::app_code_services) fn begin(
-            &self,
-            op: u64,
-            req: u64,
-            handle: T,
-        ) -> Result<(), FileError> {
+    impl<T> CancelTracker<T> {
+        pub(in crate::app_code_services) fn begin(&self, op: u64, req: u64, handle: T) -> bool {
             if (op, req) == (0, 0) {
-                return Ok(());
+                return true;
             }
-            let mut st = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if st.1.remove(&(op, req)) {
-                return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
+                return false;
             }
             st.0.insert((op, req), handle);
-            Ok(())
+            true
         }
 
         pub(in crate::app_code_services) fn finish(&self, op: u64, req: u64) {
             if (op, req) != (0, 0) {
-                self.cancels
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .0
-                    .remove(&(op, req));
+                let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                st.0.remove(&(op, req));
+                st.1.remove(&(op, req));
             }
         }
 
@@ -445,7 +432,7 @@ pub(super) mod pick_state {
                 return;
             }
             let hit = {
-                let mut st = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+                let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 let h = st.0.remove(&(op, req));
                 if h.is_none() {
                     st.1.insert((op, req));
@@ -463,7 +450,7 @@ pub(super) mod pick_state {
             mut f: impl FnMut(T),
         ) {
             let doomed: Vec<_> = {
-                let mut st = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+                let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 st.1.retain(|(op, _)| *op != opening);
                 let keys: Vec<_> =
                     st.0.keys()
@@ -475,6 +462,60 @@ pub(super) mod pick_state {
             for h in doomed {
                 f(h);
             }
+        }
+    }
+}
+
+#[cfg(all(any(target_os = "linux", windows), feature = "app-code-files"))]
+pub(super) mod pick_state {
+    use super::cancel_tracker::CancelTracker;
+    use exact_service_files::{FileError, PickedItem};
+    use std::{
+        collections::BTreeMap,
+        path::PathBuf,
+        sync::{
+            atomic::{AtomicU64, Ordering},
+            Mutex,
+        },
+    };
+
+    pub(in crate::app_code_services) struct PickBookkeeping<T> {
+        next_lease: AtomicU64,
+        leases: Mutex<BTreeMap<u64, PathBuf>>,
+        cancels: CancelTracker<T>,
+    }
+
+    impl<T> Default for PickBookkeeping<T> {
+        fn default() -> Self {
+            Self {
+                next_lease: AtomicU64::new(0),
+                leases: Mutex::default(),
+                cancels: CancelTracker::default(),
+            }
+        }
+    }
+
+    impl<T> PickBookkeeping<T> {
+        pub(in crate::app_code_services) fn begin(
+            &self,
+            op: u64,
+            req: u64,
+            handle: T,
+        ) -> Result<(), FileError> {
+            self.cancels
+                .begin(op, req, handle)
+                .then_some(())
+                .ok_or_else(|| FileError::new("E_CANCELLED", "file picker cancelled"))
+        }
+
+        pub(in crate::app_code_services) fn finish(&self, op: u64, req: u64) {
+            self.cancels.finish(op, req);
+        }
+        pub(in crate::app_code_services) fn cancel(&self, op: u64, req: u64, f: impl FnOnce(T)) {
+            self.cancels.cancel(op, req, f);
+        }
+        pub(in crate::app_code_services) fn cancel_opening(&self, opening: u64, f: impl FnMut(T)) {
+            self.cancels.cancel_opening(opening, f);
         }
 
         pub(in crate::app_code_services) fn open_lease(
@@ -813,7 +854,7 @@ mod desktop_service_tests {
             } else {
                 std::slice::from_raw_parts(r.data, r.length)
             };
-            let vn = |n: u8| Value::Number(f64::from(n));
+            let n = |x: u8| Value::Number(f64::from(x));
             let mut out = Vec::new();
             if let Ok(Value::List(items)) = Value::from_bytes(bytes) {
                 for item in items.iter() {
@@ -828,56 +869,55 @@ mod desktop_service_tests {
                             }
                         }
                         k if k == abi::event::CALL => {
-                            if let Some(Value::Number(n)) = f.get(1) {
-                                if f.get(2).and_then(Value::as_str) == Some("ping") {
-                                    out.push(Value::list(vec![
-                                        vn(abi::work::ANSWER),
-                                        Value::Number(*n),
-                                        Value::Unit,
-                                    ]));
-                                } else {
-                                    st.call = *n as u64;
-                                    out.push(Value::list(vec![
-                                        vn(abi::work::TIMER_SET),
-                                        Value::Number(*n),
-                                        Value::Number(10.0),
-                                        Value::Number(0.0),
-                                        Value::Number(1e6),
-                                    ]));
-                                    out.push(Value::list(vec![
-                                        vn(abi::work::PACKAGE_CALL),
-                                        Value::Number(*n),
-                                        Value::Number(11.0),
-                                        Value::str("@exact/probe"),
-                                        Value::str("ping"),
-                                        Value::list(vec![]),
-                                        Value::list(vec![]),
-                                    ]));
-                                    let raw = abi::MainClosureRaw {
-                                        run: noop,
-                                        drop_ctx: noop_drop,
-                                        user_data: std::ptr::null_mut(),
-                                    };
-                                    st.cl = std::slice::from_raw_parts(
-                                        (&raw as *const abi::MainClosureRaw).cast::<u8>(),
-                                        std::mem::size_of::<abi::MainClosureRaw>(),
-                                    )
-                                    .to_vec();
-                                    st.views.push(abi::View {
-                                        handle: 0,
-                                        bytes: abi::Bytes {
-                                            data: st.cl.as_ptr(),
-                                            length: st.cl.len(),
-                                        },
-                                    });
-                                    out.push(Value::list(vec![
-                                        vn(abi::work::PLATFORM_MAIN),
-                                        Value::Number(*n),
-                                        Value::Number(12.0),
-                                        Value::Number(0.0),
-                                    ]));
-                                }
+                            let Some(Value::Number(cid)) = f.get(1) else {
+                                continue;
+                            };
+                            if f.get(2).and_then(Value::as_str) == Some("ping") {
+                                out.push(Value::list(vec![
+                                    n(abi::work::ANSWER),
+                                    Value::Number(*cid),
+                                    Value::Unit,
+                                ]));
+                                continue;
                             }
+                            st.call = *cid as u64;
+                            let raw = abi::MainClosureRaw {
+                                run: noop,
+                                drop_ctx: noop_drop,
+                                user_data: std::ptr::null_mut(),
+                            };
+                            st.cl = std::slice::from_raw_parts(
+                                (&raw as *const abi::MainClosureRaw).cast::<u8>(),
+                                std::mem::size_of::<abi::MainClosureRaw>(),
+                            )
+                            .to_vec();
+                            st.views.push(abi::View {
+                                handle: 0,
+                                bytes: abi::Bytes {
+                                    data: st.cl.as_ptr(),
+                                    length: st.cl.len(),
+                                },
+                            });
+                            let c = Value::Number(*cid);
+                            out.extend([
+                                Value::list(vec![
+                                    n(abi::work::TIMER_SET),
+                                    c.clone(),
+                                    n(10),
+                                    n(0),
+                                    Value::Number(1e6),
+                                ]),
+                                Value::list(vec![
+                                    n(abi::work::PACKAGE_CALL),
+                                    c.clone(),
+                                    n(11),
+                                    Value::str("@exact/probe"),
+                                    Value::str("ping"),
+                                    Value::list(vec![]),
+                                    Value::list(vec![]),
+                                ]),
+                                Value::list(vec![n(abi::work::PLATFORM_MAIN), c, n(12), n(0)]),
+                            ]);
                         }
                         k if k == abi::event::TIMER_FIRED => st.mask |= 1,
                         k if k == abi::event::PACKAGE_RESULT
@@ -894,7 +934,7 @@ mod desktop_service_tests {
                     }
                     if st.mask == 7 && st.call != 0 {
                         out.push(Value::list(vec![
-                            vn(abi::work::ANSWER),
+                            n(abi::work::ANSWER),
                             Value::Number(st.call as f64),
                             Value::str("all-three-ok"),
                         ]));
@@ -915,19 +955,14 @@ mod desktop_service_tests {
             static E: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
             static L: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
             let ex = E.get_or_init(|| {
-                Value::list(vec![
+                let src = |name| {
                     Value::list(vec![
                         Value::Number(f64::from(abi::export::SOURCE)),
-                        Value::str("combo"),
+                        Value::str(name),
                         Value::str(""),
-                    ]),
-                    Value::list(vec![
-                        Value::Number(f64::from(abi::export::SOURCE)),
-                        Value::str("ping"),
-                        Value::str(""),
-                    ]),
-                ])
-                .to_bytes()
+                    ])
+                };
+                Value::list(vec![src("combo"), src("ping")]).to_bytes()
             });
             L.get_or_init(|| abi::Library {
                 version: abi::VERSION,
@@ -985,13 +1020,14 @@ mod desktop_service_tests {
             Value::str("all-three-ok")
         );
 
-        // B.8: suspend/resume and lock/unlock while inactive must never emit FOREGROUND.
         let p = ac.life_pusher();
         crate::Calls::window_active(&mut ac, false);
-        p.set_system_awake(false);
-        p.set_system_awake(true);
-        p.set_session_unlocked(false);
-        p.set_session_unlocked(true);
+        for f in [false, true] {
+            p.set_system_awake(f);
+        }
+        for f in [false, true] {
+            p.set_session_unlocked(f);
+        }
         ac.run_source_blocking("ping", &[], Duration::from_secs(2))
             .unwrap();
         assert_eq!(*LIFE_SEEN.lock().unwrap(), vec![abi::life_kind::BACKGROUND]);

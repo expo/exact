@@ -1,9 +1,11 @@
 //! Windows Credential Manager + DPAPI secrets store, Platform Crypto Provider (TPM 2.0) P-256
 //! hardware keys, and Windows Hello presence verification (LLP 1279 step 5d, P12).
 
+use super::cancel_tracker::CancelTracker;
 use super::crypto_util::{
     decode_secret_envelope, decode_tpm_key_file, ecies_decrypt_with_ecdh, encode_secret_envelope,
-    encode_tpm_key_file, parse_uncompressed_p256, stricter_unlock_policy, write_file_atomic,
+    encode_tpm_key_file, hashed_file_path, parse_uncompressed_p256, remove_file_if_exists,
+    stricter_unlock_policy, write_file_atomic,
 };
 use super::tpm2_wire::{
     check_tpm2_response, create_child_p256, ecdh_zgen, extract_p256_public_from_tpm2b,
@@ -16,7 +18,6 @@ use exact_service_secrets::native::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
     ffi::c_void,
     fs,
     io::ErrorKind,
@@ -67,17 +68,16 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-fn hashed_file_path(dir: &Path, dev: bool, app_id: &str, name: &str, ext: &str) -> PathBuf {
-    let mut h = Sha256::new();
-    h.update(if dev { b"dev\0" } else { b"app\0" });
-    h.update(app_id.as_bytes());
-    h.update(b"\0");
-    h.update(name.as_bytes());
-    let hex: String = h.finalize()[..16]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    dir.join(format!("{hex}.{ext}"))
+fn win_hashed_path(dir: &Path, dev: bool, app_id: &str, name: &str, ext: &str) -> PathBuf {
+    hashed_file_path(
+        dir,
+        &[
+            if dev { b"dev" } else { b"app" },
+            app_id.as_bytes(),
+            name.as_bytes(),
+        ],
+        ext,
+    )
 }
 
 pub(super) fn query_windows_hwnd(slot: &DesktopPlatformMainSlot) -> Option<HWND> {
@@ -118,15 +118,9 @@ type PresenceVerifier = dyn Fn(UnlockPolicy, Option<&str>, Option<HWND>, &Atomic
     + Send
     + Sync;
 
-#[derive(Default)]
-struct CancelState {
-    active: BTreeMap<(u64, u64), Arc<AtomicBool>>,
-    pending: BTreeSet<(u64, u64)>,
-}
-
 struct HelloGate {
     platform_main: DesktopPlatformMainSlot,
-    cancels: Mutex<CancelState>,
+    cancels: CancelTracker<Arc<AtomicBool>>,
     verifier: Arc<PresenceVerifier>,
 }
 
@@ -134,7 +128,7 @@ impl HelloGate {
     fn new(platform_main: DesktopPlatformMainSlot) -> Self {
         Self {
             platform_main,
-            cancels: Mutex::default(),
+            cancels: CancelTracker::default(),
             verifier: Arc::new(live_windows_hello),
         }
     }
@@ -151,15 +145,11 @@ impl HelloGate {
             return Ok(());
         }
         let flag = Arc::new(AtomicBool::new(false));
-        if scope != (0, 0) {
-            let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
-            if reg.pending.remove(&scope) {
-                return Err(SecretError::new(
-                    "E_CANCELLED",
-                    "Windows Hello verification cancelled",
-                ));
-            }
-            reg.active.insert(scope, flag.clone());
+        if !self.cancels.begin(scope.0, scope.1, flag.clone()) {
+            return Err(SecretError::new(
+                "E_CANCELLED",
+                "Windows Hello verification cancelled",
+            ));
         }
         let res = (self.verifier)(
             policy,
@@ -167,34 +157,18 @@ impl HelloGate {
             query_windows_hwnd(&self.platform_main),
             &flag,
         );
-        if scope != (0, 0) {
-            let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
-            reg.active.remove(&scope);
-            reg.pending.remove(&scope);
-        }
+        self.cancels.finish(scope.0, scope.1);
         res
     }
 
     fn cancel_request(&self, opening: u64, request: u64) {
-        if (opening, request) == (0, 0) {
-            return;
-        }
-        let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(flag) = reg.active.get(&(opening, request)) {
-            flag.store(true, Ordering::Release);
-        } else {
-            reg.pending.insert((opening, request));
-        }
+        self.cancels
+            .cancel(opening, request, |f| f.store(true, Ordering::Release));
     }
 
     fn cancel_opening(&self, opening: u64) {
-        let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
-        reg.pending.retain(|(op, _)| *op != opening);
-        for ((op, _), flag) in reg.active.iter() {
-            if *op == opening {
-                flag.store(true, Ordering::Release);
-            }
-        }
+        self.cancels
+            .cancel_opening(opening, |f| f.store(true, Ordering::Release));
     }
 }
 
@@ -402,7 +376,7 @@ impl WindowsSecretStore {
     }
 
     fn dpapi_path(&self, name: &str) -> PathBuf {
-        hashed_file_path(&self.dpapi_dir, self.dev, &self.app_id, name, "dpapi")
+        win_hashed_path(&self.dpapi_dir, self.dev, &self.app_id, name, "dpapi")
     }
 
     fn read_cred(&self, target: &str) -> Result<Option<Vec<u8>>, SecretError> {
@@ -480,14 +454,10 @@ impl WindowsSecretStore {
     }
 
     fn remove_dpapi_file(&self, name: &str) -> Result<(), SecretError> {
-        match fs::remove_file(self.dpapi_path(name)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(SecretError::new(
-                "E_IO",
-                format!("remove DPAPI secret `{name}`: {e}"),
-            )),
-        }
+        remove_file_if_exists(
+            &self.dpapi_path(name),
+            &format!("remove DPAPI secret `{name}`"),
+        )
     }
 
     fn read_envelope(
@@ -650,7 +620,7 @@ impl WindowsTpmKeyStore {
     }
 
     fn key_path(&self, name: &str) -> PathBuf {
-        hashed_file_path(&self.key_dir, self.dev, &self.app_id, name, "tpm2key")
+        win_hashed_path(&self.key_dir, self.dev, &self.app_id, name, "tpm2key")
     }
 
     fn read_key(
@@ -749,14 +719,7 @@ impl HardwareKeyStore for WindowsTpmKeyStore {
         self.verify_stored(name, o)?;
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         probe_windows_tpm().map_err(|w| SecretError::new("E_UNSUPPORTED", w))?;
-        match fs::remove_file(self.key_path(name)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(SecretError::new(
-                "E_IO",
-                format!("cannot delete TPM key `{name}`: {e}"),
-            )),
-        }
+        remove_file_if_exists(&self.key_path(name), &format!("delete TPM key `{name}`"))
     }
 
     fn cancel_request(&self, opening: u64, request: u64) {

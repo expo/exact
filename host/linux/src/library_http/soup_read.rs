@@ -25,6 +25,19 @@ fn timeout_err() -> HopError {
     HopError::new(NetErrorKind::Timeout, "The request timed out.")
 }
 
+fn other_err(msg: impl Into<String>) -> HopError {
+    HopError::new(NetErrorKind::Other, msg)
+}
+
+fn fail_gen(
+    w: &mut super::soup::WorkerState,
+    id: u64,
+    gen: u64,
+    err: HopError,
+) -> (InFlight, HopEvent) {
+    (w.remove_gen(id, gen).unwrap(), HopEvent::Failed(err))
+}
+
 fn finish_err(shared: &Arc<Shared>, entry: InFlight, err: HopError) {
     finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)));
 }
@@ -173,10 +186,8 @@ fn process_read_bytes(
     let e = w.get_gen_mut(id, gen)?;
     e.read_in_flight = false;
     if e.timed_out {
-        return Some(DataStep::Finish(
-            w.remove_gen(id, gen).unwrap(),
-            HopEvent::Failed(timeout_err()),
-        ));
+        let (rem, ev) = fail_gen(&mut w, id, gen, timeout_err());
+        return Some(DataStep::Finish(rem, ev));
     }
     e.received_bytes = e.received_bytes.saturating_add(filled as u64);
     if filled == buf.len() && e.read_buf_target < STREAM_READ_BUF {
@@ -198,10 +209,10 @@ fn process_read_bytes(
                     len: filled,
                 })
             }
-            None => DataStep::Finish(
-                w.remove_gen(id, gen).unwrap(),
-                HopEvent::Failed(HopError::new(NetErrorKind::Other, "staging unavailable")),
-            ),
+            None => {
+                let (rem, ev) = fail_gen(&mut w, id, gen, other_err("staging unavailable"));
+                DataStep::Finish(rem, ev)
+            }
         },
         DestMode::Stream {
             credits,
@@ -446,17 +457,16 @@ fn finish_eof_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
         e.read_in_flight = false;
         e.disarm_read_src(shared.api);
         if e.timed_out {
-            Err((
-                w.remove_gen(id, gen).unwrap(),
-                HopEvent::Failed(timeout_err()),
-            ))
+            Err(fail_gen(&mut w, id, gen, timeout_err()))
         } else if e.expected_len.is_some_and(|exp| exp != e.received_bytes) {
-            Err((
-                w.remove_gen(id, gen).unwrap(),
-                HopEvent::Failed(HopError::new(
+            Err(fail_gen(
+                &mut w,
+                id,
+                gen,
+                HopError::new(
                     NetErrorKind::NoConnection,
                     "Connection terminated unexpectedly",
-                )),
+                ),
             ))
         } else {
             match &mut e.dest {
@@ -501,6 +511,11 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
         Finish(InFlight, Option<(u64, Option<u64>)>, HopEvent, Option<GObj>),
     }
     let api = shared.api;
+    let finish_failed = |w: &mut super::soup::WorkerState, err: HopError, cancel: bool| {
+        let (rem, ev) = fail_gen(w, id, gen, err);
+        let cr = cancel.then(|| GObj(api, unsafe { (api.g_object_ref)(rem.cancellable) }));
+        Action::Finish(rem, None, ev, cr)
+    };
     let act = {
         let mut w = worker_cell(shared).borrow_mut();
         match res {
@@ -515,12 +530,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                             (n > 0 && e.report_progress).then_some((n, e.expected_len.or(Some(n))));
                         Action::Finish(e, p, HopEvent::FileDone { bytes_written: n }, None)
                     }
-                    Err(why) => Action::Finish(
-                        e,
-                        None,
-                        HopEvent::Failed(HopError::new(NetErrorKind::Other, why)),
-                        None,
-                    ),
+                    Err(why) => Action::Finish(e, None, HopEvent::Failed(other_err(why)), None),
                 },
             },
             DiskResult::OpenedUpload(open_res) => {
@@ -551,16 +561,10 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                         })
                 };
                 match attached {
-                    Err(err) => Action::Finish(
-                        w.remove_gen(id, gen).unwrap(),
-                        None,
-                        HopEvent::Failed(err),
-                        None,
-                    ),
+                    Err(err) => finish_failed(&mut w, err, false),
                     Ok(upload) => {
                         let pump = upload.is_some();
-                        e.upload = upload;
-                        e.send_started = true;
+                        (e.upload, e.send_started) = (upload, true);
                         e.connect_signals(shared);
                         let (mr, cr) = unsafe {
                             ((api.g_object_ref)(e.msg), (api.g_object_ref)(e.cancellable))
@@ -577,9 +581,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                 };
                 if e.timed_out {
                     shared.drop_file_off_loop(file);
-                    let rem = w.remove_gen(id, gen).unwrap();
-                    let cr = GObj(api, unsafe { (api.g_object_ref)(rem.cancellable) });
-                    Action::Finish(rem, None, HopEvent::Failed(timeout_err()), Some(cr))
+                    finish_failed(&mut w, timeout_err(), true)
                 } else if let Some(UploadState::FileRange {
                     mem,
                     file: slot,
@@ -612,14 +614,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                         Err(why) => {
                             shared.drop_file_off_loop(file);
                             mem.mark_cancelled();
-                            let rem = w.remove_gen(id, gen).unwrap();
-                            let cr = GObj(api, unsafe { (api.g_object_ref)(rem.cancellable) });
-                            Action::Finish(
-                                rem,
-                                None,
-                                HopEvent::Failed(HopError::new(NetErrorKind::Other, why)),
-                                Some(cr),
-                            )
+                            finish_failed(&mut w, other_err(why), true)
                         }
                     }
                 } else {
@@ -639,12 +634,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     if let Ok(sf) = r {
                         shared.drop_staging_off_loop(sf);
                     }
-                    Action::Finish(
-                        w.remove_gen(id, gen).unwrap(),
-                        None,
-                        HopEvent::Failed(timeout_err()),
-                        None,
-                    )
+                    finish_failed(&mut w, timeout_err(), false)
                 } else {
                     match r {
                         Ok(sf) => {
@@ -653,12 +643,7 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                             }
                             Action::Read(None)
                         }
-                        Err(why) => Action::Finish(
-                            w.remove_gen(id, gen).unwrap(),
-                            None,
-                            HopEvent::Failed(HopError::new(NetErrorKind::Other, why)),
-                            None,
-                        ),
+                        Err(why) => finish_failed(&mut w, other_err(why), false),
                     }
                 }
             }
@@ -667,24 +652,13 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     shared.drop_staging_off_loop(staging);
                     return;
                 };
-                e.disk_in_flight = false;
-                e.read_buf = Some(buf);
+                (e.disk_in_flight, e.read_buf) = (false, Some(buf));
                 if e.timed_out {
                     shared.drop_staging_off_loop(staging);
-                    Action::Finish(
-                        w.remove_gen(id, gen).unwrap(),
-                        None,
-                        HopEvent::Failed(timeout_err()),
-                        None,
-                    )
+                    finish_failed(&mut w, timeout_err(), false)
                 } else if let Err(why) = res {
                     shared.drop_staging_off_loop(staging);
-                    Action::Finish(
-                        w.remove_gen(id, gen).unwrap(),
-                        None,
-                        HopEvent::Failed(HopError::new(NetErrorKind::Other, why)),
-                        None,
-                    )
+                    finish_failed(&mut w, other_err(why), false)
                 } else {
                     let (written, expected, rp) =
                         (staging.written(), e.expected_len, e.report_progress);
@@ -697,14 +671,12 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                         ..
                     } = &mut e.dest
                     {
-                        *slot = Some(staging);
-                        *wslot = written;
+                        (*slot, *wslot) = (Some(staging), written);
                         if rp
                             && (written.saturating_sub(*last_prog_bytes) >= PROGRESS_MIN_BYTES
                                 || last_prog_at.elapsed() >= PROGRESS_MIN_INTERVAL)
                         {
-                            *last_prog_bytes = written;
-                            *last_prog_at = Instant::now();
+                            (*last_prog_bytes, *last_prog_at) = (written, Instant::now());
                             prog = Some((e.on_event.clone(), written, expected));
                         }
                     }

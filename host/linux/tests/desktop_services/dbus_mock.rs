@@ -66,6 +66,16 @@ fn obj(p: &str) -> ObjectPath {
     ObjectPath::try_from(p.to_owned()).unwrap()
 }
 
+fn secret_fields(sec: &Variant) -> (Vec<u8>, String) {
+    (
+        sec.child_value(2)
+            .fixed_array::<u8>()
+            .map(<[u8]>::to_vec)
+            .unwrap_or_default(),
+        sec.child_value(3).get::<String>().unwrap_or_default(),
+    )
+}
+
 fn secret_tuple(value: &[u8], content_type: &str) -> Variant {
     Variant::tuple_from_iter([
         obj(SESSION_PATH).to_variant(),
@@ -360,12 +370,7 @@ fn handle_method(
                 .get("org.freedesktop.Secret.Item.Attributes")
                 .and_then(|v| v.get::<HashMap<String, String>>())
                 .unwrap_or_default();
-            let value = sec
-                .child_value(2)
-                .fixed_array::<u8>()
-                .map(<[u8]>::to_vec)
-                .unwrap_or_default();
-            let content_type = sec.child_value(3).get::<String>().unwrap_or_default();
+            let (value, content_type) = secret_fields(&sec);
 
             let mut st = env.state.lock().unwrap();
             let existing = replace
@@ -414,14 +419,8 @@ fn handle_method(
             }
         }
         ("org.freedesktop.Secret.Item", "SetSecret") => {
-            let sec = params.child_value(0);
             if let Some(e) = env.state.lock().unwrap().items.get_mut(path) {
-                e.value = sec
-                    .child_value(2)
-                    .fixed_array::<u8>()
-                    .map(<[u8]>::to_vec)
-                    .unwrap_or_default();
-                e.content_type = sec.child_value(3).get::<String>().unwrap_or_default();
+                (e.value, e.content_type) = secret_fields(&params.child_value(0));
             }
             inv.return_value(None);
         }

@@ -1,8 +1,8 @@
 //! Linux TPM 2.0 hardware-key backend via `tss2` (`libtss2-tctildr.so.0`) (LLP 1279 step 5d).
 
 use super::crypto_util::{
-    decode_tpm_key_file, ecies_decrypt_with_ecdh, encode_tpm_key_file, parse_uncompressed_p256,
-    write_file_atomic,
+    decode_tpm_key_file, ecies_decrypt_with_ecdh, encode_tpm_key_file, hashed_file_path,
+    parse_uncompressed_p256, remove_file_if_exists, write_file_atomic,
 };
 use super::linux_dbus::{load_sym, open_so};
 use super::tpm2_wire::{
@@ -171,15 +171,11 @@ impl LinuxTpmKeyStore {
     }
 
     fn key_path(&self, name: &str) -> PathBuf {
-        let mut h = Sha256::new();
-        h.update(self.app_id.as_bytes());
-        h.update(b"\0");
-        h.update(name.as_bytes());
-        let hex: String = h.finalize()[..16]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        self.key_dir.join(format!("{hex}.tpm2key"))
+        hashed_file_path(
+            &self.key_dir,
+            &[self.app_id.as_bytes(), name.as_bytes()],
+            "tpm2key",
+        )
     }
 
     fn read_key_pair(&self, name: &str) -> Result<Option<(Vec<u8>, Vec<u8>)>, SecretError> {
@@ -279,13 +275,6 @@ impl HardwareKeyStore for LinuxTpmKeyStore {
     fn delete(&self, name: &str, _: &KeyOptions) -> Result<(), SecretError> {
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         probe_tpm().map_err(|w| SecretError::new("E_UNSUPPORTED", w))?;
-        match fs::remove_file(self.key_path(name)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(SecretError::new(
-                "E_IO",
-                format!("cannot delete TPM key `{name}`: {e}"),
-            )),
-        }
+        remove_file_if_exists(&self.key_path(name), &format!("delete TPM key `{name}`"))
     }
 }

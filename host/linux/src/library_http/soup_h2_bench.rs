@@ -1,7 +1,7 @@
 //! Minimal zero-dependency RFC 7540 HTTP/2 over TLS 1.3 test server, shared HTTP test helpers,
 //! and interleaved loopback / TLS 1.3 / HTTP/2 benchmarks vs direct `libsoup-3.0` (B.21).
 
-use super::soup::open_with_options;
+use super::soup::{create_session, open_with_options};
 use super::soup_ffi::{
     create_nonblocking_pipe, SoupApi, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE, SOUP_MESSAGE_NO_REDIRECT,
 };
@@ -13,7 +13,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use std::{
     collections::BTreeMap,
-    ffi::{c_char, CString},
+    ffi::CString,
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     os::fd::IntoRawFd,
@@ -418,25 +418,7 @@ fn bench_linux_soup_vs_direct_loopback_tls_h2() {
     let ca_c = CString::new(ca.as_os_str().as_encoded_bytes()).unwrap();
     let dctx = unsafe { (api.g_main_context_new)() };
     unsafe { (api.g_main_context_push_thread_default)(dctx) };
-    let dsess = unsafe {
-        let s = (api.soup_session_new_with_options)(
-            c"max-conns".as_ptr(),
-            256u32,
-            c"max-conns-per-host".as_ptr(),
-            256u32,
-            c"timeout".as_ptr(),
-            0u32,
-            c"idle-timeout".as_ptr(),
-            60u32,
-            ptr::null::<c_char>(),
-        );
-        (api.soup_session_remove_feature_by_type)(s, (api.soup_auth_manager_get_type)());
-        let mut err = ptr::null_mut();
-        let db = (api.g_tls_file_database_new)(ca_c.as_ptr(), &mut err);
-        (api.soup_session_set_tls_database)(s, db);
-        (api.g_object_unref)(db);
-        s
-    };
+    let dsess = unsafe { create_session(api, Some(&ca_c)).unwrap() };
     let exact: Arc<dyn AsyncHttpClient> = open_with_options(Some(&ca), 60_000).unwrap();
     let next_id = AtomicUsize::new(1);
 

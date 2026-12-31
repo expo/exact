@@ -483,17 +483,16 @@ pub struct LinuxPortalPicker {
 }
 
 impl LinuxPortalPicker {
-    pub fn new(app_id: String, _data_dir: PathBuf) -> Self {
+    pub fn new(app_id: String) -> Self {
         Self::new_with_platform(app_id, Arc::default())
     }
 
     pub fn new_with_platform(app_id: String, platform_main: DesktopPlatformMainSlot) -> Self {
-        let bus = std::env::var("EXACT_LINUX_PORTAL_BUS")
-            .ok()
-            .filter(|s| !s.is_empty());
         Self {
             app_id,
-            bus_override: bus,
+            bus_override: std::env::var("EXACT_LINUX_PORTAL_BUS")
+                .ok()
+                .filter(|s| !s.is_empty()),
             platform_main,
             parent_override: None,
             next_token: AtomicU64::new(0),
@@ -501,15 +500,9 @@ impl LinuxPortalPicker {
         }
     }
 
-    pub fn new_with_bus(app_id: String, _data_dir: PathBuf, bus_override: Option<String>) -> Self {
-        Self {
-            app_id,
-            bus_override,
-            platform_main: Arc::default(),
-            parent_override: None,
-            next_token: AtomicU64::new(0),
-            book: PickBookkeeping::default(),
-        }
+    pub fn with_bus_override(mut self, bus_override: Option<String>) -> Self {
+        self.bus_override = bus_override;
+        self
     }
 
     pub fn with_parent_window_override(mut self, parent: String) -> Self {

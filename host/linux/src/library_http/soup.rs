@@ -285,7 +285,10 @@ pub(super) fn open_with_test_disk_delay(
     open_with_options_inner(ca_pem, idle_ms, test_disk_delay)
 }
 
-unsafe fn create_session(api: SoupApi, ca: Option<&CString>) -> Result<*mut c_void, String> {
+pub(super) unsafe fn create_session(
+    api: SoupApi,
+    ca: Option<&CString>,
+) -> Result<*mut c_void, String> {
     let sess = (api.soup_session_new_with_options)(
         c"max-conns".as_ptr(),
         MAX_CONNS,

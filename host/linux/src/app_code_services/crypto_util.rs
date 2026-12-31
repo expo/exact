@@ -6,8 +6,8 @@ use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_128_GCM};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Write,
-    path::Path,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -142,6 +142,27 @@ pub fn decode_tpm_key_file(bytes: &[u8]) -> Result<(UnlockPolicy, Vec<u8>, Vec<u
         return Err(SecretError::new("E_IO", "truncated TPM public key blob"));
     }
     Ok((policy, priv_blob.to_vec(), pub_hdr[4..].to_vec()))
+}
+
+pub fn hashed_file_path(dir: &Path, parts: &[&[u8]], ext: &str) -> PathBuf {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p);
+        h.update(b"\0");
+    }
+    let hex: String = h.finalize()[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    dir.join(format!("{hex}.{ext}"))
+}
+
+pub fn remove_file_if_exists(path: &Path, label: &str) -> Result<(), SecretError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(SecretError::new("E_IO", format!("{label}: {e}"))),
+    }
 }
 
 /// Commits `data` to `path` via write + fsync + atomic rename (`MoveFileExW` on Windows).

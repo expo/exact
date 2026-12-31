@@ -106,6 +106,11 @@ fn recv_err(rx: mpsc::Receiver<Result<Vec<u8>, HopError>>) -> HopError {
         .unwrap()
         .unwrap_err()
 }
+fn spawn_ok(rx: mpsc::Receiver<Result<Vec<u8>, HopError>>, tx: mpsc::Sender<Vec<u8>>) {
+    thread::spawn(move || {
+        let _ = tx.send(recv_ok(rx));
+    });
+}
 
 /// Findings #1, #2, #10, #13, #19: concurrent drop/cancel/start races and bounded eventfd count.
 #[test]
@@ -288,10 +293,7 @@ fn review_4_6_9_17_20_upload_order_cancel_no_clean_eof_and_id_zero() {
         move |ev| {
             if let HopEvent::BodyWant { .. } = ev {
                 if !started_sib.swap(true, Ordering::SeqCst) {
-                    let (rx, stx) = (run_stream(&c_ord, 11, get(port, "/id0")), sib_tx.clone());
-                    thread::spawn(move || {
-                        let _ = stx.send(recv_ok(rx));
-                    });
+                    spawn_ok(run_stream(&c_ord, 11, get(port, "/id0")), sib_tx.clone());
                 }
                 let idx = next_idx.fetch_add(1, Ordering::SeqCst);
                 if idx < 32 {
@@ -491,10 +493,7 @@ fn review_12_22_no_timer_starvation_and_id_reuse_in_callback() {
     let _r42 = run_with_hook(&client, 42, get(port, "/gen1"), move |ev| {
         if let HopEvent::Head { .. } = ev {
             c1.cancel(42);
-            let (rx2, tx2) = (run_stream(&c1, 42, get(port, "/gen2")), g2tx.clone());
-            thread::spawn(move || {
-                let _ = tx2.send(recv_ok(rx2));
-            });
+            spawn_ok(run_stream(&c1, 42, get(port, "/gen2")), g2tx.clone());
         }
     });
     assert_eq!(g2rx.recv_timeout(Duration::from_secs(5)).unwrap(), b"gen2");

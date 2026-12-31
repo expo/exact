@@ -273,6 +273,55 @@ pub fn verify_b6_bg_dispatch(tag: &str, bg: &mut impl BackgroundBackend) {
     );
 }
 
+pub fn verify_bg_row(
+    built: &BuiltSuiteApp,
+    exe: PathBuf,
+    check_after_schedule: impl FnOnce(),
+    check_empty: impl Fn(),
+) {
+    let mut app = open_suite_app(built, Some(exe.clone()));
+    assert_eq!(call_text(&mut app, "readWork", vec![]), "pending");
+    assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
+    check_after_schedule();
+    let mut headless = open_suite_app(built, Some(exe));
+    assert_eq!(call_text(&mut headless, "bgTick", vec![]), "done");
+    assert_eq!(call_text(&mut app, "readWork", vec![]), "bg-done");
+    assert_eq!(call_text(&mut app, "cancelWork", vec![]), "cancelled");
+    check_empty();
+    let _ = call_text(&mut app, "scheduleWork", vec![]);
+    assert!(
+        super::exact_linux::app_code_services::clean_background_schedules(&built.app_id, false)
+            .unwrap()
+            >= 1
+    );
+    check_empty();
+}
+
+pub fn bench_pair(
+    tag: &str,
+    name: &str,
+    n: usize,
+    mut direct: impl FnMut(),
+    mut exact: impl FnMut(),
+) {
+    let (mut d_us, mut e_us) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for _ in 0..n {
+        let t0 = Instant::now();
+        direct();
+        d_us.push(t0.elapsed().as_secs_f64() * 1e6);
+    }
+    for _ in 0..n {
+        let t0 = Instant::now();
+        exact();
+        e_us.push(t0.elapsed().as_secs_f64() * 1e6);
+    }
+    let (d, e) = (median_us(&mut d_us), median_us(&mut e_us));
+    println!(
+        "[{tag}] {name} direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
+        e / d.max(0.1)
+    );
+}
+
 pub fn bench_files_common(tag: &str, folders: AppFolders, picker: Arc<dyn PickedBackend>) {
     let direct_path = folders.data.join("direct-bench.bin");
     let svc = HostFileService::new(
@@ -282,26 +331,22 @@ pub fn bench_files_common(tag: &str, folders: AppFolders, picker: Arc<dyn Picked
         |_: FileChange| {},
     );
     let data = vec![b'F'; 4096];
-    let (mut direct_us, mut exact_us) = (Vec::with_capacity(100), Vec::with_capacity(100));
-    for _ in 0..100 {
-        let t0 = Instant::now();
-        fs::write(&direct_path, &data).unwrap();
-        assert_eq!(fs::read(&direct_path).unwrap().len(), data.len());
-        direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
-
-        let t1 = Instant::now();
-        svc.private_write("exact-bench.bin", &data).unwrap();
-        assert_eq!(
-            svc.private_read("exact-bench.bin").unwrap().unwrap().len(),
-            data.len()
-        );
-        exact_us.push(t1.elapsed().as_secs_f64() * 1e6);
-    }
+    bench_pair(
+        tag,
+        "files_4kb_wr",
+        100,
+        || {
+            fs::write(&direct_path, &data).unwrap();
+            assert_eq!(fs::read(&direct_path).unwrap().len(), data.len());
+        },
+        || {
+            svc.private_write("exact-bench.bin", &data).unwrap();
+            assert_eq!(
+                svc.private_read("exact-bench.bin").unwrap().unwrap().len(),
+                data.len()
+            );
+        },
+    );
     let _ = fs::remove_file(&direct_path);
     let _ = svc.private_remove("exact-bench.bin");
-    let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
-    println!(
-        "[{tag}] files_4kb_wr direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
-        e / d.max(0.1)
-    );
 }
