@@ -1259,6 +1259,26 @@ pub(crate) fn field_runtime(plan: &Plan, scopes: bool) -> String {
     )
 }
 
+// Only nested lists need to keep sibling groups. Each ordinary local
+// belongs to a prefix of its reader's key. Framed components, visit inputs
+// and account resets have separate owners.
+fn row_edits(plan: &Plan) -> bool {
+    plan.facts.release_single_session
+        && plan.facts.flat_view.get()
+        && plan.component_def_frames.is_empty()
+        && plan.visit_inputs.is_empty()
+        && !crate::admission::auth::declared(plan)
+        && plan.slots.iter().any(|slot| {
+            plan.repeat_regions(slot.owner)
+                .filter(|&id| {
+                    !crate::route_scroll::router_tabs(plan, id)
+                        && crate::route_scroll::visits(plan, id).is_none()
+                })
+                .nth(1)
+                .is_some()
+        })
+}
+
 /// The cache of the view. A deferred view can supply the caller of a region, which `shared` says.
 pub(crate) fn cache_runtime(
     plan: &Plan,
@@ -1290,6 +1310,7 @@ pub(crate) fn cache_runtime(
         RUNTIME,
         &[
             ("prior", facts.range_prior.get()),
+            ("row-edits", row_edits(plan)),
             ("kept-site", facts.kept_site.get()),
             ("shaped", shaped),
             (
@@ -1433,7 +1454,15 @@ pub(crate) fn scope_runtime(plan: &Plan, instances: &str, slots: Option<usize>) 
         ],
     );
     match slots {
-        Some(slots) => format!("{scopes}let $bv=Array({slots}).fill(0);{instances}"),
+        Some(slots) => {
+            let write = choose(
+                row_edits(plan),
+                "$bv[slot]=new RowEdit($bv[slot],slot,key);",
+                "$bv[slot]++;",
+            );
+            let instances = instances.replace("/*local.write*/", write);
+            format!("{scopes}let $bv=Array({slots}).fill(0);{instances}")
+        }
         None => format!("{scopes}let routeSeen=scopeNew(),acceptedScope=null;"),
     }
 }
