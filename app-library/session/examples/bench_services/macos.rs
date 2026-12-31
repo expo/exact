@@ -1,12 +1,8 @@
-//! Release measurements comparing Exact's compiled app-code timers and secrets against direct
-//! platform calls (`kqueue NOTE_CRITICAL` and `SecItemCopyMatching`) on macOS (LLP 1279 step 5).
-
-#![cfg(all(target_os = "macos", feature = "timers", feature = "secrets"))]
-
-use exact_app::{Error, secrets};
+use exact_app::{secrets, Error};
 use exact_library_session::{
-    Carrier, Library, NoNetwork, abi,
+    abi,
     services::{NativeSecretBackend, OsTimerBackend, ServiceBundle},
+    Carrier, Library, NoNetwork,
 };
 use exact_plan::Value;
 use exact_service_secrets::native::{
@@ -15,7 +11,7 @@ use exact_service_secrets::native::{
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::ptr::null;
-use std::sync::{Arc, mpsc};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -62,9 +58,7 @@ fn pct(sorted: &[u128], num: usize, den: usize) -> u128 {
     sorted[idx]
 }
 
-#[test]
-#[ignore = "benchmarks exact_app::sleep(5ms) vs direct kqueue NOTE_CRITICAL in --release"]
-fn bench_timer_lateness_vs_direct_kqueue() {
+pub(super) fn bench_timer_lateness_vs_direct_kqueue() {
     let target = Duration::from_millis(5);
     let target_ns = target.as_nanos() as isize;
 
@@ -278,7 +272,11 @@ impl LegacyMacKeychain {
             CFRelease(acc);
             CFRelease(svc);
         }
-        if status == 0 { Ok(()) } else { Err(status) }
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(status)
+        }
     }
     fn raw_delete(&self, acct: &str) -> Result<(), i32> {
         let svc = Self::cf_str(&self.service);
@@ -332,9 +330,7 @@ impl NativeSecretStore for InMemStore {
     }
 }
 
-#[test]
-#[ignore = "benchmarks exact_app::secrets::read vs direct SecItemCopyMatching in --release"]
-fn bench_secret_read_vs_direct_sec_item() {
+pub(super) fn bench_secret_read_vs_direct_sec_item() {
     let payload = vec![0x42u8; 1024];
 
     // 1. Measure pure Carrier + NativeSecretBackend + GrantedSecrets dispatch overhead.

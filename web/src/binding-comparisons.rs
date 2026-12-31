@@ -89,20 +89,21 @@ fn comparison_key(
 pub(super) fn row_choices(
     plan: &Plan,
     scope: &Scope,
-    derive: &exact_plan::DerivesRow,
+    (owner, body): (Option<ArmsId>, Code),
     kind: Version,
-    choices: &mut Vec<(String, String)>,
-    pending: &mut Vec<(Code, Option<ArmsId>)>,
+    inline: bool,
+    mut record: impl FnMut((String, String)),
+    mut enqueue: impl FnMut(Code),
 ) -> Option<Code> {
     use Opcode::{Bool, Jump, JumpIfFalse, LoadDerive, LoadSlot};
     if !super::projects_rows(plan, scope, kind) {
         return None;
     }
-    let arm = derive.owner?;
-    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
+    let arm = owner?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(body))
         .map(Result::unwrap)
         .peekable();
-    let mut end = u64::from(derive.body.len);
+    let mut end = u64::from(body.len);
     let mut first = ops.next()?;
     if let Some(branch) =
         ops.next_if(|i| matches!(first.op, LoadSlot | LoadDerive) && i.op == JumpIfFalse)
@@ -112,13 +113,16 @@ pub(super) fn row_choices(
     }
     let start = first.pc as u32;
     let mut consumed = None;
-    while let Some(choice) = super::row_choice(plan, scope, arm, first, &mut ops) {
+    while let Some(choice) = super::row_choice(plan, scope, arm, inline, first, &mut ops) {
         let next = ops.peek()?.pc;
         if next as u64 > end {
             break;
         }
-        choices.push(choice);
+        record(choice);
         consumed = Some(next as u32);
+        if inline {
+            break;
+        }
         // A disjunction skips a literal arm before its next comparison.
         let Some(branch) = ops.next_if(|i| i.op == JumpIfFalse) else {
             break;
@@ -139,16 +143,10 @@ pub(super) fn row_choices(
     }
     let n = consumed?;
     if start != 0 {
-        pending.push((
-            Code {
-                len: start,
-                ..derive.body
-            },
-            derive.owner,
-        ));
+        enqueue(Code { len: start, ..body });
     }
     Some(Code {
-        offset: derive.body.offset + n,
-        len: derive.body.len - n,
+        offset: body.offset + n,
+        len: body.len - n,
     })
 }

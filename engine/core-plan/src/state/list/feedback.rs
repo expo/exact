@@ -781,8 +781,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !remeasure
             && list.port == Some((height, row_width(&port), self.core.body_font()))
             && self.spacing_stands(list, &index, id, &port)
-            // New rows can replace a tall header without changing the outer size.
-            && (!list.sections.grouped() || list.sections_measured())
+            // New rows can replace a tall header without changing the outer size, and a shorter
+            // loop can replace a taller one and leave no row where the reader is.
+            && (!list.sections.grouped() || list.sections_measured() && list.sections_stand())
         {
             return None;
         }

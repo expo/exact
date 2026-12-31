@@ -422,6 +422,17 @@ for (const mode of modes) {
     });
   }, 30000);
 
+  test(`${mode} focus reaches a new field beside a field named nodeType`, async () => {
+    await page(mode, focusSource('input'), async p => {
+      await p.evaluate(`(() => {
+        const form = document.createElement('form');
+        form.innerHTML = '<input name="nodeType"><input id="entry">';
+        document.getElementById('entry').replaceWith(form);
+      })()`);
+      expect((await move(p)).active).toBe('entry');
+    });
+  });
+
   test(`${mode} authored text can contain command code and legacy hook names`, async () => {
     const marker = '/*turn.effects*/ /*turn.command-begin*/ /*control.focus-missing*/ function focusById(id) { }';
     const source = focusSource('mounted')
