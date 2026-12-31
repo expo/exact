@@ -625,7 +625,11 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return None;
         }
         #[cfg(exact_native)]
-        if sites.has_dialogs() && (row_touches_dialogs(p) || created && p.string(Sp::Id).is_some())
+        if sites.has_dialogs()
+            && (row_touches_dialogs(p)
+                || created
+                    && p.string(Sp::Id)
+                        .is_some_and(|id| id.with_str(|id| self.last.dialogs.names(id))))
         {
             return None;
         }

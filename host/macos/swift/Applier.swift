@@ -1208,6 +1208,8 @@ extension SessionView {
         text: rawText, font: font,
         lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil,
         alignment: macTextAlignment(ts),
+        // Zero is a text with no authored direction, whose first letter decides.
+        direction: NSWritingDirection(rawValue: Int(clampInfo.direction) - 1) ?? .natural,
         decoration: clampInfo.decoration, spacing: clampInfo.spacing,
         lineHeight: clampInfo.line_height_set != 0 ? CGFloat(clampInfo.line_height) : nil,
         clamp: Int(clampInfo.clamp),

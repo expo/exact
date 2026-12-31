@@ -306,6 +306,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if clock(app, plan) {
         protocol.push_str("-clock");
     }
+    if super::frames::decides(plan) {
+        protocol.push_str("-decides");
+    }
     protocol
 }
 

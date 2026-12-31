@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import seeds from './saves-seeds.json';
 import awaited from './saves-awaited.json';
 import {mutateSeed} from './saves-browser.mjs';
+// Nothing here changes behind a page's back, so its observers have nothing to report.
+export class MutationObserver{observe(){}disconnect(){}takeRecords(){return[];}}
 export class Node {
   constructor(tag,document){this.tagName=tag;this.document=document;this.children=[];this.attrs={};this.dataset={};this.value='';this.selectionStart=0;this.selectionEnd=0;this.selectionDirection='none';}
   get isConnected(){return this===this.document.body||this.parentElement?.isConnected===true;}

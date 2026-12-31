@@ -673,7 +673,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
 
   /// The bridge whose press `touch` delivers when this one measures it. The photo measures both
-  /// contacts. UIKit asks the views of a touch in no fixed order.
+  /// contacts. UIKit asks the views of a touch in no fixed order, so a press leaves its touch to a
+  /// drag around it.
   fileprivate func target(for touch: UITouch) -> ExactGestureBridge? {
     guard let origin = touch.view else { return self }
     let drags = !registration.photo && !measuresPinch && !registration.pressOnly
@@ -686,7 +687,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
           return bridge === self ? inner ?? self : nil
         }
         guard mine && bridge.registration.pressOnly else {
-          return drags || inner === self ? self : nil
+          return drags ? inner ?? self : inner === self && !mine ? self : nil
         }
         if inner == nil { inner = bridge }
       }
