@@ -345,7 +345,7 @@ component App:
             &root,
             "data/src/lib.rs",
             r#"fn grants(&self) -> &str {
-    "fs.read app:/data/icons\nfs.write app:/data/output"
+    "fs.read\tapp:/data/icons\nfs.write app:/data/output"
 }
 "#,
         );
@@ -361,13 +361,14 @@ component App:
         file(&root, "app.contract", &source);
         let (mut saved, plan, _) = super::super::compile(&root, false, None).unwrap();
         if paste {
-            let (features, _) = super::super::providers::services(&saved, &plan, false);
+            let (features, lock) = super::super::providers::services(&saved, &plan, false);
             assert!(features.contains("transfers"), "{features}");
+            assert!(lock.starts_with("clock-transfers-files-queries-"), "{lock}");
         }
         reopen(&root, saved.clone(), &plan);
         api::live::open_pictures(&mut saved, root.clone());
         let folder = saved.images.folder.unwrap();
-        assert_eq!(folder.reads.as_deref(), Some("fs.read app:/data/icons"));
+        assert_eq!(folder.reads.as_deref(), Some("fs.read\tapp:/data/icons"));
         file(&root, "data/src/lib.rs", "");
     }
 }
@@ -440,6 +441,19 @@ fn linux_live_queries_receive_file_drops_in_the_command_window() {
         .iter()
         .any(|part| part.0 == "+transfers"));
     reopen(&root, product, &plan);
+    let source = fs::read_to_string(root.join("app.contract")).unwrap();
+    for (attr, reason) in [
+        (r#"transition="opacity 1s""#, "cannot drag"),
+        (
+            r#"draggable=true dataTransfer=DataTransfer(text="Tea")"#,
+            "Remove drag sources",
+        ),
+    ] {
+        let link = format!("      link href=\"/\" {attr}:\n        text \"Tea\"\n");
+        file(&root, "app.contract", &(source.clone() + &link));
+        let refusal = super::super::compile(&root, false, None).err().unwrap();
+        assert!(refusal.contains(reason), "{refusal}");
+    }
 }
 
 fn reopen(root: &Path, mut product: api::App, plan: &exact_plan::Plan) {

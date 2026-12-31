@@ -30,20 +30,21 @@ pub fn keeps_files(app: &App) -> bool {
 }
 
 /// Give the window the same picture paths that the worker can read.
-#[cfg(feature = "providers")]
+#[cfg(feature = "saved-pictures")]
 pub fn open_pictures(app: &mut App, folder: std::path::PathBuf) {
     if app.images.folder.is_some() {
         return;
     }
     let reads = grants(app)
         .lines()
-        .filter(|line| line.starts_with("fs.read "))
+        .filter(|line| line.split_whitespace().next() == Some("fs.read"))
         .collect::<Vec<_>>()
         .join("\n");
     if !reads.is_empty() {
-        app.images.folder = Some(Box::new(providers::Saved {
+        app.images.folder = Some(Box::new(images::Saved {
             root: Some(folder),
             reads: Some(reads.into()),
+            #[cfg(feature = "providers")]
             decoders: Default::default(),
         }));
     }

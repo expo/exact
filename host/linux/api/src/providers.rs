@@ -415,15 +415,7 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
     Ok((validate_header::<false, true>(header, &plan)?, plan))
 }
 
-/// Files the app can show, and the decoder of each module that owns them.
-#[derive(Clone)]
-pub struct Saved {
-    /// None if the session has no folder for the app's data.
-    pub root: Option<std::path::PathBuf>,
-    /// The read grants of a worker when no module provides the folder.
-    pub reads: Option<std::sync::Arc<str>>,
-    pub decoders: std::collections::BTreeMap<String, Decoder>,
-}
+pub use super::images::Saved;
 
 pub type Decoder = std::sync::Arc<
     dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>>
@@ -431,12 +423,6 @@ pub type Decoder = std::sync::Arc<
         + Sync
         + std::panic::RefUnwindSafe,
 >;
-
-impl std::fmt::Debug for Saved {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Saved").field(&self.root).finish()
-    }
-}
 
 impl Saved {
     /// What can decode the picture of `source`. A file that a module saved is for that module

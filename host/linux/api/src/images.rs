@@ -15,6 +15,25 @@ pub mod pasted;
 
 const MIB: usize = 1024 * 1024;
 
+#[cfg(feature = "saved-pictures")]
+/// Files the app can show, and the decoder of each module that owns them.
+#[derive(Clone)]
+pub struct Saved {
+    /// None if the session has no folder for the app's data.
+    pub root: Option<std::path::PathBuf>,
+    /// The read grants of a worker when no module provides the folder.
+    pub reads: Option<std::sync::Arc<str>>,
+    #[cfg(feature = "providers")]
+    pub decoders: std::collections::BTreeMap<String, providers::Decoder>,
+}
+
+#[cfg(feature = "saved-pictures")]
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Saved").field(&self.root).finish()
+    }
+}
+
 /// What the address of a picture that a source answered starts with (LLP 1162.003 D3).
 pub const SOURCE_PICTURE: &str = "picture:";
 
@@ -31,10 +50,10 @@ pub struct Images {
     #[cfg(feature = "pasted")]
     #[serde(skip)]
     pub pasted: Option<pasted::Pasted>,
-    /// The app's folder, once a presenter with the app's own modules opens the package.
-    #[cfg(feature = "providers")]
+    /// The data folder opened by the presenter for worker or module pictures.
+    #[cfg(feature = "saved-pictures")]
     #[serde(skip)]
-    pub folder: Option<Box<providers::Saved>>,
+    pub folder: Option<Box<Saved>>,
     /// Installed from the binary section before checking the plan.
     #[serde(skip)]
     pub files: BTreeMap<String, Vec<u8>>,
