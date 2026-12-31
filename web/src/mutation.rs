@@ -655,6 +655,8 @@ pub(crate) fn script(
                 "decoder",
                 crate::image_decoder::selected(plan),
             );
+            let embed = census.embed.is_some();
+            let pictures = crate::control_emission::select_template(&pictures, "embed", embed);
             template.before("function release(){", &pictures)?;
             template.after("function release(){", "dropPictures();")?;
         }

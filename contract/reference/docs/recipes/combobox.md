@@ -4,7 +4,7 @@
 
 Filter a list of options as the person types, and choose one with the keyboard or a tap while the field keeps focus.
 
-**Targets** Web, Android
+**Targets** Web, Android, macOS
 
 ```contract
 component Combobox:
@@ -86,6 +86,6 @@ test "filter, choose and close":
 ```
 
 - Options use `tabindex=-1`; on the web, `retainFocus=true` keeps focus in the field after a click. Tab leaves; blur closes the list.
-- `aria-controls` names the listbox; `aria-activedescendant` names the active option, or is empty for none. Only the web exposes it.
+- `aria-controls` names the listbox. Set `aria-activedescendant` to the active option’s id or an empty string when no option is active. On macOS, AppKit shares focus with that option while the field keeps the insertion point. We checked the accessibility interface without listening to VoiceOver.
 - The listbox mounts only while open and the active option's id is computed. On the web, set `"web_mounted_references": true` in `app.json` so both references resolve after mount.
 - Use `next` after assigning state: actions read old state.

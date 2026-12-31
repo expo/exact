@@ -136,7 +136,7 @@ pub use producer::{
     PixelView, Placed, PoseRange, Posed, PreparedMesh, Producer, Records, Registrar, Rejected,
     Reported, Role, Sampled, Seen, StepPipeline, StepPipelines, INPUT_GROUP, PRODUCER_GROUP,
 };
-pub use records::Record;
+pub use records::{Record, SortKeyPrefixes};
 pub use renderer::{RenderCounters, RenderFault, Renderer};
 pub use report::Capacity;
 pub use schedule::{PassCamera, PassTarget, ScheduledPass, SCHEDULE};

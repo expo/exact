@@ -8,6 +8,13 @@ import java.nio.ByteOrder
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
+// The frame scheduler compiles with the loader but never runs on the desktop JVM.
+internal interface ExactActivity {
+    val activityResumed: Boolean
+}
+
+internal typealias PressOwner = java.util.concurrent.Executor
+
 fun main(args: Array<String>) {
     val hostLib = args[0]
     val probeLib = args[1]

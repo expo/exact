@@ -56,6 +56,7 @@ paths = [
     "apple/scene/PastePlain.swift",
     "apple/scene/PrivatePaste.swift",
     "contract/corpus/shared-elements.contract",
+    "contract/reference/docs/recipes/combobox.md",
     "contract/tests/fixtures/tap-positions.contract",
     "apple/wakelock/WakeCombiner.swift",
     "apple/wakelock/WindowVisibility.swift",

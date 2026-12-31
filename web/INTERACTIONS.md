@@ -48,6 +48,33 @@ The video's `pictureinpictureerror` handler receives the browser's error name, `
 
 Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one.
 
+### Float a video when the viewer leaves the page
+
+Set `canStartPictureInPictureAutomaticallyFromInline=true` on the main video. When the viewer goes to another tab, the video floats and plays on. It returns to the page when they come back. The same attribute works in [Android and iOS apps](../modules/BUILTINS.md#play-video-and-audio).
+
+```contract
+component App
+  state status = "On the page"
+  action entered
+    status = "Floating"
+  action left
+    status = "On the page"
+  view
+    column
+      video "/film.mp4" controls=true playsinline=true width=320 height=180 canStartPictureInPictureAutomaticallyFromInline=true enterpictureinpicture=entered leavepictureinpicture=left
+      text status
+```
+
+[Chrome does this on desktop from version 134](https://developer.chrome.com/blog/automatic-picture-in-picture-media-playback), and so can other browsers built on Chromium, such as Edge. It uses the [`enterpictureinpicture` action](https://w3c.github.io/mediasession/#dom-mediasessionaction-enterpictureinpicture) of the Media Session API. In other browsers, such as Firefox and Safari, the attribute does nothing: the video pauses when the page is hidden, so keep a button that calls `requestPictureInPicture(id)`.
+
+Chrome decides each time whether to open the window. It does so only for:
+
+- a page on `https` that is not in a frame of another page,
+- a video that plays with sound,
+- a site on which the viewer often plays media, or for which they allowed automatic picture in picture in the site settings.
+
+The video must also be in view. If several qualify, the last one in the page floats. While Chrome decides, the video plays on for about a second. If no window opens, it then pauses, and no action hears of a refusal. `disablepictureinpicture=true` prevents automatic entry too.
+
 ### Float a video in an app
 
 The same commands, events and `disablepictureinpicture` work in Android apps and in standalone iOS and macOS apps.
@@ -71,7 +98,7 @@ On iOS, the film plays on behind other apps, so add the `audio` background mode 
 { "host": { "ios": { "backgroundModes": ["audio"] } } }
 ```
 
-On iOS, set `canStartPictureInPictureAutomaticallyFromInline=true` on the main video to let it float when the viewer goes Home. This works with or without controls. The video must be visible and playing, and the viewer must allow automatic entry. macOS has no automatic entry from inline video. Omit the attribute there and on the web.
+On iOS, set `canStartPictureInPictureAutomaticallyFromInline=true` on the main video to let it float when the viewer goes Home. This works with or without controls. The video must be visible and playing, and the viewer must allow automatic entry. macOS has no automatic entry from inline video. Omit the attribute there.
 
 The system's own button appears on a video with `controls=true`, unless you set `disablepictureinpicture=true`. On iOS it needs the background mode above. On macOS it needs one of the commands or events in the app, or `disablepictureinpicture=false` on the video.
 
