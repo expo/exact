@@ -2,6 +2,8 @@
 use super::*;
 
 const SHOWN: usize = 6;
+/// The pictures of the grid and one at a public address.
+const READY: usize = SHOWN + 1;
 
 /// Notes with a grid of pictures behind its header.
 fn source() -> String {
@@ -32,6 +34,7 @@ collection notes"#,
         row gap=4:
           for id, i in shown key=id:
             image (pictures.at(i)?.src ?? "") alt=id width=16 height=16
+          image "http://127.0.0.1:1/public" alt="Public" width=16 height=16
         button "Sign out""#,
             1,
         )
@@ -61,7 +64,9 @@ fn ready(frame: &Frame) -> usize {
 #[test]
 fn an_account_keeps_its_pictures_until_it_signs_out() {
     let settings = serde_json::json!({ "sources": ["thumb"] });
-    let fixture = fixture::notebook_with(&source(), &manifest(settings), &[]).unwrap();
+    let public = crate::reads::pictures::tests::serve();
+    let source = source().replace("http://127.0.0.1:1/", &format!("{public}/"));
+    let fixture = fixture::notebook_with(&source, &manifest(settings), &[]).unwrap();
     let (app, plan) = described(&fixture).unwrap();
     let packed = api::encode(&app, &plan).unwrap();
     let app = api::account::decode(&packed).unwrap();
@@ -99,14 +104,14 @@ fn an_account_keeps_its_pictures_until_it_signs_out() {
     };
     let outside = page(&mut pages);
     press(&outside, "Sign in");
-    let first = wait_for(&input, &mut pages, |f| ready(f) == SHOWN);
+    let first = wait_for(&input, &mut pages, |f| ready(f) == READY);
     assert_eq!((asked(200), saved()), (SHOWN, SHOWN));
 
     // The provider ends the token: each request is sent again after one refresh.
     fixture.provider.expire_access();
     press(&first, "First a1");
     wait_for(&input, &mut pages, |f| {
-        target(f, "First b1").is_some() && ready(f) == SHOWN
+        target(f, "First b1").is_some() && ready(f) == READY
     });
     assert_eq!((asked(200), saved()), (2 * SHOWN, 2 * SHOWN));
     assert_eq!(fixture.provider.refreshes(), 1);
@@ -123,13 +128,13 @@ fn an_account_keeps_its_pictures_until_it_signs_out() {
         send(Action::Presented(frame.receipt.id));
         send(Action::Press(target(frame, name).unwrap()));
     };
-    let again = wait_for(&input, &mut pages, |f| ready(f) == SHOWN);
+    let again = wait_for(&input, &mut pages, |f| ready(f) == READY);
     assert_eq!(asked(200), 2 * SHOWN, "a restart asked for a kept picture");
     press(&again, "Sign out");
     let outside = wait_for(&input, &mut pages, |f| target(f, "Sign in").is_some());
     assert_eq!((ready(&outside), saved()), (0, 0));
     press(&outside, "Sign in");
-    wait_for(&input, &mut pages, |f| ready(f) == SHOWN);
+    wait_for(&input, &mut pages, |f| ready(f) == READY);
     assert_eq!(asked(200), 3 * SHOWN, "a picture of the first account");
     send(Action::End);
     ended().unwrap();
