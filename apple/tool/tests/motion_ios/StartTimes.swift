@@ -1,8 +1,8 @@
 import UIKit
 
-/// The wires fade a box from 0 to 1 in 400 ms and fill forwards only.
+/// The linear fades fill forwards. The stepped fade also fills backwards.
 @MainActor func checkAnimationStart(
-  _ session: SessionView, _ snap: Snapshot, _ running: String, _ paused: String
+  _ session: SessionView, _ snap: Snapshot, _ running: String, _ paused: String, _ step: String
 ) {
   let id: UInt32 = 603
   let view = UIView(frame: CGRect(x: 0, y: 0, width: 80, height: 40))
@@ -10,7 +10,7 @@ import UIKit
   session.views[id] = view
   snap.nodes[id] = ExactSceneNode(node: id, generation: 1, width: 80, height: 40)
   func show(_ wire: String, startingIn ms: Double) {
-    let start = UInt32(truncatingIfNeeded: Int64(hostNow() + ms))
+    let start = UInt32(truncatingIfNeeded: Int64(hostNow() - session.clockOrigin + ms))
     snap.keyframeAnims[id] = ExactSceneKeyframeAnim(node: id, flags: 5, start: start)
     snap.keyframeWires[id] = Array(wire.utf8)
     session.syncMotionApply([id])
@@ -29,8 +29,15 @@ import UIKit
   show(running, startingIn: -200)
   begins(in: -0.2, "a view that mounts late")
   let first = animation
+  NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: nil)
   session.syncMotionApply([id])
   check(animation === first, "an update with the same start replaced the animation")
+  snap.keyframeAnims[id]!.start &+= 1
+  session.syncMotionApply([id])
+  check(animation != nil && animation !== first, "a 1 ms change must restart the animation")
+  show(step, startingIn: 60_000)
+  let hold = (animation as? CAKeyframeAnimation)?.values?.first as? NSNumber
+  check(hold == 0, "before a future step: \(String(describing: hold))")
   show(running, startingIn: 60_000)
   begins(in: 60, "a later start")
   // Before its start, a paused animation without a backward fill leaves the box as it is.

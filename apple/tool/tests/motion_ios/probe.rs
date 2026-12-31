@@ -416,6 +416,12 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
         &[],
     );
     // 7D: pause / resume preserving elapsed progress
+    let mut step = anim_op("step", 400., 0., 1., 0, 3, false, 0., 1.);
+    step.easing = WireEasing::Steps {
+        count: 2,
+        position: 0,
+    };
+    let step_wire = wire(&[step], &[]);
     let pause_toggle_running_wire = wire(
         &[anim_op(
             "pauseToggle",
@@ -1285,7 +1291,7 @@ func runProbe() {{
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
   {axis_scale_checks}
   checkContrastBackground(session, snap, r4ElapsedOpBgWire)
-  checkAnimationStart(session, snap, pauseToggleRunningWire, pauseTogglePausedWire)
+  checkAnimationStart(session, snap, pauseToggleRunningWire, pauseTogglePausedWire, {step_wire:?})
   checkNamedChild(session, snap)
   checkSharedBackground(session, snap)
 

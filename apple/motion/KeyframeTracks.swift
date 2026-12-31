@@ -313,9 +313,11 @@ extension AppleKeyframeTracks {
   }
 
   func buildTrack<T: BinaryFloatingPoint>(
-    spec: MotionAnimSpec, reverse: Bool, resting: T, extract: (MotionStopSpec) -> T?
+    spec: MotionAnimSpec, reverse: Bool, delayed: Bool? = nil, resting: T,
+    extract: (MotionStopSpec) -> T?
   ) -> ResolvedTrack<T>? {
-    buildTrack(spec: spec, reverse: reverse, resting: resting, extract: extract) { a, b, t in
+    buildTrack(spec: spec, reverse: reverse, delayed: delayed, resting: resting, extract: extract) {
+      a, b, t in
       T(Double(a) + (Double(b) - Double(a)) * t)
     }
   }
@@ -323,6 +325,7 @@ extension AppleKeyframeTracks {
   func buildTrack<T>(
     spec: MotionAnimSpec,
     reverse: Bool,
+    delayed: Bool? = nil,
     resting: T,
     extract: (MotionStopSpec) -> T?, lerp: (T, T, Double) -> T
   ) -> ResolvedTrack<T>? {
@@ -330,6 +333,7 @@ extension AppleKeyframeTracks {
     var values: [T] = []
     var timings: [CAMediaTimingFunction] = []
     let discrete = spec.discrete
+    let holdsBefore = spec.fillsBefore && (delayed ?? (spec.delayMs > 0))
     var previous = spec.easing
     var needsEnd = false
     var last = resting
@@ -353,7 +357,7 @@ extension AppleKeyframeTracks {
           // track put the held value and its successor at the same key time.
           // A reversed step still shows the higher-progress value at the
           // boundary. Start its successor at the next representable time.
-          let holdStart = reverse || (start == 0 && spec.fillsBefore && spec.delayMs > 0)
+          let holdStart = reverse || (start == 0 && holdsBefore)
           func jump(_ i: Int) -> Double {
             if i == count { return time }
             let edge = start + (time - start) * Double(i) / Double(count)
@@ -461,14 +465,16 @@ extension AppleKeyframeTracks {
     return MotionList(samples: spec.transforms, progress: time ?? p)
   }
 
-  func listTrack(_ spec: MotionAnimSpec, _ apply: (MotionList) -> CATransform3D) -> ResolvedTrack<
+  func listTrack(
+    _ spec: MotionAnimSpec, delayed: Bool? = nil, _ apply: (MotionList) -> CATransform3D
+  ) -> ResolvedTrack<
     NSValue
   >? {
     guard !spec.transforms.isEmpty else { return nil }
     let reverse = spec.direction == 1 || spec.direction == 3
     if let clock = listClock(spec),
       let track = buildTrack(
-        spec: clock, reverse: reverse, resting: 0, extract: { Double($0.offset) })
+        spec: clock, reverse: reverse, delayed: delayed, resting: 0, extract: { Double($0.offset) })
     {
       let values = track.values.map {
         NSValue(caTransform3D: apply(MotionList(samples: spec.transforms, progress: $0)))

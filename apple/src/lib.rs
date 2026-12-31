@@ -601,7 +601,7 @@ impl<E: Engine> SessionState<E> {
 
     pub fn take(&mut self) -> Option<Revision> {
         match self.engine().and_then(Engine::take_revision) {
-            Ok(r) => r.map(|r| start_on_uptime(r, self.uptime_at_zero())),
+            Ok(r) => r,
             Err(e) => {
                 self.error = e;
                 None
@@ -616,27 +616,6 @@ impl<E: Engine> SessionState<E> {
         });
         self.record(r)
     }
-}
-
-/// Move the start times of keyframe animations from the clock of `performanceNow()` to the uptime
-/// that the presenter reads, whose value at the session's zero is `origin`.
-#[cfg(exact_native)]
-pub fn start_on_uptime(mut revision: Revision, origin: f64) -> Revision {
-    use exact_scene::motion::{anim_flag::HAS_START, KEYFRAME_WIRE};
-    if KEYFRAME_WIRE {
-        for row in &mut revision.keyframe_anims {
-            if row.flags & HAS_START != 0 {
-                row.start = row.start.wrapping_add(origin as u64 as u32);
-            }
-        }
-    }
-    revision
-}
-
-/// A build without keyframe rows has no start to move.
-#[cfg(not(exact_native))]
-pub fn start_on_uptime(revision: Revision, _: f64) -> Revision {
-    revision
 }
 
 mod constructors;
@@ -881,6 +860,8 @@ macro_rules! session_entries {
             /// width for infinity. NaN before the session shows content.
             #[cfg(not(exact_apple_canvas))]
             exact_session_measure(width: f32) -> f32 => "measure", measure(width);
+            /// The reading of the lent clock where the session reads zero.
+            exact_session_clock_origin() -> f64 => "clock_origin", uptime_at_zero();
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.

@@ -273,6 +273,8 @@ entry!(exact_account_view_live_clock(v, now: extern "C" fn() -> f64) -> bool {
     v.verdict(remedy, |engine| engine.live_clock(Box::new(clock)), &[Verdict::Accepted])
 });
 
+entry!(exact_account_view_clock_origin(view) -> f64 { view.base });
+
 entry!(exact_account_view_deadline(v, now: f64, at: *mut f64, leeway: *mut f64) -> bool {
     let due = v.call(|engine| {
         if !engine.is_open() {

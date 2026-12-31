@@ -45,6 +45,7 @@ final class MotionHost: NSObject {
     var parentId: Int64
     var runToken: UInt64
     let attachedAt: CFTimeInterval
+    var lastStart: UInt32?
     var lastWire: String
     var enterSpecs: [MotionAnimSpec]
     var exitSpecs: [MotionAnimSpec]
@@ -84,6 +85,7 @@ final class MotionHost: NSObject {
   var appliedInputs = 0
   var pressStates: [UInt32: PressState] = [:]
   let timelines = ScrollTimelines()
+  private let animationClock = AnimationClock()
   private var animStates: [UInt32: AnimState] = [:]
   private struct ExitLayer {
     let layer: CALayer
@@ -125,6 +127,7 @@ final class MotionHost: NSObject {
     }
     let host = MotionHost()
     host.session = view
+    host.animationClock.attach(view)
     objc_setAssociatedObject(view, assocKey(), host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return host
   }
@@ -1058,7 +1061,7 @@ final class MotionHost: NSObject {
       retireKeyframes(id, departing: false, on: session)
       return
     }
-    let startsAt = animationStart(row)
+    let start = row.flags & MotionAnimFlag.hasStart != 0 ? row.start : nil
     let wire = stringBytes {
       exact_snapshot_side_text(snapshot.raw, SceneTable.keyframeanim.rawValue, UInt64(id), $0)
     }
@@ -1152,7 +1155,7 @@ final class MotionHost: NSObject {
         state.completedSpecs.insert(idx)
         holdsPose = spec.fillsAfter
       case .paused:
-        if startsAt != nil { state.pausedTimes[idx] = time }
+        if start != nil { state.pausedTimes[idx] = time }
         return false
       case .none:
         return false
@@ -1177,8 +1180,9 @@ final class MotionHost: NSObject {
             Self.sameSpecIgnoringPaused($0, $1)
           })
 
-      // The start is in whole milliseconds, so two readings of one start differ by up to two.
-      let sameStart = startsAt.map { abs($0 - existing.attachedAt) < 0.003 } ?? true
+      // Clearing the start leaves this run in place. Setting it again starts another run.
+      let sameStart = start == nil || start == existing.lastStart
+      existing.lastStart = start
       // A view can gain or lose a sibling paint layer without starting a new entry.
       if sameStart, existing.generation == gen, existing.lastViewLayerId == viewLayerId,
         view != nil || paintUnchanged, sameSpecsModuloPaused, existing.reducedMotion == reduced
@@ -1260,7 +1264,7 @@ final class MotionHost: NSObject {
                 }
               } else if oldSpec.paused && !newSpec.paused {
                 let pausedAt = existing.pausedTimes.removeValue(forKey: idx) ?? 0.0
-                let resumedAt = startsAt.map { now - $0 } ?? pausedAt
+                let resumedAt = start == nil ? pausedAt : now - existing.attachedAt
                 existing.specStartTimes[idx] = now - resumedAt
                 toAttach.append((idx, resumedAt))
               } else if reattachRunning && !newSpec.paused && !existing.completedSpecs.contains(idx)
@@ -1307,9 +1311,11 @@ final class MotionHost: NSObject {
       clearEnterAnimations(existing, id: id, on: session)
     }
 
+    let now = CACurrentMediaTime()
+    let attachedAt = start.map { animationClock.start($0, at: now) } ?? now
     var state = AnimState(
       generation: gen, parentId: parentId, runToken: nextRunToken,
-      attachedAt: startsAt ?? CACurrentMediaTime(), lastWire: wire, enterSpecs: enterSpecs,
+      attachedAt: attachedAt, lastStart: start, lastWire: wire, enterSpecs: enterSpecs,
       exitSpecs: exitSpecs, hasPercentTranslate: hasPct, hasBackgroundTrack: hasBgTrack,
       lastSize: size, lastViewLayerId: viewLayerId, lastPaintLayerId: paintLayerId,
       lastRestingEffect: restEffect, lastRestingBg: restBgPair, lastRestingTransform: resting,
@@ -1326,7 +1332,7 @@ final class MotionHost: NSObject {
       let background = restingBackgroundColor(for: id, view: view, on: session)
       for idx in enterSpecs.indices {
         _ = attach(
-          idx, at: startsAt.map { CACurrentMediaTime() - $0 } ?? 0, to: &state, layers: layers,
+          idx, at: now - attachedAt, to: &state, layers: layers,
           backgroundLayer: primaryBg,
           basis: rest, background: background)
       }

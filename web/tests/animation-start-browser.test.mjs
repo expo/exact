@@ -139,7 +139,7 @@ test('a start can be absent, set and cleared without another optional attribute'
 component App:
   state start: number? = none
   action play:
-    start = some(performanceNow())
+    start = some(0)
   action stop:
     start = none
   view:
@@ -147,21 +147,30 @@ component App:
       button "Play" testId="play" press=play
       button "Stop" testId="stop" press=stop
       box testId="note" animation="fade 10s linear both" -exact-animation-start-time=start
+      box testId="held" animation="fade 10s linear both paused" -exact-animation-start-time=start
 `);
     const page = await publishedPage(folder, join(folder, 'site'), browser, {
       init: () => {
+        window.time = 100000;
+        window.exactClock = {now: () => window.time};
         window.errors = [];
         addEventListener('error', event => window.errors.push(event.message));
       },
     });
     const note = page.getByTestId('note');
+    const held = () => page.getByTestId('held').evaluate(el => Number(getComputedStyle(el).opacity));
     expect(await note.getAttribute('data-exact-start')).toBeNull();
+    await page.evaluate(() => window.time += 2500);
     await page.getByTestId('play').click();
     await page.waitForFunction(() => document.querySelector('[data-exact-start]'));
+    const first = await held();
     const before = await note.evaluate(el => el.getAnimations()[0].startTime);
     await page.getByTestId('stop').click();
     expect(await note.getAttribute('data-exact-start')).toBeNull();
     expect(await note.evaluate(el => el.getAnimations()[0].startTime)).toBe(before);
+    await page.evaluate(() => window.time += 5000);
+    await page.getByTestId('play').click();
+    expect([first, await held()]).toEqual([0.25, 0.75]);
     await note.evaluate(el => el.setAttribute('data-exact-start', 'Infinity'));
     expect(await page.evaluate(() => window.errors)).toEqual([]);
   }));
