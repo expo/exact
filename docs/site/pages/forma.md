@@ -48,7 +48,7 @@ component App:
         text "Always dark"
 ```
 
-With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, lengths and [bundled fonts](styles.md#bundled-fonts). It draws a `box-shadow` on a box, written out or from a token, only in an app with the [uniform renderer](platforms/windows.md#before-you-ship). With either renderer, a `transition` on a box can animate `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color`.
+With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, lengths and [bundled fonts](styles.md#bundled-fonts). It draws a `box-shadow` on a box, written out or from a token, only in an app with the [uniform renderer](platforms/windows.md#before-you-ship). With either renderer, [transitions and keyframes](platforms/windows.md#move-an-awning) on a box can animate `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color`. Neither renderer plays them on a text field.
 
 To keep an SF Symbol on Apple devices and choose portable artwork for other hosts, add an `icons` block to the design.
 

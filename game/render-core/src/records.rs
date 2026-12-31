@@ -223,6 +223,43 @@ pub(crate) struct Store {
     pub faults: u128,
 }
 
+/// Occupied sort-key prefixes for repeated passes of one registered producer.
+/// Keep this with the producer's registration and create a fresh cache on each
+/// registration. Record revisions are local to that registration.
+#[derive(Default)]
+pub struct SortKeyPrefixes {
+    stamp: Option<(u64, Scope, u32)>,
+    first: [u32; 4],
+    len: usize,
+    rest: Vec<u32>,
+}
+
+impl SortKeyPrefixes {
+    /// Collect through `last` inclusive, or reuse the previous result for the
+    /// same scope, bound and record revision. Use `u32::MAX` for all prefixes.
+    /// For a single pass or an early exit, use [`crate::Pass::sort_key_prefixes`].
+    pub fn through(&mut self, pass: &crate::Pass<'_>, last: u32) -> impl Iterator<Item = u32> + '_ {
+        self.read(pass.store, pass.scope, last)
+    }
+
+    fn read(&mut self, store: &Store, scope: Scope, last: u32) -> impl Iterator<Item = u32> + '_ {
+        let stamp = (store.revision, scope, last);
+        if self.stamp != Some(stamp) {
+            let mut keys =
+                List::prefixes(store.lists.get(ScopeKey(scope))).take_while(|&key| key <= last);
+            self.len = 0;
+            for key in keys.by_ref().take(self.first.len()) {
+                self.first[self.len] = key;
+                self.len += 1;
+            }
+            self.rest.clear();
+            self.rest.extend(keys);
+            self.stamp = Some(stamp);
+        }
+        self.first[..self.len].iter().chain(&self.rest).copied()
+    }
+}
+
 impl<'a> crate::Pass<'a> {
     /// Distinct high 32 bits of this scope's sort keys in ascending order,
     /// before spatial culling. A producer can draw one batch per occupied prefix.

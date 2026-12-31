@@ -269,6 +269,18 @@ pub fn swift_hooks(
 /// The file in the world table's crate that lists the app's fonts.
 pub(super) const FONTS: &str = "surface-fonts.rs";
 
+fn bake_target(target: &str) -> Result<Target> {
+    Ok(match target {
+        web::TARGET => Target::Web,
+        "macos" => Target::Metal("MacOs"),
+        "ios" => Target::Metal("Ios"),
+        "ios-sim" => Target::Metal("IosSimulator"),
+        "tvos" => Target::Metal("Tvos"),
+        "tvos-sim" => Target::Metal("TvosSimulator"),
+        _ => return Err(format!("unsupported surface shader target {target:?}").into()),
+    })
+}
+
 /// Bakes the surfaces of the world table in `crate_dir`, which also includes the app's fonts.
 /// `target` is the name that a world's `bake_shaders` takes.
 pub(super) fn bake(
@@ -279,15 +291,7 @@ pub(super) fn bake(
     target: &str,
     crate_dir: &Path,
 ) -> Result<Vec<Vec<u8>>> {
-    let target = if target == web::TARGET {
-        Target::Web
-    } else {
-        Target::Metal(match target {
-            "ios" => "Ios",
-            "ios-sim" => "IosSimulator",
-            _ => "MacOs",
-        })
-    };
+    let target = bake_target(target)?;
     if has_drawer(rows) && !matches!(target, Target::Web) {
         let fonts = format!("&[\n{}]\n", given.fonts);
         fs::write(crate_dir.join(FONTS), fonts)?;
