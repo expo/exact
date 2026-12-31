@@ -123,17 +123,6 @@ pub struct App {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uniform: bool,
 }
-
-impl App {
-    /// Whether compiled app code answers sources of the app.
-    pub(crate) fn has_app_code(&self) -> bool {
-        #[cfg(feature = "app-code")]
-        return self.app_code.is_some();
-        #[cfg(not(feature = "app-code"))]
-        false
-    }
-}
-
 #[derive(Clone, Debug)]
 pub enum Payload {
     #[cfg(feature = "providers")]
