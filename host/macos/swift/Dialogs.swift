@@ -363,6 +363,7 @@ final class MacDialogHost {
       guard let host else { return }
       host.liveRegions.applied(host)
       host.accessActions.applied(host)
+      host.comboboxes.applied(host)
     }
     pendingClose = pendingClose.filter { isOpenDialog($0.key) }
     var presented = stack.map(\.node)

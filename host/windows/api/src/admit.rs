@@ -135,6 +135,7 @@ const PROPS: &[PropId] = {
         Step,
         AccessibilitySelected,
         AccessibilityActions,
+        AccessibilityActiveDescendant,
         AccessibilityExpanded,
         AccessibilityPressed,
         AccessibilityBusy,
