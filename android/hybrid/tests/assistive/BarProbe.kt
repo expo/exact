@@ -114,13 +114,14 @@ internal fun CanvasProbe.checkStatusBars() {
             dialog = android.app.Dialog(activity).apply {
                 setContentView(view)
                 show()
-                checkThemeBars(window!!, attached = true)
                 window!!.insetsController!!.setSystemBarsAppearance(if (pageDark) status else 0, status)
             }
         }
         onMain {
-            val flags = dialog!!.window!!.insetsController!!.systemBarsAppearance
+            val window = dialog!!.window!!
+            val flags = window.insetsController!!.systemBarsAppearance
             check((flags and status) != (pageFlags and status))
+            checkThemeBars(window, attached = true)
             check(bars() == pageFlags) { "The dialog changed the page's icons" }
         }
     } finally {
