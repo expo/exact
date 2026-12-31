@@ -1,6 +1,13 @@
 //! The videos of a GTK window (LLP 1042). An element keeps its player while it is mounted.
 #[cfg(all(test, feature = "reads", feature = "context-menus"))]
 mod feed_tests;
+#[cfg(all(
+    test,
+    feature = "activity-trial",
+    feature = "context-menus",
+    feature = "signed-live"
+))]
+mod pair_tests;
 mod player;
 mod stream;
 #[cfg(test)]
@@ -25,7 +32,7 @@ use stream::Room;
 pub(super) struct Packet {
     pub(super) facts: VideoFacts,
     /// Whether the window may read the address.
-    permitted: bool,
+    pub(super) permitted: bool,
     pub(super) poster: Option<raster::Photo>,
     fit: u32,
     /// The widths of the top, right, bottom and left border, which the picture leaves free.

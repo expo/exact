@@ -345,9 +345,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
         #[cfg(feature = "videos")]
-        let videos = std::cell::OnceCell::new();
-        // The last visit of the screens that expired.
-        #[cfg(all(feature = "videos", feature = "account"))]
+        #[cfg_attr(not(feature = "signed-live"), expect(unused_mut))]
+        let mut videos = std::cell::OnceCell::new();
+        // The last visit of a screen that expired or of a release that an update replaced.
+        #[cfg(all(feature = "videos", any(feature = "account", feature = "signed-live")))]
         let mut retired = 0;
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
@@ -564,6 +565,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     hold = None;
                     last_positions = None;
                     edit = 0;
+                    #[cfg(feature = "videos")]
+                    {
+                        videos.take();
+                        seeks.clear();
+                        retired = visits.serial;
+                    }
                 }
             }
             let palette = appearance::resolve(host.surface().engine.app_scheme(), seen.system);
@@ -1017,10 +1024,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 // The next screen can give its video the same node and generation.
+                #[cfg(all(feature = "videos", any(feature = "account", feature = "signed-live")))]
+                Action::Played(event) if event.target.visit <= retired => continue,
                 #[cfg(all(feature = "videos", feature = "account"))]
-                Action::Played(event) if event.target.visit <= retired || screen.expired() => {
-                    continue
-                }
+                Action::Played(_) if screen.expired() => continue,
                 #[cfg(feature = "videos")]
                 Action::Played(_) => {
                     host.input(action)?;
