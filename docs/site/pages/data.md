@@ -178,7 +178,7 @@ Without the flag, the probe shares the installed app's preferences. A bad direct
 
 ## Keep a value with its window
 
-`restore` on a state of the root component keeps its value with one window or browser tab. Use it for a selection or an open sidebar that must not follow the person into another window.
+`restore` on a state of the root component keeps its value with one window or browser tab. Use it for a selection or an open sidebar that must not follow the person into another window. A [`reset`](contract.md#move-between-screens) of the router gives every such state its declared value again, so that the next person does not see it. `push`, `back`, `replace` and `go` keep the values.
 
 ```contract
 component Library:
