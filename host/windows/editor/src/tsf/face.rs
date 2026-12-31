@@ -69,7 +69,7 @@ impl Decoration {
     }
 
     /// The editor and the page must break lines with the same letters.
-    pub fn apply_style(&self, layout: &IDWriteTextLayout) -> Result<()> {
+    pub fn apply_style(&self, factory: &IDWriteFactory, layout: &IDWriteTextLayout) -> Result<()> {
         let range = self.text_range();
         unsafe {
             #[cfg(feature = "decorations")]
@@ -87,6 +87,10 @@ impl Decoration {
                     layout.SetFontSize(base * scale as f32, range)?;
                 }
                 if style.monospace {
+                    // A bundled face has a private collection without system fonts.
+                    let mut system = None;
+                    factory.GetSystemFontCollection(&mut system, false)?;
+                    layout.SetFontCollection(system.as_ref(), range)?;
                     layout.SetFontFamilyName(windows_core::w!("Consolas"), range)?;
                 }
                 if style.underline {

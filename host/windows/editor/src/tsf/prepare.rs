@@ -42,7 +42,7 @@ pub(super) fn layout(
                 return Err(E_INVALIDARG.into());
             }
             layout.SetDrawingEffect(brush, span.text_range())?;
-            span.apply_style(&layout)?;
+            span.apply_style(factory, &layout)?;
         }
         let sample = if interactive { text } else { &[] };
         let metrics = super::fallback::measure(factory, &layout, sample, stop)?;

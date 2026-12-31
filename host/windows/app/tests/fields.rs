@@ -1184,6 +1184,25 @@ fn markdown_commands_use_the_same_source_ranges_as_linux() {
     for &[before, name, value, after] in cases::CASES {
         let (source, selection) = read(before);
         let mut doc = Document::new(field, 1, &source).unwrap().with_markdown();
+        #[cfg(windows)]
+        {
+            use exact_windows_editor::tsf::Store;
+            let store = Store::multiline(
+                Default::default(),
+                Document::new(field, 1, &source).unwrap().with_markdown(),
+            );
+            store.enable_history();
+            store.select_span(selection.clone()).unwrap();
+            let state = || (store.value().unwrap(), store.selection());
+            let changed = before != after;
+            assert_eq!(store.toolbar(name, value).unwrap(), changed);
+            assert_eq!(state(), read(after));
+            assert_eq!(store.undo().unwrap(), changed);
+            assert_eq!(state(), read(before));
+            assert!(!store.undo().unwrap());
+            assert_eq!(store.redo().unwrap(), changed);
+            assert_eq!(state(), read(after));
+        }
         doc.select(selection).unwrap();
         if let Some(edit) = doc.toolbar(name, value) {
             doc.replace(edit.at, &edit.text).unwrap().unwrap();

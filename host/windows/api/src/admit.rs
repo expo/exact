@@ -656,7 +656,9 @@ impl Report<'_> {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
             if kind == NodeType::TextInput && binding.is_prop(PropId::Markup) {
-                if !matches!(binding.direct_text(self.plan), Some("markdown" | "none")) {
+                if literal(self.plan, node, PropId::SemanticTag) != Some("textarea")
+                    || !matches!(binding.direct_text(self.plan), Some("markdown" | "none"))
+                {
                     self.refuse("On Windows use literal `markup=\"markdown\"` on a `textarea` or omit `markup`.".into(), Some(site));
                 }
                 continue;

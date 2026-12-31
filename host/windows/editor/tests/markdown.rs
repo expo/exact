@@ -1178,3 +1178,41 @@ fn blurred_field_styles_only_the_window_with_its_block_context() {
     assert_eq!(runs[0].range, 3004..3009);
     assert!(runs[0].source.as_ref().unwrap().monospace);
 }
+
+#[cfg(all(windows, feature = "decorations"))]
+#[test]
+fn code_leaves_the_private_font_collection_only_for_its_range() -> windows_core::Result<()> {
+    use windows::Win32::Graphics::DirectWrite::*;
+    use windows_core::w;
+    let doc = Document::new(FIELD, 1, "a `b`").unwrap().with_markdown();
+    unsafe {
+        let factory: IDWriteFactory3 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let set = factory.CreateFontSetBuilder()?.CreateFontSet()?;
+        let private = factory.CreateFontCollectionFromFontSet(&set)?;
+        let format = factory.CreateTextFormat(
+            w!("Bundled"),
+            &private,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            16.,
+            w!(""),
+        )?;
+        let layout = factory.CreateTextLayout(
+            &"a `b`".encode_utf16().collect::<Vec<_>>(),
+            &format,
+            100.,
+            40.,
+        )?;
+        for run in doc.markdown().unwrap().field_line(0) {
+            run.apply_style(&factory, &layout)?;
+        }
+        let mut fonts = None;
+        layout.GetFontCollection(0, &mut fonts, None)?;
+        assert_eq!(fonts.unwrap().GetFontFamilyCount(), 0);
+        let mut fonts = None;
+        layout.GetFontCollection(3, &mut fonts, None)?;
+        assert!(fonts.unwrap().GetFontFamilyCount() > 0);
+    }
+    Ok(())
+}

@@ -227,18 +227,29 @@ fn markdown_toolbar() {
 
 #[test]
 fn format_needs_a_markdown_editor() {
-    let message = refused(&plan(
-        r#"component App:
+    for markup in ["", r#" markup="none""#] {
+        let message = refused(&plan(&format!(
+            r#"component App:
   action bold:
     format("note", "bold")
   view:
     column:
       button "Bold" press=bold
-      textarea id="note" aria-label="Note"
-"#,
-    ));
-    assert!(
-        message.contains("format") && message.contains("markup=\"markdown\""),
-        "{message}"
-    );
+      textarea id="note" aria-label="Note"{markup}
+"#
+        )));
+        assert!(
+            message.contains("format") && message.contains("markup=\"markdown\""),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn markdown_needs_a_textarea_even_in_a_hand_built_plan() {
+    let mut page = view(r#"textarea aria-label="Note" markup="markdown""#);
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+    let at = page.strings.iter().position(|s| s == "textarea").unwrap();
+    page.strings.set(at, "input");
+    assert!(refused(&page).contains("textarea"));
 }

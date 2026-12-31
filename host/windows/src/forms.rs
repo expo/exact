@@ -69,7 +69,10 @@ pub struct Shown {
     pub active: Option<Active>,
 }
 
-#[cfg(windows)]
+#[cfg(any(
+    windows,
+    all(test, feature = "field-decorations", feature = "field-markdown")
+))]
 pub(crate) struct FieldPaint {
     pub top: Top,
     #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
@@ -78,14 +81,22 @@ pub(crate) struct FieldPaint {
     pub runs: Option<Box<[exact_windows_editor::Decoration]>>,
 }
 
-#[cfg(all(windows, feature = "field-decorations", feature = "field-markdown"))]
+#[cfg(all(
+    any(test, windows),
+    feature = "field-decorations",
+    feature = "field-markdown"
+))]
 pub(crate) struct MarkdownPaint {
     version: (Field, u64, u64, bool),
     view: exact_windows_editor::Markdown,
     visible: std::ops::Range<usize>,
 }
 
-#[cfg(all(windows, feature = "field-decorations", feature = "field-markdown"))]
+#[cfg(all(
+    any(test, windows),
+    feature = "field-decorations",
+    feature = "field-markdown"
+))]
 impl FieldPaint {
     pub fn prepare_markdown(&mut self, start: usize, text: &str) {
         let Some(markdown) = &mut self.markdown else {
@@ -110,6 +121,57 @@ struct Form {
 }
 
 impl Form {
+    #[cfg(all(
+        any(test, windows),
+        feature = "field-decorations",
+        feature = "field-markdown"
+    ))]
+    fn paint_markdown(
+        &self,
+        fields: &mut HashMap<u32, FieldPaint>,
+        focused: bool,
+        contrast: bool,
+    ) -> bool {
+        let node = self.field.node;
+        if self.ledger.text().is_empty() {
+            return false;
+        }
+        let version = (
+            self.field,
+            self.ledger.serial(),
+            self.ledger.applied(),
+            contrast,
+        );
+        if let Some(paint) = fields
+            .get_mut(&node)
+            .filter(|p| p.markdown.as_ref().is_some_and(|m| m.version == version))
+        {
+            paint.top = self.top;
+            return true;
+        }
+        // After a keystroke the native editor owns the new layout. Rebuild
+        // the page's index only when the field loses focus.
+        if focused {
+            return false;
+        }
+        let doc = exact_windows_editor::Document::new(self.field, 0, self.ledger.text())
+            .expect("field text fits the editor")
+            .with_markdown();
+        fields.insert(
+            node,
+            FieldPaint {
+                top: self.top,
+                markdown: Some(Box::new(MarkdownPaint {
+                    version,
+                    view: doc.markdown().unwrap(),
+                    visible: 0..0,
+                })),
+                runs: None,
+            },
+        );
+        true
+    }
+
     /// Text that the app or a tool wrote is shown from its start.
     fn written(&mut self, write: impl FnOnce(&mut Ledger)) {
         let serial = self.ledger.serial();
@@ -359,40 +421,16 @@ impl Forms {
         fields.retain(|node, _| self.fields.contains_key(node));
         for (&node, form) in &self.fields {
             #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
-            if self.focus.is_none_or(|f| f.node != node)
-                && _host
-                    .companion()
-                    .node(node)
-                    .is_some_and(|m| m.markup_markdown)
-            {
-                let version = (
-                    form.field,
-                    form.ledger.serial(),
-                    form.ledger.applied(),
+            if _host
+                .companion()
+                .node(node)
+                .is_some_and(|m| m.markup_markdown)
+                && form.paint_markdown(
+                    fields,
+                    self.focus.is_some_and(|f| f.node == node),
                     _host.palette_at(node).contrast().is_some(),
-                );
-                if let Some(paint) = fields
-                    .get_mut(&node)
-                    .filter(|p| p.markdown.as_ref().is_some_and(|m| m.version == version))
-                {
-                    paint.top = form.top;
-                    continue;
-                }
-                let doc = exact_windows_editor::Document::new(form.field, 0, form.ledger.text())
-                    .expect("field text fits the editor")
-                    .with_markdown();
-                fields.insert(
-                    node,
-                    FieldPaint {
-                        top: form.top,
-                        markdown: Some(Box::new(MarkdownPaint {
-                            version,
-                            view: doc.markdown().unwrap(),
-                            visible: 0..0,
-                        })),
-                        runs: None,
-                    },
-                );
+                )
+            {
                 continue;
             }
             let paint = FieldPaint {
@@ -766,4 +804,42 @@ fn markdown_reserves_heading_space_even_with_tight_leading() {
     assert_eq!(line_height(Some(16.), 16., true), Some(33.6));
     assert_eq!(line_height(Some(40.), 16., true), Some(40.));
     assert_eq!(line_height(Some(16.), 16., false), Some(16.));
+}
+
+#[cfg(all(test, feature = "field-decorations", feature = "field-markdown"))]
+mod markdown {
+    use super::*;
+
+    fn form(text: &str) -> Form {
+        Form {
+            field: Field {
+                node: 1,
+                session: 2,
+                generation: 3,
+            },
+            ledger: Ledger::new(Some(text)),
+            top: Top::default(),
+        }
+    }
+
+    #[test]
+    fn focus_keeps_the_markdown_window_until_an_edit() {
+        let mut form = form("**a**");
+        let mut fields = HashMap::new();
+        assert!(form.paint_markdown(&mut fields, false, false));
+        fields.get_mut(&1).unwrap().prepare_markdown(0, "**a**");
+        for focused in [true, false] {
+            assert!(form.paint_markdown(&mut fields, focused, false));
+            assert!(!fields[&1].runs.as_ref().unwrap().is_empty());
+        }
+        form.ledger.replace("**b**");
+        assert!(!form.paint_markdown(&mut fields, true, false));
+        assert!(form.paint_markdown(&mut fields, false, false));
+        assert!(fields[&1].runs.is_none());
+    }
+
+    #[test]
+    fn a_placeholder_needs_no_markdown_paint() {
+        assert!(!form("").paint_markdown(&mut HashMap::new(), false, false));
+    }
 }

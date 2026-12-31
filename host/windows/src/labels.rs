@@ -616,7 +616,7 @@ impl Labels {
             let cacheable = cacheable && wire.is_none();
             #[cfg(feature = "field-decorations")]
             for run in decorations.iter().flatten() {
-                run.apply_style(&layout)?;
+                run.apply_style(&self.measure.factory, &layout)?;
             }
             // Drawing effects hold brushes owned by a single render target.
             let cacheable = cacheable && inks.is_empty();
