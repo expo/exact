@@ -3,7 +3,10 @@
 // before the page's images, so it hears every `error` first.
 // The images of one address share a job, which has the largest picture that one of them needs.
 const root=/*root*/null,shared=new Map(),jobs=new WeakMap(),told=new WeakSet();
+// The jobs that have a picture and no image, the oldest first. An image can come back to its address.
+const kept=new Set();
 const reason=error=>String(error?.message??error);
+const report=(address,error)=>console.error('exact: '+address.slice(0,200)+': '+reason(error));
 // A decoder has a worker of its own, which reads one picture at a time.
 const decoders=/*decoders*/[].map(address=>{
   let worker,/*embed{*/own,/*}else{*//*}embed*/turn=Promise.resolve();
@@ -94,6 +97,15 @@ function place(image){
   return sides.map(side=>side>0?side:2048);
 }
 const whole=({width,height,natural})=>width===natural.width&&height===natural.height;
+// Keeps 32 MiB, or the newest picture alone if it is larger.
+function keep(job){
+  kept.add(job);
+  let size=0;
+  for(const {file,picture} of [...kept].reverse()){
+    size+=picture.file.size+(file?.size??0);
+    if(size>33554432&&kept.size>1)kept.values().next().value.stop.abort();
+  }
+}
 function leave(image){
   const job=jobs.get(image);
   jobs.delete(image);
@@ -102,7 +114,9 @@ function leave(image){
   delete image.complete;
   delete image.naturalHeight;
   job.images.delete(image);
-  if(!job.images.size)job.stop.abort();
+  if(job.images.size)return;
+  if(!job.picture||job.reads||job.gone)job.stop.abort();
+  else keep(job);
 }
 function put(image,{url,picture}){
   const {width,height,natural}=picture;
@@ -126,11 +140,34 @@ async function decode(file,target,signal){
   }
   throw Error('no decoder of the app reads this format');
 }
-/*probe{*/
-// The resource needs the original dimensions before its images have boxes. Its address is a
-// local blob of the reply, so neither the worker nor the page repeats the authenticated request.
-root._pictureSize=async(src,signal)=>(await decode(await download(src,signal),{width:1,height:1},signal)).natural;
-/*}else{*//*}probe*/
+/*sources{*/
+// The address of each source's request, by the local blob address of its reply. A query can hold a
+// secret, so the console does not get it.
+const answers=new Map();
+root._pictures={
+  // The resource needs the original dimensions before its images have boxes. The blob holds the
+  // reply, so neither the worker nor the page repeats the authenticated request.
+  async size(src,address,signal){
+    answers.set(src,address=address.split(/[?#]/)[0]);
+    try{
+      const picture=await decode(await download(src,signal),{width:1,height:1},signal);
+      if(whole(picture))keep(Object.assign(open(src),{picture,url:URL.createObjectURL(picture.file)}));
+      return picture.natural;
+    }catch(error){
+      if(!signal.aborted)report(address,error);
+      throw error;
+    }
+  },
+  // The resource has let go of its reply.
+  forget(src){
+    const job=shared.get(src);
+    answers.delete(src);
+    if(!job)return;
+    job.gone=true;
+    if(!job.images.size)job.stop.abort();
+  },
+};
+/*}else{*//*}sources*/
 async function read(job){
   const {signal}=job,known=job.picture;
   let url;
@@ -140,7 +177,6 @@ async function read(job){
     const sides=[...job.images].map(known?box:place);
     const [width,height]=job.asked=[0,1].map(i=>Math.min(8192,Math.max(...sides.map(side=>side[i]),job.asked[i])));
     const picture=await decode(job.file,{width,height},signal);
-    signal.throwIfAborted();
     url=URL.createObjectURL(picture.file);
     if(known){
       // The images keep the smaller picture until the browser has this one.
@@ -159,7 +195,7 @@ async function read(job){
     // The job also ends when its last image leaves it below.
     const {aborted}=signal;
     if(url!==job.url)URL.revokeObjectURL(url);
-    if(!aborted)console.error('exact: '+job.src.slice(0,200)+': '+reason(error));
+    if(!aborted)report(/*sources{*/answers.get(job.src)??/*}else{*//*}sources*/job.src,error);
     // A larger picture that fails leaves the one that is there.
     if(!known)for(const image of job.images){
       leave(image);
@@ -179,17 +215,19 @@ function grow(image){
   if(Math.min(width/natural.width,height/natural.height)<Math.min(1,scale)&&sides.some((side,i)=>Math.min(8192,side)>job.asked[i]))read(job);
 }
 const boxes=new ResizeObserver(entries=>{for(const {target} of entries)grow(target)});
+function open(src){
+  const stop=new AbortController(),signal=/*signal*/stop.signal,job={src,stop,signal,images:new Set(),asked:[0,0]};
+  shared.set(src,job);
+  signal.addEventListener('abort',()=>{
+    kept.delete(job);
+    if(shared.get(src)===job)shared.delete(src);
+    URL.revokeObjectURL(job.url);
+  });
+  return job;
+}
 function show(image){
-  const {src}=image;
-  let job=shared.get(src);
-  if(!job){
-    const stop=new AbortController(),signal=/*signal*/stop.signal;
-    shared.set(src,job={src,stop,signal,images:new Set(),asked:[0,0]});
-    signal.addEventListener('abort',()=>{
-      if(shared.get(src)===job)shared.delete(src);
-      URL.revokeObjectURL(job.url);
-    });
-  }
+  const {src}=image,job=shared.get(src)??open(src);
+  kept.delete(job);
   job.images.add(image);
   jobs.set(image,job);
   if(job.picture)return put(image,job);

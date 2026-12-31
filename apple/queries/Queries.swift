@@ -40,6 +40,17 @@ extension SessionView: AppWorkerOwner {
   if !exact_mac_calls_pump(worker.raw, session) {
     view.queries = nil
     view.refuse("The Rust code of this app stopped. Reopen this screen.")
+    return false
+  }
+  worker.scheduleStreamFrame { [weak view] in
+    guard let view, let session = view.session, let worker = view.queries else { return false }
+    if !pumpLibraryStreamFrame(worker.raw, session) {
+      view.queries = nil
+      view.refuse("The Rust code of this app stopped. Reopen this screen.")
+      return false
+    }
+    view.take()
+    return view.queries.map { hasPendingLibraryLatestStream($0.raw) } ?? false
   }
   return false
 }

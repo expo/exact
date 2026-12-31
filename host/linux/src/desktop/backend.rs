@@ -195,6 +195,14 @@ pub(super) trait Backend {
     fn wake(&mut self, _now: f64) -> Result<(), String> {
         Ok(())
     }
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        false
+    }
+    #[cfg(feature = "app-code")]
+    fn flush_latest_streams(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     fn close(&mut self) -> Result<(), String> {
         Ok(())
     }
@@ -639,5 +647,13 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             self.settle()?;
         }
         self.wake(now)
+    }
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        self.has_pending_latest_streams()
+    }
+    #[cfg(feature = "app-code")]
+    fn flush_latest_streams(&mut self) -> Result<(), String> {
+        self.flush_latest_streams()
     }
 }

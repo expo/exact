@@ -151,7 +151,7 @@ fn around(widget: &Widget) -> impl Iterator<Item = Widget> {
 }
 
 /// Whether its `visibility` hides the control, or leaves of a box only what it holds.
-fn hidden(widget: &Widget) -> bool {
+pub(super) fn hidden(widget: &Widget) -> bool {
     let label = || widget.is::<Label>() && !widget.is_child_visible();
     native::concealed(widget) || native::hollowed(widget) || label()
 }
@@ -240,7 +240,11 @@ impl Groups {
     /// The neighbour that takes the place of a dialog's opener in its toolbar or grid.
     pub(super) fn neighbour(&self) -> Option<Widget> {
         let (_, group) = self.places.opener.get()?;
-        self.last_of(group?)
+        let last = self.last_of(group?)?;
+        match hidden(&last) {
+            true => self.beside(&last),
+            false => Some(last),
+        }
     }
 
     /// After a frame is mounted: if its page took the focus from the control at `focus`, or a

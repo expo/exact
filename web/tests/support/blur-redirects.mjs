@@ -541,11 +541,12 @@ export function blurRedirectTests(page,once){
   for(const fallback of [false,true]){
    test(name+' gives dialog autofocus its own navigation after Back redirects'+(fallback?' without the Navigation API':''),async()=>{
     const run=mutate=>autofocusAfterBack(name,fallback,mutate);
-    const writes=fallback?['/detail',null,'/redirect',null,null,'/detail',null]:['/detail','/redirect','/detail'];
+    // A visit does not record the field of a dialog outside it. A flat page has no such frame.
+    const flat=name.includes('-flat-'),departing=flat?[null]:[];
+    const writes=fallback?['/detail',null,'/redirect',null,...departing,'/detail',null]:['/detail','/redirect','/detail'];
     const visit=log=>['/detail','/detail','1',log,[['/redirect','redirect']],['modal-blur'],[]];
     const outcome=id=>[visit(writes),id,[replace?'/detail':'/redirect','/detail'],replace?0:1];
     expect(await run()).toEqual(outcome('dialog-field'));
-    const flat=name.includes('-flat-');
     if(!replace){
      const inherited=await run(s=>once(s,'routeBlur.arrival=null;traversing=false;',''));
      // Inheriting Back replaces the redirect and skips the departing capture.

@@ -285,6 +285,9 @@ pub(crate) fn compile_mapped(
     .map_err(|error| app_refusal(dir, error))?;
     exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
+    if release && !actor.is_empty() {
+        exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
+    }
     if account_actor {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
     }
@@ -528,6 +531,12 @@ void exact_mac_calls_close(void *);
         }
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_SERVICES_STUB);
+    }
+    let library_streams = archive.app_code && archive.app_services.streams;
+    if library_streams {
+        header.push_str(exact_apple_tool::build::LIBRARY_STREAMS_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_STREAMS_STUB);
     }
     if archive.app_code {
         header.push_str(app_code::HEADER);

@@ -320,7 +320,18 @@ swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Compiled app code (`app.rs`, `app.c`) loaded as a shared library (LLP 1279).
-app-code = ["dep:exact-library-session", "dep:sha2", "exact-linux-api?/app-code"]
+app-code = [
+    "dep:base64",
+    "dep:exact-library-session",
+    "exact-library-session/packages",
+    "exact-library-session/platform",
+    "exact-library-session/streams",
+    "exact-library-session/refresh",
+    "exact-core-engine/app-modules",
+    "exact-engine-origin?/app-modules",
+    "dep:sha2",
+    "exact-linux-api?/app-code",
+]
 # Outbound HTTP, background transfers, and WebSockets for compiled app code (zero JS engine).
 app-code-http = [
     "app-code",

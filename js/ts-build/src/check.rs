@@ -198,7 +198,7 @@ pub(super) fn find(spec: &Path) -> Result<PathBuf, BuildError> {
     })
 }
 
-fn checker_refusal(code: &'static str, reason: &str) -> BuildError {
+pub(super) fn checker_refusal(code: &'static str, reason: &str) -> BuildError {
     BuildError::new(
         code,
         format!("{reason}; correct `{CHECKER_ENV}`, or unset it to use the pinned `tsc`"),

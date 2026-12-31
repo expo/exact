@@ -150,7 +150,7 @@ fn only_a_text_surface_selects_both_halves_of_the_editor() {
 root=/project host_dir=/host drawn=1 has_quiet_push=0 rustflags=""
 printf '%s\n' min_sdk=30 single_line_inputs=0 keyboard=0 image_data=0 child_order=0 material_backdrop=0 \
     text_root=0 tap_positions=0 gestures=0 bound_shapes=0 bound_dashes=0 bound_outlines=0 vector_loops=0 \
-    field_length=0 viewport_scheme=0 shared_streams=0 lossless_changes=0 "surface_keyboard=$1" > "$stage/providers.meta"
+    field_length=0 viewport_scheme=0 shared_streams=0 lossless_changes=0 has_data_actor=0 "surface_keyboard=$1" > "$stage/providers.meta"
 set --
 {providers}
 {flags}
