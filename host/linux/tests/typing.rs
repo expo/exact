@@ -105,6 +105,7 @@ fn chords_are_arias_spelling_matched_as_the_web_matches_them() {
         control,
         alt,
         meta,
+        locks: 0,
     };
     let none = Held::default();
     assert!(chord_matches(
