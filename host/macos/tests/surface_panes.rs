@@ -50,6 +50,10 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         &hooks.map(|name| hook(&links, name)).concat(),
         include_str!("SurfacePanes.swift"),
         "extension SessionView {",
+        between(
+            "  func answerMotion",
+            "}\n\nextension SessionView {\n  override func flagsChanged",
+        ),
         picture,
         "}",
     ]
@@ -96,6 +100,17 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "wv.sendCommand(msg)",
             "wv.sendCommand(msg); break",
         ),
+        (
+            "AnswersOneAsk",
+            "while exact_session_motion_target",
+            "if exact_session_motion_target",
+        ),
+        (
+            "AnswersUnready",
+            "ready = exact_world_gamepad_ready(handle, &enabled)",
+            "ready = true",
+        ),
+        ("KeepsTheAnswer", "self?.take()", "_ = self"),
         (
             "AnyNumber",
             "running < Self.most",
