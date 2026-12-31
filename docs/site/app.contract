@@ -73,6 +73,8 @@ routes nav:
   zig "/docs/learn/zig" render=build
   laserS "/docs/learn/laser-s" render=build
   blood "/docs/learn/blood" render=build
+  swift "/docs/learn/swift" render=build
+  kotlin "/docs/learn/kotlin" render=build
   forma "/docs/learn/forma" render=build
   styles "/docs/learn/styles" render=build
   motion "/docs/learn/motion" render=build

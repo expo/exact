@@ -9,7 +9,7 @@ Follow [Install Exact](../start.md#install-exact) on macOS, Linux or Windows, th
 - JDK 17 or later. On a Mac the build finds one from Homebrew, an installer or Android Studio, and on Linux under `/usr/lib/jvm`. Set `JAVA_HOME` on Windows, or to choose another on macOS or Linux.
 - The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006. macOS and Linux use the newest NDK in the SDK from 27.1.12297006 on; Windows uses 27.1.12297006. Set `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) to the SDK directory. Without either, the build looks in `$HOME/Library/Android/sdk` on macOS, `$HOME/Android/Sdk` on Linux and `%LOCALAPPDATA%\Android\Sdk` on Windows.
 - A Kotlin compiler. On macOS the build uses the one in Android Studio, or `kotlinc` on your `PATH` or in `KOTLINC`. On Linux put `kotlinc` on your `PATH` or set `KOTLINC`. On Windows set `KOTLIN_HOME` to the absolute path of a Kotlin compiler distribution whose `lib` directory holds `kotlin-compiler.jar` and `kotlin-stdlib.jar`.
-- On macOS and Linux, the `zip` command and Python 3 (`python3`) on your `PATH`. Windows uses `aapt` from build-tools instead of `zip`, and needs Python 3.9 or later only for [offline Play exports](../../../@main/toolchain/guides/store.md#export-for-play).
+- On macOS and Linux, the `zip` command and Python 3 (`python3`) on your `PATH`. Windows uses `aapt` from build-tools instead of `zip`, and needs `python3` (3.9 or later) on your `PATH` only for [offline Play exports](../../../@main/toolchain/guides/store.md#export-for-play).
 - The Rust target for Android, added from the clone so that it matches the pinned Rust version.
 
 ```sh
@@ -17,7 +17,7 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK and Kotlin (plus Python and `zip` on macOS and Linux). For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. On macOS and Linux, running it in an app's folder also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
+Run `exact setup --check` to check the SDK platform, build tools, NDK and JDK (plus Kotlin, Python and `zip` on macOS and Linux). For a build from the clone, it also checks Cargo, the Android target for the pinned Rust version and, on Windows, `KOTLIN_HOME`. On macOS and Linux, running it in an app's folder also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
 
 On macOS and Linux, an app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
 
@@ -69,12 +69,12 @@ To package an APK on Windows from a prepared Android host stage, pass `--host-pa
 
 Windows Android builds refuse the following (build on macOS or Linux instead):
 
-- `--release`, `--profile app-drop`, `--abis` and any `host.android.abis` other than `["arm64-v8a"]`. Signed updates (`delivery.json`) are left out with a warning.
-- `app.ts`, compiled app code (such as `app.rs`, `app.c` or `app.kt`), embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (home-screen widgets are omitted).
+- `--release` (except offline Play exports below), `--profile app-drop`, `--abis` and any `host.android.abis` other than `["arm64-v8a"]`. Signed updates (`delivery.json`) are left out with a warning.
+- `app.ts`, compiled app code (such as `app.rs`, `app.c` or `app.kt`), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
 - In a source build without `--host-pack`, features outside the plain Contract subset above, such as `routes`, `timers`, `keyframes`, `persist`, custom fonts, vectors, video, audio, native views, sign-in (`auth`), packages and composition events (`compositionstart`, `compositionend` and `isComposing`).
 - With `--host-pack`, `event_streams`, app sources, native views and `local/*` modules. Adding `--link-resources` also refuses custom fonts, vectors, video, audio, declared sounds, sign-in and package extensions.
 
-Preparing a Google Play input (`toolchain/mobile_worker.py android`) requires macOS or Linux, while signing and exporting an approved Play input (`exact release android --store-input ... --expect ...` or `exact build android --release --profile play --store-input ... --expect ...`) also runs on Windows with Python 3.9 or later, JDK 17 or later and `EXACT_BUNDLETOOL`.
+Preparing a Google Play input (`toolchain/mobile_worker.py android`) requires macOS or Linux, while signing and exporting an approved Play input (`exact release android --store-input ... --expect ...` or `exact build android --release --profile play --store-input ... --expect ...`) also runs on Windows with `python3` (3.9 or later) and JDK 17 or later (`java`, `jarsigner` and `keytool`) on your `PATH`, `EXACT_BUNDLETOOL`, and the upload-key settings in [Export for Play](../../../@main/toolchain/guides/store.md#export-for-play).
 
 ### Sign with your own key
 
