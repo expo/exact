@@ -351,18 +351,10 @@ fn is_svg(tag: &str) -> bool {
 
 /// The chain rows an attribute stands for: a deny-list row (a shorthand's
 /// longhands among them), `font`, a transform or one of the attributes.
-fn deny_rows(svg: bool, a: &Attr, leaves: &[&Expr]) -> Vec<String> {
+fn deny_rows(a: &Attr) -> Vec<String> {
     let row = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
-    if ATTRS.contains(&row) || row == "font" || ROWS.contains(&row) {
+    if ATTRS.contains(&row) || matches!(row, "font" | "transform") || ROWS.contains(&row) {
         return vec![row.to_string()];
-    }
-    if row == "transform" {
-        // Box props are checked after inlining, when their literals are known.
-        return if svg || leaves.iter().any(|e| matches!(e, Expr::Str(..))) {
-            vec![row.to_string()]
-        } else {
-            Vec::new()
-        };
     }
     let ids = tags::rows(&Attr {
         name: row.to_string(),
@@ -427,13 +419,21 @@ fn chain_rows(
                 for a in classes.chain(attrs.iter()) {
                     let mut leaves = Vec::new();
                     crate::theme::leaves(&a.value, &mut Vec::new(), &mut leaves);
-                    for r in deny_rows(svg, a, &leaves) {
+                    for r in deny_rows(a) {
                         for leaf in &leaves {
                             let value = match leaf {
                                 Expr::Str(s, _) => s.clone(),
                                 Expr::Number(n, _) => exact_num::Shortest(*n).to_string(),
                                 Expr::Bool(b, _) => b.to_string(),
                                 Expr::None(_) => continue,
+                                // Inlining supplies each box transform prop, even beside a literal arm.
+                                Expr::Ident(name, _)
+                                    if !svg
+                                        && r == "transform"
+                                        && c.props.iter().any(|prop| prop.name == *name) =>
+                                {
+                                    continue
+                                }
                                 _ => UNFOLDED.to_string(),
                             };
                             rows.push(Row {

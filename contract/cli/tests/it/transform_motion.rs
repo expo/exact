@@ -280,3 +280,54 @@ fn a_font_refusal_does_not_hide_the_turn() {
         }
     }
 }
+
+#[test]
+fn ios_keeps_a_tilt_inside_the_box_a_gesture_moves() {
+    let path = Path::new("app.contract");
+    for (view, owner) in [
+        (
+            r#"column id="photo" width=90 height=90 transform="rotateY(6deg)":
+        column transformDragFor="photo" transformgeometry=drag transformrelease=release"#,
+            Some("transformDragFor"),
+        ),
+        (
+            r#"row gesture="swipe(both, knee=64)" transform="rotateY(6deg)""#,
+            Some("gesture"),
+        ),
+        (
+            r#"row gesture="swipe(both, knee=64)":
+        column transform="rotateY(6deg)""#,
+            None,
+        ),
+    ] {
+        let source = format!(
+            r#"component App:
+  state on = true
+  action drag(bw: number, bh: number, pw: number, ph: number):
+    on = false
+  action release(x: number, y: number, scale: number, vx: number, vy: number, vs: number):
+    on = true
+  view:
+    column:
+      {view}
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let saved = Plan::decode(&plan.encode()).unwrap();
+        for source in [Some(&map), None] {
+            let result = contract::check_plan_target(&saved, "ios", source, path);
+            if let Some(owner) = owner {
+                let errors = result.unwrap_err();
+                assert!(
+                    errors.iter().any(|e| e.id == "lower-attr-value"
+                        && ["rotateY", owner, "inside"]
+                            .iter()
+                            .all(|name| e.message.contains(name))),
+                    "{errors:?}"
+                );
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}

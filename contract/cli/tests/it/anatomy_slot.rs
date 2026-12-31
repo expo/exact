@@ -1079,3 +1079,35 @@ fn slot_transforms_are_checked_after_prop_substitution() {
         }
     }
 }
+
+#[test]
+fn a_slot_transform_can_choose_between_a_prop_and_a_literal() {
+    for (prop, literal, hidden) in [
+        ("scale(2)", "none", false),
+        ("scale(0)", "none", true),
+        ("scale(2)", "scale(0)", true),
+    ] {
+        let card = format!(
+            r#"component Card
+  props
+    enabled: bool
+    turn: string
+  slot
+  view
+    column transform=(enabled ? turn : "{literal}")
+      children
+"#
+        );
+        let call = format!(r#"Card(enabled=true, turn="{prop}")"#);
+        let errors = build_call(&card, true, true, &call);
+        assert_eq!(!errors.is_empty(), hidden, "{errors:?}");
+        if hidden {
+            assert!(
+                with(&errors, "lower-anatomy-slot")
+                    .iter()
+                    .any(|e| e.message.contains("scale(0)")),
+                "{errors:?}"
+            );
+        }
+    }
+}
