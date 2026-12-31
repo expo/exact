@@ -78,7 +78,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         match self.points()?.over(node, aim) {
             Some(over) => self.view.numbers.resolve(&session.reader(), over?),
             // Only the host knows where it shows an open popover.
-            None => Self::event_target(&self.view, session, node, Some(aim)),
+            None => Self::event_target::<false>(&self.view, session, node, Some(aim)),
         }
     }
 
