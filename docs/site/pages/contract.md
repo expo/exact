@@ -867,7 +867,11 @@ component Jump(label: string, target: string):
     button label press=go appearance="none"
 ```
 
-The same rule applies to `copyText`, `showPopover` and `hidePopover`. On iOS, write a literal popover ID, and a literal ID for any source, at each use of the component whose action opens or hides the popover. iOS refuses an ID that the action builds from a template or that another component passes on. Give a source its ID outside the component. A local handler can call `preventDefault()` or `stopPropagation()` for its own event. A component with a literal `role="status"` can share outside a header. On native hosts, a component that has one of these commands or a `status` gets a copy at each use if it, or the content of a use, also holds a popover, a control that opens one such as `popovertarget`, or an element that a popover can stand beside.
+The same rule applies to `copyText`, `showPopover` and `hidePopover`. A local handler can call `preventDefault()` or `stopPropagation()` for its own event. A component with a literal `role="status"` can share outside a header.
+
+On iOS, pass the popover ID and any source ID as literals directly to the component that opens or hides the popover. Give the source its ID outside the component. You can also use a local constant such as `derive panel = "menu-one"` with `showPopover(panel)`. A native build then copies the component at each use so it can resolve the ID. iOS still refuses a template built from a prop or an ID forwarded through a wrapper.
+
+A native build also keeps a copy per use when a component with one of these commands or a `status` holds a popover, a control that opens one such as `popovertarget`, or an element that a popover can stand beside. The same applies when the caller supplies that element as slot content.
 
 ### provide and inject
 

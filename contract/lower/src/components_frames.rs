@@ -200,8 +200,9 @@ pub(crate) fn framed_candidate<'a>(
     styles: &BTreeMap<&str, &[Attr]>,
     (keyed, strict, draws, scrolled, placed, popover): (bool, bool, bool, bool, bool, bool),
     tied: &BTreeSet<&str>,
-    views: &BTreeMap<String, crate::DeclaredView>,
+    options: &crate::LowerOptions,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
+    let views = &options.declared_views;
     let untyped = match signatures.get(c.name.as_str()) {
         None => Signatures::new(),
         Some(Some(untyped)) => untyped.clone(),
@@ -224,6 +225,7 @@ pub(crate) fn framed_candidate<'a>(
     let states_ok =
         ct.slots.iter().all(Ty::is_complete) && c.states.iter().all(|s| !c.persists(&s.name));
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
+    let is_tied = tied.contains(c.name.as_str());
     let actions_ok = ct
         .actions
         .iter()
@@ -232,11 +234,14 @@ pub(crate) fn framed_candidate<'a>(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && framed_statements(&a.body, c, &action_props, tied.contains(c.name.as_str()))
-                && !(popover
-                    && contract_syntax::inline::any_command(&a.body, &|name, _| {
-                        PLACED_COMMANDS.contains(&name)
-                    }))
+                && framed_statements(
+                    &a.body,
+                    c,
+                    &action_props,
+                    is_tied,
+                    options.web_target,
+                    popover,
+                )
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -831,23 +836,28 @@ fn supplied(
     contract_analyze::handler_accepts(event, args.len(), &params).then_some(params)
 }
 
-/// The commands that keep a body with a part of a native popover inline.
-const PLACED_COMMANDS: &[&str] = &[
-    "copyText",
-    "hidePopover",
-    "preventDefault",
-    "scrollIntoView",
-    "showPopover",
-    "stopPropagation",
-];
-
 fn framed_statements(
     stmts: &[Stmt],
     c: &Component,
     action_props: &BTreeMap<&str, usize>,
     is_tied: bool,
+    web: bool,
+    popover: bool,
 ) -> bool {
-    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied);
+    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, web, popover);
+    // UIKit can read a literal or a direct prop at each call. Expansion can also
+    // fold a local derive or a template into a literal target or source.
+    let panel_id = |arg: &Expr| {
+        let value = match arg {
+            Expr::NamedArg(_, value, _) => value.as_ref(),
+            value => value,
+        };
+        match value {
+            Expr::Str(..) => true,
+            Expr::Ident(id, _) => component_inputs(c).any(|p| p.name == *id),
+            _ => false,
+        }
+    };
     let authored_bare = |name: &str| {
         component_inputs(c)
             .find(|p| p.name == name)
@@ -858,12 +868,17 @@ fn framed_statements(
         Stmt::Command { name, args, .. } => match name.as_str() {
             // Bare focus() brings a window forward; blur() and blur(id) both act on the active field.
             "blur" => args.len() <= 1,
-            "preventDefault" | "stopPropagation" => args.is_empty(),
-            "copyText" | "hidePopover" => args.len() == 1,
-            "showPopover" => matches!(args.len(), 1 | 2),
+            "preventDefault" | "stopPropagation" => !popover && args.is_empty(),
+            "copyText" => !popover && args.len() == 1,
+            "showPopover" | "hidePopover" => {
+                !popover
+                    && (args.len() == 1 || name == "showPopover" && args.len() == 2)
+                    && (web || args.iter().all(panel_id))
+            }
             // A keyed seek needs the expanded list, and a completion needs its owning action.
             "scrollIntoView" => {
-                crate::expr::command_then(args).is_none()
+                !popover
+                    && crate::expr::command_then(args).is_none()
                     && args
                         .iter()
                         .filter(|e| !matches!(e, Expr::NamedArg(..)))

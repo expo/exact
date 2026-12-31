@@ -825,7 +825,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     around.scrolled.has_popover(&c.name),
                 ),
                 &around.tied,
-                &options.declared_views,
+                options,
             )
         } else if !typed {
             Err("incomplete-or-action-prop-types")

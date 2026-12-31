@@ -399,3 +399,42 @@ fn a_shareable_component_with_a_part_of_a_popover_is_admitted_like_its_copies() 
         }
     }
 }
+
+#[test]
+fn popover_ids_folded_from_local_constants_survive_repeated_calls() {
+    let page = r#"component App:
+  view:
+    column:
+      text "Beside" id="field"
+      Item(label="First")
+      Item(label="Second")
+      column id="menu-one" popover="manual":
+        text "Menu"
+component Item(label: string):
+  derive prefix = "menu"
+  derive panel = "menu-one"
+  derive anchor = "field"
+  action open:
+    showPopover(panel)
+  view:
+    button label press=open appearance="none"
+"#;
+    for command in [
+        "showPopover(panel)",
+        "showPopover(`${prefix}-one`)",
+        r#"showPopover("menu-one", source=anchor)"#,
+        "showPopover(\"menu-one\")\n    hidePopover(panel)",
+    ] {
+        let source = page.replace("showPopover(panel)", command);
+        for plan in [
+            contract::compile_inline(&source),
+            contract::compile(&source),
+        ] {
+            let found = inspect(&plan.unwrap(), |_, _| false);
+            assert!(
+                !found.invalid_command && found.refused.is_empty(),
+                "{command}"
+            );
+        }
+    }
+}
