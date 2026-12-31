@@ -86,6 +86,17 @@ function captureExit(node,effects,lost,leaving){
   if(!box.width||!box.height)return;
   const copy=node.cloneNode(true),css=getComputedStyle(node);
   if(typeof effects==='function')effects=effects(css);
+  const tracks=effects.map(([frames,timing],i)=>{
+    const names=frames.flatMap(Object.keys).filter(name=>name!=='offset'&&name!=='easing');
+    const back=node._back?.[i]?.effect.getComputedTiming();
+    const rest=back&&back.progress!==null?back.endTime-back.localTime:0;
+    // Count the delay when a backwards fill already shows the first frame.
+    const {duration,delay,fill}=timing;
+    const held=delay>0&&/both|backwards/.test(fill)&&frames[0].offset===0;
+    return {names,rest,duration,delay:held?0:delay,easing:timing.easing||frames[0].easing};
+  });
+  const shown=new Map();
+  for(const name of ['opacity','translate','rotate','scale','transform',...tracks.flatMap(t=>t.names)])shown.set(name,null);
   /*fields{*/
   // Cloning keeps a field's edited value and loses every scroll offset.
   const offsets=[];
@@ -109,8 +120,10 @@ function captureExit(node,effects,lost,leaving){
   // animates hold what a running animation shows.
   for(const name of ['font','lineHeight','color','colorScheme','direction','textAlign',
                      'letterSpacing','wordSpacing','whiteSpace','paddingTop','paddingRight',
-                     'paddingBottom','paddingLeft','boxSizing','width','height',
-                     'opacity','translate','rotate','scale','transform',...exitNames(effects)])copy.style[name]=css[name];
+                     'paddingBottom','paddingLeft','boxSizing','width','height',...shown.keys()]){
+    /*tints{*/if(name.startsWith('--'))copy.style.setProperty(name,css.getPropertyValue(name));
+    else /*}else{*//*}tints*/copy.style[name]=css[name];
+  }
   // An inline box has no used width.
   if(css.width==='auto')Object.assign(copy.style,{boxSizing:'border-box',width:node.offsetWidth+'px',height:node.offsetHeight+'px'});
   Object.assign(copy.style,{
@@ -128,9 +141,7 @@ function captureExit(node,effects,lost,leaving){
     return probe;
   });
   layer.append(copy,...axes);
-  // The time that an element which is still coming back has to go.
-  const back=node._back?.effect.getComputedTiming();
-  leaving.push({...lost,rest:back&&back.progress!==null?back.endTime-back.localTime:0,copy,layer,axes,effects,at:exitPoint(node),mark:copy,animations:[],/*ends{*/node,/*}else{*//*}ends*//*fields{*/offsets/*}else{*//*}fields*/});
+  leaving.push({...lost,tracks,shown,copy,layer,axes,effects,at:exitPoint(node),mark:copy,animations:[],/*ends{*/node,/*}else{*//*}ends*//*fields{*/offsets/*}else{*//*}fields*/});
 }
 // A transform moves the center of a box as it moves the box.
 function exitPoint(node){
@@ -183,23 +194,17 @@ function playExit(entry){
 /*ends{*/  // Reduce Motion takes the copies away at once, which ends the motion as well.
   entry.node._move=Promise.all(entry.animations.map(a=>a.finished)).then(()=>true,()=>exitMotion.matches);
 /*}else{*//*}ends*/}
-// The properties that an exit animates.
-function exitNames(effects){
-  return effects.flatMap(([frames])=>frames.flatMap(Object.keys)).filter(name=>name!=='offset'&&name!=='easing');
+function exitValue(css,name){
+  return /*tints{*/name.startsWith('--')?css.getPropertyValue(name):/*}else{*//*}tints*/css[name];
 }
 // What the copy shows now, and how long the way back takes.
 function readExit(entry){
   const css=getComputedStyle(entry.copy);
-  const names=new Set(['opacity','translate','rotate','scale','transform',...exitNames(entry.effects)]);
-  entry.time=0;
-  entry.effects.forEach(([frames,timing],i)=>{
-    const {duration,delay,localTime}=entry.animations[i].effect.getComputedTiming();
-    const time=Math.min(duration,Math.max(0,localTime-delay)+entry.rest);
-    if(time<=entry.time)return;
-    entry.time=time;
-    entry.easing=timing.easing||frames[0].easing;
+  for(const name of entry.shown.keys())entry.shown.set(name,exitValue(css,name));
+  entry.tracks.forEach((track,i)=>{
+    const elapsed=entry.animations[i].currentTime-track.delay;
+    track.time=Math.min(track.duration,Math.max(0,elapsed)+track.rest);
   });
-  entry.shown=Array.from(names,name=>[name,css[name]]);
 }
 // The element is back. Its entrance starts from what the copy showed. What the entrance does not
 // play goes back in the time that the exit had run (LLP 1063 D4).
@@ -217,12 +222,25 @@ function turnExit(entry,again){
       return;
     }
   }
-  const shown=new Map(entry.shown);
+  const {shown,tracks}=entry;
   for(const a of node.getAnimations()){
     if(!a.animationName||a.timeline!==document.timeline)continue;
     const {iterations,direction,fill}=a.effect.getTiming();
     if(iterations!==1||direction!=='normal')continue;
     const frames=a.effect.getKeyframes();
+    /*tints{*/
+    // Some browsers omit custom properties from getKeyframes. Restore
+    // them from the page's rule before replacing any of its frames.
+    for(const style of node.getRootNode().querySelectorAll('style')){
+      for(const rule of style.sheet?.cssRules||[]){
+        if(rule.type!==CSSRule.KEYFRAMES_RULE||rule.name!==a.animationName)continue;
+        for(const frame of frames){
+          const stop=rule.findRule(frame.computedOffset*100+'%')?.style;
+          for(const name of stop||[])if(name.startsWith('--'))frame[name]=stop.getPropertyValue(name);
+        }
+      }
+    }
+    /*}else{*//*}tints*/
     let taken;
     for(const [name,value] of shown){
       const first=frames.find(frame=>name in frame);
@@ -235,13 +253,21 @@ function turnExit(entry,again){
     a.effect.setKeyframes(frames);
     a.effect.updateTiming({fill:/forwards|both/.test(fill)?'both':'backwards'});
   }
-  const css=getComputedStyle(node),from={offset:0,easing:entry.easing};
-  let turns;
-  for(const [name,value] of shown)if(css[name]!==value){
-    from[name]=value;
-    turns=true;
+  const css=getComputedStyle(node);
+  const longest=tracks.reduce((a,b)=>a.time>=b.time?a:b);
+  for(const [name,value] of shown)if(exitValue(css,name)!==value){
+    // The last animation of a property wins. An offset or opacity that
+    // changed outside the exit comes back with the longest track.
+    const track=tracks.findLast(t=>t.names.includes(name))||longest;
+    (track.from??={offset:0,easing:track.easing})[name]=value;
+    /*tints{*/
+    // WebKit drops a custom property with no underlying value unless both ends are explicit.
+    if(name.startsWith('--')&&!css.getPropertyValue(name))(track.to??={offset:1})[name]='initial';
+    /*}else{*//*}tints*/
   }
-  if(turns&&entry.time)node._back=node.animate([from],entry.time);
+  tracks.forEach(({from,to,time},i)=>{
+    if(from&&time)(node._back??=[])[i]=node.animate(/*tints{*/to?[from,to]:/*}else{*//*}tints*/[from],time);
+  });
 }
 function retireExit(entry){
   if(!exitCopies.delete(entry))return;

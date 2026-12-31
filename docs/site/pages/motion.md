@@ -942,7 +942,7 @@ For the web, put video, canvas, embedded frames and custom views outside the dep
 
 ### Bring an element back during its exit
 
-On the web, an element that the same `if` or the same row key brings back during its exit goes on from what it showed. Press Toggle twice within two seconds: the hint stops fading and comes back from the opacity it had reached.
+On the web, press Toggle twice within two seconds. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way.
 
 ```contract
 keyframes appear:
@@ -962,9 +962,9 @@ component App:
         text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
 ```
 
-- An `animation` that plays once and forwards starts from what the departing element showed, such as its opacity and place, instead of from its first keyframe.
-- Without one, the element comes back in the time that it had been leaving, with the easing of the exit.
-- It is a new element, so state inside it, such as typed text, starts again.
+- An entrance that plays once in the normal direction picks up the current opacity, transforms and any other properties the exit animates. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
+- Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
+- The returning element is new. State inside it, such as typed text, starts again.
 
 ### Close a dialog or a popover on the web
 

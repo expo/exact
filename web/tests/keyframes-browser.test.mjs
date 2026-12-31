@@ -963,6 +963,19 @@ keyframes appear:
   to opacity=1
 keyframes darken:
   to background-color="#000000"
+keyframes tint:
+  to -exact-tint-color="#0000ff"
+keyframes dye:
+  from -exact-tint-color="#ff0000"
+  to -exact-tint-color="#0000ff"
+keyframes brighten:
+  from opacity=0 -exact-tint-color="#00ff00"
+  to opacity=1 -exact-tint-color="#ffffff"
+keyframes move:
+  to translate="0 40px"
+keyframes dim:
+  from opacity=0.5
+  to opacity=0
 component App:
   state tip = true
   state ink = true
@@ -1002,8 +1015,12 @@ component App:
         text "tip" -exact-exit-animation="leave 2s linear both"
       if ink:
         text "ink" background-color="#ffffff" -exact-exit-animation="darken 2s linear both"
+        text "plain" -exact-exit-animation="dye 2s linear both"
+        text "bright" animation="brighten 400ms linear both" -exact-exit-animation="tint 2s linear both"
       if ease:
         text "ease" -exact-exit-animation="leave 2s ease-in both"
+        text "combined" -exact-exit-animation="leave 2s linear both, move 400ms ease-in both"
+        text "delayed" -exact-exit-animation="dim 2s linear 1s both"
       if loop:
         text "twice" animation="appear 400ms linear 2" -exact-exit-animation="leave 2s linear both"
         text "backwards" animation="appear 400ms linear reverse" -exact-exit-animation="leave 2s linear both"
@@ -1028,7 +1045,12 @@ for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ?
         writeFileSync(resolve(app, 'app.json'), readFileSync(resolve(root, 'apps/hello/app.json')));
         writeFileSync(resolve(app, 'app.contract'), returning);
         for (const flags of [[], ['--dev']]) {
-          const page = await publishedPage(app, resolve(app, 'site' + flags.length), browser, {flags});
+          const page = await publishedPage(app, resolve(app, 'site' + flags.length), browser, {
+            flags,
+            init: flags.length ? () => CSS.registerProperty({
+              name: '--exact-tint', syntax: '<color>', inherits: false, initialValue: 'red',
+            }) : undefined,
+          });
           // Presses the button, and holds what then moves at `ms`.
           const press = (button, name, ms) => page.evaluate(async ([button, name, ms]) => {
             document.querySelector(`[data-testid="toggle-${button}"]`).click();
@@ -1073,6 +1095,22 @@ for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ?
             expect(Math.abs(red - shade), `${red} for ${shade}`).toBeLessThan(2);
             expect(others).toBe(0);
           }
+          // Read the tint through a CSS consumer, with and without an entrance.
+          await page.addStyleTag({content:'* {color:var(--exact-tint,red) !important}'});
+          const tints = () => page.evaluate(() => [...document.querySelectorAll('*')]
+            .filter(el => !el.children.length && ['plain', 'bright'].includes(el.textContent.trim()))
+            .map(el => getComputedStyle(el).color));
+          await press('ink', 'plain', 1500);
+          const shades = flags.length ? ['rgb(64, 0, 191)', 'rgb(64, 64, 255)'] : ['rgb(0, 0, 255)', 'rgb(0, 0, 255)'];
+          expect(await tints()).toEqual(shades);
+          await press('ink', 'plain', 0);
+          expect(await tints()).toEqual(shades);
+          await press('ink', 'plain', 0);
+          expect(await tints()).toEqual(['rgb(255, 0, 0)', shades[1]]);
+          await press('ink', 'plain', 400);
+          expect((await tints())[1]).toBe('rgb(255, 255, 255)');
+          await look('plain', 1e6);
+          expect(await tints()).toEqual(['rgb(255, 0, 0)', 'rgb(255, 255, 255)']);
           // The way back has the easing of the exit.
           const [[left]] = await press('ease', 'ease', 1000);
           expect(left).toBeCloseTo(1 - 0.315, 1);
@@ -1080,6 +1118,19 @@ for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ?
           const [[half]] = await look('ease', 500);
           // A linear way back would be at 0.84.
           expect(Math.abs(half - 0.78), `${half} half way`).toBeLessThan(0.02);
+          await look('delayed', 1e6);
+          expect(await press('ease', 'delayed', 500)).toEqual([[0.5, 0, true]]);
+          expect(await press('ease', 'delayed', 0)).toEqual([[0.5, 0, false]]);
+          expect(await look('delayed', 250)).toEqual([[0.75, 0, false]]);
+          expect(await look('delayed', 500)).toEqual([[1, 0, false]]);
+          // The slide finishes before the fade and keeps its own easing.
+          await look('combined', 1e6);
+          expect(await press('ease', 'combined', 1000)).toEqual([[0.5, 40, true]]);
+          expect(await press('ease', 'combined', 0)).toEqual([[0.5, 40, false]]);
+          const [[opacity, shift]] = await look('combined', 200);
+          expect(opacity).toBe(0.6);
+          expect(shift).toBeCloseTo(27.4, 1);
+          expect(await look('combined', 400)).toEqual([[0.7, 0, false]]);
           // An entrance that repeats or plays backwards keeps its own frames under the way back.
           for (const name of ['twice', 'backwards']) {
             await look(name, 1e6);
