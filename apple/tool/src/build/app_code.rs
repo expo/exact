@@ -268,7 +268,7 @@ impl<'a> Build<'a> {
         let mut link = self.clang()?;
         link.args(["-dynamiclib", "-O1"]).arg(&entry);
         let mut files = Vec::new();
-        let mut link_flags = Vec::new();
+        let mut link_flags = declared_framework_flags(self.manifest, self.target)?;
         let multi = built_all.len() > 1;
         for (lang, built) in built_all {
             files.extend(built.files);
@@ -363,7 +363,7 @@ impl<'a> Build<'a> {
         )?;
         let mut out_objs = Vec::with_capacity(built_all.len() + 1);
         out_objs.push(entry);
-        let mut link_flags = Vec::new();
+        let mut link_flags = declared_framework_flags(self.manifest, self.target)?;
         for (lang, built) in built_all {
             let object = if langs.len() == 1 {
                 self.work.join("AppCode.o")
@@ -475,3 +475,31 @@ impl<'a> Build<'a> {
 #[cfg(test)]
 #[path = "app_code_tests.rs"]
 mod tests;
+
+fn declared_framework_flags(
+    manifest: &serde_json::Value,
+    target: &str,
+) -> Result<Vec<String>, String> {
+    let pointer = if target.ends_with("-darwin") {
+        "/host/macos/frameworks"
+    } else {
+        "/host/ios/frameworks"
+    };
+    let Some(arr) = manifest.pointer(pointer).and_then(|v| v.as_array()) else {
+        return Ok(Vec::new());
+    };
+    let mut flags = Vec::with_capacity(arr.len() * 2);
+    for item in arr {
+        let Some(name) = item.as_str() else {
+            return Err(format!("{pointer} entries must be framework name strings"));
+        };
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(format!(
+                "invalid system framework name `{name}` in {pointer}"
+            ));
+        }
+        flags.push("-framework".into());
+        flags.push(name.to_owned());
+    }
+    Ok(flags)
+}

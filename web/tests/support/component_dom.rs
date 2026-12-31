@@ -29,6 +29,7 @@ class Elem {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
     this.localName = tag.toLowerCase();
+    this.nodeType = 1;
     this.children = [];
     this.attributes = new Map();
     this.dataset = {};

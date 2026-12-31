@@ -142,6 +142,11 @@ component Titled(visitId: string):
         image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mNgAAAAAgAB5Sfe/AAAAABJRU5ErkJggg==" alt="" width=60 height=40
       button "Copy" press=copy testId="copy"
       button "Paste" press=paste testId="paste"
+      row background-color="#ffffff":
+        input id="word" width=80 aria-label="Word"
+        button commandfor="word" command="capture-text-from-camera" width=100 background-color="#000000":
+          row:
+            text "Scan"
       if path != "":
         row:
           text "Pasted"

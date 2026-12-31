@@ -2,10 +2,12 @@
 use crate::modules::{Context, Fields, Json, Service};
 use sha2::{Digest, Sha256};
 
+mod ahead;
 #[cfg(windows)]
 mod toasts;
+pub use ahead::{Ahead, Scheduler};
 #[cfg(windows)]
-pub use toasts::{allowed, Toasts};
+pub use toasts::{allowed, LocalTime, Toasts};
 
 /// The button argument and its input. Both are empty for a click on the body.
 pub type Click = Box<dyn FnOnce(&str, &str) + Send>;

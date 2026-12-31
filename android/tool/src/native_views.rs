@@ -356,6 +356,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let web = protocol::web_links(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
+    contract::native::android_share_target(plan, &config)?;
     let (car, messaging) = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
@@ -506,6 +507,11 @@ pub(crate) fn stage_or_check_with_cleartext(
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let app_code_present = crate::app_code::uses_any(app, plan);
+    let app_code_manifest = if app_code_present {
+        crate::app_code::manifest_contributions(app, &config)?
+    } else {
+        Vec::new()
+    };
     let app_code_sends = crate::app_code::sends_http(app, &config);
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
@@ -525,10 +531,12 @@ pub(crate) fn stage_or_check_with_cleartext(
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
+    let share_target = contract::native::android_share_target(plan, &config)?;
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
         || !icons.is_empty()
         || activities
+        || share_target.is_some()
         || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
@@ -540,6 +548,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         || messaging
         || catalog.is_some()
         || wear.is_some()
+        || !app_code_manifest.is_empty()
         || (out.is_some() && plan.locales.len() > 1);
     let linked = !(routes.is_empty() && web.is_empty());
     if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
@@ -1092,6 +1101,10 @@ pub(crate) fn stage_or_check_with_cleartext(
     if sharing::used(plan) || shown.is_some() {
         write(dir, "LentFiles.kt", sharing::LENT_FILES)?;
     }
+    if let Some(route) = share_target {
+        libraries.declare(sharing::target(route));
+        write(dir, "ShareTarget.kt", sharing::TARGET)?;
+    }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
     }
@@ -1205,6 +1218,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         &[]
     };
     contributions.extend(bluetooth_manifest);
+    contributions.extend(app_code_manifest);
     let mut manifest = exact_module_schema::android::assemble_with_legacy_permissions(
         &base,
         &contributions,

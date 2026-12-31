@@ -22,6 +22,7 @@ mod json;
 mod library;
 #[allow(dead_code)]
 mod module;
+mod picture;
 
 const DECODE: Option<interface::Decode> = library::decoder::<api::Provider>();
 const MARKS: usize = DECODE.is_some() as usize;
@@ -142,6 +143,7 @@ impl Library {
             ("library.rs", LIBRARY),
             ("later.rs", build::LATER),
             ("module.rs", build::MODULE),
+            ("picture.rs", build::PICTURE),
         ];
         if self.target == Target::Windows {
             arguments.extend(["--cfg", "exact_app_window"].map(String::from));

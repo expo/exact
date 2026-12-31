@@ -201,7 +201,7 @@ impl Setting {
             );
         }
         let app = match &self {
-            Self::NextLaunch {} => api::delivery::product(root, plan, false, release)?,
+            Self::NextLaunch {} => api::delivery::updated_product(root, plan, release)?,
             Self::Live { slots } => api::delivery::live_product(
                 root,
                 plan,

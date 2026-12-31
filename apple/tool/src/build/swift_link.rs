@@ -624,7 +624,8 @@ pub(super) fn select_opt_in_hosts(
         hooks.file_picker && !hooks.file_folders,
         "scene/FileFoldersStub",
     );
-    hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
+    hooks.file_photos =
+        hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan, true));
     sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
@@ -1102,6 +1103,9 @@ pub(super) fn compile_and_link(
         }
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
+            sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
+        } else if ctx.own.config.app_services.packages {
+            bridge.push_str("bool exact_mac_calls_transfer(void *, void *);\n");
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
         }
     }
