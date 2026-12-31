@@ -689,8 +689,12 @@ awake, that limits the uncertainty from waiting for the answer to 4 ms
 either way. Retry a slow read. You can reuse the shift for later cues
 while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
-The mobile hosts refuse a computed `animation-delay`, so this conversion
-alone cannot start keyframes on a beat.
+
+On iOS and the web, `start + shift` is also the start of the take for
+[keyframes](../docs/site/pages/motion.md#start-with-a-sound). A note whose
+animation reaches the playhead after one second takes
+`-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
+and macOS refuse it.
 
 ### Read notes from a MIDI keyboard
 
