@@ -549,6 +549,7 @@ selection_flags! {
             .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,
+        ideal_window_size: true from config.has_ideal_size(Some(plan)),
         hidden_title: true => "macosHasHiddenTitle" from config.window.hidden_title,
         hide_buttons: true => "macosCanHideButtons" from !config.window.traffic_lights,
         window_background: true => "macosHasWindowBackground" from config.window.background.is_some(),

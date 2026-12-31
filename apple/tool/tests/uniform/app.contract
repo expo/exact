@@ -39,6 +39,10 @@ component Home(visitId: string):
           text "Blue"
       row position="absolute" top=40 left=160 width=160 height=40 background-color="#ffff00":
         text "Yellow"
+      row position="absolute" top=90 left=160 width=160 height=40 background-color="#ffff00":
+        column width=140 height=40 overflow-y="auto":
+          row height=80 flex-shrink=0 background-color="#00ffff":
+            text "Inner"
       button "Open" press=open testId="open"
       button "Titled" press=openTitled testId="titled"
       button "Ask" command="show-modal" commandfor="ask" testId="ask-button"

@@ -51,6 +51,8 @@ fn delivery_records_the_host_features_a_plan_selects() {
     // Menu titles and window appearance belong to the installed bundle.
     config.lang = "ja".to_owned();
     config.window.hidden_title = true;
+    config.window.ideal_width = Some(900.);
+    config.window.ideal_height = Some(700.);
     config.window.background = Some([0xf8fafc, 0x0f172a]);
     let features = |source: &str, config: &crate::build::MacosAppConfig| {
         let plan = contract::compile(source).unwrap();
@@ -63,7 +65,12 @@ fn delivery_records_the_host_features_a_plan_selects() {
     let tooltip = view(r#"text "Hello" href="/hello" title="Greeting""#);
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
     assert!(!has(&tooltip, "link_titles"));
-    for setting in ["menu_titles", "hidden_title", "window_background"] {
+    for setting in [
+        "menu_titles",
+        "hidden_title",
+        "window_background",
+        "ideal_window_size",
+    ] {
         assert!(!has(&text, setting), "{setting}");
     }
     let controls = view(

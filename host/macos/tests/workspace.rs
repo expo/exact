@@ -202,6 +202,59 @@ fn window_flags_are_independent_and_opt_in() {
 }
 
 #[test]
+fn ideal_window_size_is_optional_and_inherits_by_dimension() {
+    use exact_macos::build::{emit_links, select_for_plan};
+
+    let parse = |window: Value| {
+        let input = json!({"host":{"macos":{"window":window}}});
+        MacosAppConfig::parse_json(&input.to_string(), "sample")
+    };
+    for (window, key) in [
+        (json!({"width":"wide"}), "width"),
+        (json!({"idealWidth":900}), "idealHeight"),
+        (json!({"idealHeight":700}), "idealWidth"),
+        (json!({"idealWidth":"900","idealHeight":700}), "idealWidth"),
+        (json!({"idealWidth":900,"idealHeight":null}), "idealHeight"),
+        (json!({"idealWidth":319,"idealHeight":700}), "idealWidth"),
+        (
+            json!({"named":{"settings":{"idealWidth":640,"idealHeight":580}}}),
+            "named.settings",
+        ),
+        (json!({"idealWidth":900,"idealHeight":0}), "idealHeight"),
+        (
+            json!({"idealWidth":900,"idealHeight":500,"named":{"draft":{"minHeight":501}}}),
+            "named.draft",
+        ),
+    ] {
+        let error = parse(window).unwrap_err();
+        assert!(
+            error.contains("host.macos.window") && error.contains(key),
+            "{error}"
+        );
+    }
+
+    let plan = contract::compile("component App:\n  view:\n    text \"Document\"\n").unwrap();
+    let links = |config| emit_links(&select_for_plan(&plan, config, true)).1;
+    let plain = parse(json!({})).unwrap();
+    assert!(!render_info_plist(&plain).unwrap().contains("idealWidth"));
+    assert!(!links(&plain).contains("windowWillUseStandardFrame"));
+    let custom =
+        parse(json!({"idealWidth":900,"idealHeight":700,"named":{"draft":{"idealWidth":720}}}))
+            .unwrap();
+    let draft = &custom.named_windows["draft"];
+    assert_eq!(draft.ideal_width, Some(720.0));
+    assert_eq!(draft.ideal_height, Some(700.0));
+    assert!(links(&custom).contains("windowWillUseStandardFrame"));
+    let settings = parse(json!({
+        "idealWidth":600,"idealHeight":500,"named":{"settings":{"minHeight":520}}
+    }))
+    .unwrap();
+    assert_eq!(settings.named_windows["settings"].ideal_height, None);
+    let shared = exact_macos::select::dynamic_dev_selection(exact_macos::DEFAULT_MIN_OS);
+    assert!(emit_links(&shared).1.contains("windowWillUseStandardFrame"));
+}
+
+#[test]
 fn a_window_without_buttons_needs_a_drag_strip() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.json"),

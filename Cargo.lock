@@ -3862,6 +3862,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-link",
  "exact-core-plan",
  "exact-core-route",
  "exact-engine-api",
