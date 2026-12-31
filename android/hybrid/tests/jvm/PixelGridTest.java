@@ -317,7 +317,7 @@ public final class PixelGridTest {
         }
     }
 
-    private static void pinnedGroup(float density) {
+    private static void pinnedGroup(float density) throws ReflectiveOperationException {
         var page = new Page(density, 0);
         var scene = page.scene;
         var port = scene.getNodes().get(PAGE);
@@ -332,7 +332,8 @@ public final class PixelGridTest {
         var bounds = new android.graphics.Rect();
         page.view.getAccessibilityNodeProvider().createAccessibilityNodeInfo(GROUP).getBoundsInScreen(bounds);
         near(0, bounds.top, "the pinned accessibility frame");
-        var moves = scene.getUniform$main().moves$main(page.view);
+        var uniform = scene.getUniform$main();
+        var moves = uniform.moves$main(page.view);
         if (moves.length != 4 || moves[0] != GROUP) throw new AssertionError("missing uniform header");
         near(round(port.getScrollY() * density) - 24, moves[2], "uniform displacement");
         var held = page.draw(false);
@@ -341,9 +342,16 @@ public final class PixelGridTest {
             port.setScrollY(offset / density);
             same(held, page.draw(false), "steady across a fractional scroll");
         }
+        var handle = UniformPage.class.getDeclaredField("view");
+        handle.setAccessible(true);
         for (int step = 1; step <= 8; step++) {
             CanvasTouchMathKt.moveScroll(port, 0, (100.75f + step * 0.375f) / density);
             same(held, page.draw(true), "steady during a drag after placement");
+            // Uniform places the parent at a whole pixel before the canvas draws the moving group.
+            handle.setLong(uniform, 1);
+            float dy = scene.getTransforms$main().dy(group, density, page.view) * density;
+            handle.setLong(uniform, 0);
+            near(uniform.moves$main(page.view)[2], dy, "uniform and its canvas agree during a drag");
         }
         sticky(page, false);
         near(0, scene.getTransforms$main().dy(group), "unpin the mounted box");
@@ -520,7 +528,7 @@ public final class PixelGridTest {
         same(List.of(before), List.of(only(page.draw(true), "drawBitmap")), "held prepend");
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws ReflectiveOperationException {
         flingRecording();
         scrollOrigin(false);
         scrollOrigin(true);

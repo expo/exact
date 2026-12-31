@@ -183,7 +183,7 @@ internal class ExactTransforms {
                 // Uniform and a viewport with a native overlay round the whole offset.
                 val edge = when {
                     density == 0f -> scroll
-                    canvas == null || canvas.nodeHasRenderOverlay(parent.id) ||
+                    canvas == null || (UNIFORM && uniform.draws) || canvas.nodeHasRenderOverlay(parent.id) ||
                         (BOX_LISTS && transforms.list(parent.id) != null) -> (scroll * density).roundToInt() / density
                     else -> {
                         val drag = parent.inputToken?.scroll?.y ?: 0.0
