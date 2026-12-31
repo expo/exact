@@ -788,17 +788,8 @@ fn points(widget: &Widget, window: &Window, (x, y): (f64, f64)) -> Option<[[f32;
     Some([client, local].map(|p| [p.x(), p.y()]))
 }
 
-/// The innermost widget under the mouse, in the window of `widget`.
-pub(super) fn under(widget: &Widget) -> Option<Widget> {
-    let native = widget.native()?;
-    let mouse = WidgetExt::display(widget).default_seat()?.pointer()?;
-    let (x, y, _) = native.surface()?.device_position(&mouse)?;
-    let (dx, dy) = native.surface_transform();
-    native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)
-}
-
-/// The mouse as it comes over a box or leaves it. GTK tells a widget of a crossing without its
-/// event, so the device answers for the rest. `at` is where the mouse came over the widget, or was
+/// The mouse as it comes over a box or leaves it. Use the motion being delivered when available,
+/// since the device may already be elsewhere. `at` is where the mouse came over the widget, or was
 /// last in it: a mouse that has left the window has no other place. `corner` is that of the box,
 /// from the corner of the viewport.
 pub(in super::super) fn crossing(
@@ -806,12 +797,18 @@ pub(in super::super) fn crossing(
     entered: bool,
     at: (f64, f64),
     corner: [f32; 2],
+    event: Option<&gdk::Event>,
 ) -> Option<Box<exact_engine_api::Crossing>> {
     use gdk::ModifierType as M;
     let window = widget.native().and_downcast::<Window>()?;
     let seat = WidgetExt::display(widget).default_seat()?;
     let mouse = seat.pointer()?;
-    let seen = window.surface()?.device_position(&mouse);
+    let seen = match event {
+        Some(event) => event
+            .position()
+            .map(|(x, y)| (x, y, event.modifier_state())),
+        None => window.surface()?.device_position(&mouse),
+    };
     let client = match seen.filter(|_| !entered) {
         Some((x, y, _)) => points(widget, &window, (x, y))?[0],
         None => {

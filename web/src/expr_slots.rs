@@ -11,7 +11,7 @@ pub(super) struct Slots {
     /// Each open branch, outermost first: the length of its shared prefix and
     /// the slots after it, last slot first. Those slots are the branch's input
     /// during the first arm and the first arm's result during the second.
-    pub(super) branches: Vec<(usize, Vec<Entry>)>,
+    branches: Vec<(usize, Vec<Entry>)>,
 }
 
 impl std::ops::Deref for Slots {
@@ -23,6 +23,13 @@ impl std::ops::Deref for Slots {
 }
 
 impl Slots {
+    pub(super) fn new(values: Vec<Entry>) -> Self {
+        Self {
+            values,
+            ..Default::default()
+        }
+    }
+
     pub(super) fn branch(&mut self) {
         self.branches.push((self.values.len(), Vec::new()));
     }
@@ -119,3 +126,26 @@ pub(super) fn checked_arm(
     }
     statements.truncate(start);
 }
+
+/// The declarations that count the list steps of one action or page view.
+pub(super) fn list_budget(
+    plan: &Plan,
+    ops: &[exact_plan::bytecode::Instruction],
+    page: bool,
+) -> String {
+    let limit = exact_plan::bytecode::MAX_LIST_STEPS;
+    if page {
+        printer::page_budget(ops)
+    } else if !printer::shares_list_budget(plan) {
+        format!(
+            "let $left={limit};const $step=n=>{{if(($left-=n)<0)throw Error('IterationLimit');}};"
+        )
+    } else {
+        Helper::ListBudget.require(plan);
+        format!("const $step=$budget({limit});")
+    }
+}
+
+#[cfg(test)]
+#[path = "expr_slots_tests.rs"]
+mod tests;

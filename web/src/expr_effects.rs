@@ -198,9 +198,7 @@ pub(super) fn shared_action(
     }
     let callee = plan.action(target);
     let gesture = reads_fields(plan, target);
-    let lists = plan.any_instruction(vec![callee.body], |op| {
-        printer::list_work(&[*op]) != printer::ListWork::None
-    });
+    let lists = plan.any_instruction(vec![callee.body], |op| printer::list_work(&[*op]));
     let inner = Scope {
         gesture,
         counts_steps: lists && caller_joins(plan, target),

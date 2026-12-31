@@ -1,4 +1,4 @@
-use super::{live_files, run, Files};
+use super::{live_files, live_rust::LIVE_APP, run, Files};
 
 #[test]
 fn linux_runs_live_rust_queries_beside_local_modules_and_the_clipboard() {
@@ -76,6 +76,39 @@ component App:
         assert_ne!(code, 0, "{reason}");
         assert!(message.contains(reason), "{reason}: {message}");
     }
+}
+
+#[test]
+fn linux_runs_requests_and_motion_beside_live_rust_queries() {
+    let source = r#"source people() -> string:
+  url "https://team.example/people"
+source greet(name: string) -> string:
+  method "POST"
+  url "https://team.example/greet"
+  body json
+component App:
+  state away = false
+  resource count = articles(1) as shape number
+  resource names = people() as shape string else empty()
+  mutation greeted as shape string
+  action leave:
+    away = true
+    send greeted = greet("Ada")
+  action come:
+    away = false
+  view:
+    column:
+      button count.toString() press=leave
+      text names opacity=(away ? 0 : 1) transition="opacity 1s linear"
+      image "https://team.example/ada.png" width=32 height=32 alt="Ada"
+      column width=240 height=60 gesture="swipe(both, knee=64)" swipeleft=leave swiperight=come:
+        text "Swipe"
+"#;
+    let (out, _) = run(
+        "exact check linux",
+        &live_files(source.as_bytes(), LIVE_APP),
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
 
 #[test]
