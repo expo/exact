@@ -67,7 +67,6 @@ fn said(d: &Display<Standard>) -> String {
 
 fn escape(d: &mut Display<Standard>) {
     send(d, Input::Stroke("Escape", Held::default(), false));
-    show(d);
 }
 
 #[test]
@@ -126,6 +125,67 @@ fn a_press_on_the_button_that_opened_a_panel_leaves_it_to_the_action() {
 }
 
 #[test]
+fn a_press_elsewhere_closes_a_panel_of_an_action() {
+    let source = PAGE
+        .replace("popover=\"manual\"", "popover=\"auto\"")
+        .replace(
+            "testId=\"toggle\"",
+            "testId=\"toggle\" retainFocus=true aria-keyshortcuts=\"Control+I\"",
+        );
+    // The source is a button that does nothing with the panel.
+    let mut d = open(&source);
+    click(&mut d, "show");
+    click(&mut d, "far");
+    assert_eq!(rect(&d, "info"), None);
+
+    // The button that ran the action keeps the focus where it is.
+    click(&mut d, "hide");
+    let focus = d.host.focus();
+    click(&mut d, "toggle");
+    assert_eq!(d.host.focus(), focus);
+    assert!(rect(&d, "info").is_some());
+    click(&mut d, "toggle");
+    assert_eq!(rect(&d, "info"), None);
+
+    // The key of a button opens the panel while another button has the focus.
+    let key = || {
+        let held = Held {
+            control: true,
+            ..Held::default()
+        };
+        Input::Stroke("i", held, false)
+    };
+    send(&mut d, key());
+    assert!(rect(&d, "info").is_some());
+    click(&mut d, "hide");
+    send(&mut d, key());
+    click(&mut d, "toggle");
+    assert_eq!(rect(&d, "info"), None);
+    send(&mut d, key());
+    assert!(rect(&d, "info").is_some());
+    let (x, y) = middle(&d, "hide");
+    send(&mut d, Input::Down(x, y));
+    assert_eq!(rect(&d, "info"), None);
+}
+
+/// The panel opens again out of view each time that it closes. The window still has to hear
+/// its next input.
+#[test]
+fn a_panel_that_opens_again_when_it_closes_does_not_hold_the_window() {
+    let source = PAGE.replace(
+        "e.newState + \" \"\n",
+        "e.newState + \" \"\n    if e.newState == \"closed\":\n      showPopover(\"info\", source=\"near\")\n",
+    );
+    let mut d = open(&source);
+    click(&mut d, "move");
+    send(&mut d, Input::Wheel(10, 10, 200.));
+    assert_eq!(rect(&d, "info"), None);
+    send(&mut d, Input::Wheel(10, 10, -200.));
+    click(&mut d, "move");
+    assert_eq!(corner(&d, "info"), Some((0, 50)));
+}
+
+#[test]
 fn a_panel_without_a_source_stands_in_the_middle_of_the_window() {
     let mut d = open(PAGE);
     click(&mut d, "alone");
@@ -148,8 +208,8 @@ fn a_panel_closes_when_its_source_leaves() {
         if leave == "drop" {
             click(&mut d, "drop");
         } else {
+            // Without another input.
             send(&mut d, Input::Wheel(10, 10, 200.));
-            show(&mut d);
         }
         assert_eq!(rect(&d, "info"), None, "{leave}");
         assert_eq!(said(&d), "closed>open open>closed ", "{leave}");
@@ -171,7 +231,6 @@ fn a_dismissed_panel_returns_the_focus_and_tells_the_app() {
                     .targets()
                     .field_key(field, "Escape", Held::default(), false);
                 d.deliver(key, |f, _| Ok(f)).unwrap();
-                show(&mut d);
             }
             _ => press(&mut d, 390, 390),
         }
@@ -224,9 +283,11 @@ fn a_panel_in_a_dialog_stays_above_it() {
     click(&mut d, "open");
     let [x, y, w, h] = rect(&d, "info").unwrap();
     assert_eq!(pixel(&d, x + w - 5, y + h - 5), 0xa10000);
-    // Escape closes the panel first, and then the dialog.
+    // Escape closes the panel first, and then the dialog. The focus stays in the dialog.
+    click(&mut d, "done");
     escape(&mut d);
     assert_eq!(rect(&d, "info"), None);
+    assert_eq!(d.host.focus(), d.host.find("again"));
     assert!(rect(&d, "again").is_some());
     click(&mut d, "again");
     assert_eq!(rect(&d, "info"), Some([x, y, w, h]));
@@ -320,4 +381,16 @@ fn an_action_opens_a_menu_of_the_system() {
     // A minimized window shows no menu.
     assert_eq!(d.settle_popover(true).unwrap(), None);
     assert_eq!(said(&d), "open saved closed open closed ");
+
+    // Without a source it stands at the box that it names itself.
+    let source = source
+        .replace("id=\"label\"", "id=\"label\" anchor-name=\"--label\"")
+        .replace("role=\"menu\"", "role=\"menu\" position-anchor=\"--label\"");
+    let mut d = open(&source);
+    click(&mut d, "alone");
+    let menu = d.popover().unwrap();
+    assert_eq!(
+        (menu.across, menu.down),
+        ((0, Edge::Near), (50, Edge::Near))
+    );
 }

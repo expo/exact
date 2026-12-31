@@ -271,6 +271,7 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
         ("popover=\"auto\"", "popover=\"auto\" role=\"menu\""),
         // A computed name can be any popover, and a computed `id` any source.
         ("showPopover(\"info\"", "showPopover(name"),
+        ("source=\"anchor\"", "source=name"),
         ("id=\"anchor\"", "id=name"),
     ] {
         let page = plan(&PAGE.replacen(from, to, 1));
@@ -300,8 +301,28 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
             "Windows delivers `toggle` from a panel",
         ),
     ] {
-        assert!(PAGE.contains(from), "{from}");
-        let message = refused(&plan(&PAGE.replacen(from, to, 1)));
-        assert!(message.contains(reason), "{to}: {message}");
+        // A command with a computed name does not excuse the others.
+        for computed in ["", "  action other:\n    showPopover(name, source=name)\n"] {
+            let page = PAGE.replacen(from, to, 1);
+            assert_ne!(page, PAGE, "{from}");
+            let page = page.replace("  action told", &format!("{computed}  action told"));
+            let message = refused(&plan(&page));
+            assert!(message.contains(reason), "{to}: {message}");
+        }
     }
+    // Neither does a computed source excuse the target of the same command.
+    let computed = "showPopover(\"other\", source=name)";
+    let page = PAGE.replace("showPopover(\"info\", source=\"anchor\")", computed);
+    let message = refused(&plan(&page));
+    assert!(message.contains("give `showPopover`"), "{message}");
+    // The menu of a status icon belongs to the icon.
+    let icon = "button \"Icon\" -exact-menu=\"status\" popovertarget=\"tools\"\n      column id=\"tools\" popover=\"auto\" role=\"menu\":\n        button \"Hide\" press=hide\n      text shown";
+    let page = PAGE.replace("text shown", icon);
+    assert_eq!(
+        admit(&plan(&page), &App::default()).unwrap(),
+        Runner::Standard
+    );
+    let page = page.replace("hidePopover(\"info\")", "hidePopover(\"tools\")");
+    let message = refused(&plan(&page));
+    assert!(message.contains("the menu of an icon"), "{message}");
 }

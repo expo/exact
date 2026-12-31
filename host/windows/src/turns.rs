@@ -482,6 +482,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     // An action can cut the text that reports to it and show it again without end. The window
     // still has to hear its next input.
     let mut reports = 0..8;
+    // An action can also reopen a panel without end while its source is out of view.
+    #[cfg(feature = "tray")]
+    let mut closings = 0..8;
     loop {
         host.leave_closed();
         #[cfg(feature = "forms")]
@@ -836,7 +839,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             pixels.unwrap_or_default()
         };
         #[cfg(feature = "tray")]
-        host.settle_panel();
+        if !closings.is_empty() && host.settle_panel() {
+            closings.next();
+            host.settle()?;
+        }
         #[cfg(all(windows, feature = "directwrite"))]
         if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
             labels.ground.presented();

@@ -1,8 +1,6 @@
 //! Open menus and hints, and how a menu or a dialog closes.
 use super::*;
 use exact_core_engine::terminal_menus::Binding;
-#[cfg(all(feature = "status-item", feature = "dialogs"))]
-use exact_core_engine::terminal_menus::Command;
 
 /// A menu that a button of the page opened, for a window that shows it in a menu of the system.
 #[cfg(feature = "status-item")]
@@ -95,8 +93,10 @@ impl<
     /// Run `showPopover`, `hidePopover` or `togglePopover`.
     #[cfg(all(feature = "status-item", feature = "dialogs"))]
     pub(super) fn run_popover_command(&mut self, name: &str, arguments: &[Value]) {
-        // The same action can have opened the dialog that holds the popover.
+        // The same action can have opened the dialog that holds the popover. The dialog takes
+        // the focus first, so that the popover returns it there.
         self.show_dialogs();
+        self.follow_dialogs();
         let named = |at: usize| {
             let id = arguments.get(at)?.as_str()?;
             let scene = &self.companion;
@@ -127,28 +127,44 @@ impl<
         };
         let around = self.focused_panel();
         let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
-        if self.menus.show(binding, manual) {
+        let before = self.focus.and_then(|node| self.mount(node));
+        if self.menus.show(binding, before, manual) {
             self.panels_changed(around);
-            if open.is_none() {
-                let before = self.focus.and_then(|node| self.mount(node));
-                if let Some(opened) = self.menus.stack.last_mut() {
-                    opened.command = Some(Command { before });
-                }
-            }
         }
+    }
+
+    /// Keep what was pressed with each popover that its action opened since `serial`.
+    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    pub(super) fn note_presser(&mut self, presser: Option<(u32, u32)>, serial: u64) {
+        let commands = self.menus.stack.iter_mut().flat_map(|b| &mut b.command);
+        for command in commands.filter(|c| c.serial > serial) {
+            command.by = presser;
+        }
+    }
+
+    /// Whether a popover opened or closed since the app was last told.
+    #[cfg(feature = "status-item")]
+    fn popovers_changed(&self) -> bool {
+        #[cfg(feature = "dialogs")]
+        {
+            let told = self.dialogs.as_ref().map_or(&[][..], |d| &d.popovers);
+            let now = self.menus.stack.iter();
+            let now = now.map(|b| (b.root.node, b.root.generation));
+            !now.eq(told.iter().copied())
+        }
+        #[cfg(not(feature = "dialogs"))]
+        false
     }
 
     /// Send `toggle` to each popover that opened or closed since the last call. Returns whether
     /// there was one.
     #[cfg(all(feature = "status-item", feature = "dialogs"))]
     pub(super) fn tell_popovers(&mut self) -> Result<bool, String> {
-        let told = self.dialogs.as_ref().map_or(&[][..], |d| &d.popovers);
-        let now = self.menus.stack.iter();
-        let now = now.map(|b| (b.root.node, b.root.generation));
-        if now.clone().eq(told.iter().copied()) {
+        if !self.popovers_changed() {
             return Ok(false);
         }
-        let now: Vec<_> = now.collect();
+        let now = self.menus.stack.iter();
+        let now: Vec<_> = now.map(|b| (b.root.node, b.root.generation)).collect();
         let dialogs = self.dialogs.get_or_insert_default();
         let told = std::mem::replace(&mut dialogs.popovers, now.clone());
         let closed = told.iter().rev().filter(|p| !now.contains(p));
@@ -166,15 +182,15 @@ impl<
             .rposition(|b| self.companion.panel(b.root.node).is_none_or(|p| !p.manual))
     }
 
-    /// A press outside keeps its own target. The opener itself toggles on release.
+    /// A press outside keeps its own target. A button that toggles the panel does so on release.
     #[cfg(feature = "status-item")]
     pub(super) fn dismiss_outside_panel(&mut self, x: f32, y: f32, before: Option<u32>) {
         let Some(depth) = self.last_automatic() else {
             return;
         };
         let open = self.menus.stack[depth].clone();
-        let opener = |node| node == open.opener.node || self.asked_for(&open) == Some(node);
-        if self.companion.panel(open.root.node).is_none() || self.pressed.is_some_and(opener) {
+        let toggles = |node| self.toggles(&open, node);
+        if self.companion.panel(open.root.node).is_none() || self.pressed.is_some_and(toggles) {
             return;
         }
         let inside = self.presented().is_some_and(|p| {
@@ -191,8 +207,10 @@ impl<
     }
 
     /// Retire a panel when its anchor leaves view, even while the panel is display:none.
+    /// Returns whether the app has yet to hear that a popover opened or closed, for which the
+    /// window settles.
     #[cfg(feature = "status-item")]
-    pub fn settle_panel(&mut self) {
+    pub fn settle_panel(&mut self) -> bool {
         let mut depth = 0;
         while let Some(open) = self.menus.stack.get(depth) {
             let root = open.root.node;
@@ -207,14 +225,21 @@ impl<
                 depth += 1;
             }
         }
+        self.popovers_changed()
     }
 
-    /// The button that ran the action which opened this popover. A press on it leaves the popover
-    /// to the action, which can then close it with `togglePopover`.
+    /// Whether a press on `node` leaves this popover to what the press does, which can then close
+    /// it. That is the button that opened it, or whose action did. The source that an action names
+    /// counts only if its own `popovertarget` is this popover.
     #[cfg(feature = "status-item")]
-    fn asked_for(&self, open: &Binding) -> Option<u32> {
-        let (node, _) = open.command?.before?;
-        self.button(node).then_some(node)
+    fn toggles(&self, open: &Binding, node: u32) -> bool {
+        let Some(command) = open.command else {
+            return node == open.opener.node;
+        };
+        let pressed = |(by, _)| by == node && self.mount(by) == command.by;
+        command.by.is_some_and(pressed)
+            || node == open.opener.node
+                && self.menu_binding(node).is_some_and(|b| b.root == open.root)
     }
 
     /// The button that opened the menu, for a window that drops the press on it that closed the
@@ -222,13 +247,18 @@ impl<
     #[cfg(feature = "status-item")]
     pub fn menu_button(&self) -> Option<u32> {
         let open = self.menus.stack.last()?;
-        self.asked_for(open).or(Some(open.opener.node))
+        let by = open.command.and_then(|c| c.by).map(|(node, _)| node);
+        let mut buttons = by.into_iter().chain([open.opener.node]);
+        buttons.find(|&node| self.toggles(open, node))
     }
 
-    /// The box beside which the open menu asks to stand. An action can name one.
+    /// The box beside which the open system menu asks to stand. An action can name one.
     #[cfg(feature = "status-item")]
     pub fn menu_anchor(&self) -> Option<u32> {
         let open = self.menus.stack.last()?;
+        if !self.companion.system_menu(open.root.node) {
+            return None;
+        }
         let source = open.command.map(|_| open.opener.node);
         self.companion.anchor(open.root.node).or(source)
     }

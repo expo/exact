@@ -5251,6 +5251,7 @@ dependencies = [
  "exact-linux-api",
  "exact-motion",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-schema",
  "exact-vector",
  "serde",

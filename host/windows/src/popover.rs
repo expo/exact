@@ -67,8 +67,12 @@ impl<C: Sources> Display<C> {
         // The source of an action need not be a control.
         let source = |n| menu.binding.command.and_then(|_| find(&frame.places, n));
         let opener = menu.binding.opener.node;
-        let opener = find(&frame.controls, opener).or_else(|| source(opener))?;
-        let at = named.filter(shows).or(Some(opener).filter(shows))?;
+        let opener = find(&frame.controls, opener).or_else(|| source(opener));
+        // Without a source, only the box that the menu names itself can show.
+        if opener.is_none() && menu.binding.command.is_none() {
+            return None;
+        }
+        let at = named.filter(shows).or(opener.filter(shows))?;
         Some(place(menu, grid.rect(at.rect), button))
     }
 

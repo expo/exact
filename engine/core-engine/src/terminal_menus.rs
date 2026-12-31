@@ -56,10 +56,14 @@ pub struct Binding {
     pub command: Option<Command>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Command {
     /// The node and the generation of what had the focus before.
     pub before: Option<(u32, u32)>,
+    /// The node and the generation of what was pressed to run the action.
+    pub by: Option<(u32, u32)>,
+    /// [`Menus::serial`] as it opened.
+    pub serial: u64,
 }
 
 #[derive(Default)]
@@ -341,7 +345,7 @@ impl TerminalCompanion {
                 .flatten()
                 .find_map(around),
             label: String::new(),
-            command: Some(Command { before: None }),
+            command: Some(Command::default()),
         })
     }
 
@@ -521,8 +525,13 @@ impl Menus {
     }
 
     /// Open the popover of an action, or move it to another source, and report whether the menu
-    /// stack changed.
-    pub fn show(&mut self, mut binding: Binding, manual: impl Fn(u32) -> bool) -> bool {
+    /// stack changed. `before` had the focus.
+    pub fn show(
+        &mut self,
+        mut binding: Binding,
+        mut before: Option<(u32, u32)>,
+        manual: impl Fn(u32) -> bool,
+    ) -> bool {
         if let Some(i) = self.stack.iter().position(|b| b.root == binding.root) {
             let open = &self.stack[i];
             // A popover cannot stand beside a part of itself or of one that it opened.
@@ -530,10 +539,14 @@ impl Menus {
             if within || [open.opener, open.root].contains(&binding.opener) {
                 return false;
             }
-            let before = open.returns();
-            binding.command = Some(Command { before });
+            before = open.returns();
             self.dismiss_branch(i);
         }
+        binding.command = Some(Command {
+            before,
+            by: None,
+            serial: self.serial + 1,
+        });
         self.activate_with(binding, manual)
     }
 
