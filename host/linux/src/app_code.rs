@@ -104,7 +104,7 @@ impl Drop for PendingMainClosure {
 }
 
 /// Late-bound per-session slot for the desktop UI-thread platform-handles hook (P12).
-type DesktopPlatformMainSlot = Arc<Mutex<Option<DesktopPlatformMainHook>>>;
+pub type DesktopPlatformMainSlot = Arc<Mutex<Option<DesktopPlatformMainHook>>>;
 
 struct DesktopPlatformMainBackend {
     slot: DesktopPlatformMainSlot,
@@ -407,6 +407,41 @@ impl Drop for CallSlot {
     }
 }
 
+/// Runs `f` on the attached desktop UI thread (GTK main loop or Win32 UI thread) with borrowed
+/// live platform handles, returning `None` if no window hook is attached or the window closed.
+pub fn query_platform_main<T: Send + 'static>(
+    slot: &DesktopPlatformMainSlot,
+    f: impl FnOnce(&abi::PlatformHandles) -> T + Send + 'static,
+) -> Option<T> {
+    let hook = slot.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    type Boxed<T> = (
+        Option<Box<dyn FnOnce(&abi::PlatformHandles) -> T + Send>>,
+        std::sync::mpsc::Sender<T>,
+    );
+    unsafe extern "C" fn run_fn<T: Send + 'static>(
+        data: *mut std::ffi::c_void,
+        handles: *const abi::PlatformHandles,
+    ) {
+        let mut boxed = unsafe { Box::from_raw(data.cast::<Boxed<T>>()) };
+        if let (Some(f), Some(h)) = (boxed.0.take(), unsafe { handles.as_ref() }) {
+            let _ = boxed.1.send(f(h));
+        }
+    }
+    unsafe extern "C" fn drop_fn<T: Send + 'static>(data: *mut std::ffi::c_void) {
+        drop(unsafe { Box::from_raw(data.cast::<Boxed<T>>()) });
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let payload: Box<Boxed<T>> = Box::new((Some(Box::new(f)), tx));
+    let raw = abi::MainClosureRaw {
+        run: run_fn::<T>,
+        drop_ctx: drop_fn::<T>,
+        user_data: Box::into_raw(payload).cast(),
+    };
+    let closure = unsafe { MainClosure::from_raw_abi(raw) };
+    hook(closure, Box::new(|_| {}));
+    rx.recv_timeout(std::time::Duration::from_secs(5)).ok()
+}
+
 /// Session-owned compiled app-code carrier shared by Linux and Windows.
 pub struct AppCode {
     libraries: Libraries<CallSlot>,
@@ -446,10 +481,11 @@ impl AppCode {
         http: bool,
         identity: impl Into<DesktopServiceConfig>,
     ) -> Result<Self, String> {
-        let cfg = identity.into();
+        let mut cfg = identity.into();
         let life_pusher = cfg.life_pusher.clone();
         let mailbox: Arc<Mutex<Weak<Mailbox>>> = Arc::default();
-        let platform_main: DesktopPlatformMainSlot = Arc::default();
+        let platform_main: DesktopPlatformMainSlot = cfg.platform_main.clone();
+        cfg.platform_main = platform_main.clone();
         let package_host: DesktopPackageSlot = Arc::default();
         let wake_target = mailbox.clone();
         let mut libraries = Libraries::new(move || {

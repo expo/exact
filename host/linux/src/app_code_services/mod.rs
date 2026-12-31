@@ -221,12 +221,24 @@ pub fn app_data_dir(identity: &AppIdentity) -> PathBuf {
 }
 
 /// Per-session desktop host configuration for Step 5d services.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct DesktopServiceConfig {
     pub identity: AppIdentity,
     pub exe_path: Option<PathBuf>,
     pub assets_dir: Option<PathBuf>,
     pub life_pusher: DesktopLifePusher,
+    pub platform_main: crate::app_code::DesktopPlatformMainSlot,
+}
+
+impl std::fmt::Debug for DesktopServiceConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesktopServiceConfig")
+            .field("identity", &self.identity)
+            .field("exe_path", &self.exe_path)
+            .field("assets_dir", &self.assets_dir)
+            .field("life_pusher", &self.life_pusher)
+            .finish()
+    }
 }
 
 impl DesktopServiceConfig {
@@ -242,6 +254,7 @@ impl DesktopServiceConfig {
             exe_path,
             assets_dir,
             life_pusher: DesktopLifePusher::new(),
+            platform_main: Arc::default(),
         }
     }
 
@@ -297,16 +310,20 @@ pub fn prepare_desktop_services(
     #[cfg(all(windows, feature = "app-code-secrets"))]
     let granted_secrets = {
         let data_dir = app_data_dir(&config.identity);
-        let store = Arc::new(windows_secrets::WindowsSecretStore::new(
+        let store = Arc::new(windows_secrets::WindowsSecretStore::new_with_platform(
             config.identity.id.clone(),
             config.identity.dev,
             data_dir.join("dpapi-secrets"),
+            config.platform_main.clone(),
         ));
-        let keys = Arc::new(windows_secrets::WindowsTpmKeyStore::new_in_dir(
-            config.identity.id.clone(),
-            config.identity.dev,
-            data_dir.join("tpm2"),
-        ));
+        let keys = Arc::new(
+            windows_secrets::WindowsTpmKeyStore::new_in_dir_with_platform(
+                config.identity.id.clone(),
+                config.identity.dev,
+                data_dir.join("tpm2"),
+                config.platform_main.clone(),
+            ),
+        );
         Arc::new(exact_service_secrets::native::GrantedSecrets::new(
             grants,
             std::collections::BTreeSet::new(),
