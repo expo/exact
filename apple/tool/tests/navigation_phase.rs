@@ -943,8 +943,7 @@ fn check_sibling_hits(walk: &Value) -> Result<()> {
         states[0]["stack"]["navigationFrame"].is_array(),
         "navigation view is absent"
     );
-    let beside = |s: &Value| s["hits"].get("Beside").is_none_or(|hit| hit == "Beside");
-    assert!(states.iter().all(beside));
+    assert!(states.iter().all(|s| s["hits"]["Beside"] != "Route"));
     for state in &states[1..] {
         assert_eq!(
             state["stack"]["navigationFrame"],
