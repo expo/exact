@@ -183,7 +183,6 @@ The app's log names each of these after `The uniform renderer leaves this out:`.
 
 - **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
 - **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
-- **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
 - **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.

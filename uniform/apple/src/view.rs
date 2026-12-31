@@ -1,11 +1,13 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
 use crate::{
+    courses::Courses,
     encoded::{Encoded, Raster},
     fonts::{Drawn, Fonts, drawn},
     layers::{Gpu, Layers},
 };
 use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
+use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, native};
 use exact_painted::{Part, Read};
 use exact_scene::{
     Effect, Gesture, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision, Site,
@@ -61,6 +63,8 @@ const GIVEN: usize = 1 << 20;
 
 /// How many of the views that the platform moves or animates have a drawing of their own.
 const MOVING: usize = 32;
+/// How long a press takes to come and to go, in seconds. The host scales the pressed view as long.
+const PRESS: f64 = 0.12;
 
 /// The number of the part that is the whole page, but for the parts beside it.
 pub const PAGE: u32 = 0;
@@ -84,6 +88,8 @@ struct Surface {
     moves: bool,
     /// Whether another window than the part's has the keyboard.
     idle: bool,
+    /// That page, while something that a state sets in it is on its way.
+    turning: Option<Page>,
     /// What views of their own show and what is in this part is over, in paint order: other parts, and
     /// nodes that the host shows itself.
     apart: Vec<u32>,
@@ -158,6 +164,7 @@ pub struct View {
     /// Whether the person asks for visible borders, which the cards of grouped lists get.
     bordered: bool,
     states: Vec<(State, u32)>,
+    courses: Courses,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
     /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
@@ -177,6 +184,7 @@ impl Surface {
             shown: None,
             moves: false,
             idle: false,
+            turning: None,
             apart: vec![],
             asked: HashSet::new(),
             placed: false,
@@ -354,6 +362,7 @@ impl View {
             lines: vec![],
             bordered: false,
             states: vec![],
+            courses: Courses::default(),
             said: HashSet::new(),
             moved: false,
         })
@@ -484,20 +493,52 @@ impl View {
         self.scene.item(node).map(|item| item.node.generation)
     }
 
-    /// Says whether an element is in a state. Whether that asks for a refresh.
-    pub fn state(&mut self, state: State, element: u32, on: bool) -> bool {
+    /// Says whether an element is in a state, and whether what that changes may take its time. Whether
+    /// that asks for a refresh.
+    pub fn state(&mut self, state: State, element: u32, on: bool, moves: bool) -> bool {
         let known = self.states.iter().position(|it| *it == (state, element));
         match known {
             None if on => self.states.push((state, element)),
             Some(at) if !on => _ = self.states.swap_remove(at),
             _ => return false,
         }
-        let mut looks = self.looks.iter();
-        let changes = looks.any(|look| (look.state, look.element) == (state, element));
+        let now = CACurrentMediaTime();
+        let mut changes = false;
+        let looks = self.looks.iter();
+        for look in looks.filter(|look| (look.state, look.element) == (state, element)) {
+            let timing = if moves { self.timing(look) } else { None };
+            self.courses.turn(look, on, timing, now);
+            changes = true;
+        }
         if changes {
             self.again();
         }
         changes
+    }
+
+    /// How what a look changes comes and goes. None is at once.
+    fn timing(&self, look: &Look) -> Option<Transition> {
+        if look.state == State::Held {
+            let timing = TimingFunction::Easing(Easing::EaseOut);
+            return Some(Transition::new(TransitionProperty::All, PRESS, timing));
+        }
+        let (row, _) = self.scene.row::<Transform>(look.node)?;
+        let timing = match look.other {
+            Other::Background(_) => row.background_timing,
+            Other::Opacity(_) => row.opacity_timing,
+            _ => return None,
+        };
+        let parameters = match timing.curve {
+            5 => [timing.stiffness, timing.damping, timing.mass, 0.],
+            _ => [timing.x1, timing.y1, timing.x2, timing.y2],
+        };
+        native::transition(
+            TransitionProperty::All,
+            timing.curve as i32,
+            timing.duration.into(),
+            timing.delay.into(),
+            parameters.map(f64::from),
+        )
     }
 
     pub fn fonts(&mut self, fonts: Fonts) {
@@ -750,6 +791,7 @@ impl View {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
         };
+        let mut page = surface.turning.take();
         if surface.moves
             || surface.lowered != Some((scheme, scale))
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
@@ -759,20 +801,32 @@ impl View {
             let course = self.vectors.course.get_mut();
             course.seek(CACurrentMediaTime(), is_still);
             let read = surface.read.as_ref();
-            let page = read.map(|(read, _)| self.page(read, shift, scheme, scale, surface.idle));
-            if let Some((page, refused)) = page {
-                surface.apart = page.apart.iter().map(|part| part.node).collect();
-                let shown = surface.tiles.show(&page.while_in(&self.states));
+            let lowered = read.map(|(read, _)| self.page(read, shift, scheme, scale, surface.idle));
+            page = lowered.map(|(page, refused)| {
                 refused.into_iter().for_each(|why| self.say(why));
-                if let Err(why) = shown {
-                    self.say(why);
-                }
-            }
+                page
+            });
             surface.lowered = Some((scheme, scale));
             surface.shown = Some(scheme);
             surface.moves = self.vectors.course.get_mut().moves();
         }
-        let moves = surface.moves;
+        if let Some(page) = page {
+            surface.apart = page.apart.iter().map(|part| part.node).collect();
+            let now = CACurrentMediaTime();
+            self.courses.settle(now);
+            let goes = |look: &Look| self.courses.by(look, now);
+            let mut looks = page.changes.iter().map(|change| &change.look);
+            let turns = looks.any(|look| goes(look).is_some());
+            surface.turning = turns.then(|| page.clone());
+            let by = |look: &Look| {
+                let is_in = || self.states.contains(&(look.state, look.element));
+                goes(look).unwrap_or_else(|| f32::from(u8::from(is_in())))
+            };
+            if let Err(why) = surface.tiles.show(&page.turned(by)) {
+                self.say(why);
+            }
+        }
+        let moves = surface.moves || surface.turning.is_some();
         self.surfaces.insert(top, surface);
         let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
         self.workers.give(GIVEN, |key, pixels| {
@@ -1139,6 +1193,82 @@ fn a_box_that_only_curves_its_corners_is_no_part() {
     let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
     view.apply(&scene).unwrap();
     assert_eq!(view.apart(), [2, 3]);
+}
+
+#[test]
+fn what_a_state_sets_takes_its_time() {
+    use exact_scene::{Item, Node, Producer, Side, Tables};
+    const SIDE: u32 = 20;
+    let mut scene = Tables::default();
+    for node in [1, 2] {
+        let node = Node {
+            node,
+            generation: 1,
+            width: SIDE as f32,
+            height: SIDE as f32,
+            ..Default::default()
+        };
+        scene.roots.push(node.node);
+        scene.items.push(Item {
+            node,
+            children: vec![],
+        });
+    }
+    let press = PressFeedback {
+        node: 1,
+        flags: press_flag::HAS_BG,
+        bg_light: 0xff,
+        ..Default::default()
+    };
+    PressFeedback::of_mut(&mut scene.sides).insert(1, (press, String::new()));
+    let mut moves = Transform {
+        node: 2,
+        scale: 1.,
+        scale_y: 1.,
+        ..Default::default()
+    };
+    // `transition: background-color 0.2s linear`
+    moves.background_timing.duration = 0.2;
+    Transform::of_mut(&mut scene.sides).insert(2, (moves, String::new()));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    let time = |state, other| {
+        let look = Look {
+            node: 2,
+            element: 2,
+            state,
+            other,
+        };
+        let timing = view.timing(&look).filter(Transition::starts);
+        timing.map_or(0., |timing| timing.duration as f32)
+    };
+    let ground = Other::Background([0xff; 2]);
+    assert_eq!(time(State::Over, ground), 0.2);
+    assert_eq!(time(State::Over, Other::Opacity(0.5)), 0.);
+    assert_eq!(time(State::Held, Other::Opacity(0.5)), PRESS as f32);
+    // The view asks for the next frame until the colour is there.
+    let refresh = |view: &mut View| {
+        let (size, space) = (
+            Size {
+                width: SIDE,
+                height: SIDE,
+            },
+            crate::display::srgb(),
+        );
+        let again = view.refresh(PAGE, size, 1., Scheme::Light, None, &space);
+        view.draw();
+        (again, view.surfaces[&PAGE].turning.is_some())
+    };
+    assert!(view.state(State::Held, 1, true, true));
+    let start = CACurrentMediaTime();
+    while let (again, true) = refresh(&mut view) {
+        assert!(matches!(again, Again::Next | Again::Moves));
+    }
+    let took = CACurrentMediaTime() - start;
+    assert!((PRESS - 0.01..PRESS + 1.).contains(&took), "{took} s");
+    assert!(view.state(State::Held, 1, false, false));
+    assert!(!refresh(&mut view).1, "a still press moves");
 }
 
 #[test]

@@ -72,6 +72,11 @@ extension UniformPages {
 
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { !host.retired && host.layer != nil }
 
+/// Whether the person asks for less motion.
+@MainActor var uniformIsStill: Bool {
+  NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+}
+
 @MainActor func uniformDrawings(_ host: SessionView) -> Data { macUniformDrawings() }
 
 /// The engine's font for a face and a size that its lines of glyphs name.

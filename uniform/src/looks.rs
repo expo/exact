@@ -174,7 +174,7 @@ fn playing(page: &Page, played: &[Look]) -> Vec<Look> {
 
 impl Page {
     fn shown(&self, states: &[(State, u32)], played: &[Look]) -> Self {
-        let mut page = self.clone().changed(states);
+        let mut page = self.clone().changed(|look| part(states, look));
         for look in played {
             let changes = self.changes.iter().filter(|change| change.look.alike(look));
             for Change { to, .. } in changes {
@@ -192,7 +192,7 @@ impl Page {
                     }
                     _ => continue,
                 };
-                page.change(to);
+                page.change(to, 1.);
             }
         }
         page.settled()
@@ -200,15 +200,23 @@ impl Page {
 
     /// The page while the elements in `states` are in those, and in no others from then on.
     pub fn while_in(self, states: &[(State, u32)]) -> Self {
-        self.changed(states).settled()
+        self.turned(|look| part(states, look))
     }
 
-    fn changed(mut self, states: &[(State, u32)]) -> Self {
+    /// The page with each change as far on its way as `by` says, from 0 to 1, and with no change from
+    /// then on.
+    pub fn turned(self, by: impl Fn(&Look) -> f32) -> Self {
+        self.changed(by).settled()
+    }
+
+    fn changed(mut self, by: impl Fn(&Look) -> f32) -> Self {
         let mut changes = std::mem::take(&mut self.changes);
-        changes.retain(|Change { look, .. }| states.contains(&(look.state, look.element)));
         changes.sort_by_key(|change| change.look.state);
-        for change in changes {
-            self.change(change.to);
+        for Change { look, to } in changes {
+            let by = by(&look).clamp(0., 1.);
+            if by > 0. {
+                self.change(to, by);
+            }
         }
         self
     }
@@ -218,17 +226,18 @@ impl Page {
         self
     }
 
-    fn change(&mut self, to: To) {
+    fn change(&mut self, to: To, by: f32) {
+        let turn = |colour: &mut [u8; 4], to| *colour = mixed(*colour, to, by);
         match to {
             To::Colour(items, to) => {
                 for item in &mut self.items[items] {
                     match item {
-                        Item::Quad(index) => self.quads[*index as usize].colour = to,
-                        Item::Glyph(glyph) => glyph.colour = to,
-                        Item::Outlined(outlined) => outlined.colour = to,
+                        Item::Quad(index) => turn(&mut self.quads[*index as usize].colour, to),
+                        Item::Glyph(glyph) => turn(&mut glyph.colour, to),
+                        Item::Outlined(outlined) => turn(&mut outlined.colour, to),
                         Item::Image(index) => {
                             if let Some(tint) = &mut self.images[*index as usize].tint {
-                                *tint = to;
+                                turn(tint, to);
                             }
                         }
                         // What a state changes is not kept as letters.
@@ -243,11 +252,35 @@ impl Page {
             To::Sides(border, sides, to) => {
                 let colours = self.borders[border].colours.iter_mut().enumerate();
                 let set = colours.filter(|(side, _)| sides >> side & 1 != 0);
-                set.for_each(|(_, colour)| *colour = to);
+                set.for_each(|(_, colour)| turn(colour, to));
             }
-            To::Opacity(fade, to) => self.fades[fade].opacity = to,
+            To::Opacity(fade, to) => {
+                let opacity = &mut self.fades[fade].opacity;
+                *opacity = between(*opacity, to, by).round() as u8;
+            }
         }
     }
+}
+
+/// How far a look has come where nothing takes its time.
+fn part(states: &[(State, u32)], look: &Look) -> f32 {
+    f32::from(u8::from(states.contains(&(look.state, look.element))))
+}
+
+fn between(from: u8, to: u8, by: f32) -> f32 {
+    f32::from(from) + (f32::from(to) - f32::from(from)) * by
+}
+
+/// The colour that is `by` of the way between two that are not premultiplied. The way is through the
+/// premultiplied ones (CSS Color 4 §12.3), so a clear colour's red, green and blue have no part in it.
+fn mixed(from: [u8; 4], to: [u8; 4], by: f32) -> [u8; 4] {
+    let alpha = between(from[3], to[3], by);
+    let much = match alpha > 0. {
+        true => f32::from(to[3]) * by / alpha,
+        false => by,
+    };
+    let colour = |i: usize| between(from[i], to[i], much).round() as u8;
+    [colour(0), colour(1), colour(2), alpha.round() as u8]
 }
 
 #[cfg(test)]

@@ -77,6 +77,9 @@ extension UniformPages {
 
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { host.session != nil }
 
+/// Whether the person asks for less motion.
+@MainActor var uniformIsStill: Bool { UIAccessibility.isReduceMotionEnabled }
+
 @MainActor func uniformDrawings(_ host: SessionView) -> Data {
   #if VECTORS
     return (try? host.vectorData()) ?? Data()

@@ -3,6 +3,7 @@
 #![cfg(target_vendor = "apple")]
 #![allow(clippy::missing_safety_doc)] // `include/Uniform.h` says what a caller keeps to.
 
+mod courses;
 pub mod display;
 mod encoded;
 mod fonts;
@@ -214,13 +215,14 @@ pub unsafe extern "C" fn exact_uniform_state(
     state: u32,
     node: u32,
     on: bool,
+    moves: bool,
 ) -> bool {
     let state = match state {
         0 => State::Over,
         1 => State::Keyed,
         _ => State::Held,
     };
-    unsafe { held(view) }.state(state, node, on)
+    unsafe { held(view) }.state(state, node, on, moves)
 }
 
 #[unsafe(no_mangle)]

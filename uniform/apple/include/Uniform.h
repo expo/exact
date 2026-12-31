@@ -92,9 +92,10 @@ void exact_uniform_draw(void *view);
 // Lets the system have the memory that nothing on the screen needs. Returns whether to call it again
 // a little later.
 bool exact_uniform_tidy(void *view);
-// Says whether a node is under the pointer (`state` 0), has the keyboard's focus (1) or is pressed (2).
-// Whether that changes what the parts show, which then ask for a refresh.
-bool exact_uniform_state(void *view, uint32_t state, uint32_t node, bool on);
+// Says whether a node is under the pointer (`state` 0), has the keyboard's focus (1) or is pressed (2),
+// and whether what that changes may move there or is there at once. Returns whether it changes what the
+// parts show, which then ask for a refresh.
+bool exact_uniform_state(void *view, uint32_t state, uint32_t node, bool on, bool moves);
 
 // Lets the system have the memory of what shows too, while none of it is on a screen. Uses no GPU. The
 // next exact_uniform_refresh draws again what the system took.

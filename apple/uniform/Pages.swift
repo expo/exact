@@ -282,7 +282,7 @@ typealias UniformFont =
 
   /// The renderer paints the colours of the state. The host scales the view.
   func state(_ state: UniformState, _ node: UInt32, _ on: Bool, scales: Bool) {
-    let changes = exact_uniform_state(view, state.rawValue, node, on)
+    let changes = exact_uniform_state(view, state.rawValue, node, on, !uniformIsStill)
     let isLifted = lifted[node]?[state] == .infinity
     let lifts = on && scales && !isLifted
     if lifts {

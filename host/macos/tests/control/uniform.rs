@@ -340,6 +340,9 @@ component Page:
           opacity=0.5
       box width=100 height=40 background-color="#000000" opacity=0.5
       box position="absolute" left=150 top=0 width=40 height=40 background-color="light-dark(#0000ff, #00ff00)"
+      box testId="slow" position="absolute" left=150 top=50 width=40 height=40 background-color="#ffffff" transition="background-color 2s linear":
+        :hover:
+          background-color="#000000"
       button "Panel" testId="open" popovertarget="panel"
       column id="panel" popover="manual" width=180 height=80:
         button "Mute" testId="mute" press=flip

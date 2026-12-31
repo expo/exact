@@ -62,6 +62,15 @@ extension ExactMacAppDelegate {
     shows("let go", "blue", "white")
     host.updateHover(view("shy"))
     shows("beside it", "white", "green")
+    host.updateHover(view("slow"))
+    var ways: [CGFloat] = []
+    while ways.last ?? 1 > 0.1, Date() < deadline {
+      turn()
+      ways.append(pixel(170, 70).redComponent)
+    }
+    guard ways.contains(where: { (0.25..<0.75).contains($0) }), ways.last! < 0.1 else {
+      fatalError("a colour with a transition went by \(ways)")
+    }
     host.updateHover(nil)
     shows("at rest again", "white", "white")
     while isLifted(key), Date() < deadline { turn() }
