@@ -147,6 +147,14 @@ pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static s
         }
         Some(())
     });
+    // Visibility can fail the node check even when the list itself is valid.
+    // If the list fails, report its unsupported properties or timing instead.
+    if cfg!(exact_visibility_motion)
+        && refused.contains(&"visibility")
+        && !uikit_carries(plan, binding)
+    {
+        refused.retain(|name| *name != "visibility");
+    }
     if refused.is_empty() && timed {
         return drawing;
     }

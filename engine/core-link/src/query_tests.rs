@@ -424,3 +424,45 @@ fn android_checks_the_easing_of_cancelled_visibility_before_playing_a_slide() {
     assert!(crate::android_presenter_refusals(&plan)
         .any(|r| r.key == "host.android.transition.translate" && r.repair.contains("easing")));
 }
+
+#[test]
+fn apple_visibility_requires_a_closed_target_and_reports_bad_slide_timing() {
+    use exact_core_plan::{presentation::refused_transitions, BindingKey};
+    for (attributes, list, names) in [
+        ("", "\"visibility 0s 600ms\"", vec!["visibility"]),
+        (
+            "visibility=word",
+            "\"visibility 0s 600ms\"",
+            vec!["visibility"],
+        ),
+        (
+            "visibility=\"visible\"",
+            r#"(open ? "translate 600ms" : "translate 600ms 100ms, visibility 0s 600ms")"#,
+            vec![],
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component Drawer:
+  state word = "visible"
+  state open = true
+  action change:
+    open = !open
+    word = word + " "
+  view:
+    column {attributes} transition={list}:
+      button "Change" press=change
+"#
+        ))
+        .unwrap();
+        for emit in [crate::emit_uikit, crate::emit_appkit] {
+            let error = emit(&plan, false, false, true, false).unwrap_err();
+            assert!(error.contains("transition"), "{error}");
+        }
+        let binding = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_style(exact_core_plan::vocab::StyleId::Transition))
+            .unwrap();
+        assert_eq!(refused_transitions(&plan, &binding), names);
+    }
+}

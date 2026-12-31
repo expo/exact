@@ -49,8 +49,34 @@ pub(crate) fn timed_binding(p: &Plan, b: &BindingsRow) -> bool {
         && crate::binding_closed_values(p, b, |v| timing(&v).is_none().then_some(())).is_none()
 }
 
+pub(crate) fn timed_list(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
+    node_bindings(p, node)
+        .rfind(|b| b.is_style(StyleId::Transition))
+        .filter(|b| timed_binding(p, b))
+}
+
 pub fn timed(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| timed_binding(p, &b))
+    p.nodes.iter().any(|n| timed_list(p, &n).is_some())
+}
+
+/// A timed change needs one known target on a box the scene can hide.
+pub fn apple_transition(
+    p: &Plan,
+    node: &NodesRow,
+    binding: &BindingsRow,
+    projected: impl FnOnce() -> bool,
+) -> bool {
+    if !cfg!(exact_visibility_motion)
+        || !binding.is_style(StyleId::Transition)
+        || timed_list(p, node).is_none_or(|b| b.expr != binding.expr)
+    {
+        return true;
+    }
+    let mut own = node_bindings(p, node).filter(declaration);
+    own.next().is_some_and(|v| {
+        crate::binding_closed_values(p, &v, |value| word(value.as_str()?).map(|_| ())).is_some()
+    }) && own.next().is_none()
+        && projected()
 }
 
 /// Whether any binding of the plan sets it.

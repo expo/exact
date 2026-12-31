@@ -1238,17 +1238,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     });
                 }
             }
-            if apple && cfg!(exact_visibility_motion) && visibility::timed_binding(p, &b) {
-                let mut own = node_bindings(p, &n).filter(visibility::declaration);
-                let explicit = own.next().is_some_and(|v| {
-                    binding_closed_values(p, &v, |value| {
-                        visibility::word(value.as_str()?).map(|_| ())
-                    })
-                    .is_some()
-                });
-                if !explicit || own.next().is_some() || !apple_visibility(node_id) {
-                    mark(location, "value.style.transition", true);
-                }
+            if apple && !visibility::apple_transition(p, &n, &b, || apple_visibility(node_id)) {
+                mark(location, "value.style.transition", true);
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
