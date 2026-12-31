@@ -437,6 +437,10 @@ name = "kotlin_table_bench_emulator"
 path = "tests/kotlin_table_bench_emulator.rs"
 
 [[test]]
+name = "kotlin_phone_check_emulator"
+path = "tests/kotlin_phone_check_emulator.rs"
+
+[[test]]
 name = "phone_check_emulator"
 path = "tests/phone_check_emulator.rs"
 

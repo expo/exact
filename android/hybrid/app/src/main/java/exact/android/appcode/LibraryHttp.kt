@@ -59,7 +59,7 @@ internal object LibraryHttpNative {
 internal fun installLibraryHttp(handle: Long, context: Context) {
     val app = context.applicationContext
     LibraryHttpNative.install(handle, object : LibraryHttpFactory(app) {
-        override fun open(poolCtx: Long) = SettledPool(super.open(poolCtx), app::flushSettings)
+        override fun open(poolCtx: Long) = SettledPool(super.open(poolCtx)) { app.flushSettings() }
     })
 }
 

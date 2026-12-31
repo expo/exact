@@ -23,16 +23,20 @@ impl SwiftHooks {
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
         ibex_bytes: Option<&[u8]>,
+        compiled_sources: &BTreeSet<String>,
         launches: bool,
     ) -> Result<()> {
-        self.background_tasks = prepare_for_host(
+        let (tasks, compiled_only) = prepare_for_host(
             bundle_id,
             manifest,
             plan,
             ibex_bytes,
             !matches!(self.delivery, DeliveryHooks::None),
             self.app_code,
+            compiled_sources,
         )?;
+        self.background_tasks = tasks;
+        self.compiled_background_tasks = compiled_only;
         self.activity_presses = manifest
             .live_activities()?
             .into_iter()
@@ -52,7 +56,16 @@ pub(in crate::build) fn prepare(
     ibex_bytes: Option<&[u8]>,
     has_delivery: bool,
 ) -> Result<Vec<BackgroundTaskSpec>> {
-    prepare_for_host(bundle_id, manifest, plan, ibex_bytes, has_delivery, false)
+    prepare_for_host(
+        bundle_id,
+        manifest,
+        plan,
+        ibex_bytes,
+        has_delivery,
+        false,
+        &BTreeSet::new(),
+    )
+    .map(|(tasks, _)| tasks)
 }
 
 fn prepare_for_host(
@@ -62,14 +75,15 @@ fn prepare_for_host(
     ibex_bytes: Option<&[u8]>,
     has_delivery: bool,
     app_code: bool,
-) -> Result<Vec<BackgroundTaskSpec>> {
+    compiled_sources: &BTreeSet<String>,
+) -> Result<(Vec<BackgroundTaskSpec>, bool)> {
     let tasks = background_tasks_from_manifest(bundle_id, manifest).map_err(|e| e.to_string())?;
     let activities = manifest.live_activities()?;
     let presses: Vec<(&str, &str)> = activities
         .iter()
         .filter_map(|a| Some((a.kind.as_str(), a.press.as_deref()?)))
         .collect();
-    return_if!(tasks.is_empty() && presses.is_empty() => Ok(tasks));
+    return_if!(tasks.is_empty() && presses.is_empty() => Ok((tasks, false)));
     let what = if tasks.is_empty() {
         "`press` in live_activities"
     } else {
@@ -77,7 +91,10 @@ fn prepare_for_host(
     };
     reject_if!(has_delivery =>
         "{what} cannot be combined with over-the-air delivery; background handlers execute bundled bytecode only");
-    let compiled_only = app_code && ibex_bytes.is_none() && presses.is_empty();
+    let compiled_only = app_code
+        && presses.is_empty()
+        && !tasks.is_empty()
+        && (ibex_bytes.is_none() || tasks.iter().all(|t| compiled_sources.contains(&t.handler)));
     let bytes = if compiled_only {
         None
     } else {
@@ -138,7 +155,7 @@ fn prepare_for_host(
         exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &other_sources)
             .map_err(|e| format!("{what}: bundled `app.ibc` failed export verification: {e}"))?;
     }
-    Ok(tasks)
+    Ok((tasks, compiled_only))
 }
 
 /// Only a module that ran at launch can run a task of kind `module`.

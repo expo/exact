@@ -1154,14 +1154,27 @@ pub(super) fn link(
         hooks.icon_items = exact_apple_stamp::plist::ios_info_keys(&manifest.json)?
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
+        let compiled_sources: std::collections::BTreeSet<String> = if hooks.app_code {
+            app_code::sources(app_dir)
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
+        } else {
+            std::collections::BTreeSet::new()
+        };
         hooks.prepare_background(
             &identifier,
             &manifest,
             &plan,
             app_bytecode.as_deref(),
+            &compiled_sources,
             own.packages.launches(),
         )?;
-        if app_http && !hooks.background_tasks.is_empty() && hooks.ibex_carrier {
+        if app_http
+            && !hooks.background_tasks.is_empty()
+            && hooks.ibex_carrier
+            && !hooks.compiled_background_tasks
+        {
             header += http_links::WAKE_HTTP_HEADER;
             sources.swift(true, "background/WakeHTTP");
         }

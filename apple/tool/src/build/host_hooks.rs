@@ -474,7 +474,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::LIBRARY_SERVICES_STUB,
         );
         out.when(
-            library_services && (self.background_tasks.is_empty() || self.ibex_carrier),
+            library_services && !self.compiled_background_tasks,
             crate::build::LIBRARY_BG_OP_STUB,
         );
         if library_services {
@@ -607,7 +607,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             &self.activity_presses,
             self.background_calls,
             self.app_http,
-            self.app_code && !self.ibex_carrier,
+            self.compiled_background_tasks,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");
