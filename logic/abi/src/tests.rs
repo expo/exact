@@ -1266,3 +1266,26 @@ fn a_listener_and_a_byte_stream_are_refused_at_the_module_seam() {
         "a byte stream cannot cross the Rust module seam yet"
     );
 }
+
+#[test]
+fn unsent_round_trips_after_the_existing_outcome_tags() {
+    for (kind, tag) in [
+        (FailureKind::Network, 1),
+        (FailureKind::Refused, 2),
+        (FailureKind::Unsupported, 3),
+        (FailureKind::Aborted, 4),
+        (FailureKind::Timeout, 9),
+        (FailureKind::NotFound, 10),
+        (FailureKind::Unsent, 13),
+    ] {
+        let outcome = Outcome::Failed {
+            kind,
+            message: "not answered".into(),
+        };
+        let mut encoded = Writer::default();
+        encode_outcome(&mut encoded, &outcome);
+        let bytes = encoded.into_vec();
+        assert_eq!(bytes[0], tag);
+        assert_eq!(read_outcome(&mut Reader::new(&bytes)).unwrap(), outcome);
+    }
+}

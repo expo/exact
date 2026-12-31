@@ -1,6 +1,7 @@
 theme:
   surface="light-dark(#eeeeee, #111111)"
-  veil="light-dark(#00000066, #00000099)"
+  grid="-exact-platform-color(ios tintColor, macos systemTealColor, #ff00ff)"
+  veil="-exact-platform-color(ios named:Missing, macos named:Missing, light-dark(#00000066, #00000099))"
 style Editor:
   ::backdrop:
     background-color="veil"
@@ -11,9 +12,20 @@ component App:
   view:
     column width="100%" height="100%" background-color="#ffffff":
       view position="absolute" left=0 bottom=0 width="50%" height="30%" background-color="#000000"
-      column color-scheme=(dark ? "dark" : "light") padding=48 gap=24:
+      column color-scheme=(dark ? "dark" : "light") accent-color="light-dark(#118844, #aa3377)" padding=48 gap=24:
         button "Open" command="show-modal" commandfor="edit" testId="open"
         button "Blur" command="show-modal" commandfor="blur" testId="blur"
+        button "Board" command="show-modal" commandfor="board" testId="board"
+        button "Grid" command="show-modal" commandfor="grid" testId="grid"
+        dialog id="grid" aria-label="Grid" closedby="any" background-color="surface" width=220 height=160 padding=16 testId="grid-panel":
+          ::backdrop:
+            background-color="grid"
+          button "Flip" press=change testId="flip"
+        dialog id="board" aria-label="Board" closedby="any" background-color="surface" width=220 height=160 padding=16 testId="board-panel":
+          ::backdrop:
+            background-color="-exact-platform-color(ios systemTealColor, macos controlAccentColor, #ff00ff)"
+          button "Switch" press=change testId="switch"
+          button "Close board" command="close" commandfor="board"
         if dark:
           text "Night"
         dialog id="edit" class=Editor testId="editor" aria-label="Editor" closedby="any" background-color="surface" width=220 height=160 padding=16:

@@ -214,6 +214,9 @@ pub enum Provider {
     /// As `OriginScript`, for an app.ts that sends requests.
     #[cfg(feature = "script")]
     OriginScriptHttp,
+    /// As `OriginScript`, for an app.ts whose `dataActor` keeps a client.
+    #[cfg(feature = "data-actor")]
+    OriginScriptActor,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
@@ -485,8 +488,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     #[cfg(feature = "data-actor")]
-    if !app.data_actor.is_empty() && presenter != Provider::ScriptActor {
-        return Err("A Linux window keeps the client of `dataActor` only for an app whose app.ts answers every source. Remove `dataActor` from app.json for this Linux app.".into());
+    if !app.data_actor.is_empty() {
+        if !presenter.keeps_client() {
+            return Err("This Linux window has no place for the client of `dataActor`. Remove `dataActor` from app.json for this Linux app.".into());
+        }
+        script::names_sources(app, p)?;
     }
     streams::admit(app, presenter)?;
     if cfg!(not(feature = "wall-clock")) && clock(app, p) {
@@ -1150,6 +1156,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ScrollSnapType
                         | ScrollSnapAlign
                         | ScrollSnapStop
+                        | OverscrollBehaviorY
                         | FontWeight
                         | TextAlign
                         | TextColor

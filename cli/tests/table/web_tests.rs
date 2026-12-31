@@ -1179,7 +1179,7 @@ component App:
 fn screenshots_are_local_to_a_case_and_need_a_presenter() {
     let save = r#"remember screenshot "stage" at 96 88 size 120 40 as typed"#;
     let check = r#"expect screenshot "stage" at 96 88 size 120 40 matches typed"#;
-    let case = format!("test \"put\"\n  {save}\n  {check} within 2\n");
+    let case = format!("test \"put\"\n  {save}\n  {check} within 2 except 12.5%\n");
     let (out, _) = run(
         "exact test",
         &[
@@ -1197,16 +1197,23 @@ fn screenshots_are_local_to_a_case_and_need_a_presenter() {
         steps[0]["steps"],
         serde_json::json!([
             {"op":"remember-screenshot","target":"stage","rect":[96,88,120,40],"name":"typed","line":2},
-            {"op":"expect-screenshot","target":"stage","rect":[96,88,120,40],"name":"typed","within":2,"line":3}
+            {"op":"expect-screenshot","target":"stage","rect":[96,88,120,40],"name":"typed","within":2,"except":12.5,"line":3}
         ])
     );
     for bad in [
         format!("{case}test \"next\"\n  {check}\n"),
-        case.replace(check, save).replace(" within 2", ""),
+        case.replace(check, save)
+            .replace(" within 2 except 12.5%", ""),
         case.replace("96 88", "-1 88"),
         case.replace("120 40", "120 0"),
         case.replace("within 2", "within 256"),
         case.replace("within 2", "within 1.5"),
+        case.replace("12.5%", "100%"),
+        case.replace("12.5%", "-1%"),
+        case.replace("12.5%", "0.125%"),
+        case.replace("12.5%", "12"),
+        case.replace("12.5%", "12 %"),
+        case.replace("as typed", "as typed except 5%"),
         case.replacen("120 40", "40 120", 1),
     ] {
         assert!(contract::tests(&bad).is_err(), "{bad}");
