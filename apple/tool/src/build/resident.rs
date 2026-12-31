@@ -202,7 +202,7 @@ impl Resident {
             Failure::Admission(findings)
         })?;
         let manifest = if name.is_some() {
-            actor::check_preview(app, &manifest, "ios", &plan).map_err(Failure::check)?;
+            actor::check_preview(app, &manifest, &plan).map_err(Failure::check)?;
             preview_manifest(&map)?
         } else {
             manifest

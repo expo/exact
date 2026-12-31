@@ -372,11 +372,32 @@ fn compile_presentation(
     preview: Option<&str>,
 ) -> Result<PresentedApp, BuildError> {
     let resources = crate::resources::plan(app_dir, release).map_err(BuildError::Admission)?;
-    let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
+    let mut inputs = inputs;
+    let (plan, map, envelope, account) =
+        compile_mapped_app(preview, app_dir, inputs.as_deref_mut())?;
     let manifest = contract::Manifest::read(app_dir)?;
     if preview.is_some() {
-        exact_apple_tool::build::actor::check_preview(app_dir, &manifest, "macos", &plan)
+        let actor = manifest.data_actor();
+        if !actor.is_empty() {
+            let (full, sites, origin, _) = compile_mapped_app(None, app_dir, inputs)?;
+            let config = MacosAppConfig::load_mapped(app_dir, Some(&sites))?;
+            let provider = crate::calls::compile_mapped(
+                &full,
+                app_dir,
+                Some(&sites),
+                &config,
+                origin.is_some(),
+                release,
+                None,
+            )?;
+            exact_apple_tool::build::actor::check_sample(
+                "macos",
+                &plan,
+                &actor,
+                provider.ibc.as_deref(),
+            )
             .map_err(BuildError::Admission)?;
+        }
     }
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_build_plan(

@@ -1254,22 +1254,32 @@ fn preview_tasks() -> TempDir {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "builds the macOS and iOS preview hosts with EXACT_SIM"]
 fn apple_previews_build_the_offline_task_row() {
+    use exact_apple_tool::build::resident::Resident;
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
     let app = preview_tasks();
     let entry = app.path().join("app.contract");
     let report = contract::verify_previews_path_json(&entry, Some("Task row"), None).unwrap();
     assert_eq!(report["previews"][0]["a11y_tree"][0]["label"], "Buy apples");
-    for host in ["macos", "ios"] {
-        let mut args = ["dev", host, "--once", "--preview", "Task row"]
-            .map(String::from)
-            .to_vec();
-        if host == "ios" {
-            args.extend(["--sim".into(), std::env::var("EXACT_SIM").unwrap()]);
-        }
-        let built = exact_cli::run(&args, app.path());
-        assert_eq!(built.verdict, Verdict::Pass, "{host}: {}", said(&built));
+    let name = Some("Task row");
+    Resident::preflight_selection("rows", app.path(), name).unwrap();
+
+    // Native stamps require the Apple SDKs and a built simulator host.
+    if std::env::var_os("EXACT_SIM").is_none() {
+        return;
     }
+    let cache = TempDir::new().unwrap();
+    let mac = exact_macos::build::build_dev_selection(app.path(), cache.path(), None, None, name)
+        .unwrap();
+    let resources = mac.bundle.join("Contents/Resources");
+    assert!(resources.join("plan.bin").is_file());
+    assert!(!resources.join("app.ibc").exists());
+    let out = TempDir::new().unwrap();
+    let ios = Resident::launch_selection("rows", out.path(), app.path(), name).unwrap();
+    assert!(ios.bundle.join("hello.plan").is_file());
+    assert!(!ios.bundle.join("app.ibc").exists());
 }
 
 #[cfg(target_os = "macos")]
