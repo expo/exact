@@ -89,7 +89,7 @@ component Search:
         text "Search" role="heading" aria-level=1
 ```
 
-The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
+The screens of a stack share the `outlet`. Write `outlet` on its own. Put attributes such as `padding=20` on the box around it and place other content beside it. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
 The `column` around the `outlet` leaves room for the tab bar. On Android `Compose` opens in that column, with the tabs below it; `modal detents="large"` opens it as a sheet over them. In an app without tabs, put the `outlet` directly in `main` with `position="relative"` on `main`, as the example under [Grow a screen out of what was pressed](#grow-a-screen-out-of-what-was-pressed) does. `exact check` refuses a box between them (`lower-route-place`).
 
@@ -908,6 +908,15 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 
 ```text
 settings "/settings" modal detents="medium,large" Settings
+```
+
+On the web, declare a separate route for each sheet you want to stack. For example, push `"/note"` from Home, then `"/note/next"` from Note. Home and Note stay visible behind Next and keep their scroll positions. Only Next takes input. Back returns focus to Note.
+
+```text
+routes nav:
+  home "/" Home render=build:
+    note "/note" modal detents="large" Note render=build:
+      next "/note/next" modal detents="medium" Next render=build
 ```
 
 On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top, unless the bar is `clear` or `opaque`. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet's look depends on the iOS version:

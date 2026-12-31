@@ -161,3 +161,63 @@ fn a_discarded_position_read_does_not_widen_row_frames() {
     assert!(!crate::expr::indexed(&crate::plan::Plan::new(&plan)));
     assert!(!plan.is_code_materialized());
 }
+
+#[test]
+fn mapped_finds_visit_each_stock_item_at_most_once() {
+    let source = r#"type Row = {
+  code: string,
+  label: string,
+}
+component App:
+  state stock = [Row(code="a",label="one")]
+  state orders = [Row(code="a",label="other")]
+  derive labels = orders.map(o => match stock.find(r => r.code == o.code) { case some(r) => r.label, case none => "-" })
+  derive missing = orders.filter(o => !stock.some(r => r.code == o.code))
+  action pair:
+    orders = orders.map(o => stock.find(r => r.code == o.code) ?? o).concat(orders)
+  view:
+    column:
+      button("Pair", press=pair)
+      text labels.join("")
+      text missing.length.toString()
+"#;
+    let raw = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let lower = |body| crate::expr::expr(&plan, body).unwrap();
+    let labels = lower(plan.derives[0].body);
+    let missing = lower(plan.derives[1].body);
+    let pair = lower(plan.actions[0].body);
+    let limit = exact_plan::bytecode::MAX_LIST_STEPS;
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+function lookup(s0,s1) {{return {labels};}}
+function absent(s0,s1) {{return {missing};}}
+const stock=[["a","A"],["a","B"],["b","C"]], orders=[["b"],["a"],["c"],["b"]];
+let reads=0;
+for (const row of stock) {{
+    const code=row[0];
+    Object.defineProperty(row,0,{{get(){{reads++;return code}}}});
+}}
+if (lookup(stock,[]).length || reads || lookup(stock,[["a"]])[0]!=="A" || reads!==1)
+    throw Error("early");
+reads=0;
+if (lookup(stock,orders).join("")!=="CA-C" || reads!==3) throw Error("lookup "+reads);
+reads=0;
+if (absent(stock,orders).join("")!=="c" || reads!==3) throw Error("membership "+reads);
+if (lookup([["b","D"]],orders)[0]!=="D") throw Error("stale");
+function pair(s0,s1) {{let written; const write=(id,value)=>written=value; {pair} }}
+// One outer row, one charge per stock item and two rows for concat.
+const items=Array({limit}-3).fill(stock[0]);
+pair(items,[["a"]]);
+items.push(stock[0]);
+try {{pair(items,[["a"]]); throw Error("undercharged");}}
+catch(e) {{if(e.message!=="IterationLimit")throw e;}}
+"#,
+        helpers = plan
+            .facts
+            .expr_helpers
+            .get()
+            .definitions(&plan, false, false)
+            .unwrap()
+    ));
+}

@@ -705,6 +705,32 @@ prefix, method and `body`. You can change `answer`, `fail` and `prefer` between 
 | `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |
 | `fail secret "<name>" as unavailable` | Fails the next `exact:secrets` operation on a name that `secret.keep` declares, with `SecretUnavailable`, and keeps the stored value. If the app makes none, the test fails. | `fail secret "totp.entries" as unavailable` |
 
+### Steps for some platforms
+
+Indent steps under `on` and a list of platforms to run them there only. The names are those of a
+`test` line. Use such a block inside a test, or above the tests for launch lines that they share:
+
+```contract-test
+on macos
+  answer call "saveWord" with {"ok":true}
+
+test "Edit a word":
+  tap "save"
+  on macos, ios
+    expect text "status" == "Saved"
+  expect text "title" == "Tokyo"
+```
+
+`exact test --target macos` runs the steps for `macos`. Without `--target`, `exact test` runs those
+for `web`. `exact test ios`, `exact test web` and `exact test windows` run those of their platform.
+A block for other platforms is skipped, and its calls are not checked against the app.
+With `--json`, `skipped` gives the line of each skipped step and the platforms of its block.
+
+A block names only platforms that its test runs on. Blocks do not nest, and a `perf` block cannot
+hold one. The rules for launch lines apply on each platform by itself, so two blocks for different
+platforms can each give a `size`. A test's own launch line replaces the shared one only on the
+platforms that run it.
+
 ### Input, time and device steps
 
 Use `burst` when the next input must reach the app before a reply. Indent one or
