@@ -227,7 +227,7 @@ impl Script {
                     Command::Resume(key, next) => settled(waiting.resume(key, next, hosts)),
                     Command::Actor(now_ms, input) => {
                         let actor = actor.get_or_insert_with(Actor::new);
-                        Step::Turned(actor.run(carrier.app(), (now_ms, input), local.as_deref()))
+                        Step::Turned(actor.run(carrier.app(), (now_ms, input), hosts))
                     }
                 });
             }
@@ -511,7 +511,7 @@ impl Scripts {
         }
         self.loops.retain(|&key, (call, _)| {
             let live = live(call.ticket());
-            if !live {
+            if !live && !self.actor.calls.contains_key(&key) {
                 self.script.resume(key, Next::End);
                 self.cancelled.push(key);
             }
@@ -554,14 +554,28 @@ impl Scripts {
                     };
                     let call = call.clone();
                     if budget == 0 {
-                        self.script.resume(key, Next::End);
                         let reply = loops::endless(&call.issued.target, faults);
-                        self.finish(call, reply, faults);
+                        if matches!(next, Next::Actor(..)) {
+                            self.settle(key, reply, faults);
+                            self.reset_actor(faults);
+                        } else {
+                            self.script.resume(key, Next::End);
+                            self.finish(call, reply, faults);
+                        }
                         continue;
                     }
                     budget -= 1;
-                    self.script.resume(key, next);
-                    self.follow(call, door, faults);
+                    if let Next::Actor(op, reply) = next {
+                        let cause = Cause {
+                            call,
+                            refused: reply.is_err(),
+                            any_refused: Arc::default(),
+                        };
+                        self.turn(Some(cause), Input::Sample(op, reply), door, faults);
+                    } else {
+                        self.script.resume(key, next);
+                        self.follow(call, door, faults);
+                    }
                 }
                 Some(Job::Actor(cause, Input::Read(key, reader))) => {
                     if budget == 0 {
@@ -616,6 +630,8 @@ impl Scripts {
 
     /// Drop the requests of the actor, and fail the calls it has not started.
     fn end_actor(&mut self, faults: Option<&Faults>) {
+        self.loops
+            .retain(|key, _| !self.actor.calls.contains_key(key));
         self.actor.fetches.clear();
         self.actor.timer = None;
         self.actor.sockets = Sockets::default();
@@ -674,8 +690,13 @@ impl Scripts {
             let accepted = door.live(ticket) && door.publish(ticket, read);
             if accepted && !end && door.live(ticket) {
                 *slot = Some(reader.clone());
+                let reader_cause = Cause {
+                    call: call.clone(),
+                    refused: false,
+                    any_refused: Arc::default(),
+                };
                 self.queue
-                    .push_back(Job::Actor(cause.clone(), Input::Read(key, reader)));
+                    .push_back(Job::Actor(Some(reader_cause), Input::Read(key, reader)));
             } else {
                 if !end {
                     self.queue
@@ -685,6 +706,7 @@ impl Scripts {
                     self.settle(key, failed("dataActor", "Invalid iterator result"), faults);
                 } else {
                     self.actor.calls.remove(&key);
+                    self.loops.remove(&key);
                     self.cancelled.push(key);
                 }
             }
@@ -713,6 +735,19 @@ impl Scripts {
         let Some(cause) = cause else {
             return;
         };
+        if self.actor.calls.contains_key(&cause.call.key) {
+            for (op, ask) in turn.asks {
+                let call = &cause.call;
+                if let Ask::Open { source, args, .. } = &ask {
+                    door.reads(call.ticket(), source.clone(), args.clone());
+                }
+                let (_, streams) = self
+                    .loops
+                    .entry(call.key)
+                    .or_insert_with(|| (call.clone(), Loops::default()));
+                streams.ask(ask, Some(op), door.now_ms(), faults);
+            }
+        }
         // Its modules answer after the calls that already wait, as on a device.
         for (operation, request) in turn.operations {
             let input = Input::Operation(operation, request);
@@ -816,6 +851,17 @@ impl Scripts {
                     }
                 }
                 Step::Opens(path, reply) => open(&path, reply, faults),
+                Step::Replied(Reply::Called(Ok(_)))
+                    if self
+                        .loops
+                        .get(&call.key)
+                        .is_some_and(|(_, streams)| streams.shows) =>
+                {
+                    self.loops.remove(&call.key);
+                    door.publish(call.ticket(), ActorRead::End);
+                    self.cancelled.push(call.key);
+                    return;
+                }
                 Step::Replied(reply) => return self.finish(call, reply, faults),
                 Step::Paused(pause) => return self.pause(call, pause, door, faults),
                 Step::Turned(_) | Step::Fetched(_) => unreachable!("a function runs"),
@@ -838,7 +884,7 @@ impl Scripts {
             if let Ask::Open { source, args, .. } = &ask {
                 door.reads(ticket, source.clone(), args.clone());
             }
-            streams.ask(ask, door.now_ms(), faults);
+            streams.ask(ask, None, door.now_ms(), faults);
         }
         let Some(value) = value else {
             return;

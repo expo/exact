@@ -9,12 +9,27 @@ use exact_apple_session::{
         exact_mac_calls_close, exact_mac_calls_idle, exact_mac_calls_pump, exact_mac_calls_start,
     },
 };
-use exact_engine_api::Acknowledgement;
+use exact_engine_api::{Acknowledgement, Engine};
 use exact_plan::{builder::PlanBuilder, TypeKind};
 use std::{ffi::c_void, ptr::null_mut, sync::mpsc, time::Duration};
 
 #[test]
 fn one_module_sample_per_pull_and_one_page_update_per_yield() {
+    read(false, false);
+}
+
+#[test]
+fn an_end_does_not_repeat_the_last_yield() {
+    read(true, false);
+}
+
+#[test]
+fn a_provider_can_end_between_reads() {
+    read(true, true);
+    read(false, true);
+}
+
+fn read(success: bool, early: bool) {
     let mut builder = PlanBuilder::from_plan(
         contract::compile(
             r#"
@@ -56,7 +71,9 @@ component App:
         export async function* read() {
             const stream = __exact_turn_host("@stream local/workspace#frames", "{}");
             while (true) {
-                yield 2 * await wait();
+                const value = await wait();
+                if (value === undefined) return;
+                yield 2 * value;
                 __exact_turn_host("@next", stream);
             }
         }
@@ -129,19 +146,31 @@ component App:
             !publish(&mut session),
             "no second value before the next pull"
         );
+        if early && n == 3 {
+            unsafe { exact_app_modules_reply(raw(&mut session), id, success, null_mut(), 0) };
+        }
         assert!(pump(&mut session).is_empty());
         show(&mut session, &format!("Read {}", 2 * n));
-        assert_eq!(pump(&mut session), [(id, vec![])]);
+        if early && n == 3 {
+            assert!(pump(&mut session).is_empty());
+        } else {
+            assert_eq!(pump(&mut session), [(id, vec![])]);
+        }
         assert!(
             unsafe { exact_mac_calls_idle(worker) },
             "a subscription must not block a save"
         );
     }
-    unsafe {
-        exact_app_modules_reply(raw(&mut session), id, false, null_mut(), 0);
+    let turns = session.engine().unwrap().next_turn_index();
+    if !early {
+        unsafe { exact_app_modules_reply(raw(&mut session), id, success, null_mut(), 0) };
     }
     assert!(pump(&mut session).is_empty());
-    show(&mut session, "disconnected");
+    if success {
+        assert_eq!(session.engine().unwrap().next_turn_index(), turns);
+    } else {
+        show(&mut session, "disconnected");
+    }
     assert!(unsafe { exact_mac_calls_idle(worker) });
     unsafe { exact_mac_calls_close(worker) };
 }

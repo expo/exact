@@ -4600,8 +4600,7 @@ component App:
 
 On iOS, macOS, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. On iOS and macOS, use a standalone app without collections
-or `dataActor`.
+Contract cannot hold. On iOS and macOS, use a standalone app without collections.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
 in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.
@@ -4764,6 +4763,23 @@ component App:
 The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
 When the resource closes or its arguments change, its streams close too.
+
+In a standalone macOS app or iOS development app without collections, the
+reader can share TypeScript state with other calls. For the example above,
+add `dataActor` to `app.json` and list the functions that share the state.
+
+```json
+{
+  "app": { "id": "dev.exact.link", "name": "Link" },
+  "packages": ["local/link"],
+  "dataActor": { "scope": "session-reset", "sources": ["received"] }
+}
+```
+
+Each call to `received` opens its own subscription. Keep the connection in
+the Rust provider and use `sender.on_close` to unsubscribe just that reader.
+On sign-out, reset navigation to discard the shared state and close all its
+subscriptions. Closing the window also ends the session.
 
 On the web, Exact aborts the module read before it calls `return()` on the iterator.
 Use `finally` for cleanup in `app.ts`. If the generator awaits something else,

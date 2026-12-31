@@ -103,9 +103,7 @@ fn app(page: &str, script: &str, module: &str) -> tempfile::TempDir {
 #[test]
 fn a_page_shows_each_value_of_a_loop_at_its_time() {
     let dir = app(PAGE, SCRIPT, MODULE);
-    passes(
-        dir.path(),
-        r#"test "Three packets":
+    let suite = r#"test "Three packets":
   answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}, at 100 {"room":"birds","body":"Aw=="}, at 200 {"room":"birds","body":""}]
   expect text "size" == "3 birds 0,1,2"
   expect text "status" == "current"
@@ -158,8 +156,15 @@ test "A function that answers once":
   clock +1
   expect text "counted" == "4"
   expect sent packets times == 2
-"#,
-    );
+"#;
+    passes(dir.path(), suite);
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.link","name":"Link"},"packages":["local/link"],
+            "dataActor":{"scope":"session-reset","sources":["received","whole"]}}"#,
+    )
+    .unwrap();
+    passes(dir.path(), suite);
 }
 
 #[test]
@@ -176,7 +181,23 @@ fn the_guides_example_shows_three_packets() {
         &block(example, "ts"),
         &block(section("Read a stream in `app.ts`"), "text"),
     );
-    passes(dir.path(), &block(example, "contract-test"));
+    let suite = block(example, "contract-test");
+    passes(dir.path(), &suite);
+    fs::write(dir.path().join("app.json"), block(example, "json")).unwrap();
+    passes(dir.path(), &suite);
+    let page = block(example, "contract");
+    let collection = format!(
+        r#"type Note = {{ id: string, title: string }}
+collection notes: Note key id origin:
+  order (id)
+{page}      list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#
+    );
+    fs::write(dir.path().join("app.contract"), collection).unwrap();
+    passes(dir.path(), &suite);
 }
 
 #[test]

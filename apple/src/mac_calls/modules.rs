@@ -146,6 +146,11 @@ impl Jobs {
 
     fn resume(&mut self, capability: Ticket, mut job: LocalCall, answers: &mut Answers) {
         if let Some(reply) = job.take_reply() {
+            #[cfg(feature = "script-streams")]
+            if job.has_yielded() && matches!(reply, super::Reply::Called(Ok(_))) {
+                self.publish(capability, 0, Vec::new());
+                return;
+            }
             answers.push((capability, reply));
             return;
         }
@@ -166,18 +171,24 @@ impl Jobs {
         }
         #[cfg(feature = "script-streams")]
         if let Some((sequence, value)) = job.take_value() {
-            let _ = self.dispatch.send(Dispatch {
-                #[cfg(feature = "data-actor")]
-                actor: None,
-                capability: capability.clone(),
-                request: exact_js_ibex::LocalRequest {
-                    id: sequence,
-                    package: String::new(),
-                    operation: crate::app_modules::YIELD.into(),
-                    args: value,
-                },
-            });
+            self.publish(capability.clone(), sequence, value);
         }
         self.live.insert(ticket, (capability, job));
+    }
+
+    /// Sequence zero ends a nonempty iterator without publishing the last value again.
+    #[cfg(feature = "script-streams")]
+    fn publish(&self, capability: Ticket, sequence: u64, value: Vec<u8>) {
+        let _ = self.dispatch.send(Dispatch {
+            #[cfg(feature = "data-actor")]
+            actor: None,
+            capability,
+            request: exact_js_ibex::LocalRequest {
+                id: sequence,
+                package: String::new(),
+                operation: crate::app_modules::YIELD.into(),
+                args: value,
+            },
+        });
     }
 }

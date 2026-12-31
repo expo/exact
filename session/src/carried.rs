@@ -1131,16 +1131,11 @@ fn script(
     }
     let table = faults.cloned();
     let streams = crate::scripts::loops::streams(plan);
-    let readable: std::collections::HashSet<_> = streams.keys().cloned().collect();
     let local = (!names.is_empty() || !streams.is_empty()).then(|| {
         Box::new(move |request: exact_js_ibex::LocalRequest| {
             let key = (request.package, request.operation);
             let name = names.get(&key).ok_or_else(|| {
-                let why = match readable.contains(&key) {
-                    true => "a function that dataActor names cannot read a module's stream",
-                    false => "undeclared local operation",
-                };
-                CallFailure::new(CallFailureKind::UnknownSource, why)
+                CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
             })?;
             if let Some(table) = &table {
                 if let Some(reply) = table.lock().local_reply(name, native.is_some()) {
