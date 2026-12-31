@@ -892,9 +892,9 @@ pub(super) fn project<const MOTION: bool>(
             use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
             let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
             match role {
-                Role::Toolbar | Role::Grid if own().contains(&node) => None,
+                Role::Toolbar | Role::Grid | Role::Radiogroup if own().contains(&node) => None,
                 Role::Toolbar if authored.state & state::VERTICAL != 0 => Some(Column),
-                Role::Toolbar => Some(Row),
+                Role::Toolbar | Role::Radiogroup => Some(Row),
                 Role::Grid => Some(Grid),
                 _ => None,
             }

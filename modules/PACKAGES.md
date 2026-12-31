@@ -3533,7 +3533,7 @@ and on an ordinary tap.
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
 | [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android, Linux, Windows and web | The person activates a local reminder without a destination |
-| [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
+| [`pushmessage`](#register-for-push) | Standalone iOS with one window | A silent push or a push button reply arrives, even before a window opens |
 
 #### Hear a reminder tap
 
@@ -3847,19 +3847,18 @@ Omit the alert, badge and sound.
 ```
 
 `e.data` is the JSON text of `data`, here `{"visitor":"arrived"}`. A missing
-value gives the text `null`. The action runs without user activation. If iOS
-starts the app in the background, the first window takes over the same session
-and shows the updated state.
+value gives the text `null`. For a silent push, `e.action` is empty. The action
+runs without user activation. If iOS starts the app in the background,
+the first window takes over the same session and shows the updated state.
 
 Use a declared HTTP source to send a request before the window opens. The
 [example app](packages/notifications/tests/wake/app.contract) queues a POST
 to a local server for each delivery. Exact waits up to 25 seconds for the
-sends issued by the push action, including time spent in the queue, before
-answering iOS. A mutation sent by that action can update state in `then`
-or `on failed`. Those handlers run after the push action returns, so Exact
-refuses further sends from them. Start each request in the push action or
-wait for a window. Keep sends to `app.ts` in a window action because the
-worker starts with the window.
+push action's sends, including time in the queue and any sends that start
+in `then` or `on failed`. All share the original deadline. At the deadline
+Exact reports failure to iOS and keeps changes already made. A late reply
+can still update the session. Keep sends to `app.ts` in a window action
+because the worker starts with the window.
 Delivery is best effort, so refresh when the app opens too.
 
 #### Exchange a native token for an Expo push token
@@ -3919,8 +3918,7 @@ token changes.
 
 On iOS and Android a push can carry buttons, such as Accept and Refuse, that
 answer without opening the app. A press sends one POST from native code, also
-with the app closed. No app code runs. Declare the address, the login and the
-buttons in `app.json`:
+with the app closed. Declare the address, login and buttons in `app.json`.
 
 ```json
 "notification_actions": {
@@ -3994,6 +3992,33 @@ notification.
 `unconfirmed` also shows when no login is stored, and then nothing is sent. After a lost
 reply the service may have stored the answer, so do not write that it was not
 sent. The host does not try again. A tap on either notification opens `navigate`.
+
+In a standalone iOS app with one window, you can also update the app
+before the window opens. Use the [background push settings](#register-for-push)
+and add the following binding to the root of the
+[two-button example](packages/notifications/tests/push-answer/app.contract).
+
+```contract
+use pushmessage, PushMessage, PushSubscription, subscribePush from "@exact/notifications"
+
+component App:
+  state lastAnswer = ""
+  action receive(e: PushMessage):
+    lastAnswer = e.action + e.data
+  view:
+    main pushmessage=receive width="100%" height="100%":
+      text lastAnswer
+      outlet
+```
+
+For Accept, `e.action` is `accept`. Send the reply as UTF-8 JSON. The field
+`e.data` holds the reply, including any extra fields such as the request ID, or the text
+`null` for 204. A refusal with a message also reaches the action. Use the
+reply to decide what changed. When the notice says `unconfirmed`, no
+action runs. The 25 seconds start at the press and include the native POST.
+If iOS ends the background task sooner, Exact stops waiting and keeps
+changes already made. Rebuild apps that used the data-only `PushMessage`
+before publishing an update that requires `action`.
 
 Your service has four things to do:
 

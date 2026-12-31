@@ -1736,7 +1736,7 @@ The compiler also refuses unsupported SVG tags (`textPath`, `feImage`, `hatch`, 
 An attribute is a CSS property (`padding`, `font-size`), an HTML or ARIA attribute (`href`, `aria-label`), an [event](#events), or one of Exact's own. Exact's own names start with `-exact-`, use camel case (such as `testId`), or use hyphenated names (such as `estimated-item-height` and `reach-margin`).
 
 - A length without a unit is in pixels: `padding=12`.
-- `position` takes `"static"`, `"relative"`, `"absolute"`, `"sticky"` or, on the web and Linux, [`"fixed"`](styles.md#pin-a-header-or-button-to-the-window).
+- `position` takes `"static"`, `"relative"`, `"absolute"`, `"sticky"` ([each native host holds only some boxes](motion.md#keep-the-first-column-and-the-header-in-sight)) or, on the web and Linux, [`"fixed"`](styles.md#pin-a-header-or-button-to-the-window).
 - `data-` attributes need an entry in the `data` list of [app.json](../../@main/contract/reference/APP-JSON.md).
 - A few attributes belong to one platform and carry its name, such as `apple.allowsMagnification` on an `iframe`.
 

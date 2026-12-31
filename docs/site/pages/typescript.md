@@ -167,7 +167,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Reading an HTTP response in parts with `exact:fetch` requires an app without a collection.
+For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Use [`exact:fetch`](#read-a-reply-as-it-arrives) to read an HTTP response in parts.
 
 The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -747,33 +747,66 @@ Pass `betterAuth` to `convexAccount`, and add `net.fetch https://happy-animal-12
 
 In a standalone iOS or macOS development app, a source that `dataActor` names can import `fetch` from `exact:fetch`. Its promise settles when the headers of the final response arrive, and the source then reads the body in parts. Use it for a chat reply that a server sends word by word.
 
-This example keeps the text so far in the module. Name both `ask` and `soFar` in `dataActor.sources`:
+Name `answer` in `dataActor.sources`. This source sends the question once and returns the text so far after each read. Each conversation has its own reader.
 
 ```ts
 import { fetch } from "exact:fetch"
 
 export const grants = "net.fetch https://api.example.test"
-let text = ""
 
-export async function ask(question: string): Promise<string> {
-  text = ""
-  const reply = await fetch("https://api.example.test/chat", { method: "POST", body: question })
-  if (reply.status !== 200) {
-    await reply.body.cancel()
-    throw new Error(`Status ${reply.status}`)
-  }
+export function answer(question: string): AsyncIterator<string> {
+  const pending = fetch("https://api.example.test/chat", {
+    method: "POST", body: question
+  }).then(async reply => {
+    if (reply.status !== 200) {
+      await reply.body.cancel()
+      throw new Error(`Status ${reply.status}`)
+    }
+    return reply.body.getReader()
+  })
   const decoder = new TextDecoder()
-  for await (const chunk of reply.body) text += decoder.decode(chunk, { stream: true })
-  text += decoder.decode()
-  return text
-}
-
-export function soFar(): string {
-  return text
+  let text = ""
+  let ended = false
+  return {
+    async next() {
+      if (ended) return { done: true as const, value: undefined }
+      const reader = await pending.catch(error => {
+        if (!ended) throw error
+        return undefined
+      })
+      if (!reader) return { done: true as const, value: undefined }
+      const part = await reader.read()
+      if (part.done) {
+        ended = true
+        text += decoder.decode()
+      } else {
+        text += decoder.decode(part.value, { stream: true })
+      }
+      return { done: false as const, value: text }
+    },
+    async return() {
+      ended = true
+      const reader = await pending.catch(() => undefined)
+      if (reader) await reader.cancel()
+      return { done: true as const, value: undefined }
+    }
+  }
 }
 ```
 
-In this example, each call to `soFar` returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
+In an account app, put this resource on the page that shows the answer. Set `question` when the person sends it.
+
+```contract
+resource reply = answer(question) when account.state == "signed-in" && question != "" as shape string else empty()
+```
+
+Show `text reply`. In an app without a login, omit the account condition.
+
+Start the request in the source or in `next()`, before the first `await`, so the account host can cancel it even before headers arrive. Leaving the page or replacing the question calls `return()`, which cancels the reader even during a read. Signing out or switching accounts clears the actor.
+
+The host adds the bearer only at the issuer origin and stops a response that echoes it. The account door handles a 401 challenge before releasing the reply. If the final status is 401, the body is empty.
+
+Have the server flush each part and send `X-Content-Type-Options: nosniff`. A client or proxy can otherwise buffer small writes. A read can combine several writes or split one in two.
 
 - Each part is a `Uint8Array` of up to 64 KiB. `{ stream: true }` keeps a UTF-8 character that is split between two parts whole.
 - A body takes one reader. In place of `for await`, you can call `reply.body.getReader()`, then `read()` and `cancel()` on the reader.

@@ -710,6 +710,33 @@ component App:
           text(`Row ${r}`)
 ```
 
+On a page with a list, read a changing value only where you show it. Here the clock reads `ticks` above the grouped list. On each tick the engine updates that text and skips the bindings of all 240 rows. If each row shows the time too, each row needs an update.
+
+```contract
+routes nav:
+  home "/"
+  notfound render=build
+
+component App:
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+  task clock when true key=ticks:
+    after(1000, tick)
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column position="absolute" inset=0:
+          text `Updated ${ticks}s ago` testId="clock"
+          list height=400 listStyle="inset-grouped":
+            for g in range(40) key=g:
+              section:
+                header:
+                  text `Group ${g}`
+                for r in range(6) key=r:
+                  text `Item ${r}` testId=`item-${g}-${r}`
+```
+
 ## Components, providers and slots
 
 A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent. Give it the default `noop` if a use can leave it out.
@@ -1378,7 +1405,7 @@ component App:
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
 - For a list, give the resource only the items on screen. By default each one makes a request, even when it comes back into the list.
-- The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder.
+- The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On Linux, [a decoder in one of the app's modules](platforms/linux.md#show-heic-and-avif-photos) reads the formats that the computer cannot.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.

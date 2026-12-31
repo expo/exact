@@ -616,3 +616,28 @@ fn seeded_the_wheel_passes_a_scroller_on_its_last_stop() {
     send(&mut display, Wheel(20, 20, 60.));
     assert_eq!(down(&display), [60., 100.]);
 }
+
+#[test]
+fn scrollbar_width_changes_only_the_painted_thumb_on_both_axes() {
+    for (width, expected) in [("auto", 191..197), ("thin", 192..196), ("none", 0..0)] {
+        let mut display = open(&format!(
+            r##"component App:
+  view:
+    scroll width=200 height=200 overflow="scroll" scrollbar-width="{width}":
+      box width=1000 height=1000 background-color="#ff0000"
+"##
+        ));
+        let vertical = (188..200).filter(|&x| pixel(&display, x, 20) != 0xff0000);
+        let horizontal = (188..200).filter(|&y| pixel(&display, 20, y) != 0xff0000);
+        let ink = expected.collect::<Vec<_>>();
+        assert_eq!(vertical.collect::<Vec<_>>(), ink, "{width}");
+        assert_eq!(horizontal.collect::<Vec<_>>(), ink, "{width}");
+        if width != "none" {
+            // The unpainted edge still takes a drag.
+            send(&mut display, Down(188, 20));
+            send(&mut display, Move(188, 200));
+            assert_eq!(offsets(&display), (0., 800.));
+            send(&mut display, Up(188, 200));
+        }
+    }
+}

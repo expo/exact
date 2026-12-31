@@ -536,7 +536,7 @@ Sources in the same actor can await one shared request. If several requests get 
 
 To [follow a conversation](typescript.md#share-typescript-state-across-calls), return an async iterator from a resource source in `dataActor.sources`. The actor can wait for a timer or a WebSocket message between values. Grant the socket origin with `net.websocket` in `app.ts`. The host adds the bearer at the issuer origin and disconnects if a message echoes the token. Sign-out and account switches stop the timers, close the sockets and discard late messages. A token refresh keeps the subscriptions.
 
-Use `exact:http` for complete HTTP responses. Account actors cannot read HTTP responses incrementally with `exact:fetch`, call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
+Use `exact:http` for complete HTTP responses and [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives) for a chat reply that grows as it arrives. Account actors cannot call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
 
 Use `exact test --target ios` or `exact test --target macos` for a collection app with `dataActor`. Without a target, `exact test` refuses this combination.
 
@@ -653,7 +653,11 @@ only what anyone with the address may read.
 
 Start with `apps/notes/release`. Its `host.macos` block sets the minimum system version and window size. The app uses the same account partition, callback and provider as on iOS. Configure [UserInfo or identity fields](#what-the-token-endpoint-returns) for both sign-in and refresh.
 
-Run `exact check macos` in the app directory. Use plain fields with one `input` handler and a virtualized list. To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including gestures, dialogs and bundled bytecode. Leave out native stores and `delivery.json`. Use `app.ts` only with a single-window development [account actor](#keep-records-per-account).
+Run `exact check macos` in the app directory. Use one `input` handler per text field. Switches, checkboxes, selects, range inputs and list selection can bind to component state. To keep a choice across launches, write it to the account collection.
+
+Try the [settings example](../../@main/host/macos/tests/account/controls.contract) in a copy of `apps/notes/release`. Replace `app.contract` with the example and keep `app.json`. The example shares your existing notes. Sign in, turn on Alerts, choose Date, select Archive and press Save. This adds a note with your choices. Reopen the app to see it alongside your other notes. Signing in with a different account opens that account’s rows.
+
+To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including gestures, dialogs and bundled bytecode. Leave out native stores and `delivery.json`. Use `app.ts` only with a single-window development [account actor](#keep-records-per-account).
 
 Run one copy of the app. A second process launched with `open -n` shares the login and the account directory. Each account has a single writer. If the first copy has the collection open, the second cannot open it. Quit the first copy before reopening the app.
 
