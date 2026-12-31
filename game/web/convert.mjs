@@ -1,11 +1,11 @@
 // The page's part of conversion (LLP 1183.007 L6), fetched with a person's first GLB.
 const BYTES = GLB_BYTES, SECONDS = GLB_SECONDS;
 
-/** Converts a GLB until `turn` or `session` aborts. Each has a worker of its own, which ends with
- * it: a module keeps the most memory it has held. */
-export async function convert(glb, turn, session) {
+/** Converts a GLB and hands the file to `send`, unless `turn` or `session` aborts first. Each has a
+ * worker of its own, which ends with it: a module keeps the most memory it has held. */
+export async function convert(glb, turn, session, send) {
   const end = AbortSignal.any([turn, session]);
-  const why = () => turn.aborted ? turn.reason : Error('session closed; fix: open a new game');
+  const why = () => Error(turn.aborted ? 'another load or an unload took this place before the model was on the device' : 'session closed; fix: open a new game');
   if (end.aborted) throw why();
   if (glb.byteLength > BYTES) throw Error(`the file has ${glb.byteLength} bytes, and this page takes ${BYTES}; fix: choose a smaller file, or raise \`file_bytes\` under \`glb\` in page.mjs`);
   const worker = new Worker(new URL('./convert-worker.mjs', import.meta.url), { type: 'module' });
@@ -23,7 +23,9 @@ export async function convert(glb, turn, session) {
   };
   worker.postMessage(glb, [glb]);
   try {
-    return await promise;
+    const file = await promise;
+    if (end.aborted) throw why();
+    return send(file);
   } finally {
     clearTimeout(timer);
     worker.terminate();

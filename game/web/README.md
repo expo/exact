@@ -111,8 +111,8 @@ and gesture retries, 5 for device bindings, 17 for startup and frame pacing,
 pointer capture, 3 for text, 19 for render scale, 8 for optional pipeline
 hints, 12 for retiring a worker with pending requests, 7 for typed input
 refusals, 14 for capacity signals, 10 for multi-touch, 10 for optional half
-precision in game shaders, 73 for models that an app loads and 11 for a GLB
-that the page converts. The combined limit is 686 lines.
+precision in game shaders, 73 for models that an app loads and 9 for a GLB
+that the page converts. The combined limit is 684 lines.
 The build and embed tests read both the combined and shipped script
 limits from `runtimeCeilings`.
 
