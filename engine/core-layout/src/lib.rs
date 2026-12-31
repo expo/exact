@@ -55,7 +55,7 @@ mod versions;
 pub use drivers::*;
 pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
-    driver_block_with_inline,
+    driver_block_with_inline, Divide, LabelBreaks, DIVIDES_WORDS,
 };
 use job::DriverJob;
 #[cfg(test)]
@@ -879,7 +879,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let was_baseline = meta.style.align == exact_core::style_ir::Align::Baseline;
         let turned = meta.style.scrolls_left() != style.scrolls_left();
         let switched = self.is_tier2_text(kind, &meta.style) != self.is_tier2_text(kind, style);
-        let recased = meta.style.text_transform() != style.text_transform();
+        let recased = meta.style.text_transform() != style.text_transform()
+            || self.dividing(&meta.style).map(|(_, language)| language)
+                != self.dividing(style).map(|(_, language)| language);
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
                 || exact_core::style_ir::ANDROID_IMAGE_SIZES
@@ -937,7 +939,8 @@ impl LayoutDriver for CoreLayoutDriver {
         } else if remeasure {
             self.refresh_leaf(id, key);
         } else if recased {
-            // The solver of lines holds the text in its shown case.
+            // The solver of lines holds the text in its shown case, with the places where words
+            // may be divided.
             self.sync_slot_inline_text(id)?;
         } else {
             self.sync_inline_style(id, key, kind, style);

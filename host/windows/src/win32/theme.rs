@@ -1,5 +1,5 @@
 use super::{Input, Message, Sender, Targets, HWND};
-use std::sync::{atomic::Ordering, Weak};
+use std::sync::Weak;
 use windows::{
     core::{factory, Interface, Result},
     Foundation::TypedEventHandler,
@@ -33,8 +33,7 @@ pub fn app_dark_mode(settings: &UISettings) -> Option<bool> {
 }
 
 fn update(settings: &UISettings, targets: &Targets) -> bool {
-    let changed = app_dark_mode(settings)
-        .is_some_and(|dark| targets.dark.swap(dark, Ordering::AcqRel) != dark);
+    let changed = targets.dark.update(|| app_dark_mode(settings));
     #[cfg(feature = "appearance")]
     let changed = changed | targets.look.read_colours(Some(settings));
     changed

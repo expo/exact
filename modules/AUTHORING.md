@@ -232,10 +232,12 @@ call fails or the user declines.
   `send started = startFaceTracking()` with `mutation started as shape bool`.
   On Android, disable Start until the call finishes. The host rejects a
   second presentation while the first is pending. On iOS and macOS, starts that
-  overlap a permission request share its result.
+  overlap a permission request share its result. Cancelling a pending Swift
+  task withdraws only that call. If the last caller cancels before startup
+  finishes, the provider releases the camera. Call `stopFaceTracking()` when
+  leaving the avatar to stop capture for everyone.
   Starting again during capture returns true. Offer manual controls on
   unsupported devices or after denial.
-  Call `stopFaceTracking()` when leaving the avatar.
   After an interruption or failure, start again from a press.
 - Edit `modules/face-tracking/ios/Provider.swift` on iOS or
   `modules/face-tracking/macos/Provider.swift` on macOS. Give
@@ -254,7 +256,10 @@ call fails or the user declines.
   unwrapped `values` with `withUnsafeBytes(of:)`
   before returning. Use `time` for the frame timestamp in seconds.
   The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
-  the iOS `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
+  the iOS `FaceReader.locations` order, each from zero to one. ARKit supplies
+  all 52 weights on supported iOS devices. Android maps the 51 matching
+  MediaPipe scores to slots 0–50. Slot 51 (tongue out) stays zero on Android.
+  Slots 52–55 give the
   head rotation in ARKit world space on iOS and relative to the camera on macOS.
   Slots 56–59 and 60–63 give the left and right eye rotations relative to the
   head. Each quaternion is x, y, z, w.
@@ -263,9 +268,12 @@ call fails or the user declines.
   No sample passes through Contract.
 - On macOS, Vision tracks the largest face in the default camera feed.
   Use a camera that delivers an upright picture.
-  The provider estimates brow down (0–1), outer brow up (3–4), blink (8–9),
+  The provider estimates brow down (0–1), inner brow up (2),
+  outer brow up (3–4), blink (8–9),
   wide eyes (20–21), jaw opening (24), pucker (37) and mouth stretch (45–46).
-  For example, use `values[24]` for jaw opening and `values[8]` for left blink.
+  For example, use `values[2]` to raise the inner ends of both brows,
+  `values[24]` for jaw opening and `values[8]` for left blink. The two stretch
+  slots share one mouth width measurement.
   Other weights stay at zero and both eye rotations stay at identity.
   These estimates use landmark proportions and can vary by face and angle.
   The provider requests up to 60 frames a second where the camera allows it
