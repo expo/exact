@@ -94,14 +94,19 @@ impl Invocation {
 
     fn encode(&mut self, value: JsValue) -> Result<Vec<u8>, ReplyDecodeErr> {
         let vm = self.engine.pooled_vm.as_mut().unwrap();
-        encode_js_reply_to_plan_bytes(
+        let encoded = encode_js_reply_to_plan_bytes(
             vm,
             value,
             self.result.as_ref(),
             self.engine.config.memory_limit_bytes,
             #[cfg(debug_assertions)]
             None,
-        )
+        );
+        #[cfg(exact_skipped_lists)]
+        if let Some(shape) = &self.result {
+            exact_js_value::skipped::log(shape);
+        }
+        encoded
     }
 
     /// An answer of the wrong type goes to a host that reads streams as

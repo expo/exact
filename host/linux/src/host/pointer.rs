@@ -165,6 +165,15 @@ impl<
 
     /// A press already checked against the page or the system menu's live rows.
     pub(super) fn press_command(&mut self, node: u32, event: Event) -> Result<(), String> {
+        #[cfg(all(feature = "status-item", feature = "dialogs"))]
+        let (presser, serial) = (self.mount(node), self.menus.serial);
+        self.press_target(node, event)?;
+        #[cfg(all(feature = "status-item", feature = "dialogs"))]
+        self.note_presser(presser, serial);
+        Ok(())
+    }
+
+    fn press_target(&mut self, node: u32, event: Event) -> Result<(), String> {
         let meta = self.companion.nodes.get(&node);
         #[cfg(feature = "toggles")]
         if matches!(
@@ -353,6 +362,10 @@ impl<
             }
         }
         self.pressed = None;
+        #[cfg(feature = "dialogs")]
+        if let Some(dialogs) = &mut self.dialogs {
+            dialogs.outside = None;
+        }
         self.click_canceled = false;
     }
 

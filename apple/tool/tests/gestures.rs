@@ -338,6 +338,7 @@ fn drag_test_on(
     let product = build::build_app_core_from(options, app, &source)?;
     let observer = concat!(
         include_str!("gestures/Drags.swift"),
+        include_str!("gestures/TouchDirections.swift"),
         include_str!("gestures/RowGrip.swift"),
         include_str!("gestures/ListModifiers.swift")
     )

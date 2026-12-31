@@ -820,6 +820,8 @@ impl Program {
             ("close" | "focus" | "hideWindow" | "requestFullscreen" | "exitFullscreen", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
+            #[cfg(feature = "tray")]
+            ("showPopover" | "togglePopover", 2) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
@@ -1049,6 +1051,9 @@ pub struct Message {
     popover: Option<win32::popover::Closed>,
     #[cfg(all(windows, feature = "authored-tests"))]
     request: Option<win32::observations::Request>,
+    /// How fast the pointer was at a release.
+    #[cfg(feature = "pointers")]
+    speed: [f32; 2],
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
@@ -1440,6 +1445,10 @@ impl<C: Sources> Display<C> {
 
     fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.view.accept_for::<C>(&message);
+        #[cfg(feature = "pointers")]
+        if matches!(input, Some(Input::MouseUp(..) | Input::Lift(..))) {
+            self.host.pointer_speed(message.speed);
+        }
         #[cfg(feature = "motion")]
         if let Some(motion) = &mut self.view.motion {
             motion.seen = message.frame;

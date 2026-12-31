@@ -37,9 +37,8 @@ class GrowingTextArea: SceneTextArea {
         return style.line_height_set == 0
           || (hints?.content_sizing == 1 && lineRoom(height) > 0 && fixedLine(height) == nil)
       }
-      editorFallback(
-        textLayoutManager,
-        (hints?.markdown ?? 0) == 0 && normal == true && normalLineHeight(font) != nil)
+      let fallback = (hints?.markdown ?? 0) == 0 && (normal ?? true)
+      editorFallback(textLayoutManager, fallback)
       resizeLinesToViewport(hints)
       if line != next {
         // TextKit places the caret and glyphs together when the first line moves by an inset.
@@ -52,6 +51,11 @@ class GrowingTextArea: SceneTextArea {
         let value = placeholderLabel.text ?? ""
         if next == nil { placeholderLabel.attributedText = nil }
         textInputSetPlaceholder(value, colour: placeholderLabel.textColor)
+      }
+      // With font leading enabled, TextKit shortens a line by its positive baseline offset.
+      let leadingEnabled = !fallback && (next?.height == nil || font.leading <= 0)
+      if textLayoutManager?.usesFontLeading != leadingEnabled {
+        textLayoutManager?.usesFontLeading = leadingEnabled
       }
     }
 

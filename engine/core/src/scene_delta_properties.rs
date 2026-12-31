@@ -536,9 +536,12 @@ impl Field {
         matches!(self, Self::Style(..) | Self::Border { .. })
     }
 
-    /// A refused text or lookup-name binding clears the value. Any other
-    /// binding refusal must abort the transaction.
     pub fn unsets_on_refusal(self) -> bool {
+        self.in_row_header() || self == Self::String(StringProperty::Href)
+    }
+
+    /// These two values live on Row, outside its vector of fields.
+    pub fn in_row_header(self) -> bool {
         matches!(self, Self::Text | Self::String(StringProperty::TestId))
     }
 

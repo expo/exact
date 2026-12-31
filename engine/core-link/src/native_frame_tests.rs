@@ -23,6 +23,48 @@ fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
 }
 
 #[test]
+fn automatic_document_navigation_requires_an_unconditional_veto() {
+    let source = r#"component App
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    last = e.navigationType
+  view
+    iframe "data:text/html,Hello" sandbox="" navigate=went -exact-navigation="all"
+"#;
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for host in ["iOS", "macOS", "Windows", "Linux"] {
+        let check = |s: &str| {
+            let plan = contract::compile(s).unwrap();
+            crate::reader::documents(
+                &plan,
+                app,
+                false,
+                host,
+                &[exact_plan::EventKind::Navigate],
+                None,
+            )
+        };
+        check(source).unwrap();
+        check(&source.replace(r#"sandbox="""#, r#"sandbox="allow-scripts""#)).unwrap();
+        for bad in [
+            source.replace(" navigate=went", ""),
+            source.replace("    preventDefault()\n", ""),
+            source.replace(
+                "preventDefault()",
+                "if e.url == last\n      preventDefault()",
+            ),
+        ] {
+            let error = check(&bad).unwrap_err();
+            assert!(
+                error.contains("-exact-navigation") && error.contains("preventDefault"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn android_frames_require_an_unconditional_veto_in_a_sandbox_or_tab() {
     let source = r#"component App
   state last = ""
@@ -40,13 +82,6 @@ fn android_frames_require_an_unconditional_veto_in_a_sandbox_or_tab() {
     };
     let all = |s: &str| s.replace("navigate=went", r#"navigate=went -exact-navigation="all""#);
     check(&all(&passive)).unwrap();
-    let opted = contract::compile(&all(&passive)).unwrap();
-    for host in ["iOS", "macOS", "Windows", "Linux"] {
-        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let events = &exact_core_plan::FRAME_EVENTS;
-        let error = crate::reader::documents(&opted, app, false, host, events, None).unwrap_err();
-        assert!(error.contains("-exact-navigation"), "{error}");
-    }
     check(&all(&vetoed)).unwrap();
     assert!(check(&all(source))
         .unwrap_err()

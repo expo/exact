@@ -247,7 +247,7 @@ fn a_collection_divider_resizes_the_signed_in_view() {
                 " split width=320 minPane=240 maxPane=400 minWidth=600",
             ),
             ("  action home:", actions),
-            ("      if !signedIn && !pending(signInAttempt):", panes),
+            ("      if !signedIn && !failed(account)", panes),
         ],
     );
     let mut app = App::signed_in(&world, Seed::None);
@@ -691,7 +691,10 @@ pub(crate) mod kept_secrets {
                     "  resource account =",
                     "  resource status = checkKey() as shape string else empty()\n",
                 ),
-                ("      if !signedIn && !pending", "      text status\n"),
+                (
+                    "      if !signedIn && !failed(account)",
+                    "      text status\n",
+                ),
             ],
         );
         let source = r#"import {read} from "exact:secrets";
@@ -808,10 +811,7 @@ fn sign_out_during_a_socket_turn_discards_the_unsent_messages() {
                 "  resource account =",
                 "  resource status = visit(draftText) as shape number else empty()\n",
             ),
-            (
-                "      if !signedIn && !pending",
-                "      text status.toString()\n",
-            ),
+            ("      if signedIn:", "      text status.toString()\n"),
         ],
     );
     let url = format!("ws://127.0.0.1:{}", world.port);

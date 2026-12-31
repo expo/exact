@@ -45,6 +45,7 @@ mod looks;
 mod mutation_failures;
 mod refusal;
 mod sheets;
+mod skipped;
 mod sources;
 mod timeouts;
 mod timers;
@@ -529,6 +530,8 @@ impl Plan {
         self.validate_base_semantics_in(&mut code)?;
         #[cfg(exact_send_keys)]
         self.validate_send_keys_in(&mut code)?;
+        #[cfg(exact_skipped_lists)]
+        self.validate_skipped_lists()?;
         #[cfg(exact_dials)]
         self.validate_dials()?;
         #[cfg(exact_surface_colors)]

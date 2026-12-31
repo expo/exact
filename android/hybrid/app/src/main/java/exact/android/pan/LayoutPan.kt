@@ -51,6 +51,9 @@ internal abstract class CanvasHitState {
     }
 
     internal var pans: ArrayList<PanTarget>? = null
+
+    /** A node of the hit has `-exact-pan-start="none"`, so no pan around it starts. */
+    internal var pansStop = false
     val hasPan get() = !pans.isNullOrEmpty()
 
     var panDown: MotionEvent? = null
@@ -72,7 +75,8 @@ internal fun includePan(
     hit: CanvasHitState, node: SceneNode, scrollCount: Int, x: Float, y: Float, height: Float,
 ) {
     val policy = node.motion?.policy ?: 0
-    if (policy and 4 != 0 && !node.isDisabled && !node.isPointerNone) {
+    if (stopsPan(policy)) hit.pansStop = true
+    if (!hit.pansStop && policy and 4 != 0 && !node.isDisabled && !node.isPointerNone) {
         if (policy ushr 10 != 0) {
             val w = node.shownWidth
             val m = hit.panAxes

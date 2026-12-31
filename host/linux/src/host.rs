@@ -72,6 +72,8 @@ mod mount;
 mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
+#[cfg(feature = "pointer-events")]
+mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
@@ -118,6 +120,8 @@ pub(crate) use window::WindowFacts;
 
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
+#[cfg(feature = "pointer-events")]
+pub use pan::{Pace, Place};
 #[cfg(feature = "slider")]
 pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
@@ -781,7 +785,7 @@ impl<
             }
             let called = !calls.is_empty();
             #[cfg(feature = "data-actor")]
-            let called = self.run_actor(&mut calls, streams && turn == 0) || called;
+            let called = self.run_actor(&mut calls, press, streams && turn == 0) || called;
             // No display of this host has a motion sensor.
             #[cfg(feature = "motion-answer")]
             let called = {
@@ -970,6 +974,10 @@ impl<
                     self.follow_dialogs();
                     if let Some(dialogs) = &mut self.dialogs {
                         dialogs.closed.clear();
+                    }
+                    #[cfg(feature = "status-item")]
+                    if self.tell_popovers()? {
+                        continue;
                     }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();

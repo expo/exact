@@ -1456,6 +1456,14 @@
         {"name": "min_pane", "codec": "u32"},
         {"name": "max_pane", "codec": "u32"}
       ]
+    },
+    {
+      "name": "skipped_lists", "format_extension": true,
+      "_comment": "LLP 1016.005 D5. A list whose unreadable items an answer leaves out: a record field, or the whole answer of a source. Exactly one is present. Fields come first, each group in id order.",
+      "fields": [
+        {"name": "field", "codec": "opt:fields"},
+        {"name": "source", "codec": "opt:sources"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
@@ -1611,7 +1619,8 @@
       "truncationchange",
       "pinch",
       "pinchrelease",
-      "-exact-detent-change"
+      "-exact-detent-change",
+      "pointerdowncapture"
     ]
   },
   "_opcodes": "The expression VM: a stack machine over values with a small locals stack (`BindLocal` pops into it, `LoadLocal` copies from it, `DropLocal` pops it) for names an inline `match` binds and the item and index a `Map`/`Filter` callback binds. Each opcode names its operand layout; the decoder validates framing and every index operand. `depth` operands count enclosing instance scopes (0 = innermost). Type inference guarantees stack discipline; the VM still traps, never UB.",

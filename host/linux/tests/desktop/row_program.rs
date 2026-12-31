@@ -690,6 +690,8 @@ fn assert_replay(make: fn() -> Host) {
                 commands: false,
                 #[cfg(feature = "commands")]
                 port: None,
+                #[cfg(feature = "app-code")]
+                platform_main: None,
                 input: sender,
                 events,
                 frames,

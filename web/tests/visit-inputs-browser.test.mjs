@@ -31,10 +31,16 @@ beforeAll(async () => {
   writeFileSync(join(guarded, 'app.contract'), open
     .replace(' Search\n', ' Search:\n    when signedIn else redirect home\n')
     .replace('component App:\n', 'component App:\n  state signedIn = true\n'));
+  // Two routes open the page, and the visit that it pushes is of the other one.
+  const shared = join(root, 'shared');
+  cpSync(join(fixtures, 'search'), shared, {recursive: true});
+  writeFileSync(join(shared, 'app.contract'), open
+    .replace(' Search\n', ' Search\n  find "/find" ?q: string = "" Search\n')
+    .replace('path("search", q=', 'path("find", q='));
   const live = join(root, 'live');
   cpSync(join(fixtures, 'search'), live, {recursive: true});
   writeFileSync(join(live, 'app.contract'), open.replace('?q={term}"\n', '?q={term}"\n  live\n'));
-  const folders = {private: app, guarded, live};
+  const folders = {private: app, guarded, shared, live};
   for (const app of ['search', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
   for (const [app, folder] of Object.entries(folders)) {
     for (const mode of modes) servers[`${app}/${mode}`] = publish(folder, app, mode);
@@ -170,6 +176,7 @@ const typeAndGoBack = async app => {
 };
 each('search', '/search', 'typing asks again for this visit only, and Back keeps its answer', typeAndGoBack);
 each('guarded', '/search', 'a guarded page asks with its own draft', typeAndGoBack);
+each('shared', '/search', 'two routes of one page keep their visits apart', typeAndGoBack);
 each('private', '/search', 'Back keeps a draft that history does not record', typeAndGoBack);
 
 each('search', '/search?q=plans', 'the first request reads the initial draft', async app => {

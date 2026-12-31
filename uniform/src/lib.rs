@@ -30,6 +30,7 @@ mod render;
 mod rest;
 mod rows;
 mod rules;
+mod run_boxes;
 mod runs;
 mod said;
 mod shade;

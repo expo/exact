@@ -976,7 +976,8 @@ struct Ctx<'a> {
 /// The outlet arm and the component that contains it. A subsection at the
 /// same region depth mounts once for the whole life of each matching visit.
 struct RouteVisit {
-    route: String,
+    /// The routes that share the arm.
+    routes: Vec<String>,
     entry: String,
     parent_instance: u32,
     depth: usize,
