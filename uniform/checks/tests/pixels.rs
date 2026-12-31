@@ -1176,11 +1176,14 @@ fn seeded_vector_a_pixel_to_the_right_is_refused() {
 fn seeded_run_with_its_own_background_is_refused() {
     let page = |style: &str| {
         let run = format!("        text \"b\"{style}\n");
-        page_list(&format!(
+        let (read, _) = page_list(&format!(
             "component Run:\n  view:\n    column:\n      text:\n        text \"a\"\n{run}"
         ))
+        .unwrap();
+        let named = read.display.iter().filter_map(|drawing| drawing.unread);
+        named.collect::<Vec<_>>()
     };
-    assert!(page("").is_ok());
-    let why = page(" background-color=\"#ff0000\"").unwrap_err();
-    assert!(why.contains("empty frame"), "{why}");
+    assert_eq!(page(""), [""; 0]);
+    let named = page(" background-color=\"#ff0000\"");
+    assert_eq!(named, [exact_painted::RUN]);
 }

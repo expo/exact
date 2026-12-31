@@ -3,10 +3,13 @@ use super::*;
 #[test]
 fn a_list_tracks_the_result_of_a_mode_test() {
     let raw = contract::compile(
-        r#"type Settings = { mode: string, stamp: number }
+        r#"type Settings = { mode: string, stamp: number, note: string? }
+type Panel = { settings: Settings, caption: string }
 component App:
   state mode = "small"
-  state settings = Settings(mode="small", stamp=0)
+  state settings = Settings(mode="small", stamp=0, note=none)
+  state tag: string? = none
+  state panel = Panel(settings=settings, caption="Home")
   derive detail = mode == "detail"
   derive plain = mode != "detail"
   derive large = mode == "large"
@@ -22,9 +25,22 @@ component App:
   derive names = [label, "large"].includes(mode)
   derive phrase = "detail".includes(mode)
   derive many = ["a","b","c","d","e"].includes(mode)
+  derive blank = tag == none
+  derive tagged = tag != none
+  derive name = tag ?? ""
+  derive noted = settings.note != none
+  derive message = settings.note ?? ""
+  derive title = panel.settings.mode
+  derive stamp = panel.settings.stamp
+  derive both = panel.settings
+  derive tiny = mode != "tiny"
+  derive narrow = mode == "narrow"
+  derive wide = settings.mode != "wide"
   action show:
+    panel = panel with { settings: settings }
     mode = "detail"
-    settings = Settings(mode="detail", stamp=1)
+    settings = Settings(mode="detail", stamp=1, note=some("Note"))
+    tag = some("Tag")
   view:
     column:
       button "Show" press=show
@@ -42,11 +58,20 @@ component App:
         let guard = vec![plan.derives[ids[0]].body];
         let members =
             version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
-        assert_eq!(members.values, view);
+        // Only the first test decides which rows a covered list has.
+        assert_eq!(members.values, &view[..1]);
         view
     };
     assert_eq!(read(&[0, 1]), [r#"s0==="detail""#]);
-    assert_eq!(read(&[0, 2]), ["s0"]);
+    let [detail, large, tiny] = ["detail", "large", "tiny"].map(|s| format!("s0==={s:?}"));
+    assert_eq!(read(&[0, 2]), [&*detail, &large]);
+    assert_eq!(read(&[0, 2, 23]), [&*detail, &large, &tiny]);
+    assert_eq!(read(&[0, 2, 23, 24]), ["s0"]);
+    assert_eq!(read(&[0, 2, 3]), ["s0"]);
+    assert_eq!(
+        read(&[4, 25]),
+        [r#"s1?.[0]==="detail""#, r#"s1?.[0]==="wide""#]
+    );
     assert_eq!(read(&[0, 3]), ["s0"]);
     assert_eq!(read(&[4]), [r#"s1?.[0]==="detail""#]);
     assert_eq!(read(&[4, 5]), ["s1?.[0]"]);
@@ -58,6 +83,16 @@ component App:
     assert_eq!(read(&[7, 10]), ["s0"]);
     assert_eq!(read(&[9, 5]), ["s1?.[0]"]);
     assert_eq!(read(&[7, 11]), read(&[7]));
+    assert_eq!(read(&[15, 16]), ["s2===null"]);
+    assert_eq!(read(&[15, 17]), ["s2"]);
+    assert_eq!(read(&[18]), ["s1?.[2]===null"]);
+    assert_eq!(read(&[18, 19]), ["s1?.[2]"]);
+    assert_eq!(read(&[18, 6]), ["s1"]);
+    assert_eq!(read(&[20]), ["s3?.[0]?.[0]"]);
+    assert_eq!(read(&[21]), ["s3?.[0]?.[1]"]);
+    for shared in [[20, 21], [22, 20], [20, 22]] {
+        assert_eq!(read(&shared), ["s3?.[0]"]);
+    }
     for direct in [12, 13, 14] {
         assert_eq!(read(&[direct]), ["s0"]);
     }
