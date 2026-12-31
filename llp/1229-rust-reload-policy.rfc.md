@@ -46,14 +46,14 @@ Exact 3 refuses in-process native Rust code patching and live-swapped native sha
 
 ### D2. Authoring escalation ladder (`Contract → .ts → .ibx.ts → Rust`) and withdrawing app Rust `dylib` reload (`LLP 1029.000`)
 
-Under Exact 3's data layer (`LLP 1208 D1`), agents and human authors escalate across four explicit tiers rather than jumping from TypeScript straight to native Rust:
+Under Exact 3's data layer (`LLP 1208 D1`), app code has four tiers. An app without a reason to do otherwise starts at the top and goes down only for what a tier cannot do. An author may also choose a compiled language for the whole app (LLP 1279):
 
 | Tier | Owns in Exact 3 apps | Execution & delivery | Development reload & OTA path |
 |---|---|---|---|
 | **Contract** | Views, styles, routes, schemas, declared sources, closed synced operations | Lowered Format 6 `Plan` + Exact-owned Rust `engine/core`/`store/` | Live reload (`≤ 100 ms` p50, component state kept; `LLP 1172.010 E2`) and signed OTA |
 | **TypeScript (`.ts`)** | Default app logic, orchestration, custom adapters, npm SDKs | `.ibc` bytecode on `ibex3` (native) / ES modules (web) | Live `.ibc`/module reload (`≤ 500 ms`; `LLP 1172.010 E2`) and signed OTA |
 | **Typed AOT TypeScript (`.ibx.ts`)** | Hot CPU app logic (search/indexing, parsers, diffing, chart/data transforms) | AOT-compiled native code in release builds; standard TS on web; loud compile-time refusal outside the `AOT == .ibc` subset (`P11`, `P13`) | Hot-reloads and OTA-patches on iOS/Android by pushing `.ibc` bytecode to `ibex3` (temporarily running at `.ibc` speed until the next native release re-AOT-compiles it) — zero `rustc`, zero App Store submission, zero W^X conflicts |
-| **Custom Rust crates** | Work `.ibx.ts` cannot do well: deterministic CoW-paged games (`game/`), zero-GC 120 Hz sims/physics, SIMD/bit-exact codecs/crypto, OS/native bindings, and Rust crates | Compiled native / `wasm32` behind coarse byte-frame seams (`LLP 1208 D1`) | For apps: hostless `cargo test` + incremental rebuild/relaunch (**no live `dylib` replacement**). For games: whole-instance save-carrying reload (`LLP 1183.009`, D3) |
+| **Compiled code** | App code in Rust, C or another language of LLP 1279, by the author's choice: whole apps, work that `.ibx.ts` cannot do well (SIMD, bit-exact codecs, long calculations), and libraries of that language. Deterministic CoW-paged games (`game/`) are in Rust | Native machine code on every native host and WebAssembly on the web, through the interface of LLP 1279 | For apps: `exact test`, and a rebuild with a restart at the same screen (**no live `dylib` replacement**); it changes with a release and not over the air. For games: whole-instance save-carrying reload (`LLP 1183.009`, D3) |
 
 Because ordinary apps stay in Contract, `.ts`, and `.ibx.ts` (and beta verifies zero-`rustc` authoring hosts per `rules/DEFERRED.md`), maintaining a parallel `dlopen` loader plus an iOS Wasm-interpreter dev runner for app Rust data crates adds ABI surface, signing failure modes, and dual-host complexity for an edge case whose coarse byte-frame seam (`LLP 1208 D1`, `data/src/mixed.rs`) is already directly testable in milliseconds via `cargo test`.
 

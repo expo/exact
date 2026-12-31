@@ -24,6 +24,16 @@ fn image_control_hit_follows_if_for_match_and_nested_regions() {
             true,
         ),
         (
+            "column-press",
+            "    column press=tap role=\"button\" aria-label=\"Star\"\n      row\n        image \"symbol:sf/star.fill\" width=20 height=20 alt=\"\"\n",
+            true,
+        ),
+        (
+            "row-href",
+            "    row href=\"https://example.com\" aria-label=\"Star\"\n      image \"symbol:sf/star.fill\" width=20 height=20 alt=\"\"\n",
+            true,
+        ),
+        (
             "sibling-outside-button",
             "    column\n      button \"Tap\" press=tap\n      if shown\n        image \"symbol:sf/star.fill\" width=20 height=20 alt=\"\"\n",
             false,
