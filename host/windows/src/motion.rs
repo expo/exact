@@ -90,6 +90,7 @@ impl Player {
     }
 
     /// Whether nothing plays, nor will without something new.
+    #[cfg(feature = "uniform")]
     pub fn rests(&self) -> bool {
         self.change.is_none()
     }

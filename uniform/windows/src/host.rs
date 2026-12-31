@@ -36,6 +36,8 @@ const PIECE: u32 = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Level {
     Page(u32),
+    /// The colour behind a page that shows only in a box of the window.
+    Ground,
     /// Pixels that the caller draws.
     Paper(u32),
     /// What is under the storey of this number, blurred.
@@ -75,6 +77,8 @@ pub struct Host {
     pub(crate) device: D3d11Device,
     submissions: Submissions,
     window: HWND,
+    /// Whether the window shows what is behind it where it has no ground.
+    clear: bool,
     page: ShaderKey,
     pub(crate) copier: Copier,
     pub(crate) poser: Poser,
@@ -95,8 +99,9 @@ pub struct Host {
 
 impl Host {
     /// Shows pages in a window, over what the window has and under its child windows. The window's own
-    /// thread need not be the one that this and later calls are on.
-    pub fn new(window: HWND) -> Result<Self, String> {
+    /// thread need not be the one that this and later calls are on. Where nothing is drawn it shows what the
+    /// window has behind them if it is `clear`, and black otherwise.
+    pub fn new(window: HWND, clear: bool) -> Result<Self, String> {
         let shaders = exact_gpu_manifest::decode_dxil_manifest(SHADERS)?;
         let mut device = D3d11Device::open(false)?;
         device.register_shaders(shaders)?;
@@ -106,6 +111,7 @@ impl Host {
             device,
             submissions: Submissions::default(),
             window,
+            clear,
             page,
             // Nothing here is stretched or drawn again, which are all that its own shader is for.
             copier: Copier::new(page, FORMAT, SCREENS - 1),
@@ -289,8 +295,9 @@ impl Host {
         into: u32,
     ) -> Result<(Frame, Lacks), String> {
         let mut lacks = self.blur((size, scale), stages, turned, scrolled)?;
-        // A ground hides all that is under it.
-        let from = stages.iter().rposition(|stage| stage.ground.is_some());
+        // A ground in all of the window hides what is under it.
+        let covers = |stage: &Stage| stage.ground.is_some() && stage.within.is_none();
+        let from = stages.iter().rposition(covers);
         let from = from.unwrap_or(0);
         let stages = &mut stages[from..];
         for stage in &*stages {
@@ -299,9 +306,14 @@ impl Host {
                 self.tiles(stage.level).reuse(frame);
             }
         }
-        let ground = stages[0].ground.unwrap_or_default();
+        // What is blurred is all that shows there, even if it is clear.
+        let ground = stages[0].ground;
+        let ground = ground.filter(|_| covers(&stages[0]) && stages[0].blur.is_none());
         let screen = [0, 0, size.width as i32, size.height as i32];
-        let mut whole = Whole::new(size, ground, self.tiles(stages[0].level));
+        let mut whole = match ground {
+            Some(ground) => Whole::new(size, ground, self.tiles(stages[0].level)),
+            None => Whole::clear(size, Frame::default()),
+        };
         let first = std::mem::take(whole.frame());
         let (first, wanted) = self.posed((size, scale), stages, turned, scrolled, first)?;
         *whole.frame() = first;
@@ -309,7 +321,8 @@ impl Host {
         for stage in stages {
             let at = stage.corner.map(|side| -side);
             let tiles = self.tiles(stage.level);
-            let (mut spans, wanted) = tiles.whole(&mut whole, at, screen, scrolled);
+            let within = stage.within.unwrap_or(screen);
+            let (mut spans, wanted) = tiles.whole(&mut whole, at, within, scrolled);
             tiles.draw(&mut whole, &mut spans, 0);
             lacks.push((stage.level, wanted));
         }
@@ -356,7 +369,7 @@ impl Host {
                 self.device.resize_surface(SURFACE, size)?;
             }
             None => {
-                let content = self.device.attach_surface(SURFACE, size)?;
+                let content = self.device.attach_surface(SURFACE, size, self.clear)?;
                 let tree = Tree::new(&self.device.dxgi(), self.window, &content);
                 self.screen = Some(Screen {
                     size,
