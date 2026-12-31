@@ -36,6 +36,9 @@ struct Request {
     reserved: Option<Reserved>,
     #[serde(default)]
     direct_hex: Option<String>,
+    /// The hash of the declaration that the caller has for each package of the app.
+    #[serde(default)]
+    packages: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +76,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let request: Request = serde_json::from_reader(io::stdin().lock())?;
     if request.skip_typecheck && !request.dev {
         return Err("skipping type checking requires a development build".into());
+    }
+    if let Some(package) = exact_js_ts_build::other_declaration(&request.packages) {
+        return Err(format!("this program was built with another declaration of {package}").into());
     }
     let mode = if request.dev {
         BuildMode::Development {
