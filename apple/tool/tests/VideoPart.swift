@@ -25,13 +25,17 @@ func pendingItem(_ asset: AVURLAsset) -> AVPlayerItem {
 
   var player: AVPlayer { view.player! }
 
+  func sample(_ item: AVPlayerItem) -> AVPlayerItemVideoOutput {
+    for case let frames as AVPlayerItemVideoOutput in item.outputs { return frames }
+    let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    let frames = AVPlayerItemVideoOutput(pixelBufferAttributes: format)
+    item.add(frames)
+    return frames
+  }
+
   func look() {
     guard let item = view.player?.currentItem else { return }
-    if output?.item !== item {
-      let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-      output = (item, AVPlayerItemVideoOutput(pixelBufferAttributes: format))
-      item.add(output!.frames)
-    }
+    if output?.item !== item { output = (item, sample(item)) }
     let now = CACurrentMediaTime()
     let time = output!.frames.itemTime(forHostTime: now)
     var display = CMTime.invalid
@@ -125,6 +129,36 @@ func pendingItem(_ asset: AVURLAsset) -> AVPlayerItem {
     wait("no frame \(number)") { frames.contains { $0.number >= number } }
   }
 
+  /// Keep the main queue busy past both ends. The decoder still runs on its own clock.
+  func delayedJump(failure: Bool, loop: Bool) {
+    let name = failure ? "failure" : "numbers"
+    author(0, 1, name)
+    past(5)
+    let queue = view.player!
+    let original = queue.currentItem!
+    if failure { past(20) }
+    let end = failure ? 3.5 : 91.0 / 30
+    author(3, end, loop: loop, name)
+    let target = queue.items().last!
+    precondition(target !== original)
+    if !failure { past(20) }
+    let last = failure ? original : target
+    let deadline = CACurrentMediaTime() + 2
+    while last.currentTime() < last.forwardPlaybackEndTime, CACurrentMediaTime() < deadline {
+      usleep(2_000)
+    }
+    if loop {
+      wait("repeat after a delayed jump") { frames.last?.number == 90 && queue.rate != 0 }
+      precondition(log == ["play", "ended"], "\(log)")
+      author(3, end)
+    }
+    ended(2)
+    precondition(queue.currentItem === last, "lost the last picture")
+    precondition(frames.last?.number == (failure ? 104 : 90), "\(runs())")
+    precondition(log == ["play", "ended", "ended"], "\(log)")
+    (frames, log) = ([], [])
+  }
+
   func checkPreparation() {
     // The app can choose another move before the player knows the file's duration.
     author(0, 1)
@@ -201,6 +235,11 @@ func pendingItem(_ asset: AVURLAsset) -> AVPlayerItem {
 
     VideoReports.attach(view, record)
     checkPreparation()
+    for (failure, loop) in [(false, false), (true, false), (false, true)] {
+      ends = []
+      delayedJump(failure: failure, loop: loop)
+      precondition(ends == [1, failure ? 3.5 : 91.0 / 30], "delayed ends \(ends)")
+    }
     updates = []
 
     // The system pauses a muted player in the background. On return it must keep repeating
@@ -283,21 +322,22 @@ func pendingItem(_ asset: AVURLAsset) -> AVPlayerItem {
       let queue = view.player!
       precondition(queue.items().count == 1)
       author(next.0, next.1)
-      let prepared = queue.items().last
       precondition(queue.items().count == 2, "no next picture prepared")
+      let prepared = queue.items()[1]
+      // Attach before the boundary so the first poll can read the opening picture.
+      _ = sample(prepared)
       precondition(queue.currentItem!.forwardPlaybackEndTime.seconds < 2)
       let opening = next.0 == 0 ? 0 : next.0 + 0.001
-      precondition(prepared?.currentTime().seconds == opening, "wrong opening time")
+      precondition(prepared.currentTime().seconds == opening, "wrong opening time")
       ended(2)
       precondition(queue === player && queue.currentItem === prepared && queue.items().count == 1)
       precondition(queue === view.playerLayer.player && starts == 0, "restarted between parts")
-      // On a busy machine a poll can miss pictures on either side. Compare their
-      // display times after allowing for the number of source frames between them.
+      // Measure the scheduled interval only when we have both boundary pictures.
       let index = frames.firstIndex { !(30...59).contains($0.number) }!
       let first = frames[index]
       let last = frames[index - 1]
-      let skipped = 59 - last.number + first.number - shown[0]
-      let interval = (first.at - last.at) * 30 - Double(skipped)
+      precondition(last.number == 59 && first.number == shown[0], "missed the join \(runs())")
+      let interval = (first.at - last.at) * 30
       precondition((0...2).contains(interval), "jump took \(interval) frames")
       precondition(ends == [2, next.1], "end times \(ends)")
       expect([[30, 59], shown], ["play", "ended", "ended"], "a part from elsewhere")

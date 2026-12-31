@@ -7,15 +7,30 @@ private final class PartObservers {
   var rate: NSKeyValueObservation?
   /// Hears when a part ends whose next part starts there.
   var seam: Any?
+
+  /// Keep the old item until the new one can play. The queue can advance twice before
+  /// the main thread sees either change, so watch it even after reporting the first end.
+  final class Jump {
+    let target: AVPlayerItem
+    var original: AVPlayerItem?
+    var change: NSKeyValueObservation?
+    var status: NSKeyValueObservation?
+    var pending = true
+
+    init(from item: AVPlayerItem, to target: AVPlayerItem) {
+      original = item
+      self.target = target
+    }
+  }
+
   enum Preparation {
     case waitingForDuration(NSKeyValueObservation)
-    case queued(AVPlayerItem, NSKeyValueObservation, NSKeyValueObservation)
-    case failed
+    case jump(Jump)
   }
   var preparation: Preparation?
   var queued: AVPlayerItem? {
-    guard case .queued(let item, _, _) = preparation else { return nil }
-    return item
+    guard case .jump(let jump) = preparation, jump.pending else { return nil }
+    return jump.target
   }
 
   init(_ player: AVQueuePlayer) { self.player = player }
@@ -113,7 +128,7 @@ private final class PartObservers {
           }
         })
     }
-    observe(AVPlayerItem.didPlayToEndTimeNotification) { $0.reachedEnd() }
+    observe(AVPlayerItem.didPlayToEndTimeNotification) { $0.itemEnded() }
     observe(AVPlayerItem.timeJumpedNotification) { $0.jumped() }
     // The system can start a player that stands at the end of its part.
     observers.rate = player.observe(\.rate) { [weak self] player, _ in
@@ -206,25 +221,61 @@ private final class PartObservers {
     let start = CMTime(
       seconds: next.position(next.start, length: length), preferredTimescale: 90_000)
     target.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
-    let change = queue.observe(\.currentItem) { [weak self, weak target] _, _ in
-      DispatchQueue.main.async {
-        guard let self, let target, self.observers?.queued === target else { return }
-        self.crossed()
+    let jump = PartObservers.Jump(from: item, to: target)
+    let update = { [weak self, weak jump] in
+      DispatchQueue.main.async { [weak self, weak jump] in
+        if let jump { self?.update(jump) }
       }
     }
-    // Leave the choice in place so the current item can seek there at the boundary.
-    let failure = target.observe(\.status, options: .initial) { [weak self] target, _ in
-      guard target.status == .failed else { return }
-      DispatchQueue.main.async {
-        guard let self, self.observers?.queued === target,
-          self.observers?.player.currentItem !== target
-        else { return }
-        self.discardQueued()
-        self.observers?.preparation = .failed
-      }
-    }
-    observers.preparation = .queued(target, change, failure)
+    jump.change = queue.observe(\.currentItem) { _, _ in update() }
+    jump.status = target.observe(\.status, options: .initial) { _, _ in update() }
+    observers.preparation = .jump(jump)
     queue.insert(target, after: item)
+  }
+
+  private func update(_ jump: PartObservers.Jump) {
+    guard let observers, case .jump(let active) = observers.preparation, active === jump
+    else { return }
+    let queue = observers.player
+    let target = jump.target
+    if target.status == .failed, let original = jump.original {
+      if queue.currentItem === original {
+        // The decoder may already have committed to advancing. Keep watching for an empty queue.
+        guard jump.pending else { return }
+        jump.pending = false
+        jump.status = nil
+        queue.actionAtItemEnd = .pause
+        queue.remove(target)
+        return
+      }
+      // The queue advanced before the failure arrived. Seek on the item that played.
+      observers.preparation = nil
+      queue.actionAtItemEnd = .none
+      queue.replaceCurrentItem(with: original)
+      if let next { advance(to: next) }
+      begin()
+      queue.play()
+    } else if queue.currentItem == nil {
+      // Both parts finished while the main queue was busy. Restore the last picture.
+      observers.preparation = nil
+      queue.pause()
+      queue.actionAtItemEnd = .none
+      queue.replaceCurrentItem(with: target)
+      if let next { advance(to: next) }
+      reachedEnd()
+      guard rests else { return }
+      let end = min(span.end, target.duration.seconds) - 0.001
+      target.seek(
+        to: CMTime(seconds: end, preferredTimescale: 90_000),
+        toleranceBefore: .zero, toleranceAfter: .zero
+      ) { _ in }
+    } else if queue.currentItem === target {
+      crossed()
+      if target.status == .readyToPlay {
+        jump.original = nil
+        jump.status = nil
+      }
+    }
   }
 
   /// Brings the end of the item and what happens there in line with the parts.
@@ -277,9 +328,11 @@ private final class PartObservers {
   /// The player went on into the next part. An update of the view can come before the word of that.
   private func crossed() {
     guard let next, let observers, !moves else { return }
-    if let queued = observers.queued {
-      guard observers.player.currentItem === queued else { return }
-      observers.preparation = nil
+    if case .jump(let jump) = observers.preparation {
+      guard observers.player.currentItem === jump.target, jump.target.status != .failed else {
+        return
+      }
+      jump.pending = false
       observers.player.actionAtItemEnd = .pause
     } else {
       guard span.meets(next), observers.player.currentTime().seconds >= span.end - 0.001 else {
@@ -294,12 +347,20 @@ private final class PartObservers {
     (span, self.next) = (next, nil)
   }
 
+  private func itemEnded() {
+    guard case .jump(let jump) = observers?.preparation else { return reachedEnd() }
+    let last = jump.target.status == .failed ? jump.original : jump.target
+    guard let last, observers?.player.currentItem === last else { return }
+    // Let AVQueuePlayer finish removing the item before a repeat or fallback seeks on it.
+    DispatchQueue.main.async { [weak self, weak jump] in
+      guard let self, jump != nil, self.observers?.player.currentItem === last else { return }
+      self.crossed()
+      self.reachedEnd()
+    }
+  }
+
   private func reachedEnd() {
     guard view.resumeAt == nil else { return }
-    if let queued = observers?.queued {
-      guard queued === observers?.player.currentItem else { return }
-      crossed()
-    }
     if let next {
       advance(to: next)
     } else if !loops {
