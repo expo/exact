@@ -27,4 +27,8 @@ fn a_menu_that_only_turns_is_the_menu_already_shown() {
     assert!(!turn(&mut shown, &[menu(2, true)]));
     turn(&mut shown, &[menu(3, true)]);
     assert!(shown != [menu(3, true)]);
+    // One menu may close under another, which then has a new depth.
+    let mut shown = [menu(2, false), menu(3, false)];
+    assert!(turn(&mut shown, &[menu(3, true)]));
+    assert!(shown == [menu(2, false), menu(3, true)]);
 }

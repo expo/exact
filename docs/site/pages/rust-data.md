@@ -144,7 +144,7 @@ Live queries suit data that depends on what the person does. They run in `exact 
 
 On Linux the app can also have [canvases that its own Rust and shaders draw](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
 
-For [context menus](interactions.md#a-menu-on-selectable-text) on Linux, install the two presenters of such an app with the `context-menus` feature, from your Exact checkout:
+For [context menus](interactions.md#a-menu-on-selectable-text) and [panels](platforms/linux.md#open-a-panel-from-a-button) on Linux, install the two presenters of such an app with the `context-menus` feature, from your Exact checkout:
 
 ```sh
 cargo install --locked --profile linux --path host/linux --features query-clock,context-menus --bin exact-linux-queries --bin exact-linux-timed-queries

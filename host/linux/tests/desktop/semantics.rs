@@ -1221,7 +1221,13 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         game_output: None,
         fixed,
         pins: Default::default(),
-        layers: layers::Display::new(&root, &window, input.clone(), Default::default()),
+        layers: layers::Display::new(
+            &root,
+            &window,
+            input.clone(),
+            Default::default(),
+            Rc::default(),
+        ),
         editors: Rc::default(),
         body: gtk4::ScrolledWindow::new(),
         #[cfg(feature = "custom-sidebar")]

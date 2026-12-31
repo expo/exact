@@ -153,6 +153,7 @@ impl WindowState {
         let left = held_groups.hold_places(&self.window, focused, &controls);
         let left = left.filter(|place| !turned || !place.vacant());
         let had = gtk4::prelude::GtkWindowExt::focus(&self.window);
+        self.layers.hold(had.as_ref());
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
         let replacements = focused
             .filter(|_| recover && !modal_changed)
@@ -492,11 +493,11 @@ impl WindowState {
             });
             stops.next()
         });
-        let menu_focus = self.layers.update(frame.layers, &self.widgets);
+        let menu_focus = (self.layers).update(frame.layers, &self.widgets, autofocus.is_some());
         // A menu whose item opens the dialog would give the focus back to the page behind it.
         let menu_focus = menu_focus.filter(|_| first.is_none());
         if let Some(widget) = menu_focus {
-            layers::refocus(&widget);
+            layers::refocus_in_place(&widget);
         } else if let Some(None) = first {
             // Tab does not come to the dialog, so its card is not focusable.
             let card = self.card.popup().ancestor(gtk4::Frame::static_type());

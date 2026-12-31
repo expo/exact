@@ -60,7 +60,7 @@ pub(super) fn app_code_host(
         if api::clock(bound, plan) {
             f.push("wall-clock");
         }
-        if api::context_menus(plan) {
+        if api::context_presenter(plan) {
             f.push("context-menus");
         }
         if bound.draws_ranges(plan) {
