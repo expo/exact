@@ -30,6 +30,8 @@ pub trait Library {
     #[cfg(feature = "gles-fallback")]
     /// Digest of the OpenGL ES bundle and the Android renderer log callback.
     const GLES: Option<(Option<&'static str>, fn(&str))> = None;
+    #[cfg(feature = "models")]
+    const PLACES: Option<crate::Places> = None;
     const GAMES: &'static [Registered];
     /// The view's window as the executor takes it: one more owned reference.
     fn window(owner: &Owner) -> AndroidWindow;
@@ -211,34 +213,28 @@ fn drive<
     let capture_audio = Arc::clone(&audio_slot);
     #[cfg(debug_assertions)]
     let readings = DevelopmentReadings::requested(&boot.files_dir, game.name)?;
+    #[cfg(feature = "models")]
+    let mut models = None;
+    #[cfg(feature = "models")]
+    let model_wake = notices.wake();
     #[cfg(debug_assertions)]
-    let make = {
-        let dev_prepare = readings.prepare();
-        game.make_with_assets(
-            Some(&bundle),
-            assets.as_deref(),
-            granted_caps,
-            Some(readings.frames()),
-            move |world| {
-                dev_prepare(world);
-                install_haptics(world, haptics_inbox);
-                world.set_shake(move |wanted| shake(wanted));
-                if let Some(bridge) = os_text_bridge {
-                    world.set_os_text_bridge(bridge);
-                }
-                if let Some(pull) = world.audio_output() {
-                    *capture_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
-                }
-            },
-        )
-    };
+    let dev_prepare = readings.prepare();
+    #[cfg(debug_assertions)]
+    let frames = Some(readings.frames());
     #[cfg(not(debug_assertions))]
+    let frames = None;
     let make = game.make_with_assets(
         Some(&bundle),
         assets.as_deref(),
         granted_caps,
-        None,
-        move |world| {
+        frames,
+        |world| {
+            #[cfg(feature = "models")]
+            if let Some(places) = L::PLACES {
+                models = Some(world.reserve_models(places, model_wake));
+            }
+            #[cfg(debug_assertions)]
+            dev_prepare(world);
             install_haptics(world, haptics_inbox);
             world.set_shake(move |wanted| shake(wanted));
             if let Some(bridge) = os_text_bridge {
@@ -260,6 +256,10 @@ fn drive<
     let Some(mut mount) = Mount::open(host, device, notices, launch)? else {
         return Ok(());
     };
+    #[cfg(feature = "models")]
+    if let Some(worker) = models {
+        crate::publish_models(&boot.models, worker?);
+    }
     // P9: silent worlds leave `audio_slot` as `None` and never open AAudio.
     let mut audio = audio_slot
         .lock()

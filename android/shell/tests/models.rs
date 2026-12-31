@@ -1,0 +1,97 @@
+#![cfg(all(feature = "models", any(target_os = "macos", target_os = "linux")))]
+use exact_android_shell::models;
+use jni::{jni_sig, jni_str, objects::JValue, InitArgsBuilder, JavaVM};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::{mpsc, Arc},
+};
+
+#[path = "../src/android/world_surface/models.rs"]
+mod bridge;
+#[path = "jvm/jdk.rs"]
+mod jdk;
+
+struct Activity {
+    models: models::ModelPort,
+}
+
+#[test]
+fn jni_model_worker_preserves_the_bundle_and_reports_closure() {
+    let classes = jdk::Scratch::new("models");
+    let surface = classes.0.join("ExactWorldSurface.java");
+    fs::write(
+        &surface,
+        r#"
+package dev.exact.shell;
+public class ExactWorldSurface {
+    final Object handleLock = new Object();
+    long handle;
+    public static void exercise(long address) {
+        ExactWorldSurface surface = new ExactWorldSurface();
+        surface.handle = address;
+        byte[] file = {0, -1, 1};
+        if (!WorldModels.send(surface, "stage", file)) throw new AssertionError();
+        if (WorldModels.send(surface, "stage", null)) throw new AssertionError();
+        try {
+            WorldModels.send(surface, "closed", file);
+            throw new AssertionError();
+        } catch (IllegalStateException expected) {
+            if (!expected.getMessage().contains("closed")) throw expected;
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let home = jdk::jdk_home();
+    let java =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("models/dev/exact/shell/WorldModels.java");
+    assert!(Command::new(home.join("bin/javac"))
+        .arg("-d")
+        .arg(&classes.0)
+        .arg(surface)
+        .arg(java)
+        .status()
+        .unwrap()
+        .success());
+    let args = InitArgsBuilder::new()
+        .option(format!("-Djava.class.path={}", classes.0.display()))
+        .build()
+        .unwrap();
+    let vm = JavaVM::with_libjvm(args, || Ok(home.join(jdk::jvm_library()))).unwrap();
+    let activity = Activity {
+        models: Default::default(),
+    };
+    let (tx, rx) = mpsc::channel();
+    activity.models.publish(Arc::new(move |place, bundle| {
+        let (answer, reply) = mpsc::channel();
+        if place == "stage" {
+            answer.send(Ok(bundle.is_some())).unwrap();
+        }
+        tx.send((place.to_owned(), bundle)).unwrap();
+        Ok(reply)
+    }));
+    vm.attach_current_thread_for_scope(|env| -> jni::errors::Result<()> {
+        bridge::register(env)?;
+        env.call_static_method(
+            jni_str!("dev/exact/shell/ExactWorldSurface"),
+            jni_str!("exercise"),
+            jni_sig!("(J)V"),
+            &[JValue::Long(&activity as *const _ as i64)],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    drop(activity);
+    let file = Some(vec![0, 255, 1]);
+    assert_eq!(
+        rx.into_iter().collect::<Vec<_>>(),
+        [
+            ("stage".into(), file.clone()),
+            ("stage".into(), None),
+            ("closed".into(), file)
+        ]
+    );
+}

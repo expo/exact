@@ -71,8 +71,17 @@ fn the_registered_preview_answers_once_on_each_picture() {
     .unwrap()
     .bundle()
     .unwrap();
+    #[cfg(feature = "models")]
+    let send = {
+        let port = exact_android_shell::models::ModelPort::default();
+        exact_game_android::publish_models(&port, models);
+        port.worker().unwrap()
+    };
     let mut time = 0;
     for expected in [true, false] {
+        #[cfg(feature = "models")]
+        let reply = send("stage", expected.then(|| triangle.clone())).unwrap();
+        #[cfg(not(feature = "models"))]
         let reply = if expected {
             models
                 .read_model("stage", triangle.as_slice(), triangle.len())
@@ -145,4 +154,26 @@ fn closing_the_preview_stops_the_stream_before_the_next_read() {
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     );
     assert!(!wake.draw_requested());
+}
+
+#[cfg(feature = "models")]
+#[test]
+fn android_workers_follow_their_own_mount() {
+    use exact_android_shell::models::ModelPort;
+    let port = ModelPort::default();
+    assert!(port.worker().is_none());
+    let (made, models, wake) = mount();
+    exact_game_android::publish_models(&port, models);
+    let worker = port.worker().unwrap();
+    let reply = worker("stage", None).unwrap();
+    assert!(wake.take_draw());
+    assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    drop(made);
+    assert_eq!(
+        reply.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    );
+    assert!(worker("stage", Some(vec![]))
+        .unwrap_err()
+        .contains("closed"));
 }

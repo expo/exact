@@ -48,6 +48,8 @@ pub struct Boot {
     pub report: LaunchStatus,
     /// Optional inbound text command inbox (embedded Contract HUD hosting).
     pub posts: PostInbox,
+    #[cfg(feature = "models")]
+    pub models: crate::models::ModelPort,
     /// Optional callback for newer HUD JSON records (embedded Contract HUD hosting).
     pub record: Option<RecordSink>,
     /// Optional bounded haptic queue drained by `ExactWorldSurface` (`LLP 1226.002 D3`).
@@ -100,6 +102,8 @@ struct Activity {
     clock: LaunchClock,
     thermal: Option<Thermal>,
     posts: PostInbox,
+    #[cfg(feature = "models")]
+    models: crate::models::ModelPort,
     haptics: HapticInbox,
     ndk_events: Option<NdkEvents>,
     #[cfg(feature = "surfaces")]
@@ -175,6 +179,8 @@ macro_rules! adapt {
                     clock,
                     report: report.clone(),
                     posts: PostInbox::new(),
+                    #[cfg(feature = "models")]
+                    models: Default::default(),
                     record: None,
                     haptics: None,
                     shake,
@@ -191,6 +197,8 @@ macro_rules! adapt {
                     clock,
                     thermal: Some(thermal),
                     posts: PostInbox::new(),
+                    #[cfg(feature = "models")]
+                    models: Default::default(),
                     haptics: HapticInbox::new(),
                     ndk_events: NdkEvents::find(symbol),
                     #[cfg(feature = "surfaces")]
