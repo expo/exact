@@ -369,7 +369,16 @@ extension MultilineLineHeightMain {
       }
       emoji.frame = area.frame
       emoji.text = "H\n🧩H\nH"
+      emoji.frame.size.height = line + 16
+      emoji.textContainerInset = UIEdgeInsets(top: 6, left: 0, bottom: 10, right: 0)
+      emoji.layoutIfNeeded()
       host.snapshot!.hints.content_sizing = 0
+      style(font)
+      check(emoji.sizeThatFits(offer).height == 3 * line + 16, "fixed text area ignored padding")
+      host.snapshot!.omitHints = true
+      emoji.frame = area.frame
+      emoji.textContainerInset = .zero
+      emoji.layoutIfNeeded()
       style(font)
       let fixedFrame = emoji.frame
       emoji.selectedRange = NSRange(location: 2, length: 2)
@@ -385,6 +394,7 @@ extension MultilineLineHeightMain {
         let expected = height == line ? 3 * line : whole.height
         check(emoji.sizeThatFits(offer).height == expected, "fixed text area ignored a resize")
       }
+      host.snapshot!.omitHints = false
       host.snapshot!.hints.content_sizing = 1
       host.snapshot!.style.line_height_set = 1
       host.snapshot!.style.line_height = Float(line)

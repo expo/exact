@@ -27,7 +27,7 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
     else { return nil }
     let width = container.size.width - 2 * container.lineFragmentPadding
     let typesetter = CTTypesetterCreateWithAttributedString(text)
-    let copy = NSMutableAttributedString(attributedString: text)
+    var raised: NSMutableAttributedString?
     var start = 0
     while start < text.length {
       // A container without a width does not wrap its lines.
@@ -41,6 +41,8 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
       guard box != own else { continue }
       // Raising a line beyond the viewport can push its marks out of reach even after scrolling.
       guard box.above + box.below <= available else { continue }
+      let copy = raised ?? NSMutableAttributedString(attributedString: text)
+      raised = copy
       let style = base.mutableCopy() as! NSMutableParagraphStyle
       style.maximumLineHeight = box.above + box.below
       copy.addAttribute(.paragraphStyle, value: style, range: row)
@@ -53,7 +55,7 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
         }
       }
     }
-    return NSTextParagraph(attributedString: copy)
+    return raised.map { NSTextParagraph(attributedString: $0) }
   }
 }
 

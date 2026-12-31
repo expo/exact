@@ -4,8 +4,11 @@ use super::parity_source;
 fn appkit_font_leading() {
     check_line_mutations(
         "checkFontLeading()",
-        &[("let loose = bits & 0x8000 != 0", "let loose = false")],
-        "leading at",
+        &[(
+            "let loose = bits & 0x8000 != 0",
+            "let loose = false",
+            "leading at",
+        )],
     );
 }
 
@@ -17,17 +20,28 @@ fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
             (
                 "guard box != own else { continue }",
                 "guard box != own, row.length == text.length else { continue }",
+                "wrapped editor of",
             ),
             (
                 "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
                 "text.length : text.length",
+                "wrapped editor of",
+            ),
+            (
+                "box.above + box.below <= available",
+                "true",
+                "fixed editor ignored padding",
+            ),
+            (
+                " - 2 * textContainerInset.height",
+                "",
+                "fixed editor ignored padding",
             ),
         ],
-        "wrapped editor of",
     );
 }
 
-fn check_line_mutations(check: &str, mutations: &[(&str, &str)], expected: &str) {
+fn check_line_mutations(check: &str, mutations: &[(&str, &str, &str)]) {
     let (source, flags) = parity_source(check);
     let run = |source: &str| {
         let tmp = tempfile::tempdir().unwrap();
@@ -42,7 +56,7 @@ fn check_line_mutations(check: &str, mutations: &[(&str, &str)], expected: &str)
     };
     let (passed, errors) = run(&source);
     assert!(passed, "{errors}");
-    for &(find, replace) in mutations {
+    for &(find, replace, expected) in mutations {
         assert_eq!(source.matches(find).count(), 1, "{find}");
         let (passed, errors) = run(&source.replace(find, replace));
         assert!(!passed && errors.contains(expected), "{find}: {errors}");

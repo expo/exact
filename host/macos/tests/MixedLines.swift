@@ -210,6 +210,17 @@ class MacGrowingBase: NSTextView {
           },
         "\(kind) editor of \(size) selects \(selected)")
       if kind == "fixed" {
+        area.minSize.height = line + 16
+        area.textContainerInset.height = 8
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == 3 * line,
+          "fixed editor ignored padding")
+        let content = layout.textContentManager as! NSTextContentStorage
+        let paragraph = content.delegate?.textContentStorage?(
+          content, textParagraphWith: NSRange(location: 2, length: 4))
+        precondition(paragraph == nil, "fixed editor copied an unchanged paragraph")
+        area.textContainerInset = .zero
         for height in [line, area.frame.height] {
           area.minSize.height = height
           layout.ensureLayout(for: layout.documentRange)

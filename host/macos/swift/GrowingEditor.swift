@@ -17,6 +17,12 @@ class MacGrowingArea: MacGrowingBase {
     }
   }
 
+  override var textContainerInset: NSSize {
+    didSet {
+      if textContainerInset.height != oldValue.height { resizeLinesToViewport() }
+    }
+  }
+
   override var minSize: NSSize {
     didSet {
       refit()
