@@ -50,7 +50,7 @@ fn a_package_read_or_stream_belongs_in_a_resource() {
 }
 
 #[test]
-fn typescript_reads_a_stream_of_the_apps_module_on_linux_and_windows() {
+fn typescript_reads_a_stream_of_the_apps_module_on_linux_windows_and_web() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -60,6 +60,11 @@ fn typescript_reads_a_stream_of_the_apps_module_on_linux_and_windows() {
         "packages": ["local/lens"]}));
     std::fs::create_dir_all(app.0.join("modules/lens/rust")).unwrap();
     app.write("modules/lens/rust/lib.rs", "");
+    std::fs::create_dir_all(app.0.join("modules/lens/web")).unwrap();
+    app.write(
+        "modules/lens/web/index.mjs",
+        "export async function* frames() {}",
+    );
     app.write(
         "modules/lens/module.contract",
         "type Frame = { pixels: bytes }\nmodule:\n  stream frames: Frame lossless(2)\n  value last: number\n",
@@ -69,13 +74,13 @@ fn typescript_reads_a_stream_of_the_apps_module_on_linux_and_windows() {
         "import * as lens from 'local/lens';\nexport const go = async () => { for await (const _ of lens.frames()) return 1; };\n",
     ] {
         app.write("app.ts", source);
-        for host in ["linux", "windows"] {
+        for host in ["linux", "windows", "web"] {
             assert_eq!(refusal(&app, host), None, "{host}");
         }
-        for host in ["ios", "macos", "android", "web"] {
+        for host in ["ios", "macos", "android"] {
             let error = refusal(&app, host).expect(host);
             assert!(error.contains("contract-module-kind"), "{error}");
-            assert!(error.contains("`frames`") && error.contains("only on Linux and Windows"), "{error}");
+            assert!(error.contains("`frames`") && error.contains("only on Linux, Windows and the web"), "{error}");
         }
     }
     app.write(

@@ -985,6 +985,28 @@ test "The meter receives the tap":
 
 A tap waits for the window to present after pointer down and again after release. For a link that wraps, the tap lands on its first visible fragment. A Rust surface or an app call can reply later. If the next tap depends on that reply, put an `expect text` between the taps to wait for the update. Exact reads the visible text inside the named element and reports a mismatch after three seconds without a change. Each wait has a 15-second limit.
 
+Use `type` to replace a writable field’s text. Add `append` to write at the end. For a Rust canvas with `inputmode="text"`, omit `append`. The canvas receives one `Edit::Commit` at its cursor and decides how to insert the text. Exact taps the target first if it needs focus. It refuses read-only fields before tapping. Password fields stay out of the test.
+
+Keys go to the focused field or the app window. They cannot reach a page inside an `iframe`. For example, suppose an input updates an echo as you type. Its `submit` action removes the field and disables the Close button. Check both sides of Enter in the same window.
+
+```contract-test
+test "Enter closes the editor":
+  expect enabled "close"
+  tap "field"
+  type "field" "Ink"
+  expect focused "field"
+  expect text "echo" == "Ink"
+  type "field" key "Enter"
+  expect disabled "close"
+  expect text "status" == "Closed"
+```
+
+Hold a modifier across steps with `type "pad" key "Control" down`, `type "pad" key "z"` and `type "pad" key "Control" up`. If the press closes the field, use the same test ID for `up`. The other modifiers are `Shift`, `Alt` and `Meta` (the Windows key). Use `for 200` to hold a key for 200 milliseconds without repeating it.
+
+To move a crop handle, write `tap "pad" drag 24 -8 from 12 16 mouse`. The left button goes down 12 logical pixels right and 16 down from the top left of the canvas. It moves 24 right and 8 up, then lifts. Omit `from` to start in the center. Windows uses the mouse with or without `mouse`. With `tap "pad" drag to "bin" from 12 16`, Exact waits until the starting point and the destination are visible in the same frame. You can also use `then`, `press`, `over` and `hold`. Each key or drag time can be at most 20,000 milliseconds.
+
+Exact waits for the window to present after an edit, each key transition and each drag movement. Like `expect text`, `expect focused`, `expect enabled` and `expect disabled` wait for the named element in the presented frame. A visible control inside an `inert` container counts as disabled. While a modal dialog is open, only targets in the dialog are available.
+
 To check what a canvas or a control draws, compare a part of it before and after an action. In the meter app with `width=320` on its canvas, the bar ends at 128 pixels, left of this crop. A tap changes the counter and leaves the bar alone:
 
 ```contract-test
