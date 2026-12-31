@@ -38,7 +38,7 @@ component Home:
             ProductCard(p=p)
       Shelf(
         title="Recently viewed",
-        products=recent.map(s => productOf(catalog, s)).flat(),
+        products=recent.map(s => productOf(catalog, s)).flat().filter(p => !hasTag(p, "bestseller") && !hasTag(p, "new")),
         id="recent"
       )
       JoinBlock(prefix="home")

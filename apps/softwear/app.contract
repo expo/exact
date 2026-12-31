@@ -225,8 +225,8 @@ component App:
       nav = open(nav, url)
     else:
       nav = go(nav, url)
+  // iOS lets a drag close the photo only when Back does nothing else.
   action back:
-    toast = ""
     nav = back(nav)
   action setGender(v: string):
     nav = replace(nav, shopWith(cat, v, sort, sizeFilter, shade))
@@ -645,7 +645,7 @@ component App:
                     BuyBar(slug=e.params.slug)
                   ProductPage(slug=e.params.slug, entry=`${e.id}`)
               if e.name == "photo":
-                column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationSource=`zoom-photo-${e.params.slug}` position="absolute" inset=0 display="flex" flex-direction="column" background-color="photo" color="onphoto" padding-top="env(safe-area-inset-top)" testId="lightbox":
+                column navigationKey=`${e.id}` navigationBar="none" navigationSource=`zoom-photo-${e.params.slug}` position="absolute" inset=0 display="flex" flex-direction="column" background-color="photo" color="onphoto" padding-top="env(safe-area-inset-top)" testId="lightbox":
                   if inApp || e.id == top(nav).id:
                     Lightbox(slug=e.params.slug)
               if e.name == "story":

@@ -19,7 +19,7 @@ component Bag:
   derive more = goesWith(catalog, bagLines.map(l => l.slug))
   view:
     head title="Your bag · Softwear"
-    column class=Wrap gap=40 padding-top=28 padding-bottom=56:
+    column class=Wrap gap=40 padding-top=(inApp ? 8 : 28) padding-bottom=56:
       if !inApp:
         text (bagLines.length == 0 ? "Your bag" : `Your bag · ${plural(bagCount, "item", "items")}`) role="heading"
           aria-level=1

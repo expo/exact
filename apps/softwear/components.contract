@@ -16,7 +16,7 @@ use {
   showsWhole,
   catalog,
 } from "./catalog.contract"
-use { Display, Title, Subtitle, Press, Pill, Field, Rail, Pops, Arrives } from "./styles.contract"
+use { Display, Title, Subtitle, Press, Pill, IconLink, Field, Rail, Pops, Arrives } from "./styles.contract"
 use { Rolls, Swaps } from "./native.contract" by platform
 
 // A studio shot, warmed to sit on the page.
@@ -119,7 +119,7 @@ component Shelf(title: string, products: Product[], id: string):
 component Stepper(value: string, n: number, name: string, edit: action(string), step: action(number), suffix: string = ""):
   view:
     row align-items="center" background-color="card" border-radius=999 flex-shrink=0:
-      button press=step(-1) disabled=(n <= 1) aria-label=`One fewer${name}` appearance="none" class=Press color="ink" min-width=44 min-height=44 testId=`qty-less${suffix}`:
+      button press=step(-1) disabled=(n <= 1) aria-label=`One fewer${name}` appearance="none" class=IconLink testId=`qty-less${suffix}`:
         image "symbol:minus"
       input value=value
         input=edit
@@ -133,7 +133,7 @@ component Stepper(value: string, n: number, name: string, edit: action(string), 
         color="ink"
         font-weight=600
         testId=`qty${suffix}`
-      button press=step(1) disabled=(n >= 10) aria-label=`One more${name}` appearance="none" class=Press color="ink" min-width=44 min-height=44 testId=`qty-more${suffix}`:
+      button press=step(1) disabled=(n >= 10) aria-label=`One more${name}` appearance="none" class=IconLink testId=`qty-more${suffix}`:
         image "symbol:add"
 
 component Sum(label: string, value: string, id: string = "", tone: string = "ink", strong: bool = false):
@@ -248,7 +248,8 @@ component LineBody(l: BagLine, i: number):
           step=stepLineQty(keyOf(l)),
           suffix=`-${i}`
         )
-        button press=saveLine(keyOf(l)) appearance="none" color="muted" min-height=44 aria-label=`Save ${name} for later` testId=`later-${i}`:
-          text "Save for later"
-        button press=removeLine(keyOf(l)) appearance="none" color="muted" min-height=44 aria-label=`Remove ${name}` testId=`remove-${i}`:
-          text "Remove"
+        row gap=20 align-items="center":
+          button press=saveLine(keyOf(l)) appearance="none" color="muted" min-height=44 aria-label=`Save ${name} for later` testId=`later-${i}`:
+            text "Save for later"
+          button press=removeLine(keyOf(l)) appearance="none" color="muted" min-height=44 aria-label=`Remove ${name}` testId=`remove-${i}`:
+            text "Remove"

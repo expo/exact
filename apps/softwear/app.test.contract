@@ -51,3 +51,13 @@ test "A colour narrows the shop to the styles that come in it":
   expect tree has "card-challenger-eco-fleece-hoodie"
   tap "clear-filters"
   expect text "shop-count" == "46 styles"
+
+test "A bag line keeps its two actions side by side on a phone":
+  at "/p/challenger-eco-fleece-hoodie"
+  size 440x956
+  answer fetch "http://localhost:4399/api/stock/challenger-eco-fleece-hoodie" with 200 { "slug": "challenger-eco-fleece-hoodie", "ready": true, "sizes": [{ "size": "S", "count": 20 }] }
+  answer fetch "http://localhost:4399/api/stock/check" method POST with 200 [{ "key": "challenger-eco-fleece-hoodie|Eco True Black|S", "count": 20 }]
+  tap "size-S"
+  tap "add-to-bag"
+  tap "toast-bag"
+  expect layout "remove-0" top == layout "later-0" top

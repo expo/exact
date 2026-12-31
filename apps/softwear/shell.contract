@@ -12,7 +12,7 @@ component Screen(id: string, title: string, section: string = "", root: bool = f
     book: bool
     toast: string
   view:
-    column navigationKey=id navigationScroll=`doc-${id}` navigationSource=source position="absolute" inset=0 display="flex" flex-direction="column":
+    column navigationKey=id navigationScroll=`doc-${id}` navigationSource=source position="absolute" inset=0 display="flex" flex-direction="column" background-color="page":
       if inApp || id == topId:
         header display=(inApp ? "flex" : "none") align-items="center" padding="8px 16px":
           text title role="heading" aria-level=(root ? 1 : 2)
@@ -146,5 +146,5 @@ component Toast:
       else:
         link href="/bag" class=Press font-weight=700 color="onband" text-decoration="none" padding="10px" white-space="nowrap" testId="toast-bag":
           text "View bag" font-size="min(-exact-subheadline, 22px)"
-      button press=hideToast aria-label="Dismiss" appearance="none" color="onband" min-width=44 min-height=44 testId="toast-close":
+      button press=hideToast aria-label="Dismiss" appearance="none" class=IconLink color="onband" testId="toast-close":
         image "symbol:close" font-size="min(-exact-subheadline, 22px)"
