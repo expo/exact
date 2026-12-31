@@ -122,9 +122,8 @@ impl Lowerer<'_> {
             .unzip();
         let attrs = bar_attrs.as_ref().unwrap_or(attrs);
         let children = bar_children.as_ref().unwrap_or(children);
-        let (menu_attrs, menu_children) = self
-            .menu_look(tag, attrs, children, *span, scope)
-            .unzip();
+        let (menu_attrs, menu_children) =
+            self.menu_look(tag, attrs, children, *span, scope).unzip();
         let attrs = menu_attrs.as_ref().unwrap_or(attrs);
         let children = menu_children.as_ref().unwrap_or(children);
         // Two layout refusals the compiler can make without measuring
