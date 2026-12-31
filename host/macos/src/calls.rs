@@ -285,6 +285,9 @@ pub(crate) fn compile_mapped(
     .map_err(|error| app_refusal(dir, error))?;
     exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
+    if release && !actor.is_empty() {
+        exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
+    }
     if account_actor {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
     }

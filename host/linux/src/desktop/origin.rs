@@ -225,6 +225,8 @@ pub(super) fn open_collecting(
         },
     )?;
     engine.engine_mut().deliver_list_seeks();
+    #[cfg(feature = "uniform")]
+    uniform::measure(engine.engine_mut());
     Ok(engine)
 }
 

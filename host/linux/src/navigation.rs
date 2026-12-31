@@ -258,6 +258,11 @@ impl Navigation {
             })
     }
 
+    #[cfg(feature = "uniform")]
+    pub fn has_transparent(&self) -> bool {
+        !self.transparent.is_empty()
+    }
+
     pub fn transparent(&self, node: u32) -> bool {
         self.transparent.contains(&node)
     }

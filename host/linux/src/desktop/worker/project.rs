@@ -362,6 +362,8 @@ pub(super) fn project<const MOTION: bool>(
             .flatten();
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
+        // The uniform renderer draws each symbol that the package has.
+        symbol = symbol.filter(|_| !(cfg!(feature = "uniform") && graphic.is_some()));
         let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
         let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
@@ -461,6 +463,12 @@ pub(super) fn project<const MOTION: bool>(
         // that has lost its last child can still hold that child's exit. An image is a box too,
         // and the widget that draws it takes its opacity.
         let pictured = symbol.is_some() || photo.is_some() || graphic.is_some();
+        // One without a picture is in the lines of a text, or has no source.
+        #[cfg(feature = "uniform")]
+        let kind = match kind {
+            Kind::Image if !pictured => Kind::Box,
+            kind => kind,
+        };
         let fades = !whole
             && !pictured
             && matches!(kind, Kind::Box | Kind::Scroll)
@@ -657,9 +665,9 @@ pub(super) fn project<const MOTION: bool>(
             }
             Kind::Pressable => {
                 let child = &item.children[0];
-                symbol = icon(*child);
                 photo = photos.remove(child);
                 graphic = drawings.remove(child);
+                symbol = icon(*child).filter(|_| !(cfg!(feature = "uniform") && graphic.is_some()));
                 delegated.insert(*child);
                 if let Some((_, title)) = scene.row::<Text>(*child) {
                     title.clone()
@@ -755,7 +763,7 @@ pub(super) fn project<const MOTION: bool>(
             Kind::Progress => String::new(),
             Kind::Field => paint::field_value(scene, companion, host.view.typed, node).to_owned(),
             _ if pictured => String::new(),
-            Kind::Box if flags & (flag::SCROLLS | flag::EDITABLE | flag::PRESSABLE) == 0 => {
+            Kind::Box if flags & (flag::SCROLLS | flag::EDITABLE) == 0 => {
                 passive = meta.semantic_tag.as_deref() != Some("label")
                     && background.is_none()
                     && material(palette, &meta).is_none()

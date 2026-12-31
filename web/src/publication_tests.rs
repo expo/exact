@@ -856,7 +856,7 @@ fn the_accent_is_written_where_the_app_or_its_design_sets_one() {
     request.fragment = Some("host".into());
     let html = page(&request);
     for part in [
-        "<style data-exact-sheet>@scope (#host)",
+        "<style data-exact-sheet>@scope{",
         ":scope{accent-color:var(--exact-accent)}",
         "if(node!==sheet)",
     ] {

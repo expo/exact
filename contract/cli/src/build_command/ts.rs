@@ -107,13 +107,17 @@ pub(super) fn build(
         manifest
             .admit_data_actor(
                 true,
-                options.dev || matches!(options.target, Some("linux" | "web")),
+                options.dev || matches!(options.target, Some("linux" | "macos" | "web")),
             )
+            .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
+    }
+    let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
+    if actor && options.target == Some("macos") && !options.dev {
+        crate::Manifest::admit_release_sockets(module, Vec::new())
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
     let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
-    let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
     let actor_native =
         actor && matches!(options.target, Some("ios" | "linux" | "macos")) && options.map.is_none();
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))

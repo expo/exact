@@ -210,6 +210,79 @@ test('a stand-in waits for the decoder and fades to its picture', async () => {
   }
 }, 60_000);
 
+/** Starts the wait of the photo again between the browser's refusal and the decoder, and makes every picture late enough to fade. */
+function gap() {
+  window.gaps = 0;
+  let late = 0;
+  const now = performance.now.bind(performance);
+  performance.now = () => now() + late;
+  document.addEventListener('load', () => { late += 50; }, true);
+  // The window hears the event before the decoder. The mutation starts the wait again before the next listener.
+  addEventListener('error', ({target, isTrusted}) => {
+    if (!isTrusted || target.dataset?.testid !== 'photo' || !target.complete || target.naturalWidth) return;
+    gaps++;
+    target.dataset.exactImageFade = target.dataset.exactImageFade;
+  }, true);
+}
+
+test.each([
+  ['gives way to the picture', 'Reduced', '80x40', BLUE],
+  ['stays when no decoder reads the picture', 'Damaged', 'error', [255, 0, 0]],
+])('a stand-in that starts between the refusal and its event %s', async (name, button, told, wanted) => {
+  const site = publish('gap-' + button, {'app.contract': standIn(single)});
+  const {page, log, colours, press, close} = await open(site, page => page.addInitScript(gap));
+  const left = () => page.getByTestId('photo').evaluate(image => image.getAnimations().length);
+  try {
+    await log('2x1');
+    await until(async () => !await left(), 'picture');
+    expect(await colours('photo', [[50, 50], [50, 10]])).toEqual([BLUE, [255, 255, 255]]);
+    await press(button);
+    await log('2x1 ' + told);
+    expect(await page.evaluate(() => gaps)).toBeGreaterThan(0);
+    await until(async () => (await colours('photo', [[50, 50]]))[0].join() === wanted.join(), 'last picture');
+    if (told !== 'error') await until(async () => !await left(), 'end of the fade');
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+test('a picture that a decoder reads late fades in at its own size', async () => {
+  // Without a declared size the box is the picture's, and the stand-in is 8 by 4.
+  const source = standIn(readable).replace('width=100 height=100 ', '').replace('fadeDuration=100', 'fadeDuration=100000');
+  const {page, log, colours, press, close} = await open(publish('late-size', {'app.contract': source}), page => page.addInitScript(gap));
+  const photo = page.getByTestId('photo');
+  const fade = act => until(() => photo.evaluate((image, act) => {
+    const fade = image.getAnimations().find(animation => animation.effect.getTiming().duration === 100000);
+    if (!fade) return false;
+    if (act === 'finish') fade.finish();
+    else {
+      fade.pause();
+      fade.currentTime = 50000;
+    }
+    return true;
+  }, act), act);
+  const size = () => photo.evaluate(image => [image.clientWidth, image.clientHeight]);
+  try {
+    await log('8x4');
+    await press('Reduced');
+    await log('8x4 80x40');
+    expect(await page.evaluate(() => gaps)).toBe(1);
+    // Firefox does not blend two pictures.
+    if (engine !== 'firefox') {
+      await fade('pause');
+      expect(await size()).toEqual([80, 40]);
+      // Half of the red stand-in and half of the blue picture.
+      expect(await colours('photo', [[40, 20]])).toEqual([[128, 0, 128]]);
+      await fade('finish');
+    }
+    await until(() => photo.evaluate(image => !image.getAnimations().length), 'end of the fade');
+    expect(await size()).toEqual([80, 40]);
+    expect(await colours('photo', [[40, 20]])).toEqual([BLUE]);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
 test('only a page with a picture that needs the decoder loads it', async () => {
   const withDecoder = publish('readable', {'app.contract': readable});
   const {asked, log, close} = await open(withDecoder);

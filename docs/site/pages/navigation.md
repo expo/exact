@@ -584,6 +584,18 @@ A screen under another one stays mounted and its values stay up to date. Nobody 
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
+The control's action can do something else before it leaves, such as end a selection:
+
+```text
+action leave:
+  if selecting:
+    selecting = false
+  else:
+    nav = back(nav)
+```
+
+The first Back then ends the selection and the second leaves the screen, with the Back button of the bar on iOS and with the system's Back on Android. The web is different: the browser's Back button goes back in the browser's history at once and runs no action of yours. An app cannot hold it, so show a Cancel button beside the selection too.
+
 In a standalone iOS app with a native navigation bar, set `navigationBack` on the root and put one [hosted web view](../../@main/modules/AUTHORING.md#show-a-hosted-page-on-ios) directly under the pushed route. While the view has a previous page, Back returns to that page before leaving the route. If two visible, interactive views offer history, Back goes to the route instead.
 
 The screen need not have the named control. If it does, the web view takes Back first only when both conditions hold.
@@ -626,7 +638,9 @@ A "Next" button on a page can change the page in place. Both of these leave the 
 - `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section).
 - `nav = go(back(nav), path("message", id))` takes the page away and opens another in one step. The page is a new visit even at the same address.
 
-Neither tells a screen reader that the page is a different one. On iOS, VoiceOver stays where the button was and says nothing. Say it in a [live region](accessibility.md#announce-a-result) of the root component, outside the `outlet`, because a region on the page itself is new too. Set its text in the action that steps, as in `heard = "Message 3 of 12"`.
+On the web, neither adds an entry to the browser's history, and nor does `reset` in an action. The address changes in place, so the browser's Back button skips the page that was there. A `link` that `navigate=follow` handles does add an entry, even where the new page takes the place of the one on top, and Back returns to the page with the link.
+
+Neither step tells a screen reader that the page is a different one. On iOS, VoiceOver stays where the button was and says nothing. Say it in a [live region](accessibility.md#announce-a-result) of the root component, outside the `outlet`, because a region on the page itself is new too. Set its text in the action that steps, as in `heard = "Message 3 of 12"`.
 
 ### Change a filter or section
 

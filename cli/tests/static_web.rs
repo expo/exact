@@ -543,7 +543,12 @@ fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app(
             .env_remove("EXACT_TOOLCHAIN_APP")
             .env("EXACT_TS_TOOLS_DIR", root.join(tools))
             .env_remove("EXACT_TS_CHECKER")
-            .env("EXACT_TS_BUNDLER", "invalid")
+            // An unpinned build needs a valid selection to reach the broken executable.
+            // A pinned build and a check without bundling ignore the selection.
+            .env(
+                "EXACT_TS_BUNDLER",
+                if tools == "broken" { "" } else { "invalid" },
+            )
             .env("EXACT_TOOLCHAIN_ROOT", root.join("cache/core"))
             .env("EXACT_TOOLCHAIN_ORIGIN", root.join("origin"))
             .env(AIRGAPPED_ORIGIN, root.join("origin"))

@@ -487,6 +487,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
+                    // A build without the results creates none.
+                    #[cfg(not(any(exact_core_product, exact_motion_results)))]
+                    AwaitMotion(..) => continue,
                     // It resolves against the revision that starts the motion.
                     #[cfg(exact_motion_results)]
                     AwaitMotion(..) => {
