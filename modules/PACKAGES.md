@@ -1034,7 +1034,7 @@ write the event in `forward`. The
 [complete example](packages/calls/tests/ios/history.contract) shows the rows in
 a virtualized list.
 
-```contract
+```text
 type Entry = {
   id: string,
   kind: string,
@@ -1044,7 +1044,7 @@ collection history: Entry key id origin:
   order (id)
 ```
 
-```contract
+```text
   action forward:
     write history.add(Entry(kind=event.kind))
     signalCall(id=event.id, kind=event.kind)
