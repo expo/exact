@@ -313,7 +313,7 @@ fn seeded_a_key_goes_in_then_out_and_its_release_only_out() {
             Ok(Answered::Texts(vec![down.into()])),
             "{key} goes down"
         );
-        let heard = engine.dispatch_display_release(owner, key, [false; 4], 0);
+        let heard = engine.dispatch_display_release(owner, None, key, [false; 4], 0);
         assert_eq!(heard, Ok(!up.is_empty()), "{key}");
         assert_eq!(
             said(&mut engine),
@@ -417,6 +417,11 @@ fn seeded_a_disabled_listener_hears_no_key() {
         (
             "column keydown=hear inert=true:\n      button log testId=\"go\"",
             None,
+            false,
+        ),
+        (
+            "column keycapture=hear inert=true:\n      button log testId=\"go\"",
+            Some("go"),
             false,
         ),
     ] {

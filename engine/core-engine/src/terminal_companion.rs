@@ -388,7 +388,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
-            if self.field_preferences(row, control, colour) != prev.preferences
+            if (kind == exact_scene::Kind::Field
+                && carried::control_is(Some(&row.properties), control, "password") != prev.secure)
+                || self.field_preferences(row, control, colour) != prev.preferences
                 || carried::markdown_in(columns) != prev.markup_markdown
                 || navigation(row) != prev.navigation
                 || widget(columns) != prev.widget
@@ -614,7 +616,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let reader = session.reader();
         let resolve = |n| self.view.numbers.resolve(&reader, n);
         let modal = modal_node.and_then(resolve);
-        let handler = |slot, event| Some((slot, event, session.handler(slot, event)?));
+        let handler = |slot, event| {
+            let action = session.handler(slot, event)?;
+            self.takes_event(&reader, slot)
+                .then_some((slot, event, action))
+        };
         let mut target = node.and_then(resolve);
         let mut path = Vec::new();
         if let Some(id) = target {
@@ -631,20 +637,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A modal bounds the search and takes keys when it has no focused child.
         let outermost = |event| {
             let mut roots = self.view.sites.roots.iter().copied();
-            let outermost = match modal {
+            match modal {
                 Some(id) => handler(id, event),
                 None => roots.find_map(|id| handler(id, event)),
-            };
-            outermost.filter(|&(slot, ..)| self.takes_event(&reader, slot))
+            }
         };
-        let enabled = |slot: &SlotId| !self.view.slot_disabled(&reader, *slot);
         let on = |event| move |slot| handler(slot, event);
-        let inward = path.iter().rev().copied().filter(enabled);
+        let inward = path.iter().rev().copied();
         let mut route: Vec<_> = inward.filter_map(on(EventKind::Keycapture)).collect();
         if path.is_empty() {
             route.extend(outermost(EventKind::Keycapture));
         }
-        let outward = path.iter().copied().filter(enabled);
+        let outward = path.iter().copied();
         let mut bubble: Vec<_> = outward.filter_map(on(EventKind::Key)).collect();
         if bubble.is_empty() {
             bubble.extend(outermost(EventKind::Key));
@@ -655,11 +659,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// A key came up. Its release starts at the element that heard the press, also when that is
-    /// disabled or covered by now, and stays in the dialog around it. `node` is that element with
-    /// its generation, or `None` for a press that the page heard without a focus.
+    /// disabled or covered by now. With no focus, only the dialog or page that heard the press
+    /// receives its release, and the event target stays empty.
     pub fn dispatch_display_release(
         &mut self,
-        node: Option<(u32, u32)>,
+        focus: Option<(u32, u32)>,
+        dialog: Option<(u32, u32)>,
         key: &str,
         held: [bool; 4],
         locks: u8,
@@ -673,7 +678,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Some((slot, event, session.handler(slot, event)?))
         };
         let mut route = Vec::new();
-        let target = match node {
+        let target = match focus.or(dialog) {
             Some((node, generation)) => {
                 let mounted = self.mounted_node(node).map(|(_, id)| id);
                 let Some(id) = mounted.filter(|&id| self.slot_generation(id) == Some(generation))
@@ -687,7 +692,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     row.and_then(|row| row.properties.string(SemanticTag))
                         .is_some_and(|tag| tag == "dialog")
                 });
-                Some(id)
+                focus.map(|_| id)
             }
             None => {
                 route.extend(self.view.sites.roots.iter().copied().find_map(handler));
@@ -1244,7 +1249,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || row.properties.has_role_token("log");
             if let Some((_, site)) = site_info {
                 let ctrl = self.view.sites.control(site);
-                meta.secure = ctrl.is_some_and(|t| t.eq_ignore_ascii_case("password"));
+                meta.secure = item.node.kind == Kind::Field as u32
+                    && carried::control_is(Some(&row.properties), ctrl, "password");
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
                     if carried {

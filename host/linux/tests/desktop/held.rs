@@ -262,18 +262,103 @@ fn a_key_can_focus_the_first_control_with_a_focus_style() {
     assert_eq!(page.pixel("late", 5., 5.), CYAN);
 }
 
-#[test]
-fn a_key_belongs_to_the_mounted_visit_and_generation() {
-    let source = include_str!("keys.contract");
-    let host = motion::boot(&source.replace("keydown=key", "keydown=key keyup=key"));
-    let field = target(&host, "draft");
-    let stroke = |name: &str| keydown::Stroke {
+fn stroke(name: &str) -> keydown::Stroke {
+    keydown::Stroke {
         code: if name == "j" { 44 } else { 117 },
         name: name.into(),
         held: Default::default(),
         locks: 0,
         repeat: false,
-    };
+    }
+}
+
+#[test]
+fn losing_focus_releases_every_key_without_another_paint() {
+    let source = r#"component App:
+  state log = ""
+  action press(k: string):
+    if k == "PageDown":
+      log = "down"
+  action release(k: string):
+    if k == "j":
+      log = "up"
+    if k == "PageDown" && log == "up":
+      close()
+  view:
+    column keydown=press keyup=release:
+      text log
+"#;
+    let press = |name| Action::Key(1, None, stroke(name), futures_channel::oneshot::channel().0);
+    // Either the last press or the first release leaves a frame waiting for paint.
+    let closed = ["keydown=press", ""].map(|listener| {
+        let host = motion::boot(&source.replace("keydown=press", listener));
+        let frames = replies(
+            host,
+            [
+                Action::Presented(1),
+                press("j"),
+                press("PageDown"),
+                Action::KeysLeft(0),
+                Action::End,
+            ],
+        );
+        frames.iter().any(|f| f.closes)
+    });
+    assert_eq!(closed, [true, true]);
+}
+
+#[test]
+fn a_key_queued_while_a_field_becomes_secure_stays_private() {
+    let source = r#"component App:
+  state secret = false
+  action hide:
+    secret = true
+  action block(k: string):
+    preventDefault()
+  action hear(k: string):
+    close()
+  view:
+    column keycapture=block keydown=block keyup=hear:
+      input type=(secret ? "password" : "text") testId="draft" aria-label="Draft"
+      button "Hide" press=hide testId="hide"
+"#;
+    for release in [Action::KeyUp(stroke("j")), Action::KeysLeft(0)] {
+        let host = motion::boot(source);
+        let field = target(&host, "draft");
+        let hide = target(&host, "hide");
+        let (reply, mut answer) = futures_channel::oneshot::channel();
+        let press = Action::Key(1, Some((field.node, field.generation)), stroke("j"), reply);
+        let frames = replies(
+            host,
+            [
+                Action::Presented(1),
+                Action::Press(hide),
+                press,
+                Action::Presented(2),
+                release,
+                Action::End,
+            ],
+        );
+        let secure = |frame: &Frame| {
+            frame
+                .controls
+                .iter()
+                .find(|c| c.target == field)
+                .unwrap()
+                .meta
+                .secure
+        };
+        assert!(!secure(&frames[0]) && secure(&frames[1]));
+        assert_eq!(answer.try_recv(), Ok(Some(false)), "GTK keeps the edit");
+        assert!(!frames.iter().any(|f| f.closes), "keyup heard the password");
+    }
+}
+
+#[test]
+fn a_key_belongs_to_the_mounted_visit_and_generation() {
+    let source = include_str!("keys.contract");
+    let host = motion::boot(&source.replace("keydown=key", "keydown=key keyup=key"));
+    let field = target(&host, "draft");
     let press = |target: Target, stroke| {
         let (reply, answer) = futures_channel::oneshot::channel();
         (
@@ -430,6 +515,17 @@ fn a_replacement_retires_delayed_defaults_and_the_key_listener() {
             "the removed listener captured a key"
         );
         hand.shows("seeda").await;
+
+        mount(source, 4);
+        hand.click("1", "Before").await;
+        hand.focused("Before").await;
+        hand.run(&["keydown", "y"]).await;
+        let _pending = key_answer(&rx, 4, "y").await;
+        // The worker may be waiting for a paint that hiding the window cancels.
+        hand.0.set_visible(false);
+        assert!(!hand.0.is_mapped());
+        assert!(rx.try_iter().any(|a| matches!(a, Action::KeysLeft(_))));
+        layers::tests::xdotool(&["keyup", "y"]).await;
         hand.0.destroy();
     });
 }

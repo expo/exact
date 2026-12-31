@@ -16,17 +16,16 @@ pub(super) struct Stroke {
 enum Heard {
     Press(gdk::Event, Owner, Stroke),
     Release(gdk::Event, Stroke),
-    /// Another window has the keyboard now.
-    Left(u8),
 }
 
 /// The visit, the node with the focus and a count of the moves of the focus.
 type Owner = (u64, Option<(u32, u32)>, u64);
 
 /// A key that is down, with the element that heard its press.
-struct Down {
-    node: Option<(u32, u32)>,
-    stroke: Stroke,
+pub(super) struct Down {
+    pub focus: Option<(u32, u32)>,
+    pub dialog: Option<(u32, u32)>,
+    pub stroke: Stroke,
 }
 
 /// The keys that the app heard and that are still down, in the order of their presses.
@@ -42,14 +41,20 @@ impl Downs {
     }
 
     /// Only an admitted repeat can take the key from another element.
-    pub fn press(&mut self, node: Option<(u32, u32)>, stroke: &Stroke) -> Option<Action> {
+    pub fn press(
+        &mut self,
+        focus: Option<(u32, u32)>,
+        dialog: Option<(u32, u32)>,
+        stroke: &Stroke,
+    ) -> Option<Action> {
         if let Some(key) = self.keys.iter().find(|key| key.stroke.code == stroke.code) {
-            if key.node != node {
+            if key.focus != focus || key.dialog != dialog {
                 return self.release(stroke.clone());
             }
         } else {
             self.keys.push_back(Down {
-                node,
+                focus,
+                dialog,
                 stroke: stroke.clone(),
             });
         }
@@ -68,14 +73,14 @@ impl Downs {
         // The other key of a pair can still be down.
         let still = self.keys.iter().any(|key| key.stroke.name == stroke.name);
         stroke.turn(still);
-        Some(Action::Release(key.node, stroke))
+        Some(Action::Release(Down { stroke, ..key }))
     }
 
     pub fn leave(&mut self, locks: u8) -> Option<Action> {
-        let Down { node, mut stroke } = self.keys.pop_front()?;
-        stroke.held = crate::Held::default();
-        stroke.locks = locks;
-        Some(Action::Release(node, stroke))
+        let mut key = self.keys.pop_front()?;
+        key.stroke.held = crate::Held::default();
+        key.stroke.locks = locks;
+        Some(Action::Release(key))
     }
 }
 
@@ -114,7 +119,7 @@ impl Stroke {
 
 pub(super) struct Watch {
     keys: gtk4::EventControllerLegacy,
-    signals: Option<[glib::SignalHandlerId; 2]>,
+    signals: Option<[glib::SignalHandlerId; 3]>,
     task: glib::JoinHandle<()>,
     visit: Rc<Cell<u64>>,
     groups: Rc<groups::Groups>,
@@ -185,7 +190,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
     let target = move || {
         let window = owner
             .upgrade()
-            .filter(|w| w.is_active() && w.is_sensitive())?;
+            .filter(|w| w.is_active() && w.is_mapped() && w.is_sensitive())?;
         let visit = current.get();
         if menu() {
             return None;
@@ -205,13 +210,18 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
     let passing = Rc::new(Cell::new(false));
     let replay = passing.clone();
     let focused = target.clone();
-    let left = send.clone();
-    let active = window.connect_is_active_notify(move |window| {
+    // The event task can be waiting for a press whose frame will never paint.
+    let left = input.clone();
+    let leave = move |window: &Window| {
         changed(window);
-        if !window.is_active() && !held.borrow().is_empty() {
-            held.borrow_mut().clear();
-            let locks = native::aim::locks(WidgetExt::display(window).default_seat());
-            let _ = left.unbounded_send(Heard::Left(locks));
+        held.borrow_mut().clear();
+        let locks = native::aim::locks(WidgetExt::display(window).default_seat());
+        let _ = left.send(Action::KeysLeft(locks));
+    };
+    let unmapped = window.connect_unmap(leave.clone());
+    let active = window.connect_is_active_notify(move |window| {
+        if !window.is_active() {
+            leave(window);
         }
     });
     let weak = window.downgrade();
@@ -270,10 +280,6 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
         let mut replayed = HashSet::new();
         while let Some(heard) = events.next().await {
             let (code, event) = match heard {
-                Heard::Left(locks) => {
-                    let _ = input.send(Action::KeysLeft(locks));
-                    continue;
-                }
                 Heard::Release(event, stroke) => {
                     let code = stroke.code;
                     let _ = input.send(Action::KeyUp(stroke));
@@ -329,7 +335,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
     });
     Watch {
         keys,
-        signals: Some([moved, active]),
+        signals: Some([moved, active, unmapped]),
         task,
         visit,
         groups,
@@ -456,6 +462,33 @@ mod tests {
       dialog id="card" keydown=card aria-label="Card" width=200:
         text `Card ${keys}`
 "#;
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_dialog_without_focus_gets_the_same_empty_target_on_release() {
+        let name = "keydown::tests::a_dialog_without_focus_gets_the_same_empty_target_on_release";
+        let source = r#"component App:
+  state log = "Keys"
+  action open:
+    showModal("ask")
+  action hear(at: string, k: string, e: KeyboardEvent):
+    log = `${log} ${at}[${e.target}]`
+  view:
+    column:
+      button "Open" press=open width=120 height=32
+      dialog id="ask" aria-label="Ask" keydown=hear("down") keyup=hear("up") width=260:
+        text log
+"#;
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Open").await;
+            hand.click("1", "Open").await;
+            hand.shows("Keys").await;
+            gtk4::prelude::GtkWindowExt::set_focus(&hand.0, None::<&Widget>);
+            hand.key("j").await;
+            hand.shows("Keys down[] up[]").await;
+            hand.0.close();
+        });
+    }
 
     #[test]
     #[ignore = "requires an isolated X11 display with xdotool"]

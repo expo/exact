@@ -1111,7 +1111,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 _ if pending.is_some() && !draining && !flushing => {
                     // Focus loss and hide can suspend painting indefinitely.
                     // Process the earlier actions against the last displayed view.
-                    if matches!(&action, Action::RequestClose) {
+                    if matches!(&action, Action::RequestClose | Action::KeysLeft(_)) {
                         flushing = true;
                     }
                     #[cfg(feature = "world-trial")]
@@ -1170,6 +1170,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             if let Action::KeysLeft(locks) = action {
                 if let Some(release) = downs.leave(locks) {
+                    // This release can itself stage a frame that will never paint.
+                    flushing = true;
                     queued.push_front(action);
                     host.input(release)?;
                 }
@@ -1313,11 +1315,22 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                                     .is_some_and(|i| i.node.flags & flag::DISABLED == 0)
                         }) =>
                 {
-                    let node = focus.or_else(|| {
-                        let id = paint::open_dialogs(surface.view.companion).last()?;
-                        Some((id, surface.view.snapshot.item(id)?.node.generation))
-                    });
-                    if let Some(release) = downs.press(node, key) {
+                    let companion = surface.view.companion;
+                    let dialog = match focus {
+                        // The field can become secure while GTK waits for a frame.
+                        Some((id, _)) if companion.node(*id).is_some_and(|m| m.secure) => {
+                            if let Action::Key(.., answer) = action {
+                                let _ = answer.send(false);
+                            }
+                            continue;
+                        }
+                        Some(_) => None,
+                        None => paint::open_dialogs(companion).last().and_then(|id| {
+                            let item = surface.view.snapshot.item(id)?;
+                            Some((id, item.node.generation))
+                        }),
+                    };
+                    if let Some(release) = downs.press(*focus, dialog, key) {
                         // The release can change the page. Check the repeat again after it.
                         queued.push_front(action);
                         host.input(release)?;
