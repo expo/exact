@@ -71,7 +71,7 @@ pub struct PlanBuilder {
     /// The functions expanded in each code body that has any.
     pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
     /// Whether the plan that this one continues shares shapes. An edit undoes it.
-    #[cfg(not(exact_flat_code))]
+    #[cfg(exact_code_shapes)]
     shares_shapes: bool,
 }
 
@@ -201,7 +201,7 @@ impl PlanBuilder {
             .map(|(i, s)| (s.to_owned(), StrId(i as u32)))
             .collect();
         PlanBuilder {
-            #[cfg(not(exact_flat_code))]
+            #[cfg(exact_code_shapes)]
             shares_shapes: plan.shares_code_shapes(),
             plan,
             interned,
@@ -1351,7 +1351,7 @@ impl PlanBuilder {
                 row.source.map(|s| s.0),
             )
         });
-        #[cfg(not(exact_flat_code))]
+        #[cfg(exact_code_shapes)]
         if self.shares_shapes {
             self.plan.share_code_shapes();
         }

@@ -170,10 +170,11 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
         assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
+        assert_eq!(cfg!(exact_code_shapes), code.contains("+code-shapes"));
     }
-    for bits in (0..524288).chain([
+    for bits in (0..524288u32).chain([
         524288, 1048576, 1572864, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864,
-        134217728, 268435456, 536870912, 1073741824,
+        134217728, 268435456, 536870912, 1073741824, 2147483648,
     ]) {
         let code = Archive {
             paged: bits & 1 != 0,
@@ -203,6 +204,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             action_calls: bits & 134217728 != 0,
             bottom_bar: bits & 268435456 != 0,
             skipped_lists: bits & 1073741824 != 0,
+            code_shapes: bits & 2147483648 != 0,
             dials: bits & 1048576 != 0,
             text_size_limit: bits & 2097152 != 0,
             decoration_ink: bits & 4194304 != 0,

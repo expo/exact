@@ -45,7 +45,7 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
         }
         // A body that repeats a valid one is checked by the instructions it changes. If one is
         // refused, read the whole body for the place of the first refusal.
-        #[cfg(not(any(exact_flat_code, exact_text_root)))]
+        #[cfg(exact_code_shapes)]
         if let Some((shape, changed)) = code.changed(c) {
             let valid = self.check_instructions_in::<PAGES>(code, shape, scratch).is_ok()
                 && self.check_body::<PAGES>(&changed, scratch).is_ok();

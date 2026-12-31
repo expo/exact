@@ -752,8 +752,8 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         };
         let code: crate::code_pool::CodePool = pool(2u8)?.into();
         let data = pool(4u8)?;
-        #[cfg(not(exact_flat_code))]
-        let code = if pool_mask & crate::code_pool::SHAPES_BIT & crate::code_pool::POOL_BITS != 0 {
+        #[cfg(exact_code_shapes)]
+        let code = if pool_mask & crate::code_pool::SHAPES_BIT != 0 {
             let shapes = pool(crate::code_pool::SHAPES_BIT)?;
             let code = match deferred_code.take() {
                 Some(raw) => crate::code_pool::CodePool::compact(raw),

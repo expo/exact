@@ -42,6 +42,9 @@ pub const SEND_KEYS: &str = "// send keys\n";
 /// Leave the items that do not match out of a marked list.
 pub const SKIPPED_LISTS: &str = "// skipped lists\n";
 
+/// Read bodies that share a shape. A plan that arrives later can have some.
+pub const CODE_SHAPES: &str = "// code shapes\n";
+
 /// Select coalesced HTTP reads for a fixed product or a session archive.
 pub const REREADS: &str = "// HTTP rereads\n";
 /// Marker after the optional live source marker in an archive.
@@ -139,10 +142,12 @@ pub struct Archive {
     pub action_calls: bool,
     /// A bottom bar reserves space on a sibling scroller.
     pub bottom_bar: bool,
+    /// Read bodies that share a shape.
+    pub code_shapes: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 30] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 31] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -174,6 +179,7 @@ impl Archive {
             (&mut self.action_calls, "+action-calls"),
             (&mut self.bottom_bar, "+bottom-bar"),
             (&mut self.skipped_lists, "+skipped-lists"),
+            (&mut self.code_shapes, "+code-shapes"),
         ]
     }
 
@@ -218,6 +224,7 @@ impl Archive {
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
             SKIPPED_LISTS => self.skipped_lists,
+            CODE_SHAPES => self.code_shapes,
             _ => true,
         }
     }
