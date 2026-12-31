@@ -773,8 +773,8 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     let mut local_decls = String::new();
     for (declared, locals) in [
         (
-            "const requests=new Map();",
-            "let entry,pending,openers;const requests=new Map();",
+            "const requests=new Map(),opener=Symbol();",
+            "let entry,pending;const requests=new Map(),opener=Symbol();",
         ),
         ("foreign,fresh={}", "let foreign,fresh={};"),
     ] {
@@ -827,7 +827,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Adoption skips the children of a kept block. Their markup can omit keys
     // or repeat one site key for several rows. Only the block itself has a row key.
     tail_part.after(
-        "for(let key of path||[]){",
+        "for(let key of path){",
         "if(typeof key==='number'){node=node?.children[key];continue;}",
     )?;
     let contexts = crate::routes::tab_contexts(plan);

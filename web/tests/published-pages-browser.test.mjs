@@ -450,11 +450,13 @@ component App:
       else:
         for name in ["all", "mine"] key=name:
           column role="tabpanel" display=(tab == name ? "flex" : "none"):
-            scroll document height="100%" inert=(top(nav).name == "photo"):
-              scroll height=60 overflow-y="auto":
-                text "Side" height=300 min-height=300
-              button \`Count \${n}\` press=count
+            header:
               button "Other" press=other
+            scroll document height="100%" inert=(top(nav).name == "photo"):
+              text "Top" height=600 min-height=600
+              scroll height=300 overflow-x="auto":
+                text "Side" height=300 width=3000 min-width=3000
+              button \`Count \${n}\` press=count
               link "Photo" href="/photo/1"
               link "About" href="/about"
               for i in range(100) key=i:
@@ -475,16 +477,17 @@ component App:
     expect(await feed()).toBe(500);
     await follow('Photo');
     expect(await photo()).toBe(500);
+    // Back will wait for the feed that was visible when the photo opened.
+    await page.getByRole('button', {name: 'Other'}).click();
     await page.goBack();
     expect(await feed()).toBe(500);
-    // The app shows its other feed without a move of the session.
-    await page.getByRole('button', {name: 'Other'}).evaluate(node => node.click());
-    // A press in an inner box marks the page as an ancestor before the wheel moves it.
-    if (name) await page.getByText('Side').filter({visible: true}).evaluate(node =>
-      node.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})));
-    await page.mouse.move(300, 300);
+    // A vertical wheel over the horizontal strip moves the document too.
+    await page.mouse.move(300, name ? 150 : 500);
+    await page.evaluate(() => {
+      self.scrolled = new Promise(done => addEventListener('scroll', () => done(scrollY), {once: true}));
+    });
     await page.mouse.wheel(0, 200);
-    await page.waitForFunction(() => scrollY === 700);
+    expect(await page.evaluate(() => self.scrolled)).toBe(700);
     // A change to the feed can retry a restore that is waiting for the hidden panel.
     await page.getByRole('button', {name: 'Count 0'}).evaluate(node => node.click());
     expect(await feed()).toBe(700);

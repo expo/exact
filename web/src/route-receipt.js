@@ -59,7 +59,7 @@ else if(changed)routeBlur.restore=null;
   const release=()=>{if(pending===request)pending=null;if(requests.get(key)===request)requests.delete(key);};
   try{
     const result=navigation.traverseTo(key);
-    if(result?.committed)result.committed.catch(release);else release();
+    result?.committed?.catch(release)??release();
     (result?.finished??result)?.catch?.(()=>{});
   }catch{release();}
 }/*}else{*//*}native-pop*/

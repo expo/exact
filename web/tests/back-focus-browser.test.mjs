@@ -596,8 +596,8 @@ component App:
     nav = push(nav, url)
   action leave:
     nav = back(nav)
-  action switchTab:
-    nav = select(nav, "other")
+  action switchTab(name: string):
+    nav = select(nav, name)
   action change(to: string):
     opener = to
   view:
@@ -616,7 +616,8 @@ ${secret ? '            input type="password" autocomplete="new-password" aria-l
             button "Sheet" press=show("/sheet")
             input aria-label="Filter" bind=draft
             button "Close" press=leave
-            button "Switch" press=switchTab
+            button "Switch" press=switchTab("other")
+            button "Missing" press=switchTab("missing")
         elif e.name == "sheet":
           column navigationKey=\`\${e.id}\`:
             button "Leave sheet" press=leave
@@ -773,6 +774,17 @@ ${secret ? '            input type="password" autocomplete="new-password" aria-l
           await show('Last', 'detail');
           expect(await leave('detail')).toBe('Last');
           expect(await arrive()).toBe('Last');
+          // A refused tab change and a Back at the root open nothing.
+          for (const action of ['Close', 'Missing']) {
+            await show('Open', 'detail');
+            await leave('detail');
+            await button(action).press('Enter');
+            await page.evaluate(() => document.activeElement.blur());
+            if (action === 'Missing') await arrive();
+            await button('Last').evaluate(node => node.click());
+            expect(await leave('detail'), action).toBe('Open');
+            expect(await arrive()).toBe('Open');
+          }
           // The person moves on, and then types.
           await show('Open', 'detail');
           await leave('detail');

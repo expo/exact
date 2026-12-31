@@ -239,9 +239,9 @@ function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/
    if(pane){
      /*pending-panes{*/if(pending&&!pending.panes?.has(routeTop()))pending.panes=new WeakSet([routeTop()]);
      /*}else{*//*}pending-panes*/const panes=/*pending-panes{*/pending?.panes??/*}else{*//*}pending-panes*/(movedPanes??=new WeakSet());
-     /*pending-panes{*//*document-scroll{*/if(pane.matches('$page'))panes.add(window);
-     /*}else{*//*}document-scroll*//*}else{*//*}pending-panes*/if(panes.has(pane))return;
-     for(let n=pane;n;n=n.parentElement)panes.add(n);
+     if(panes.has(pane))return;
+     /*pending-panes{*//*document-scroll{*/if(pane.closest('$page'))panes.add(window);
+     /*}else{*//*}document-scroll*//*}else{*//*}pending-panes*/for(let n=pane;n;n=n.parentElement)panes.add(n);
      /*pending-panes{*/if(!pending){
        if(scrollWait())routeScrollRestore(true);
        return;
@@ -484,7 +484,7 @@ pub(crate) fn scroll_session(
 ) -> Result<String, String> {
     use crate::projection::nodes::{disposition, Disposition::Element, SVG};
     use crate::routes::select_template;
-    const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*//*focus-owner*//*}else{*/null/*}frame-record*/}";
+    const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*//*inline-owner{*//*frame-of*//*}else{*/routeOwner(node)/*}inline-owner*//*}else{*/null/*}frame-record*/}";
     // A fragment has no split runtime, also when its routes declare a split.
     let split = plan.facts.split_navigation;
     let columns = split && !plan.route_splits.is_empty();
@@ -583,22 +583,22 @@ pub(crate) fn scroll_session(
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::page_scroll::session(plan, &crate::routes::session_template()?),
-        r#"function routeCapture(/*startup{*/event/*}else{*//*shell-travel{*/event/*}else{*//*}shell-travel*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*/||/*native-pop{*/!pending&&/*}else{*//*}native-pop*/routeAddress()!==routeTop()[2])return;
+        r#"function routeCapture(/*startup{*/event/*}else{*//*capture-event{*/event/*}else{*//*}capture-event*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*/||/*native-pop{*//*wide-lookup{*/pending&&event||/*}else{*//*}wide-lookup*/!pending&&/*}else{*//*}native-pop*/routeAddress()!==routeTop()[2])return;
 "#,
         pick(slide, "if(slideUpdate?.arrival)return;"),
         // A dialog outside the visit can be gone when the person comes back.
         "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=/*page-dialog{*/routeDialog()?[]:/*}else{*//*}page-dialog*/routePath(node);",
-        // Until Back arrives the browser entry still belongs to the child.
+        // The browser omits symbol keys when it copies a visit into history.
+        "/*native-pop{*/if(pending)return pending.opener=focus.length&&{focus};/*}else{*//*}native-pop*/",
         pick(!places, "if(!focus.length)return;"),
         "/*native-pop{*//*route-scroll{*/if(focus.length){/*}else{*//*}route-scroll*/
-          if(pending||!navigation.traverseTo)(openers??=new WeakMap()).set(routeTop(),{focus});
-          else openers?.delete(routeTop());
-        /*route-scroll{*/}/*}else{*//*}route-scroll*/if(pending)return;/*}else{*//*}native-pop*/",
+          routeTop()[opener]=navigation.traverseTo?null:{focus};
+        /*route-scroll{*/}/*}else{*//*}route-scroll*//*}else{*//*}native-pop*/",
         &capture,
         r#"}
 /*page-dialog{*/const routeDialog=()=>r.querySelector(':is(dialog,[role$=dialog]):focus-within:not([/*frame*/],[/*frame*/] *)');
 /*}else{*//*}page-dialog*//*headings{*//*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*//*}else{*//*}headings*/
-function routeRefocus(record/*native-pop{*/={}/*}else{*//*}native-pop*/){/*native-pop{*/record=openers?.get(routeTop())??record;/*}else{*//*}native-pop*//*page-dialog{*/if(routeDialog())return;/*}else{*//*}page-dialog*//*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.tabIndex=-1;}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/}
+function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||{};/*}else{*//*}native-pop*//*page-dialog{*/if(routeDialog())return;/*}else{*//*}page-dialog*//*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.tabIndex=-1;}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/}
 function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}route-scroll*//*}else{*//*}continuation*//*native-pop{*/request/*}else{*//*}native-pop*/){/*native-pop{*/if(!request)/*}else{*//*}native-pop*/routeRefocus(/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/());"#,
         pick(direct, "if(r.isConnected&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,
@@ -622,15 +622,11 @@ function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}r
     ]
     .concat();
     let simple = !private && !shell_travel && plan.route_guards.is_empty() && back_or_select(plan);
-    let plain = simple && !places;
-    let source = select_template(&source, "focus-only", plain);
-    let source = select_template(&source, "recent-push", plain || simple && single);
+    let source = select_template(&source, "focus-only", simple && !places);
+    let source = select_template(&source, "recent-push", simple && (!places || single));
     let source = select_template(&source, "private-rows", paths.is_some());
-    let source = select_template(
-        &source,
-        "embed-leave",
-        places && plan.facts.embed_non_doc.get(),
-    );
+    let embed = places && plan.facts.embed_non_doc.get();
+    let source = select_template(&source, "embed-leave", embed);
     let claims = crate::commands::selected(plan).claims_focus;
     let source = select_template(&source, "focus-claim", claims);
     let source = select_template(&source, "shell-travel", shell_travel);
@@ -639,7 +635,10 @@ function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}r
     let source = select_template(&source, "opened", opened);
     let source = select_template(&source, "route-scroll", places);
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
-    let source = select_template(&source, "wide-lookup", single && repeats);
+    // A late navigate event would walk the rows again after Back focused the opener.
+    let wide = single && repeats;
+    let source = select_template(&source, "capture-event", shell_travel || native && wide);
+    let source = select_template(&source, "wide-lookup", wide);
     let source = select_template(&source, "page-parts", repeats && names_parts);
     let source = select_template(&source, "stack-hash", plan.facts.route_options.stack_hash);
     let source = select_template(&source, "split-decl", columns);

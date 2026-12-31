@@ -700,13 +700,15 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
 
 #[test]
 fn a_table_moves_after_the_constants_it_names() {
-    let start = "export default function(r){const read=v=>v;const rows=[{decode:read,at:[read]}];return rows}";
+    let start = "export default function(r){const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return rows}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
     let (library, routes) = super::super::data_library::share(&modules, &[])
         .unwrap()
         .unwrap();
     assert!(
-        library.contains("const read=v=>v;const rows=[{decode:read,at:[read]}];return{rows}"),
+        library.contains(
+            "const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return{rows}"
+        ),
         "{library}"
     );
     assert!(routes["home"].ends_with("return $.rows}"));
@@ -717,6 +719,8 @@ fn a_table_moves_after_the_constants_it_names() {
         "let read=v=>v;read=r;const rows=[{decode:read}];",
         "const read=[r];const rows=[{decode:read}];",
         "const read=v=>v;const rows=[{decode:read()}];",
+        "const Symbol=()=>0;const rows=[Symbol()];",
+        "const rows=[Symbol(r)];",
         "const read=v=>v;const rows=[-read];",
         "const read=v=>v;const rows=read;",
     ] {

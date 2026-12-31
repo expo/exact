@@ -1,6 +1,6 @@
 //! Pattern documents and their URL projection (LLP 1172.011).
 pub(crate) use crate::control_emission::select_template;
-use crate::control_emission::{choose, optional, pick, select};
+use crate::control_emission::{choose, pick, select};
 use crate::events::Template;
 use crate::resource::sources;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_session};
@@ -1198,19 +1198,13 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .collect::<std::collections::BTreeSet<_>>();
     // When every frame belongs to one loop, its index is known before publication.
     let owner = rows.first().copied().filter(|_| rows.len() == 1);
-    let source = select_template(&source, "one-frame", owner.is_some());
     // With no scroll record or deferred capture, only the focused node needs its frame.
     let inline =
         framed && owner.is_some() && !plan.facts.tx_split && !crate::route_scroll::places(plan);
+    let source = select_template(&source, "inline-owner", inline);
+    let source = select_template(&source, "one-frame", owner.is_some());
     let frame_of = format!("node.closest('[{frame}]')?/*visit-loop*/:null");
-    let source = source.replace(
-        "/*focus-owner*/",
-        choose(inline, &frame_of, "routeOwner(node)"),
-    );
-    let source = source.replace(
-        "/*owner-reader*/",
-        &optional(!inline, || format!("const routeOwner=node=>{frame_of};")),
-    );
+    let source = source.replace("/*frame-of*/", &frame_of);
     let text = rows
         .into_iter()
         .any(|row| !crate::route_scroll::item_key(plan, plan.region(row).key));
