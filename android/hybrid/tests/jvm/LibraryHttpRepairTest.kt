@@ -3,8 +3,11 @@ package exact.android
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -153,7 +156,18 @@ object LibraryHttpRepairTest {
         return Req(first[0], first[1], hdrs, body)
     }
 
-    private fun writeWsFrame(out: java.io.OutputStream, op: Int, payload: ByteArray) {
+    private fun upgrade(req: Req, out: OutputStream) {
+        val key = req.headers.single { it.first.equals("sec-websocket-key", true) }.second
+        val digest = MessageDigest.getInstance("SHA-1")
+            .digest("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".toByteArray())
+        val proof = Base64.getEncoder().encodeToString(digest)
+        val response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+            "Connection: Upgrade\r\nSec-WebSocket-Accept: $proof\r\n\r\n"
+        out.write(response.toByteArray())
+        out.flush()
+    }
+
+    private fun writeWsFrame(out: OutputStream, op: Int, payload: ByteArray) {
         out.write(0x80 or (op and 0x0F))
         when {
             payload.size <= 125 -> out.write(payload.size)
@@ -218,7 +232,8 @@ object LibraryHttpRepairTest {
             "audit_http_worker_interrupt_not_poisoned" to ::testAuditWorkerInterruptNotPoisoned,
         )
         val failures = ArrayList<String>()
-        for ((name, fn) in checks) {
+        val selected = if (args.isEmpty()) checks else args.map { arg -> checks.single { it.first == arg } }
+        for ((name, fn) in selected) {
             try {
                 fn()
                 println("PASS $name")
@@ -443,13 +458,8 @@ object LibraryHttpRepairTest {
                     sock.use { s ->
                         val input = BufferedInputStream(s.getInputStream())
                         val req = readReq(input) ?: return@thread
-                        val key = req.headers.first { it.first.equals("sec-websocket-key", true) }.second
-                        val acc = Base64.getEncoder().encodeToString(
-                            MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
-                        )
                         val out = s.getOutputStream()
-                        out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acc\r\n\r\n".toByteArray())
-                        out.flush()
+                        upgrade(req, out)
                         if (req.path == "/delayed") {
                             var seen = 0
                             while (true) {
@@ -535,12 +545,8 @@ object LibraryHttpRepairTest {
             server.accept().use { s ->
                 val input = BufferedInputStream(s.getInputStream())
                 val req = readReq(input)!!
-                val key = req.headers.first { it.first.equals("sec-websocket-key", true) }.second
-                val acc = Base64.getEncoder().encodeToString(
-                    MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
-                )
                 val out = s.getOutputStream()
-                out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acc\r\n\r\n".toByteArray())
+                upgrade(req, out)
                 for (i in 0 until 50) writeWsFrame(out, 0x1, "m-$i".toByteArray())
                 val reason = "all-50".toByteArray()
                 val closePay = ByteArray(2 + reason.size)
@@ -600,11 +606,7 @@ object LibraryHttpRepairTest {
                             out.flush()
                         }
                         "/badutf8" -> {
-                            val key = req.headers.first { it.first.equals("sec-websocket-key", true) }.second
-                            val acc = Base64.getEncoder().encodeToString(
-                                MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
-                            )
-                            out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acc\r\n\r\n".toByteArray())
+                            upgrade(req, out)
                             // Invalid UTF-8 bytes in a TEXT frame.
                             writeWsFrame(out, 0x1, byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x80.toByte()))
                             val reply = readClientWsFrame(input)
@@ -1076,12 +1078,7 @@ object LibraryHttpRepairTest {
                         out.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
                         out.flush()
                         val wsReq = readReq(input)!!
-                        val key = wsReq.headers.first { it.first.equals("sec-websocket-key", true) }.second
-                        val acc = Base64.getEncoder().encodeToString(
-                            MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
-                        )
-                        out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acc\r\n\r\n".toByteArray())
-                        out.flush()
+                        upgrade(wsReq, out)
                         val (op, pay) = readClientWsFrame(input) ?: return@thread
                         if (op == 0x1) writeWsFrame(out, 0x1, pay)
                     }
@@ -1122,117 +1119,152 @@ object LibraryHttpRepairTest {
     }
 
     private fun testItem22ThreeHundredWsSockets() {
-        val server = ServerSocket(0, 512, loopback)
-        val port = server.localPort
-        val stop = AtomicBoolean(false)
-        val acceptT = thread(isDaemon = true) {
-            while (!stop.get()) {
-                val sock = try { server.accept() } catch (_: Throwable) { break }
-                thread(isDaemon = true) {
-                    runCatching {
-                        sock.use { s ->
-                            val input = BufferedInputStream(s.getInputStream())
-                            val req = readReq(input) ?: return@thread
-                            val key = req.headers.first { it.first.equals("sec-websocket-key", true) }.second
-                            val acc = Base64.getEncoder().encodeToString(
-                                MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
-                            )
-                            val out = s.getOutputStream()
-                            out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acc\r\n\r\n".toByteArray())
-                            out.flush()
-                            while (true) {
-                                val (op, pay) = readClientWsFrame(input) ?: break
-                                if (op == 0x1) writeWsFrame(out, 0x1, pay)
-                                else if (op == 0x8) { writeWsFrame(out, 0x8, pay); break }
-                            }
-                        }
-                    }
+        val ids = (1L..301L).toList()
+        val events = LinkedBlockingQueue<Pair<Long, WsEv>>()
+        val released = CountDownLatch(1)
+        val pool = NioLibrarySocketsPool(
+            222L,
+            { _, id, kind, arg, status, data, headers ->
+                events.add(id to WsEv(kind, arg, status, data ?: ByteArray(0), headers ?: ByteArray(0)))
+            },
+            { released.countDown() },
+        )
+
+        fun expect(batch: List<Long>, kind: Int, valid: (Long, WsEv) -> Boolean = { _, _ -> true }) {
+            val pending = batch.toMutableSet()
+            repeat(batch.size) {
+                val (id, event) = events.poll(15, TimeUnit.SECONDS)
+                    ?: error("missing WebSocket event $kind for $pending")
+                check(pending.remove(id)) { "duplicate or unexpected event ${event.kind} on socket $id" }
+                check(event.kind == kind && valid(id, event)) {
+                    "socket $id failed while waiting for event $kind, received ${event.kind} " +
+                        "(value ${event.argLong}, status ${event.argInt}, data ${String(event.d1)})"
                 }
             }
         }
-        val opened = CountDownLatch(301)
-        val echo301 = CompletableFuture<String>()
-        val pool = NioLibrarySocketsPool(
-            222L,
-            { _, id, k, _, _, d1, _ ->
-                if (k == 1) opened.countDown()
-                if (id == 301L && k == 2) echo301.complete(String(d1 ?: ByteArray(0)))
-            },
-            {},
-        )
+
+        data class Peer(val input: BufferedInputStream, val output: OutputStream)
+        val sockets = ArrayList<Socket>()
+        val peers = mutableMapOf<Long, Peer>()
+        val server = ServerSocket(0, 16, loopback)
         try {
-            for (i in 1L..301L) {
-                pool.connect(i, encodeWsSpec("ws://127.0.0.1:$port/s/$i"))
+            server.soTimeout = 15_000
+            // Bound the listen queue, keeping all 300 sockets open while the last one connects.
+            for (wave in ids.chunked(10)) {
+                for (id in wave) pool.connect(id, encodeWsSpec("ws://127.0.0.1:${server.localPort}/s/$id"))
+                repeat(wave.size) {
+                    val socket = server.accept()
+                    sockets.add(socket)
+                    socket.soTimeout = 15_000
+                    val input = socket.getInputStream().buffered()
+                    val req = checkNotNull(readReq(input))
+                    val id = req.path.removePrefix("/s/").toLong()
+                    val output = socket.getOutputStream().buffered()
+                    check(id in wave && peers.put(id, Peer(input, output)) == null) { "unexpected handshake for $id" }
+                    upgrade(req, output)
+                }
+                expect(wave, 1)
             }
-            check(opened.await(15, TimeUnit.SECONDS)) { "301 WS sockets did not open (${opened.count} left)" }
-            pool.read(301L, 1)
-            pool.send(301L, 1L, 1, ByteBuffer.wrap("ok-301".toByteArray()))
-            check(echo301.get(5, TimeUnit.SECONDS) == "ok-301")
+
+            for (id in ids) {
+                pool.read(id, 1)
+                pool.send(id, id, 1, ByteBuffer.wrap("ok-$id".toByteArray()))
+            }
+            expect(ids, 3) { id, ev -> ev.argLong == id && ev.argInt == 1 }
+            for ((id, peer) in peers) {
+                val (op, body) = checkNotNull(readClientWsFrame(peer.input)) { "missing text on $id" }
+                check(op == 1 && String(body) == "ok-$id") { "wrong text on $id" }
+                writeWsFrame(peer.output, op, body)
+            }
+            expect(ids, 2) { id, ev -> ev.argLong == 1L && String(ev.d1) == "ok-$id" }
+
+            for (id in ids) pool.closeSocket(id, 1000, "end-$id")
+            for ((id, peer) in peers) {
+                val (op, body) = checkNotNull(readClientWsFrame(peer.input)) { "missing close on $id" }
+                check(op == 8 && ByteBuffer.wrap(body).short.toInt() == 1000 && String(body, 2, body.size - 2) == "end-$id") {
+                    "wrong close code or reason on $id"
+                }
+                writeWsFrame(peer.output, op, body)
+            }
+            expect(ids, 4) { id, ev -> ev.argLong == 1L && ev.argInt == 1000 && String(ev.d1) == "end-$id" }
+        } catch (timeout: SocketTimeoutException) {
+            val (id, failure) = events.firstOrNull { it.second.kind == 5 } ?: throw timeout
+            error("upgraded ${peers.size}, socket $id failed: ${String(failure.d1)}")
         } finally {
-            pool.close()
-            stop.set(true)
             server.close()
-            acceptT.join(2000)
+            sockets.forEach { it.close() }
+            pool.close()
+            check(released.await(15, TimeUnit.SECONDS)) { "socket pool did not stop" }
         }
+        check(events.isEmpty()) { "unexpected socket event ${events.peek()}" }
+        println("WebSockets opened, echoed and closed on both ends: ${peers.size}")
     }
 
     private fun testAuditWorkerInterruptNotPoisoned() {
-        val server = ServerSocket(0, 16, loopback)
-        val port = server.localPort
-        val stop = AtomicBoolean(false)
-        val acceptT = thread(isDaemon = true) {
-            while (!stop.get()) {
-                val sock = try { server.accept() } catch (_: Throwable) { break }
-                thread(isDaemon = true) {
-                    runCatching {
-                        sock.use { s ->
-                            val req = readReq(BufferedInputStream(s.getInputStream())) ?: return@thread
-                            val out = s.getOutputStream()
-                            if (req.path == "/302") {
-                                out.write("HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
-                            } else {
-                                out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray())
-                            }
-                            out.flush()
-                        }
-                    }
-                }
-            }
-        }
-        val okCount = AtomicInteger(0)
-        val failures = AtomicInteger(0)
-        val allDone = CountDownLatch(20)
+        val ids = 1L..20L
+        // Leave room in the listen queue for every request and its redirect.
+        val server = ServerSocket(0, 2 * ids.count(), loopback)
+        val origin = "http://127.0.0.1:${server.localPort}"
+        val results = LinkedBlockingQueue<Pair<Long, String?>>()
+        val released = CountDownLatch(1)
         lateinit var pool: UrlConnectionLibraryHttpPool
+
+        fun start(id: Long, path: String) {
+            pool.start(
+                id, encodeHead("$origin/$path", "GET"), LIB_HTTP_BODY_NONE, emptyBuf,
+                0, 0, LIB_HTTP_DEST_STREAM, emptyBuf, 0, 0, false,
+            )
+        }
+
         pool = UrlConnectionLibraryHttpPool(
             230L,
-            { _, id, kind, status, _, extra ->
-                if (kind == LIB_HTTP_EV_HEAD && status == 302) {
-                    // Re-entrant cancel on redirect (just like network.rs HeadOutcome::Redirect).
-                    pool.cancel(id)
-                    pool.start(id + 100L, encodeHead("http://127.0.0.1:$port/ok", "GET"), LIB_HTTP_BODY_NONE, emptyBuf, 0, 0, LIB_HTTP_DEST_STREAM, emptyBuf, 0, 0, false)
-                } else if (kind == LIB_HTTP_EV_CHUNK && extra != 0L) {
-                    okCount.incrementAndGet()
-                    allDone.countDown()
-                } else if (kind == LIB_HTTP_EV_FAILED) {
-                    failures.incrementAndGet()
-                    allDone.countDown()
+            { _, id, kind, status, data, extra ->
+                when {
+                    kind == LIB_HTTP_EV_HEAD && status == 302 -> {
+                        // Cancel from the redirect callback on the worker that delivered it.
+                        pool.cancel(id)
+                        start(id + 100, "ok")
+                    }
+                    kind == LIB_HTTP_EV_CHUNK && extra == 0L -> pool.readNext(id)
+                    kind == LIB_HTTP_EV_CHUNK -> results.add(id to null)
+                    kind == LIB_HTTP_EV_FAILED -> results.add(id to "error $status: ${data?.decodeToString()}")
                 }
             },
-            {},
+            { released.countDown() },
         )
-        try {
-            for (i in 1L..20L) {
-                pool.start(i, encodeHead("http://127.0.0.1:$port/302", "GET"), LIB_HTTP_BODY_NONE, emptyBuf, 0, 0, LIB_HTTP_DEST_STREAM, emptyBuf, 0, 0, false)
+        val acceptor = thread(isDaemon = true) {
+            try {
+                repeat(2 * ids.count()) {
+                    server.accept().use { socket ->
+                        socket.soTimeout = 10_000
+                        val req = checkNotNull(readReq(socket.getInputStream().buffered()))
+                        val reply = when (req.path) {
+                            "/302" -> "302 Found\r\nLocation: /ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            "/ok" -> "200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                            else -> error("unexpected path ${req.path}")
+                        }
+                        socket.getOutputStream().write("HTTP/1.1 $reply".toByteArray())
+                    }
+                }
+            } catch (failure: Exception) {
+                results.add(0L to "server failed: $failure")
             }
-            check(allDone.await(10, TimeUnit.SECONDS))
-            check(okCount.get() == 20 && failures.get() == 0) {
-                "interrupt poisoning caused failures: ok=${okCount.get()} failures=${failures.get()}"
+        }
+        try {
+            for (id in ids) start(id, "302")
+            val pending = ids.map { it + 100 }.toMutableSet()
+            repeat(ids.count()) {
+                val (id, failure) = results.poll(10, TimeUnit.SECONDS)
+                    ?: error("missing redirected replies for $pending")
+                check(failure == null) { "request $id: $failure" }
+                check(pending.remove(id)) { "unexpected reply for $id" }
             }
         } finally {
             pool.close()
-            stop.set(true)
             server.close()
-            acceptT.join(2000)
+            acceptor.join(15_000)
+            check(!acceptor.isAlive && released.await(15, TimeUnit.SECONDS)) { "HTTP workers did not stop" }
         }
+        check(results.isEmpty()) { "unexpected reply ${results.peek()}" }
     }
 }
