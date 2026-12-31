@@ -258,6 +258,77 @@ fn parse_ident_list(raw: &str, kind: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Returns the parameters of the method `<keyword> <method_name>(...)` one brace deep, so in the
+/// body of a type. `clean` has neither comments nor strings.
+pub(crate) fn find_method_params(clean: &str, keyword: &str, method_name: &str) -> Option<String> {
+    let bytes = clean.as_bytes();
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                brace_depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if brace_depth == 1 && bytes[i..].starts_with(keyword.as_bytes()) => {
+                let before_ok =
+                    i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                let after = i + keyword.len();
+                let after_ok = after < bytes.len() && bytes[after].is_ascii_whitespace();
+                if before_ok && after_ok {
+                    let mut j = after;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let backtick = j < bytes.len() && bytes[j] == b'`';
+                    if backtick {
+                        j += 1;
+                    }
+                    if bytes[j..].starts_with(method_name.as_bytes()) {
+                        let name_end = j + method_name.len();
+                        let end_ok = if backtick {
+                            name_end < bytes.len() && bytes[name_end] == b'`'
+                        } else {
+                            name_end < bytes.len()
+                                && !(bytes[name_end].is_ascii_alphanumeric()
+                                    || bytes[name_end] == b'_')
+                        };
+                        if end_ok {
+                            let mut k = if backtick { name_end + 1 } else { name_end };
+                            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                                k += 1;
+                            }
+                            if k < bytes.len() && bytes[k] == b'(' {
+                                let params_start = k + 1;
+                                let mut depth = 1usize;
+                                k += 1;
+                                while k < bytes.len() && depth > 0 {
+                                    if bytes[k] == b'(' {
+                                        depth += 1;
+                                    } else if bytes[k] == b')' {
+                                        depth -= 1;
+                                    }
+                                    k += 1;
+                                }
+                                if depth == 0 {
+                                    return Some(clean[params_start..k - 1].to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ContractShapes {
     pub(crate) tables: Vec<TableSchema>,
@@ -700,7 +771,7 @@ fn parse_return(
     unit_fields: &BTreeMap<String, String>,
 ) -> Result<(DirectReturn, bool), String> {
     let syn::ReturnType::Type(_, ty) = output else {
-        return Err(sig_err(fn_name, "must return `f64`, `bool`, `Table<Record>`, a flat record of numbers and booleans, or `Result<T, i32>`."));
+        return Ok((DirectReturn::Unit, false));
     };
     let (inner_ty, is_fallible) = match ty.as_ref() {
         syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Result") => {
@@ -723,16 +794,19 @@ fn parse_return(
         }
         other => (other, false),
     };
+    if matches!(inner_ty, syn::Type::Tuple(t) if t.elems.is_empty()) {
+        return Ok((DirectReturn::Unit, is_fallible));
+    }
     let syn::Type::Path(p) = inner_ty else {
         return Err(sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         ));
     };
     let seg = p.path.segments.last().ok_or_else(|| {
         sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         )
     })?;
     if seg.ident == "Table" {
@@ -756,12 +830,13 @@ fn parse_return(
     if !seg.arguments.is_empty() {
         return Err(sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         ));
     }
     let ret = match seg.ident.to_string().as_str() {
         "f64" => DirectReturn::Number,
         "bool" => DirectReturn::Bool,
+        "String" => DirectReturn::String,
         name => {
             if let Some(field) = unit_fields.get(name) {
                 return Err(format!(
@@ -1166,5 +1241,142 @@ fn sneaky() -> exact_types::Best {
             dup_err.contains("app.rs") && dup_err.contains("app.c") && dup_err.contains("best"),
             "{dup_err}"
         );
+    }
+
+    #[test]
+    fn direct_returns_unit_and_string_for_rust_c_swift_kotlin() {
+        let shapes = classify_shapes(&contract_syntax::parse(CONTRACT).unwrap().shapes).unwrap();
+        let rs_src = r#"
+exact_app::export!(direct: ping, ping_res, greet, greet_res);
+fn ping(_x: f64) {}
+fn ping_res(_x: f64) -> Result<(), i32> { Ok(()) }
+fn greet(name: &str) -> String { format!("hi {name}") }
+fn greet_res(name: &str) -> Result<String, i32> { Ok(name.to_owned()) }
+"#;
+        let rs = inspect_sources_with_shapes(&shapes, rs_src).unwrap();
+        assert_eq!(
+            rs.functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+        assert_eq!(rs.fallible, vec![false, true, false, true]);
+
+        let c_src = r#"
+EXACT_EXPORT_DIRECT(ping, ping_err, greet, greet_err);
+void ping(double x) { (void)x; }
+int32_t ping_err(double x) { return x < 0 ? 1 : 0; }
+exact_str greet(exact_str name) { return name; }
+int32_t greet_err(exact_str name, exact_str *out) { *out = name; return 0; }
+"#;
+        let c_decl = crate::direct_c::parse_c_export_header(c_src).unwrap();
+        let c_surf = crate::direct_c::inspect_c_direct(&shapes, c_src, &c_decl).unwrap();
+        assert_eq!(
+            c_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+        assert_eq!(c_surf.fallible, vec![false, true, false, true]);
+
+        let sw_src = r#"
+let exactApp = exactExport(direct: "ping", "pingVoid", "pingUnit", "greet", "greetQual")
+func ping(_ x: Double) {}
+func pingVoid() throws -> Void {}
+func pingUnit() -> () {}
+func greet(_ name: String) -> String { "hi \(name)" }
+func greetQual() -> Swift.String { "ok" }
+"#;
+        let sw_decl = crate::direct_swift::parse_swift_export_header(sw_src).unwrap();
+        let (sw_surf, _) =
+            crate::direct_swift::inspect_swift_direct(sw_src, &sw_decl, &shapes).unwrap();
+        assert_eq!(
+            sw_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+
+        let kt_src = r#"
+val exactApp = exactExport(direct = listOf("ping", "pingUnit", "pingQual", "greet", "greetQual"))
+fun ping(x: Double) {}
+fun pingUnit(): Unit {}
+fun pingQual(): kotlin.Unit {}
+fun greet(name: String): String = "hi $name"
+fun greetQual(): kotlin.String = "ok"
+"#;
+        let kt_decl = crate::direct_kotlin::parse_kotlin_export_header(kt_src).unwrap();
+        let kt_surf =
+            crate::direct_kotlin::inspect_kotlin_direct(kt_src, &kt_decl, &shapes).unwrap();
+        assert_eq!(
+            kt_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+    }
+
+    #[test]
+    fn names_in_any_script_do_not_stop_the_search_for_a_function() {
+        let one = |sources: &[&str], direct: &[&str]| ExportDecl {
+            app_type: Some("App".into()),
+            sources: sources.iter().map(|name| (*name).into()).collect(),
+            direct: direct.iter().map(|name| (*name).into()).collect(),
+            ..Default::default()
+        };
+        let shapes = ContractShapes::default();
+        let surface = crate::direct_cpp::inspect_cpp_direct(
+            "int größe = 1;\ndouble half(double x) { return x / 2; }\n",
+            &one(&[], &["half"]),
+            &shapes,
+        )
+        .unwrap();
+        assert_eq!(surface.functions.len(), 1);
+
+        let text = "let größe = 1\nfunc half(_ x: Double) -> Double { x / 2 }\n\
+            final class App {\n  let später = 2\n  func live(_ out: Stream<Double>) {}\n}\n";
+        let (surface, _) =
+            crate::direct_swift::inspect_swift_direct(text, &one(&[], &["half"]), &shapes).unwrap();
+        assert_eq!(surface.functions.len(), 1);
+        let streams =
+            crate::direct_swift::detect_swift_stream_sources(text, Some("App"), &["live".into()]);
+        assert!(streams.contains_key("live"));
+
+        let text = "val größe = 1\nfun half(x: Double): Double = x / 2\n\
+            class App {\n  val später = 2\n  fun live(out: Stream<Double>) {}\n}\n";
+        let mut export = one(&["live"], &["half"]);
+        let surface = crate::direct_kotlin::inspect_kotlin_direct(text, &export, &shapes).unwrap();
+        assert_eq!(surface.functions.len(), 1);
+        crate::direct_kotlin::detect_kotlin_stream_sources(text, &mut export);
+        assert!(export.stream_sources.contains_key("live"));
     }
 }

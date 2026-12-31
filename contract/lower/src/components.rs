@@ -111,6 +111,7 @@ pub(crate) struct ContextKey {
     pub(crate) style: u32,
     /// The call is among the runs of a paragraph.
     pub(crate) in_text: bool,
+    pub(crate) sectioned: bool,
 }
 
 /// A helper can put the same call under a popover and an ordinary parent.
@@ -124,6 +125,7 @@ impl ContextKey {
             (self.popover_child, "$pop"),
             (self.a11y_merged, "$a11y"),
             (self.in_text, "$text"),
+            (self.sectioned, "$sections"),
         ] {
             if set {
                 name += suffix;
@@ -203,6 +205,7 @@ pub(crate) struct Compiled<'a> {
     pub(crate) active_instance: Option<u32>,
     /// The declaration being lowered, `None` for the root: a queued choice compiles in it.
     pub(crate) active_def: Option<ComponentDefsId>,
+    pub(crate) sectioned_fill: bool,
     /// Each lowered declaration's name tables, for choices compiled after it.
     mappings: BTreeMap<u32, Mappings<'a>>,
 }
@@ -681,6 +684,7 @@ impl<'a> Lowerer<'a> {
         self.parent_horizontal_flex = flex;
         self.labels = labels;
         self.components.active_def = None;
+        self.components.sectioned_fill = false;
         self.swap_mappings(&mut root);
         lowered
     }
@@ -799,6 +803,7 @@ impl<'a> Lowerer<'a> {
                 scope.push(vec![(fieldset::GROUP.into(), Ref::Derive(i), Ty::Bool)]);
             }
             self.components.active_def = Some(def.id);
+            self.components.sectioned_fill = def.context.sectioned;
             (self.menu_parent, self.button_context) = (
                 def.context
                     .popover_child
@@ -947,6 +952,7 @@ impl<'a> Lowerer<'a> {
                 span,
             );
         };
+        let sectioned = def.context.sectioned;
         let grouped = def.group.is_some();
         let directional = def.direction.is_some();
         let (id, component, props, action_props) = (
@@ -1069,13 +1075,16 @@ impl<'a> Lowerer<'a> {
                 let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
                 components_slots::places(component, &self.file.components, &style)
             };
-            let in_list = places.iter().any(|place| place.rows);
+            let in_list = !sectioned && places.iter().any(|place| place.rows);
+            let swiped = self.swiped_rows(children, in_list, || {
+                !places.is_empty() && places.iter().all(|place| place.cards)
+            });
             let outer_rows = std::mem::replace(&mut self.row_depth, u8::from(in_list));
             self.fills.push((fill_arm, (parent, arm)));
             let rows = self.rows_of_children(name, args)?;
             self.inherited_styles.push(rows);
             self.nodes_ordered(
-                children,
+                swiped.as_deref().unwrap_or(children),
                 None,
                 Some(fill_arm),
                 &mut 0,

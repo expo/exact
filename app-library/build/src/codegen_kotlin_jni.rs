@@ -113,6 +113,10 @@ pub fn render_kotlin_jni_entry_c(
     if !ir.direct_functions.is_empty() {
         out.push_str(
             "    if (ok) {\n\
+             \x20       jclass jni_bridge = find_app_class(env, loader, \"exact/app/JniBridge\", \"exact.app.JniBridge\");\n\
+             \x20       if (jni_bridge == NULL || !register_bridge_natives(env, jni_bridge)) { ok = false; }\n\
+             \x20   }\n\
+             \x20   if (ok) {\n\
              \x20       jclass br = find_app_class(env, loader, \"ExactDirectBridge\", \"ExactDirectBridge\");\n\
              \x20       if (br == NULL) { ok = false; } else {\n\
              \x20           g_direct_bridge_cls = (jclass)(*env)->NewGlobalRef(env, br);\n\
@@ -202,8 +206,8 @@ fn emit_hostless_jvm_bootstrap(out: &mut String, jars: &[PathBuf], libjvm: &Path
          \x20   JavaVM *vm = NULL;\n\
          \x20   jsize count = 0;\n\
          \x20   if (get_vms(&vm, 1, &count) != JNI_OK || count == 0 || vm == NULL) {{\n\
-         \x20       JavaVMOption opts[2] = {{ {{ \"-XX:TieredStopAtLevel=1\", NULL }}, {{ \"-Xmx512m\", NULL }} }};\n\
-         \x20       JavaVMInitArgs args = {{ JNI_VERSION_1_6, 2, opts, JNI_TRUE }};\n\
+         \x20       JavaVMOption opts[1] = {{ {{ \"-Xmx512m\", NULL }} }};\n\
+         \x20       JavaVMInitArgs args = {{ JNI_VERSION_1_6, 1, opts, JNI_TRUE }};\n\
          \x20       void *env_raw = NULL;\n\
          \x20       if (create_vm(&vm, &env_raw, &args) != JNI_OK || vm == NULL) {{\n\
          \x20           if (get_vms(&vm, 1, &count) != JNI_OK || count == 0 || vm == NULL) return false;\n\
@@ -271,18 +275,29 @@ fn jni_direct_signature(f: &DirectFnIr) -> String {
         }
     }
     match &f.ret {
-        DirectReturnIr::Table { .. } => sig.push_str("[J)[B"),
+        DirectReturnIr::Unit => sig.push_str(")I"),
+        DirectReturnIr::Table { .. } | DirectReturnIr::String => sig.push_str("[J)[B"),
         _ => sig.push_str("Ljava/nio/ByteBuffer;)I"),
     }
     sig
 }
 
 fn emit_c_direct_trampoline(out: &mut String, idx: usize, f: &DirectFnIr) {
-    let _ = writeln!(
-        out,
-        "static int32_t exact_kt_direct_{idx}(const exact_direct_arg *args, void *out) {{\n\
-         \x20   if (out == NULL || g_direct_bridge_cls == NULL || g_direct_mid_{idx} == NULL) return -2;"
-    );
+    let is_unit = matches!(f.ret, DirectReturnIr::Unit);
+    if is_unit {
+        let _ = writeln!(
+            out,
+            "static int32_t exact_kt_direct_{idx}(const exact_direct_arg *args, void *out) {{\n\
+             \x20   (void)out;\n\
+             \x20   if (g_direct_bridge_cls == NULL || g_direct_mid_{idx} == NULL) return -2;"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "static int32_t exact_kt_direct_{idx}(const exact_direct_arg *args, void *out) {{\n\
+             \x20   if (out == NULL || g_direct_bridge_cls == NULL || g_direct_mid_{idx} == NULL) return -2;"
+        );
+    }
     if !f.params.is_empty() {
         out.push_str("    if (args == NULL) return -2;\n");
     }
@@ -359,6 +374,52 @@ fn emit_c_direct_trampoline(out: &mut String, idx: usize, f: &DirectFnIr) {
     }
 
     match &f.ret {
+        DirectReturnIr::Unit => {
+            if jni_args.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "    jint jrc = (*env)->CallStaticIntMethod(env, g_direct_bridge_cls, g_direct_mid_{idx});\n\
+                     \x20   rc = clear_if_exception(env) ? -2 : (int32_t)jrc;"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "    jint jrc = (*env)->CallStaticIntMethod(env, g_direct_bridge_cls, g_direct_mid_{idx}, {});\n\
+                     \x20   rc = clear_if_exception(env) ? -2 : (int32_t)jrc;",
+                    jni_args.join(", ")
+                );
+            }
+        }
+        DirectReturnIr::String => {
+            jni_args.push("out_meta".to_owned());
+            let _ = writeln!(
+                out,
+                "    jlongArray out_meta = (*env)->NewLongArray(env, 2);\n\
+                 \x20   if (clear_if_exception(env) || out_meta == NULL) {{ rc = -1; goto done; }}\n\
+                 \x20   jbyteArray ret_bytes = (jbyteArray)(*env)->CallStaticObjectMethod(env, g_direct_bridge_cls, g_direct_mid_{idx}, {});\n\
+                 \x20   if (clear_if_exception(env)) {{ rc = -2; goto done; }}\n\
+                 \x20   jlong meta_vals[2] = {{ -2, 0 }};\n\
+                 \x20   (*env)->GetLongArrayRegion(env, out_meta, 0, 2, meta_vals);\n\
+                 \x20   if (clear_if_exception(env)) {{ rc = -1; goto done; }}\n\
+                 \x20   if (meta_vals[0] != 0) {{ rc = (int32_t)meta_vals[0]; goto done; }}\n\
+                 \x20   exact_view view = {{ 0, {{ NULL, 0 }} }};\n\
+                 \x20   if (ret_bytes != NULL) {{\n\
+                 \x20       jsize blen = (*env)->GetArrayLength(env, ret_bytes);\n\
+                 \x20       if (blen > 0) {{\n\
+                 \x20           exact_kt_slab_t *s = exact_kt_slab_alloc(NULL, (size_t)blen);\n\
+                 \x20           if (s == NULL) {{ rc = -1; goto done; }}\n\
+                 \x20           (*env)->GetByteArrayRegion(env, ret_bytes, 0, blen, (jbyte *)s->data);\n\
+                 \x20           if (clear_if_exception(env)) {{ kotlin_drop_view((uint64_t)(uintptr_t)s); rc = -1; goto done; }}\n\
+                 \x20           view.handle = (uint64_t)(uintptr_t)s;\n\
+                 \x20           view.bytes.data = s->data;\n\
+                 \x20           view.bytes.length = (size_t)blen;\n\
+                 \x20       }}\n\
+                 \x20   }}\n\
+                 \x20   memcpy(out, &view, sizeof(exact_view));\n\
+                 \x20   rc = 0;",
+                jni_args.join(", ")
+            );
+        }
         DirectReturnIr::Table { .. } => {
             jni_args.push("out_meta".to_owned());
             let _ = writeln!(
@@ -398,7 +459,9 @@ fn emit_c_direct_trampoline(out: &mut String, idx: usize, f: &DirectFnIr) {
                 DirectReturnIr::Number => 8,
                 DirectReturnIr::Bool => 1,
                 DirectReturnIr::Record { layout, .. } => layout.size,
-                DirectReturnIr::Table { .. } => unreachable!(),
+                DirectReturnIr::Unit | DirectReturnIr::String | DirectReturnIr::Table { .. } => {
+                    unreachable!()
+                }
             };
             jni_args.push("out_bb".to_owned());
             let _ = writeln!(

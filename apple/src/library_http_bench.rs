@@ -483,6 +483,10 @@ fn bench_macos_exact_vs_direct_urlsession() {
                 .to_str()
                 .unwrap(),
             manifest
+                .join("transport/RequestProof.swift")
+                .to_str()
+                .unwrap(),
+            manifest
                 .join("native-views/LibraryHttpTransfers.swift")
                 .to_str()
                 .unwrap(),

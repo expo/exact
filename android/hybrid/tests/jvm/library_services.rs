@@ -797,6 +797,7 @@ JNIEXPORT jint JNICALL Java_exact_android_LibraryServicesNative_runBackground(
         &native_stub,
         "package exact.android\n\
          internal object Native { fun ensureLoaded() {} }\n\
+         internal fun bindKotlinAndroidContext(context: android.content.Context) {}\n\
          internal fun createLibraryHttpFactory(context: android.content.Context): Any? = Object()\n",
     )
     .unwrap();
