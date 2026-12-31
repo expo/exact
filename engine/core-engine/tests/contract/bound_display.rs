@@ -226,7 +226,7 @@ fn apple_visibility_changes_paint_input_and_reading_order_on_one_deadline() {
     open = !open
   view:
     column:
-      button "Menu" testId="menu" press=toggle
+      button (open ? "Close" : "Open") testId="menu" press=toggle
       column(width=240, background-color="#ff0000", visibility=(open ? "visible" : "hidden"), translate=(open ? "0 0" : "min(100px, 50%) 0"), transition=(open ? "translate 600ms" : "translate 600ms, visibility 0s 600ms")):
         button "Settings" testId="settings" press=toggle
 "##,
