@@ -337,3 +337,85 @@ if(first[0][1]!==0||next[0][1]!==1||next[1][0][1]!==1)throw Error('stale group')
         prelude(&plan),
     ));
 }
+
+#[test]
+fn changing_one_price_updates_only_the_rows_that_read_it() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prices = [1, 2, 3]
+  view:
+    column:
+      for product, i in [4, 5, 6] key=product:
+        let prior = prices.at(i - 1) ?? 0
+        let spread = (prices.at(i + 1) ?? 0) - prior
+        text spread.toString()
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let arm = plan.derives[0].owner;
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    let (codes, _) = crate::bindings::codes(&plan, None, arm);
+    let row = crate::bindings::inputs(&plan, codes, &scope).unwrap();
+    assert_eq!(row, ["s0?.at(items[1]+1)", "s0?.at(items[1]-1)"]);
+    plan.facts.development = true;
+    plan.facts.derive_cache.set(true);
+    define(&plan, 1).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const $work={{derives:{{}}}};
+let s0=[1,2,3];
+function check(i,want) {{
+    if(d1('item',[4,i])!==want)throw Error('stale spread');
+}}
+check(0,-1);
+s0=[7,2,3];
+check(0,-1);
+s0=[7,2,4];
+check(0,-2);
+check(2,-2);
+s0=[7,2,4,9];
+check(2,7);
+if($work.derives[1]!==4)throw Error('compared an unused price');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
+
+#[test]
+fn a_shared_body_reads_the_list_at_each_of_its_own_rows() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prices = [1, 2, 3]
+  view:
+    column:
+      for outer, i in [4, 5] key=outer:
+        let left = prices.at(i + 1) ?? 0
+        text left.toString()
+        for inner, j in [6, 7] key=inner:
+          let right = prices.at(j + 1) ?? 0
+          text right.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let inner = plan.derives[1].owner;
+    let mut scope = Scope::at_arm(&plan, inner);
+    scope.flat = true;
+    // Both bodies count from the row that declares them. The inner row reads each at its own depth.
+    let codes = [0, 1].map(|id| {
+        let read = |c: &Code| {
+            instructions(plan.code(*c))
+                .any(|i| i.is_ok_and(|i| i.op == Opcode::LoadDerive && i.args[0] == id))
+        };
+        let mut all = crate::bindings::codes(&plan, None, plan.derives[id as usize].owner).0;
+        all.retain(read);
+        all[0]
+    });
+    let row = crate::bindings::inputs(&plan, codes.to_vec(), &scope).unwrap();
+    assert_eq!(row, ["s0?.at(items[1]+1)", "s0?.at(items[3]+1)"]);
+}

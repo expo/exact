@@ -217,7 +217,7 @@ struct InputBody {
 
 struct Projection {
     suffix: String,
-    row_depth: Option<u64>,
+    row_index: Option<(u64, i32)>,
 }
 
 impl InputBody {
@@ -346,8 +346,8 @@ pub(crate) fn binding_inputs(
             };
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
-            if let Some(depth) = projection.row_depth.filter(|_| rows) {
-                value.push_str(&format!("?.[{}]", index(depth)?));
+            if let Some((depth, offset)) = projection.row_index.filter(|_| rows) {
+                value.push_str(&row_lookup(&index(depth)?, offset));
             }
             inputs.insert(value);
         }
@@ -508,6 +508,34 @@ fn none_test(ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>) -
             .is_some()
 }
 
+/// After a row index, accept at() with an optional fixed distance from that row.
+pub(crate) fn row_offset(ops: &mut impl Iterator<Item = Instruction>) -> Option<i32> {
+    let mut call = ops.next()?;
+    let mut offset = 0;
+    if call.op == Opcode::Number {
+        let n = call.number as i32;
+        if call.number != f64::from(n) {
+            return None;
+        }
+        offset = match ops.next()?.op {
+            Opcode::Add => n,
+            Opcode::Sub => n.checked_neg()?,
+            _ => return None,
+        };
+        call = ops.next()?;
+    }
+    (call.op == Opcode::Call && call.args[0] == Stdlib::At as u64).then_some(offset)
+}
+
+// A negative position counts from the end, as it does in the expression.
+pub(crate) fn row_lookup(index: &str, offset: i32) -> String {
+    if offset == 0 {
+        format!("?.[{index}]")
+    } else {
+        format!("?.at({index}{offset:+})")
+    }
+}
+
 // A direct projection carries exactly the value read. A row index is a nonnegative
 // integer. A root slot can hold a negative or fractional index, so use the
 // same lookup as the expression. The slot remains an input in its own right.
@@ -530,7 +558,7 @@ fn projected(
     }
     let mut view = Projection {
         suffix: value,
-        row_depth: None,
+        row_index: None,
     };
     if !collection {
         return view;
@@ -550,7 +578,12 @@ fn projected(
         if i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some() {
             i.number = -i.number;
         }
-        if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
+        if i.op == Opcode::LoadIndex {
+            view.row_index = row_offset(&mut reads).map(|offset| (i.args[0], offset));
+            if view.row_index.is_none() {
+                return view;
+            }
+        } else if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
             return view;
         }
         match i.op {
@@ -564,10 +597,7 @@ fn projected(
                 };
                 &format!("?.at(s{index})")
             }
-            Opcode::LoadIndex => {
-                view.row_depth = Some(i.args[0]);
-                ""
-            }
+            Opcode::LoadIndex => "",
             _ => return view,
         }
     };
