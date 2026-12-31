@@ -214,6 +214,25 @@ pub fn build_shared(
         return Ok(files);
     }
 
+    if target.contains("windows-msvc") && langs.contains(&Language::Kotlin) {
+        let mut files = Vec::new();
+        let mut other_archives = Vec::new();
+        let mut link_flags = Vec::new();
+        for &lang in &langs {
+            if lang == Language::Kotlin {
+                continue;
+            }
+            let built = pkg.build_lang_with_lock(lang, release, &lock)?;
+            files.extend(built.files);
+            link_flags.extend(built.link_flags);
+            other_archives.push(built.library);
+        }
+        let kt_files =
+            pkg.build_kotlin_windows_dll(release, &entry, &other_archives, &link_flags, out_lib)?;
+        files.extend(kt_files);
+        return Ok(files);
+    }
+
     let built_all = pkg.build_all_with_lock(release, &lock)?;
     let mut files = Vec::new();
     let mut archives = Vec::with_capacity(built_all.len());
@@ -246,6 +265,10 @@ pub fn build_shared(
             out_lib,
             &file_label,
         )?;
+    }
+    if langs.contains(&Language::Swift) && (target.contains("linux") || target.contains("windows"))
+    {
+        crate::swift_desktop::stage_swift_desktop_runtime(target, out_lib, &[])?;
     }
     Ok(files)
 }

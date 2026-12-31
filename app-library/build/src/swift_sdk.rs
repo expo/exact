@@ -85,6 +85,30 @@ fn resolve_swiftc_candidate(path: &Path) -> Option<PathBuf> {
             return Some(cand);
         }
     }
+    // Windows MSI/layout root (e.g. `<root>/Toolchains/<ver>+Asserts/usr/bin/swiftc.exe`
+    // or `<root>/Program Files/Swift/Toolchains/...` or `<root>/Library/Developer/Toolchains/...`).
+    for sub in [
+        "Toolchains",
+        "Program Files/Swift/Toolchains",
+        "LocalApp/Programs/Swift/Toolchains",
+        "Library/Developer/Toolchains",
+    ] {
+        let tc_dir = path.join(sub);
+        if let Ok(entries) = fs::read_dir(&tc_dir) {
+            let mut dirs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            dirs.sort();
+            for dir in dirs {
+                let cand = dir.join("usr/bin").join(&exe);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
     None
 }
 
@@ -371,6 +395,123 @@ pub fn check_swift_wasm_tools() -> Result<(), String> {
     let _ = find_swift_org_toolchain(&[], true)?;
     let _ = find_swift_wasm_sdk(&[])?;
     Ok(())
+}
+
+/// Locates `Windows.sdk` for Swift 6.4.4 on Windows from `SDKROOT`, `EXACT_SWIFT_TOOLCHAIN`, or
+/// ancestors of `toolchain.root`.
+pub(crate) fn find_windows_swift_sdk(
+    toolchain: &SwiftOrgToolchain,
+    env: &[(&str, &str)],
+) -> Result<PathBuf, String> {
+    let is_win_sdk = |p: &Path| {
+        p.join("usr/lib/swift/windows/x86_64/swiftCore.lib")
+            .is_file()
+            || p.join("usr/lib/swift/windows/aarch64/swiftCore.lib")
+                .is_file()
+            || p.join("SDKSettings.json").is_file()
+    };
+    if let Some(sdkroot) = env_or_os(env, "SDKROOT") {
+        let p = PathBuf::from(&sdkroot);
+        if is_win_sdk(&p) {
+            return Ok(p);
+        }
+    }
+    let mut bases = Vec::new();
+    if let Some(tc) = env_or_os(env, "EXACT_SWIFT_TOOLCHAIN") {
+        bases.push(PathBuf::from(tc));
+    }
+    for anc in toolchain.root.ancestors().take(5) {
+        bases.push(anc.to_path_buf());
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        bases.push(PathBuf::from(local).join("Programs/Swift"));
+    }
+    for base in bases {
+        for rel in [
+            "Platforms/Windows.platform/Developer/SDKs/Windows.sdk",
+            "Program Files/Swift/Platforms/Windows.platform/Developer/SDKs/Windows.sdk",
+            "LocalApp/Programs/Swift/Platforms/Windows.platform/Developer/SDKs/Windows.sdk",
+            "Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk",
+        ] {
+            let cand = base.join(rel);
+            if is_win_sdk(&cand) {
+                return Ok(cand);
+            }
+        }
+        // Check versioned Platforms/<ver>/Windows.platform/...
+        for plat_root in [
+            base.join("Platforms"),
+            base.join("Program Files/Swift/Platforms"),
+            base.join("LocalApp/Programs/Swift/Platforms"),
+        ] {
+            if let Ok(entries) = fs::read_dir(&plat_root) {
+                for e in entries.flatten() {
+                    let cand = e.path().join("Windows.platform/Developer/SDKs/Windows.sdk");
+                    if is_win_sdk(&cand) {
+                        return Ok(cand);
+                    }
+                }
+            }
+        }
+    }
+    Err(format!(
+        "Compiling app.swift on Windows requires the Swift {REQUIRED_SWIFT_VERSION} Windows SDK (Windows.sdk); set SDKROOT or point EXACT_SWIFT_TOOLCHAIN to the unpacked Swift {REQUIRED_SWIFT_VERSION} directory."
+    ))
+}
+
+/// Locates runtime DLL directories (`swiftCore.dll`, `swift_Concurrency.dll`, `icudt*.dll`, etc.)
+/// for Swift 6.4.4 on Windows.
+pub(crate) fn find_windows_swift_runtime_bins(
+    toolchain: &SwiftOrgToolchain,
+    env: &[(&str, &str)],
+) -> Vec<PathBuf> {
+    let mut bases = Vec::new();
+    if let Some(tc) = env_or_os(env, "EXACT_SWIFT_TOOLCHAIN") {
+        bases.push(PathBuf::from(tc));
+    }
+    for anc in toolchain.root.ancestors().take(5) {
+        bases.push(anc.to_path_buf());
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        bases.push(PathBuf::from(local).join("Programs/Swift"));
+    }
+    let mut dirs = Vec::new();
+    let mut push_if = |p: PathBuf| {
+        if p.is_dir() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    for base in bases {
+        for rt_root in [
+            base.join("Runtimes"),
+            base.join("Program Files/Swift/Runtimes"),
+            base.join("LocalApp/Programs/Swift/Runtimes"),
+            base.join("Library/Developer/Runtimes"),
+        ] {
+            if let Ok(entries) = fs::read_dir(&rt_root) {
+                let mut versions: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect();
+                versions.sort();
+                for v in versions {
+                    push_if(v.join("usr/bin"));
+                    push_if(v.join("usr/bin64"));
+                }
+            }
+        }
+        if base.join("swiftCore.dll").is_file() {
+            push_if(base.clone());
+        }
+        push_if(base.join("usr/bin"));
+        push_if(base.join("Program Files/Swift/usr/bin"));
+        push_if(base.join("LocalApp/Programs/Swift/usr/bin"));
+    }
+    if let Some(bin) = toolchain.swiftc.parent() {
+        push_if(bin.to_path_buf());
+    }
+    dirs
 }
 
 /// Finds the Android NDK root (version >= 27) from compiler env, `ANDROID_NDK_HOME`, or

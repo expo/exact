@@ -356,7 +356,7 @@ pub(crate) fn prepare_swift_sdk_deps(
     Ok(out)
 }
 
-fn collect_swiftpm_modulemaps(dir: &Path, swiftc_flags: &mut Vec<String>) {
+pub(crate) fn collect_swiftpm_modulemaps(dir: &Path, swiftc_flags: &mut Vec<String>) {
     let mut found = BTreeSet::new();
     collect_modulemaps_recursive(dir, &mut found);
     // Deduplicate by filename (swiftbuild emits each modulemap both in `GeneratedModuleMaps-*`
@@ -407,7 +407,7 @@ fn collect_modulemaps_recursive(dir: &Path, out: &mut BTreeSet<PathBuf>) {
     }
 }
 
-fn find_file_recursive(dir: &Path, filename: &str) -> Option<PathBuf> {
+pub(crate) fn find_file_recursive(dir: &Path, filename: &str) -> Option<PathBuf> {
     let entries = fs::read_dir(dir).ok()?;
     let mut subdirs = Vec::new();
     for entry in entries.flatten() {
@@ -428,7 +428,7 @@ fn find_file_recursive(dir: &Path, filename: &str) -> Option<PathBuf> {
     None
 }
 
-fn collect_public_include_dirs(pkg_dir: &Path, swiftc_flags: &mut Vec<String>) {
+pub(crate) fn collect_public_include_dirs(pkg_dir: &Path, swiftc_flags: &mut Vec<String>) {
     let sources = pkg_dir.join("Sources");
     let Ok(entries) = fs::read_dir(&sources) else {
         return;
@@ -580,7 +580,7 @@ fn ensure_generated_module_android(
 /// Extracts every `.o` member from `archives` plus `direct_objs`, repacks them into `out_archive`
 /// with unique prefixes so object filenames never collide, and returns all object files for
 /// `swift-autolink-extract`.
-fn repack_android_archive(
+pub(crate) fn repack_android_archive(
     ar_bin: &str,
     scratch: &Path,
     direct_objs: &[PathBuf],
@@ -631,7 +631,7 @@ fn repack_android_archive(
     Ok(all_objs)
 }
 
-fn extract_autolink_flags(
+pub(crate) fn extract_autolink_flags(
     toolchain: &swift_sdk::SwiftOrgToolchain,
     objs: &[PathBuf],
     out_file: &Path,

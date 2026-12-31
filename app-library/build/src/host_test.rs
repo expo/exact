@@ -43,9 +43,6 @@ pub fn build_host_libraries(
 
     let mut results = Vec::with_capacity(langs.len());
     for (lang, source) in langs {
-        if lang == Language::Swift && !cfg!(target_os = "macos") {
-            return Err("exact test can build app.swift only on macOS.".into());
-        }
         let source_canon = source.canonicalize().unwrap_or(source);
         let cache_dir = work.join("host-test").join(lang.id());
         let stamp_path = cache_dir.join("stamp.txt");
@@ -183,6 +180,9 @@ pub fn build_host_libraries(
         })?;
         fs::rename(&tmp_lib, &cached_lib)
             .map_err(|e| format!("rename {}: {e}", cached_lib.display()))?;
+        if lang == Language::Swift && !cfg!(target_os = "macos") {
+            let _ = crate::swift_desktop::stage_swift_desktop_runtime(&target, &cached_lib, &[]);
+        }
 
         if let Ok(entries) = fs::read_dir(&cache_dir) {
             for entry in entries.flatten() {
@@ -342,14 +342,20 @@ fn compute_stamp(
         for sub in [
             "app-library/kotlin/src/common",
             "app-library/kotlin/src/jvm",
+            "app-library/kotlin/src/native",
         ] {
             if let Ok(sdk_files) = crate::collect_ext(&root.join(sub), "kt") {
                 meta.extend(sdk_files);
             }
         }
-        let shim = root.join("app-library/kotlin/shim/exact_kotlin_app.c");
-        if shim.is_file() {
-            meta.push(shim);
+        for shim_rel in [
+            "app-library/kotlin/shim/exact_kotlin_app.c",
+            "app-library/kotlin/shim/exact_kotlin_native.c",
+        ] {
+            let shim = root.join(shim_rel);
+            if shim.is_file() {
+                meta.push(shim);
+            }
         }
     }
     let meta_refs: Vec<&Path> = meta.iter().map(PathBuf::as_path).collect();

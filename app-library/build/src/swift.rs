@@ -51,9 +51,8 @@ pub(crate) fn collect_swift_sources(
     main_source: &Path,
     cfg: &swift_pkg::SwiftConfig,
 ) -> Result<Vec<PathBuf>, String> {
-    let main_canon = main_source
-        .canonicalize()
-        .unwrap_or_else(|_| main_source.to_path_buf());
+    let clean = |p: PathBuf| crate::c::msvc_path(&p.canonicalize().unwrap_or(p));
+    let main_canon = clean(main_source.to_path_buf());
     let mut out = vec![main_canon.clone()];
     let mut siblings = Vec::new();
     if let Ok(entries) = fs::read_dir(app) {
@@ -63,7 +62,7 @@ pub(crate) fn collect_swift_sources(
                 if p.file_name().and_then(|n| n.to_str()) == Some("Package.swift") {
                     continue;
                 }
-                let canon = p.canonicalize().unwrap_or(p);
+                let canon = clean(p);
                 if canon != main_canon {
                     siblings.push(canon);
                 }
@@ -77,7 +76,7 @@ pub(crate) fn collect_swift_sources(
         }
     }
     for s in &cfg.sources {
-        let canon = s.canonicalize().unwrap_or_else(|_| s.clone());
+        let canon = clean(s.clone());
         if !out.contains(&canon) {
             out.push(canon);
         }
@@ -149,6 +148,9 @@ impl Package<'_> {
         }
         if self.target.starts_with("wasm32") {
             return self.check_swift_wasm(source, release);
+        }
+        if self.target.contains("linux") || self.target.contains("windows") {
+            return self.check_swift_desktop(source, release);
         }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
@@ -247,6 +249,9 @@ impl Package<'_> {
         }
         if self.target.starts_with("wasm32") {
             return self.build_swift_wasm(release, source);
+        }
+        if self.target.contains("linux") || self.target.contains("windows") {
+            return self.build_swift_desktop(release, source);
         }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()

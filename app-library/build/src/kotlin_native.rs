@@ -24,6 +24,11 @@ pub const REQUIRED_KOTLIN_NATIVE_VERSION: &str = "2.5.0";
 
 const KN_MAC_ARCHIVE: &str = "kotlin-native-prebuilt-macos-aarch64-2.5.0.tar.gz";
 const KN_MAC_SHA256: &str = "70c5e9fd67b3f687ab9f176842b353972cbd675945cf2ed4a1f298c21112d19";
+const KN_LINUX_X64_ARCHIVE: &str = "kotlin-native-prebuilt-linux-x86_64-2.5.0.tar.gz";
+const KN_LINUX_X64_SHA256: &str =
+    "1f45603592211f0bd5c23d31f9846625de4bc16a68c7c50011e2e1a82782c253";
+const KN_WIN_X64_ARCHIVE: &str = "kotlin-native-prebuilt-windows-x86_64-2.5.0.zip";
+const KN_WIN_X64_SHA256: &str = "d1634541e7ec7f11db597f89c63f5cd7ef06a530626a58c41536bc18a2dfc7af";
 
 pub(crate) struct KotlinNativeTools {
     pub(crate) home: PathBuf,
@@ -54,10 +59,27 @@ impl KotlinNativeTools {
 }
 
 fn kn_install_help() -> String {
+    if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        return format!(
+            "JetBrains publishes Kotlin/Native {REQUIRED_KOTLIN_NATIVE_VERSION} host toolchains \
+             for macOS arm64 ({KN_MAC_ARCHIVE}, SHA-256 {KN_MAC_SHA256}), Linux x86_64 \
+             ({KN_LINUX_X64_ARCHIVE}, SHA-256 {KN_LINUX_X64_SHA256}), and Windows x86_64 \
+             ({KN_WIN_X64_ARCHIVE}, SHA-256 {KN_WIN_X64_SHA256}), not Linux aarch64. \
+             Cross-compile `linux_arm64` from macOS or Linux x86_64, or run hostless `exact test` \
+             with EXACT_JAVA_HOME and EXACT_KOTLIN_HOME."
+        );
+    }
+    let (archive, sha, host) = if cfg!(windows) {
+        (KN_WIN_X64_ARCHIVE, KN_WIN_X64_SHA256, "Windows x86_64")
+    } else if cfg!(target_os = "linux") {
+        (KN_LINUX_X64_ARCHIVE, KN_LINUX_X64_SHA256, "Linux x86_64")
+    } else {
+        (KN_MAC_ARCHIVE, KN_MAC_SHA256, "macOS arm64")
+    };
     format!(
         "Install Kotlin/Native {REQUIRED_KOTLIN_NATIVE_VERSION} from \
          https://github.com/JetBrains/kotlin/releases/tag/v{REQUIRED_KOTLIN_NATIVE_VERSION} \
-         ({KN_MAC_ARCHIVE}, SHA-256 {KN_MAC_SHA256} on macOS arm64), unpack it into a local \
+         ({archive}, SHA-256 {sha} on {host}), unpack it into a local \
          tools directory (for example ~/projects/app-code-tools/kotlin-native-{REQUIRED_KOTLIN_NATIVE_VERSION}), \
          and set EXACT_KOTLIN_NATIVE_HOME to the unpacked directory."
     )
@@ -210,10 +232,13 @@ pub(crate) fn uses_kotlin_native(target: &str, crate_type: CrateType) -> bool {
     if target.starts_with("wasm32") || target.contains("android") {
         return false;
     }
-    if target.contains("-apple-ios") || target.contains("-apple-watchos") {
+    if target.contains("-apple-ios")
+        || target.contains("-apple-watchos")
+        || target.contains("-windows-")
+    {
         return true;
     }
-    if target.contains("-apple-darwin") {
+    if target.contains("-apple-darwin") || target.contains("-linux-") {
         return crate_type == CrateType::StaticLib;
     }
     false
@@ -261,24 +286,31 @@ fn ensure_static_cache_for_klib(
     Ok(Some(cache_out.to_path_buf()))
 }
 
-fn ensure_exact_app_native_klib(
+pub(crate) fn ensure_exact_app_native_klib(
     root: &Path,
     work: &Path,
     tools: &KotlinNativeTools,
     kn_target: &str,
     build_cache: bool,
 ) -> Result<(PathBuf, Option<PathBuf>, String), String> {
-    let sdk_root = work.join("kotlin-native-sdk").join(kn_target);
+    let sdk_root = crate::c::msvc_path(&work.join("kotlin-native-sdk").join(kn_target));
     fs::create_dir_all(&sdk_root).map_err(|e| format!("{}: {e}", sdk_root.display()))?;
     let klib = sdk_root.join("exact-app.klib");
 
-    let kotlin_root = root.join("app-library/kotlin");
-    let mut sources = collect_ext(&kotlin_root.join("src/common"), "kt")?;
+    let kotlin_root = crate::c::msvc_path(&root.join("app-library/kotlin"));
+    let mut sources: Vec<PathBuf> = collect_ext(&kotlin_root.join("src/common"), "kt")?
+        .into_iter()
+        .map(|p| crate::c::msvc_path(&p))
+        .collect();
     sources.push(kotlin_root.join("src/native/Platform.kt"));
     if kn_target.starts_with("ios_") {
         sources.push(kotlin_root.join("src/native/HandlesIos.kt"));
     } else if kn_target.starts_with("macos_") {
         sources.push(kotlin_root.join("src/native/HandlesMacos.kt"));
+    } else if kn_target.starts_with("linux_") {
+        sources.push(kotlin_root.join("src/native/HandlesLinux.kt"));
+    } else if kn_target.starts_with("mingw_") {
+        sources.push(kotlin_root.join("src/native/HandlesWindows.kt"));
     }
 
     let stamp = fingerprint(
@@ -312,7 +344,7 @@ fn ensure_exact_app_native_klib(
     Ok((klib, cache_dir, stamp))
 }
 
-fn ensure_generated_native_klib(
+pub(crate) fn ensure_generated_native_klib(
     out_dir: &Path,
     name: &str,
     src_file: &str,
@@ -367,15 +399,16 @@ fn ensure_generated_native_klib(
     Ok((klib, cache_dir))
 }
 
-struct PreparedNativeDeps {
-    klibs: Vec<PathBuf>,
-    cache_dirs: Vec<PathBuf>,
-    extra_objects: Vec<PathBuf>,
-    link_flags: Vec<String>,
-    watch_files: Vec<PathBuf>,
+pub(crate) struct PreparedNativeDeps {
+    pub(crate) klibs: Vec<PathBuf>,
+    pub(crate) cache_dirs: Vec<PathBuf>,
+    pub(crate) extra_objects: Vec<PathBuf>,
+    pub(crate) link_flags: Vec<String>,
+    pub(crate) watch_files: Vec<PathBuf>,
 }
 
-fn prepare_native_cinterop_and_klibs(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_native_cinterop_and_klibs(
     app: &Path,
     work: &Path,
     target: &str,
@@ -517,10 +550,16 @@ fn prepare_native_cinterop_and_klibs(
                 &obj_stamp,
                 obj.is_file(),
                 || {
-                    let mut cc = native_cc(target, env_pairs)?;
-                    cc.args(["-std=c11", "-fPIC", if release { "-Os" } else { "-O1" }])
-                        .arg("-I")
-                        .arg(app);
+                    let mut cc = if apple_target(target).is_ok() {
+                        native_cc(target, env_pairs)?
+                    } else {
+                        crate::kotlin_native_desktop::desktop_kn_cc(target, tools, env_pairs)?
+                    };
+                    cc.args(["-std=c11", if release { "-Os" } else { "-O1" }]);
+                    if !target.contains("windows") {
+                        cc.arg("-fPIC");
+                    }
+                    cc.arg("-I").arg(app);
                     for opt in &ci.compiler_opts {
                         cc.arg(opt);
                     }
@@ -576,7 +615,7 @@ fn apple_kn_link_flags(target: &str) -> Vec<String> {
     flags
 }
 
-fn render_kotlin_native_generated(
+pub(crate) fn render_kotlin_native_generated(
     app: &Path,
     plans: &ContractPlans,
     target: &str,
@@ -668,7 +707,7 @@ impl Package<'_> {
             release,
         )?;
 
-        let entry_kt = out_dir.join("ExactNativeEntry.kt");
+        let entry_kt = crate::c::msvc_path(&out_dir.join("ExactNativeEntry.kt"));
         write_changed(&entry_kt, &entry_kt_src)?;
         let check_klib = out_dir.join("check.klib");
 
@@ -756,7 +795,7 @@ impl Package<'_> {
             release,
         )?;
 
-        let entry_kt = out_dir.join("ExactNativeEntry.kt");
+        let entry_kt = crate::c::msvc_path(&out_dir.join("ExactNativeEntry.kt"));
         write_changed(&entry_kt, &entry_kt_src)?;
         let entry_c_src = codegen_kotlin_native::render_kotlin_native_entry_c(&app_ir);
         let entry_c = out_dir.join("exact_kotlin_native_entry.c");
@@ -808,22 +847,28 @@ impl Package<'_> {
 
         // 2. Compile generated C11 ABI wrapper (`exact_kotlin_native_entry.o`).
         let entry_o = out_dir.join("exact_kotlin_native_entry.o");
-        let mut cc = native_cc(self.target, self.env)?;
+        let mut cc = if apple_target(self.target).is_ok() {
+            native_cc(self.target, self.env)?
+        } else {
+            crate::kotlin_native_desktop::desktop_kn_cc(self.target, &tools, self.env)?
+        };
         cc.args([
             "-std=c11",
-            "-fPIC",
             "-ffunction-sections",
             "-fdata-sections",
             if release { "-Os" } else { "-O1" },
-        ])
-        .arg("-I")
-        .arg(self.root.join("app-library/abi/include"))
-        .arg("-I")
-        .arg(self.root.join("app-library/kotlin/shim"))
-        .arg("-c")
-        .arg(&entry_c)
-        .arg("-o")
-        .arg(&entry_o);
+        ]);
+        if !self.target.contains("windows") {
+            cc.arg("-fPIC");
+        }
+        cc.arg("-I")
+            .arg(self.root.join("app-library/abi/include"))
+            .arg("-I")
+            .arg(self.root.join("app-library/kotlin/shim"))
+            .arg("-c")
+            .arg(&entry_c)
+            .arg("-o")
+            .arg(&entry_o);
         run(cc, "compile Kotlin/Native ABI shim")?;
 
         let mut link_flags = if apple_target(self.target).is_ok() {
@@ -844,8 +889,8 @@ impl Package<'_> {
         let library = out_dir.join(self.crate_type.artifact(self.target));
         let _ = fs::remove_file(&library);
         if self.crate_type == CrateType::Cdylib {
-            let mut link = native_cc(self.target, self.env)?;
             if apple_target(self.target).is_ok() {
+                let mut link = native_cc(self.target, self.env)?;
                 link.args([
                     "-dynamiclib",
                     if release { "-Os" } else { "-O1" },
@@ -853,17 +898,29 @@ impl Package<'_> {
                     "-Wl,-dead_strip",
                     "-Wl,-u,_exact_library_kotlin",
                     "-Wl,-exported_symbol,_exact_library_kotlin",
-                ]);
-            } else {
-                link.args(["-shared", if release { "-O2" } else { "-O1" }]);
-            }
-            link.arg(&entry_o)
+                ])
+                .arg(&entry_o)
                 .arg(&kn_archive)
                 .args(&deps.extra_objects)
                 .args(&link_flags)
                 .arg("-o")
                 .arg(&library);
-            run(link, "link app.kt (Kotlin/Native)")?;
+                run(link, "link app.kt (Kotlin/Native)")?;
+            } else {
+                crate::kotlin_native_desktop::link_desktop_kn_cdylib(
+                    self.target,
+                    &tools,
+                    self.env,
+                    &out_dir,
+                    release,
+                    &entry_o,
+                    &kn_archive,
+                    &deps.extra_objects,
+                    &link_flags,
+                    "exact_library_kotlin",
+                    &library,
+                )?;
+            }
         } else if apple_target(self.target).is_ok() {
             let mut lt = Command::new("xcrun");
             lt.args(["libtool", "-static", "-o"])
@@ -1152,7 +1209,7 @@ impl KotlinNativeDevCompiler {
             false,
         )?;
 
-        let entry_kt = out_dir.join("ExactNativeEntry.kt");
+        let entry_kt = crate::c::msvc_path(&out_dir.join("ExactNativeEntry.kt"));
         write_changed(&entry_kt, &entry_kt_src)?;
         let entry_c_src = codegen_kotlin_native::render_kotlin_native_entry_c(&app_ir);
         let entry_c = out_dir.join("exact_kotlin_native_entry.c");

@@ -174,17 +174,83 @@ fn resolve_swiftc_from_env() -> Option<(PathBuf, PathBuf)> {
     } else {
         "swiftc"
     };
-    let swiftc = if tc.is_file() {
-        tc
+    let mut swiftc = if tc.is_file() {
+        Some(tc.clone())
     } else if tc.join("usr/bin").join(exe).is_file() {
-        tc.join("usr/bin").join(exe)
+        Some(tc.join("usr/bin").join(exe))
     } else if tc.join("bin").join(exe).is_file() {
-        tc.join("bin").join(exe)
+        Some(tc.join("bin").join(exe))
     } else {
-        return None;
+        None
     };
+    if swiftc.is_none() {
+        for sub in [
+            "Toolchains",
+            "Program Files/Swift/Toolchains",
+            "LocalApp/Programs/Swift/Toolchains",
+        ] {
+            let dir = tc.join(sub);
+            if let Ok(rd) = fs::read_dir(&dir) {
+                let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+                entries.sort();
+                for e in entries {
+                    let cand = e.join("usr/bin").join(exe);
+                    if cand.is_file() {
+                        swiftc = Some(cand);
+                        break;
+                    }
+                }
+            }
+            if swiftc.is_some() {
+                break;
+            }
+        }
+    }
+    let swiftc = swiftc?;
     let bin_dir = swiftc.parent()?.to_path_buf();
     Some((swiftc, bin_dir))
+}
+
+fn resolve_windows_sdk_from_env(tc_root: &Path) -> Option<PathBuf> {
+    let is_sdk = |p: &Path| {
+        p.join("usr/lib/swift/windows/x86_64/swiftCore.lib")
+            .is_file()
+            || p.join("SDKSettings.json").is_file()
+    };
+    if let Ok(sdkroot) = env::var("SDKROOT") {
+        let p = PathBuf::from(sdkroot);
+        if is_sdk(&p) {
+            return Some(p);
+        }
+    }
+    let mut bases = Vec::new();
+    if let Ok(tc) = env::var("EXACT_SWIFT_TOOLCHAIN") {
+        bases.push(PathBuf::from(tc));
+    }
+    for anc in tc_root.ancestors().take(5) {
+        bases.push(anc.to_path_buf());
+    }
+    for base in bases {
+        for plat in [
+            base.join("Platforms"),
+            base.join("Program Files/Swift/Platforms"),
+            base.join("LocalApp/Programs/Swift/Platforms"),
+        ] {
+            let direct = plat.join("Windows.platform/Developer/SDKs/Windows.sdk");
+            if is_sdk(&direct) {
+                return Some(direct);
+            }
+            if let Ok(rd) = fs::read_dir(&plat) {
+                for e in rd.flatten() {
+                    let cand = e.path().join("Windows.platform/Developer/SDKs/Windows.sdk");
+                    if is_sdk(&cand) {
+                        return Some(cand);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn resolve_android_sdk_from_env() -> Option<PathBuf> {
@@ -458,19 +524,41 @@ fn build_desktop(
     let module_cache = out_dir.join("module-cache");
     fs::create_dir_all(&module_cache).expect("create module cache");
 
+    let win_sdk = if os == "windows" {
+        let Some(sdk) = resolve_windows_sdk_from_env(&tc_root) else {
+            return false;
+        };
+        Some(sdk)
+    } else {
+        None
+    };
+
     let base_cmd = || {
         let mut cmd = Command::new(&swiftc);
+        if os == "windows" {
+            if let Ok(tc) = env::var("EXACT_SWIFT_TOOLCHAIN") {
+                let mut merged = std::ffi::OsString::from(&tc);
+                merged.push(";");
+                if let Some(cur) = env::var_os("PATH") {
+                    merged.push(cur);
+                }
+                cmd.env("PATH", merged);
+            }
+        }
         cmd.args([
             "-swift-version",
             "6",
             "-enable-upcoming-feature",
             "NonisolatedNonsendingByDefault",
             "-warnings-as-errors",
-            "-module-cache-path",
-        ])
-        .arg(&module_cache)
-        .args(["-parse-as-library", "-I"])
-        .arg(c_include);
+        ]);
+        if let Some(ref sdk) = win_sdk {
+            cmd.arg("-sdk").arg(sdk);
+        }
+        cmd.arg("-module-cache-path")
+            .arg(&module_cache)
+            .args(["-parse-as-library", "-I"])
+            .arg(c_include);
         if release {
             cmd.args(["-O", "-whole-module-optimization"]);
         } else {
@@ -479,10 +567,30 @@ fn build_desktop(
         cmd
     };
 
+    let is_win = os == "windows";
+    let exact_app_out = out_dir.join(if is_win {
+        "ExactApp.obj"
+    } else {
+        "libExactApp.a"
+    });
+    let notes_out = out_dir.join(if is_win {
+        "exact_notes_swift.obj"
+    } else {
+        "libexact_notes_swift.a"
+    });
+    let careless_out = out_dir.join(if is_win {
+        "exact_careless_swift.obj"
+    } else {
+        "libexact_careless_swift.a"
+    });
+
     let mut cmd = base_cmd();
+    if is_win {
+        cmd.args(["-emit-object", "-whole-module-optimization", "-static"]);
+    } else {
+        cmd.args(["-emit-library", "-static"]);
+    }
     cmd.args([
-        "-emit-library",
-        "-static",
         "-emit-module",
         "-module-name",
         "ExactApp",
@@ -490,54 +598,46 @@ fn build_desktop(
     ])
     .arg(out_dir.join("ExactApp.swiftmodule"))
     .arg("-o")
-    .arg(out_dir.join(if os == "windows" {
-        "ExactApp.lib"
-    } else {
-        "libExactApp.a"
-    }))
+    .arg(&exact_app_out)
     .args(sdk_sources);
     run(cmd, "compile ExactApp");
 
     let mut cmd = base_cmd();
-    cmd.args([
-        "-emit-library",
-        "-static",
-        "-module-name",
-        "ExactNotesSwift",
-        "-I",
-    ])
-    .arg(out_dir)
-    .arg("-o")
-    .arg(out_dir.join(if os == "windows" {
-        "exact_notes_swift.lib"
+    if is_win {
+        cmd.args(["-emit-object", "-whole-module-optimization", "-static"]);
     } else {
-        "libexact_notes_swift.a"
-    }))
-    .arg(notes_swift);
+        cmd.args(["-emit-library", "-static"]);
+    }
+    cmd.args(["-module-name", "ExactNotesSwift", "-I"])
+        .arg(out_dir)
+        .arg("-o")
+        .arg(&notes_out)
+        .arg(notes_swift);
     run(cmd, "compile Notes.swift");
 
     let mut cmd = base_cmd();
-    cmd.args([
-        "-emit-library",
-        "-static",
-        "-module-name",
-        "ExactCarelessSwift",
-        "-I",
-    ])
-    .arg(out_dir)
-    .arg("-o")
-    .arg(out_dir.join(if os == "windows" {
-        "exact_careless_swift.lib"
+    if is_win {
+        cmd.args(["-emit-object", "-whole-module-optimization", "-static"]);
     } else {
-        "libexact_careless_swift.a"
-    }))
-    .args(careless_swift);
+        cmd.args(["-emit-library", "-static"]);
+    }
+    cmd.args(["-module-name", "ExactCarelessSwift", "-I"])
+        .arg(out_dir)
+        .arg("-o")
+        .arg(&careless_out)
+        .args(careless_swift);
     run(cmd, "compile Careless.swift and Rules.swift");
 
-    println!("cargo::rustc-link-search=native={}", out_dir.display());
-    println!("cargo::rustc-link-lib=static=exact_notes_swift");
-    println!("cargo::rustc-link-lib=static=exact_careless_swift");
-    println!("cargo::rustc-link-lib=static=ExactApp");
+    if is_win {
+        println!("cargo::rustc-link-arg={}", notes_out.display());
+        println!("cargo::rustc-link-arg={}", careless_out.display());
+        println!("cargo::rustc-link-arg={}", exact_app_out.display());
+    } else {
+        println!("cargo::rustc-link-search=native={}", out_dir.display());
+        println!("cargo::rustc-link-lib=static=exact_notes_swift");
+        println!("cargo::rustc-link-lib=static=exact_careless_swift");
+        println!("cargo::rustc-link-lib=static=ExactApp");
+    }
 
     if os == "linux" {
         let swift_lib = tc_root.join("usr/lib/swift/linux");
@@ -551,7 +651,12 @@ fn build_desktop(
         for lib in [
             "swiftCore",
             "swift_Concurrency",
+            "swiftSwiftOnoneSupport",
             "swiftGlibc",
+            "swift_Builtin_float",
+            "swiftSynchronization",
+            "swift_StringProcessing",
+            "swift_RegexParser",
             "dispatch",
             "BlocksRuntime",
         ] {
@@ -560,14 +665,28 @@ fn build_desktop(
             }
         }
     } else if os == "windows" {
-        if let Ok(sdkroot) = env::var("SDKROOT") {
-            let win_lib = PathBuf::from(&sdkroot).join("usr/lib/swift/windows/x86_64");
+        if let Some(ref sdk) = win_sdk {
+            let win_lib = sdk.join("usr/lib/swift/windows/x86_64");
             if win_lib.is_dir() {
+                let swiftrt = win_lib.join("swiftrt.obj");
+                if swiftrt.is_file() {
+                    println!("cargo::rustc-link-arg={}", swiftrt.display());
+                }
                 println!("cargo::rustc-link-search=native={}", win_lib.display());
+                for lib in [
+                    "swiftCore",
+                    "swift_Concurrency",
+                    "swiftSwiftOnoneSupport",
+                    "swiftWinSDK",
+                    "swiftCRT",
+                    "swift_Builtin_float",
+                    "swiftSynchronization",
+                ] {
+                    if win_lib.join(format!("{lib}.lib")).is_file() {
+                        println!("cargo::rustc-link-lib=dylib={lib}");
+                    }
+                }
             }
-        }
-        for lib in ["swiftCore", "swift_Concurrency", "swiftWinSDK", "swiftCRT"] {
-            println!("cargo::rustc-link-lib=dylib={lib}");
         }
     }
     true

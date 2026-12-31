@@ -1392,8 +1392,8 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_swift_shared_library_for_android_exporting_only_exact_app_libraries", "android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -1402,8 +1402,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::measures Rust, C, and Kotlin/Wasm in real Chrome"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "action"
@@ -1493,8 +1493,8 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -1503,8 +1503,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::many_calls_at_once_can_each_send_several_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::many calls at once can each send several requests"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "concurrent"
@@ -1594,8 +1594,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -1604,8 +1604,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "http"
@@ -1707,8 +1707,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -1717,8 +1717,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a dropped call sends no more of its requests"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "direct"
@@ -1812,8 +1812,8 @@ ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
 android = { status = "works", tests = ["android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_table_builder_matches_golden_bytes_json_paths_and_direct_entry", "app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
@@ -1822,8 +1822,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
 android = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_table_builder_matches_golden_bytes_json_paths_and_direct_entry"] }
 web = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "tables"
@@ -1921,8 +1921,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -1931,8 +1931,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::Table.readRange and Kept.readRange copy only the requested range", "app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "keep_table"
@@ -2022,8 +2022,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2032,8 +2032,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a table that is kept twice stays until both are released"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "large_table"
@@ -2127,8 +2127,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::na
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2137,8 +2137,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "timers"
@@ -2232,8 +2232,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2242,8 +2242,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [[capability]]
 id = "life"
@@ -2333,8 +2333,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2343,8 +2343,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [[capability]]
 id = "secrets"
@@ -2442,8 +2442,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2452,8 +2452,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
 
 [[capability]]
 id = "files"
@@ -2551,8 +2551,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2561,8 +2561,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [[capability]]
 id = "background"
@@ -2656,8 +2656,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2666,8 +2666,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
 
 [[capability]]
 id = "http_stream"
@@ -2761,8 +2761,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2771,8 +2771,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 
 [[capability]]
 id = "http_upload"
@@ -2870,8 +2870,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2880,8 +2880,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 
 [[capability]]
 id = "http_transfer"
@@ -2983,8 +2983,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2993,8 +2993,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 
 [[capability]]
 id = "websocket"
@@ -3092,8 +3092,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/ws_tests.rs::desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -3102,8 +3102,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 
 [[capability]]
 id = "tcp_udp"
@@ -3197,8 +3197,8 @@ ios = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_an
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -3207,8 +3207,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "collections"
@@ -3298,8 +3298,8 @@ ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.s
 watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build"] }
 web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -3308,8 +3308,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside Contract collections on Android." }
 web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
 
 [[capability]]
 id = "canvas"
@@ -3399,8 +3399,8 @@ ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.s
 watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
 android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside canvases and surfaces on Android." }
 web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside canvases and shaders on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
@@ -3409,8 +3409,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and surfaces on Android." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and shaders on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "signed_updates"
@@ -3504,8 +3504,8 @@ ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.s
 watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
 android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift with delivery.json signed updates on Android." }
 web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift with delivery.json signed updates on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
@@ -3514,8 +3514,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt with delivery.json signed updates on Android." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt with delivery.json signed updates on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
 
 [[capability]]
 id = "background_tasks"
@@ -3605,8 +3605,8 @@ ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.s
 watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
 android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
 web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
@@ -3615,8 +3615,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
 web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
 
 [[capability]]
 id = "modules"
@@ -3706,8 +3706,8 @@ ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.s
 watchos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules on watchOS." }
 android = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside native modules and Rust query crates on Android." }
 web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside web modules app-sources." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies app.kt beside modules and Rust query crates in hostless exact test." }
@@ -3716,8 +3716,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside native modules and Rust query crates on Android." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside web modules app-sources." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "data_actor"
@@ -3807,8 +3807,8 @@ ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.s
 watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
 android = { status = "refused", sentence = "Android does not support dataActor." }
 web = { status = "gap", date = "2026-12-31", reason = "Swift lane verifies app.swift beside dataActor in app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [capability.cells.kotlin]
 hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts in hostless exact test." }
@@ -3817,8 +3817,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "refused", sentence = "Android does not support dataActor." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
 
 [[capability]]
 id = "build_render"
@@ -3908,8 +3908,8 @@ ios = { status = "refused", sentence = "render=build static HTML rendering is a 
 watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 web = { status = "gap", date = "2026-12-31", reason = "Swift lane adds native build-time evaluation for app.swift on render=build web pages." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
@@ -3918,8 +3918,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane adds native build-time evaluation for app.kt on render=build web pages." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 
 [[capability]]
 id = "packages"
@@ -4009,8 +4009,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "app-library/build/src/swift_android_tests.rs::swift_android_local_package_swift_and_cxx_and_armv7", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -4019,8 +4019,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 
 [[capability]]
 id = "platform"
@@ -4114,8 +4114,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::sw
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -4124,8 +4124,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_platform_main_thread_borrows_android_handles_on_main_thread"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "streams"
@@ -4215,8 +4215,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -4225,8 +4225,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 
 [[capability]]
 id = "refresh"
@@ -4316,8 +4316,8 @@ ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web", "app-library/swift/web/tests/net_rules.test.mjs::open_socket_outlives_its_call"] }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -4326,5 +4326,5 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
+windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }

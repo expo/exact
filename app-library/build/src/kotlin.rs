@@ -158,16 +158,15 @@ pub(crate) fn collect_kotlin_sources(
     main_source: &Path,
     cfg: &kotlin_maven::KotlinConfig,
 ) -> Result<Vec<PathBuf>, String> {
-    let main_canon = main_source
-        .canonicalize()
-        .unwrap_or_else(|_| main_source.to_path_buf());
+    let clean = |p: PathBuf| crate::c::msvc_path(&p.canonicalize().unwrap_or(p));
+    let main_canon = clean(main_source.to_path_buf());
     let mut out = vec![main_canon.clone()];
     let mut siblings = Vec::new();
     if let Ok(entries) = fs::read_dir(app) {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("kt") {
-                let canon = p.canonicalize().unwrap_or(p);
+                let canon = clean(p);
                 if canon != main_canon {
                     siblings.push(canon);
                 }
@@ -181,7 +180,7 @@ pub(crate) fn collect_kotlin_sources(
         }
     }
     for s in &cfg.sources {
-        let canon = s.canonicalize().unwrap_or_else(|_| s.clone());
+        let canon = clean(s.clone());
         if !out.contains(&canon) {
             out.push(canon);
         }

@@ -4,6 +4,15 @@
  * Included by generated `exact_kotlin_native_entry.c` (exporting `exact_library_kotlin`) and by
  * native fixture tests. Holds zero process-wide mutable state (P12): every open session owns its
  * own `exact_kn_session_t` and `StableRef<NativeSession>`. */
+#if !defined(_WIN32)
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#endif
+
 #include "exact_library.h"
 
 #include <math.h>
@@ -138,13 +147,18 @@ static int64_t kn_op_wall_time_ms(void) {
 
 #ifdef _WIN32
 static void *kn_op_mutex_new(void) {
-    SRWLOCK *m = (SRWLOCK *)malloc(sizeof(SRWLOCK));
-    if (m != NULL) InitializeSRWLock(m);
+    CRITICAL_SECTION *m = (CRITICAL_SECTION *)malloc(sizeof(CRITICAL_SECTION));
+    if (m != NULL) InitializeCriticalSection(m);
     return m;
 }
-static void kn_op_mutex_free(void *m) { free(m); }
-static void kn_op_mutex_lock(void *m) { AcquireSRWLockExclusive((SRWLOCK *)m); }
-static void kn_op_mutex_unlock(void *m) { ReleaseSRWLockExclusive((SRWLOCK *)m); }
+static void kn_op_mutex_free(void *m) {
+    if (m != NULL) {
+        DeleteCriticalSection((CRITICAL_SECTION *)m);
+        free(m);
+    }
+}
+static void kn_op_mutex_lock(void *m) { EnterCriticalSection((CRITICAL_SECTION *)m); }
+static void kn_op_mutex_unlock(void *m) { LeaveCriticalSection((CRITICAL_SECTION *)m); }
 static void *kn_op_cond_new(void) {
     CONDITION_VARIABLE *c = (CONDITION_VARIABLE *)malloc(sizeof(CONDITION_VARIABLE));
     if (c != NULL) InitializeConditionVariable(c);
@@ -152,7 +166,7 @@ static void *kn_op_cond_new(void) {
 }
 static void kn_op_cond_free(void *c) { free(c); }
 static void kn_op_cond_wait(void *c, void *m) {
-    SleepConditionVariableSRW((CONDITION_VARIABLE *)c, (SRWLOCK *)m, INFINITE, 0);
+    SleepConditionVariableCS((CONDITION_VARIABLE *)c, (CRITICAL_SECTION *)m, INFINITE);
 }
 static void kn_op_cond_signal_all(void *c) { WakeAllConditionVariable((CONDITION_VARIABLE *)c); }
 static int64_t kn_op_thread_id(void) { return (int64_t)GetCurrentThreadId(); }

@@ -198,14 +198,10 @@ fn table_drives_host_and_direct_refusals() {
     assert!(Language::Rust.check_host(Host::Windows).is_ok());
     assert!(Language::C.check_host(Host::Linux).is_ok());
     assert!(Language::C.check_host(Host::Windows).is_ok());
-    assert!(Language::Swift
-        .check_host(Host::Linux)
-        .unwrap_err()
-        .contains("Linux cannot build app.swift"));
-    assert!(Language::Kotlin
-        .check_host(Host::Windows)
-        .unwrap_err()
-        .contains("Windows cannot build app.kt"));
+    assert!(Language::Swift.check_host(Host::Linux).is_ok());
+    assert!(Language::Swift.check_host(Host::Windows).is_ok());
+    assert!(Language::Kotlin.check_host(Host::Linux).is_ok());
+    assert!(Language::Kotlin.check_host(Host::Windows).is_ok());
 
     assert!(capabilities::check_capability("direct", "kotlin", Host::Macos).is_ok());
     assert!(capabilities::check_capability("direct", "kotlin", Host::Ios).is_ok());

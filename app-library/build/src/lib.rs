@@ -41,6 +41,7 @@ mod kotlin;
 mod kotlin_android_tests;
 mod kotlin_maven;
 pub mod kotlin_native;
+mod kotlin_native_desktop;
 mod laser;
 #[cfg(test)]
 mod random_tests;
@@ -50,6 +51,7 @@ mod swift;
 #[cfg(test)]
 mod swift_android_tests;
 mod swift_cross;
+mod swift_desktop;
 mod swift_pkg;
 #[cfg(test)]
 mod swift_pkg_tests;
@@ -148,10 +150,16 @@ pub fn test_compiler(language: Language) -> bool {
             if cfg!(target_os = "macos") {
                 Ok(())
             } else {
-                Err("Swift compiler requires macOS on this machine".into())
+                find_swift_org_toolchain(&[], false).map(|_| ())
             }
         }
-        Language::Kotlin => check_kotlin_tools(),
+        Language::Kotlin => {
+            if cfg!(windows) {
+                check_kotlin_native_tools(&[])
+            } else {
+                check_kotlin_tools()
+            }
+        }
         _ => return true,
     };
     let Err(why) = found else { return true };

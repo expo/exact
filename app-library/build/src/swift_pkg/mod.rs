@@ -411,8 +411,29 @@ fn dump_package_json_with(pkg_dir: &Path, swift_bin: Option<&Path>) -> Result<Va
         c.args(["package", "--package-path"]);
         c
     };
+    #[cfg(windows)]
+    {
+        if let Ok(tc) = crate::swift_sdk::find_swift_org_toolchain(&[], false) {
+            if let Ok(sdk) = crate::swift_sdk::find_windows_swift_sdk(&tc, &[]) {
+                cmd.env("SDKROOT", &sdk);
+            }
+            let rt_bins = crate::swift_sdk::find_windows_swift_runtime_bins(&tc, &[]);
+            if !rt_bins.is_empty() {
+                let mut merged = std::ffi::OsString::new();
+                for d in &rt_bins {
+                    merged.push(d);
+                    merged.push(";");
+                }
+                if let Some(cur) = std::env::var_os("PATH") {
+                    merged.push(cur);
+                }
+                cmd.env("PATH", merged);
+            }
+        }
+    }
+    let clean_pkg = crate::c::msvc_path(pkg_dir);
     let out = cmd
-        .arg(pkg_dir)
+        .arg(&clean_pkg)
         .arg("dump-package")
         .output()
         .map_err(|e| format!("swift package dump-package ({}): {e}", pkg_dir.display()))?;
