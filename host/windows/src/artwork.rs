@@ -24,7 +24,10 @@ const UNTAKEN: Duration = Duration::from_secs(10);
 
 #[cfg(feature = "provider-images")]
 #[derive(Clone, Default)]
-pub struct Decoders(pub BTreeMap<String, exact_linux_api::providers::Decoder>);
+pub struct Decoders(
+    pub BTreeMap<String, exact_linux_api::providers::Decoder>,
+    pub(crate) crate::own_pictures::Picked,
+);
 
 #[cfg(feature = "provider-images")]
 impl std::fmt::Debug for Decoders {
@@ -168,10 +171,13 @@ pub(crate) fn pictures(
 ) -> (Pictures, Box<dyn Artist>) {
     let sizes = Sizes::default();
     #[cfg(feature = "own-pictures")]
-    let mut own = artwork
-        .folder
-        .as_ref()
-        .map(|_| crate::own_pictures::Files::new(artwork.clone(), detail.clone(), wake.clone()));
+    let mut own = {
+        let enabled = artwork.folder.is_some();
+        #[cfg(feature = "provider-images")]
+        let enabled = enabled || artwork.decoders.is_some();
+        enabled
+            .then(|| crate::own_pictures::Files::new(artwork.clone(), detail.clone(), wake.clone()))
+    };
     let painter = Painter {
         artwork: artwork.clone(),
         local: sizes.clone(),
@@ -202,8 +208,25 @@ pub(crate) fn pictures(
             // The uniform renderer decodes on threads of its own.
             let small = cfg!(feature = "uniform")
                 || !(exact_linux_api::large_jpeg(bytes) || detail.can_wait(source));
+            #[cfg(feature = "provider-images")]
+            let ask = artwork.decoders.is_some()
+                && (exact_linux_api::heif(bytes)
+                    || exact_linux_api::providers::Saved::accepts(source, bytes));
+            #[cfg(feature = "provider-images")]
+            let small = small && !ask;
             let (packed, detail_of) = (artwork.clone(), detail.clone());
             let decode = move |source: &str| {
+                #[cfg(feature = "provider-images")]
+                if ask {
+                    if let Some(answer) = crate::own_pictures::module(
+                        &packed,
+                        source,
+                        &packed.pictures[source],
+                        detail_of.target(source),
+                    ) {
+                        return answer;
+                    }
+                }
                 let codec = packed.codec.clone();
                 let bytes = Arc::new(Packed(packed, source.to_owned()));
                 crate::picture::shown(bytes, File::Named, &codec, &detail_of.cover(source, true))

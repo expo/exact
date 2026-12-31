@@ -31,6 +31,8 @@ pub(super) struct Stage {
     pub packages: Vec<String>,
     pub custom_sidebar: bool,
     pub provider_images: bool,
+    /// A packaged picture that requires a decoder in a compiled Windows library.
+    pub decoder_for: Option<String>,
     pub clipboard_rgba: bool,
     pub clipboard_read_image: bool,
     pub clipboard_write_image: bool,

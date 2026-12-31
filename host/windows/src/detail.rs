@@ -175,20 +175,24 @@ impl Detail {
         let Some(decoders) = &art.decoders else {
             return;
         };
-        let saved = images.iter().filter(|row| {
-            Saved::owner(&row.source).is_some_and(|name| decoders.0.contains_key(name))
+        let eligible = images.iter().filter(|row| {
+            let source = row.source.as_str();
+            art.pictures.contains_key(source)
+                || exact_linux_api::read_url(source)
+                || crate::own_pictures::picked(source)
+                || Saved::owner(source).is_some_and(|name| decoders.0.contains_key(name))
         });
         let mut all = self.drawn.lock().unwrap();
         // Share the largest box in this layout, without carrying either axis
         // over from a different display.
-        for row in saved.clone() {
+        for row in eligible.clone() {
             if let Some(drawn) = all.get_mut(&row.source) {
                 drawn.target = (0, 0);
             } else {
                 all.insert(row.source.clone(), Drawn::default());
             }
         }
-        for row in saved {
+        for row in eligible {
             let Some(item) = scene.item(row.node) else {
                 continue;
             };
