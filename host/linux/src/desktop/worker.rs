@@ -797,7 +797,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "uniform")]
                 let sheets = {
-                    let page = (scene, surface.view.companion, &surface.nav.hidden);
+                    let page = (scene, surface.view.companion, surface.nav);
                     let edges = |node: u32| surface.engine.grouped_edges(node);
                     let bits = lines.is_some().then_some(edges);
                     let boxes = (&controls[..], &parts, dialog.as_ref());

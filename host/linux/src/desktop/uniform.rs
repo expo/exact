@@ -1,15 +1,12 @@
 //! The page as the uniform renderer draws it, behind the window's own controls (LLP 1172.023.007 D18).
 use super::*;
+use crate::navigation::Navigation;
 use exact_core_engine::{
     CoreEngine, ImageNodeRow, ReorderPart, TerminalCompanion, TerminalNodeMeta,
 };
 use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
-use std::{
-    collections::{BTreeSet, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{borrow::Cow, collections::HashSet, sync::Arc, time::Duration};
 use uniform::{
     hovered, Colours, Layer, LayerMemory, Lines, Memory, RowLine, Scheme, Shape, Shows, Sight,
     Size, State, Use,
@@ -95,11 +92,11 @@ impl Painter {
         }
     }
 
-    /// The page without what is `hidden`, the `dialog` and the popovers that are open, and the boxes
-    /// that move.
+    /// The page without what the navigation hides, the `dialog` and the popovers that are open, and the
+    /// boxes that move.
     pub fn read(
         &mut self,
-        (scene, companion, hidden): (&exact_scene::Snapshot, &TerminalCompanion, &BTreeSet<u32>),
+        (scene, companion, nav): (&exact_scene::Snapshot, &TerminalCompanion, &Navigation),
         (controls, reorder, dialog): (
             &[Control],
             &HashMap<u32, ReorderPart>,
@@ -109,6 +106,11 @@ impl Painter {
         cache: &raster::Cache,
         (palette, bits): (crate::paint::Palette, Option<impl Fn(u32) -> u32>),
     ) -> Sheets {
+        let mut scene = Cow::Borrowed(scene);
+        for (list, amount) in &nav.expand {
+            scene.to_mut().extend_up(*list, *amount as f32);
+        }
+        let scene = &*scene;
         let reader = &mut self.reader;
         let named = |source: &str| rows.iter().any(|row| row.source == source);
         self.files.retain(|source, _| {
@@ -149,7 +151,7 @@ impl Painter {
         let layer =
             |meta: &TerminalNodeMeta| pops(meta) || meta.semantic_tag.as_deref() == Some("dialog");
         let layers = companion.nodes.iter().filter(|(_, meta)| layer(meta));
-        let layers = layers.map(|(node, _)| node).chain(hidden);
+        let layers = layers.map(|(node, _)| node).chain(&nav.hidden);
         let layers: Vec<u32> = layers.copied().collect();
         let links = controls.iter().filter(|c| !text::links(c).is_empty());
         let links = links.map(|c| {
@@ -157,8 +159,8 @@ impl Painter {
             (c.target.node, bytes.collect(), c.palette.dark)
         });
         let colours = Colours {
-            of: &colours(scene, companion, palette),
-            all: companion.has_colour_scopes(),
+            of: &colours(scene, companion, palette, nav),
+            all: companion.has_colour_scopes() || nav.has_transparent(),
         };
         let popovers = controls
             .iter()
@@ -225,9 +227,13 @@ fn colours<'a>(
     scene: &'a exact_scene::Snapshot,
     companion: &'a exact_core_engine::TerminalCompanion,
     palette: crate::paint::Palette,
+    nav: &'a Navigation,
 ) -> impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + 'a {
     let palettes = palette.each(scene, companion);
     move |node, of, role, own| {
+        if matches!(of, Use::Ground | Use::Edge) && nav.transparent(node) {
+            return Some([0; 2]);
+        }
         let palette = palettes(node);
         if of == Use::Line && palette.contrast().is_some() {
             return None;

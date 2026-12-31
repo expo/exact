@@ -237,6 +237,54 @@ fn a_page_opens_with_what_a_row_and_a_run_hold() {
     });
 }
 
+/// A screen whose heading has this `navigationBar`, over a list whose first row is the first box.
+fn headed(name: &str, bar: &str) {
+    let source = format!(
+        r##"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` navigationBar="{bar}" navigationScroll="list" width="100%" height="100%" background-color="#ffffff":
+          header background-color="#ff00ff" border-bottom="4px solid #ff00ff" padding=10:
+            button aria-label="Head" appearance="none" width=77 height=33 background-color="#0f766e"
+          scroll id="list" flex=1 min-height=0:
+            for i in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] key=i:
+              button aria-label=`Row ${{i}}` appearance="none" width=(i == 1 ? 101 : 80) height=51 margin=5 flex-shrink=0 background-color="#0a62d6"
+"##
+    );
+    let hidden = bar == "none";
+    in_window(name, contract::compile(&source).unwrap(), async move {
+        let window = window().await;
+        let first = shows(&window, FIRST, ROW).await;
+        let top = first.compute_bounds(&window).unwrap().y();
+        if !hidden {
+            shows(&window, LAST, TEAL).await;
+        }
+        let (all, _) = pixels(&window).unwrap();
+        let heading = all.chunks(4).any(|pixel| pixel[..3] == [0xff, 0, 0xff]);
+        assert!(!heading, "the heading has its background");
+        assert_eq!(top < 57., hidden, "the list begins at {top}");
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_list_takes_the_room_of_a_hidden_heading() {
+    headed(
+        "uniform::tests::a_list_takes_the_room_of_a_hidden_heading",
+        "none",
+    );
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_clear_heading_has_no_background() {
+    headed("uniform::tests::a_clear_heading_has_no_background", "clear");
+}
+
 const STATES: &str = r##"style key:
   background-color="#5856d6"
   :hover:
