@@ -102,7 +102,7 @@ function commandTargets({nodes,rows},key){
   let covered;
   // A command of a covered page finds nothing on the page above it.
   const reached=only(node=>{
-    const page=node.closest('PAGE');
+    const page=key?node.closest('PAGE'):null;
     return holds(page)||!inCoveredPage(node)&&(!own(page)||!(covered??=[...r.querySelectorAll('COVERED')].some(holds)));
   });
   const row=focusRowTargets(rows,key,reached);

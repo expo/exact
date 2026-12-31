@@ -249,6 +249,26 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       }
     });
 
+  test('a shell command checks coverage without looking up a page for its key', async () => {
+    const app = once(splitSource, '  view\n    column height="100vh"', `  action find
+    focus("search")
+  view
+    column height="100vh"
+      button "Find" press=find testId="find"`);
+    await page('release', app, async p => {
+      expect(await p.evaluate(`(() => {
+        const query = Element.prototype.querySelectorAll;
+        let scans = 0;
+        Element.prototype.querySelectorAll = function(selector) {
+          if (selector.includes('data-route-pane') && selector.includes('[inert]')) scans++;
+          return query.call(this, selector);
+        };
+        ${press('find')};
+        return [document.activeElement.id.split('@')[0], scans];
+      })()`)).toEqual(['search', 0]);
+    });
+  });
+
   test('a command that opens a detail beside its list prefers the detail', async () => {
     const list = html => once(html, '[data-route-pane=""][inert],[data-route-top="false"]', '[inert]');
     for (const [command, place, seed] of [
