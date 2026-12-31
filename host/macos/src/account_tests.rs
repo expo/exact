@@ -1293,7 +1293,7 @@ fn only_a_live_read_links_the_protocol_of_a_reply() {
 }
 
 #[test]
-fn account_actor_requires_one_development_window() {
+fn account_actor_requires_one_window() {
     use super::compile_presented_app;
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
@@ -1331,24 +1331,22 @@ export async function visit(draft: string): Promise<number> {
 }"#,
     )
     .unwrap();
-    let bytes = crate::calls::compile_mapped(
-        &compiled.plan,
-        dir,
-        Some(&compiled.map),
-        &config,
-        true,
-        false,
-        None,
-    )
-    .unwrap()
-    .ibc;
-    assert!(exact_apple_tool::build::app_http(bytes.as_deref()));
-    let manifest = contract::Manifest::read(dir).unwrap();
-    assert!(
-        super::admit_manifest(manifest, &compiled.plan, false, true, true)
-            .unwrap_err()
-            .contains("dataActor")
-    );
+    for release in [false, true] {
+        let bytes = crate::calls::compile_mapped(
+            &compiled.plan,
+            dir,
+            Some(&compiled.map),
+            &config,
+            true,
+            release,
+            None,
+        )
+        .unwrap()
+        .ibc;
+        assert!(exact_apple_tool::build::app_http(bytes.as_deref()));
+        let manifest = contract::Manifest::read(dir).unwrap();
+        super::admit_manifest(manifest, &compiled.plan, false, true, release).unwrap();
+    }
     fs::write(
         path,
         source.replace(
@@ -1357,11 +1355,13 @@ export async function visit(draft: string): Promise<number> {
         ),
     )
     .unwrap();
-    let error = compile_presented_app(dir, None, false)
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(error.contains("single window"), "{error}");
+    for release in [false, true] {
+        let error = compile_presented_app(dir, None, release)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("single window"), "{error}");
+    }
 }
 
 #[test]
