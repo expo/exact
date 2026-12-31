@@ -475,6 +475,15 @@ mod addresses {
     }
 
     #[test]
+    fn a_socket_gets_both_families_before_a_second_address_of_the_same_family() {
+        let ips = ["2606:4700::1", "2606:4700::2", "1.1.1.1"].map(|s| s.parse().unwrap());
+        assert_eq!(
+            client(false)(ips.into()).unwrap(),
+            format!("{URL}\n[2606:4700::1]:8443,1.1.1.1:8443,[2606:4700::2]:8443\nv2\nv1")
+        );
+    }
+
+    #[test]
     fn a_local_grant_admits_the_private_address() {
         assert_eq!(
             client(true)(vec![PRIVATE]).unwrap(),
