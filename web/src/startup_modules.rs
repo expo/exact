@@ -18,6 +18,7 @@ const FETCH_LINKS: &str = ";for(const href of[$hrefs])document.head.append(Objec
 /// One module as a script spells its import, and the addresses that the import fetches.
 struct Module {
     import: String,
+    mapped: Option<String>,
     addresses: Vec<String>,
     fetches: Vec<String>,
 }
@@ -25,6 +26,7 @@ struct Module {
 fn fixed(address: String) -> Module {
     Module {
         import: format!("import({})", quote(&address)),
+        mapped: None,
         addresses: vec![address],
         fetches: Vec::new(),
     }
@@ -37,6 +39,12 @@ fn app_module(plan: &Plan, files: &Files) -> Option<Module> {
         return None;
     }
     let mut entry = fixed(format!("/{}", module.asset_path));
+    if module.typescript {
+        entry.mapped = Some(format!(
+            "import({})",
+            quote(regions::data_split::APP_IMPORT)
+        ));
+    }
     if let Some(directory) = module.asset_path.strip_suffix("m0.mjs") {
         let imported = files.keys().filter(|name| name.starts_with(directory));
         let imported = imported.filter(|name| **name != module.asset_path);
@@ -89,6 +97,7 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
         starts.extend(
             crate::motion::addresses(plan).map(|(address, engine)| Module {
                 import: format!("import('{address}')"),
+                mapped: None,
                 addresses: vec![address],
                 fetches: vec![engine],
             }),
@@ -135,9 +144,15 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
                     continue;
                 }
                 addresses.extend(module.addresses.iter().skip(1));
-            } else if *found
-                .get_or_insert_with(|| scripts.iter().any(|script| script.contains(&module.import)))
-            {
+            } else if *found.get_or_insert_with(|| {
+                scripts.iter().any(|script| {
+                    script.contains(&module.import)
+                        || module
+                            .mapped
+                            .as_ref()
+                            .is_some_and(|alias| script.contains(alias))
+                })
+            }) {
                 addresses.extend(&module.addresses);
             } else {
                 continue;

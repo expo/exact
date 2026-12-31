@@ -723,6 +723,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   private var boxPaint: LabelPaint?
 
   func resetForRecycle(live: Bool = false) {
+    removeMacTextShadow(self)
     clearMacCollection()
     let reader = MacParagraph.reader(self)
     reader?.removeFromSuperview()
@@ -859,11 +860,12 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     } else {
       clearBoxPaint()
     }
-    backgroundTransition.painted(layer)
+    backgroundTransition.painted(macShadowBackground(self) ?? layer)
     let reader = MacParagraph.reader(self)
     if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
     // The pills of a paragraph with a reader show behind its text.
     if macosHasInlinePills { trimInk?.zPosition = reader == nil ? 0 : -1 }
+    if let reader, drawMacReaderShadow(self, reader, drawing) { return }
     guard let label, !label.text.isEmpty, reader == nil || label.runs.hasPills else {
       return clearDisplay()
     }
@@ -1213,6 +1215,14 @@ class SceneDrawingView: SceneIdentifiedView {
   }
 }
 
+@inline(__always) private func macShadowInk<T>(_: T) -> CALayer? { nil }
+@inline(__always) func removeMacTextShadow<T>(_: T) {}
+@inline(__always) private func drawMacTextShadow<T>(_: T, _: CGImage?, _: CGFloat) {}
+@inline(__always) private func drawMacReaderShadow<T>(_: T, _: NSTextView, _: NSAppearance) -> Bool
+{
+  false
+}
+
 // The layer owns the image. Retain only the inputs needed to detect an unchanged draw.
 class SceneBitmapView: SceneDrawingView {
   var bitmapHeight: CGFloat { bounds.height }
@@ -1237,6 +1247,8 @@ class SceneBitmapView: SceneDrawingView {
   }
   override func clearDisplay() {
     bitmap = nil
+    macShadowInk(self)?.contents = nil
+    drawMacTextShadow(self, nil, 1)
     super.clearDisplay()
   }
 
@@ -1244,8 +1256,8 @@ class SceneBitmapView: SceneDrawingView {
     _ appearance: NSAppearance, space: CGColorSpace? = nil, target: CALayer? = nil,
     draw: (CGFloat, CGColorSpace) -> CGImage?
   ) {
-    guard let layer = target ?? layer, !isHiddenOrHasHiddenAncestor, bounds.width > 0.5,
-      bounds.height > 0.5
+    guard let layer = macShadowInk(self) ?? target ?? layer, !isHiddenOrHasHiddenAncestor,
+      bounds.width > 0.5, bounds.height > 0.5
     else { return clearDisplay() }
     let scale = backingScale
     let space = macTemplateSpace(self) ?? space ?? macWindowRGBSpace(window)
@@ -1257,6 +1269,7 @@ class SceneBitmapView: SceneDrawingView {
     // On flipped views this pins cropped text to the top left.
     if isFlipped { layer.contentsGravity = .bottomLeft }
     layer.contents = image
+    drawMacTextShadow(self, image, scale)
   }
 
   // Leave two device pixels for antialiasing at the trailing ink edge.

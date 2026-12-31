@@ -501,6 +501,7 @@ fn sparse_pins_admission_names_the_unsupported_policy() {
         (display, Host::Portable, true),
         (crate::tests::DYNAMIC, Host::Portable, false),
         (crate::tests::DYNAMIC, Host::AndroidCanvas, false),
+        (crate::tests::DYNAMIC, Host::AndroidHybrid, true),
     ] {
         let gaps = links.admit_on(host, &app, |_, _| {}).unwrap().missing;
         if keeps {
