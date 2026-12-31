@@ -70,12 +70,9 @@ impl CapturedInputs {
             *header += &super::surface_args_header(prefix);
             *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
         }
-        *header += &super::world::motion_header(prefix);
+        *header += &super::world::world_session_header(prefix);
         *swift += &format!(
             "let exact_session_motion_target = {prefix}motion_target\nlet exact_session_answer_motion = {prefix}answer_motion\n"
-        );
-        *header += &format!(
-            "bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n             bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
         );
         *swift += &format!(
             "let exact_session_set_surface_record = {prefix}set_surface_record\n             let exact_session_take_surface_message = {prefix}take_surface_message\n"

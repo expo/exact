@@ -512,7 +512,8 @@ pub(super) fn compile_script_with_direct(
     if sources.is_empty() {
         return Err("Linux app.ts needs declared app sources".into());
     }
-    let declarations = contract::typescript_exporting(plan, None, native)?;
+    let mut declarations = contract::typescript_exporting(plan, None, native)?;
+    map.declare_stream_reads(plan, &mut declarations);
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
     compile(
         map.compiled_app_root(),
@@ -1159,14 +1160,18 @@ const BUILD_NUMBER: &str =
 fn check_options(r: &Request) -> Result<(), String> {
     if r.string("profile").unwrap_or("direct") != "direct"
         || r.args.iter().any(|(&k, v)| {
-            v.is_some() && !matches!(k, "profile" | "out" | "version" | "build-number")
+            v.is_some()
+                && !matches!(
+                    k,
+                    "profile" | "out" | "variant" | "version" | "build-number"
+                )
         })
         || ["allow-unpinned-host-pack", "export-host-pack", "dmg"]
             .iter()
             .any(|key| r.flag(key))
     {
         return Err(
-            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --version and --build-number"
+            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --variant, --version and --build-number"
                 .into(),
         );
     }
@@ -1287,8 +1292,8 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
         let text = notice.unwrap_or("Linux x86-64 plan admitted");
         return Ok(Outcome::new(result, text));
     }
-    let output = r.string("out").unwrap_or("target/exact-linux/build");
-    let dir = r.cwd.join(output);
+    let default = format!("target/exact-linux/{}", contract::for_variant("build"));
+    let dir = r.cwd.join(r.string("out").unwrap_or(&default));
     if provider == api::Provider::DrawingActivities {
         if let Some((package, bytes)) = updates
             .as_ref()

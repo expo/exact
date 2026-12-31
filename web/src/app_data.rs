@@ -290,7 +290,7 @@ fn specialize_app_code(
         .into_iter()
         .map(|(lang, bytes)| (lang.file_name(), bytes))
         .collect();
-    if app.join("delivery.json").exists() {
+    if contract::delivery_file(app).exists() {
         return Err(refuse(
             diagnostic::STATIC,
             format!("An app with {file} takes no signed updates yet; remove delivery.json."),
@@ -588,14 +588,9 @@ fn specialize_app_code(
     let (ts_path, ts_bytes) = ts_entry.expect("app.ts present");
     let direct_surface_ref = &direct_surface;
     let direct_owners_ref = &direct_owners;
-    let direct_wasms: Vec<(code::Language, &[u8])> = compiled_by_lang
+    let direct_wasms: Vec<(code::Language, &code::CompiledCode)> = compiled_by_lang
         .iter()
-        .filter_map(|(lang, c)| match c {
-            code::CompiledCode::Plain(wasm) if lang.supports_direct() => {
-                Some((*lang, wasm.as_slice()))
-            }
-            _ => None,
-        })
+        .filter_map(|(lang, c)| lang.supports_direct().then_some((*lang, c)))
         .collect();
     let direct_link = has_direct.then(|| esm::DirectLink {
         surface: direct_surface_ref,
@@ -708,8 +703,7 @@ fn app_source(plan: &exact_plan::Plan, name: &str) -> bool {
         && plan.module_named(name).is_none()
 }
 
-/// These fields describe the publication. An update sequence or staging
-/// state still needs an installed delivery host.
+/// A page stays on its published generation. It has no pending native restart.
 pub(crate) fn delivery(
     compiled: &mut exact_plan::Plan,
     manifest: &contract::Manifest,
@@ -742,7 +736,7 @@ pub(crate) fn delivery(
             .map(|field| {
                 let name = compiled.str(compiled.field(field).name);
                 match name {
-                    "version" | "buildNumber" | "production" => metadata.field(name),
+                    "version" | "buildNumber" | "production" | "staged" => metadata.field(name),
                     _ => None,
                 }
             })
@@ -763,7 +757,7 @@ pub(crate) fn delivery(
                 diagnostic::refusal(
                     diagnostic::STATIC,
                     format!("Cannot publish exactDelivery(): {reason}"),
-                    "Read version, buildNumber or production without refreshing the resource",
+                    "Read version, buildNumber, production or staged without refreshing the resource",
                 )
             })?;
     }

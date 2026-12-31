@@ -224,6 +224,23 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some((shadow, wire)) = crate::carried::box_shadow_row(node, row, paint) {
         insert(sides, shadow, wire);
     }
+    transform(sides, node, row, paint, presentation);
+    if let Some(press) = crate::carried::press_feedback_row(node, paint) {
+        side(sides, press);
+    }
+    if let Some((animation, wire)) = crate::carried::keyframe_anim_row(node, paint)? {
+        insert(sides, animation, wire);
+    }
+    Ok(())
+}
+
+pub(in super::super) fn transform(
+    sides: &mut Sides,
+    node: u32,
+    row: &TextNode,
+    paint: Option<&PaintInputs<'_>>,
+    presentation: Presentation,
+) {
     // An AppKit swipe moves the box from the place that its transform gives it.
     if cfg!(any(exact_mac_swipes, all(exact_host_appkit, exact_pinch)))
         || presentation.depth != 0
@@ -288,11 +305,4 @@ pub(in super::super) fn present<const SELECT: u32>(
             );
         }
     }
-    if let Some(press) = crate::carried::press_feedback_row(node, paint) {
-        side(sides, press);
-    }
-    if let Some((animation, wire)) = crate::carried::keyframe_anim_row(node, paint)? {
-        insert(sides, animation, wire);
-    }
-    Ok(())
 }

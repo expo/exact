@@ -230,17 +230,30 @@ pub use presenter::{
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
+/// The folder for an installed app or development session below the Exact data root.
+pub fn app_dir(root: &Path, id: &str, dev: bool) -> std::path::PathBuf {
+    root.join(if dev { "dev" } else { "apps" }).join(id)
+}
+
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, Refusals> {
     describe_inner(root, plan, dev, None)
 }
 
-fn manifest(root: &Path) -> Result<serde_json::Value, String> {
+/// The app's `app.json`, or null without one. The command line, which links the compiler, reads the
+/// chosen variant.
+pub fn manifest(root: &Path) -> Result<serde_json::Value, String> {
     let path = root.join("app.json");
     let json = match fs::read(&path) {
         Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
             .map_err(|e| format!("app.json: {e}"))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err(format!("app.json: {e}")),
+    };
+    #[cfg(feature = "activity-compiler")]
+    let json = {
+        let mut json = json;
+        contract::apply_variant(&mut json)?;
+        json
     };
     Ok(json)
 }
@@ -583,8 +596,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             || app.images.remote()
             || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
-            || p.sources.len() != 1
-            || p.str(p.sources[0].name) != "exactSurface"
+            || p.sources.is_empty()
+            || p.sources
+                .iter()
+                .any(|s| !["exactSurface", exact_plan::PERMISSION_SEND].contains(&p.str(s.name)))
             || !p.fetches.is_empty()
         {
             return Err("a Linux game needs a self-contained Contract HUD".into());
@@ -1146,6 +1161,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Hyphens
                         | OverflowWrap
                         | PositionArea
+                        | ViewThatFits
                 ) {
                     let name = style.name().replace('_', "-");
                     return Err(format!(

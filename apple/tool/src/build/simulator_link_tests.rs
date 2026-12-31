@@ -343,6 +343,44 @@ fn simulator_worktrees_share_identical_inputs_and_link_into_the_active_product()
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "links a simulator app with an unselected clipboard provider object"]
+fn an_unselected_clipboard_copy_of_app_files_is_refused() -> crate::Result<()> {
+    use crate::build::{origin_product_tests::build_seed_of, swift_args, swift_link};
+    use crate::{run, run_swift, strings};
+
+    let seed = tempfile::tempdir()?;
+    let out = seed.path();
+    let object = out.join("ExactAppFiles.o");
+    let (target, _) = swift_link::deployment_target(true, None)?;
+    let query = strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]);
+    let sdk = run("xcrun", &query)?;
+    let mut compile = swift_link::module_command("ExactClipboard", "5", &sdk, &target, []);
+    let files = "apple/image-pipeline/ExactAppFiles.swift";
+    compile.extend(strings(&["-emit-object", files, "-o"]));
+    compile.push(object.display().to_string());
+    run_swift(&compile, out)?;
+    // The switch gives this app its own session archive.
+    let app = out.join("app.contract");
+    let source = r#"component App:
+  state enabled = false
+  view:
+    input type="checkbox" switch bind=enabled aria-label="Enabled"
+"#;
+    fs::write(&app, source)?;
+    let result = build_seed_of("plain", &app, false, out, &|args| {
+        args.push(object.display().to_string());
+        // Keep the type descriptor even though the app never opens a file.
+        let descriptor = "_$s14ExactClipboard0A8AppFilesVMn";
+        args.extend(swift_args("-Xlinker", ["-u", descriptor]));
+        Ok(())
+    });
+    let reason = result.unwrap_err().to_string();
+    assert!(reason.contains(r#"reaches ["ExactAppFiles"]"#), "{reason}");
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "compiles and runs a Swift source location probe"]
 fn simulator_provider_retains_file_id_and_line() {
     let tmp = tempfile::tempdir().unwrap();

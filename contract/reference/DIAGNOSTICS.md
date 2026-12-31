@@ -4532,7 +4532,7 @@ component A:
 ```
 
 ```text
-4:5 [type-set-selection-range] `setSelectionRange("id", start, end)` or `setSelectionRange("id", start, end, "backward")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last
+4:5 [type-set-selection-range] Use `setSelectionRange("id", start, end)` with UTF-16 offsets. An optional direction is `"forward"`, `"backward"` or `"none"`. For a textarea caret on iOS and macOS, give equal offsets and use `affinity="upstream"` or `affinity="downstream"` in place of the direction. Put `then=action` last.
 ```
 
 ### `type-shape-recursive`
@@ -11312,9 +11312,12 @@ Write a nonempty usage description for `…`.
 
 ```text
 Add the required array entries.
+Add … to `env` of the app, or remove it here.
+Choose a different name. Two builds produce the same .app or .exe filename.
 Choose one of … instead of …. …
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
 Declare the embedded game in worlds.world or remove host.android.glesFallback.
+Give each variant an idSuffix of its own. Two apps with one id replace each other.
 Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
 Remove U+…. An associated domain cannot contain this character.
 Remove U+…. The property list of an iOS or macOS app cannot contain this character.
@@ -11518,7 +11521,6 @@ This plan is for another platform. Rebuild it for ….
 
 ```text
 For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package.
-`…` does not answer `requestPermission("accelerometer", …)`. Use the `platform` field of `exactPage()` to call it only on `"web"`, `"ios"` or `"android"`.
 ```
 
 ### `screenshot-target`

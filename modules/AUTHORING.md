@@ -4281,7 +4281,8 @@ export async function received(room: string): Promise<number> {
 
 Contract shows the answer with
 `resource size = received("birds") as shape number`. The function answers once,
-so return when you have what the page needs.
+so return when you have what the page needs. To update the page while the loop
+runs, [yield each answer](#show-each-value-while-the-loop-runs).
 
 The loop takes one value at a time, and the policy of the stream decides what
 happens to the others. Each loop opens the stream anew. Leaving the loop, a
@@ -4296,7 +4297,62 @@ names the limit and closes the stream. On the web, a `latest-value` stream
 gives the loop the latest sample for a frame, just as it does for a resource.
 
 iOS, macOS and Android refuse to build an `app.ts` that
-imports a stream, and `exact test` cannot run such a loop.
+imports a stream.
+
+### Show each value while the loop runs
+
+A function that a resource calls can be an
+[async generator](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*).
+On Linux and Windows, the page then shows each value that it yields. The web
+refuses to build one. This one counts the bytes of the packets above:
+
+```ts
+import { packets } from "local/link";
+
+export async function* received(room: string) {
+  let size = 0;
+  for await (const { body } of packets({ room })) {
+    size += body.length;
+    yield size;
+  }
+}
+```
+
+```contract
+component App:
+  resource size = received("birds") as shape number else empty()
+  view:
+    column:
+      text `${size} bytes` testId="size"
+      if failed(size):
+        text "The link is down" role="status" testId="down"
+```
+
+The function goes on after the page has the value. When it returns, the resource
+keeps the last one. It fails if it throws, or returns before the first `yield`.
+When the resource closes or its arguments change, the function stops at the
+`yield` or `await` where it is, without its `finally` blocks, and its streams
+close.
+
+Only a resource without `for` or `pages` can take the values, outside the
+screens of an `outlet`. A function that an action calls with `send` answers once.
+
+In `exact test`, give the loop its packets with
+[`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
+and the name of the stream. Write `bytes` in Base64:
+
+```contract-test
+test "Three packets":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}, at 100 {"room":"birds","body":"Aw=="}, at 200 {"room":"birds","body":"BAU="}] error at 300
+  expect text "size" == "3 bytes"
+  clock +100
+  expect text "size" == "4 bytes"
+  clock +100
+  expect text "size" == "6 bytes"
+  clock +100
+  expect tree has "down"
+  expect sent packets.0.room == "birds"
+```
 
 ### Approve Android library declarations
 
