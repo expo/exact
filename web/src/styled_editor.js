@@ -489,7 +489,18 @@ function styledEditor(){
     e.clipboardData.setData('text/plain',value.slice(start,end));
     if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
-/*}else{*//*}copy*//*task{*/  let pressed,touch;
+/*}else{*//*}copy*//*task{*/  // At the start of the field WebKit sees nothing to delete before an empty quote.
+  n.addEventListener('keydown',e=>{
+    if(e.key!=='Backspace'||e.altKey||e.ctrlKey||e.metaKey||e.defaultPrevented)return;
+    if(composing||e.isComposing||e.keyCode===229||closed())return;
+    const [from,to,last]=n._indents?.[0]??[];
+    if(from!==0||last===undefined)return;
+    read();
+    if(start!==to||end!==to)return;
+    e.preventDefault();
+    n.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'deleteContentBackward'}));
+  });
+  let pressed,touch;
   // In a focused field iOS moves the caret for a tap whatever becomes of its mousedown.
   n.addEventListener('touchstart',e=>{
     touch=document.activeElement===n&&e.cancelable&&!e.defaultPrevented&&!e.touches[1]&&boxAt(e.touches[0])&&e.touches[0];
@@ -522,8 +533,18 @@ function styledEditor(){
   // waits for the insertion, because it would replace the elements at the drop.
   let drop=null;
   n.addEventListener('dragstart',()=>{drop=null});
-  n.addEventListener('drop',()=>{drop={}});
-  n.addEventListener('beforeinput',e=>{
+/*task{*/  n.addEventListener('drop',e=>{drop={x:e.clientX,y:e.clientY}});
+  n.addEventListener('dragend',()=>{
+    // A refused insertion can still move the browser's caret to the drop.
+    const prior=drop?.prior;
+    drop=null;
+    if(prior&&prior[0]===value){
+      [,start,end,back]=prior;
+      restore();
+    }
+  });
+/*}else{*/  n.addEventListener('drop',()=>{drop={}});
+/*}task*/  n.addEventListener('beforeinput',e=>{
     if(e.defaultPrevented||composing||e.isComposing)return;
     read();before=snapshot();
     if(!e.cancelable)return;
@@ -533,9 +554,15 @@ function styledEditor(){
       return;
     }
     if(e.inputType==='insertFromDrop'){
-      const prior=drop?.prior,[to]=e.getTargetRanges();
+      let prior=drop?.prior,[to]=e.getTargetRanges();
       const text=e.dataTransfer?.getData('text/plain').replace(/\r\n?/g,'\n');
-      drop=null;
+/*task{*/      // WebKit can report the dragged selection as the insertion range.
+      if(prior&&to&&!to.collapsed){
+        const {x,y}=drop,caret=document.caretPositionFromPoint?.(x,y);
+        to=caret?{startContainer:caret.offsetNode,startOffset:caret.offset}:document.caretRangeFromPoint?.(x,y);
+        if(!to||!n.contains(to.startContainer))return e.preventDefault();
+      }
+/*}else{*//*}task*/      drop=null;
       if(!prior&&!text)return;
       e.preventDefault();
       n.focus({preventScroll:true});
