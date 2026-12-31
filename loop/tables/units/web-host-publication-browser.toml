@@ -83,6 +83,7 @@ paths = [
     "web/tests/support/exercise-source.mjs",
     "web/tests/swipe-row-browser.test.mjs",
     "web/tests/local-read-browser.test.mjs",
+    "web/tests/support/script-streams.mjs",
     "web/tests/markdown-edits-browser.test.mjs",
     "web/tests/markdown-selection-browser.test.mjs",
     "web/tests/markdown-grid-selection.mjs",

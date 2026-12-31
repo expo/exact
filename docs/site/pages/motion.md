@@ -952,7 +952,26 @@ For the web, put video, canvas, embedded frames and custom views outside the dep
 
 ### Bring an element back during its exit
 
-On the web, press Toggle twice within two seconds. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way.
+On macOS and the web, press Toggle twice within two seconds. If Tooltip has faded to half opacity, it takes one second to fade back to full opacity. Only one copy shows.
+
+```contract
+keyframes leave:
+  to opacity=0
+
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        text "Tooltip" -exact-exit-animation="leave 2s linear both"
+```
+
+On macOS, keep the parent mounted and keep `-exact-exit-animation` on the returning element. For a fade, leave opacity out of the entrance. If you hide Tooltip again while it fades back in, the next return includes the time left on the interrupted fade, up to two seconds in this example. An entrance that sets opacity starts at its own first frame. Transforms also keep their authored start.
+
+On the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way.
 
 ```contract
 keyframes appear:

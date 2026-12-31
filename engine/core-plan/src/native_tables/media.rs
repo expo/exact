@@ -150,6 +150,10 @@ pub fn video_repair(key: &str) -> Option<alloc::string::String> {
     Some(alloc::format!("Remove `{name}` from the video."))
 }
 
+pub fn video_cuts(plan: &Plan) -> bool {
+    crate::binds_property(plan, PropId::VideoCuts)
+}
+
 pub fn video_start(plan: &Plan) -> bool {
     crate::binds_property(plan, PropId::VideoStart)
 }

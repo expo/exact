@@ -357,6 +357,16 @@ typealias UniformFont =
     while refresh(), CACurrentMediaTime() < end { usleep(1000) }
   }
 
+  /// What is drawn of a node and what is in it, by itself and over nothing. Unless `whole`, it lacks what
+  /// views of their own show, and is nil for a node whose view is one of these.
+  func still(_ node: UInt32, _ size: CGSize, scale: CGFloat, dark: Bool, whole: Bool) -> CGImage? {
+    guard whole || parts[node] == nil else { return nil }
+    let image = exact_uniform_still(
+      view, node, UInt32(ceil(size.width * scale)), UInt32(ceil(size.height * scale)),
+      Float(scale), dark, whole)
+    return image.map { Unmanaged<CGImage>.fromOpaque($0).takeRetainedValue() }
+  }
+
   /// Returns whether there is more to draw.
   @discardableResult private func refresh() -> Bool {
     guard let host, away == nil else { return false }

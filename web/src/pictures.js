@@ -6,7 +6,20 @@ function dropPictures(){
   const held=new Set(resources.map(row=>row.value?.[0]));
   for(const src of pictures)if(!held.has(src)){pictures.delete(src);URL.revokeObjectURL(src);}
 }
-function settlePicture(capability,reply){
+/*decoder{*/async /*}else{*//*}decoder*/function settlePicture(capability,reply){
+  /*decoder{*/if(reply.picture&&reply.kind&&r._pictureSize){
+    const signal=book.get(capability)?.controller?.signal;
+    if(signal){
+      try{
+        signal.throwIfAborted();
+        const src=reply.picture,{width,height}=await r._pictureSize(src,signal);
+        reply={status:reply.status,picture:src,body:JSON.stringify({src,width,height})};
+      }catch(error){
+        if(signal.aborted||error?.kind==='Refused')reply.kind='Refused';
+        reply.message=String(error?.message??error);
+      }
+    }
+  }/*}else{*//*}decoder*/
   if(reply.picture)pictures.add(reply.picture);
   complete(capability,reply);
   dropPictures();
