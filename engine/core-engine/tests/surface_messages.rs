@@ -666,6 +666,17 @@ theme
                 .placed_surface_args_with(board, generation, |_| u64::MAX, Some(host), read)
                 .unwrap();
             assert_eq!(colours(&args), [0x012345ff, accent], "{host}");
+            let local = |key| {
+                assert_eq!(key, u32::MAX);
+                0x445566ff
+            };
+            let overridden = engine
+                .placed_surface_args_with(board, generation, local, Some(host), |name| {
+                    assert_eq!(name, line, "local accent must bypass {dot}");
+                    read(name)
+                })
+                .unwrap();
+            assert_eq!(colours(&overridden), [0x012345ff, 0x445566ff], "{host}");
         }
     }
     for (dark, fallback) in [(false, 0x30b0c7ff), (true, 0x40c8e0ff)] {
