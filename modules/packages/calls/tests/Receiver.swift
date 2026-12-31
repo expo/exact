@@ -8,7 +8,7 @@ enum ModuleCallError: Error { case busy(resource: String) }
 struct CallEvent: Sendable {
   let kind, id, displayName: String
   let video: Bool
-  let token: String
+  let token, registration: String
 }
 
 @main struct Probe {
@@ -98,6 +98,123 @@ struct CallEvent: Sendable {
     try await checkCapacityAndCancellation()
     await checkWakeAndAudio()
     try await checkDelayedRefusal()
+    try await checkLogin()
+  }
+
+  @MainActor static func checkLogin() async throws {
+    let module = ExactCallsModule()
+    module.launch()
+    let receiver = module.receiver!
+    let kit = receiver.provider
+    var audio = [Bool]()
+    var wakes = 0
+    configureCallReceiver(
+      module,
+      open: { _ in
+        wakes += 1
+        precondition(kit.reports.count >= wakes)
+        return true
+      }, audio: { _, active in audio.append(active) })
+    requireCallRegistration(module)
+    func push(_ recipient: String?) async -> UUID {
+      let id = UUID()
+      var fields: [String: Any] = ["id": id.uuidString, "displayName": "Private", "video": true]
+      fields["registration"] = recipient
+      await withCheckedContinuation { done in
+        receiver.registry.send(fields) { done.resume() }
+        let report = kit.reports.last!
+        guard report.1.localizedCallerName == nil && !report.1.hasVideo else {
+          print("Caller shown before checking the login")
+          exit(1)
+        }
+        report.2(nil)
+      }
+      return id
+    }
+    receiver.pushRegistry(
+      receiver.registry, didUpdate: PKPushCredentials(token: Data([255])), for: .voIP)
+    let old = await push("old")
+    receiver.provider(kit, perform: CXAnswerCallAction(old))
+    let valid = await push("login")
+    receiver.provider(kit, perform: CXAnswerCallAction(valid))
+    receiver.provider(kit, didActivate: AVAudioSession())
+    precondition(wakes == 2 && kit.updates.isEmpty && audio.isEmpty)
+    let first = ExactCallsModule()
+    bindCallRegistration(module, reader: first, registration: "login", current: { "login" })
+    precondition(kit.ended == [old] && kit.updates.map { $0.0 } == [valid])
+    precondition(audio == [true])
+    var events = first.callEvents(context: CallContext()).makeAsyncIterator()
+    let incoming = try await events.next()
+    precondition(incoming?.id == valid.uuidString && incoming?.kind == "incoming")
+    for recipient in [nil, "", "old"] as [String?] {
+      let id = await push(recipient)
+      precondition(kit.ended.last == id)
+    }
+    // A delayed rejection must not end a retry under the next login.
+    let retry = UUID()
+    receiver.registry.send([
+      "id": retry.uuidString, "displayName": "Private", "video": false, "registration": "login",
+    ]) {}
+    let rejected = kit.reports.last!.2
+    receiver.provider(kit, perform: CXEndCallAction(retry))
+    bindCallRegistration(module, reader: nil, registration: "", current: { "" })
+    precondition(kit.ended.last == valid)
+    do {
+      _ = try await events.next()
+      fatalError("The retired reader received an answer")
+    } catch is CancellationError {}
+    receiver.provider(kit, didDeactivate: AVAudioSession())
+    precondition(audio == [true])
+    first.destroy()
+    let signedOut = await push("login")
+    precondition(kit.ended.last == signedOut)
+    let next = ExactCallsModule()
+    var committed = "new"
+    bindCallRegistration(module, reader: next, registration: "new", current: { committed })
+    var fresh = next.callEvents(context: CallContext()).makeAsyncIterator()
+    let token = try await fresh.next()
+    precondition(token?.token == "ff" && token?.registration == "new")
+    await withCheckedContinuation { done in
+      receiver.registry.send([
+        "id": retry.uuidString, "displayName": "Retry", "video": false, "registration": "new",
+      ]) { done.resume() }
+      let duplicate = kit.reports.last!
+      guard duplicate.0 != retry else {
+        print("A retry reused the UUID of an outstanding CallKit report")
+        exit(1)
+      }
+      rejected(CancellationError())
+      duplicate.2(nil)
+    }
+    let stale = await push("login")
+    precondition(kit.ended.last == stale)
+    let other = await push("new")
+    let event = try await fresh.next()
+    precondition(event?.id == other.uuidString && event?.kind == "incoming")
+    let delayed = UUID()
+    await withCheckedContinuation { done in
+      receiver.registry.send([
+        "id": delayed.uuidString, "displayName": "Private", "video": true, "registration": "new",
+      ]) { done.resume() }
+      committed = ""
+      kit.reports.last!.2(nil)
+    }
+    guard !kit.updates.contains(where: { $0.0 == delayed }), kit.ended.last == delayed else {
+      print("A delayed CallKit reply outlived the committed login")
+      exit(1)
+    }
+    bindCallRegistration(module, reader: nil, registration: nil, current: { "" })
+    let cold = await push("restored")
+    precondition(kit.ended.last != cold)
+    bindCallRegistration(module, reader: nil, registration: "", current: { "" })
+    precondition(kit.ended.last == cold)
+    let restored = ExactCallsModule()
+    bindCallRegistration(
+      module, reader: restored, registration: "restored", current: { "restored" })
+    var last = restored.callEvents(context: CallContext()).makeAsyncIterator()
+    let registration = try await last.next()
+    precondition(registration?.kind == "token" && registration?.registration == "restored")
+    module.destroy()
   }
 
   @MainActor static func checkDelayedRefusal() async throws {

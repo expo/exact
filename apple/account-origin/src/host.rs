@@ -106,8 +106,10 @@ where
     D: StoreDirectory + 'static,
     W: Shows,
 {
+    #[cfg(feature = "account-modules")]
+    pub(crate) providers: Box<crate::modules::Providers>,
     /// Declared before `store`, which it borrows, so it is dropped first.
-    door: Option<AccountDoor<'static, Trying<B>, D, W>>,
+    pub(crate) door: Option<AccountDoor<'static, Trying<B>, D, W>>,
     /// Boxed so its address holds while the origin moves. Set once, never replaced or moved
     /// out.
     store: Option<Box<SharedStore<Trying<B>>>>,
@@ -198,6 +200,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
     /// thread: it shows nothing until [`Self::prepared`], or [`Self::refused`].
     pub fn starting(carrier: Arc<dyn Carrier>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
+            #[cfg(feature = "account-modules")]
+            providers: Box::default(),
             door: None,
             profile: None,
             #[cfg(feature = "app-sources")]
@@ -598,6 +602,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         let cancelled = W::cancelled(door, &self.shown);
         #[cfg_attr(not(exact_app_library), allow(unused_mut))]
         let mut calls = door.take_calls();
+        #[cfg(feature = "account-modules")]
+        self.providers.collect(door, &mut calls);
         #[cfg(any(feature = "app-sources", exact_app_library))]
         let scope = (door.generation(), door.snapshot().generation);
         #[cfg(exact_app_library)]

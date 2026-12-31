@@ -804,6 +804,60 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         }
     }
 
+    #[cfg(feature = "account-modules")]
+    pub fn module_plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    /// A push registration survives a restart and a token refresh, but even
+    /// signing in as the same subject again changes the persisted revision.
+    #[cfg(feature = "account-modules")]
+    pub fn call_registration(&self) -> Option<String> {
+        if self.phase() != Phase::Inside
+            || self.leaving()
+            || self.contended
+            || self.snapshot().state != AccountState::SignedIn
+            || self.verified != self.opened
+        {
+            return None;
+        }
+        self.committed
+            .holding(self.opened, false, &mut || {})
+            .ok()?;
+        Some(exact_auth_oauth::account_key(
+            self.partition()?,
+            &self.opened.to_string(),
+        ))
+    }
+
+    #[cfg(feature = "account-modules")]
+    pub fn module_admitted(&mut self, cap: &DoorCapability) -> bool {
+        self.is_live(cap) && self.admitted(cap)
+    }
+
+    #[cfg(feature = "account-modules")]
+    pub fn accepts_module(&mut self, cap: &DoorCapability) -> bool {
+        self.module_admitted(cap) && self.call_registration().is_some()
+    }
+
+    #[cfg(feature = "account-modules")]
+    pub fn module_issuer(&mut self, cap: &DoorCapability) -> Option<&str> {
+        let Capability::Engine(inner) = &cap.inner else {
+            return None;
+        };
+        self.stage.asked(&cap.inner)?.engine().issuer(inner)
+    }
+
+    #[cfg(feature = "account-modules")]
+    pub fn module_sample(
+        &mut self,
+        cap: &DoorCapability,
+        sequence: u64,
+        value: exact_plan::Value,
+    ) -> Verdict {
+        self.deliver_step(cap, Delivery::Module(sequence, value))
+    }
+
     /// The app calls the door does not answer, for the host's carrier.
     pub fn take_calls(&mut self) -> Vec<Call<DoorCapability>> {
         self.pump();
@@ -870,7 +924,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
                     reply => reply,
                 })
             }
-            #[cfg(feature = "account-actor")]
+            #[cfg(any(feature = "account-actor", feature = "account-modules"))]
             read => read,
         };
         let (committed, opened) = (&self.committed, self.opened);

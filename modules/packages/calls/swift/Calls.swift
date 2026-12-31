@@ -18,7 +18,42 @@ import PushKit
   receiver?.audio = audio
 }
 
+/// The launch module owns PushKit. A mounted login borrows its reader only
+/// until the account origin replaces that view.
+@MainActor public func requireCallRegistration(_ module: ExactModule) {
+  (module as? ExactCallsModule)?.receiver?.account = CallAccount()
+}
+
+@MainActor public func bindCallRegistration(
+  _ module: ExactModule, reader: ExactModule?, registration: String?,
+  current: @escaping @MainActor () -> String
+) {
+  guard let receiver = (module as? ExactCallsModule)?.receiver else { return }
+  receiver.account?.reader?.destroy()
+  receiver.bind(registration, current)
+  if let registration, !registration.isEmpty, let reader = reader as? ExactCallsModule {
+    receiver.account?.reader = reader
+    reader.borrow(receiver)
+  }
+}
+
+@MainActor private final class CallAccount {
+  weak var reader: ExactCallsModule?
+  var registration: String?
+  var current: @MainActor () -> String = { "" }
+  var token: String?
+  var reporting = Set<UUID>()
+  var reports = [UUID: @MainActor (String) -> Void]()
+  var audio: AVAudioSession?
+}
+
 final class ExactCallsModule: ExactModule {
+  private var borrowed = false
+  fileprivate func borrow(_ receiver: CallReceiver) {
+    borrowed = true
+    self.receiver = receiver
+  }
+
   private(set) var receiver: CallReceiver?
 
   func launch() {
@@ -37,7 +72,7 @@ final class ExactCallsModule: ExactModule {
   }
 
   override func destroy() {
-    receiver?.stop()
+    if !borrowed { receiver?.stop() }
     receiver = nil
   }
 }
@@ -50,6 +85,7 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
   let provider: CXProvider
   fileprivate var open: (@MainActor (@escaping @MainActor () -> Void) -> Bool)?
   fileprivate var audio: (@MainActor (AVAudioSession, Bool) -> Void)?
+  fileprivate var account: CallAccount?
   private var live = true
   private var calls = [UUID: CallEvent]()
   private var answered = Set<UUID>()
@@ -93,8 +129,8 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
 
   func next(_ reader: Reader) async throws -> CallEvent? {
     guard owner === reader else { throw CancellationError() }
-    defer { if Task.isCancelled { owner = nil } }
-    while pending.isEmpty && live {
+    defer { if Task.isCancelled && owner === reader { owner = nil } }
+    while pending.isEmpty && live && owner === reader {
       guard waiting == nil else { throw ModuleCallError.busy(resource: "callEvents") }
       try Task.checkCancellation()
       await withTaskCancellationHandler {
@@ -106,6 +142,7 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
       }
     }
     try Task.checkCancellation()
+    guard owner === reader else { throw CancellationError() }
     return live ? pending.removeFirst() : nil
   }
 
@@ -114,12 +151,37 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     32 - pending.count - 2 * calls.count + answered.count
   }
 
+  fileprivate func bind(_ registration: String?, _ current: @escaping @MainActor () -> String) {
+    guard let account else { return }
+    // Only the initial mount can inherit calls received during restoration.
+    let restoring = account.registration == nil
+    owner = nil
+    wake()
+    account.registration = registration
+    account.current = current
+    let restored = restoring && registration == current() ? registration ?? "" : ""
+    for decide in Array(account.reports.values) { decide(restored) }
+    // A user may have declined before the partition opened.
+    account.reports = account.reports.filter { calls[$0.key] != nil }
+    if !restoring { pending.removeAll() }
+    if restored.isEmpty || answered.isEmpty { account.audio = nil }
+    if let session = account.audio { audio?(session, true) }
+    if let value = account.token { token(value) }
+  }
+
   private func token(_ value: String) {
     guard live else { return }
+    if let account {
+      account.token = value
+      guard let login = account.registration, !login.isEmpty else { return }
+    }
     if available == 0, let last = pending.lastIndex(where: { $0.kind == "token" }) {
       pending.remove(at: last)
     }
-    pending.append(CallEvent(kind: "token", id: "", displayName: "", video: false, token: value))
+    pending.append(
+      CallEvent(
+        kind: "token", id: "", displayName: "", video: false, token: value,
+        registration: account?.registration ?? ""))
     wake()
   }
 
@@ -143,23 +205,29 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     // Leave space for the first token even when calls arrive before registration.
     let slots = pending.contains { $0.kind == "token" } ? 3 : 4
     if live, available >= slots, let id = fields?["id"] as? String, let key = UUID(uuidString: id),
-      calls[key] == nil, !pending.contains(where: { UUID(uuidString: $0.id) == key }),
+      calls[key] == nil, account?.reporting.contains(key) != true,
+      !pending.contains(where: { UUID(uuidString: $0.id) == key }),
       let name = fields?["displayName"] as? String,
       !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       let video = fields?["video"] as? NSNumber, CFGetTypeID(video) == CFBooleanGetTypeID()
     {
       uuid = key
-      update.localizedCallerName = name
-      update.remoteHandle = CXHandle(type: .generic, value: name)
-      update.hasVideo = video.boolValue
+      if account == nil { describe(update, name, video.boolValue) }
       let call = CallEvent(
-        kind: "incoming", id: id, displayName: name, video: video.boolValue, token: "")
+        kind: "incoming", id: id, displayName: name, video: video.boolValue, token: "",
+        registration: account == nil ? "" : fields?["registration"] as? String ?? "")
       calls[key] = call
     }
-    if calls[uuid] == nil {
+    if calls[uuid] == nil || account != nil {
       update.remoteHandle = CXHandle(type: .generic, value: "Unknown")
     }
     report(uuid, update, completion)
+  }
+
+  private func describe(_ update: CXCallUpdate, _ name: String, _ video: Bool) {
+    update.localizedCallerName = name
+    update.remoteHandle = CXHandle(type: .generic, value: name)
+    update.hasVideo = video
   }
 
   private func report(_ id: UUID, _ update: CXCallUpdate, _ completion: @escaping () -> Void) {
@@ -169,12 +237,27 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     @MainActor final class Report {
       var delivered = false
       var accepted = false
+      var matched = false
     }
     let report = Report()
+    if call != nil { account?.reporting.insert(id) }
+    let reveal: @MainActor () -> Void = { [weak self] in
+      guard let self, report.accepted, report.matched, let account, let call,
+        calls[id]?.registration == call.registration
+      else { return }
+      guard account.current() == call.registration else {
+        account.reports[id]?("")
+        return
+      }
+      let details = CXCallUpdate()
+      describe(details, call.displayName, call.video)
+      provider.reportCall(with: id, updated: details)
+    }
     let finish: @MainActor @Sendable (Bool) -> Void = { [self] rejected in
+      account?.reporting.remove(id)
       report.accepted = !rejected
       if report.delivered {
-        if rejected { end(id) }
+        if rejected { end(id) } else { reveal() }
       } else if !rejected {
         provider.reportCall(with: id, endedAt: nil, reason: .failed)
       }
@@ -188,10 +271,17 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     let failed: @MainActor () -> Void = { [weak self] in
       guard let self, report.delivered else { return }
       report.delivered = false
+      account?.reports[id] = nil
       pending.removeAll { $0.id == call.id }
       answered.remove(id)
       if calls.removeValue(forKey: id) != nil && report.accepted {
         provider.reportCall(with: id, endedAt: nil, reason: .failed)
+      }
+    }
+    if let account {
+      guard !call.registration.isEmpty, account.registration != "" else {
+        calls.removeValue(forKey: id)
+        return
       }
     }
     guard open?(failed) != false else {
@@ -201,21 +291,47 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     }
     report.delivered = true
     pending.append(call)
+    if let account {
+      let decide: @MainActor (String) -> Void = { registration in
+        guard !registration.isEmpty, registration == call.registration else { return failed() }
+        report.matched = true
+        reveal()
+      }
+      account.reports[id] = decide
+      if let login = account.registration {
+        decide(account.current() == login ? login : "")
+      }
+    }
     wake()
   }
 
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+    if let account {
+      guard !answered.isEmpty else { return }
+      account.audio = audioSession
+      guard let login = account.registration, !login.isEmpty, login == account.current() else {
+        return
+      }
+    }
     audio?(audioSession, true)
   }
 
   func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+    if let account {
+      guard account.audio != nil else { return }
+      account.audio = nil
+      guard let login = account.registration, !login.isEmpty, login == account.current() else {
+        return
+      }
+    }
     audio?(audioSession, false)
   }
 
   private func emit(_ kind: String, _ call: CallEvent) {
     pending.append(
       CallEvent(
-        kind: kind, id: call.id, displayName: call.displayName, video: call.video, token: ""))
+        kind: kind, id: call.id, displayName: call.displayName, video: call.video, token: "",
+        registration: call.registration))
     wake()
   }
 
@@ -235,6 +351,7 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
 
   private func end(_ id: UUID, declined: Bool = false) {
     guard let call = calls.removeValue(forKey: id) else { return }
+    if account?.registration != nil { account?.reports[id] = nil }
     answered.remove(id)
     emit(declined ? "decline" : "end", call)
   }

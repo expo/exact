@@ -195,7 +195,11 @@ pub(super) fn select_collection(
     if let Some(account) = account {
         origin.account = Some(account.record);
         origin.account_windows = super::publication::supports_multiple_scenes(&plan.0);
-        if super::native_views::local::has_calls(&plan.0) {
+        if crate::admit::links_incoming_calls(&plan.0) {
+            if origin.account_windows {
+                return Err(refusal(source, origin.range, "Account callEvents requires one iOS window. Remove openWindow or remove callEvents.".into()));
+            }
+        } else if super::native_views::local::has_calls(&plan.0) {
             check_files(&plan.0, plan.1.compiled_app_root())
                 .map_err(|why| refusal(source, origin.range.clone(), why))?;
             origin.account_files = true;

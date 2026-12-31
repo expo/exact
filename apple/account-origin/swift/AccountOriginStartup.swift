@@ -19,7 +19,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   var window: UIWindow?
   var pageID: UInt64 { 1 }
   var mounted: SessionView? { sessions.first }
-  private var host: AccountOriginHost?
+  private(set) var host: AccountOriginHost?
   private var refusal: UILabel?
 
   override func openSessions(in area: CGRect) { begin(area) }
@@ -42,7 +42,10 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
       }
       self.mount(session, pictures: self.host?.entries.showPictures)
     }
-    host.onUpdate = { [weak self] in self?.mounted?.take() }
+    host.onUpdate = { [weak self] in
+      self?.mounted?.take()
+      pumpAccountModules(self?.mounted)
+    }
     host.onRefusal = { [weak self] why in self?.show(why) }
     host.onAuthorize = { [weak self] url, callback, done in
       guard let view = self?.mounted else { return done(2, nil) }
@@ -90,6 +93,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     pictures: ((AnyObject) -> Void)? = nil
   ) {
     remount { session.flatMap { self.shown($0, pictures: pictures) } }
+    mountCallReader(self, mounted)
     guard let mounted, let session else { return }
     let resumed = AccountLinks.of(deliveryOwner)?.take(self)
     let start = openingShortcut(self, resumed ?? url)
@@ -137,6 +141,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   }
 
   func show(_ message: String) {
+    mountCallReader(self, nil)
     let label = UILabel()
     label.text = message
     label.font = .preferredFont(forTextStyle: .body)
@@ -157,6 +162,11 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
+    let startup = connectingAccount(self)
+    if startup !== self {
+      scene.delegate = startup
+      return startup.scene(scene, willConnectTo: session, options: options)
+    }
     guard let scene = scene as? UIWindowScene else { return }
     prepareLaunch(session, options)
     let window = UIWindow(windowScene: scene)
@@ -212,6 +222,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     _ = AccountLinks.of(deliveryOwner)?.take(self)
     location = ""
     // The view goes before the origin it was made from.
+    disconnectCalls(self)
     remount { nil }
     end()
     window = nil
@@ -283,6 +294,11 @@ private final class AccountLinks {
     return changed
   }
 }
+
+@MainActor private func connectingAccount<T>(_ scene: T) -> T { scene }
+@MainActor private func disconnectCalls(_: some UIViewController) {}
+@MainActor private func mountCallReader(_: some UIViewController, _: SessionView?) {}
+@MainActor private func pumpAccountModules<T>(_: T?) {}
 
 @MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func stopObservingWallClock(_: some UIViewController) {}

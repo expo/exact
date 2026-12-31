@@ -265,3 +265,132 @@ fn a_start_time_in_the_opening_account_view() {
         assert_eq!((origin, frame.keyframe_anims[0].start), (now(), 250));
     }
 }
+
+#[cfg(feature = "account-modules")]
+#[test]
+fn call_events_follow_the_committed_login() {
+    use crate::modules::{Modules, Operation};
+    use exact_apple_session::app_modules::Notice;
+    use std::fs;
+    let mut world = support::World::local();
+    let fixture = support::root().join("modules/packages/calls/tests/ios");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
+    doc.as_object_mut().unwrap().remove("intents");
+    let auth: serde_json::Value = serde_json::from_slice(
+        &fs::read(support::root().join("apps/notes/release/app.json")).unwrap(),
+    )
+    .unwrap();
+    for key in ["auth", "app"] {
+        doc[key] = auth[key].clone();
+    }
+    fs::create_dir_all(app.join("modules/transport/ios")).unwrap();
+    for path in [
+        "modules/transport/module.contract",
+        "modules/transport/ios/Transport.swift",
+    ] {
+        fs::copy(fixture.join(path), app.join(path)).unwrap();
+    }
+    let entry = app.join("app.contract");
+    for (path, text) in [
+        (
+            entry.clone(),
+            fs::read_to_string(fixture.join("account.contract")).unwrap(),
+        ),
+        (app.join("app.json"), doc.to_string()),
+    ] {
+        fs::write(path, text.replace(":8787", &format!(":{}", world.port))).unwrap();
+    }
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    world.app = compiled;
+    let mut host = world.begin();
+    host.settle();
+    assert!(host.origin.registration().is_none() && host.origin.take().is_empty());
+    host.sign_in("acct-a");
+    let first = host.origin.registration().unwrap();
+    world.keychain.fail("copy", -50);
+    assert!(host.origin.registration().is_none());
+    drop(host);
+    world.let_go();
+    world.keychain.locked.store(true, SeqCst);
+    let mut host = world.begin();
+    host.settle();
+    assert!(host.origin.registration().is_none() && host.origin.take().is_empty());
+    assert_eq!(host.account().0, "locked");
+    world.keychain.locked.store(false, SeqCst);
+    host.origin.protected_data_available();
+    host.settle();
+    assert_eq!(host.origin.registration(), Some(first.clone()));
+    let calls = host.origin.take();
+    let [Notice::Start {
+        id, stream: true, ..
+    }] = calls.as_slice()
+    else {
+        panic!("missing reader")
+    };
+    let sample = |kind: &str| {
+        let (id, token) = if kind == "token" {
+            ("", "ff")
+        } else {
+            ("call", "")
+        };
+        serde_json::to_vec(&serde_json::json!({
+            "kind": kind, "id": id, "displayName": "Desk", "video": false,
+            "token": token, "registration": first,
+        }))
+        .unwrap()
+    };
+    assert!(host.origin.perform(*id, Operation::Live));
+    assert!(host
+        .origin
+        .perform(*id, Operation::Sample(&sample("token"))));
+    host.settle();
+    assert_eq!(host.carrier.bearers().len(), 1);
+    assert!(host
+        .origin
+        .perform(*id, Operation::Sample(&sample("incoming"))));
+    host.settle();
+    let sent = host.origin.take();
+    let [Notice::Start {
+        id: signal, args, ..
+    }] = sent.as_slice()
+    else {
+        panic!("missing transport call")
+    };
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(args).unwrap()["kind"],
+        "incoming"
+    );
+    assert!(
+        matches!(host.engine().slot("history"), Some(exact_plan::Value::List(rows)) if rows.len()==1)
+    );
+    world.sign_out_elsewhere();
+    assert!(!host
+        .origin
+        .perform(*id, Operation::Sample(&sample("answer"))));
+    host.settle();
+    assert!(host.origin.registration().is_none());
+    host.sign_in("acct-a");
+    assert_ne!(host.origin.registration().unwrap(), first);
+    assert!(!host
+        .origin
+        .perform(*signal, Operation::Reply(true, b"null")));
+    assert!(!host
+        .origin
+        .perform(*id, Operation::Sample(&sample("answer"))));
+    host.settle();
+    assert!(
+        matches!(host.engine().slot("history"), Some(exact_plan::Value::List(rows)) if rows.len()==1)
+    );
+    host.press("sign-out");
+    host.sign_in("acct-b");
+    assert!(
+        matches!(host.engine().slot("history"), Some(exact_plan::Value::List(rows)) if rows.is_empty())
+    );
+}

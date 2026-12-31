@@ -317,7 +317,7 @@ fn collection_call_events_do_not_enable_clipboard_reads() -> crate::Result<()> {
 }
 
 #[test]
-fn account_call_events_explain_the_windowless_limit() -> crate::Result<()> {
+fn account_call_events_use_the_login() -> crate::Result<()> {
     let dir = history_app()?;
     let entry = dir.path().join("app.contract");
     let manifest = dir.path().join("app.json");
@@ -327,22 +327,19 @@ fn account_call_events_explain_the_windowless_limit() -> crate::Result<()> {
     doc["auth"] = account["auth"].clone();
     doc["app"] = account["app"].clone();
     fs::write(manifest, doc.to_string())?;
-    let source = fs::read_to_string(&entry)?.replace(
-        "  order (id)",
-        "  order (id)\n  partition account keep-sealed",
-    );
-    fs::write(&entry, source)?;
-    let errors = contract::compile_path_ported_for_target(&entry, "ios")
-        .err()
-        .unwrap();
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("callEvents")
-                && error.message.contains("account")
-                && error.message.contains("local collection")),
-        "{errors:?}"
-    );
+    fs::copy(
+        root().join("modules/packages/calls/tests/ios/account.contract"),
+        &entry,
+    )?;
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!("expected account history")
+    };
+    let plan = app.plan.plan();
+    contract::check_plan_target(plan, "ios", Some(&app.map), &entry).unwrap();
+    crate::admit::check_ios_product(plan, dir.path(), true, true, true, false).unwrap();
+    assert!(ios(plan, dir.path()).unwrap().launches());
     Ok(())
 }
 
