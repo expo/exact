@@ -102,6 +102,7 @@ const val ROLE_COMBOBOX = 18
 const val ROLE_GROUP = 37
 const val ROLE_LINK = 39
 const val ROLE_LISTBOX = 40
+const val ROLE_LISTITEM = 41
 const val ROLE_LOG = 42
 const val ROLE_MENU = 47
 const val ROLE_MENUITEM = 49

@@ -202,7 +202,7 @@ fn bridge_classes(
         (
             "ExitNative",
             exact_core_link::plan_uses_exits(plan),
-            &["play", "sample", "end"],
+            &["play", "sample", "address", "turn", "back", "end"],
         ),
         ("ExitMotionStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),

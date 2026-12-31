@@ -702,7 +702,7 @@ impl Mirror {
                 if timing & (64 | 256) != 0 {
                     r.take(4);
                 }
-                let keyframes = (timing & 128 != 0).then(|| r.string());
+                let keyframes = (timing & (128 | 2048) != 0).then(|| r.string());
                 if let Some(node) = self.nodes.get_mut(&id) {
                     node.keyframes = keyframes;
                 }

@@ -15,18 +15,19 @@ pub(super) fn encode_motion(
 ) {
     use exact_scene::{KeyframeAnim, NativeEvent};
     const KEYFRAMES: bool = cfg!(exact_android_keyframes);
+    const EXITS: bool = cfg!(exact_exit_motion);
 
     let mut keys = BTreeSet::new();
     if let Some(rev) = patch {
         keys.extend(rev.transforms.iter().map(|row| row.node));
         keys.extend(rev.gestures.iter().map(|row| row.node));
-        if KEYFRAMES {
+        if KEYFRAMES || EXITS {
             keys.extend(rev.keyframe_anims.iter().map(|row| row.node));
         }
         for r in &rev.removals {
             if r.table == Table::Transform as u32
                 || r.table == Table::Gesture as u32
-                || KEYFRAMES && r.table == Table::KeyframeAnim as u32
+                || (KEYFRAMES || EXITS) && r.table == Table::KeyframeAnim as u32
             {
                 keys.insert(r.key as u32);
             }
@@ -35,7 +36,7 @@ pub(super) fn encode_motion(
     for &(id, mask) in nodes {
         if (patch.is_none() || mask == MASK_ALL)
             && (snapshot.row::<Transform>(id).is_some()
-                || KEYFRAMES && snapshot.row::<KeyframeAnim>(id).is_some()
+                || (KEYFRAMES || EXITS) && snapshot.row::<KeyframeAnim>(id).is_some()
                 || snapshot
                     .row::<Gesture>(id)
                     .is_some_and(|(g, _)| g.target_depth > 0))
@@ -80,11 +81,14 @@ pub(super) fn encode_motion(
             }
             _ => (0, 0),
         };
-        let keyframes = (snapshot.row::<KeyframeAnim>(id))
-            .filter(|(row, _)| KEYFRAMES && row.flags & anim_flag::HAS_ENTER != 0);
+        let keyframes = (snapshot.row::<KeyframeAnim>(id)).filter(|(row, _)| {
+            KEYFRAMES && row.flags & anim_flag::HAS_ENTER != 0
+                || EXITS && row.flags & anim_flag::HAS_EXIT != 0
+        });
+        let enters = keyframes.is_some_and(|(row, _)| row.flags & anim_flag::HAS_ENTER != 0);
         let transform = snapshot.row::<Transform>(id);
         let t = transform.map(|(t, _)| *t);
-        let t = if keyframes.is_some() {
+        let t = if enters {
             Some(observed(t.unwrap_or(Transform {
                 node: id,
                 scale: 1.,
@@ -127,7 +131,8 @@ pub(super) fn encode_motion(
             | opacity.map_or(0, |t| flag(t.opacity_timing.curve, 4))
             | translate.map_or(0, |t| flag(t.translate_timing.curve, 8))
             | rotate.map_or(0, |t| flag(t.rotate_timing.curve, 64))
-            | keyframes.map_or(0, |_| 128)
+            // The exit alone supplies identity without selecting an entrance player.
+            | keyframes.map_or(0, |_| if enters { 128 } else { 2048 })
             | none.map_or(0, |_| 512)
             | list.map_or(0, |_| 1024);
         push_u32(buf, flags);

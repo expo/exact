@@ -16,6 +16,9 @@ internal object ExitMotionStub {
     val running get() = false
     val recording get() = false
     fun plays(id: Int) = false
+    fun arrive(scene: SceneState, node: SceneNode, program: String) {}
+    fun visual(id: Int): GestureController.TransformState? = null
+    fun forEachReturning(visit: (Int) -> Unit) {}
     fun read(scene: SceneState, buf: ByteBuffer) {}
     fun commit(scene: SceneState, whole: Boolean) = false
     fun step(scene: SceneState, canvas: ExactCanvasView) = false

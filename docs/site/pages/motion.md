@@ -988,7 +988,7 @@ For the web, put video, canvas, embedded frames and custom views outside the dep
 
 ### Bring an element back during its exit
 
-On iOS, macOS and the web, press Toggle twice within two seconds. If Tooltip has faded to half opacity, it takes one second to fade back to full opacity. Only one copy shows.
+On Android, iOS, macOS and the web, press Toggle twice within two seconds. If Tooltip has faded to half opacity, it takes one second to fade back to full opacity. Only one copy shows.
 
 ```contract
 keyframes leave:
@@ -1005,15 +1005,15 @@ component App:
         text "Tooltip" -exact-exit-animation="leave 2s linear both"
 ```
 
-On iOS and macOS, keep the parent mounted and keep `-exact-exit-animation` on the returning element.
+On Android, iOS and macOS, keep the parent mounted and keep `-exact-exit-animation` on the returning element.
 
-On iOS, try `to opacity=0 translate="100px 0"` in `leave`. Press Toggle again after 800 ms. Tooltip has moved 40 pixels and reached 60% opacity. It slides and fades back from there over 800 ms. Use the individual `translate`, `scale` and `rotate` properties for transforms. A row in a `for` loop picks up its own exit when it returns with the same key.
+On Android and iOS, try `to opacity=0 translate="100px 0"` in `leave`. Press Toggle again after 800 ms. Tooltip has moved 40 pixels and reached 60% opacity. It slides and fades back from there over 800 ms. Use the individual `translate`, `scale` and `rotate` properties for transforms. A row in a `for` loop picks up its own exit when it returns with the same key.
 
 For a fade on macOS, leave opacity out of the entrance. An entrance that sets opacity starts at its own first frame. Transforms also keep their authored start.
 
-On iOS and macOS, if you hide Tooltip again while it fades back in, the next return includes the time left on the interrupted fade, up to two seconds in this example.
+On Android, iOS and macOS, if you hide Tooltip again while it fades back in, the next return includes the time left on the interrupted fade, up to two seconds in this example.
 
-On iOS and the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way. On iOS, try `animation="appear 300ms linear 100ms"`. The returning hint holds its opacity for the 100 ms delay, then fades in over 300 ms. The slide has no first frame during the delay, so it starts after it. Add `both` to hold that frame too.
+On Android, iOS and the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way. On Android and iOS, try `animation="appear 300ms linear 100ms"`. The returning hint holds its opacity for the 100 ms delay, then fades in over 300 ms. The slide has no first frame during the delay, so it starts after it. Add `both` to hold that frame too.
 
 ```contract
 keyframes appear:
@@ -1033,7 +1033,7 @@ component App:
         text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
 ```
 
-- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On iOS these are opacity, background color, `translate`, `scale` and `rotate`. A `transform` list and an entrance driven by a timeline start from their first keyframe there. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
+- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On Android and iOS these are opacity, `translate`, `scale` and `rotate`. iOS also picks up background color. A `transform` list starts from its first keyframe. If a drag controls the entrance, Android returns to the current position of the drag. On iOS a timeline starts from its first keyframe. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
 - Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame of that property during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
 - The returning element is new. State inside it, such as typed text, starts again.
 

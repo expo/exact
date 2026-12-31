@@ -452,15 +452,22 @@ component App:
         )
         .unwrap()
     };
-    // The last row that brings keyframes with a timeline, and the drag's node that it names.
-    let source = |bytes: &[u8]| {
+    let motions = |bytes: &[u8]| {
         let texts = (0..bytes.len().saturating_sub(4)).filter_map(|at| {
             let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
             let text = std::str::from_utf8(bytes.get(at + 4..(at + 4).checked_add(len)?)?).ok()?;
             text.starts_with("RVhLQ")
                 .then(|| wire::decode_base64_wire(text).ok())?
         });
-        let timeline = texts.last().expect("no keyframes").timeline.unwrap();
+        texts.collect::<Vec<_>>()
+    };
+    // The last row that brings keyframes with a timeline, and the drag's node that it names.
+    let source = |bytes: &[u8]| {
+        let timeline = motions(bytes)
+            .pop()
+            .expect("no keyframes")
+            .timeline
+            .unwrap();
         assert_eq!((timeline.range, timeline.scope.len()), ([0., -64.], 0));
         (timeline.source, timeline.horizontal)
     };
@@ -477,6 +484,25 @@ component App:
     let mut one = boot(CARD);
     let bytes = one.take_and_acknowledge_delta().unwrap();
     assert_eq!(source(&bytes), (node(&one), true));
+
+    #[cfg(exact_exit_motion)]
+    {
+        let mut fading = boot(&format!(
+            r#"{CARD}      text "Tooltip" -exact-exit-animation="show 2s linear reverse"
+      text "Saved" animation="show 1s both" animation-timeline="--grade" animation-range="0px 64px" -exact-exit-animation="show 2s linear reverse"
+"#
+        ));
+        let rows = motions(&fading.take_and_acknowledge_delta().unwrap());
+        assert_eq!(rows.len(), 3);
+        for row in &rows[..2] {
+            assert_eq!(row.exit.len(), 1);
+            assert!(row.exit_address.is_some());
+        }
+        assert_ne!(rows[0].exit_address, rows[1].exit_address);
+        assert!(rows[0].enter.is_empty());
+        assert_eq!(rows[1].timeline.as_ref().unwrap().source, node(&fading));
+    }
+
     // Two drags of one name, or none, leave the name without a drag.
     for body in [&*CARD.repeat(2), ""] {
         let bytes = boot(body).take_and_acknowledge_delta().unwrap();

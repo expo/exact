@@ -60,8 +60,12 @@ final class ExitMotionTest {
 
     /** Take `gone` out of `parent`. The first one plays an exit of two steps. */
     private void remove(int parent, int[] children, int... gone) {
-        var buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
-        byte[] looks = "5 7 0.5 0.6 30 0.4;9 9 0 0 0 0".getBytes();
+        leave("5 7 0.5 0.6 30 0.4;9 9 0 0 0 0", parent, children, gone);
+    }
+
+    private void leave(String program, int parent, int[] children, int... gone) {
+        var buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] looks = program.getBytes();
         buf.putLong(2).putInt(0).put((byte) 3).putInt(1).putInt(gone[0]).putInt(looks.length).put(looks);
         buf.putInt(1).putInt(1).putInt(gone.length);
         for (int id : gone) buf.putInt(id);
@@ -555,9 +559,83 @@ final class ExitMotionTest {
     }
 
     private void returns(int id) {
-        node(id, 2, 10, 10, 50, 20);
-        scene.applyDelta(java.util.Arrays.copyOf(ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
-            .putLong(3).putInt(0).put((byte) 0).putInt(1).putInt(1).array(), 13 + 8 + 7 * 4));
+        mount(id, 2, "row", false);
+    }
+
+    private void mount(int id, int parent, String key, boolean drag) {
+        var box = node(id, parent, 10, 10, 50, 20);
+        box.setMountedAt$main(scene.getRevision() + 1);
+        box.setBgColor(RED);
+        scene.getNodes().get(parent).setChildren(parent == 2 ? new int[]{id, 4} : new int[]{id});
+        var buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putLong(box.getMountedAt$main()).putInt(0).put((byte) 0).putInt(1).putInt(1);
+        buf.putInt(0).putInt(0).putInt(0);
+        if (key != null) {
+            byte[] row = key.getBytes();
+            buf.putInt(0x4e544f4d).putInt(1).putInt(id).putInt(0).putInt(0).putInt(0);
+            buf.putFloat(0).putFloat(0).putFloat(1).putFloat(1);
+            buf.putInt(drag ? 128 | 16 | 32 | 256 : 2048).put(new byte[24]);
+            if (drag) buf.putFloat(0).putFloat(0).putFloat(0);
+            buf.putInt(row.length).put(row);
+        }
+        for (int i = 0; i < 4; i++) buf.putInt(0);
+        scene.applyDelta(java.util.Arrays.copyOf(buf.array(), buf.position()));
+    }
+
+    private static void returnsFromTheDepartingPose() {
+        for (boolean drag : new boolean[]{false, true}) {
+            var trial = new ExitMotionTest();
+            trial.scene.getNodes().get(3).setOpacity(1);
+            trial.leave("fade", 2, new int[]{4}, 3);
+            trial.mount(3, 2, null, false);
+            same(1, pictures(trial.at(800)).size(), "another element reused the number");
+            same(null, trial.canvas.gestureTransform$main(3), "the other element stays still");
+            trial.node(8, 2, 0, 0, 80, 40);
+            trial.mount(9, 8, "row", false);
+            same(1, pictures(trial.at(800)).size(), "the same key under another parent");
+            trial.mount(6, 2, "other", false);
+            same(1, pictures(trial.at(800)).size(), "a different key");
+            trial.mount(7, 2, "row", drag);
+            var frame = trial.at(800);
+            same(0, pictures(frame).size(), "the returning key replaces the picture");
+            same(true, find(frame, RED) >= 0, "the new box is drawn");
+            var pose = trial.canvas.gestureTransform$main(7);
+            same(List.of(40f, 0.8f, 0.8f, 12f, 0.6f),
+                List.of(pose.getTx(), pose.getScale(), pose.getScaleY(), pose.getRotateDeg(), pose.getOpacityOverride()),
+                "the first frame continues from the picture");
+            trial.at(1200);
+            same(0.8f, trial.canvas.gestureTransform$main(7).getOpacityOverride(), "halfway back");
+            trial.at(1600);
+            same(null, trial.canvas.gestureTransform$main(7), "at rest");
+            same(0, ExitNative.live, "both players retired");
+        }
+    }
+
+    private static void aListReturnsTheItemAroundTheRow() {
+        var trial = new ExitMotionTest();
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        var item = trial.node(8, 2, 10, 10, 50, 20);
+        item.setRole(ROLE_LISTITEM);
+        item.setMountedAt$main(trial.scene.getRevision() + 1);
+        trial.scene.getNodes().get(2).setChildren(new int[]{8, 4});
+        trial.mount(9, 8, "row", false);
+        same(0, pictures(trial.at(800)).size(), "the item replaced its picture");
+        same(0.6f, trial.canvas.gestureTransform$main(8).getOpacityOverride(), "the item returns");
+        same(null, trial.canvas.gestureTransform$main(9), "the row does not fade twice");
+        trial.at(1600);
+        same(0, ExitNative.live, "the item finished");
+    }
+
+    private static void aNewParentCannotTakeThePicture() {
+        var trial = new ExitMotionTest();
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.scene.getNodes().get(2).setMountedAt$main(trial.scene.getRevision() + 1);
+        trial.mount(7, 2, "row", false);
+        same(0, pictures(trial.at(800)).size(), "the old parent is gone");
+        same(null, trial.canvas.gestureTransform$main(7), "a new parent starts at rest");
+        same(0, ExitNative.live, "the old picture retired");
     }
 
     private static void goesAtOnce() {
@@ -612,6 +690,9 @@ final class ExitMotionTest {
         fractionalScroll();
         staysInItsListOverAField();
         passesOverTheFieldsOfItsList();
+        returnsFromTheDepartingPose();
+        aListReturnsTheItemAroundTheRow();
+        aNewParentCannotTakeThePicture();
         clearsEachCanvas();
         refusesABrokenFrame();
         goesAtOnce();
