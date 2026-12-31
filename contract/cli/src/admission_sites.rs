@@ -148,6 +148,11 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     };
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if matches!(target, "web" | "terminal") && b.is_prop(PropId::EstimatedItemWidth) {
+                if let Some(value) = b.direct_text(plan) {
+                    return Some((b, format!(r#"`{target}` cannot size a strip with `estimated-item-width="{value}"`. Give the item width and `estimated-item-width` the same number."#)));
+                }
+            }
             if target == "macos" && b.is_prop(PropId::ContextPopover) && compact(node.parent) {
                 return Some((b, r#"A compact menu on macOS cannot open a button’s context menu. Remove `toolbarPlacement="menu"` to keep the button or move `contextPopover` to a separate button."#.into()));
             }

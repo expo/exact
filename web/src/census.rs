@@ -332,13 +332,21 @@ impl Census {
 
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
         let inputs = self.inputs();
+        let sites = self.sites.len();
+        let selections = self
+            .selections
+            .as_ref()
+            .map(crate::provenance::Selections::worker);
+        let documents = self.inspector_documents;
         let sheet = &self.css_sheet;
         let shared_cache = self.activation_cache.as_ref();
-        move || {
-            let mut local = inputs();
-            local.css_sheet = sheet.for_thread();
-            local.activation_cache = shared_cache.cloned();
-            local
+        move || Self {
+            css_sheet: sheet.for_thread(),
+            activation_cache: shared_cache.cloned(),
+            sites: vec![serde_json::Value::Null; sites],
+            selections: selections.as_ref().map(|selections| selections()),
+            inspector_documents: documents,
+            ..inputs()
         }
     }
 
@@ -360,16 +368,9 @@ impl Census {
     /// [`Self::worker`] for a part of the view of this page.
     pub(crate) fn view_worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
         let worker = self.worker();
-        let sites = self.sites.len();
-        let selections = self
-            .selections
-            .as_ref()
-            .map(crate::provenance::Selections::worker);
         let (mounted_shadows, inline_ground) = (&self.mounted_shadows, self.inline_ground);
         let unreachable_destructive = &self.unreachable_destructive;
         move || Self {
-            sites: vec![serde_json::Value::Null; sites],
-            selections: selections.as_ref().map(|selections| selections()),
             mounted_shadows: mounted_shadows.clone(),
             unreachable_destructive: unreachable_destructive.clone(),
             inline_ground,

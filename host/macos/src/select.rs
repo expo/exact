@@ -366,8 +366,7 @@ selection_flags! {
         event_facts: true derived(base.event_facts),
         mac_show_file: false [shown] from exact_core_plan::show_file_required(plan),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
-        document_commands: false from exact_core_link::reader::selected(plan)
-            && exact_core_plan::document_commands_required(plan),
+        document_commands: false from exact_apple_tool::build::reader::document_commands(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
             || exact_core_plan::declares_text_export(plan)),
         markdown_runs: true [standard_library] from selection::markdown_labels(plan),

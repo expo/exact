@@ -571,7 +571,9 @@ impl Features {
             sources.push(src.join("sounds/SoundOutput.kt"));
             // This builder refuses the media that can play in the background.
             let file = dir.join("SoundSession.kt");
-            let body = format!("package exact.android\n\ninternal const val SOUND_SESSION = \"{session}\"\ninternal const val BACKGROUND_AUDIO = false\n");
+            let fast = session.ends_with("+fast");
+            let session = session.trim_end_matches("+fast");
+            let body = format!("package exact.android\n\ninternal const val FAST_SOUND = {fast}\ninternal const val SOUND_SESSION = \"{session}\"\ninternal const val BACKGROUND_AUDIO = false\n");
             io(fs::write(&file, body), "stage the Android sound session")?;
             sources.push(file);
         }

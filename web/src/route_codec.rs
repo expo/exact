@@ -435,10 +435,9 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
                 names.dedup();
                 row["queries"] = json!(names);
             }
-            if spec.has_splits && r.parent.is_some() {
-                let parent = |&id: &u32| spec.routes.get(id as usize)?.parent;
-                let above = std::iter::successors(r.parent, parent);
-                row["anc"] = above.take(spec.routes.len()).collect();
+            // Split columns follow declared parents. The stack can add an implicit root.
+            if spec.has_splits && !opening && r.parent.is_some() {
+                row["up"] = json!(r.parent);
             }
             row
         })

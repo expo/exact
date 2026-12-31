@@ -62,6 +62,7 @@ pub(crate) struct PublicationWork {
     pub(crate) owner_paths: std::cell::Cell<usize>,
     pub(crate) selection_tables: std::cell::Cell<usize>,
     pub(crate) live_image_proofs: std::cell::Cell<usize>,
+    pub(crate) row_subject_proofs: std::cell::Cell<usize>,
     pub(crate) arithmetic_scans: std::cell::Cell<usize>,
     pub(crate) route_hash_rows: std::cell::Cell<usize>,
     pub(crate) codec_builds: std::cell::Cell<usize>,

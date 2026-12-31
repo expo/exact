@@ -184,6 +184,37 @@ fn each_video_has_a_player_and_a_new_source_cancels_only_its_own_open() {
 }
 
 #[test]
+fn a_playing_stream_hears_of_each_new_box() {
+    let (signal, rung) = mpsc::sync_channel(1);
+    let player = Playback {
+        state: Arc::default(),
+        signal: Arc::new(signal),
+    };
+    let track = exact_windows::AudioTrack {
+        node: 1,
+        generation: 1,
+        source: "https://example.com/a.m3u8".into(),
+        paused: false,
+    };
+    let show = |room, fit| {
+        let video = players::Video {
+            room,
+            fit,
+            target: audio::Target::Painter,
+            ..Default::default()
+        };
+        player.update(Some(&track), None, None, Some(video), false, None, || true);
+        rung.try_recv().is_ok()
+    };
+    assert!(show((640, 360), 2));
+    assert!(!show((640, 360), 2));
+    assert!(show((1920, 1080), 2));
+    assert!(show((1920, 1080), 3));
+    let bounds = player.state.lock().unwrap().bounds();
+    assert_eq!((bounds.size, bounds.fit), ((1920, 1080), 3));
+}
+
+#[test]
 fn an_answer_wakes_the_player_that_opened_it() {
     let (signal, rung) = mpsc::sync_channel(1);
     let signal = Arc::new(signal);

@@ -475,6 +475,22 @@ fn checks<'a>(plan: &'a Plan, id: u32) -> &'a BodyChecks {
         .get_or_init(|| plan.derives.iter().map(|_| BodyChecks::default()).collect())[id as usize]
 }
 
+/// A row field converted directly to text, by lexical depth and field index.
+pub(crate) fn row_field_text(plan: &Plan, code: Code) -> Option<(u64, u64)> {
+    let mut ops = instructions(plan.code(code));
+    let item = ops.next()?.ok()?;
+    let field = ops.next()?.ok()?;
+    let stringify = ops.next()?.ok()?;
+    let end = ops.next()?.ok()?;
+    (item.op == Opcode::LoadItem
+        && field.op == Opcode::Field
+        && stringify.op == Opcode::Call
+        && stringify.args[0] == Stdlib::ToString as u64
+        && end.op == Opcode::Return
+        && ops.next().is_none())
+    .then_some((item.args[0], field.args[0]))
+}
+
 pub(crate) fn literal_op(op: Opcode) -> bool {
     use Opcode::*;
     matches!(
@@ -769,6 +785,11 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             && scope.uses_route_frames(plan)
             && matches!(plan.type_(d.ty).kind, TypeKind::Bool | TypeKind::String)
         {
+            if let Some((depth, field)) = row_field_text(plan, d.body) {
+                owner.record_inherited_rows(plan, d.body);
+                let row = owner.item(plan, depth).ok_or("derive item")?;
+                return Ok(format!("String({row}[{field}])"));
+            }
             if let Some([load, field]) = crate::plan::pair(plan, d.body) {
                 if load.op == Opcode::LoadItem && field.op == Opcode::Field {
                     owner.record_inherited_rows(plan, d.body);

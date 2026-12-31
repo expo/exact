@@ -136,6 +136,15 @@ impl Manifest {
         }))
     }
 
+    /// The manifest for a widget, an activity or the watch page. The system draws those, whatever draws the app.
+    pub(crate) fn without_renderer(&self) -> Self {
+        let mut manifest = self.clone();
+        if let Some(keys) = manifest.json.as_object_mut() {
+            keys.remove("renderer");
+        }
+        manifest
+    }
+
     /// `watch.sync` and background tasks each need the iPhone app's delegate. The sender is
     /// linked with the core, which an app with a collection does not have.
     pub fn admit_watch_sync(&self, collection: bool) -> Result<(), String> {

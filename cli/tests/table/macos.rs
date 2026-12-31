@@ -233,6 +233,38 @@ fn ios_refuses_find_without_a_document() {
 }
 
 #[test]
+fn open_find_requires_the_target_editor_to_opt_in() {
+    let source = r#"component App:
+  state note = ""
+  action search:
+    openFind("body")
+  view:
+    column:
+      button "Find" press=search
+      textarea id="other" aria-label="Other" -exact-find=true
+      textarea id="body" aria-label="Body" bind=note -exact-find=true
+"#;
+    for host in ["ios", "macos"] {
+        let check = |page: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", page.as_bytes())],
+            )
+            .0
+        };
+        let out = check(source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let out =
+            check(&source.replace("bind=note -exact-find=true", "bind=note -exact-find=false"));
+        assert_eq!(out.exit_code, 1);
+        assert!(out
+            .findings
+            .iter()
+            .any(|f| f.message.contains("openFind") && f.message.contains("-exact-find=true")));
+    }
+}
+
+#[test]
 fn ios_and_macos_open_find_in_a_document() {
     let source = r#"component App:
   action search():

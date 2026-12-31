@@ -44,6 +44,8 @@ fn with_clip(run: impl FnOnce(&Playback, AudioTrack, mpsc::Receiver<()>)) {
             files,
             true,
             true,
+            #[cfg(feature = "video-feed")]
+            Default::default(),
             move || {
                 let _ = tx.send(());
             },
@@ -73,7 +75,9 @@ fn seeded_a_paused_part_shows_its_first_frame_and_clamps_seeks() {
                         target: Target::Painter,
                         part: Some(wanted),
                         #[cfg(feature = "video-feed")]
-                        best: None,
+                        fit: 0,
+                        #[cfg(feature = "video-feed")]
+                        best: false,
                     }),
                     false,
                     None,
@@ -122,7 +126,9 @@ fn seeded_touching_parts_play_through_and_a_repeat_stays_inside_its_bounds() {
                     target: Target::Painter,
                     part: Some(wanted),
                     #[cfg(feature = "video-feed")]
-                    best: None,
+                    fit: 0,
+                    #[cfg(feature = "video-feed")]
+                    best: false,
                 }),
                 false,
                 None,
@@ -217,7 +223,9 @@ fn seeded_bounds_after_open_repeat_then_stop_without_a_trailing_tick() {
                     target: Target::Painter,
                     part,
                     #[cfg(feature = "video-feed")]
-                    best: None,
+                    fit: 0,
+                    #[cfg(feature = "video-feed")]
+                    best: false,
                 }),
                 false,
                 None,
