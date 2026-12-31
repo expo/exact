@@ -31,6 +31,8 @@ public class WebView extends ViewGroup {
         index++;
     }
     public String getUrl() { return index < 0 ? null : entries.get(index); }
+    public int progressForTest;
+    public int getProgress() { return progressForTest; }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public boolean canGoBack() { return canGoBackOrForward(-1); }

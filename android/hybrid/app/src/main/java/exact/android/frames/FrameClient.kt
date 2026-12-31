@@ -1,65 +1,24 @@
 package exact.android
 
 import android.graphics.Bitmap
-import android.net.Uri
 import android.util.Log
 import android.webkit.*
 import java.util.UUID
 
-private const val TAG = "ExactFrame"
-
-internal class FrameClient(
-    private val page: FrameDocument,
+internal open class PageClient(
+    protected val page: FrameDocument,
     private val dispose: () -> Unit,
-    private val send: (Int, String, String, String) -> Unit,
+    protected val send: (Int, String, String, String) -> Unit,
 ) : WebViewClient() {
     val url = if (page.inline) "https://${UUID.randomUUID()}.exact.invalid/" else page.address
 
-    private val nonce = if (page.inline && page.partition.isEmpty() && page.listens(FrameDocument.NAVIGATE)) {
-        UUID.randomUUID().toString()
-    } else null
-    val forms get() = nonce != null
-
-    fun console(view: WebView, message: String) {
-        if (nonce == null || !message.startsWith("$nonce:") || view.url?.substringBefore('#') != url) return
-        val address = message.substringAfter(':')
-        if (address.startsWith(url) || '\n' in address) return
-        val parsed = Uri.parse(address)
-        if (FrameDocument.link(parsed.scheme) && !parsed.host.isNullOrEmpty()) {
-            send(FrameDocument.FORM, "", "", address)
-        }
-    }
-
-    // A history traversal can stop before the next document commits. Never
-    // enable scripts on the strength of a pending history entry.
-    fun leaving(view: WebView) {
-        if (forms && !page.scripts && !page.veto) view.settings.javaScriptEnabled = false
-    }
-
-    fun settled(view: WebView) {
-        if (nonce == null || page.scripts || page.veto) return
-        val inline = view.url?.substringBefore('#') == url
-        if (view.settings.javaScriptEnabled == inline) return
-        view.settings.javaScriptEnabled = inline
-        // Back may have parsed the message while scripts were disabled.
-        if (inline) view.evaluateJavascript(formObserver(nonce, false), null)
-    }
+    protected open fun document() =
+        WebResourceResponse("text/html", "UTF-8", 200, "OK", emptyMap(), page.inlineHtml().inputStream())
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (!page.inline || !request.isForMainFrame || request.url.toString() != url) return null
         return try {
-            // WebView skips shouldOverrideUrlLoading for POST. Stop forms before submission.
-            val headers = if (nonce == null) emptyMap() else {
-                val policy = buildString {
-                    append("form-action 'none'")
-                    if (!page.scripts) {
-                        append("; script-src 'nonce-$nonce'; frame-src 'none'; object-src 'none'")
-                        if (page.veto) append("; sandbox allow-popups allow-forms allow-scripts")
-                    }
-                }
-                mapOf("Content-Security-Policy" to policy)
-            }
-            WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, page.inlineHtml(nonce).inputStream())
+            document()
         } catch (_: IllegalArgumentException) {
             WebResourceResponse("text/html", "UTF-8", 400, "Bad data", emptyMap(), null)
         }
@@ -74,18 +33,16 @@ internal class FrameClient(
                 send(FrameDocument.NAVIGATE, "", "", destination)
             }
             if (page.veto) return true
-            if (destination.substringBefore('#') != url) leaving(view)
             page.ask()
             return false
         }
-        Log.w(TAG, BLOCKED)
+        Log.w(FRAME_TAG, BLOCKED)
         return true
     }
 
     override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) = page.start()
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-        settled(view)
         val failure = page.commit()
         send(FrameDocument.CHANGED, "", "", "")
         if (failure != null) failed(failure)
@@ -105,7 +62,7 @@ internal class FrameClient(
     }
 
     private fun failed(reason: String) {
-        Log.w(TAG, "iframe load failed ($reason)")
+        Log.w(FRAME_TAG, "iframe load failed ($reason)")
         send(FrameDocument.FAILED, "NetworkError", reason, "")
     }
 
@@ -120,7 +77,7 @@ internal class FrameClient(
         failed(request, "HTTP ${response.statusCode}", answered = true)
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-        Log.w(TAG, "iframe renderer exited")
+        Log.w(FRAME_TAG, "iframe renderer exited")
         page.stop()
         send(FrameDocument.FAILED, "crashed", "the page's renderer ended", "")
         return page.rendererGone(dispose)

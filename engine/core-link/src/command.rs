@@ -70,6 +70,13 @@ const FLAGS: &[(&str, Predicate)] = &[
         features::calls_command(plan, exact_plan::FORGET)
     }),
     ("--has-frame-counts", features::host_facts::reads_frames),
+    ("--has-frame-forms", |plan| {
+        plan.nodes.iter().any(|node| {
+            node.node_type == features::vocab::NodeType::WebView as u8
+                && features::handles(plan, &node, exact_plan::EventKind::Navigate)
+                && !link::reader::web_page(plan, &node)
+        })
+    }),
     ("--has-frame-tabs", link::reader::tabs),
     ("--has-frames", link::reader::selected),
     ("--has-full-size-sheets", |plan| {

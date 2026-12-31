@@ -187,10 +187,10 @@ internal class ExactFrameHost(
                 // Route new-window links through the reader's main-frame veto.
                 setSupportMultipleWindows(!page.veto && (page.partition.isEmpty() || page.opens))
                 domStorageEnabled = page.partition.isNotEmpty()
-                javaScriptEnabled = page.scripts || client.forms
+                javaScriptEnabled = page.scripts || (FRAME_FORMS && client.forms)
             }
             web.webViewClient = client
-            web.webChromeClient = object : WebChromeClient() {
+            web.webChromeClient = object : FrameChrome() {
                 override fun onReceivedTitle(view: WebView, title: String?) {
                     if (state() != shown) send(FrameDocument.CHANGED)
                 }
@@ -203,20 +203,15 @@ internal class ExactFrameHost(
                         window = null
                         // The window is still in its own callback.
                         web.post { done.destroy() }
-                        if (url == null) Log.w(TAG, BLOCKED)
+                        if (url == null) Log.w(FRAME_TAG, BLOCKED)
                         else send(FrameDocument.WINDOW, message = if (dialog) "new-window" else "foreground-tab", destination = url)
                     }
                     return window != null
                 }
 
-                // A 204 response ends a load without committing a document.
-                override fun onProgressChanged(view: WebView, progress: Int) {
-                    if (progress == 100) client.settled(view)
-                }
-
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                    client.console(web, message.message())
-                    if (message.message() == BLOCKED) Log.w(TAG, BLOCKED)
+                    if (FRAME_FORMS) client.console(web, message.message())
+                    if (message.message() == BLOCKED) Log.w(FRAME_TAG, BLOCKED)
                     return true
                 }
             }
@@ -227,11 +222,11 @@ internal class ExactFrameHost(
             if (page.canLoad) {
                 page.ask()
                 web.loadUrl(client.url)
-            } else Log.w(TAG, "Blocked iframe source")
+            } else Log.w(FRAME_TAG, "Blocked iframe source")
         }
 
         private fun refuse(reason: String) {
-            Log.w(TAG, reason)
+            Log.w(FRAME_TAG, reason)
             send(FrameDocument.FAILED, "NotSupportedError", reason)
         }
 
@@ -251,12 +246,12 @@ internal class ExactFrameHost(
                         return refuse("navigate takes an http or https address")
                     }
                     page.ask()
-                    client.leaving(web)
+                    if (FRAME_FORMS) client.leaving(web)
                     web.loadUrl(url)
                 }
                 3 -> {
                     web.stopLoading()
-                    client.settled(web)
+                    if (FRAME_FORMS) client.settled(web)
                     if (page.stop()) send(FrameDocument.FAILED, "AbortError", "stopLoading")
                 }
                 4 -> replies[command.delta]?.invoke(command.url)
@@ -274,7 +269,7 @@ internal class ExactFrameHost(
                         return send(FrameDocument.FAILED, "InvalidStateError", "no history entry at ${command.delta}")
                     }
                     page.ask()
-                    client.leaving(web)
+                    if (FRAME_FORMS) client.leaving(web)
                     if (command.delta == 0) {
                         web.reload()
                     } else {
@@ -295,7 +290,7 @@ internal class ExactFrameHost(
 
         // Eight lines that the engine reads in `input/frames.rs`.
         private fun send(kind: Int, error: String = "", message: String = "", destination: String = "") {
-            val form = kind == FrameDocument.FORM
+            val form = FRAME_FORMS && kind == FrameDocument.FORM
             val event = if (form) FrameDocument.NAVIGATE else kind
             if (!page.listens(event)) return
             val target = target() ?: return
@@ -347,7 +342,7 @@ internal class ExactFrameHost(
         private fun hear(text: String, origin: String, reply: (String) -> Unit) {
             val target = target() ?: return
             if (text.length > MESSAGE_LENGTH) {
-                Log.w(TAG, "Dropped an iframe message longer than $MESSAGE_LENGTH")
+                Log.w(FRAME_TAG, "Dropped an iframe message longer than $MESSAGE_LENGTH")
                 return
             }
             val number = ++lastMessage
@@ -437,8 +432,6 @@ internal class ExactFrameHost(
         }
     }
 }
-
-private const val TAG = "ExactFrame"
 
 // The messages of one page that the app can still answer.
 private const val MESSAGES = 64

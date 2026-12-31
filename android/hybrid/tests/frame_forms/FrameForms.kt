@@ -1,4 +1,4 @@
-// Build with FrameClient.kt and FrameDocument.kt, then run
+// Build with FrameClient.kt, FrameDocument.kt and forms/FrameForms.kt, then run
 // adb shell am instrument -w org.exact.frameforms/exact.android.FrameForms
 package exact.android
 
@@ -43,20 +43,53 @@ class FrameForms : Instrumentation() {
         val html = """
             <meta name="viewport" content="width=device-width">
             <style>body{margin:0}button{display:block;width:160px;height:48px}</style>
+            <body>
+            ${if (scripts) "" else "<noscript>"}
             <form action="$send">
               <button>Send</button>
               <button formmethod="post" formaction="$save">Save</button>
               <button formtarget="_blank">Blank</button>
-              <button onclick="event.preventDefault()">Cancel</button>
+              <button id="cancel">Cancel</button>
+              <button type="button" onclick="twice()">Twice</button>
+              <button type="button" onclick="later()">Later</button>
               <input name="reply" value="private">
             </form>
-            <script>document.title="ran";document.forms[0].submit()</script>
+            ${if (scripts) "" else "</noscript>"}
+            ${if (scripts) "" else "<iframe src='https://example.org/child'></iframe>"}
+            <script>
+              document.title = "ran"
+              const form = document.forms[0]
+              form.onsubmit = e => {
+                if (e.submitter?.id === "cancel") e.preventDefault()
+                e.stopPropagation()
+              }
+              function twice() {
+                form.requestSubmit()
+                form.requestSubmit()
+              }
+              function later() {
+                setTimeout(() => { form.requestSubmit(); console.info("expired") }, 600)
+              }
+              console.info("other:$send")
+              form.submit()
+              form.requestSubmit()
+              history.replaceState(null, "", "?step=2")
+            </script>
         """
         val page = FrameDocument("data:text/html,$html", if (scripts) 7 else 6, policy = if (veto) 2 else 0)
         val events = LinkedBlockingQueue<Pair<Int, String>>()
-        val client = FrameClient(page, { error("Renderer exited") }) { kind, _, _, destination ->
+        val child = CountDownLatch(1)
+        val client = object : FrameClient(page, { error("Renderer exited") }, { kind, _, _, destination ->
             if (kind == FrameDocument.FORM || page.listens(kind)) events.add(kind to destination)
+        }) {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (request.url.toString() != "https://example.org/child") return super.shouldInterceptRequest(view, request)
+                child.countDown()
+                val body = "<script>console.info('child ran')</script>"
+                return WebResourceResponse("text/html", "UTF-8", body.byteInputStream())
+            }
         }
+        val expired = CountDownLatch(1)
         lateinit var web: WebView
         runOnMainSync {
             web = WebView(activity)
@@ -65,8 +98,10 @@ class FrameForms : Instrumentation() {
             web.settings.javaScriptEnabled = page.scripts || client.forms
             web.settings.setSupportMultipleWindows(!veto)
             web.webViewClient = client
-            web.webChromeClient = object : WebChromeClient() {
+            web.webChromeClient = object : FrameChrome() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    check(message.message() != "child ran")
+                    if (message.message() == "expired") expired.countDown()
                     client.console(web, message.message())
                     return true
                 }
@@ -92,6 +127,7 @@ class FrameForms : Instrumentation() {
             check(ready.await(30, SECONDS))
         }
         loaded()
+        check((child.count == 0L) == (!scripts && !veto))
         fun tap(row: Int) {
             val density = activity.resources.displayMetrics.density
             val x = pos[0] + 80 * density
@@ -118,7 +154,15 @@ class FrameForms : Instrumentation() {
         tap(0)
         expect(FrameDocument.FORM, send)
         tap(2)
-        if (scripts) tap(3)
+        if (scripts) {
+            tap(3)
+            tap(5)
+            check(expired.await(30, SECONDS))
+            tap(1)
+            expect(FrameDocument.FORM, save)
+            tap(4)
+            expect(FrameDocument.FORM, send)
+        }
         // A second destination makes a duplicate or an intervening report visible.
         tap(1)
         expect(FrameDocument.FORM, save)
@@ -133,7 +177,7 @@ class FrameForms : Instrumentation() {
             expect(FrameDocument.FORM, send)
         }
         runOnMainSync {
-            check(web.url == client.url && (web.title == "ran") == scripts)
+            check(web.url == client.url + (if (scripts) "?step=2" else "") && (web.title == "ran") == scripts)
             activity.setContentView(android.view.View(activity))
             web.destroy()
         }
