@@ -100,7 +100,14 @@ fn solve_simple_flex_items(
             None
         };
         let mut own = SimpleBox::default();
-        own.resolve(cs, item_basis, item_basis[0], [false; 2], calc)?;
+        own.resolve(
+            cs,
+            cinfo.has_no_edges(),
+            item_basis,
+            item_basis[0],
+            [false; 2],
+            calc,
+        )?;
         let SimpleBox {
             padding,
             edges,
@@ -108,7 +115,7 @@ fn solve_simple_flex_items(
             max,
             size,
         } = own;
-        let (margin, auto_margin) = if all_zero_edges(&cs.margin) {
+        let (margin, auto_margin) = if cinfo.has_no_margin() {
             ([ZERO; 4], 0u8)
         } else {
             let mv = resolve_lengths(cs.margin, [item_basis[0]; 4], calc).ok()?;
