@@ -25,6 +25,9 @@ fn a_name_alone_repaints_inherited_ink_and_the_box() {
   view:
     column color=(swap ? "line" : "dot"):
       text "Inherited" testId="ink"
+      text testId="runs":
+        text "Nested "
+        text "Orange" color="line"
       text "Direct" testId="direct" color="-exact-platform-color(macos systemTealColor, #ff00ff)"
       box height=42 testId="fill" background-color=(swap ? "dot" : "line")
       box height=42 testId="fixed" background-color="#ff00ff"

@@ -1493,6 +1493,3 @@ final class SessionView: SessionViewBase {
 }
 
 @inline(__always) private func observePlatformPaint<T>(_: T) {}
-@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? {
-  nil
-}

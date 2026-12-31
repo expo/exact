@@ -1080,3 +1080,7 @@ final class SceneProgressView: SceneBoxView {
   -> ExactScenePaint?
 { paint }
 @inline(__always) func refreshPlatformFill<T>(_: T, _: Snapshot, _: UInt32, _: SceneBoxView) {}
+
+@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? {
+  nil
+}

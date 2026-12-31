@@ -47,5 +47,7 @@
 }
 
 extension SessionView {
-  @objc fileprivate func systemPaintChanged() { refreshAllAppearances() }
+  @objc fileprivate func systemPaintChanged() {
+    if !retired { refreshAllAppearances() }
+  }
 }
