@@ -125,8 +125,7 @@ component Tint:
     let undecided = &out.result["why"]["platform"]["undecided"];
     assert_eq!(undecided.as_array().unwrap().len(), 1, "{undecided}");
 
-    // `exact check` has no tvOS.
-    for (host, check) in [("ios", "exact check ios"), ("tvos", "exact check")] {
+    for (host, check) in [("ios", "exact check ios"), ("tvos", "exact check tvos")] {
         let out = run_app(&format!("exact why {host}/platform"), "component");
         let action = &serde_json::to_value(&out.findings[0].fixes[0]).unwrap()["action"];
         let words: Vec<_> = check.split(' ').collect();
@@ -1164,6 +1163,40 @@ component App:
                         && f.message.to_lowercase().contains("remove")
                 }),
                 "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn tvos_checks_the_game_before_packaging() {
+    let manifest =
+        br#"{"app":{"id":"org.exact.game","name":"Game"},"worlds":{"arena":"chronobounce"}}"#;
+    let check = |command, source: &str| {
+        run(
+            command,
+            &[("app.contract", source.as_bytes()), ("app.json", manifest)],
+        )
+        .0
+    };
+    let hud = "component Game:\n  view:\n    canvas surface=arena() width=\"100%\" height=\"100%\":\n      text \"Ready\"\n";
+    let good = check("exact check tvos", hud);
+    assert_eq!(good.exit_code, 0, "{:?}", good.findings);
+    for (bad, reason) in [
+        (hud.replace("arena", "other"), "other"),
+        (hud.replace("100%", "50%"), "100%"),
+        (
+            hud.replace("text \"Ready\"", "input aria-label=\"Name\""),
+            "input",
+        ),
+    ] {
+        for command in ["exact check tvos", "exact build tvos --sdk simulator"] {
+            let out = check(command, &bad);
+            assert_ne!(out.exit_code, 0);
+            assert!(
+                out.findings.iter().any(|d| d.message.contains(reason)),
+                "{:?}",
                 out.findings
             );
         }

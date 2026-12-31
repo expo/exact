@@ -2,7 +2,7 @@
 
 This trial (LLP 1172.015 E13) runs a standalone scorekeeper or a game with a live score. It uses the Contract compiler, Apple session, generated scene records and Apple snapshot. UIKit owns directional focus, native button actions and the root Menu gesture. The session runs off the main thread and receives the acknowledgement after the display transaction completes.
 
-The experiment covers one fixed viewport, single-line text and system buttons. It leaves device distribution, accessibility qualification, resizing, navigation and general app admission open. It adds no target to the beta CLI.
+The experiment covers one fixed viewport, single-line text and system buttons. It leaves device distribution, accessibility qualification, resizing, navigation and general app admission open. To package a game directly, follow the [Apple TV simulator instructions](../../docs/site/pages/platforms/index.md).
 
 ## Compile the scorekeeper
 

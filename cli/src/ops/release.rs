@@ -16,6 +16,7 @@ mod setup;
 #[path = "store.rs"]
 mod store;
 mod swift;
+mod tvos;
 pub(super) mod windows;
 mod xcode;
 use macos::build_macos;
@@ -606,7 +607,11 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
     let mut input = std::borrow::Cow::Borrowed(request);
-    let mut outcome = build_admitted(&mut input);
+    let mut outcome = if request.host == Some("tvos") {
+        tvos::build(request)
+    } else {
+        build_admitted(&mut input)
+    };
     let request = input.as_ref();
     if request.host == Some("ios") && request.flag("plan") {
         super::check::show_bundle_requirements(&mut outcome);

@@ -89,11 +89,9 @@ private final class Board: UIViewController {
     guard play == nil else { return }
     view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
     #if GAME
-      let world =
-        ProcessInfo.processInfo.arguments.contains("-frames")
-        ? Probe(frame: view.bounds) : WorldView(frame: view.bounds)
+      let world = makeWorld(view.bounds)
       world.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      world.surfaceName = "world"
+      world.surfaceName = gameSurface
       world.onRecord = { [inputs] json in inputs.continuation.yield(.record(json)) }
       world.onRefusal = { [weak self] reason in self?.refuse(Refusal(description: reason)) }
       view.insertSubview(world, at: 0)
@@ -158,7 +156,12 @@ private final class Board: UIViewController {
           button = UIButton(type: .system)
           button.addTarget(self, action: #selector(selectPoint(_:)), for: .primaryActionTriggered)
         }
-        button.setTitle(item.title, for: .normal)
+        var style = UIButton.Configuration.filled()
+        style.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+        style.title = item.title
+        button.configuration = style
+        button.titleLabel?.numberOfLines = 1
+        button.titleLabel?.adjustsFontSizeToFitWidth = true
         button.isEnabled = item.target != nil
         button.isUserInteractionEnabled = button.isEnabled
         targets[ObjectIdentifier(button)] = item.target
