@@ -117,6 +117,13 @@ reason = "Length resolution turns authored pixels, binary percentages, and calc 
 "resolve_length" = "named 1, local 2, call 3"
 "resolve_length_slow" = "named 1, local 4, call 7, field 2"
 
+["layout/api/src/style/root_size.rs"]
+class = "style"
+reason = "A window's new width and height are written into its computed style, which holds pixels as f32, and the ones before are kept as they were for a rollback."
+"RootSize" = "stored 1"
+"resize_root" = "local 1, call 1, constant 1"
+"restore_root_size" = "call 1, field 1"
+
 ["layout/api/src/style/undo.rs"]
 class = "distribution"
 reason = "The flex factors are tested against zero to find whether an edit of an item's edges changes how far it shrinks, and which items grow."
@@ -302,6 +309,7 @@ reason = "A polygon edge's position at a band and its reach under a shape margin
 class = "style"
 reason = "An amount in layout units is added to an authored pixel length in layout units, and to the pixel term of a calc() in binary64 before its one resolution. A sum that binary32 does not hold exactly is kept in binary64."
 "add_length" = "named 1, arithmetic 1, cast 1, call 4, field 4"
+"txn_resize_root" = "named 1, local 1, call 1"
 "txn_set_text_style" = "call 1, field 1"
 
 ["layout/api/src/incremental/calculations.rs"]

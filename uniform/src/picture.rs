@@ -301,6 +301,53 @@ impl RasterKey {
         }
     }
 
+    /// The raster of `shape` and that box, or parts of them of at most so many pixels to a side.
+    pub(crate) fn pieces(self, shape: &Shape, most: u32) -> Vec<(Self, Shape)> {
+        let [width, height] = self.size;
+        if width.max(height) <= most {
+            return vec![(self, *shape)];
+        }
+        // Of nearly one size. So each is at least half of `most`, and has room for a round corner.
+        let most = self.size.map(|side| side.div_ceil(side.div_ceil(most)));
+        let from = |axis: usize| (0..self.size[axis]).step_by(most[axis] as usize);
+        let corners = from(1).flat_map(|y| from(0).map(move |x| [x, y]));
+        let piece = |at: [u32; 2]| {
+            let size = [0, 1].map(|axis| most[axis].min(self.size[axis] - at[axis]));
+            let moved = |edges: [u32; 4]| -> [f32; 4] {
+                std::array::from_fn(|i| f32::from_bits(edges[i]) - at[i % 2] as f32)
+            };
+            let own = moved(self.shape);
+            let edges: [f32; 4] = std::array::from_fn(|i| match i {
+                0 | 1 => own[i].max(0.),
+                _ => own[i].min(size[i - 2] as f32),
+            });
+            let start = [0, 1].map(|axis| shape.edges[axis].floor() + at[axis] as f32);
+            // Each has the corners that it reaches.
+            let has = |corner: usize| {
+                let ends = [[0, 1], [2, 1], [2, 3], [0, 3]][corner];
+                ends.iter().all(|i| edges[*i] == own[*i])
+            };
+            let radii = |radii: [f32; 4]| {
+                std::array::from_fn(|corner| if has(corner) { radii[corner] } else { 0. })
+            };
+            let shape = Shape {
+                edges: std::array::from_fn(|i| start[i % 2] + edges[i]),
+                corners: Corners {
+                    x: radii(shape.corners.x),
+                    y: radii(shape.corners.y),
+                },
+            };
+            let key = Self {
+                size,
+                shape: edges.map(f32::to_bits),
+                whole: moved(self.whole).map(f32::to_bits),
+                ..self
+            };
+            (key, shape)
+        };
+        corners.map(piece).collect()
+    }
+
     /// The key for the supplied pixels, and how the shader enlarges them to this
     /// raster. None where the raster is as good: it is small, or no larger than the picture, or the
     /// picture does not fill the box.

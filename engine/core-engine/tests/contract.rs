@@ -531,6 +531,8 @@ fn a_receipt_another_construction_issued_is_refused() {
 
 #[path = "contract/scroll_overflow.rs"]
 mod scroll_overflow;
+#[path = "contract/shared_scrollers.rs"]
+mod shared_scrollers;
 
 #[path = "contract/bound_display.rs"]
 mod bound_display;

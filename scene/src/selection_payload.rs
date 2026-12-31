@@ -8,6 +8,8 @@ pub enum RangeMode {
     None,
     Forward,
     Backward,
+    Upstream,
+    Downstream,
 }
 
 impl RangeMode {
@@ -78,7 +80,9 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
         let start = words.next()?.parse::<u32>().ok()?;
         let end = words.next()?.parse::<u32>().ok()?;
         let direction = words.next()?;
-        RangeMode::parse(direction)?;
+        if !field || start != end || !matches!(direction, "upstream" | "downstream") {
+            RangeMode::parse(direction)?;
+        }
         match (replacing, words.next()?) {
             (true, "measure") if field => {}
             (false, "change") => {}
@@ -150,6 +154,9 @@ mod tests {
 
     #[test]
     fn field_selection_requires_ordered_utf16_boundaries() {
+        let read = |raw| SelectionPayload::decode(raw, false, true, false, |r| r);
+        assert!(read("0 1 upstream change\na").is_none());
+        assert!(read("0 0 downstream change\na").is_some());
         let selection = |a: u32, b: u32| {
             let raw = format!("{a} {b} none change\nA🌊Z");
             SelectionPayload::decode(&raw, false, true, false, |r| r).map(|v| v.offsets)

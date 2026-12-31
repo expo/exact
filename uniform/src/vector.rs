@@ -1,15 +1,15 @@
 //! The fills and strokes of an `svg` element (SVG 2 §13).
 use crate::{
-    Item, Outlined, Scheme, Shape,
+    Fade, Manner, Page, Shape,
     outline::{Matrix, Outline},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use exact_painted::VectorPart;
 use exact_vector::{
     record::{Align, Dynamic, Paint, Record},
-    shapes::{Drawing, Element, ShapeValues},
+    shapes::{Drawing, Element, Now, ShapeValues},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 /// The drawings that an app's build made of its `svg` elements, each by the element's place in
 /// the app.
@@ -58,45 +58,36 @@ fn placed(record: &Record, [width, height]: [f64; 2]) -> Option<Matrix> {
     Some([scale[0], 0., 0., scale[1], moved[0], moved[1]])
 }
 
-/// What a vector draws in its box. The box is drawn from the whole device pixel nearest each of
-/// its edges, as browsers do, so that equal vectors in equal boxes have one mask.
+/// The colour of a fill or a stroke, whose alpha is still exact.
+struct Ink([u8; 3], f32);
+
+/// Adds what a vector draws in its box. The box is drawn from the whole device pixel nearest each
+/// of its edges, as browsers do, so that equal vectors in equal boxes have one mask.
 pub(crate) fn vector(
     vector: &exact_painted::Vector,
     shape: Shape,
     vectors: &Vectors,
-    scheme: Scheme,
-    scale: f32,
+    Manner {
+        scheme,
+        scale,
+        role,
+        ..
+    }: Manner,
     group: u32,
-    out: &mut Vec<Item>,
+    (out, fades): (&mut Page, &mut Vec<Fade>),
 ) -> Result<(), &'static str> {
     let Some(drawing) = vectors.0.get(&vector.site) else {
         return Err("a vector that its host gave no drawing of");
     };
-    // The display list names a part by its place in the app, which the items of a loop share.
-    if drawing.has_loops() {
-        return Err("a vector that repeats a part");
-    }
-    let mut parts = HashMap::new();
-    let mut shapes = Vec::with_capacity(vector.parts.len());
-    for part in &vector.parts {
-        if parts.insert(part.site, part).is_some() {
-            return Err("a vector that repeats a part");
-        }
-        shapes.push(values(part)?);
-    }
-    let elements: Vec<_> = vector
-        .parts
-        .iter()
-        .zip(&shapes)
-        .map(|(part, shape)| Element {
-            node: part.site,
-            parent: None,
-            site: part.site,
-            shape,
-        })
-        .collect();
-    let record = drawing.now(&elements).record;
-    let part = |site: u32| parts.get(&site).copied();
+    let shapes: Vec<_> = vector.parts.iter().map(values).collect::<Result<_, _>>()?;
+    let elements = vector.parts.iter().zip(&shapes);
+    let elements = elements.map(|(part, shape)| Element {
+        node: part.node,
+        parent: part.parent,
+        site: part.site,
+        shape,
+    });
+    let Now { record, from } = drawing.now(&elements.collect::<Vec<_>>());
     let whole = shape.edges.map(|edge| (edge + 0.5).floor() as i32);
     let size = [whole[2] - whole[0], whole[3] - whole[1]];
     let exact = [0, 1].map(|i| f64::from((shape.edges[i + 2] - shape.edges[i]) / scale));
@@ -109,74 +100,96 @@ pub(crate) fn vector(
     let fitted = [0, 1].map(|i| f64::from(size[i]) / exact[i]);
     let placed = then(placed, [fitted[0], 0., 0., fitted[1], 0., 0.]);
     let within = [0, 0, size[0], size[1]];
-    // What each node draws in: its map, and the opacity of the groups around it.
+    let ink = |paint: Paint, opacity: f32| -> Result<Option<Ink>, &'static str> {
+        let [set, light, dark] = match paint {
+            Paint::None => return Ok(None),
+            Paint::Current => vector.parts.first().map_or([0; 3], |root| root.current),
+            Paint::Color { light, dark } => [1, light, dark],
+            Paint::System(role) => [2, role.into(), 0],
+            Paint::Row(row) => {
+                let row = usize::from(row);
+                let part = from[row].ok_or("a vector whose part has no colour")?;
+                let part = &vector.parts[part];
+                match record.rows[row].what {
+                    Dynamic::Fill => part.fill,
+                    Dynamic::Stroke => part.stroke,
+                    _ => part.current,
+                }
+            }
+        };
+        let colour = match set {
+            0 => scheme.ink(),
+            1 => [light, dark][scheme as usize],
+            _ => role(light).ok_or("a vector in a colour that the platform does not have")?
+                [scheme as usize],
+        };
+        let [red, green, blue, alpha] = colour.to_be_bytes();
+        let alpha = f32::from(alpha) * opacity;
+        Ok((alpha > 0.).then_some(Ink([red, green, blue], alpha)))
+    };
+    // The fill and the stroke of a shape, where it has them.
+    let inks = |shape: &exact_vector::record::Shape| {
+        let stroke = match shape.width > 0. {
+            true => ink(shape.stroke, shape.stroke_opacity)?,
+            false => None,
+        };
+        Ok::<_, &'static str>([ink(shape.fill, shape.fill_opacity)?, stroke])
+    };
+    // What each node draws in: its map, and the opacity that is left for each fill and stroke.
     let mut nodes: Vec<(Matrix, f32)> = Vec::with_capacity(record.nodes.len());
+    // The fades around the next node, each with the first node after it.
+    let mut open: Vec<(usize, usize)> = vec![];
     for (index, node) in record.nodes.iter().enumerate() {
+        while let Some((_, fade)) = open.pop_if(|(end, _)| *end <= index) {
+            fades[fade].items.end = out.items.len();
+        }
         let (around, opacity) = node
             .parent
             .map_or((placed, 1.), |node| nodes[usize::from(node)]);
         let own = node.transform.map(|matrix| matrix.map(f64::from));
         let matrix = own.map_or(around, |own| then(own, around));
-        let opacity = opacity * node.opacity;
+        let mut opacity = opacity * node.opacity;
+        let faded = (opacity * 255. + 0.5) as u8;
+        if node.opacity < 1. && (1..255).contains(&faded) {
+            // The nodes are in document order, so what is in this one follows it.
+            let after = record.nodes[index + 1..].iter();
+            let inside = after.take_while(|node| node.parent >= Some(index as u16));
+            let inside = 1 + inside.count();
+            let mut parts = 0;
+            for node in &record.nodes[index..index + inside] {
+                if let Some(shape) = &node.shape {
+                    parts += inks(shape)?.iter().flatten().count();
+                }
+            }
+            // Several parts are put together before the opacity applies (SVG 2 §3.6.3).
+            if parts > 1 {
+                let start = out.items.len();
+                open.push((index + inside, fades.len()));
+                fades.push(Fade {
+                    items: start..start,
+                    opacity: faded,
+                    group,
+                });
+                opacity = 1.;
+            }
+        }
         nodes.push((matrix, opacity));
         let Some(shape) = &node.shape else {
-            // What is in a group is put together before its opacity applies (SVG 2 §13.6).
-            let inside = |node: &&exact_vector::record::Node| node.parent == Some(index as u16);
-            if node.opacity < 1. && record.nodes.iter().filter(inside).count() > 1 {
-                return Err("a vector's group with an opacity");
-            }
             continue;
         };
-        let colour = |paint: Paint, own: f32| -> Result<Option<[u8; 4]>, &'static str> {
-            let current = part(vector.site).map_or([0; 3], |part| part.current);
-            let [set, light, dark] = match paint {
-                Paint::None => return Ok(None),
-                Paint::Current => current,
-                Paint::Color { light, dark } => [1, light, dark],
-                Paint::System(_) => [2, 0, 0],
-                Paint::Row(row) => {
-                    let row = record.rows[usize::from(row)];
-                    let part = part(row.site).ok_or("a vector whose part has no colour")?;
-                    match row.what {
-                        Dynamic::Fill => part.fill,
-                        Dynamic::Stroke => part.stroke,
-                        _ => part.current,
-                    }
-                }
-            };
-            let colour = match (set, scheme) {
-                (0, _) => scheme.ink(),
-                (1, Scheme::Light) => light,
-                (1, Scheme::Dark) => dark,
-                _ => return Err("a vector in a platform colour"),
-            };
-            let [red, green, blue, alpha] = colour.to_be_bytes();
-            let alpha = (f32::from(alpha) * own * opacity + 0.5) as u8;
-            Ok((alpha > 0).then_some([red, green, blue, alpha]))
-        };
-        let fill = colour(shape.fill, shape.fill_opacity)?;
-        let stroke = match shape.width > 0. {
-            true => colour(shape.stroke, shape.stroke_opacity)?,
-            false => None,
-        };
-        if opacity < 1. && fill.is_some() && stroke.is_some() {
-            return Err("a vector's filled and stroked shape with an opacity");
+        let [fill, stroke] = inks(shape)?;
+        let fill = fill.map(|ink| (ink, Outline::fill(shape, matrix, within)));
+        let stroke = stroke.map(|ink| (ink, Outline::stroke(shape, matrix, within)));
+        for (Ink([red, green, blue], alpha), outline) in [fill, stroke].into_iter().flatten() {
+            let alpha = (alpha * opacity + 0.5) as u8;
+            if alpha > 0 {
+                let colour = [red, green, blue, alpha];
+                out.push_pieces(outline, [whole[0], whole[1]], group, colour);
+            }
         }
-        let fill = fill.map(|colour| (colour, Outline::fill(shape, matrix, within)));
-        let stroke = stroke.map(|colour| (colour, Outline::stroke(shape, matrix, within)));
-        out.extend(
-            [fill, stroke]
-                .into_iter()
-                .flatten()
-                .map(|(colour, outline)| {
-                    Item::Outlined(Outlined {
-                        outline: Arc::new(outline),
-                        origin: [whole[0], whole[1]],
-                        group,
-                        colour,
-                    })
-                }),
-        );
+    }
+    for (_, fade) in open {
+        fades[fade].items.end = out.items.len();
     }
     Ok(())
 }

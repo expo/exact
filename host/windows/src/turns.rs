@@ -811,6 +811,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             pixels.unwrap_or_default()
         };
+        #[cfg(feature = "tray")]
+        host.settle_panel();
         #[cfg(all(windows, feature = "directwrite"))]
         if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
             labels.ground.presented();

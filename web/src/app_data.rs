@@ -708,8 +708,7 @@ fn app_source(plan: &exact_plan::Plan, name: &str) -> bool {
         && plan.module_named(name).is_none()
 }
 
-/// These fields describe the publication. An update sequence or staging
-/// state still needs an installed delivery host.
+/// A page stays on its published generation. It has no pending native restart.
 pub(crate) fn delivery(
     compiled: &mut exact_plan::Plan,
     manifest: &contract::Manifest,
@@ -742,7 +741,7 @@ pub(crate) fn delivery(
             .map(|field| {
                 let name = compiled.str(compiled.field(field).name);
                 match name {
-                    "version" | "buildNumber" | "production" => metadata.field(name),
+                    "version" | "buildNumber" | "production" | "staged" => metadata.field(name),
                     _ => None,
                 }
             })
@@ -763,7 +762,7 @@ pub(crate) fn delivery(
                 diagnostic::refusal(
                     diagnostic::STATIC,
                     format!("Cannot publish exactDelivery(): {reason}"),
-                    "Read version, buildNumber or production without refreshing the resource",
+                    "Read version, buildNumber, production or staged without refreshing the resource",
                 )
             })?;
     }
