@@ -569,8 +569,8 @@ pub(super) fn lower_ops(
                         }
                     }
                     let filter = i.op == Opcode::Filter;
-                    let query = if filter && !counted && !plan.facts.development {
-                        printer::filter_query(plan, &ops[at + 1..], id as usize, boundary)
+                    let query = if filter && !scope.page && !plan.facts.development {
+                        printer::filter_query(plan, &ops[at + 1..], id as usize, boundary, counted)
                     } else {
                         None
                     };

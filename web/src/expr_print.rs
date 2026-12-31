@@ -467,6 +467,9 @@ pub(super) fn list_callback(
     // A materialized range must keep its original evaluation point.
     if page {
         format!("$each({list},{filter},")
+    } else if counted && filter && query.is_some() {
+        Helper::ActionFind.require(plan);
+        format!("$af($step,{list},")
     } else if counted {
         Helper::ListMap.require(plan);
         let filter = u8::from(filter);
@@ -500,6 +503,7 @@ pub(super) fn filter_query(
     ops: &[Instruction],
     end: usize,
     boundary: usize,
+    counted: bool,
 ) -> Option<(usize, FilterQuery)> {
     let mut ops = ops.iter().take_while(|op| op.pc < boundary);
     while let Some(op) = ops.next() {
@@ -513,6 +517,7 @@ pub(super) fn filter_query(
                 Stdlib::At if at_zero => FilterQuery::First,
                 _ if at_zero => return Option::None,
                 Stdlib::First => FilterQuery::First,
+                _ if counted => return Option::None,
                 Stdlib::IsEmpty => FilterQuery::Empty,
                 Stdlib::Length => {
                     let zero = ops.next()?;
@@ -537,7 +542,10 @@ pub(super) fn filter_query(
             | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal
             | JumpIfFalse | Jump => (),
             Record if plan.type_(TypesId(op.args[0] as u32)).fields.len == 1 => (),
-            LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
+            Call if counted && op.args[0] == Stdlib::Length as u64 => (),
+            LoadDerive if !counted && !crate::derive::read_may_refuse(plan, op.args[0] as u32) => {
+                ()
+            }
             _ => return Option::None,
         }
     }

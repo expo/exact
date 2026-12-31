@@ -140,6 +140,8 @@ helpers! {
     UseKey => "function $uk(k,u){return(k?.length>2?k.slice(0,-1)+',':'[')+'[\"u\",'+u+']]'}",
     RecordUpdate => "function $ru(b,n,...p){const r=b.slice(0,n);for(let i=0;i<p.length;i+=2)r[p[i]]=p[i+1];return r}",
     // Each takes the counter of its turn, charges the steps of one list call and answers as the call does.
+    // The comparison cannot refuse or spend steps. Charge even the rows after the match.
+    ActionFind => "function $af(s,a,f){s(a.length);for(let i=0;i<a.length;i++)if(f(a[i],i))return a[i]}",
     CountedRange => "function $cr(s,a){if(Number.isInteger(a)&&a>=0)s(a);return $range(a)}",
     CountedJoin => "function $cj(s,a,b,l){s(a.length);return $checkedJoin(a,b,l)}",
     CountedSum => "function $cm(s,a){s(a.length);return a.reduce((t,x)=>t+x,0)}",
