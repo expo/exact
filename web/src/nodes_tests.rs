@@ -763,7 +763,9 @@ fn symbol_hook_finds_the_guarded_child_descent() {
     assert!(!guarded.contains("else patch(node,row.children);"));
     nodes::runtime(&plan, &mut guarded).unwrap();
     assert_eq!(
-        guarded.matches("else if(row.attrs['data-symbol'])").count(),
+        guarded
+            .matches("else if(row.attrs['data-symbol']!=null)")
+            .count(),
         1
     );
     assert!(guarded.contains(

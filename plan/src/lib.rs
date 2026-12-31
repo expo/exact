@@ -68,6 +68,8 @@ mod unsettled;
 pub use code_pool::CodeSlice;
 pub use entry::entry_identifier;
 pub use family_name::is_css_family_name;
+#[cfg(exact_functions)]
+pub use functions::{reads_only_arguments, FunctionForm, MAX_FUNCTION_DEPTH};
 pub use refusal::{CodeError, PlanError, MAX_SITE_DEPTH};
 pub use units::Units;
 pub use unsettled::is_literal;
