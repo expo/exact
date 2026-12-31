@@ -684,6 +684,12 @@ pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
     value.const_literal = false;
 }
 
+// Only one print of one expression shares these entries. Its lexical frame
+// stays fixed as the owner moves out. Refusal and list accounting can
+// change during that walk, so each is part of the key.
+pub(super) type Inline =
+    std::cell::RefCell<std::collections::HashMap<(u32, u32, bool, bool), (Entry, bool)>>;
+
 pub(super) fn inline_derive(
     plan: &Plan,
     id: u32,
@@ -696,7 +702,24 @@ pub(super) fn inline_derive(
     if let Some(kind) = scope.proof_kind {
         return super::analysis::proof_read(plan, scope, kind, id, option);
     }
-    let owner = scope.owner(plan, d.owner)?;
+    let mut owner = scope.owner(plan, d.owner)?;
+    let key = (id, owner.shift(), *traps, Helper::ListSteps.needed(plan));
+    if let Some(inline) = &scope.inline {
+        if let Some((value, may_trap)) = inline.borrow().get(&key) {
+            *traps = *may_trap;
+            return Ok(value.clone());
+        }
+    } else if errors.is_none()
+        && scope.budget.is_none()
+        && !scope.alternatives
+        && !plan.facts.derive_cache.get()
+        && scope.derive_callees.is_none()
+        && scope.pending_derives.is_none()
+    {
+        owner.inline = Some(Default::default());
+    }
+    #[cfg(test)]
+    tests::PRINTS.set(tests::PRINTS.get() + 1);
     let mut value = super::lower_checked(plan, d.body, &owner, errors, traps, None)?;
     if scope.string_choices && value.condition_key.is_none() {
         value.condition_key = Some(value.js.clone());
@@ -710,6 +733,12 @@ pub(super) fn inline_derive(
     if Helper::ListSteps.needed(plan) && !d.unsettled {
         value.js = format!("$derive(false,()=>{})", value.js);
         value.const_literal = false;
+    }
+    if let Some(inline) = &scope.inline {
+        // Bound the extra copies even when just one branch grows very large.
+        if value.js.len() <= 64 * 1024 && inline.borrow().len() < 64 {
+            inline.borrow_mut().insert(key, (value.clone(), *traps));
+        }
     }
     Ok(value)
 }
