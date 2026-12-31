@@ -117,3 +117,36 @@ component App:
     assert_eq!(send("forecast", json), (1, shown.clone()));
     assert_eq!(send("forecast", json), (0, shown));
 }
+
+#[test]
+fn a_windowless_reply_saves_the_same_dated_props_as_the_resource() {
+    let plan = contract::compile(
+        r#"type Props = { title: string }
+type Entry = { date: number, props: Props }
+component App:
+  resource widget = nights() as shape Entry[]
+  view:
+    text "{widget.length}"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let js = r#"export async function nights() { return [{date: 2, props: {title: "Sleep"}}]; }"#;
+    let ibc = exact_js_ibex_compile::compile_module("app.ts", js).unwrap();
+    let mut carrier =
+        exact_js_ibex::IbexAppCarrier::from_bytes(&plan, ibc.bytes, Default::default()).unwrap();
+    let exact_engine_api::Reply::Called(Ok(reply)) =
+        carrier.call_reply("nights", &Value::list(vec![]).to_bytes())
+    else {
+        panic!("handler failed")
+    };
+    let save = |bytes: &[u8]| wake_values(&plan, "nights", bytes);
+    assert_eq!(save(&reply).unwrap(), "2 [\"{title:s,}\",[\"Sleep\"]]\n");
+    assert_eq!(save(&Value::list(vec![]).to_bytes()).unwrap(), "");
+    assert!(save(&reply[1..]).is_none());
+    assert!(save(&Value::list(vec![Value::Number(1.)]).to_bytes()).is_none());
+    let Value::List(rows) = Value::from_bytes(&reply).unwrap() else {
+        panic!()
+    };
+    assert!(save(&Value::list(vec![rows[0].clone(); 101]).to_bytes()).is_none());
+}

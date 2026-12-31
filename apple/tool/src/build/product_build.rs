@@ -1166,6 +1166,7 @@ pub(super) fn link(
             &plan,
             app_bytecode.as_deref(),
             own.packages.launches(),
+            &mut registry,
             &mut header,
             &mut sources,
         )?;
