@@ -92,7 +92,7 @@ pub(crate) struct Page {
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
     pub(crate) press_haptic: bool,
-    pub(crate) file_symbol: bool,
+    pub(crate) file_symbol: Option<props::artwork::Retry>,
     pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
@@ -160,9 +160,11 @@ impl Page {
             });
     }
 
-    pub(crate) fn retry_masks(&self) -> bool {
-        (self.inline_press || !self.activation.is_empty())
-            && (self.file_symbol || self.boot.rows.file_mask)
+    pub(crate) fn retry_masks(&self) -> Option<props::artwork::Retry> {
+        if !self.inline_press && self.activation.is_empty() {
+            return None;
+        }
+        self.file_symbol.max(self.boot.rows.file_mask)
     }
 
     pub(crate) fn shift_activation_view(&mut self, prefix: usize) {

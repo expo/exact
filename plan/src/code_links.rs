@@ -20,11 +20,11 @@ pub const FULL_DATES: &str = "// full dates\n";
 /// The units of `formatNumber`'s `"file"`.
 pub const FILE_SIZES: &str = "// file sizes\n";
 
-/// Shared arithmetic in a generated registry or an archive built before its registry.
+/// Shared functions in a generated registry or an archive built before its registry.
 pub const FUNCTIONS: &str = ".with_functions()";
 /// The kinds of the release's own plan, which bound an update that can bring any expression.
 pub const KINDS: &str = ".with_kinds(";
-/// Archive marker for the arithmetic table and opcode.
+/// Archive marker for the function table and opcode.
 pub const FUNCTION_SUFFIX: &str = "+functions";
 
 /// The engine's build input for a plan with a `live` source. Without it a product holds
@@ -78,7 +78,7 @@ pub struct Archive {
     pub paged: bool,
     /// Include the field default table.
     pub defaults: bool,
-    /// Decode compiled arithmetic functions.
+    /// Decode shared function bodies.
     pub functions: bool,
     /// Read live sources again when their inputs change.
     pub live: bool,

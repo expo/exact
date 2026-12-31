@@ -1082,10 +1082,12 @@ with Notes. The suggested name keeps the message number from the
 original conversation. This preview cannot send messages or contact
 a service.
 
-The list keeps stable message numbers across filters. Enable
-`list-seek` and call `scrollIntoView("timeline", key, block="nearest")`
-to bring an offscreen row into view. Use a fixed row height for exact
-placement. The host uses estimates until it measures other rows.
+The list keeps stable message numbers across filters. Call
+`scrollIntoView("timeline", key, block="nearest")` to bring an
+offscreen row into view. A packaged app can do so as it is. An
+executable built for one app needs the feature `list-seek`. Use a
+fixed row height for exact placement. The host uses estimates until
+it measures other rows.
 
 To move keyboard focus to a virtualized row, give its button a
 unique id that matches the string key. Reveal the row first.
