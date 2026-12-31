@@ -94,7 +94,7 @@ export async function imageAlternatives(publish, visit) {
   });
 }
 
-export function symbolTests(publish, visit, build) {
+export function symbolTests(publish, visit, build, suiteBrowser) {
   const literal = 'image "symbol:icon.mark" alt="Mark" width=24 height=24 color="#123456"';
   const counter = `component App:
   state n = 0
@@ -105,6 +105,15 @@ export function symbolTests(publish, visit, build) {
       ${literal}
       button n.toString() press=count
 `;
+  test('a file symbol alone retries its mask in WebKit', async () => {
+    const app = markApp(build, 'file-mask', counter);
+    const host = await suiteBrowser('webkit');
+    try {
+      await visitMark((html, run, answer) => visit(html, run, answer, host), app);
+    } finally {
+      await host.close();
+    }
+  });
   // A large route defers activation until the first input.
   const routed = `routes nav:
   home "/" render=build

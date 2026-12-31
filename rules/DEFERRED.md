@@ -440,7 +440,7 @@ than the beta still needs that reason answered.
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web, including an attached frame
   analyzer during Android recording. The owner released live preview settings,
-  preview frame rate selection and recording capabilities on Android and the web.
+  preview frame rate selection and camera capabilities on iOS, Android and the web.
 
 - **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the
@@ -703,6 +703,7 @@ than the beta still needs that reason answered.
   in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
   ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`). The owner waiver of
   2026-12-23 releases `exact push macos` for signed updates of direct Mac releases.
+  Under the same waiver the owner released an ideal content size for Window → Zoom.
 - **App-owned native views and modules (`LLP 1024`) and Web `<video>` / `<audio>` playback (`LLP 1042`)**
   (owner waiver 2026-12-11): enables app-owned custom hyphenated elements declared in `app.json`
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple

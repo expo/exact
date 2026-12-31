@@ -95,6 +95,7 @@ pub(crate) struct Scope {
     pub turns: bool,
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
+    inline: Option<std::rc::Rc<printer::Inline>>,
     pub(crate) pending_derives: Option<crate::derive::Pending>,
     /// Compiler-owned callee capture used during single-pass derive lowering.
     pub(crate) derive_callees: Option<crate::derive::CalleeMap>,

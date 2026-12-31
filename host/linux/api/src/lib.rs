@@ -346,7 +346,7 @@ fn describe_build(
         streams: streams::names(&json, plan),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
-        images: Images::collect(root, plan)?,
+        images: Images::collect(root, plan, payload.as_ref())?,
         vectors,
         hint_delays: hints::delays(&json, plan)?,
         uniform: json["renderer"] == "uniform",
@@ -455,7 +455,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             );
         }
     }
-    app.images.check(p)?;
+    app.images.check(p, app.payload.as_ref())?;
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
@@ -482,12 +482,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if cfg!(not(feature = "wall-clock")) && clock(app, p) {
         return Err(CLOCK_REPAIR.into());
     }
-    if exact_core_plan::native_tables::plan_uses_transfers(p) {
+    let uses_transfers = exact_core_plan::native_tables::plan_uses_transfers(p);
+    if uses_transfers {
         #[cfg(not(feature = "transfers"))]
         return Err("Linux transfers need a transfer presenter".into());
         #[cfg(feature = "transfers")]
         {
-            if !presenter.transfers() {
+            let ordinary = matches!(presenter, Provider::Transfer | Provider::DataTransfer(_));
+            if !ordinary && (!presenter.query_drops(app) || interactions(p, false).motion) {
                 return Err(transfers::refusal(p).into());
             }
         }
@@ -651,8 +653,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     decorations(p)?;
     videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
-    if presenter.transfers() {
-        transfers::validate(p)?;
+    if uses_transfers {
+        transfers::validate(p, presenter.query_drops(app))?;
     }
     frames::check_moves(p)?;
     if !p.modules.is_empty() && !linked {
@@ -1189,8 +1191,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 #[cfg(feature = "transfers")]
-                if presenter.transfers() && exact_core_plan::native_tables::transfer_property(prop)
-                {
+                if uses_transfers && exact_core_plan::native_tables::transfer_property(prop) {
                     return Ok(());
                 }
                 if prop == BackgroundMaterial {
