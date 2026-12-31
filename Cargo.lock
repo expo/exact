@@ -781,6 +781,7 @@ dependencies = [
  "exact-delivery",
  "exact-diag",
  "exact-engine-api",
+ "exact-engine-carrier",
  "exact-filesystem",
  "exact-forma",
  "exact-grants",
