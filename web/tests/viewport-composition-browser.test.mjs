@@ -68,6 +68,46 @@ component App:
   });
 }, 30000);
 
+test('a pane that closes releases each of its lists', async () => {
+  await publications(`component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        column testId="pane":
+          text "Lists"
+          for side in ["left","right"] key=side:
+            list listStyle="none" virtualized=true height=200 estimated-item-height=40 testId=side:
+              for i in range(100) key=i:
+                row height=40:
+                  text i.toString()
+`, {}, async (page, url) => {
+    await page.addInitScript(() => {
+      const observed = globalThis.observed = new Map(), {observe, disconnect} = ResizeObserver.prototype;
+      ResizeObserver.prototype.observe = function(node, ...rest) {
+        const list = node.closest('[data-testid=left],[data-testid=right]');
+        if (list) observed.set(this, list.dataset.testid);
+        return observe.call(this, node, ...rest);
+      };
+      ResizeObserver.prototype.disconnect = function() { observed.delete(this); return disconnect.call(this); };
+    });
+    await page.goto(url);
+    const watched = () => page.evaluate(() => [...new Set(observed.values())].sort());
+    const toggle = page.getByRole('button', {name:'Toggle'});
+    for (const pass of [1, 2]) {
+      await page.getByTestId('right').getByText('0', {exact:true}).waitFor();
+      expect(await watched(), `open ${pass}`).toEqual(['left', 'right']);
+      await toggle.click();
+      await page.getByTestId('pane').waitFor({state:'detached'});
+      expect(await watched(), `closed ${pass}`).toEqual([]);
+      await toggle.click();
+    }
+  });
+}, 30000);
+
 test('a routed TypeScript read follows a viewport declared after it', async () => {
   const appTs = 'export async function label(width: number, url: string) { return url + " at " + width }';
   await publications(fixture('routed-source'), {}, async (page, url) => {

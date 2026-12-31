@@ -562,7 +562,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let spare = restores.then(|| std::mem::take(&mut pixels));
                 labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
-                forms.tops(&mut labels.tops);
+                forms.paint_fields(host, &mut labels.fields);
                 let mut painted = host.stage_native_layers::<HARDWARE>(
                     pixels,
                     labels,
