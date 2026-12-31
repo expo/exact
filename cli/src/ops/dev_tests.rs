@@ -684,16 +684,20 @@ fn macos_publication_explains_the_last_build_without_running_it() {
 }
 
 #[test]
-fn only_inexpensive_mac_scans_use_the_terminal_tick() {
-    assert_eq!(
-        poll_interval(true, Duration::from_micros(500)).as_millis(),
-        100
-    );
-    assert_eq!(
-        poll_interval(true, Duration::from_millis(2)).as_millis(),
-        300
-    );
-    assert_eq!(poll_interval(false, Duration::ZERO).as_millis(), 300);
+fn inexpensive_web_and_native_scans_use_the_terminal_tick() {
+    for (web, native, expected) in [
+        (true, false, 100),
+        (false, true, 100),
+        (true, true, 100),
+        (false, false, 300),
+    ] {
+        let tick = poll_interval(web, native, Duration::from_millis(1));
+        assert_eq!(tick.as_millis(), expected);
+        assert_eq!(
+            poll_interval(web, native, Duration::from_millis(2)).as_millis(),
+            300
+        );
+    }
 }
 
 #[test]
