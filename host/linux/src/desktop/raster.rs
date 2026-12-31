@@ -264,7 +264,7 @@ fn raster_key<'a>(aliases: &'a HashMap<String, String>, source: &'a str) -> &'a 
 }
 
 /// The source that `row` shows until its own picture is ready, or an empty one.
-fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow) -> &'a str {
+pub(super) fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow) -> &'a str {
     let row = scene.row::<exact_scene::ImageStandIn>(row.node);
     row.map_or("", |(_, source)| source)
 }

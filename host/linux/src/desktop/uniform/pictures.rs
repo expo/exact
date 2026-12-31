@@ -1,11 +1,20 @@
 //! A page's pictures, which the renderer asks for in each size that a box shows them in.
 use super::super::{raster, vector::Graphic};
-use super::{api, uniform, Arc};
+use super::{api, uniform, Arc, ImageNodeRow};
 use gtk4::cairo::{Context, Format, ImageSurface};
 use uniform::Picture;
 
 /// No side of a drawing is made larger than this.
 const WIDEST: f32 = 4096.;
+
+/// What an image names: its picture, and what shows until that is there.
+pub(super) fn sources<'a>(
+    scene: &'a exact_scene::Snapshot,
+    row: &'a ImageNodeRow,
+) -> impl Iterator<Item = &'a str> {
+    let sources = [&*row.source, raster::stand_in(scene, row)];
+    sources.into_iter().filter(|_| row.kind != 2)
+}
 
 /// A picture's file.
 #[derive(Clone)]

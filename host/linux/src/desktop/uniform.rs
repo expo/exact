@@ -124,7 +124,8 @@ impl Painter {
         }
         let scene = &*scene;
         let reader = &mut self.reader;
-        let named = |source: &str| rows.iter().any(|row| row.source == source);
+        let sources = || rows.iter().flat_map(|row| pictures::sources(scene, row));
+        let named = |source: &str| sources().any(|named| named == source);
         self.files.retain(|source, _| {
             let named = named(source);
             if !named {
@@ -132,22 +133,18 @@ impl Painter {
             }
             named
         });
-        for row in rows.iter().filter(|row| row.kind != 2) {
-            let Some((file, size)) = cache.file(&row.source, palette.dark) else {
+        for source in sources() {
+            let Some((file, size)) = cache.file(source, palette.dark) else {
                 continue;
             };
-            if self
-                .files
-                .get(&row.source)
-                .is_some_and(|known| known.is(&file))
-            {
+            if self.files.get(source).is_some_and(|known| known.is(&file)) {
                 continue;
             }
-            self.files.insert(row.source.clone(), file.clone());
+            self.files.insert(source.to_owned(), file.clone());
             match file {
-                File::Still(_) => reader.picture(&row.source, size, file),
+                File::Still(_) => reader.picture(source, size, file),
                 File::Drawing(..) => {
-                    reader.reduced_picture(&row.source, size, [i32::MAX as u32; 2], file)
+                    reader.reduced_picture(source, size, [i32::MAX as u32; 2], file)
                 }
             }
         }

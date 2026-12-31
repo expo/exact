@@ -342,6 +342,28 @@ fn packaged(
 
 #[test]
 #[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn an_image_shows_its_stand_in_while_its_picture_is_away() {
+    let page = r##"component App:
+  view:
+    column width="100%":
+      image "https://127.0.0.1:9/lake.png" placeholder="assets/small.png" alt="" width=77 height=33
+      button aria-label="First" appearance="none" width=101 height=51
+"##;
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 1, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&TEAL).unwrap();
+    writer.finish().unwrap();
+    let name = "uniform::tests::an_image_shows_its_stand_in_while_its_picture_is_away";
+    packaged(name, page, &[("assets/small.png", &file)], async {
+        shows(&window().await, LAST, TEAL).await;
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
 fn a_symbol_of_the_theme_is_in_the_page_too() {
     let page = r##"component App:
   view:
