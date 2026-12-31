@@ -58,6 +58,8 @@ fn a_drawing_names_the_kinds_it_cannot_hold() {
 fn a_drawing_names_the_effect_it_cannot_hold() {
     let moved = "column width=20 height=20 translate=\"4px 0\"";
     assert_eq!(unread(moved), ["a transform"]);
+    let still = "column width=20 height=20 transition=\"translate 1s\"";
+    assert_eq!(unread(still), [""; 0]);
 }
 
 /// The lines of a Markdown text say how each run looks.

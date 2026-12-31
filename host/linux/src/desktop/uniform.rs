@@ -1,18 +1,21 @@
 //! The page as the uniform renderer draws it, behind the window's own controls (LLP 1172.023.007 D18).
 use super::*;
-use exact_core_engine::{CoreEngine, ImageNodeRow};
+use exact_core_engine::{CoreEngine, ImageNodeRow, ReorderPart};
 use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 use uniform::{
-    hovered, Colours, Layer, LayerMemory, Lines, Look, Memory, Picture, Scheme, Shows, Size, State,
-    Use,
+    hovered, Colours, Layer, LayerMemory, Lines, Memory, Picture, Scheme, Shape, Shows, Sight,
+    Size, State, Use,
 };
+pub(super) use uniform::{Look, Other};
 
 mod fonts;
+mod moving;
 #[cfg(all(test, feature = "context-menus"))]
 mod tests;
 mod words;
+use moving::{Brush, Moves, Moving, Parts};
 pub(super) use words::Words;
 
 /// How long nothing is drawn before the memory for the next scroll goes.
@@ -39,14 +42,35 @@ impl uniform::Encoded for File {
     }
 }
 
-/// The page, or a dialog or popover over it.
+/// The page, a dialog or popover over it, or a box that moves in one of them.
 pub(super) struct Sheet {
-    /// The box that this shows, or the whole page, with the colour behind that.
-    part: Result<u32, [u8; 3]>,
+    shows: Part,
     /// Where the box is in the page, in CSS pixels.
     frame: (f32, f32, f32, f32),
     sheet: uniform::Sheet<File>,
 }
+
+/// What a sheet shows.
+enum Part {
+    /// The page, with the colour behind it.
+    Page([u8; 3]),
+    Over(u32),
+    Moving(Moving),
+}
+
+impl Part {
+    /// The box, if it is not the page.
+    fn node(&self) -> Option<u32> {
+        match self {
+            Self::Page(_) => None,
+            Self::Over(node) => Some(*node),
+            Self::Moving(moving) => Some(moving.node),
+        }
+    }
+}
+
+/// Gives the values that nodes have in place of those of the page and of their states.
+pub(super) type Tints = Rc<dyn Fn() -> Vec<Look>>;
 
 /// Makes the page of each scene, on the thread that has the engine.
 pub(super) struct Painter {
@@ -54,6 +78,8 @@ pub(super) struct Painter {
     /// The file that the reader has of each source.
     files: HashMap<String, Arc<Vec<u8>>>,
     scale: f32,
+    /// The boxes with a motion that had tiles of their own, each with its generation.
+    moved: HashSet<(u32, u32)>,
 }
 
 impl Painter {
@@ -66,17 +92,18 @@ impl Painter {
             reader: uniform::Reader::new(vectors, fonts::letter),
             files: HashMap::new(),
             scale: scale.max(1) as f32,
+            moved: HashSet::new(),
         }
     }
 
-    /// The page, and the `dialog` and the popovers that are open.
+    /// The page, the `dialog` and the popovers that are open, and the boxes that move.
     pub fn read(
         &mut self,
         (scene, companion): (
             &exact_scene::Snapshot,
             &exact_core_engine::TerminalCompanion,
         ),
-        (controls, dialog): (&[Control], Option<u32>),
+        (controls, reorder, dialog): (&[Control], &HashMap<u32, ReorderPart>, Option<u32>),
         rows: &[ImageNodeRow],
         cache: &raster::Cache,
         palette: crate::paint::Palette,
@@ -118,27 +145,35 @@ impl Painter {
             of: &colours(scene, companion, palette),
             all: companion.has_colour_scopes(),
         };
-        let known = uniform::Known {
-            layers: &layers,
-            links: &links.collect::<Vec<_>>(),
-            faded: &[],
-            looks: &looks(scene, companion, colours),
-            colours,
-            posed: &[],
-        };
         let pops = |c: &&Control| {
             let popover = c.meta.popover.as_ref();
             popover.is_some_and(|popover| popover.target.is_none())
         };
         let popovers = controls.iter().filter(pops).map(|c| c.target.node);
-        let over = dialog.into_iter().chain(popovers);
+        let over: Vec<u32> = dialog.into_iter().chain(popovers).collect();
+        let looks = looks(scene, (companion, controls), (palette, colours));
+        let page = (scene, companion);
+        let moving = self.moving(page, (controls, reorder), (&layers, &over), &looks);
+        let known = uniform::Known {
+            layers: &layers,
+            moving: &moving.iter().map(|box_| box_.node).collect::<Vec<_>>(),
+            links: &links.collect::<Vec<_>>(),
+            faded: &[],
+            looks: &looks,
+            colours,
+            posed: &[],
+        };
         let [red, green, blue, _] = palette.canvas().to_be_bytes();
-        let parts = std::iter::once(Err([red, green, blue])).chain(over.map(Ok));
-        let read = parts.filter_map(|part| {
+        let parts = std::iter::once(Part::Page([red, green, blue]))
+            .chain(over.into_iter().map(Part::Over))
+            .chain(moving.into_iter().map(Part::Moving));
+        let (reader, scale) = (&mut self.reader, self.scale);
+        let read = parts.filter_map(|shows| {
+            let top = shows.node();
             Some(Sheet {
-                part,
-                frame: part.map_or(Some(Default::default()), |top| scene.window_frame(top))?,
-                sheet: reader.read(scene, part.ok(), &known, scheme, self.scale)?,
+                frame: top.map_or(Some(Default::default()), |top| scene.window_frame(top))?,
+                sheet: reader.read(scene, top, &known, scheme, scale)?,
+                shows,
             })
         });
         read.collect()
@@ -159,11 +194,12 @@ fn colours<'a>(
     }
 }
 
-/// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
+/// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed, and
+/// what the player can give another colour.
 fn looks(
     scene: &exact_scene::Snapshot,
-    companion: &exact_core_engine::TerminalCompanion,
-    colours: Colours,
+    (companion, controls): (&exact_core_engine::TerminalCompanion, &[Control]),
+    (palette, colours): (crate::paint::Palette, Colours),
 ) -> Vec<Look> {
     let held = companion.nodes.iter();
     let held = held.filter_map(|(node, meta)| Some((*node, meta.held.as_deref()?)));
@@ -175,6 +211,16 @@ fn looks(
     });
     let mut looks = hovered(scene, colours);
     looks.extend(held.flat_map(|(state, node, row)| Look::of(scene, state, node, &row, colours)));
+    for c in controls.iter().filter(|c| draws(c)) {
+        let tints = c.motion.as_ref().map_or([false; 2], |m| m.tints());
+        let others = [Other::Background([0; 2]), Other::Ink([0; 2])];
+        let others = others.into_iter().zip(tints).filter(|(_, tints)| *tints);
+        looks.extend(others.map(|(other, _)| Look::played(c.target.node, other)));
+    }
+    if palette.contrast().is_some() {
+        // The system's colours replace the app's in each state too.
+        looks.retain(|look| look.fades().is_some());
+    }
     looks.sort_by_key(|look| look.node);
     looks
 }
@@ -311,7 +357,7 @@ impl Shared {
 }
 
 glib::wrapper! {
-    /// Shows the tiles of the page, or of a dialog or popover.
+    /// Shows the tiles of the page, or of a dialog or popover, and those of what moves in it.
     pub(super) struct Stage(ObjectSubclass<StageData>)
         @extends Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
@@ -334,6 +380,15 @@ pub(super) struct StageData {
     elements: RefCell<HashMap<u32, Element>>,
     /// Whether one of them can have another state than the page was drawn for.
     turned: Cell<bool>,
+    /// The states that they were in,
+    states: RefCell<Vec<(State, u32)>>,
+    /// and what the player gave boxes.
+    played: RefCell<Vec<Look>>,
+    tints: RefCell<Option<Tints>>,
+    parts: RefCell<Parts>,
+    /// What looks after each layout whether to draw again, while something can move or change colour.
+    follows: Cell<bool>,
+    told: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
 }
 
 /// A widget that has an element's states, and what tells of them.
@@ -408,11 +463,27 @@ impl ObjectSubclass for StageData {
             scrollers: RefCell::default(),
             elements: RefCell::default(),
             turned: Cell::default(),
+            states: RefCell::default(),
+            played: RefCell::default(),
+            tints: RefCell::default(),
+            parts: RefCell::default(),
+            follows: Cell::default(),
+            told: RefCell::default(),
         }
     }
 }
 impl ObjectImpl for StageData {}
 impl WidgetImpl for StageData {
+    fn realize(&self) {
+        self.parent_realize();
+        self.follow();
+    }
+
+    fn unrealize(&self) {
+        self.unfollow();
+        self.parent_unrealize();
+    }
+
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
         let shared = self.shared.borrow().clone();
         let drawn = {
@@ -437,7 +508,7 @@ impl WidgetImpl for StageData {
             }
             Err(why) => {
                 eprintln!("The uniform renderer stopped: {why}");
-                shared.replace(Err(why));
+                drop(shared.replace(Err(why)));
                 self.obj().queue_draw();
             }
         }
@@ -462,6 +533,58 @@ impl StageData {
         snapshot.append_layout(&layout, &stage.color());
     }
 
+    /// Looks after each layout, once the player has moved the widgets, whether to draw again.
+    fn follow(&self) {
+        let stage = self.obj();
+        let Some(clock) = stage.frame_clock().filter(|_| self.follows.get()) else {
+            return self.unfollow();
+        };
+        if self.told.borrow().is_some() {
+            return;
+        }
+        let weak = stage.downgrade();
+        let told = clock.connect_local("layout", true, move |_| {
+            let stage = weak.upgrade()?;
+            let (this, played) = (stage.imp(), stage.imp().tinted());
+            let states = this.states.borrow();
+            if *this.played.borrow() != played || this.parts.borrow().moved(&states, &played) {
+                stage.queue_draw();
+            }
+            None
+        });
+        self.told.replace(Some((clock, told)));
+    }
+
+    fn unfollow(&self) {
+        if let Some((clock, told)) = self.told.take() {
+            clock.disconnect(told);
+        }
+    }
+
+    fn tinted(&self) -> Vec<Look> {
+        let tints = self.tints.borrow();
+        tints.as_ref().map_or(vec![], |tints| tints())
+    }
+
+    /// Shows the box of a widget by itself, if it has tiles of its own.
+    fn alone(&self, snapshot: &gtk4::Snapshot, widget: &Widget, scale: f32) -> bool {
+        let parts = self.parts.borrow();
+        let shared = self.shared.borrow().clone();
+        let mut shared = shared.borrow_mut();
+        let (Some(part), Ok(shared)) = (parts.of(widget), &mut *shared) else {
+            return false;
+        };
+        let mut brush = Brush {
+            shared,
+            parts: &parts,
+            states: &self.states.borrow(),
+            played: &self.played.borrow(),
+            scale,
+        };
+        brush.alone(snapshot, part, native::hollowed(widget));
+        true
+    }
+
     /// Whether to draw again for the next refresh.
     fn draw(&self, shared: &mut Shared, snapshot: &gtk4::Snapshot) -> Result<bool, String> {
         let (stage, surface) = (self.obj(), self.surface.get());
@@ -479,53 +602,106 @@ impl StageData {
             [port.hadjustment(), port.vadjustment()]
                 .map(|axis| (axis.value() * scale).round() as i32)
         };
+        let mut parts = self.parts.borrow_mut();
+        parts.release(&mut shared.view);
+        let surfaces = || std::iter::once(surface).chain(parts.surfaces());
         for (node, port) in &*self.scrollers.borrow() {
             if let Some(port) = port.upgrade() {
-                shared.view.scroll(surface, *node, at(&port).map(|by| -by));
+                let by = at(&port).map(|by| -by);
+                surfaces().for_each(|surface| shared.view.scroll(surface, *node, by));
             }
         }
-        if self.turned.take() {
+        let played = self.tinted();
+        if self.turned.take() || *self.played.borrow() != played {
             let elements = self.elements.borrow();
             let states = elements
                 .iter()
                 .flat_map(|(node, element)| element.states().map(|state| (state, *node)));
-            shared.view.turn(surface, states.collect())?;
+            let states: Vec<_> = states.collect();
+            for surface in surfaces() {
+                shared.view.turn(surface, states.clone(), &played)?;
+            }
+            self.states.replace(states);
+            self.played.replace(played);
         }
         let place = self.place.get();
         let place = place.map(|side| (f64::from(side) * scale).round() as i32);
         let corner = self.page.upgrade().map_or(place, |page| at(&page));
-        let ground = self.ground.get();
-        let busy = shared.view.refresh(surface, size, corner, ground)?;
+        let (ground, scale) = (self.ground.get(), scale as f32);
+        let mut sights = vec![Sight {
+            of: surface,
+            size,
+            corner,
+            ground,
+            shows: true,
+            whole: false,
+        }];
+        parts.sights(&stage, &mut shared.view, scale, &mut sights);
+        let busy = shared.view.refresh(&sights)?;
         shared.forget();
-        let scale = scale as f32;
-        let rect = |[left, top, right, bottom]: [i32; 4]| {
-            let [x, y, to_x, to_y] = [left, top, right, bottom].map(|edge| edge as f32 / scale);
-            graphene::Rect::new(x, y, to_x - x, to_y - y)
-        };
         if let Some(ground) = ground {
-            let whole = rect([0, 0, size.width as i32, size.height as i32]);
+            let whole = rect([0, 0, size.width as i32, size.height as i32], scale);
             snapshot.append_color(&colour(ground), &whole);
         }
         snapshot.save();
         let back = corner.map(|by| -by as f32 / scale);
         snapshot.translate(&graphene::Point::new(back[0], back[1]));
-        for layer in shared.view.layers(surface).to_vec() {
-            show(snapshot, &layer, rect, scale, |tile| shared.texture(tile));
-        }
+        let mut brush = Brush {
+            shared,
+            parts: &parts,
+            states: &self.states.borrow(),
+            played: &self.played.borrow(),
+            scale,
+        };
+        brush.draw(snapshot, surface, false);
         snapshot.restore();
         Ok(busy)
     }
 }
 
-fn show(
-    snapshot: &gtk4::Snapshot,
-    layer: &Layer,
-    rect: impl Fn([i32; 4]) -> graphene::Rect,
-    scale: f32,
-    mut texture: impl FnMut(uniform::Handle<uniform::TextureView>) -> Option<gdk::Texture>,
-) {
-    let clip = rect(layer.clip);
-    if let Some(shape) = &layer.round {
+/// A picture of a widget with what its stage draws for it. A box that has tiles of its own is alone in it,
+/// and another one has the page behind it.
+pub(super) fn image(widget: &Widget) -> Option<gdk::Paintable> {
+    use graphene::{Point, Rect, Size};
+    let mut around = std::iter::successors(widget.parent(), |widget| widget.parent());
+    let stage = around.find_map(|widget| {
+        let mut children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+        children.find_map(|child| child.downcast::<Stage>().ok())
+    })?;
+    let native = widget.native()?;
+    let scale = native.surface()?.scale() as f32;
+    let [wide, high] = [widget.width(), widget.height()].map(|side| side as f32);
+    let snapshot = gtk4::Snapshot::new();
+    snapshot.scale(scale, scale);
+    if !stage.imp().alone(&snapshot, widget, scale) {
+        let at = stage.compute_point(widget, &Point::zero())?;
+        snapshot.push_clip(&Rect::new(0., 0., wide, high));
+        snapshot.translate(&at);
+        let page = gtk4::WidgetPaintable::new(Some(&stage)).current_image();
+        page.snapshot(&snapshot, stage.width().into(), stage.height().into());
+        snapshot.translate(&Point::new(-at.x(), -at.y()));
+        snapshot.pop();
+    }
+    let own = gtk4::WidgetPaintable::new(Some(widget)).current_image();
+    own.snapshot(&snapshot, wide.into(), high.into());
+    let node = snapshot.to_node()?;
+    // The tiles are drawn again when the page changes, so this is a copy.
+    let whole = node.bounds().round_extents();
+    let texture = native.renderer()?.render_texture(node, Some(&whole));
+    let copy = gtk4::Snapshot::new();
+    copy.append_texture(&texture, &whole.scale(1. / scale, 1. / scale));
+    copy.to_paintable(Some(&Size::new(wide, high)))
+}
+
+/// The CSS pixels of device pixels.
+fn rect(edges: [i32; 4], scale: f32) -> graphene::Rect {
+    let [x, y, to_x, to_y] = edges.map(|edge| edge as f32 / scale);
+    graphene::Rect::new(x, y, to_x - x, to_y - y)
+}
+
+/// Cuts what comes after this in the snapshot, and gives how often to pop that.
+fn cut(snapshot: &gtk4::Snapshot, clip: [i32; 4], round: Option<&Shape>, scale: f32) -> usize {
+    if let Some(shape) = round {
         let [left, top, right, bottom] = shape.edges.map(|edge| edge / scale);
         let bounds = graphene::Rect::new(left, top, right - left, bottom - top);
         let corner = |at: usize| {
@@ -535,11 +711,21 @@ fn show(
         let round = gsk::RoundedRect::new(bounds, corner(0), corner(1), corner(2), corner(3));
         snapshot.push_rounded_clip(&round);
     }
-    snapshot.push_clip(&clip);
+    snapshot.push_clip(&rect(clip, scale));
+    1 + usize::from(round.is_some())
+}
+
+fn show(
+    snapshot: &gtk4::Snapshot,
+    layer: &Layer,
+    scale: f32,
+    mut texture: impl FnMut(uniform::Handle<uniform::TextureView>) -> Option<gdk::Texture>,
+) {
+    let cuts = cut(snapshot, layer.clip, layer.round.as_ref(), scale);
     for tile in &layer.tiles {
         let [left, top] = layer.offset;
         let [x, y, to_x, to_y] = tile.edges;
-        let bounds = rect([x + left, y + top, to_x + left, to_y + top]);
+        let bounds = rect([x + left, y + top, to_x + left, to_y + top], scale);
         match tile.shows {
             Shows::Colour(rgb) => snapshot.append_color(&colour(rgb), &bounds),
             Shows::Drawn(view) => {
@@ -549,10 +735,7 @@ fn show(
             }
         }
     }
-    snapshot.pop();
-    if layer.round.is_some() {
-        snapshot.pop();
-    }
+    (0..cuts).for_each(|_| snapshot.pop());
 }
 
 fn texture(memory: &Memory) -> Result<gdk::Texture, String> {
@@ -628,20 +811,40 @@ impl Stage {
         }
     }
 
-    fn show(&self, sheet: Sheet) {
+    /// Shows a sheet with the boxes that move in it. `widget` gives those of the elements.
+    fn show(&self, sheet: Sheet, moving: Vec<Moves>, widget: impl Fn(u32) -> Option<Widget>) {
         let stage = self.imp();
-        stage.ground.set(sheet.part.err());
         let (x, y, width, height) = sheet.frame;
-        if sheet.part.is_ok() {
-            stage.place.set([x, y]);
-            self.set_size_request(width.ceil() as i32, height.ceil() as i32);
+        match sheet.shows {
+            Part::Page(ground) => stage.ground.set(Some(ground)),
+            _ => {
+                stage.place.set([x, y]);
+                self.set_size_request(width.ceil() as i32, height.ceil() as i32);
+            }
         }
+        let sheets = std::iter::once(&sheet.sheet).chain(moving.iter().map(|(.., sheet)| sheet));
+        let changes: Vec<_> = sheets.flat_map(|sheet| &sheet.page.changes).collect();
+        let tints = changes
+            .iter()
+            .any(|change| change.look.state == State::Played);
+        let states = changes
+            .iter()
+            .filter(|change| change.look.state != State::Played);
+        let mut elements: Vec<_> = states.map(|change| change.look.element).collect();
+        let played = stage.tinted();
+        let mut parts = stage.parts.borrow_mut();
         if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {
-            match shared.view.show(stage.surface.get(), sheet.sheet) {
+            match shared.view.show(stage.surface.get(), sheet.sheet, &played) {
                 Ok(()) => stage.shows.set(true),
                 Err(why) => eprintln!("The uniform renderer cannot show the page: {why}"),
             }
+            parts.take(&mut shared.view, moving, &widget, (self, &played));
         }
+        elements.extend(parts.elements());
+        self.elements(elements, widget);
+        stage.played.replace(played);
+        stage.follows.set(tints || !parts.is_empty());
+        stage.follow();
         self.queue_draw();
     }
 
@@ -660,17 +863,17 @@ impl Stage {
     }
 
     /// Takes the widgets of the elements whose states change the page.
-    fn elements(&self, sheet: &Sheet, widget: impl Fn(u32) -> Option<Widget>) {
+    fn elements(&self, changing: Vec<u32>, widget: impl Fn(u32) -> Option<Widget>) {
         let mut elements = self.imp().elements.borrow_mut();
         let mut before = std::mem::take(&mut *elements);
-        for change in &sheet.sheet.page.changes {
-            if elements.contains_key(&change.look.element) {
+        for node in changing {
+            if elements.contains_key(&node) {
                 continue;
             }
-            let Some(widget) = widget(change.look.element) else {
+            let Some(widget) = widget(node) else {
                 continue;
             };
-            let old = before.remove(&change.look.element);
+            let old = before.remove(&node);
             let element = match old {
                 Some(old) if old.widget.upgrade().as_ref() == Some(&widget) => old,
                 old => {
@@ -678,7 +881,7 @@ impl Stage {
                     Element::of(&widget, self)
                 }
             };
-            elements.insert(change.look.element, element);
+            elements.insert(node, element);
         }
         before.into_values().for_each(Element::close);
         self.imp().turned.set(!elements.is_empty());
@@ -690,6 +893,7 @@ impl Stage {
             element.close();
         }
         if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {
+            stage.parts.borrow_mut().close(&mut shared.view);
             shared.view.close(stage.surface.get());
             shared.forget();
         }
@@ -707,7 +911,9 @@ pub(super) struct Stages {
 }
 
 impl Stages {
-    pub fn new(page: Stage) -> Self {
+    /// `tints` gives what the window's player plays, if it has one.
+    pub fn new(page: Stage, tints: Option<Tints>) -> Self {
+        page.imp().tints.replace(tints);
         Self {
             page,
             over: Default::default(),
@@ -739,32 +945,60 @@ impl Stages {
         }
     }
 
-    /// Shows each sheet, those over the page in the widgets that `around` gives for their boxes.
-    /// `widget` gives those of the elements.
-    pub fn present<'a>(
+    /// Shows each sheet, those over the page in the widgets of their boxes, and in `card` that of the
+    /// dialog.
+    pub fn present(
         &self,
         sheets: Vec<Sheet>,
-        widget: impl Fn(u32) -> Option<Widget>,
-        around: impl Fn(u32) -> Option<Fixed>,
-        ports: impl Iterator<Item = (u32, &'a ScrolledWindow)> + Clone,
+        (dialog, card): (Option<u32>, &native::DialogSlot),
+        shown: &HashMap<Target, Native>,
     ) {
+        let ports = shown.iter();
+        let ports = ports.filter_map(|(t, n)| Some((t.node, &n.scroll.as_ref()?.window)));
+        let widget = |node: u32| {
+            let (_, native) = shown.iter().find(|(target, _)| target.node == node)?;
+            Some(native.widget.clone())
+        };
+        let around = |node: u32| match dialog == Some(node) {
+            true => Some(card.popup().clone()),
+            false => widget(node)?.downcast().ok(),
+        };
         let mut over = self.over.borrow_mut();
         over.retain(|node, stage| {
-            let open = sheets.iter().any(|sheet| sheet.part == Ok(*node));
+            let mut sheets = sheets.iter();
+            let open = sheets.any(|it| matches!(it.shows, Part::Over(open) if open == *node));
             let open = open && stage.parent() == around(*node).map(|around| around.upcast());
             if !open {
                 stage.close();
             }
             open
         });
+        let (mut own, mut moving) = (vec![], vec![]);
         for sheet in sheets {
-            let stage = match sheet.part {
-                Err(_) => &self.page,
-                Ok(node) => {
+            let Sheet {
+                shows,
+                frame,
+                sheet,
+            } = sheet;
+            match shows {
+                Part::Moving(it) => moving.push((it, frame, sheet)),
+                shows => own.push(Sheet {
+                    shows,
+                    frame,
+                    sheet,
+                }),
+            }
+        }
+        for sheet in own {
+            let node = sheet.shows.node();
+            let stage = match node {
+                None => &self.page,
+                Some(node) => {
                     let Some(around) = around(node) else { continue };
                     over.entry(node).or_insert_with(|| {
-                        let shared = self.page.imp().shared.borrow().clone();
-                        let stage = Stage::on(shared);
+                        let page = self.page.imp();
+                        let stage = Stage::on(page.shared.borrow().clone());
+                        stage.imp().tints.replace(page.tints.borrow().clone());
                         around.put(&stage, 0., 0.);
                         // Behind what takes the input.
                         stage.insert_before(&around, around.first_child().as_ref());
@@ -773,8 +1007,8 @@ impl Stages {
                 }
             };
             stage.scrollers(ports.clone());
-            stage.elements(&sheet, &widget);
-            stage.show(sheet);
+            let inside = moving.extract_if(.., |(it, ..)| it.within == node);
+            stage.show(sheet, inside.collect(), widget);
         }
     }
 }

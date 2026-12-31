@@ -1,6 +1,9 @@
 //! What a window of the desktop shows, against its widgets.
 use super::{
-    super::layers::tests::{in_window, Hand},
+    super::{
+        layers::tests::{in_app, in_window, Hand},
+        native, start, LaunchUrl,
+    },
     Words,
 };
 use gtk4::{gdk, glib, graphene, prelude::*, ScrolledWindow, Widget, Window};
@@ -28,15 +31,20 @@ const PAGE: &str = r##"component App:
 
 /// Every pixel of a window that has drawn, as red, green, blue and opacity, and how many are in a row.
 fn pixels(window: &Window) -> Option<(Vec<u8>, usize)> {
-    let (width, height) = (window.width() as f32, window.height() as f32);
+    let shown = gtk4::WidgetPaintable::new(Some(window));
+    rendered(window, &shown, (window.width(), window.height()))
+}
+
+/// The same of a picture of this size.
+fn rendered(
+    window: &Window,
+    picture: &impl IsA<gdk::Paintable>,
+    (width, height): (i32, i32),
+) -> Option<(Vec<u8>, usize)> {
     let snapshot = gtk4::Snapshot::new();
-    gtk4::WidgetPaintable::new(Some(window)).snapshot(
-        snapshot.upcast_ref::<gdk::Snapshot>(),
-        width.into(),
-        height.into(),
-    );
+    picture.snapshot(&snapshot, width.into(), height.into());
     let node = snapshot.to_node()?;
-    let whole = graphene::Rect::new(0., 0., width, height);
+    let whole = graphene::Rect::new(0., 0., width as f32, height as f32);
     let texture = window
         .renderer()
         .unwrap()
@@ -84,11 +92,13 @@ fn misplaced(window: &Window, size: (i32, i32), colour: [u8; 3]) -> Option<Strin
         let at = (y as usize * row + x as usize) * 4;
         inside && pixels.get(at..at + 3) == Some(&colour)
     };
-    let (left, top) = (bounds.x(), bounds.y());
-    let (right, bottom) = (left + bounds.width() - 1., top + bounds.height() - 1.);
+    // The first and the last whole pixels, and the first one beyond.
+    let (left, top) = (bounds.x().ceil(), bounds.y().ceil());
+    let (across, down) = (bounds.x() + bounds.width(), bounds.y() + bounds.height());
+    let (right, bottom) = (across.floor() - 1., down.floor() - 1.);
     let corners = [(left, top), (right, top), (left, bottom), (right, bottom)];
     let inside = corners.iter().all(|(x, y)| at(*x, *y));
-    let around = [(left, bottom + 1.), (right + 1., top)];
+    let around = [(left, down.ceil()), (across.ceil(), top)];
     let alone = around.iter().all(|(x, y)| !at(*x, *y));
     let around = std::iter::successors(scroller(&widget), |s| scroller(&s.parent()?));
     let scrolled: Vec<_> = around.map(|s| s.vadjustment().value()).collect();
@@ -240,6 +250,147 @@ fn a_widgets_states_change_the_page() {
         }
         std::process::exit(0);
     });
+}
+
+const MOVING: &str = r##"keyframes slide:
+  from translate="0 0"
+  to translate="60px 0"
+keyframes leave:
+  from translate="0 0"
+  to translate="0 40px"
+style key:
+  background-color="#5856d6"
+  transition="scale 80ms linear"
+  :active:
+    scale=0.5
+
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column width="100%" background-color="#ffffff":
+      button aria-label="First" press=flip appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      row width=300 height=70 margin-bottom=12 flex-shrink=0:
+        box width=80 height=44 flex-shrink=0 background-color="#b4361e" translate=(on ? "20px 10px" : "0 0") rotate=(on ? "90deg" : "0deg") transition="translate 90ms linear, rotate 90ms linear":
+          box width=30 height=20 margin=5 background-color="#1c7a3c"
+          box width=22 height=12 background-color="#101010" translate="50px -10px"
+        box width=82 height=40 flex-shrink=0 margin-left=30 background-color="#0a62d6" animation="slide 90ms linear both"
+      row width=300 height=60 flex-shrink=0:
+        box width=60 height=41 flex-shrink=0 background-color="#000000" opacity=(on ? 0.5 : 1) transition="opacity 90ms linear"
+        box width=61 height=41 flex-shrink=0 background-color=(on ? "#0f766e" : "#fde68a") transition="background-color 90ms linear"
+        box width=62 height=41 flex-shrink=0 background-color="#7c2d12" visibility=(on ? "hidden" : "visible"):
+          box width=20 height=21 margin=5 background-color="#f0abfc" visibility="visible"
+        if !on:
+          box width=63 height=41 flex-shrink=0 background-color="#a16207" -exact-exit-animation="leave 400ms linear both"
+      scroll height=150 width=301 flex-shrink=0 background-color="#e5e7eb":
+        column position="sticky" top=0 width=90 height=31 flex-shrink=0 background-color="#be185d"
+        for i in [1, 2, 3, 4, 5, 6, 7, 8, 9] key=i:
+          box width=(110 + i) height=42 flex-shrink=0 background-color="#94a3b8"
+      box position="fixed" left=310 top=5 width=33 height=34 background-color="#4d7c0f"
+      column height=900 flex-shrink=0
+"##;
+
+/// The colour in the middle of the box of this size.
+fn inside(window: &Window, size: (i32, i32)) -> Option<[u8; 3]> {
+    let bounds = sized(window, size)?.compute_bounds(window)?;
+    let (pixels, row) = pixels(window)?;
+    let [x, y] = [bounds.x() + bounds.width() / 2., bounds.y() + 5.].map(|side| side as usize);
+    pixels[(y * row + x) * 4..][..3].try_into().ok()
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn what_moves_takes_its_drawing_along() {
+    let name = "uniform::tests::what_moves_takes_its_drawing_along";
+    let hand = async {
+        const RED: [u8; 3] = [0xb4, 0x36, 0x1e];
+        const GREEN: [u8; 3] = [0x1c, 0x7a, 0x3c];
+        const PINK: [u8; 3] = [0xbe, 0x18, 0x5d];
+        let next = || glib::timeout_future(Duration::from_millis(4));
+        let window = window().await;
+        let first = shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+        shows(&window, (80, 44), RED).await;
+        // Its keyframes end 60 pixels from its place.
+        let slid = sized(&window, (82, 40)).unwrap();
+        while slid.compute_bounds(&window).unwrap().x() < 170. {
+            next().await;
+        }
+        shows(&window, (82, 40), ROW).await;
+        shows(&window, (63, 41), [0xa1, 0x62, 0x07]).await;
+
+        first.set_state_flags(gtk4::StateFlags::ACTIVE, false);
+        while first.compute_bounds(&window).unwrap().width() > 51. {
+            next().await;
+        }
+        shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+        first.unset_state_flags(gtk4::StateFlags::ACTIVE);
+
+        first.activate();
+        let leaving = sized(&window, (63, 41)).unwrap();
+        let (mut mixed, mut left) = (0, 0);
+        while leaving.root().is_some() {
+            let tint = inside(&window, (61, 41)).unwrap();
+            mixed += usize::from(![TEAL, [0xfd, 0xe6, 0x8a]].contains(&tint));
+            let down = |w: &Widget| w.compute_bounds(&window).unwrap().y();
+            let moved = down(&leaving) - down(&sized(&window, (60, 41)).unwrap());
+            let gone = misplaced(&window, (63, 41), [0xa1, 0x62, 0x07]);
+            left += usize::from(moved > 2. && gone.is_none());
+            next().await;
+        }
+        assert!(mixed > 0 && left > 0, "{mixed} mixed, {left} left");
+        // The exit is over, and nothing shows it.
+        while inside(&window, (61, 41)) != Some(TEAL) {
+            next().await;
+        }
+        let turned = shows(&window, (80, 44), RED).await;
+        let bounds = turned.compute_bounds(&window).unwrap();
+        assert_eq!((bounds.width(), bounds.height()), (44., 80.));
+        shows(&window, (30, 20), GREEN).await;
+        // The picture of a box that is dragged stands by itself, and has not turned.
+        let (all, across) = rendered(&window, &native::image(&turned), (80, 44)).unwrap();
+        let at = |x: usize, y: usize| &all[(y * across + x) * 4..][..4];
+        assert_eq!([at(79, 43), at(6, 6)].map(|at| &at[..3]), [&RED, &GREEN]);
+        let row = sized(&window, (111, 42)).unwrap();
+        let (all, _) = rendered(&window, &native::image(&row), (111, 42)).unwrap();
+        assert_eq!(all[..4], [0x94, 0xa3, 0xb8, 255]);
+        shows(&window, (22, 12), [0x10; 3]).await;
+        let faded = inside(&window, (60, 41)).unwrap();
+        assert!(faded.iter().all(|part| part.abs_diff(127) < 3), "{faded:?}");
+        // A hidden box still has what shows in it.
+        shows(&window, (20, 21), [0xf0, 0xab, 0xfc]).await;
+        let hidden = sized(&window, (62, 41)).unwrap();
+        let bounds = hidden.compute_bounds(&window).unwrap();
+        let (all, across) = pixels(&window).unwrap();
+        let at = (bounds.y() as usize + 30) * across + bounds.x() as usize + 40;
+        assert_eq!(all[at * 4..][..3], [255; 3]);
+
+        let head = shows(&window, (90, 31), PINK).await;
+        let list = scroller(&head).unwrap().vadjustment();
+        list.set_value(97.);
+        shows(&window, (90, 31), PINK).await;
+        let fixed = shows(&window, (33, 34), [0x4d, 0x7c, 0x0f]).await;
+        let before = fixed.compute_bounds(&window).unwrap();
+        let page = scroller(&scroller(&head).unwrap().parent().unwrap()).unwrap();
+        page.vadjustment().set_value(60.);
+        shows(&window, (90, 31), PINK).await;
+        shows(&window, (33, 34), [0x4d, 0x7c, 0x0f]).await;
+        assert_eq!(fixed.compute_bounds(&window).unwrap(), before);
+
+        // What was hidden comes back.
+        first.activate();
+        shows(&window, (80, 44), RED).await;
+        while inside(&window, (62, 41)) != Some([0x7c, 0x2d, 0x12]) {
+            next().await;
+        }
+        std::process::exit(0);
+    };
+    in_app(
+        name,
+        contract::compile(MOVING).unwrap(),
+        hand,
+        |app, plan| start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
+    );
 }
 
 #[test]

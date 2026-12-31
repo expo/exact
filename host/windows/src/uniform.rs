@@ -282,6 +282,7 @@ impl Uniform {
         looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
             layers: &layers,
+            moving: &[],
             links: &made.links,
             faded: &faded,
             looks: &looks,

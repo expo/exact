@@ -671,10 +671,23 @@ fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
         ),
         (layered(s, node), "a radial gradient or one over another"),
         (s.row::<Material>(node).is_some(), "a material"),
-        (!own && s.row::<Transform>(node).is_some(), "a transform"),
+        (
+            !own && s.row::<Transform>(node).is_some_and(|(row, _)| moved(row)),
+            "a transform",
+        ),
     ]
     .into_iter()
     .find_map(|(shown, what)| shown.then_some(what))
+}
+
+/// Whether a box is elsewhere than the layout puts it. The row of one that is not says how it goes there.
+#[cfg(exact_native)]
+fn moved(row: &exact_scene::Transform) -> bool {
+    let by = [row.tx, row.ty, row.tx_pct, row.ty_pct, row.tz, row.angle];
+    let moved = by != [0.; 6] || [row.scale, row.scale_y] != [1.; 2] || row.continuous != 0;
+    #[cfg(exact_box_transforms)]
+    let moved = moved || row.has_list != 0;
+    moved
 }
 
 #[cfg(exact_native)]

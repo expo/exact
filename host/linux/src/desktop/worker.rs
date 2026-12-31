@@ -807,7 +807,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 let sheets = {
                     let dialog = dialog.as_ref().map(|modal| modal.target.node);
                     let page = (scene, surface.view.companion);
-                    painter.read(page, (&controls, dialog), rows, &cache, palette)
+                    painter.read(page, (&controls, &parts, dialog), rows, &cache, palette)
                 };
                 if grouped == Some(lines::Rows::Computed) {
                     drawn_lines = lines;
