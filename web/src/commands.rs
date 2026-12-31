@@ -1104,7 +1104,9 @@ pub(crate) fn wire(
             ] {
                 row = select_template(&row, choice, taken);
             }
-            script.push_str(&crate::list_window::turned(row, across));
+            let row = crate::list_window::turned(row, across);
+            let leftward = crate::list_window::leftward(plan);
+            script.push_str(&crate::list_window::mirrored(row, leftward));
             script.push_str("return seek;})();\n");
         }
         if selection.reveal_end {

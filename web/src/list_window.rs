@@ -34,6 +34,8 @@ pub(crate) struct Window {
     pub document: bool,
     /// The rows follow each other from left to right.
     pub across: bool,
+    /// The strip can run from right to left.
+    leftward: bool,
     pub measured: bool,
     /// Each item is as wide as the list.
     pub share: bool,
@@ -368,6 +370,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     // Document ports already account for padding via the rail bounding rect.
     let padded =
         !document && (has_style(node, padding) || across && has_style(node, PaddingInlineStart));
+    let leftward = across && lists::can_run_left(plan, id);
+    let padded = padded || leftward && has_style(node, PaddingRight);
     if document {
         (one_of(node, Display, &["block"])
             && one_of(node, MaxHeight, &["none"])
@@ -536,6 +540,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         port,
         document,
         across,
+        leftward,
         measured: fixed.is_none(),
         share,
         snap,
@@ -810,10 +815,51 @@ const ACROSS: &[(&str, &str)] = &[
     ("within=top-rect.top", "within=top-rect[state.edge]"),
 ];
 
+/// The words of a page with a strip that count from its left edge, where one can start at the right.
+const LEFTWARD: &[(&str, &str)] = &[
+    ("{at:'scrollTop'", "{turn:1,at:'scrollTop'"),
+    ("across:true,at:'scrollLeft'", "across:true,turn:1,at:(Object.defineProperty(node,'_start',{configurable:true,get:()=>state.turn*node.scrollLeft||0,set:x=>{node.scrollLeft=state.turn*x;}}),'_start')"),
+    ("scrollTarget.addEventListener('scroll',", "if(state.across)windowTurns(state,signal);scrollTarget.addEventListener('scroll',"),
+    ("const {rail,port,slots,next:rows,rowAt,offsetAt}=state;", "const {rail,port,slots,next:rows,rowAt,offsetAt}=state;if(state.across)windowTurn(state);"),
+    ("(port===node?node:window).scrollTo({[state.edge]:", "windowTo(state,port===node?node:window,{at:"),
+    ("node.scrollTo({[state.edge]:", "windowTo(state,node,{at:"),
+    ("port.scrollTo({[state.edge]:", "windowTo(state,port,{at:"),
+    ("window.scrollTo({[state.edge]:", "windowTo(state,window,{at:"),
+    // The browser clamps the offset when the direction changes. The reader did not move there.
+    ("function windowMoved(state){", "function windowMoved(state){if(state.across)windowTurn(state);"),
+    (";left:'", ";inset-inline-start:'"),
+    ("state.across?'paddingLeft'", "state.across?'paddingInlineStart'"),
+    ("node.getBoundingClientRect()[state.edge]+(state.across?node.clientLeft:", "state.turn*node.getBoundingClientRect()[state.edge]+(state.across?state.turn<0?node.offsetWidth-node.clientWidth-node.clientLeft:node.clientLeft:"),
+    ("||rect[state.edge]>=bottom||rect[state.far]<=top", "||state.turn*rect[state.edge]>=bottom||state.turn*rect[state.far]<=top"),
+    ("within=top-rect[state.edge]", "within=top-state.turn*rect[state.edge]"),
+    // The arguments of a script's own scroll are the browser's.
+    ("state.to=left+(name==='scrollBy'?node.scrollLeft:0)", "state.to=state.turn*(left+(name==='scrollBy'?node.scrollLeft:0))"),
+    ("state.offset=node.scrollLeft-", "state.offset=node[state.at]-"),
+    // Chromium moves a running smooth scroll by what the content grows at its left. So the content
+    // keeps its width until the scroll rests. A browser without `scrollend` never reports that.
+    ("if(!force&&total<before&&(state.scrolling||state.pressed))return;", "if(!force&&(state.turn<0&&state.glide||(total<before||state.turn<0&&'onscrollend' in node)&&(state.scrolling||state.pressed)))return;"),
+    ("if(at<0||still>(left<1?2:9)){", "if(at<0||still>(left<1?2:9)){if(state.turn<0){state.glide=null;state.publish(state.offsetAt(state.next.length),true);if(at>=0&&left<1&&Math.abs(aim()-y)>=1)go('instant');state.queue();}"),
+    // A keyed reveal.
+    ("const x=port.scrollLeft-(state.inset??0)-port.getBoundingClientRect().left-port.clientLeft;", "const {turn,edge,far}=state,[before,after]=turn<0?['Right','Left']:['Left','Right'],x=port[state.at]-(state.inset??0)-turn*port.getBoundingClientRect()[edge]-(turn<0?port.offsetWidth-port.clientWidth-port.clientLeft:port.clientLeft);"),
+    ("x+box.left-px(own.scrollMarginLeft)-px(outer.scrollPaddingLeft)", "x+turn*box[edge]-px(own['scrollMargin'+before])-px(outer['scrollPadding'+before])"),
+    ("x+box.right+px(own.scrollMarginRight)+px(outer.scrollPaddingRight)", "x+turn*box[far]+px(own['scrollMargin'+after])+px(outer['scrollPadding'+after])"),
+    ("[[port,offsetAt(at),0]]", "[[port,state.turn*offsetAt(at),0]]"),
+];
+
 /// The script for a page with a strip, which can hold vertical lists too.
 pub(crate) fn turned(source: String, across: bool) -> String {
-    let turn = |source: String, (from, to): &(&str, &str)| source.replace(from, to);
     let table = if across { ACROSS } else { &[] };
+    replaced(source, table)
+}
+
+/// The script for a page where a strip can run from right to left.
+pub(crate) fn mirrored(source: String, leftward: bool) -> String {
+    let table = if leftward { LEFTWARD } else { &[] };
+    replaced(source, table)
+}
+
+fn replaced(source: String, table: &[(&str, &str)]) -> String {
+    let turn = |source: String, (from, to): &(&str, &str)| source.replace(from, to);
     table.iter().fold(source, turn)
 }
 
@@ -968,6 +1014,10 @@ pub(crate) fn glides(plan: &Plan) -> bool {
 
 pub(crate) fn across(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.across)
+}
+
+pub(crate) fn leftward(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.leftward)
 }
 
 pub(crate) fn padded(plan: &Plan) -> bool {
@@ -1126,6 +1176,7 @@ window_flags! {
     measured_element => window.measured && !window.document,
     padded => window.padded,
     pub across => window.across,
+    pub leftward => window.leftward,
     shares => window.share,
     pub snaps => window.snap.is_some(),
     pins => window.pins,

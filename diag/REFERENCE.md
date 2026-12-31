@@ -2333,7 +2333,7 @@ Its record:
     [build.android-refused] local/scan -> reader.aar!/proguard.txt: unsupported Android library contribution. Use a library without consumer shrinker rules.
   local/scan -> reader.aar!/AndroidManifest.xml: missing approval for android.permission.CAMERA. Approve it in app.json android.permissions or use a library without it.
     lost      No new Android APK was published.
-    fix       Retry after resolving the build errors: exact build android --json [a step to complete]
+    fix       Do what the message says, then build again: exact build android --json [a step to complete]
     doc       diag/REFERENCE.md#build.android-refused
 
 It has no machine-applicable fix: its fixes are steps to complete.

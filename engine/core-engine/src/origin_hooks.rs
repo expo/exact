@@ -366,14 +366,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         slot(inner).or_else(|| slot(node))
     }
 
-    /// The padding edge of an element in its border box. Native widgets take their borders from the
-    /// styles, so the scene of their window has no paint to read.
+    /// The padding edge of an element in its border box. Read the style when the presenter
+    /// owns the painted snapshot or a native widget draws the border.
     fn padding_edge(
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
     ) -> [f64; 2] {
-        if cfg!(feature = "placed-boxes") {
+        if cfg!(any(feature = "placed-boxes", feature = "windows-cursor")) {
             let id = view.numbers.resolve(&session.reader(), node);
             let row = id.and_then(|id| session.core().reader_extended(id));
             let [top, _, _, left] = row.map_or([0; 4], |row| row.border.widths);

@@ -411,6 +411,10 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "Remove `-exact-symbol-scale`",
         ),
         (
+            "box -exact-animation-start-time=500",
+            "Remove `-exact-animation-start-time`",
+        ),
+        (
             r#"image "symbol:star" -exact-symbol-variable-value-mode="draw""#,
             "Remove `-exact-symbol-variable-value-mode`",
         ),
@@ -1395,6 +1399,20 @@ fn cursor_needs_a_window_target() {
         ),
         ([true; 2], true)
     );
+}
+
+#[test]
+fn only_the_pointer_form_of_hover_needs_the_standard_program() {
+    for (arg, runner) in [
+        ("", Runner::Plain),
+        (", e: HoverEvent", Runner::Plain),
+        (", e: PointerEvent", Runner::Standard),
+    ] {
+        let page = plan(&format!(
+            "component App:\n  state on = false\n  action over(inside: bool{arg}):\n    on = inside\n  view:\n    box width=80 height=80 hover=over\n"
+        ));
+        assert_eq!(admit(&page, &App::default()).unwrap(), runner);
+    }
 }
 
 #[test]
