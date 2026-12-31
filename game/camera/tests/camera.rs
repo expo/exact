@@ -1230,10 +1230,17 @@ fn frame_clamps_zoom_limits_and_smooths_to_rest() {
     move_hero(&mut sim, hero, Vec3::ZERO);
     sim.step(1);
 
-    let mut rig = Frame::new::<Focus>(Lens::orthographic(20.0))
+    let mut rig = Frame::new::<Focus>(Lens::orthographic(20.0).with_half_depth(5000.))
         .limits(6.0, 40.0)
         .half_life(4.0);
     let c0 = rig.step(&sim.world(), &full_tick(0, size)).camera;
+    assert!(matches!(
+        c0.lens,
+        Lens::Orthographic {
+            half_depth: 5000.,
+            ..
+        }
+    ));
     assert!(matches!(c0.lens, Lens::Orthographic { height, .. } if (height - 6.0).abs() < 1e-4));
 
     sim.edit(|w| {

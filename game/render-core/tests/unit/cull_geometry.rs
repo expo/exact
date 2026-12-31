@@ -189,3 +189,48 @@ fn a_subnormal_clip_coefficient_keeps_the_cell() {
         "the ordinary side plane still rejects"
     );
 }
+
+#[test]
+fn half_depth_keeps_tilted_ground_and_clips_at_both_planes() {
+    use crate::ViewMath;
+    use exact_game_core::{math::Vec2, Camera, Lens};
+    use std::f32::consts::{FRAC_PI_3, FRAC_PI_4};
+
+    let pitch = Quat::from_axis_angle(Vec3::X, FRAC_PI_3);
+    let yaw = Quat::from_axis_angle(Vec3::Z, FRAC_PI_4);
+    for (rotation, height, point) in [
+        (pitch, 2000., Vec3::new(0., 1900., 0.)),
+        (yaw * pitch, 5868.6606, Vec3::new(-1600., 1600., 0.)),
+        (yaw * pitch, 5868.6606, Vec3::new(1600., -1600., 0.)),
+    ] {
+        let pose = Pose {
+            rotation,
+            ..Pose::IDENTITY
+        };
+        let project = |lens| {
+            ViewMath::of(&Camera::new(pose, lens), [1920, 1080])
+                .project(point)
+                .unwrap()
+        };
+        let lens = Lens::orthographic(height);
+        let [x, y, z] = project(lens);
+        let [u, v, d] = project(lens.with_half_depth(5000.));
+        assert_eq!([x, y], [u, v]);
+        assert!(!(0.0..=1.0).contains(&z));
+        assert!((0.0..=1.0).contains(&d));
+        assert!((d - (0.5 + (z - 0.5) / 5.)).abs() < 1e-6);
+    }
+
+    let lens = Lens::orthographic(10.).with_shift(Vec2::new(0.25, -0.5));
+    let before = Camera::new(Pose::IDENTITY, lens);
+    let now = Camera::new(Pose::IDENTITY, lens.with_half_depth(5000.));
+    let view = ViewMath::new::<0>(&now, Some(&before), [800, 600], 0.5);
+    let planes = Planes::new(view.matrix());
+    for z in [-3001., -2999., 2999., 3001.] {
+        let p = Vec3::Z * z;
+        let [x, y, d] = view.project(p).unwrap();
+        assert_eq!([x, y], [500., 450.]);
+        assert!((d - (0.5 + z / 6000.)).abs() < 1e-6);
+        assert_eq!(planes.outside(Box3 { lo: p, hi: p }), z.abs() > 3000.);
+    }
+}
