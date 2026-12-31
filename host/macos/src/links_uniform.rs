@@ -18,8 +18,10 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool, _ scales: Bool)" =>
             "UniformPages.of(host)?.state(.held, node, on, scales: scales)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";
-        @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> () -> Void" =>
-            ["{ uniformStill(host, view) }"], "{}";
+        @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView, _ node: UInt32? = nil, _ scale: CGFloat? = nil) -> () -> Void" =>
+            ["{ uniformStill(host, view, node, scale) }"], "{}";
+        @MainActor "drawnMacUniform(_ host: SessionView, _ node: UInt32, _ size: CGSize) -> NSBitmapImageRep?" =>
+            ["{ uniformStill(host, node, size, nil, whole: true) }"], "nil";
     }
     if !selected.uniform {
         swift.push_str(
@@ -36,7 +38,18 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
             "UniformPages.of(host)?.give(source, image)";
     }
     hooks! { swift, selected.uniform && selected.archive_plan.images;
-        @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
+        @MainActor "offerMacPicture(_ view: NSView, _ host: SessionView)" => "(view as? SceneImageView)?.givePicture(to: host)";
+    }
+    if selected.uniform && selected.archive_plan.image_fade {
+        swift.push_str(
+            r#"@MainActor func fadesDrawing(_ view: SceneImageView, _ seconds: Float) -> Bool {
+  let above = sequence(first: view as NSView, next: \.superview).lazy
+  let host = above.compactMap { $0 as? SessionView }.first
+  host.flatMap(UniformPages.of)?.arrives(view.nodeId, in: seconds)
+  return true
+}
+"#,
+        );
     }
     hooks! { swift, selected.uniform && selected.scroll;
         @MainActor "uniformScroller(_ view: NSView) -> (NSView, NSView)?" =>

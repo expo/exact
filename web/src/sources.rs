@@ -16,6 +16,9 @@ mod failure_reads;
 pub(crate) use failure_reads::{engine_words, failures, has_messages, misfit, Failures};
 #[path = "sources_pages.rs"]
 mod pages;
+#[path = "sources_reset.rs"]
+mod resets;
+pub(crate) use resets::{mark_reset, may_reset, resets_rows};
 #[path = "sources_platform.rs"]
 mod platform_sources;
 #[path = "sources_requests.rs"]
@@ -408,13 +411,15 @@ pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> 
         format!("$pointer({value},{})", quote(pointer))
     }
 }
-const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',object:'an object',undefined:'undefined'})[typeof v]||'a '+typeof v}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
+const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',object:'an object',undefined:'undefined'})[typeof v]||'a '+typeof v}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}";
+const RECORD: &str = "function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
 const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
     let pointer = pick(has_pointers(plan), POINTER);
     let requests = pick(request_helpers(plan), REQUEST_HELPERS);
-    format!("{HELPERS}{pointer}{requests}")
+    let record = pick(has_record(plan), RECORD);
+    format!("{HELPERS}{record}{pointer}{requests}")
 }
 
 const APPLY_FAILURE: &str = "apply({failure:['error',turn.error.message,'']})();";
@@ -914,7 +919,7 @@ pub(crate) fn wire(
         runtime = share_answers(plan, runtime, !asked.is_empty())?;
     }
     runtime = before_scenes(plan, runtime, !asked.is_empty())?;
-    runtime = hear_resets(plan, runtime)?;
+    runtime = resets::hear_resets(plan, runtime)?;
     if !extended {
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
@@ -950,32 +955,6 @@ pub(crate) fn drops_answers(plan: &Plan) -> bool {
         && (crate::admission::auth::declared(plan)
             || !plan.route_guards.is_empty()
             || plan.router.is_some() && crate::routes::operations(plan).reset)
-}
-
-/// Let a page drop its answers when another tab calls `reset`, since they can be the last person's.
-/// The other tab may still tell its server of the sign-out. An answer that is asked for now is
-/// therefore not stored, and the fence asks for the sources of the guards (`note_answers`).
-fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
-    let (mut first, guards) = (String::new(), guard_sources(plan));
-    for (index, row) in plan.resources.iter().enumerate() {
-        let other =
-            exact_plan::host_owned_source(plan.str(row.source)) || guards.contains(&(index as u32));
-        if !other && !platform(plan, row) && !crate::world::resource(plan, row) {
-            first += &format!("{index}:{},", resource(plan, &family_member(plan, row)?)?);
-        }
-    }
-    if first.is_empty() || plan.facts.route_options.fresh.is_none() {
-        return Ok(runtime);
-    }
-    let source = include_str!("reset-answers.js").replace("/*first*/", &first);
-    let source = source.replace("/*gates*/", gate_call(&runtime));
-    let source = select_template(&source, "drops", drops_answers(plan));
-    // The first accepted turn has shown the answers that the page started from.
-    runtime.after(
-        "function release(){",
-        "if(!$started){$started=true;queueMicrotask($hearReset);}",
-    )?;
-    Ok(runtime + &crate::events::compact_script(&source))
 }
 
 /// The call that asks what the turn needs.
@@ -1040,7 +1019,11 @@ fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<Str
     let source = select_template(&source, "fixed", !fixed.is_empty());
     let source = select_template(&source, "keyed", keyed(plan));
     let source = select_template(&source, "stream", crate::live_replies::reads_current(plan));
-    let source = select_template(&source, "client", plan.facts.app_module.client.is_some());
+    let source = select_template(
+        &source,
+        "client",
+        plan.facts.app_module.client.is_some() || esm::script_streams(plan),
+    );
     let source = select_template(&source, "drops", drops_answers(plan));
     let source = source
         .replace("/*peers*/", &peers)

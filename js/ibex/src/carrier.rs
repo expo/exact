@@ -41,6 +41,12 @@ pub(crate) struct InstallHttp {
     pub(crate) fetches: bool,
     /// The store and the `secret.keep` lines that reach it.
     keeps: Option<(crate::capsec_secrets::Bind, Vec<String>)>,
+    /// Direct functions (`exact:app`) and tables (`exact:table`) shared with compiled app code.
+    #[cfg(feature = "direct")]
+    pub(crate) direct: Option<(
+        Option<crate::capsec_direct::Mint>,
+        Option<crate::capsec_direct::Mint>,
+    )>,
 }
 
 impl InstallHttp {
@@ -78,7 +84,7 @@ type LocalAllowedMap = BTreeMap<String, (String, Option<Shape>, Shape)>;
 
 /// Session-owned precompiled `.ibc` carrier answering typed [`Plan`] app calls.
 pub struct IbexAppCarrier {
-    plan: Plan,
+    plan: exact_plan::input::PlanRef,
     pub(crate) bytecode: Rc<CompiledModule>,
     sources: BTreeMap<String, SourceSpec>,
     engine: IbexEngine,
@@ -182,6 +188,15 @@ impl IbexAppCarrier {
 
     /// Open a carrier from a decoded [`Plan`] and precompiled `ibc_bytes`.
     pub fn from_plan(plan: Plan, ibc_bytes: Vec<u8>, config: EngineConfig) -> Result<Self, String> {
+        Self::from_shared_plan(plan.into(), ibc_bytes, config)
+    }
+
+    /// Bind a fresh runtime to the same immutable plan as its window.
+    pub fn from_shared_plan(
+        plan: exact_plan::input::PlanRef,
+        ibc_bytes: Vec<u8>,
+        config: EngineConfig,
+    ) -> Result<Self, String> {
         crate::check_profile(&ibc_bytes, Some(&config)).map_err(|e| e.to_string())?;
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
@@ -448,6 +463,8 @@ impl IbexAppCarrier {
             resolver = resolver.with_gated_http(transport, gate.armed.clone());
         }
         #[cfg(feature = "direct")]
+        let actor_direct = direct_mints.clone();
+        #[cfg(feature = "direct")]
         if let Some((app_mint, table_mint)) = direct_mints {
             if let Some(mint) = app_mint {
                 resolver = resolver.with_direct_app(mint);
@@ -489,6 +506,8 @@ impl IbexAppCarrier {
             stateless: Box::new(install),
             fetches,
             keeps,
+            #[cfg(feature = "direct")]
+            direct: actor_direct,
         }));
         Ok(())
     }

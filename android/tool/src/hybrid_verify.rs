@@ -16,7 +16,7 @@ mod collection;
 pub(crate) mod delivery;
 mod identity;
 pub(crate) mod jni;
-mod manifest;
+pub(crate) mod manifest;
 pub(crate) mod native;
 mod options;
 pub(crate) mod sounds;
@@ -37,8 +37,8 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, GrantSpec, Target};
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, check_vulkan, component_tree, library_background_tree, rtl_locale, rtl_tree,
-    television_tree, xml_file, PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
+    check_cleartext, check_vulkan, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
+    PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
 pub(crate) use options::{app_config, app_manifest, resolve_expectations, HybridExpectation};
 pub use options::{minimum_sdk, parse_verify_hybrid_args, HybridVerifyOptions};
@@ -246,12 +246,12 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
     native::check_stage(stage, receipt.as_deref(), |name, _| {
         sdk.dynamic_section(&stage.join(name), &format!("read {name} dynamic section"))
     })?;
-    jni::product(
-        &plan,
-        false,
-        &dex,
-        &dynamic_symbols(&sdk, &stage.join(HYBRID_LIB))?,
-    )
+    let hybrid_lib = if stage.join(HYBRID_LIB).is_file() {
+        stage.join(HYBRID_LIB)
+    } else {
+        stage.join("lib/armeabi-v7a/libexact_android.so")
+    };
+    jni::product(&plan, false, &dex, &dynamic_symbols(&sdk, &hybrid_lib)?)
 }
 
 fn descriptor_entry(
@@ -1161,7 +1161,13 @@ fn verify_folder(
         &dex_classes,
         &android_dynsym,
     )?;
-    collection::check(records.as_deref(), raw_plan, &dex_classes, &android_dynsym)?;
+    collection::check(
+        records.as_deref(),
+        raw_plan,
+        &dex_classes,
+        &android_dynsym,
+        options.all_features,
+    )?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {
@@ -1410,18 +1416,12 @@ fn verify_folder(
     } else {
         tree
     };
-    let lib_bg = dex_classes.contains("exact.android.LibraryBackgroundService");
-    if let (Some(manifest), Some(app)) = (&expected.manifest, &options.app_dir) {
-        let expected_bg = crate::app_code::present(app)
-            && exact_library_build::services_need(app, &manifest.json).background;
-        reject_if!(lib_bg != expected_bg =>
-            "LibraryBackgroundService in DEX disagrees with compiled app-code background tasks. Rebuild the APK.");
-    }
-    let tree = if lib_bg {
-        library_background_tree(&tree)?
-    } else {
-        tree
-    };
+    let tree = app_code::check_services(
+        tree,
+        &dex_classes,
+        expected.manifest.as_ref().map(|manifest| &manifest.json),
+        options.app_dir.as_deref(),
+    )?;
     let tree = if rtl_locale(&decoded_plan) {
         rtl_tree(&tree)?
     } else {

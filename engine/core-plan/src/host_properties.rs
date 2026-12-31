@@ -168,7 +168,11 @@ pub fn declares_text_language(plan: &Plan) -> bool {
 
 /// Whether an element has a setting that a screen reader takes beside its name and description.
 pub fn access_options(plan: &Plan) -> bool {
-    input_labels(plan) || activation_point(plan) || button_value(plan)
+    input_labels(plan)
+        || drop_points(plan)
+        || drag_points(plan)
+        || activation_point(plan)
+        || button_value(plan)
 }
 
 /// Whether a keyed list offers a named subset to VoiceOver.
@@ -195,18 +199,29 @@ pub fn button_value(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityValue)
 }
 
+/// Whether an element names drag sources for VoiceOver.
+pub fn drag_points(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDragPoints)
+}
+
+/// Whether an element names drag destinations for VoiceOver.
+pub fn drop_points(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDropPoints)
+}
+
 /// Whether an element says where VoiceOver's touch starts.
 pub fn activation_point(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
 }
 
-/// A bottom bar is a literal declaration. Computed margins belong to the port.
+/// On a scroll port the inset sets margins. On a sibling it names the
+/// port, even when the chosen ID depends on a component argument.
 pub fn has_bottom_bar(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.is_prop(crate::vocab::PropId::ScrollContentInset)
-            && b.direct_text(plan)
-                .and_then(exact_schema::safe_area::bottom_bar)
-                .is_some()
+    use crate::vocab::{NodeType, PropId};
+    plan.nodes.iter().any(|node| {
+        node.node_type != NodeType::ScrollView as u8
+            && node.node_type != NodeType::List as u8
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::ScrollContentInset))
     })
 }
 

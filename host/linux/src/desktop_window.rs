@@ -1,3 +1,7 @@
+/// Whether a program linked for an app plays motion, whatever kind of program it is.
+#[allow(dead_code)]
+const LINKED_MOTION: bool = cfg!(feature = "uniform");
+
 #[derive(Default)]
 struct Options {
     #[cfg(feature = "notifications")]
@@ -104,6 +108,12 @@ impl Options {
         }
     }
 
+    #[allow(dead_code)]
+    fn linked_motion(mut self, plan: &exact_plan::Plan) -> Self {
+        self.motion::<LINKED_MOTION>(plan);
+        self
+    }
+
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);
@@ -180,6 +190,19 @@ fn window(
     #[cfg(feature = "tray")]
     if let Some(spec) = &mut options.tray {
         spec.launches = options.entry.launches();
+        spec.hidden = options.entry.at_login();
     }
     glib::MainContext::default().block_on(session(name, options, launch))
+}
+
+impl WindowState {
+    fn set_background(&self, pixels: Vec<u8>, size: (u32, u32)) -> Result<(), String> {
+        #[cfg(feature = "world-trial")]
+        if let Some(output) = &self.game_output {
+            return output.paint(&self.ground, pixels, size);
+        }
+        let node = Ground::background(pixels, size);
+        self.ground.imp().node.replace(Some(node));
+        Ok(())
+    }
 }

@@ -19,7 +19,7 @@ use std::{
 const EARLIER: usize = 16;
 
 pub(crate) struct Player {
-    motion: Motion,
+    pub(crate) motion: Motion,
     /// Milliseconds since the window opened.
     clock: Box<dyn Fn() -> f64>,
     /// The time of the last sample.
@@ -48,7 +48,12 @@ impl Player {
     /// Nothing for a page in which nothing plays. Its boxes rest where [`Host::pose`] says.
     pub fn of(plan: &exact_plan::Plan) -> Result<Option<Box<Self>>, String> {
         let plays = |b: exact_plan::BindingsRow| {
-            let listed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
+            if b.is_style(StyleId::Visibility) {
+                return true;
+            }
+            let listed = b.is_style(StyleId::Transition)
+                || b.is_style(StyleId::Animation)
+                || b.is_style(StyleId::ExitAnimation);
             let fixed = || literal_value(plan, &b);
             listed && fixed().is_none_or(|v| transition_text(&v) != Some("none"))
         };
@@ -85,6 +90,7 @@ impl Player {
     }
 
     /// Whether nothing plays, nor will without something new.
+    #[cfg(feature = "uniform")]
     pub fn rests(&self) -> bool {
         self.change.is_none()
     }
@@ -157,7 +163,7 @@ impl Player {
     /// frame then differs. A layout pixel is `density` pixels of the window.
     pub fn follow<C: Sources>(
         &mut self,
-        host: &Host<C>,
+        host: &mut Host<C>,
         density: (f32, f32),
         timed: bool,
     ) -> Result<bool, String> {
@@ -170,6 +176,7 @@ impl Player {
         self.at = now;
         self.motion.advance(now)?;
         let moved = self.motion.follow(host, density)?;
+        self.motion.apply_visibility(host);
         self.change = self.motion.next_change();
         Ok(moved)
     }

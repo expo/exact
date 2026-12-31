@@ -64,6 +64,7 @@ pub(super) const ANY: &[StyleId] = {
         ScrollMarginBottom,
         ScrollMarginLeft,
         ScrollSnapAlign,
+        ScrollSnapStop,
         BackgroundColor,
         Opacity,
         Scale,
@@ -74,8 +75,10 @@ pub(super) const ANY: &[StyleId] = {
         RotateAxis,
         Transform,
         TransformOrigin,
+        Visibility,
         Transition,
         Animation,
+        ExitAnimation,
         BorderWidthTop,
         BorderWidthRight,
         BorderWidthBottom,
@@ -382,16 +385,27 @@ impl Report<'_> {
             };
             return self.lists(b, site, |text| transition(text, on, changes));
         }
-        if style == StyleId::Animation {
+        if matches!(style, StyleId::Animation | StyleId::ExitAnimation) {
             if let AdmissionSite::NodeBinding(id, _) = site {
                 let node = self.plan.node(id);
                 let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
-                if self.moved.contains(&id) && self.run(on, &around) {
-                    return self.refuse("Windows cannot move inline text. Put `animation` on the box around the paragraph.".into(), Some(site));
+                let moves = self.moved.get(&id).is_some_and(|m| match style {
+                    StyleId::ExitAnimation => m.exit,
+                    _ => m.animation,
+                });
+                if moves
+                    && style == StyleId::ExitAnimation
+                    && node_bindings(self.plan, &node)
+                        .any(|b| b.is_prop(exact_schema::PropId::Popover))
+                {
+                    return self.refuse(format!("Windows lifts a popover out of its container. Remove `{name}` from the popover or put it on a box inside it."), Some(site));
+                }
+                if moves && self.run(on, &around) {
+                    return self.refuse(format!("Windows cannot move inline text. Put `{name}` on the box around the paragraph."), Some(site));
                 }
             }
             let plan = self.plan;
-            return self.lists(b, site, |text| animation(plan, text, on));
+            return self.lists(b, site, |text| animation(plan, text, on, style));
         }
         if style == StyleId::FontFamily {
             // A name the page computes can be any installed font.
@@ -434,6 +448,9 @@ impl Report<'_> {
 }
 
 fn css(style: StyleId) -> String {
+    if style == StyleId::ExitAnimation {
+        return "-exact-exit-animation".into();
+    }
     let mut out = String::new();
     for ch in format!("{style:?}").chars() {
         if ch.is_ascii_uppercase() && !out.is_empty() {
@@ -446,6 +463,7 @@ fn css(style: StyleId) -> String {
 
 /// What a window shows between two values, beside a `transform` list.
 const PLAYED: &[Property] = &[
+    Property::Visibility,
     Property::Opacity,
     Property::Translate,
     Property::Scale,
@@ -481,27 +499,32 @@ fn transition(list: &str, on: NodeType, changes: impl Fn(StyleId) -> bool) -> Op
         return Some(unplayed("transition"));
     }
     let name = exact_linux_api::unplayed(&list, PLAYED, changes)?;
-    Some(format!("Windows plays no transition of `{name}`. Name the properties to animate: `opacity`, `translate`, `scale`, `rotate`, `transform` or `background-color`."))
+    Some(format!("Windows plays no transition of `{name}`. Name the properties to animate: `visibility`, `opacity`, `translate`, `scale`, `rotate`, `transform` or `background-color`."))
 }
 
 /// Why a window would not play an animation.
-fn animation(plan: &Plan, list: &str, on: NodeType) -> Option<String> {
+fn animation(plan: &Plan, list: &str, on: NodeType, style: StyleId) -> Option<String> {
     let Some(list) = named_animations(plan, list) else {
-        return Some(format!("Windows cannot read the `animation` `{list}`."));
+        return Some(format!(
+            "Windows cannot read `{}` set to `{list}`. Use a keyframes rule defined in the app.",
+            css(style)
+        ));
     };
     if list.0.is_empty() {
         return None;
     }
-    if on == NodeType::TextInput {
+    // The check for native controls inside a departing box includes the box itself.
+    let live = style == StyleId::Animation;
+    if live && on == NodeType::TextInput {
         return Some(unplayed("animation"));
     }
     list.0.iter().find_map(|animation| {
         let mut named = animation.keyframes.properties().into_iter();
-        if on == NodeType::WebView && named.clone().any(|p| p == Property::Opacity) {
+        if live && on == NodeType::WebView && named.clone().any(|p| p == Property::Opacity) {
             return Some("Windows plays no keyframes of `opacity` on an `iframe`, whose web view is a window over the page. Remove `animation` from it.".into());
         }
         let name = named.find(|p| !PLAYED.contains(p))?.name();
-        Some(format!("Windows plays no keyframes of `{name}`. Remove it from the keyframes `{}`. They can set `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color`.", animation.name))
+        Some(format!("Windows plays no keyframes of `{name}`. Remove it from the keyframes `{}`. They can set `visibility`, `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color`.", animation.name))
     })
 }
 
@@ -531,23 +554,106 @@ pub(super) fn fades_card(plan: &Plan, dialog: &NodesRow) -> bool {
     plays && !(!colors.is_empty() && colors.iter().all(shown))
 }
 
-/// Whether the keyframes of an element, or a press on it, can move it, turn it or change its size.
-pub(super) fn moves(plan: &Plan, node: &NodesRow) -> bool {
+/// A state alone can require a picture. Each animation also needs its own diagnostic.
+#[derive(Default)]
+pub(super) struct Moves {
+    pub exit: bool,
+    animation: bool,
+}
+
+pub(super) fn moves(plan: &Plan, node: &NodesRow) -> Option<Moves> {
     use Property::{Rotate, Scale, Translate};
-    let mut found = node_bindings(plan, node).any(|b| b.is_style(StyleId::PressScale));
-    for b in node_bindings(plan, node).filter(|b| b.is_style(StyleId::Animation)) {
+    let mut found = Moves::default();
+    for b in node_bindings(plan, node)
+        .filter(|b| b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+    {
         binding_closed_values(plan, &b, |value| {
             let list = named_animations(plan, transition_text(&value)?)?;
-            found |= list.0.iter().any(|a| {
+            if b.is_style(StyleId::ExitAnimation) && !list.0.is_empty() {
+                found.exit = true;
+            } else if list.0.iter().any(|a| {
                 a.keyframes.transforms().next().is_some()
                     || (a.keyframes.properties().iter())
                         .any(|p| matches!(p, Rotate | Scale | Translate))
-            });
+            }) {
+                found.animation = true;
+            }
             Some(())
         });
     }
-    found
+    (found.animation
+        || found.exit
+        || node_bindings(plan, node).any(|b| b.is_style(StyleId::PressScale)))
+    .then_some(found)
 }
 
 const FONT: &str =
     "Windows draws the families that the app declares with `font`, and the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with a declared family, `system-ui` or `sans-serif`.";
+
+impl Report<'_> {
+    /// A Windows editor or system menu has its own window. The page painter
+    /// cannot hide it by leaving its parent out of the frame.
+    pub(super) fn visibility(&mut self) {
+        use exact_core_plan::visibility::{declaration, independent_children};
+        use exact_plan::NodesId;
+        use exact_schema::PropId;
+        let p = self.plan;
+        let mut owners = std::collections::BTreeSet::new();
+        for (i, node) in p.nodes.iter().enumerate() {
+            let hides = |b: BindingsRow| {
+                if declaration(&b) {
+                    return true;
+                }
+                if !b.is_style(StyleId::Animation) {
+                    return false;
+                }
+                let other = |v| {
+                    let list = named_animations(p, transition_text(&v)?)?;
+                    (!list
+                        .0
+                        .iter()
+                        .any(|a| a.keyframes.properties().contains(&Property::Visibility)))
+                    .then_some(())
+                };
+                binding_closed_values(p, &b, other).is_none()
+            };
+            if node_bindings(p, &node).any(hides) {
+                owners.insert(NodesId(i as u32));
+            }
+        }
+        if owners.is_empty() {
+            return;
+        }
+        self.moves = true;
+        for id in independent_children(p) {
+            self.refuse("Windows hides a panel and its contents together. Write visibility=\"unset\" on the child and remove its delay, or move it beside the panel.".into(), Some(AdmissionSite::Node(id)));
+        }
+        let mut cache = Default::default();
+        let mounts: exact_core_plan::Mounts = exact_core_plan::Mounts::new(p, &mut cache);
+        for (i, node) in p.nodes.iter().enumerate() {
+            let id = NodesId(i as u32);
+            let kind = NodeType::from_wire(node.node_type);
+            let native = matches!(
+                kind,
+                Some(NodeType::WebView | NodeType::Video | NodeType::Canvas)
+            ) || kind == Some(NodeType::TextInput)
+                && !exact_core_plan::color_input(p, &node)
+                || super::literal(p, &node, PropId::SemanticTag) == Some("dialog")
+                || node_bindings(p, &node)
+                    .any(|b| b.is_prop(PropId::Popover) || b.is_prop(PropId::MenuPlacement));
+            if !native && !owners.contains(&id) {
+                continue;
+            }
+            let around = mounts.ancestors(&node);
+            let inside = around.iter().any(|a| owners.contains(a));
+            let special = around.iter().any(|&a| {
+                let parent = p.node(a);
+                parent.node_type == NodeType::Text as u8
+                    || node_bindings(p, &parent).any(|b| b.is_prop(PropId::Popover))
+            });
+            if native && (inside || owners.contains(&id)) || special && owners.contains(&id) {
+                self.refuse("Windows applies visibility to painted boxes and whole paragraphs. Keep fields, native views, dialogs, popovers and menus outside the box. To hide a text run, put it under an if.".into(), Some(AdmissionSite::Node(id)));
+            }
+        }
+    }
+}

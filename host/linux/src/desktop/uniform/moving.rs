@@ -39,6 +39,15 @@ impl Painter {
         looks: &[Look],
     ) -> Vec<Moving> {
         let before = std::mem::take(&mut self.moved);
+        // The host takes away what a server's region has in it when the server's widgets come.
+        #[cfg(feature = "showcase")]
+        let stands_in = |c: &&Control| {
+            let around = scene.parent(c.target.node);
+            let mut regions = controls.iter().filter(|c| c.region.is_some());
+            regions.any(|region| Some(region.target.node) == around)
+        };
+        #[cfg(not(feature = "showcase"))]
+        let stands_in = |_: &&Control| false;
         let moves = |c: &&Control| {
             let motion = c.motion.as_deref();
             c.meta.has_gesture
@@ -48,11 +57,14 @@ impl Painter {
                 || motion.is_some_and(|motion| motion.moves(c.meta.opacity))
                 || motion.is_some() && before.contains(&(c.target.node, c.target.generation))
                 || matches!(reorder.get(&c.target.node), Some(ReorderPart::Row { .. }))
+                || stands_in(c)
         };
         let drawn = |c: &&Control| draws(c) && !layers.contains(&c.target.node);
         let moving = controls.iter().filter(drawn).filter(moves);
         let mut moving: HashSet<u32> = moving.map(|c| c.target.node).collect();
-        if moving.is_empty() {
+        let views = controls.iter().filter(|c| views::shows(c));
+        let views: Vec<_> = views.map(|c| c.target.node).collect();
+        if moving.is_empty() && views.is_empty() {
             return vec![];
         }
         // What fades in the page is put together there, with nothing of a box that has its own tiles.
@@ -68,12 +80,14 @@ impl Painter {
         for node in moving.clone() {
             moving.extend(around(node).filter(fades));
         }
+        for node in views {
+            moving.extend(std::iter::once(node).chain(around(node)).filter(fades));
+        }
         let own = controls.iter().filter(drawn);
         let own = own.filter(|c| moving.contains(&c.target.node)).take(MOST);
         let own = own.filter_map(|c| {
             let node = c.target.node;
-            let mut layer = std::iter::successors(scene.parent(node), |node| scene.parent(*node));
-            let within = layer.find(|node| layers.contains(node));
+            let within = layer_of(scene, node, layers);
             if within.is_some_and(|within| !open.contains(&within)) {
                 return None;
             }
@@ -349,6 +363,7 @@ impl Parts {
 pub(super) struct Brush<'a> {
     pub shared: &'a mut Shared,
     pub parts: &'a Parts,
+    pub views: &'a Views,
     pub states: &'a [(State, u32)],
     pub played: &'a [Look],
     pub scale: f32,
@@ -396,7 +411,15 @@ impl Brush<'_> {
 
     fn place(&mut self, snapshot: &gtk4::Snapshot, surface: u32, place: &Place) {
         let parts = self.parts;
-        let Some(part) = parts.in_place(surface, place.node) else {
+        let part = parts.in_place(surface, place.node);
+        let Some(part) = part.filter(|part| part.surface != surface) else {
+            let cuts = cut(snapshot, place.clip, place.round.as_ref(), self.scale);
+            snapshot.save();
+            let [right, down] = place.offset.map(|by| by as f32 / self.scale);
+            snapshot.translate(&Point::new(right, down));
+            self.views.show(snapshot, place.node);
+            snapshot.restore();
+            (0..cuts).for_each(|_| snapshot.pop());
             return;
         };
         let pose = part.pose(self.states, self.played);

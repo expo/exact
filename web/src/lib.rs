@@ -924,8 +924,8 @@ fn prepare_inner(
         "select routes",
         || json!({"nodes":plan.nodes.len(),"routes":routes.len()}),
     );
-    let all_tabs = tab_keys::select(&plan);
-    plan.facts.tab_keys.clone_from(&all_tabs);
+    bindings::select_graph(&plan);
+    plan.facts.tab_keys = tab_keys::select(&plan);
     let client_shell = plan.facts.route_options.client_shell;
     // A page can have only one import map, and server-driven views need it for their modules.
     // Their document policy also excludes the blob modules of a split.
@@ -949,7 +949,7 @@ fn prepare_inner(
     let literal_regions = supports_regions
         && routed
         && matches!(cold_entries, ColdEntries::Automatic)
-        && regions::literal::admitted(&plan, &routes, census, &all_tabs);
+        && regions::literal::admitted(&plan, &routes, census, &plan.facts.tab_keys);
     let request_regions = supports_regions
         && match cold_entries {
             ColdEntries::Automatic => regions::eligible(&plan) && regions::can_defer(&plan),
@@ -1035,7 +1035,7 @@ fn prepare_inner(
         app,
         routes: &routes,
         shells: &shells,
-        all_tabs: &all_tabs,
+        all_tabs: &plan.facts.tab_keys,
         control_mode_css: &control_mode_css,
         viewport_meta: &viewport_meta,
         preview_head: &preview_head,
@@ -1156,7 +1156,7 @@ fn prepare_inner(
         &region_scripts,
         &tx_docs,
         &activations,
-        &all_tabs,
+        &plan.facts.tab_keys,
         &mut tabs_by_document,
         &mut document_files,
         &mut files,

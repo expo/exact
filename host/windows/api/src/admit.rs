@@ -8,7 +8,7 @@ use exact_core_plan::{
 };
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod family;
 mod menus;
@@ -298,6 +298,7 @@ const POINTER: &[EventKind] = &[
 const KEYED: (&str, u64) = ("scrollIntoView", 7);
 
 const COMMANDS: &[(&str, u64)] = &[
+    ("motion", 1),
     ("focus", 0),
     ("focus", 1),
     ("haptic", 1),
@@ -361,6 +362,7 @@ const STANDARD: &[&str] = &[
     "groups and second lines in a select",
     "key targets",
     "focus targets",
+    "the focus of a field",
     "event streams",
     "packed fonts",
     "the marks of a slider",
@@ -386,6 +388,7 @@ const STANDARD: &[&str] = &[
     "popover panels and submenus",
     "appearance none on a radiogroup",
     "appearance none on a list",
+    "a color input and a select in showPicker, and showPicker from a key",
 ];
 
 struct Report<'a> {
@@ -398,8 +401,8 @@ struct Report<'a> {
     scales: bool,
     /// Something plays a transition or an animation, or waits for the end of one.
     moves: bool,
-    /// The elements that their keyframes move.
-    moved: BTreeSet<NodesId>,
+    /// The styles that require a painted subtree, including an exit that only fades.
+    moved: BTreeMap<NodesId, styles::Moves>,
     uniform: bool,
     menus: Menus<'a>,
     /// The ids that `interestfor` names, and the elements that have them.
@@ -481,8 +484,8 @@ impl Report<'_> {
         around.iter().any(presses).then_some(INNER_FOCUS)
     }
 
-    /// Name the element that cannot follow its transformed layer.
-    fn misplaced(&self, id: NodesId, kind: NodeType, node: &NodesRow) -> Option<&'static str> {
+    /// Explain why a native element cannot follow the picture of its box.
+    fn misplaced(&self, id: NodesId, kind: NodeType, node: &NodesRow) -> Option<String> {
         let dialog =
             |node: &NodesRow| literal(self.plan, node, PropId::SemanticTag) == Some("dialog");
         let leaves = |b: BindingsRow| {
@@ -510,14 +513,23 @@ impl Report<'_> {
         let mut cache = Default::default();
         let mounts: Mounts = Mounts::new(self.plan, &mut cache);
         let stop = |id, _, _| dialog(&self.plan.node(id));
-        mounts
-            .ancestors_until(Some(id), None, None, stop)
-            .into_iter()
-            .any(|id| {
-                self.moved.contains(&id)
-                    || exact_core_plan::presentation::transforms_box(self.plan, &self.plan.node(id))
-            })
-            .then_some(element)
+        let around = mounts.ancestors_until(Some(id), None, None, stop);
+        if around
+            .iter()
+            .any(|id| self.moved.get(id).is_some_and(|m| m.exit))
+        {
+            return Some(format!("Windows cannot keep {element} in an exit picture. Keep it outside the box with `-exact-exit-animation`, or remove that style."));
+        }
+        let transformed = around.into_iter().any(|id| {
+            self.moved.contains_key(&id)
+                || exact_core_plan::presentation::transforms_box(self.plan, &self.plan.node(id))
+        });
+        let where_to = if dialog(node) {
+            "inside the `dialog`"
+        } else {
+            "that does not contain it"
+        };
+        transformed.then(|| format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform` or the `animation` that changes them to a box {where_to}."))
     }
 
     /// Whether a key can come to an element: it, or one inside it, can have the focus.
@@ -637,13 +649,8 @@ impl Report<'_> {
             }
         }
         if self.scales {
-            if let Some(element) = self.misplaced(id, kind, node) {
-                let where_to = if literal(self.plan, node, PropId::SemanticTag) == Some("dialog") {
-                    "inside the `dialog`"
-                } else {
-                    "that does not contain it"
-                };
-                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform` or the `animation` that changes them to a box {where_to}."), Some(site));
+            if let Some(why) = self.misplaced(id, kind, node) {
+                self.refuse(why, Some(site));
             }
         }
         if literal(self.plan, node, PropId::SemanticTag) == Some("dialog")
@@ -873,7 +880,7 @@ const COLOUR_EVENTS: &str =
     "A `color` input opens a dialog on Windows and does not send `submit` or `compositionstart`. Handle `change` instead.";
 
 const PICKER: &str =
-    "On Windows, `showPicker` opens only the dialog of a file input. Give it the `id` of an `input type=\"file\"`. A press on a `select` or a `color` input opens that control.";
+    "On Windows, `showPicker` opens a file input, a `color` input or a `select`. Give it the `id` of one. A `color` input and a `select` cannot have `display=\"none\"`.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
@@ -886,6 +893,9 @@ const HINT: &str =
 
 const UNFOCUSED: &str =
     "Windows sends `keydown` from the element that has the focus and to those around it. This element never has the focus. Put `keydown` on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
+
+const FIELD_FOCUS: &str =
+    "Windows sends `focus` and `blur` only from a text `input` or a `textarea`. Move them there.";
 
 const RUN_FOCUS: &str =
     "Windows gives no focus to a `text` inside another `text` unless it has a `press` or a nonempty `href`. Put `tabindex` on the outer `text`, or put this `text` beside it in a `row`.";
@@ -930,16 +940,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         .filter(|(_, node)| hint(plan, node, &hints))
         .map(|(index, _)| NodesId(index as u32));
     let nodes = plan.nodes.iter().enumerate();
+    let mut moved: BTreeMap<_, _> = nodes
+        .filter_map(|(index, node)| Some((NodesId(index as u32), styles::moves(plan, &node)?)))
+        .collect();
     let scales = |look: &exact_plan::LooksRow| {
         let mut rows = look.bindings.iter();
         rows.any(|id| plan.binding(id).is_style(StyleId::Scale))
     };
-    let scaled = plan.looks.iter().filter(|look| scales(look));
-    let moved: BTreeSet<_> = nodes
-        .filter(|(_, node)| styles::moves(plan, node))
-        .map(|(index, _)| NodesId(index as u32))
-        .chain(scaled.map(|look| look.node))
-        .collect();
+    for look in plan.looks.iter().filter(|look| scales(look)) {
+        moved.entry(look.node).or_default();
+    }
     let mut report = Report {
         plan,
         tips: tips.collect(),
@@ -954,6 +964,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         menus: Menus::read(plan),
         hints,
     };
+    if exact_core_plan::host_facts::navigation_reader(plan).is_some() {
+        report.refuse(
+            format!("Windows {}", exact_core_plan::host_facts::NAVIGATION_REMEDY),
+            None,
+        );
+        return Err(report.refusals);
+    }
     #[cfg(feature = "video")]
     let video = match video::Videos::read(plan, app) {
         Ok(source) => source.is_some(),
@@ -964,13 +981,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     };
     #[cfg(not(feature = "video"))]
     let video = false;
-    if video && app.uniform {
-        report.refuse(
-            "Exact's renderer does not draw a `video` on Windows. Remove `renderer` from app.json."
-                .into(),
-            None,
-        );
-    }
     #[cfg(feature = "surfaces")]
     for row in plan.surfaces.iter() {
         let name = plan.str(row.name);
@@ -981,6 +991,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
     }
+    report.visibility();
     let status = plan_uses_menu_placement(plan, "status");
     let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -1012,6 +1023,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             {
                 continue;
             }
+            let field = |n: usize| {
+                let node = plan.node(NodesId(n as u32));
+                node.node_type == NodeType::TextInput as u8
+                    && !exact_core_plan::color_input(plan, &node)
+            };
+            if matches!(handler.event, EventKind::Focus | EventKind::Blur)
+                && owner.is_some_and(field)
+            {
+                continue;
+            }
             let swipe = handler.event == EventKind::Toggle
                 && owner.is_some_and(|n| {
                     let node = plan.node(NodesId(n as u32));
@@ -1026,11 +1047,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if handler.event == EventKind::Keycapture {
                     "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
-                } else if handler.event == EventKind::Blur && owner.is_some_and(|n| {
-                    literal(plan, &plan.node(NodesId(n as u32)), PropId::InputMode)
-                        .is_some_and(|mode| mode.eq_ignore_ascii_case("decimal"))
-                }) {
-                    "Windows does not deliver `blur`, which numeric `bind` with `inputmode=\"decimal\"` needs. Bind a string and call `parseNumber` from a button action.".into()
+                } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
+                    FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
                 } else if handler.event == EventKind::Accessibilityfocuschange {
@@ -1159,7 +1177,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
-                false if name == "motion" => exact_core_link::MOTION_REPAIR.into(),
                 false => {
                     let repair = exact_core_plan::lists::repair_for(&format!("command.{name}"));
                     let repair = repair.map(|text| format!(" {text}.")).unwrap_or_default();
@@ -1171,7 +1188,19 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         false
     });
     if exact_core_plan::uses_show_picker(plan)
-        && !exact_core_plan::file_picker_targets(plan, |_, _| false)
+        && !exact_core_plan::picker_targets(
+            plan,
+            |plan, node| {
+                use exact_core_plan::{color_input, file_input, node_bindings, popup_button};
+                let unseen = |b: exact_plan::BindingsRow| {
+                    b.is_style(StyleId::Display) && b.direct_text(plan) == Some("none")
+                };
+                file_input(plan, node)
+                    || (color_input(plan, node) || popup_button(plan, node))
+                        && !node_bindings(plan, node).any(unseen)
+            },
+            |_, _| false,
+        )
     {
         report.refuse(PICKER.into(), None);
     }
@@ -1380,11 +1409,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     };
     let links = exact_core_plan::Links {
         native: Some(native),
+        styles: exact_linux_api::desktop_links().styles,
         columns: Some(
             &const {
                 exact_core_plan::ColumnLink {
                     windows_cursor: true,
-                    ..*DESKTOP.columns.unwrap()
+                    ..DESKTOP.columns.unwrap().with_visibility()
                 }
             },
         ),
@@ -1395,19 +1425,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     .with_surface_errors(surfaces);
     #[cfg(feature = "video")]
     let links = match video {
-        true => exact_core_plan::Links {
-            native: Some(
-                &const {
-                    NATIVE
-                        .with_video_parts()
-                        .with_media_time(true)
-                        .with_media_seek(true)
-                        .with_media_rate(true)
-                        .with_media_volume(true)
-                },
-            ),
-            ..links
-        },
+        true => {
+            const VIDEO: exact_core_plan::native_tables::NativeTables = NATIVE
+                .with_video_parts()
+                .with_media_time(true)
+                .with_media_seek(true)
+                .with_media_rate(true)
+                .with_media_volume(true);
+            exact_core_plan::Links {
+                native: Some(match app.uniform {
+                    true => &const { VIDEO.with_uniform_renderer(true) },
+                    false => &const { VIDEO },
+                }),
+                ..links
+            }
+        }
         false => links,
     };
     match supported(links.admit_selected::<true>(plan)) {

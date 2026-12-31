@@ -789,7 +789,7 @@ impl crate::Manifest {
 }
 
 /// The sources whose resources can show each value of an async iterator while `app.ts` reads a
-/// module's stream. Linux and Windows, which read one, keep one iterator for each resource and
+/// module's stream. Linux, Windows and the web keep one iterator for each resource and
 /// none for a row.
 pub(crate) fn declare_stream_reads(plan: &Plan, text: &mut String) {
     let row = |name: &str| {

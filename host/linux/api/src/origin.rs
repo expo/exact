@@ -288,3 +288,74 @@ fn decode_checked(bytes: &[u8], check: Check) -> Result<(App, CollectionPlan), S
         envelope,
     ))
 }
+
+/// Describes a Linux device-local collection whose application sources are answered by compiled app
+/// code, optionally split with `app.ts` (LLP 1279).
+#[cfg(feature = "app-code")]
+pub fn describe_app_code(
+    root: &Path,
+    bytes: Vec<u8>,
+    dev: bool,
+    code: app_code::AppCode,
+    #[cfg(feature = "script")] module: Option<Vec<u8>>,
+) -> Result<(App, Plan), Refusals> {
+    let p = validated(&bytes, true, false)?.into_plan();
+    #[cfg(feature = "script")]
+    let payload = if let Some(module) = module {
+        app_code::verify_script(&p, &module, &code.sources)?;
+        Payload::DeviceScript(bytes, module)
+    } else {
+        Payload::Device(bytes)
+    };
+    #[cfg(not(feature = "script"))]
+    let payload = Payload::Device(bytes);
+    let app = describe_with_app_code(root, &p, dev, Some(payload), Some(code))?;
+    Ok((app, p))
+}
+
+/// Decodes a Linux device-local collection package with compiled app code (and optional `app.ts`).
+#[cfg(feature = "app-code")]
+pub fn decode_app_code<const MOTION: bool>(
+    bytes: &[u8],
+    http: bool,
+) -> Result<(App, CollectionPlan), String> {
+    let (mut header, payload) = unpack(bytes)?;
+    let Some(code) = header.app.app_code.as_ref() else {
+        return Err("Missing compiled app code metadata for Linux collection".into());
+    };
+    #[cfg(feature = "script")]
+    let scripted = header
+        .protocol
+        .starts_with(&Provider::OriginScript.protocol())
+        || header
+            .protocol
+            .starts_with(&Provider::OriginScriptHttp.protocol());
+    #[cfg(not(feature = "script"))]
+    let scripted = false;
+    let envelope = if scripted {
+        #[cfg(feature = "script")]
+        {
+            let (env_bytes, module) = script::split_module(payload)?;
+            let envelope = validated(env_bytes, true, false)?;
+            if !http && (code.http || script::sends(module)) {
+                return Err("Wrong Linux collection presenter for outbound HTTP".into());
+            }
+            app_code::verify_script(envelope.plan(), module, &code.sources)?;
+            header.app.payload = Some(Payload::DeviceScript(env_bytes.to_vec(), module.to_vec()));
+            envelope
+        }
+        #[cfg(not(feature = "script"))]
+        unreachable!()
+    } else {
+        let envelope = validated(payload, true, false)?;
+        if !http && code.http {
+            return Err("Wrong Linux collection presenter for outbound HTTP".into());
+        }
+        header.app.payload = Some(Payload::Device(payload.to_vec()));
+        envelope
+    };
+    Ok((
+        validate_header::<MOTION, false>(header, envelope.plan())?,
+        envelope,
+    ))
+}

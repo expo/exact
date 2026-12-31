@@ -405,6 +405,7 @@ pub fn enable_plan_updates(links: &mut String) {
         LEAF_REFRESH,
         NATIVE_SLOTS,
         TEXT_FIT,
+        HYPHENS,
         NUMERALS,
         VIEW_TIMELINES,
         KEYFRAME_WIRE,
@@ -419,6 +420,7 @@ pub fn enable_plan_updates(links: &mut String) {
         REQUEST_BODIES,
         LIVE_TIME,
         VISIBILITY_MOTION,
+        VISIBILITY_KEYFRAMES,
         TRANSITIONS,
         LOCALE_CHOICE,
         FULL_DATES,
@@ -826,7 +828,7 @@ pub(super) fn admit_product(
     }
     if !collection
         && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-        && super::canvas_visibility(plan)
+        && super::apple_visibility(plan)
     {
         links.columns = Some(super::apple_columns(host == AdmissionHost::AppKit));
     }
@@ -1267,8 +1269,8 @@ pub use android::{
     android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
 };
 
-/// On iOS, macOS, Linux and Windows, which play a transition and cannot yet skip it for one update.
-pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS and macOS skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
+/// For a host that plays a transition and cannot skip it for one update.
+pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. The web, Android, iOS, macOS, Linux and Windows skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not say when a motion ends.
 pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. The web, Android, Linux, Windows and standalone iOS and macOS apps report when motion ends. Here, call the action directly if it can run before the motion ends.";

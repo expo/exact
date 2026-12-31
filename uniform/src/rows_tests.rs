@@ -212,3 +212,52 @@ fn a_line_under_a_text_starts_where_its_words_do_and_in_its_scheme() {
     let colours: Vec<_> = page.quads.iter().map(|quad| quad.colour).collect();
     assert_eq!(colours, [[4, 5, 6, 255]]);
 }
+
+#[test]
+fn the_edge_of_a_card_is_over_what_is_in_it() {
+    let plain = |node, children: &[u32]| item(node, Kind::Box, [0., 300., 44.], children);
+    let scene = applied(Tables {
+        roots: vec![1],
+        items: vec![
+            plain(1, &[2, 5, 7, 9]),
+            plain(2, &[3, 4]),
+            plain(3, &[]),
+            plain(4, &[]),
+            plain(5, &[6]),
+            plain(6, &[]),
+            plain(7, &[8]),
+            plain(8, &[]),
+            plain(9, &[]),
+        ],
+        ..Tables::default()
+    });
+    let filled = Paint {
+        background_light: 0xffffffff,
+        background_dark: 0x000000ff,
+        top_left_x: 10.,
+        ..Paint::default()
+    };
+    let drawn = |node, paint| Drawing {
+        node,
+        ..boxed(paint)
+    };
+    // The card of row 6 has no background, and that of row 8 changes its own.
+    let list: Vec<_> = (1..10)
+        .map(|node| drawn(node, if node == 5 { Paint::default() } else { filled }))
+        .collect();
+    let look = Look {
+        node: 7,
+        state: crate::State::Over,
+        element: 7,
+        other: Other::Background([0x112233ff; 2]),
+    };
+    let found = outlined(&list, &scene, &[look], [1, 2], |node| {
+        u32::from([3, 4, 6, 8].contains(&node))
+    });
+    let nodes: Vec<_> = found.iter().map(|drawing| drawing.node).collect();
+    assert_eq!(nodes, [1, 2, 3, 4, 2, 5, 6, 7, 8, 9]);
+    let edge = found[4].paint.unwrap();
+    assert_eq!((edge.background_light, edge.background_dark), (0, 0));
+    assert_eq!((edge.left, edge.left_light, edge.left_dark), (1., 1, 2));
+    assert_eq!(edge.top_left_x, 10.);
+}

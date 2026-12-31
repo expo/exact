@@ -242,6 +242,8 @@ pub(super) struct DialogEntries {
     pub(super) prefix: &'static str,
     pub commands: bool,
     pub guards: bool,
+    /// A dialog changes which panes `exact.navigation` calls interactive.
+    panes: bool,
 }
 
 pub(super) fn dialog_header(header: &mut String, prefix: &str) {
@@ -265,6 +267,7 @@ impl DialogEntries {
             prefix: CapturedInputs::publisher(companion),
             commands,
             guards,
+            panes: shared || exact_core_plan::host_facts::reads_visible_visits(plan),
         })
     }
 
@@ -282,11 +285,16 @@ impl DialogEntries {
         }
         if self.commands {
             dialog_header(header, prefix);
+            let take = if self.panes {
+                "DispatchQueue.main.async { [weak host = self.host] in host?.take() }\n"
+            } else {
+                ""
+            };
             *swift += &format!(
                 "let takeDialogCommands = {prefix}acknowledge_dialogs\n\
                  extension DialogHost {{\n\
                    func publishDialogStack(_ session: UnsafeMutableRawPointer, _ open: UnsafePointer<UInt32>?, _ count: Int) {{\n\
-                     {prefix}set_presented_dialogs(session, open, count, host?.snapshot?.raw)\n\
+                     {prefix}set_presented_dialogs(session, open, count, host?.snapshot?.raw)\n{take}\
                    }}\n}}\n"
             );
         }
@@ -396,6 +404,7 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes, "controls/SearchSegments");
         if scopes && (self.owner.search_tokens || self.owner.reloadable) {
             sources.swift(true, "scene/SearchFilters");
+            sources.swift(self.field_suggestions, "scene/TokenSuggestions");
             sources.swift(true, "search/SearchTokens");
         }
         sources.swift(detail, "search/SearchResults");

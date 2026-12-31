@@ -40,6 +40,15 @@ of corrections and distances.
 An item can take `100%` of the port width. Other percentages have no fixed
 basis because the wrapper fits the item.
 
+On native hosts, `estimated-item-width="fit(N)"` makes the wrapper and the
+index use the same width. For a positive integer N, subtract the inline padding
+and N − 1 gaps from the port width, divide by N and round down to a layout
+unit, with a minimum of one unit. A child of width `100%` fills that wrapper.
+Each key reserves its slot even when its child is hidden. A change of width
+or gap replaces even the measured widths and preserves the first visible key.
+If the leading edge falls in a gap, keep the following card at the same
+distance from that edge, up to the new gap. The web requires a numeric estimate.
+
 ## H3. One window for both axes
 
 The size index is a list of extents along the scroll, whichever axis that is.
@@ -86,7 +95,8 @@ gets the same script with each vertical property replaced by the list's own
 (`ACROSS` in `web/src/list_window.rs`). Other pages keep the script they had.
 
 A page where a strip can start at the right also gets the replacements of
-`LEFTWARD`. They read the list's computed direction and measure from its start
+`LEFTWARD`. In an app built with `--embed` or `--fragment`, that includes each strip
+without a written direction, which takes the direction of the page around it. They read the list's computed direction and measure from its start
 edge. There [`scrollLeft`](https://drafts.csswg.org/cssom-view/#dom-element-scrollleft)
 counts down from 0. An empty element that has a width in one direction only lets a
 `ResizeObserver` hear a change of direction before the page is painted. A script's
@@ -213,8 +223,8 @@ exact. Three more lists keep them, because slots would draw their items elsewher
   the larger of the two margins between items.
 - a vertical list with a margin inside an item that [collapses](https://www.w3.org/TR/CSS22/box.html#collapsing-margins)
   through the item. A slot stops that margin, and the item then rests beside its mark.
-- a strip of measured items in an app built with `--embed` or `--fragment`. The page
-  around the app can run from right to left, and slots run from the left.
+- a strip of measured items that can start at the right, since marks at measured places
+  assume a left start.
 
 A list whose items have no `scroll-snap-align` or the value `none`, or whose
 `scroll-snap-type` is `none`, has no marks.

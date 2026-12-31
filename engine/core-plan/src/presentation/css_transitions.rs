@@ -12,9 +12,7 @@ impl CssList {
     // The scene clock owns visibility. Keep it in the choice key even when
     // the two lists give the layer exactly the same timings.
     pub(super) fn layer(&self) -> impl Iterator<Item = &(u32, TransitionTiming)> {
-        self.0
-            .iter()
-            .filter(|(bit, _)| !cfg!(exact_visibility_motion) || *bit != VISIBILITY)
+        self.0.iter().filter(|(bit, _)| *bit != VISIBILITY)
     }
 
     pub(super) fn compatible(&self, other: &Self) -> bool {
@@ -56,7 +54,11 @@ pub fn transition_properties(plan: &Plan, binding: &BindingsRow) -> u32 {
         // reserve their clocks even when their duration is zero.
         let mut moving = false;
         for row in list.0 {
-            if row.property == TransitionProperty::Transform {
+            if row.property == TransitionProperty::All {
+                // The canvas expands all to individual properties, including rotation.
+                found |= 128;
+                moving = false;
+            } else if row.property == TransitionProperty::Transform {
                 moving = row.starts();
             } else {
                 found |= box_transition(row.property).unwrap_or(0);
@@ -99,6 +101,14 @@ fn is_svg_transition(property: TransitionProperty) -> bool {
 }
 
 pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
+    declaration(value, false)
+}
+
+pub fn canvas_transition(value: &Value) -> Option<Declaration> {
+    declaration(value, true)
+}
+
+fn declaration(value: &Value, canvas: bool) -> Option<Declaration> {
     let list = transitions(transition_text(value)?)?;
     // A final immediate change cancels earlier visibility timings. Every easing
     // must still be supported before the canvas can play the list.
@@ -112,6 +122,37 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
             continue;
         }
         let timing = Presentation::timing(&row)?;
+        if canvas && row.property == TransitionProperty::All {
+            // A later all supersedes any explicit transform timing.
+            timings.remove(&LIST_TRANSITION);
+            for property in [
+                Property::Scale,
+                Property::Opacity,
+                Property::Translate,
+                Property::Rotate,
+            ] {
+                timings.insert(
+                    box_transition(TransitionProperty::Property(property))?,
+                    timing,
+                );
+            }
+            if !immediate {
+                if !cfg!(exact_visibility_motion) || timing.curve > 4 {
+                    return None;
+                }
+                timings.insert(VISIBILITY, timing);
+            }
+            continue;
+        }
+        // An immediate transform must leave the shared clock to rotate.
+        if canvas
+            && row.property == TransitionProperty::Transform
+            && !row.starts()
+            && timings.contains_key(&128)
+        {
+            timings.remove(&LIST_TRANSITION);
+            continue;
+        }
         if immediate && row.property == TransitionProperty::Property(Property::Visibility) {
             continue;
         }

@@ -3,13 +3,14 @@ pub(crate) use crate::control_emission::select_template;
 use crate::control_emission::{choose, pick, select};
 use crate::events::Template;
 use crate::resource::sources;
-use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
+use crate::route_scroll::{client, private_paths, scalar_session, scroll_session};
 use crate::{
     active::{events::replace_once, reached, single_visit, visit_row},
     census::Census,
     diagnostic::unsupported,
     plan::{has_prop, Plan},
     projection::{nodes, props, Page},
+    resource_heading,
 };
 use exact_kernel_style::PropId;
 use exact_plan::{Opcode, Plan as RawPlan, RenderPolicy, RoutesRow, TypeKind};
@@ -246,6 +247,11 @@ pub(crate) fn external_return(plan: &Plan) -> Option<String> {
         .map(|test| format!(r"if(typeof r==='string'&&!/\p{{Cc}}/u.test(r)&&{test}(r))return r;"))
 }
 
+// An embedded app can navigate to an earlier page without an authored Back.
+fn native_pop(plan: &Plan) -> bool {
+    operations(plan).shorten || plan.facts.development || one_document(plan)
+}
+
 fn navigation_helpers(
     plan: &Plan,
     scroll: bool,
@@ -257,6 +263,7 @@ fn navigation_helpers(
     let authored = has_navigate_handler(plan);
     let options = &plan.facts.route_options;
     let prepares = deferred && crate::regions::redirects(plan);
+    let links = has_href(plan) || options.embedded;
     let returns = authored && options.client_shell && plan.route_guards.is_empty();
     let choices = [
         ("page-fade", options.page_fade),
@@ -281,6 +288,8 @@ fn navigation_helpers(
         ("literal-region", literal_regions),
         ("tx-split", plan.facts.tx_split),
         ("deferred", deferred),
+        // The link's handler runs after the new entry releases a pending Back.
+        ("back-link", links && native_pop(plan)),
     ];
     let mut js = crate::bindings::hooks(
         select(include_str!("route-links.js"), &choices).trim_end(),
@@ -303,7 +312,7 @@ fn navigation_helpers(
     js.push_script(&select(include_str!("route-intercept.js"), &choices));
     js.push_str(choose(
         deferred,
-        "\nreturn true;};\nregionListen(navigation,'navigate',event=>{if(!regionLink(event))routeCapture();});\n",
+        "\nreturn true;};\nregionListen(navigation,'navigate',event=>{if(!regionLink(event))routeCapture(event);});\n",
         "\n});\n",
     ));
     Ok(js)
@@ -1045,21 +1054,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let fallback = plan.routes.iter().any(|r| r.notfound);
     let redo = plan.routes.len() > 1 || fallback || parameterized || !plan.query_params.is_empty();
     let ops = operations(plan);
-    // `navigate(url)` of an embedded app can return to a page below without any action.
-    let native = ops.shorten || plan.facts.development || one_document(plan);
-    let kinds = scroll_kinds(plan);
+    let native = native_pop(plan);
     let routed_input = input(plan);
-    let place_scroll_in_task = redo || routed_input || ops.store;
-    let mut source = scroll_session(
-        plan,
-        &kinds,
-        crate::route_scroll::enabled(plan),
-        place_scroll_in_task,
-        routed_input || ops.store && ops.shorten,
-        native,
-        options.kept_windows,
-    )?;
-    source = select_template(&source, "overlay-scroll", overlay);
+    let task = redo || routed_input || ops.store;
+    let carry = routed_input || ops.store && ops.shorten;
+    let mut source = scroll_session(plan, task, carry, native, options.kept_windows)?;
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
     // A list beside its detail is not on top.
     let hidden = pick(split, ":not([data-route-top=false] *)");
@@ -1095,6 +1094,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "split-editor", editor);
     let source = select_template(&source, "split-ime", split::composition(plan));
     let source = select_template(&source, "editor-only", !shell);
+    let source = select_template(&source, "late-field", resource_heading::late_field(plan));
     let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());
     let source = select_template(&source, "blur-handler", embed || !blur.is_empty());
@@ -1127,7 +1127,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "fallback", fallback);
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
-    let source = select_template(&source, "answers", sources::drops_answers(plan));
+    let source = sources::mark_reset(plan, &source)?;
     let source = select_template(&source, "router-store", ops.store);
     let source = select_template(&source, "project-router", ops.capture_on_write);
     let source = select_template(&source, "guard-reset", refusable_tabs(plan));
@@ -1192,6 +1192,12 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // A pending request has no state for the next Back. Look up its new destination only
     // if it is still on screen at the end of the task.
     let source = select_template(&source, "native-pop", native);
+    // Keep the same restore function in a data module and its whole-page equivalent.
+    let direct = !plan.facts.tx_split && !crate::route_scroll::places(plan);
+    let module = options.data_module || options.has_continuation;
+    let plain = direct && !module && !plan.facts.route_options.slide;
+    let shared = plain && !plan.facts.development && crate::regions::data_blockers(plan).is_empty();
+    let source = select_template(&source, "inline-focus", plain && !shared);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
     let source = select_template(&source, "development", plan.facts.development);
@@ -1205,7 +1211,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .collect::<std::collections::BTreeSet<_>>();
     // When every frame belongs to one loop, its index is known before publication.
     let owner = rows.first().copied().filter(|_| rows.len() == 1);
+    // With no scroll record or deferred capture, only the focused node needs its frame.
+    let source = select_template(&source, "inline-owner", direct && framed && owner.is_some());
     let source = select_template(&source, "one-frame", owner.is_some());
+    let frame_of = format!("node.closest('[{frame}]')?/*visit-loop*/:null");
+    let source = source.replace("/*frame-of*/", &frame_of);
     let text = rows
         .into_iter()
         .any(|row| !crate::route_scroll::item_key(plan, plan.region(row).key));
@@ -1213,12 +1223,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let visits = owner.or(visits).map(|row| row.0.to_string());
     let source = source.replace("/*visit-loop*/", visits.as_deref().unwrap_or("null"));
     let source = select_template(&source, "frame-walk", framed);
-    let headed = crate::resource_heading::possible(plan);
-    let source = select_template(&source, "headings", headed);
-    // `routeLanded` is the heading that the latest arrival focused, until the person leaves it. A
-    // blurred window keeps its active element. When a turn removes the heading, it is false, and an
-    // autofocus field gets one chance to take the focus.
-    let source = select_template(&source, "late-field", headed && shell && autofocus);
+    let source = select_template(&source, "headings", resource_heading::possible(plan));
     let framed = framed || visits.is_some();
     let source = select_template(&source, "frame-record", plan.facts.development || framed);
     let source = select_template(&source, "visit-frame", framed);

@@ -127,7 +127,7 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend((used(plan) || waits(plan)).then_some(notifications::PACKAGE_ID));
     ids.extend(pictures(plan).map(local::provider_interface));
     ids.extend(sharing::used(plan).then_some(sharing::ID));
-    ids.extend(exact_core_plan::show_file_required(plan).then_some(sharing::SHOWN_ID));
+    ids.extend(crate::lends_files(plan).then_some(sharing::SHOWN_ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(language_model::provider(plan).map(|_| language_model::ID));
     ids.extend(vision::provider(plan).map(|_| vision::ID));
@@ -250,7 +250,7 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let sources = [sharing::PROVIDER, sharing::LENT_FILES];
         linked.push(host_record(sharing::ID, sources));
     }
-    if exact_core_plan::show_file_required(plan) {
+    if crate::lends_files(plan) {
         let sources = [sharing::SHOWN_PROVIDER, sharing::LENT_FILES];
         linked.push(host_record(sharing::SHOWN_ID, sources));
     }

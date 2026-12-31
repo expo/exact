@@ -115,6 +115,10 @@ pub mod shape;
 mod surfaces;
 #[cfg(feature = "canvas-capture")]
 pub use canvas_capture::CanvasRead;
+#[cfg(all(feature = "appearance", any(windows, test)))]
+mod colours;
+#[cfg(all(feature = "system-theme", any(windows, test)))]
+mod newest;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -319,7 +323,7 @@ const fn forms<C: Sources>() -> bool {
 const fn cursor_columns(base: Links) -> exact_core_plan::ColumnLink {
     exact_core_plan::ColumnLink {
         windows_cursor: true,
-        ..*base.columns.unwrap()
+        ..base.columns.unwrap().with_visibility()
     }
 }
 
@@ -622,6 +626,10 @@ impl Program {
         };
         #[cfg(not(feature = "copy-text"))]
         let writer = false;
+        #[cfg(feature = "motion")]
+        {
+            links.styles = exact_linux_api::desktop_links().styles;
+        }
         let links = links.with_clipboard_writer(writer);
         #[cfg(feature = "surfaces")]
         let links = links.with_surface_errors(!plan.surfaces.is_empty());
@@ -831,6 +839,8 @@ impl Program {
             ("showPicker", 1) => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
+            // With no player every change already takes effect at once.
+            ("motion", 1) => false,
             #[cfg(feature = "motion")]
             (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
             // It does nothing in an app without an `iframe`.
@@ -958,7 +968,7 @@ pub struct Targets {
     #[cfg(all(windows, feature = "player"))]
     playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
     #[cfg(all(windows, feature = "system-theme"))]
-    dark: Arc<std::sync::atomic::AtomicBool>,
+    dark: Arc<newest::Newest<bool>>,
     #[cfg(all(windows, feature = "appearance"))]
     look: Arc<win32::appearance::Look>,
     #[cfg(windows)]
@@ -1189,7 +1199,7 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "forms"))]
         let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
         // A standalone display has no window thread to watch the settings.
-        #[cfg(all(windows, feature = "dialog-blur", not(feature = "uniform")))]
+        #[cfg(all(windows, feature = "dialog-blur"))]
         if !targets.look.blur.active() && exact_core_plan::backdrops::has_blur(program.app.plan()) {
             targets.look.blur.update(win32::appearance::read_effects());
         }
@@ -1204,7 +1214,7 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "uniform"))]
         let prepare = {
             let fonts = calls.fonts().cloned();
-            move |engine: &mut _| uniform::measure(engine, fonts)
+            move |engine: &mut _| uniform::prepare(engine, fonts)
         };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
@@ -1346,6 +1356,13 @@ impl<C: Sources> Display<C> {
             spare: Vec::new(),
             batch: Vec::new(),
         })
+    }
+
+    /// Tell the page whether its window has the keyboard. The next frame reports what a field
+    /// gains or loses with it.
+    #[cfg(feature = "forms")]
+    pub fn follow_keyboard(&mut self, here: bool) {
+        self.view.forms.away = !here;
     }
 
     /// The editor that the shown frame needs, and the fields that keep a draft.

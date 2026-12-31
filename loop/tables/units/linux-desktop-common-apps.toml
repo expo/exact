@@ -8,8 +8,11 @@ package = "exact-linux"
 paths = [
   "apple/tool/tests/navigation/visit_picker.contract",
   "host/linux",
+  "js/ts-build/src/exact-actor.mjs",
+  "js/ts-build/src/exact-fetch.mjs",
   "modules/AUTHORING.md",
   "modules/packages/app-icon/src/desktop.rs",
+  "modules/packages/login-item/tests/notes/app.contract",
   "markdown/tests/commands/cases.rs",
   "contract/tests/fixtures/account/password-auth.json",
   "delivery/tests/common/mod.rs",

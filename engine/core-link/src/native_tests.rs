@@ -463,8 +463,8 @@ fn android_links_refuse_missing_canvas_effects() {
             r#"transform-origin="top left" scale=1.2 transition="translate 1s""#,
             "translate",
         ),
-        (r#"transition="all 1s, translate 0s, rotate 0s""#, "opacity"),
-        (r#"transition="all 1s, translate 0s, opacity 0s""#, "rotate"),
+        (r#"transition="all 1s""#, "visibility"),
+        (r#"transition="rotate 1s steps(2)""#, "rotate"),
         (
             r#"transition=(on ? "opacity 2s steps(2)" : "none")"#,
             "opacity",
@@ -1024,6 +1024,28 @@ fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
             enable_plan_updates(&mut links);
             assert_eq!(links.matches(TEXT_LANGUAGE).count(), 1);
         }
+    }
+}
+
+#[test]
+fn only_automatic_hyphens_or_a_replaceable_plan_select_divided_words() {
+    use exact_plan::code_links::HYPHENS;
+    for (style, divides) in [
+        ("", false),
+        (r#"hyphens="none""#, false),
+        (r#"hyphens="auto""#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Wednesday\" {style}\n"
+        ))
+        .unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(HYPHENS), divides);
+        // AppKit's own drawing divides no word.
+        let links_of_mac = emit_appkit(&plan, false, false, true, false).unwrap();
+        assert!(!links_of_mac.contains(HYPHENS));
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(HYPHENS).count(), 1);
     }
 }
 

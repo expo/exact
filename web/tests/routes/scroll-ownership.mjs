@@ -1193,8 +1193,8 @@ export function scrollOwnershipTests({test, afterAll}) {
     'routeSplitRetained');
   const seedSplitReread = html => once(html, 'const listPath=saved?.nodes?.length',
     'if(skip&&!matchMedia(routeSplitMedia.media).matches)skip=undefined;const listPath=saved?.nodes?.length');
-  const seedSplitIdentity = html => once(html, 'n=>n.isConnected?', 'n=>n?');
-  const seedSplitWork = html => once(html, "+(skip??[]).map(n=>n.isConnected?', [data-k='+pane(n)+']':'').join('')", '');
+  const seedSplitIdentity = html => once(html, 'skip?.isConnected?', 'skip?');
+  const seedSplitWork = html => once(html, "+(skip?.isConnected?', [data-k='+pane(skip)+']':'')", '');
   const seedLiteralTask = html => once(html, 'function routeScrollRestore(restore)',
     'function routeScrollRestore(restore,task)');
   const seedMissingTaskCall = html => once(html, 'routeScrollRestore(false,true);', '');

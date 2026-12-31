@@ -10,6 +10,11 @@ pub fn atom_faces(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AtomFaces)
 }
 
+/// Select the font descriptor lookup only for a plan that requests it.
+pub fn font_leading(plan: &Plan) -> bool {
+    plan.bindings.iter().any(requests_leading(plan))
+}
+
 /// Whether a text can have room between lines that keep their height.
 pub fn line_room(plan: &Plan) -> bool {
     plan.bindings.iter().any(gaps_lines(plan))

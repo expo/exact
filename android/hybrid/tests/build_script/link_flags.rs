@@ -108,6 +108,14 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "--cfg exact_app_direct --cfg exact_app_library",
         ),
         ("rust direct", "0", "0", "0", "0", "--cfg exact_app_library"),
+        (
+            "host",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_direct --cfg exact_app_code_dev --cfg exact_app_library",
+        ),
         // Each service of compiled code that the app uses.
         (
             "rust timers life files background secrets",
@@ -127,6 +135,7 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
                 ("has_ibc", has("ts")),
                 ("has_app_code", has("rust")),
                 ("app_code_dev", has("dev")),
+                ("dev_host", has("host")),
                 ("app_code_timers", has("timers")),
                 ("app_code_life", has("life")),
                 ("app_code_secrets", has("secrets")),

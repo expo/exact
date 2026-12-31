@@ -229,7 +229,7 @@ component App:
 }
 
 #[test]
-fn bar_prominence_links_only_for_header_actions_that_can_request_it() {
+fn header_prominence_links_only_for_actions_that_can_request_it() {
     let src = r#"
 routes nav:
   home "/"
@@ -1452,3 +1452,47 @@ fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
 
 #[path = "window_record_tests.rs"]
 mod records;
+
+#[test]
+fn bottom_action_links_a_visible_title_only_with_an_image_and_text() {
+    use super::super::SwiftHooks;
+
+    let verb = "\n          text \"Archive\"";
+    let action = "button press=archive";
+    let hold = r#"button press=archive contextPopover="m""#;
+    for (bar, child, text, reloadable, expected) in [
+        ("", action, "", false, false),
+        ("", action, "", true, true),
+        ("", action, verb, false, true),
+        (r#" appearance="none""#, action, verb, false, false),
+        ("", "view", verb, false, false),
+        ("", r#"button popovertarget="m""#, verb, false, false),
+        ("", hold, verb, false, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state saved = false
+  action archive:
+    saved = true
+  view:
+    main navigationBack="back":
+      column id="m" popover="auto" role="menu":
+        button "Save" role="menuitem" press=archive popovertarget="m" popovertargetaction="hide"
+      row role="toolbar" toolbarPlacement="bottom"{bar}:
+        {child} aria-label="Archive":
+          image "symbol:sf/archivebox" aria-hidden=true{text}
+        button "Done"
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        SwiftHooks::default().select_chrome_extras(true, &plan, reloadable, &mut sources);
+        let linked = sources.iter().any(|p| p.ends_with("BottomAction.swift"));
+        assert_eq!(
+            linked, expected,
+            "{bar} {child} {text} reloadable={reloadable}"
+        );
+    }
+}

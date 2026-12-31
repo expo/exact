@@ -1420,7 +1420,7 @@ pub(crate) fn runtime_for(
     }
     let mut source =
         include_str!("route-split.js").replace("/*list.preview*/", crate::list_window::PREVIEW);
-    // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit` and `split-position`, then `split-decl`.
+    // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.
     for (choice, selected) in [
         // The mounted panes still hold the old requests until the push paints.
         ("field-panes", field && (asks || pane_modal)),
@@ -1459,6 +1459,7 @@ pub(crate) fn runtime_for(
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
+        ("split-editor", editor(plan)),
         ("split-field", field),
         ("split-covered", covered),
         ("split-columns", plan.reads_split() || field || covered),
@@ -1466,7 +1467,6 @@ pub(crate) fn runtime_for(
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-fit", asks || overflows(plan)),
-        ("split-position", crate::route_scroll::places(plan)),
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),
@@ -1477,6 +1477,7 @@ pub(crate) fn runtime_for(
         ),
         ("split-embed", embed),
         ("split-control", controls),
+        ("split-position", crate::route_scroll::places(plan)),
         ("split-reading", development),
     ] {
         source = super::select_template(&source, choice, selected);

@@ -82,8 +82,8 @@ component App
   In standalone iOS apps and on macOS, `scroll-padding-bottom=80` keeps the end of an
   `iframe` document clear of a bar over it. Use `sandbox=""` on iOS. macOS also supports
   `sandbox="allow-scripts"`.
-- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
-  `exact check` refuses it for Linux and Windows, which take the other two.
+- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS, Android, Linux
+  and Windows.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
   `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
 
@@ -1024,7 +1024,7 @@ names: record, struct, interface, typedef, model
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
 `T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
 and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
-source's answer are this type.
+source's answer are this type. A field can start with `$`: `item.$type`.
 
 ```contract
 type Item = {
@@ -1845,14 +1845,17 @@ component App
   its text or selection changed first. The offsets of a refusal are -1.
 - On the web, an action cannot name itself with `then=`.
 
-## ::placeholder: a text field's placeholder colour
+## ::placeholder: a text field's hint
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
 
-CSS's `::placeholder { color }` is a block: `::placeholder` on its own line under an `input` or a
-`textarea` (before its children; there a value may compute) or in a `style`, then `color=…`
-indented beneath it. It admits `color` alone, with its own alpha; the field's own block wins over its
-class's; without one each platform keeps its own placeholder colour (UIKit's, AppKit's, the
-browser's).
+Write `::placeholder` under a text `input` or `textarea`, or in a shared `style`.
+Indent `color` beneath it to set the hint colour and alpha. On the field, the colour
+can follow state. The field's own block takes precedence over its shared style.
+Without a colour, the platform chooses one.
+
+On the web, size the hint independently with `font-size=16`, a length token
+with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
+Omit the size on other hosts to use the field's font.
 
 ```contract
 style Field
@@ -1869,8 +1872,7 @@ component App
           color=(dark ? "#9ca3af" : "#6b7280")
 ```
 
-- Another property in the block (`font-style`, `opacity`) is refused; so is the block on any other
-  element, which has no placeholder.
+- For `font-style` or `opacity`, style the field itself.
 - `::before` and `::after` are refused: Contract has no generated box. Write what they would show as
   a child (a `text`, an `image`).
 
@@ -2192,11 +2194,11 @@ On iOS 17 and later the report inherits the app’s appearance and text
 size. On iOS 16, use explicit colours and font sizes if they must match
 the screen.
 
-On macOS the report uses the window’s appearance. Use the default AppKit
-renderer. Build from source without a collection. On iOS, also leave out
-Canvas and world. To introduce a template in an update, first ship a
-binary that includes one. In a view shared with other platforms, guard
-the template and its share action with
+On macOS the report uses the window’s appearance. Build from source
+without a collection. On iOS, also leave out Canvas and world. To
+introduce a template in an update, first ship a binary that includes one.
+In a view shared with other platforms, guard the template and its share
+action with
 `if page.platform == "ios" || page.platform == "macos":`. On Android,
 share a visible element instead.
 
@@ -2223,12 +2225,11 @@ component App:
 When a host refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named
-`words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
+In an Android app and in standalone iOS and macOS apps,
+`share(files=["app:/data/words.csv"])` sends a copy named `words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
 before sharing. You can share up to 20 regular files under `app:/data/`,
 `app:/cache/` or `app:/tmp/`, up to 16 MiB in all. A missing or ungranted file
-keeps the sheet closed. Android shares pictures only in `files=`. Use
-`if page.canShareFiles` to offer text elsewhere.
+keeps the sheet closed. Use `if page.canShareFiles` to offer text elsewhere.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file

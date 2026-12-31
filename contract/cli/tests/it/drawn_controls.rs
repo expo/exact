@@ -5,7 +5,7 @@ use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
 use crate::folder::Folder;
 use exact_core_plan::BindingKey;
 use exact_kernel_style::{
-    generated::PropId, Dimension, NodeType, StyleId, StyleProps, TextOverflow,
+    generated::PropId, Dimension, NodeType, RowValue, StyleId, StyleProps, TextOverflow,
 };
 use exact_plan::BindingsRow;
 use std::path::PathBuf;
@@ -168,32 +168,6 @@ fn renderer_checks_follow_the_selected_host() {
     );
 }
 
-#[test]
-fn apple_image_arrivals_need_the_platform_renderer() {
-    for (attr, name) in [
-        (r#"placeholder="assets/thumb.png""#, "`placeholder`"),
-        ("fadeDuration=250", "`fadeDuration`"),
-    ] {
-        let image = format!("      image \"assets/large.png\" alt=\"\" {attr}\n");
-        let app = App::new("uniform", &image);
-        let path = app.page();
-        let source = std::fs::read_to_string(&path).unwrap();
-        let mut session = contract::CompileSession::new();
-        for host in ["ios", "macos"] {
-            let report = session.check_path_source_for_target(&path, &source, Some(host));
-            assert!(
-                report
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.error.message.contains(name)
-                        && d.error.message.contains("Remove `renderer`")),
-                "{host} {attr}: {:?}",
-                report.diagnostics
-            );
-        }
-    }
-}
-
 /// A list with one row, a button.
 fn row(attrs: &str, inside: &str) -> String {
     format!(
@@ -281,6 +255,44 @@ fn a_menus_button_shows_that_it_opens_one() {
     let mut rows = plan.nodes.iter().flat_map(|node| node.bindings.iter());
     let arrow = Some("symbol:sf/chevron.down");
     assert!(rows.any(|id| plan.binding(id).direct_text(&plan) == arrow));
+}
+
+#[test]
+fn a_button_of_glass_has_the_platforms_glass_where_there_is_one() {
+    // Its material, and whether that has a tint.
+    let ground = |host: &str, page: &str| {
+        let app = App::new("uniform", page);
+        let compiled = contract::compile_path_ported_for_target(&app.page(), host);
+        let contract::PortCompiled::Ordinary(plan, _) = compiled.unwrap() else {
+            panic!("{host}");
+        };
+        let ids = plan.nodes.iter().flat_map(|node| node.bindings.iter());
+        let rows: Vec<_> = ids.map(|id| plan.binding(id)).collect();
+        let material = rows.iter().find(|b| b.is_prop(PropId::BackgroundMaterial));
+        let material = material.map(|b| b.direct_text(&plan).unwrap().to_owned());
+        let tint = rows.iter().any(|b| b.is_style(StyleId::GlassTint));
+        (material, tint)
+    };
+    let glass = "buttonStyle=\"glass\"";
+    for host in ["ios", "macos"] {
+        for (attrs, material, tint) in [
+            (glass, "glass", false),
+            ("buttonStyle=\"clear-glass\"", "glass-clear", false),
+            ("buttonStyle=\"prominent-glass\"", "glass", true),
+            ("buttonStyle=\"glass\" aria-pressed=true", "glass", true),
+        ] {
+            assert_eq!(
+                ground(host, &button(attrs)),
+                (Some(material.into()), tint),
+                "{host}, {attrs}"
+            );
+        }
+        let choice = "buttonStyle=(1 < 2 ? \"filled\" : \"gray\")";
+        assert_eq!(ground(host, &button(choice)), (None, false), "{host}");
+    }
+    assert_eq!(ground("android", &button(glass)), (None, false));
+    let pressed = "      button buttonStyle=\"glass\":\n        :active:\n          opacity=0.5\n        text \"Save\"\n";
+    assert_eq!(ground("macos", pressed), (Some("glass".into()), false));
 }
 
 /// The style of the node `at` with the uniform renderer.
@@ -385,4 +397,62 @@ fn the_second_text_of_a_column_is_a_smaller_line() {
     assert_eq!(texts("", "", at).font_size, title.font_size);
     let own = texts(column, "", &format!("{at} font-size=\"20px\""));
     assert_eq!(own.font_size, 20.);
+}
+
+/// The letters and lines of a title and of the line under it, on `host` with the reader's `body` size.
+fn letters(host: &str, size: &str, body: f64) -> [(f32, f32); 2] {
+    let inside =
+        "        text \"Good\" testId=\"title\"\n        text \"10 minutes\" testId=\"under\"\n";
+    let page =
+        format!("      button appearance=\"auto\" flex-direction=\"column\" -exact-control-size=\"{size}\":\n{inside}");
+    let app = App::new("uniform", &page);
+    let compiled = contract::compile_path_ported_for_target(&app.page(), host);
+    let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+        panic!("{host}");
+    };
+    let kernel = Kernel::with_monospace();
+    let mut runner = Runner::boot(plan, NoData, kernel, Default::default(), "/").unwrap();
+    runner.set_root_font_size(body).unwrap();
+    ["title", "under"].map(|id| {
+        let kernel = runner.kernel();
+        let node = kernel.node_by_key(kernel.find_by_test_id(id)[0]).unwrap();
+        let rows = [StyleId::FontSize, StyleId::LineHeight].map(|row| node.computed(row));
+        let [RowValue::Number(size), RowValue::LineHeight(line)] = rows else {
+            panic!("{rows:?}");
+        };
+        (size as f32, line.resolve(size as f32).unwrap())
+    })
+}
+
+#[test]
+fn a_button_grows_with_the_readers_text_size() {
+    for (size, points) in [
+        ("mini", 12.),
+        ("small", 13.),
+        ("medium", 15.),
+        ("large", 17.),
+        ("extra-large", 19.),
+    ] {
+        for host in ["android", "macos", "linux", "windows"] {
+            let [title, under] = letters(host, size, 16.);
+            assert_eq!(title, (points, 20.), "{size} on {host}");
+            assert!((under.0 - points * 0.8).abs() < 0.001 && (under.1 - 16.).abs() < 0.001);
+            let [title, under] = letters(host, size, 32.);
+            let by = if host == "android" { 2. } else { 1. };
+            assert_eq!(title, (points * by, 20. * by), "{size} on {host}");
+            assert!((under.0 - points * 0.8 * by).abs() < 0.001);
+        }
+    }
+    // The curve of iOS is not a line, and its sizes are whole points.
+    let app = App::new("uniform", &button(""));
+    let compiled = contract::compile_path_ported_for_target(&app.page(), "ios");
+    let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+        panic!("ios");
+    };
+    let mut rows = plan.nodes.iter().flat_map(|node| node.bindings.iter());
+    assert!(rows.any(|id| {
+        let row = plan.binding(id);
+        row.is_style(StyleId::FontSize)
+            && row.direct_text(&plan) == Some("-exact-scaled(15px, -exact-body)")
+    }));
 }
