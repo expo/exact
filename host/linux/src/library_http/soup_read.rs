@@ -178,7 +178,7 @@ fn process_read_bytes(
     shared: &Arc<Shared>,
     id: u64,
     gen: u64,
-    buf: Vec<u8>,
+    mut buf: Vec<u8>,
     filled: usize,
     hit_eof: bool,
 ) -> Option<DataStep> {
