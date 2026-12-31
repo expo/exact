@@ -1199,6 +1199,8 @@ async fn session(
     if let Some(receiver) = &options.reminders {
         receiver.launch(&window);
     }
+    #[cfg(feature = "uniform")]
+    state.stages.prefer_vulkan();
     window.present();
     let receipt_tx = state.input.clone();
     #[cfg(feature = "signed-live")]
