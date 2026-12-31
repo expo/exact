@@ -28,6 +28,24 @@ pub(crate) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: 
     R::of_mut(sides).insert(row.key(), (row, text));
 }
 
+/// Drawings keep their roles. A label keeps window selection ink until paint.
+#[cfg(exact_host_appkit)]
+pub(super) fn appkit_text_colours(row: &TextNode, kind: Kind) -> (u8, Option<TextNode>) {
+    let Some(mut layout) = row.layout.filter(|l| l.text.role_ink()) else {
+        return (0, None);
+    };
+    let role = layout.color as u8;
+    let selection = crate::border::selection_role(role);
+    if matches!(kind, Kind::Svg | Kind::SvgPart) {
+        return (selection, None);
+    }
+    let mut paired = row.clone();
+    [layout.color, layout.dark] = crate::border::apple_pair(role);
+    layout.text = layout.text.with_pair();
+    paired.layout = Some(layout);
+    (selection, Some(paired))
+}
+
 /// The ordinary rows hold the fallback, even for a named colour absent on this OS.
 #[cfg(exact_platform_paint)]
 pub(super) fn platform_paint(
