@@ -58,7 +58,9 @@ pub use images::{
     emit_edges, image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents,
 };
 mod origin;
-pub use origin::{admit_ios_collection, admit_ordinary, collection_declaration_range};
+pub use origin::{
+    admit_ios_collection, admit_ios_revision, admit_ordinary, collection_declaration_range,
+};
 mod linked;
 mod list_placement;
 mod moments;

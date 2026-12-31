@@ -1385,3 +1385,31 @@ fn seeded_view_name_reads_and_crypto_probe() {
     );
     assert_eq!(out.entropy_draws, 0);
 }
+
+#[test]
+fn seeded_confined_app_uses_its_table_without_reading_the_browser() {
+    use exact_js_admit::{Bundle, ModuleOrigin};
+    let src = r#"
+        const labels = {fr: "Bonjour"};
+        function label(code) {
+            if (typeof window === "undefined") return labels[code] ?? code;
+            return window.open(code, "_blank", "noopener");
+        }
+        export function read() { return ["fr", "de"].map(label).join(" "); }
+        export function browser() { return globalThis.document.cookie.split(";"); }
+    "#;
+    let bundle = Bundle::confined_native(src, true).unwrap();
+    let (text, report) = bundle
+        .admit_segment(0..src.len(), ModuleOrigin::AppAuthored, Default::default())
+        .unwrap();
+    assert_eq!(report.runtime_keys.len(), 1);
+    let module = compile_module("labels.js", &text).unwrap().confined_actor();
+    each_native_realm(&module, |call| {
+        assert_eq!(call("read").unwrap(), Value::str("Bonjour de"));
+        let fault = call("browser").unwrap_err().to_string();
+        assert!(
+            fault.contains("ReferenceError: Native code may not read `globalThis.document`"),
+            "{fault}"
+        );
+    });
+}
