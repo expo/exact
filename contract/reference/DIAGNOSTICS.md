@@ -11872,8 +11872,8 @@ component App:
 ### `forma-name-reserved`
 
 ```text
+`…` is a CSS word, and a style that names it gets the CSS value; name the token otherwise, such as `app-…`
 `…` is a CSS word; name the dial otherwise
-`…` is a CSS word; name the token otherwise
 ```
 
 ### `forma-package-block`

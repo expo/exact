@@ -717,6 +717,15 @@ impl Leaves<'_> {
             .map(|(name, value)| (name.as_str(), *value))
     }
 
+    /// The literal colours in `text`. A colour's name that the theme declares too (`linen`) is
+    /// refused at its declaration, so a use of it says no more.
+    fn literals(&self, text: &str, out: &mut Vec<String>) {
+        let mut found = Vec::new();
+        literal_colours(text, &mut found);
+        found.retain(|c| self.entry_named(c).is_none() && !out.contains(c));
+        out.append(&mut found);
+    }
+
     /// The literal colours `e` may be: its string leaves, through `?:`,
     /// `match`, a template's text, a `fn`'s body and a derive. A name the
     /// view binds, a state, a field or a call of the stdlib is given the
@@ -724,7 +733,7 @@ impl Leaves<'_> {
     fn colours(&self, e: &Expr, locals: &[String], depth: u32, out: &mut Vec<String>) {
         match e {
             Expr::Str(text, _) => {
-                literal_colours(text, out);
+                self.literals(text, out);
                 // A token's colours are its declaration's (LLP 1121 D3).
                 for word in text.split(|c: char| c.is_whitespace() || c == ',') {
                     if let Some((name, _)) = self.entry_named(word) {
@@ -738,7 +747,7 @@ impl Leaves<'_> {
             Expr::Template(parts, _) => {
                 for p in parts {
                     if let TemplatePart::Text(text) = p {
-                        literal_colours(text, out);
+                        self.literals(text, out);
                     }
                 }
             }
