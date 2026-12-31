@@ -1404,22 +1404,93 @@ fn check_collection_records(fixture: &str, prefix: &str) {
 }
 
 #[test]
-fn a_local_collection_explains_why_it_cannot_open_a_second_window() {
+fn a_local_macos_collection_shares_its_writer_only_for_unnamed_windows() {
+    use super::{compile_presented_app, emit_links, MacosAppConfig};
     let dir = tempfile::tempdir().unwrap();
     let notes = super::root().join("apps/notes/fixtures/local");
     fs::copy(notes.join("app.json"), dir.path().join("app.json")).unwrap();
     let path = dir.path().join("app.contract");
     let source = fs::read_to_string(notes.join("app.contract")).unwrap();
-    let library = source.replace(
-        "    column gap=8:",
-        r#"    column gap=8:
-      link href="/" target="_blank":
-        text "New window""#,
-    );
-    fs::write(&path, format!("routes nav:\n  library \"/\"\n{library}")).unwrap();
+    let mut config = MacosAppConfig::load(dir.path()).unwrap();
+    for (action, control, several) in [
+        ("", "", Some(false)),
+        ("", r#"link "New" href="/" target="_blank""#, Some(true)),
+        (
+            "  action newNote:\n    openWindow(path(\"library\"), reuse=false)\n",
+            r#"button "New" press=newNote"#,
+            Some(true),
+        ),
+        ("", r#"link "New" href="/" target="editor""#, None),
+    ] {
+        let library = source.replace(
+            "  view:\n    column gap=8:",
+            &format!("{action}  view:\n    column gap=8:\n      {control}"),
+        );
+        fs::write(&path, format!("routes nav:\n  library \"/\"\n{library}")).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        let admission = crate::admit::admit_collection(&compiled);
+        let Some(several) = several else {
+            let error = admission.unwrap_err();
+            assert!(
+                error.contains("notes") && error.contains("target=\"_blank\""),
+                "{error}"
+            );
+            continue;
+        };
+        admission.unwrap();
+        let presented = compile_presented_app(dir.path(), None, false).unwrap();
+        for release in [false, true] {
+            let selected = presented.select(&mut config, release);
+            let (header, swift) = emit_links(&selected);
+            assert_eq!(selected.archive_plan.account_windows, several);
+            assert_eq!(header.contains("exact_origin_view_join"), several);
+            assert_eq!(header.contains("exact_origin_view_matches_target"), several);
+            assert!(!header.contains("exact_origin_view_unnamed"));
+            assert_eq!(swift.contains("MacOriginWindows"), several);
+            assert_eq!(
+                swift.contains("exact_origin_view_take_window_intent"),
+                several
+            );
+            assert!(!swift.contains("exact_account_origin_open_window"));
+        }
+    }
+}
+
+#[test]
+fn a_source_served_macos_collection_still_requires_one_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.products","name":"Products"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &path,
+        r#"type Product = { id: number }
+source products() -> Product[]:
+  url "https://products.example/items"
+collection items: Product key id from products():
+  order (id)
+routes nav:
+  library "/"
+component Products:
+  view:
+    column:
+      link "New" href="/" target="_blank"
+      list virtualized=true height=240 estimated-item-height=48:
+        for item in items:
+          row height=48:
+            text item.id
+"#,
+    )
+    .unwrap();
     let compiled = contract::compile_path_collection_mapped(&path).unwrap();
     let error = crate::admit::admit_collection(&compiled).unwrap_err();
-    assert!(error.contains("target=\"_blank\""), "{error}");
+    assert!(
+        error.contains("items") && error.contains("one window"),
+        "{error}"
+    );
 }
 
 #[path = "../tests/account/controls.rs"]

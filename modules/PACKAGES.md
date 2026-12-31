@@ -8,7 +8,7 @@ before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
 
 Beside them, `@exact/convex` is a TypeScript package for
-[live Convex queries and sign-in](../docs/site/pages/typescript.md#use-convex).
+[live Convex queries, sign-in, paged lists and file uploads](../docs/site/pages/typescript.md#use-convex).
 Import it in `app.ts` and leave it out of `packages`.
 
 ## Where packages run
@@ -3199,10 +3199,11 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
-calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, `exactPage`, network requests, remote
-images and other native modules or views. They can use the
-[clipboard](#exactclipboard).
+calls such as `startActivity`. Linux reminder windows also exclude `openWindow`,
+network requests, remote images, other native modules or views and, with a
+collection, `exactPage`. They can use the [clipboard](#exactclipboard),
+[`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer events
+and controls such as `select` and checkboxes.
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).

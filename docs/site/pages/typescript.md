@@ -447,6 +447,7 @@ component App:
 - **`client.live(query, args)` follows a query.** If the resource has another shape than the answer, pass a function that converts it, as in `client.live(api.todos.list, {}, (todos) => todos.map(({ _id, text }) => ({ id: _id, text })))`.
 - **`client.mutation(mutation, args)` ends once the lists on screen show the write.** The client sends a write again after a drop, under the same number, so Convex runs it once.
 - **`client.query` and `client.action`** ask once.
+- **For a long list or a file,** see [Load a Convex list page by page](#load-a-convex-list-page-by-page) and [Send a file to Convex](#send-a-file-to-convex).
 - **`client.connection()`** has the state of the connection. After a drop, `code` and `reason` say why it closed, as the server gave them. A lost network has code 1006 and no reason. The lists keep their last answers while the client connects again.
 
 On iOS and macOS, the client times its retries with the `clock` grant and draws its session ID with `crypto.random`. A function that `dataActor` does not name cannot call the client.
@@ -585,6 +586,132 @@ component Chat:
         text message
       button "Send" press=post
 ```
+
+### Load a Convex list page by page
+
+`convexPages` follows a [paginated query](https://docs.convex.dev/database/pagination) of your deployment. Every loaded page stays live, and a message that arrives between two pages appears once. Here `messages.page` takes a channel and `paginationOpts`, and returns the result of `.paginate(paginationOpts)`. Start from the app above, and list `"messages"` and `"older"` in `dataActor.sources`.
+
+```ts app.ts
+import { convex, convexPages } from "@exact/convex"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+const pages = convexPages(client, api.messages.page, 20)
+
+export function messages(channel: string) {
+  return pages.live({ channel }, (rows) => rows.map(({ _id, body }) => ({ id: _id, body })))
+}
+
+export function older(channel: string) {
+  return pages.loadMore({ channel })
+}
+```
+
+```contract app.contract
+type Message = { id: string, body: string }
+type Messages = { results: Message[], status: string }
+
+component App:
+  state channel = "general"
+  resource list = messages(channel) as shape Messages else empty(results=[], status="LoadingMore")
+  mutation asked as shape bool
+  action more:
+    send asked = older(channel)
+  action again:
+    refresh list
+  view:
+    column:
+      list virtualized=true height=400 estimated-item-height=40 reachend=more:
+        for message in list.results key=message.id:
+          row min-height=40:
+            text message.body
+      if failed(list):
+        button "Try again" press=again
+      elif list.status == "LoadingMore":
+        text "Loading" role="status"
+      elif list.status == "Exhausted":
+        text "No older messages"
+```
+
+- **`convexPages(client, query, 20)` loads 20 rows a page.** The client can also be one with a [sign-in](#sign-in-to-convex).
+- **`live(args, show)` returns the rows of all loaded pages** in `results`, in the order of the query. `show` turns the rows into the shape of the resource. Leave it out if they have it already.
+- **`loadMore(args)` adds a page** to the lists on screen with the same arguments. It returns `false` and does nothing while a page is loading or at the end of the list, so `reachend` can call it at any time.
+- **`status` is `CanLoadMore`, `LoadingMore` or `Exhausted`.** Until the first page arrives, `pending(list)` is true.
+- **If a page fails, the list fails** and keeps its last rows. `refresh list` starts again at the first page. After a deployment changes the query, its cursors are no longer valid, and the list starts again by itself.
+
+### Send a file to Convex
+
+`convexUpload` asks a mutation for an [upload URL](https://docs.convex.dev/file-storage/upload-files), sends an app file there and returns its storage ID. Here `files.generateUploadUrl` returns `ctx.storage.generateUploadUrl()`, and `files.save` stores the ID in a document. In `dataActor.sources`, list `"attach"` and `"sent"`.
+
+```ts app.ts
+import { convex } from "@exact/convex"
+import { convexUpload } from "@exact/convex/upload"
+import { uploadProgress } from "exact:http"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+net.fetch https://happy-animal-123.convex.cloud
+fs.read app:/tmp
+fs.read app:/data
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+
+export async function attach(path: string, type: string) {
+  const storageId = await convexUpload(client, api.files.generateUploadUrl, {}, { path, type })
+  await client.mutation(api.files.save, { storageId })
+  return "ok"
+}
+
+export function sent() {
+  const progress = uploadProgress()
+  return progress?.total ? Math.floor((100 * progress.loaded) / progress.total) : 0
+}
+
+/** Only a web page calls this. The other hosts keep a chosen file in app:/tmp themselves. */
+export async function pickFiles(files: File[]) {
+  return Promise.all(files.map(async (file) => {
+    const path = `app:/data/${crypto.randomUUID()}`
+    await import.meta.storage.fs.writeFile(path, file)
+    return { path, name: file.name, type: file.type, size: file.size }
+  }))
+}
+```
+
+```contract app.contract
+component App:
+  resource percent = sent() as shape number else empty()
+  mutation attached as shape string
+  action receive(files: Picked[]):
+    match first(files)
+      case some(file)
+        send attached = attach(file.path, file.type)
+      case none
+  action look:
+    refresh percent
+  task watch when pending(attached):
+    every(250, look)
+  view:
+    column gap=8 padding=16:
+      input type="file" accept="image/*" change=receive aria-label="Picture"
+      if pending(attached):
+        text `Sending ${percent}%` role="status"
+      elif failed(attached):
+        text "Could not send the picture." role="alert"
+      elif attached != none:
+        text "Sent" role="status"
+```
+
+- **The `net.fetch` grant names the origin of the upload URL,** which is the deployment’s. An `fs.read` grant covers the file. See [Send an app file](#send-an-app-file) for paths and limits.
+- **`attach` fails if Convex refuses the file** or the connection drops, and the mutation that keeps the ID does not run. Choose the file again or send the same path again. Each attempt gets a new URL, because one expires after an hour.
+- **`type` is the media type that Convex serves the file with.** Pass `""` if you do not know it.
+- **The second argument object goes to the mutation that returns the URL,** for one that checks who may send.
+- **On the web, `pickFiles` saves the chosen file in the browser** until the app removes it with `import.meta.storage.fs`.
 
 ### Sign in to Convex
 
@@ -1137,7 +1264,7 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache`. `uploadProgress()` counts the bytes there too, but `loaded` leaves out a file for the page’s own origin. A page that imports it asks the server with a preflight request before each upload. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
 
 On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop.
 
