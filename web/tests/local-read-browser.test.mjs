@@ -1171,3 +1171,79 @@ component App:
     expect(frames).toEqual([['004800480049', 'true']]);
     await shows('004800480049', 'true');
   }), 30000);
+
+test('app.ts pulls binary frames one at a time and closes each subscription', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-script-stream-'));
+  const out = join(root, 'site');
+  const app = writeApp(root, {
+    'app.json': '{"app":{"id":"test.frames","name":"Frames"},"packages":["local/workspace"]}',
+    'app.contract': 'component App:\n  resource n = received("birds") as shape number\n  resource reading = waitForFrame() as shape number\n  view:\n    column:\n      text `received ${n}`\n      text `live ${reading}`\n',
+    'modules/workspace/module.contract': `type Frame = { cbor: bytes }
+module:
+  stream frames(room: string): Frame lossless(2)
+  stream progress: number latest-value
+  stream idle: number lossless(1)
+`,
+    'modules/workspace/web/index.mjs': `
+export async function* frames({room}) {
+  if (room !== "birds") throw Error("wrong room");
+  try {
+    for (let i = 0; i < 13; i++) {
+      globalThis.reads = (globalThis.reads ?? 0) + 1;
+      yield {cbor: new Uint8Array([255, 0, i])};
+    }
+  } finally { globalThis.frameStops = (globalThis.frameStops ?? 0) + 1; }
+}
+export async function* progress() { yield 1; yield 2; }
+export function idle({signal}) {
+  globalThis.stops = [0, 0];
+  signal.addEventListener("abort", () => stops[0]++);
+  return {
+    [Symbol.asyncIterator]() { return this; },
+    next() { globalThis.waiting = true; return new Promise(() => {}); },
+    return() { stops[1]++; return {done:true}; }
+  };
+}
+`,
+    'app.ts': `import { frames, progress, idle } from "local/workspace";
+export async function waitForFrame(): Promise<number> {
+  for await (const value of idle()) return value;
+  return 0;
+}
+export async function received(room: string): Promise<number> {
+  let size = 0;
+  for await (const {cbor} of frames({room})) {
+    if (cbor[0] !== 255 || cbor[1] !== 0 || cbor[2] !== size / 3) throw Error("bad frame");
+    size += cbor.length;
+  }
+  for await (const frame of frames({room})) break;
+  try {
+    for await (const frame of frames({room})) throw Error("stop");
+  } catch {}
+  for await (const value of progress()) size += value;
+  return size;
+}
+`,
+  });
+  let browser, server;
+  try {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build',
+      app, '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    server = serveSite(out);
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    await page.getByText('received 41', {exact: true}).waitFor({timeout: 5000});
+    expect(await page.evaluate(() => [window.reads, window.frameStops])).toEqual([15, 3]);
+    await page.waitForFunction(() => window.waiting);
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted:false})));
+    await page.waitForFunction(() => window.stops[1]);
+    expect(await page.evaluate(() => window.stops)).toEqual([1, 1]);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}, 30000);

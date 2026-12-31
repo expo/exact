@@ -632,6 +632,7 @@ impl Modules {
             .values()
             .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
+        runtime = select_template(&runtime, "script-streams", map.imports_module_stream());
         // `answers` and `clips` stand inside `local`, so they are chosen first.
         runtime = select_template(&runtime, "clips", plays_clips(plan));
         runtime = select_template(&runtime, "answers", command_answers(plan));
