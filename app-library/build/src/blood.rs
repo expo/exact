@@ -385,29 +385,43 @@ impl Package<'_> {
         if is_wasm {
             ld_flags.push("--allow-undefined".into());
         }
+        let mut lib_dirs: Vec<String> = Vec::new();
         if let Some((entry_c, extra_archives, extra_link_flags)) = windows_dll_extra {
             let entry_body = fs::read_to_string(entry_c)
                 .map_err(|e| format!("read {}: {e}", entry_c.display()))?;
             write_changed(&pkg_dir.join("src/exact_desktop_entry.c"), &entry_body)?;
             c_sources.push("src/exact_desktop_entry.c".into());
             symbols.push("exact_app_libraries".into());
-            for arc in extra_archives {
-                ld_flags.push(crate::c::msvc_path(arc).to_string_lossy().into_owned());
+            if !extra_archives.is_empty() {
+                let lib_dir = pkg_dir.join("lib");
+                fs::create_dir_all(&lib_dir).map_err(|e| format!("{}: {e}", lib_dir.display()))?;
+                lib_dirs.push("lib".into());
+                for (i, arc) in extra_archives.iter().enumerate() {
+                    let stem = format!("exact_extra_{i}");
+                    let dst = lib_dir.join(format!("{stem}.lib"));
+                    fs::copy(arc, &dst)
+                        .map_err(|e| format!("copy {} -> {}: {e}", arc.display(), dst.display()))?;
+                    libs.push(stem);
+                }
+                for syslib in [
+                    "advapi32",
+                    "bcrypt",
+                    "dbghelp",
+                    "ntdll",
+                    "synchronization",
+                    "userenv",
+                    "ws2_32",
+                ] {
+                    if !libs.iter().any(|l| l == syslib) {
+                        libs.push(syslib.into());
+                    }
+                }
             }
             for fl in extra_link_flags {
-                ld_flags.push(fl.clone());
-            }
-            for syslib in [
-                "kernel32.lib",
-                "advapi32.lib",
-                "bcrypt.lib",
-                "dbghelp.lib",
-                "ntdll.lib",
-                "synchronization.lib",
-                "userenv.lib",
-                "ws2_32.lib",
-            ] {
-                ld_flags.push(syslib.into());
+                let name = fl.strip_suffix(".lib").unwrap_or(fl);
+                if !libs.iter().any(|l| l == name) {
+                    libs.push(name.to_owned());
+                }
             }
         }
 
@@ -430,6 +444,9 @@ impl Package<'_> {
         let _ = writeln!(manifest, "      c_sources: [{}]", fmt_list(&c_sources));
         let _ = writeln!(manifest, "      include_dirs: [\"include\"]");
         let _ = writeln!(manifest, "      c_flags: [{}]", fmt_list(&c_flags));
+        if !lib_dirs.is_empty() {
+            let _ = writeln!(manifest, "      lib_dirs: [{}]", fmt_list(&lib_dirs));
+        }
         if !libs.is_empty() {
             let _ = writeln!(manifest, "      libs: [{}]", fmt_list(&libs));
         }
