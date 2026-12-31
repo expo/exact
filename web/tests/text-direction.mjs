@@ -53,13 +53,17 @@ test('a calendar retries a refused language after the next accepted action', asy
       button "Allow" press=allow
 `, async (page, url, requests) => {
     await page.goto(url.href);
+    const loaded = page.waitForResponse('**/exact-texts/de.json');
     await page.getByText('Switch').click();
+    await (await loaded).finished();
+    // The page refuses the turn that the file starts.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     expect(await texts(page)).toEqual(['December']);
     expect(await page.locator('html').getAttribute('lang')).toBe('en');
     await page.getByText('Allow').click();
     expect(await texts(page)).toEqual(['Dezember']);
     expect(await page.locator('html').getAttribute('lang')).toBe('de');
-    expect(requests).toEqual([]);
+    expect(requests).toEqual(['/exact-texts/de.json']);
   });
 }, 60000);
 

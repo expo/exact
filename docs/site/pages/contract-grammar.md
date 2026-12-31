@@ -2291,7 +2291,7 @@ component App
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
 | `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. By default, a web page follows the link without waiting for the action. The app can [decide first](#decide-where-a-web-page-goes), and a message can stay, as below. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). On a web page all three platforms leave `navigationType` empty, unless [the app decides about each step](#decide-where-a-web-page-goes).
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells you whether someone pressed a link, sent a [form](#know-when-a-form-in-a-message-is-sent) or the document tried to leave by itself. On a web page all three platforms leave `navigationType` empty, unless [the app decides about each step](#decide-where-a-web-page-goes).
 
 To keep a message visible on Android, iOS, macOS, Windows and Linux, give its `iframe` a `navigate=` action. The frame blocks the load before the action runs. Use `e.destination` to decide which links to open in the browser.
 
@@ -2325,7 +2325,7 @@ By default, a script that clicks a link by itself gets no report. It can use a p
 
 Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
 
-On Android, add `-exact-navigation="all"` to hear about attempts to leave a message without a press. Put `preventDefault()` before any branch. The message stays visible. This example shows `automatic https://example.com/next` for the refresh and opens the browser only for a press on **Read more**.
+On Android, iOS, macOS, Windows and Linux, add `-exact-navigation="all"` to hear when a message tries to open an HTTP or HTTPS address in its own frame without a press. Call `preventDefault()` before any branch in the `navigate=` action. The frame blocks the request and keeps the message visible. This example shows `automatic https://example.com/next` for the refresh and opens the browser only for a press on **Read more**.
 
 ```contract
 component App
@@ -2341,7 +2341,9 @@ component App
       text last
 ```
 
-A meta refresh or a script setting `location` without a gesture reports `"automatic"`. WebView reports a gesture as `"push"`, even when a script uses the press to choose the address. Check both fields before opening it. The same rules apply with `sandbox="allow-scripts"`. Form reports still omit field values. Omit `-exact-navigation` to keep automatic attempts out of the action.
+A meta refresh reports `"automatic"`. With `sandbox="allow-scripts"`, a script that sets `location` or clicks a link without a press also reports `"automatic"`. A script can use a press to choose another address, so check both `e.navigationType` and `e.destination` before opening it. A submitted form still reports `"form"` and its action address without field values. A jump to `#note` stays inside the message and gives no report.
+
+Omit `-exact-navigation` to hear only about presses. The web host refuses the attribute. On iOS and macOS, use a standalone app.
 
 #### Decide where a web page goes
 

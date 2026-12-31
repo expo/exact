@@ -637,6 +637,7 @@ fn main() {
         "mac_meter",
         "shared_labels",
         "route_motion",
+        "glass_unions",
         "split_detail_bar",
         "box_edges",
         "scroll_clip",
@@ -747,6 +748,9 @@ fn main() {
     }
     if !optional::named("route_motion") {
         omit(&mut table, &["tables"], "route_motion");
+    }
+    if !optional::named("glass_unions") {
+        omit(&mut table, &["tables"], "glass_unions");
     }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");

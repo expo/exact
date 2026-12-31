@@ -247,6 +247,7 @@ final class SessionView: NSView {
   var idleTrim: Timer?
   var updateFonts = MacUpdateFonts()
   var batchRecycleAllowed: Bool?
+  let assistance = MacAssistance()
   var editorIdle = MacEditorIdle()
   var press = MacPress()
   var scrollGeometry = MacScrollGeometry()

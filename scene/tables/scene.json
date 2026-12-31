@@ -5764,6 +5764,17 @@
       ]
     },
     {
+      "name": "GlassUnion",
+      "rows": "glass_unions",
+      "feature": "glass_unions",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "Sibling buttons with one name share one glass shape (LLP 1053.000.000 D7)."]
+      ]
+    },
+    {
       "name": "FocusFeedback",
       "rows": "focus_feedback",
       "feature": "focus_look",
@@ -6778,7 +6789,8 @@
     "inputMode",
     "accessibilityActions",
     "accessibilityDetails",
-    "listRotor"
+    "listRotor",
+    "glassUnion"
   ],
   "field_sources": {
     "placeholder": "https://developer.apple.com/documentation/uikit/uitextfield/placeholder",

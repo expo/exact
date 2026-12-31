@@ -2341,7 +2341,7 @@ Call `setLocale("de")` in an action to choose German. A native app keeps the cho
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`, which has the texts and the formats of that language. It keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS, Android and a GNOME desktop, times also follow the person’s 12- or 24-hour setting.
 
@@ -2365,6 +2365,58 @@ component App:
 When an action succeeds, a web page saves its last choice. The tab keeps its language when it reloads, whatever other tabs choose. A new tab normally starts in the language last chosen in this app. A new window that `openWindow` can reuse starts in the language of the tab that opened it. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. A saved choice takes precedence over the browser language. If storage is blocked, the choice lasts until the page reloads. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 
 If the page reads `clock.resolvedLocale` or `clock.direction`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
+
+#### An address for each language
+
+To publish a page at an address for each language, put the tag in the path and the text in [data](#data-from-a-file-at-build-time). One route and one screen then serve every language:
+
+```json terms.json
+[
+  { "tag": "en", "title": "Terms", "body": "Use it well." },
+  { "tag": "de", "title": "Bedingungen", "body": "Nutze es gut." }
+]
+```
+
+```contract
+type Terms = {
+  tag: string,
+  title: string,
+  body: string,
+}
+
+data terms: Terms[] from "./terms.json"
+
+routes nav:
+  home "/" render=build HomePage
+  legal "/:tag/terms" render=build pages=terms.map(t => t.tag) LegalPage
+  notfound render=build
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:
+  view:
+    main:
+      for page in terms key=page.tag:
+        link page.title href=path("legal", page.tag) lang=page.tag
+
+component LegalPage(tag: string):
+  derive page = terms.find(t => t.tag == tag)
+  view:
+    match page:
+      none:
+        text "Page missing"
+      some(page):
+        main lang=page.tag:
+          h1 page.title
+          text page.body
+```
+
+The build writes `en/terms/index.html` and `de/terms/index.html`, each with the text of its own language. A page with live content, such as a button, also loads a script with the whole data file, so keep long texts on pages without it.
+
+The path does not choose the table that `t` reads. The HTML has the base text of a `t` call at every address, and the open page follows the browser language or `setLocale`.
 
 #### The language of a section
 

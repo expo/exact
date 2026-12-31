@@ -4708,6 +4708,11 @@ component App:
   view:
     image glassGroup=4
 ---
+== lower-glass-union
+component App:
+  view:
+    row -exact-glass-union="pages"
+---
 == lower-grid-columns
 component App:
   state xs: string[] = ["a"]

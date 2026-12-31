@@ -780,7 +780,7 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
-- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, the web, and `exact test`.
+- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`.
 - **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
 
 ### Publishing to app stores
@@ -792,5 +792,5 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 ### Platform and packaging limits
 
 - Prebuilt host packs (`--host-pack`) on Apple hosts and Windows cannot link compiled app code; omit `--host-pack` to build from source.
-- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android, on Windows, and on Linux beside compiled code, and 2D `export_draw!` canvases on macOS).
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android and Windows, and 2D `export_draw!` canvases on macOS).
 - `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs from an installed Exact toolchain without a source checkout.

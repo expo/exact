@@ -898,6 +898,22 @@ Give the first crop a unique name with `as NAME`.
 `matches NAME` compares an equally sized crop with that earlier one pixel by pixel.
 Optional `within N` permits a difference of up to N in each 8-bit channel, from 0
 (the default) through 255. It never shifts the images to improve the match.
+Optional `except P%`, after `within` if both are present, lets up to that share of the crop’s
+pixels differ by more than N. P is from 0 (the default) to 99.99, with at most two decimals. The
+number of pixels is rounded down. A Windows app counts physical pixels.
+
+Use `except` for lettering drawn by two renderers. The edges of the letters can differ by almost
+the full range in both an aligned pair and a shifted one, but fewer pixels differ in the aligned pair:
+
+```contract-test
+test "The drawing keeps the lettering in place" on web, windows:
+  type "words" "Ink"
+  remember screenshot "stage" at 8 8 size 30 27 as typed
+  type "words" key "Enter"
+  expect screenshot "stage" at 8 8 size 30 27 matches typed except 28%
+```
+
+A failure gives the first pixel that differs, the number and share of pixels that differ, and the limit.
 The hostless commands report the test as `unknown`.
 
 `exact test web` also runs these steps. It sends them as the browser's own input, so an

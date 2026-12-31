@@ -677,7 +677,7 @@ fn secret_refusal(
     lines: &[String],
     reserved: &exact_js_admit::secrets::Reservations,
     host: Option<&str>,
-    collection: bool,
+    (collection, account): (bool, bool),
     actor: bool,
 ) -> Option<crate::CompileError> {
     use exact_js_admit::secrets::{self, Forwarded, Links};
@@ -751,7 +751,7 @@ fn secret_refusal(
         ));
     }
     let host = host?;
-    if matches!(host, "ios" | "macos" | "android") || host == "linux" && actor && !collection {
+    if matches!(host, "ios" | "macos" | "android") || host == "linux" && actor {
         let store = secrets::secret_store(host, collection);
         let message = secrets::unapplied_policy(store, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
@@ -760,7 +760,7 @@ fn secret_refusal(
         "The web cannot load `exact:secrets`, because every script of a page can read what the page \
          stores. Remove the import. Let your server keep the login in an HttpOnly cookie."
             .into()
-    } else if host == "linux" && !collection {
+    } else if host == "linux" && !account {
         "linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this \
          target's entry, or name the sources that use the secret in `dataActor` in app.json."
             .into()
@@ -913,10 +913,9 @@ fn imported(
     }
     if walked.iter().any(|w| w.direct.is_some()) {
         let host = target.or(loader.cx.page_target.as_deref());
-        let collection = loader
-            .units
-            .iter()
-            .any(|u| !u.file.collections().is_empty());
+        let mut collections = loader.units.iter().flat_map(|u| u.file.collections());
+        let collection = collections.clone().next().is_some();
+        let account = collections.any(|c| c.partition.is_some());
         let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
         if let Some(error) = secret_refusal(
             module,
@@ -924,7 +923,7 @@ fn imported(
             &secret_lines,
             &reserved,
             host,
-            collection,
+            (collection, account),
             actor,
         ) {
             return Err(vec![error]);

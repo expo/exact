@@ -253,15 +253,16 @@ pub(super) fn load_tables(
             }
         }
     }
-    // An arm of `key` is stored under `key`, U+001F and the arm's name.
+    // An arm of `key` is stored under `key`, U+001F and the arm's name. The web keeps format
+    // data under keys that begin with U+001F.
     for (locale, table) in &tables {
         for key in table.keys() {
             let stem = key.split_once('\u{1f}').map(|(stem, _)| stem);
-            if stem.is_some_and(|stem| chosen.contains_key(stem)) {
+            if stem.is_some_and(|stem| stem.is_empty() || chosen.contains_key(stem)) {
                 errors.push(refusal(
                     "strings-table",
                     &dir.join(format!("{locale}.json")),
-                    format!("rename {key:?}: it cannot begin with a message that has arms, and then U+001F"),
+                    format!("rename {key:?}: it cannot begin with U+001F, or with a message that has arms and then U+001F"),
                 ));
             }
         }

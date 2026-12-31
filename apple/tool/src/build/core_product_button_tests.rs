@@ -405,3 +405,67 @@ fn resident_hosts_link_date_metrics() {
             .contains("exact_date_metrics"));
     }
 }
+
+#[test]
+fn only_an_app_with_a_glass_union_links_the_shared_glass() {
+    let app = root().join("apps/hello");
+    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    for (source, linked) in [
+        (
+            include_str!("../../tests/scene_admission/glass-union.contract"),
+            true,
+        ),
+        (
+            include_str!("../../tests/scene_admission/glass-pair.contract"),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut sources = vec![];
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        assert_eq!(
+            sources
+                .iter()
+                .any(|p| p.ends_with("glass/GlassUnions.swift")),
+            linked
+        );
+    }
+}
+
+#[test]
+fn a_sized_glass_button_needs_ios_26_whatever_titles_it_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = |title: &str, attributes: &str| {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  state labels = ["Go"]
+  action rename:
+    count = count + 1
+    labels = ["Stop"]
+  view:
+    button {title} press=rename {attributes} -exact-control-size="regular"
+"#
+        );
+        let manifest = contract::Manifest::read(dir.path()).unwrap();
+        button_metrics::target_error(&contract::compile(&source).unwrap(), &manifest)
+    };
+    let glass = r#"buttonStyle="glass""#;
+    for titles in [
+        "",
+        r#"-exact-sizing-titles=["Stop"]"#,
+        "-exact-sizing-titles=labels",
+    ] {
+        assert!(
+            error("\"Go\"", &format!("{glass} {titles}")).is_some(),
+            "{titles}"
+        );
+        assert!(error("\"Go\"", titles).is_none(), "{titles}");
+        // A button with a computed title is never captured.
+        assert!(
+            error("`Go ${count}`", &format!("{glass} {titles}")).is_none(),
+            "{titles}"
+        );
+    }
+}
