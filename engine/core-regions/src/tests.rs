@@ -271,3 +271,39 @@ fn each_site_looks_up_its_siblings_only_at_start_and_finish() {
     );
     assert!(render(&mut scope).is_empty());
 }
+
+#[test]
+fn only_settled_fields_skip_subject_normalization() {
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let ty = b.primitive(TypeKind::Unit);
+    let init = b.constant(&Value::Unit);
+    let slot = b.slot("forecast", ty, init);
+    let settled = b.derive("daily", ty, init);
+    let local = b.derive("local", ty, init);
+    b.set_derive_unsettled(local, None);
+    let reply = b.resource("weather", "api", &[], ty, None);
+    let mut cases = Vec::new();
+    let mut add = |computed, emit: &dyn Fn(&mut Asm) -> &mut Asm| {
+        let mut code = Asm::new();
+        emit(&mut code);
+        let expr = b.code(code);
+        let order = cases.len() as u32;
+        let (region, _) = b.region(RegionKind::Match, Some(root), None, order, expr, expr, 2);
+        cases.push((region.0, computed));
+    };
+    add(false, &|a| a.load_slot(slot).field(0));
+    add(false, &|a| a.load_derive(settled).field(0));
+    add(true, &|a| a.load_derive(local).field(0));
+    add(true, &|a| a.load_resource(reply).field(0));
+    add(true, &|a| a.load_slot(slot).field(0).simple(Opcode::Some));
+    let p = b.finish().unwrap();
+    let forest = lower(&p);
+    for (region, computed) in cases {
+        assert_eq!(
+            forest.region_exec(&p, region).unwrap().computed,
+            computed,
+            "region {region}"
+        );
+    }
+}
