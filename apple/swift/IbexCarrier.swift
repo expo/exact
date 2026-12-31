@@ -9,6 +9,8 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   private var worker: AppWorker?
   private weak var owner: SessionView?
 
+  var servicesPresenter: AnyObject? { owner }
+
   @MainActor func workerDidWake(_ wake: AppWorker.Wake, refused: Bool) {
     guard let owner, Self.attached(to: owner) === self else { return }
     let pending = lock.withLock { () -> Bool? in

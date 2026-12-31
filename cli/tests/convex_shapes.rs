@@ -5,10 +5,18 @@ use exact_op::{Envelope, Verdict};
 use std::fs;
 use tempfile::TempDir;
 
-const PACKAGE: &str = r#"{"name":"convex","version":"1.0.0","exports":{"./browser":"./index.js","./server":"./index.js"}}"#;
+const PACKAGE: &str = r#"{"name":"convex","version":"1.0.0","exports":{"./browser":"./index.js","./server":"./index.js","./values":"./index.js"}}"#;
 const TYPES: &str = r#"export type FunctionReference<K, V = "public", A = any, R = any> = { _type: K; _visibility: V; _args: A; _returnType: R }
 export type FunctionArgs<F extends FunctionReference<any>> = F["_args"]
 export type FunctionReturnType<F extends FunctionReference<any>> = F["_returnType"]
+export type PaginationOptions = { numItems: number; cursor: string | null }
+export type PaginationResult<T> = {
+  page: T[]; isDone: boolean; continueCursor: string
+  splitCursor?: string | null; pageStatus?: "SplitRecommended" | "SplitRequired" | null
+}
+export type GenericId<T extends string> = string & { __tableName: T }
+export type Value = any
+export declare function convexToJson(value: Value): any
 export type ConvexClientOptions = { unsavedChangesWarning?: boolean; webSocketConstructor?: any; initialAuthTokenReuse?: any }
 export declare class ConvexClient {
   constructor(url: string, options?: ConvexClientOptions)
@@ -42,7 +50,7 @@ fn app(ts: &str, contract: &str, sources: &str, api: &str) -> TempDir {
     package("index.d.ts", TYPES).unwrap();
     package(
         "index.js",
-        "export class ConvexClient {}\nexport const anyApi = {}",
+        "export class ConvexClient {}\nexport const anyApi = {}\nexport const convexToJson = value => value",
     )
     .unwrap();
     let json = format!(

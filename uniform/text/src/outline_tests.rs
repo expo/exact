@@ -66,7 +66,7 @@ fn half_a_step_goes_up_however_its_sum_was_rounded() {
 }
 
 #[test]
-fn an_outline_wound_twice_is_empty_by_the_even_odd_rule_alone() {
+fn each_rule_says_whether_an_outline_wound_twice_is_full() {
     let (outer, inner) = (
         outline(&[&square(0., 0., 3.)]),
         outline(&[&square(1., 1., 1.)]),
@@ -75,6 +75,7 @@ fn an_outline_wound_twice_is_empty_by_the_even_odd_rule_alone() {
     let middle = |rule| fill(&both, rule, ANYWHERE).unwrap().coverage[3..6].to_vec();
     assert_eq!(middle(Rule::NonZero), [255; 3]);
     assert_eq!(middle(Rule::EvenOdd), [255, 0, 255]);
+    assert_eq!(middle(Rule::AtLeast(2)), [0, 255, 0]);
 }
 
 fn random() -> impl FnMut() -> f64 {
@@ -103,7 +104,7 @@ fn crossing_outlines_cover_what_they_enclose() {
     }
     for points in shapes {
         let (corners, lines) = (points.len(), outline(&[&points]));
-        for rule in [Rule::NonZero, Rule::EvenOdd] {
+        for rule in [Rule::NonZero, Rule::EvenOdd, Rule::AtLeast(2)] {
             let mask = fill(&lines, rule, [0., 0., 9., 9.]).unwrap();
             for (i, &part) in mask.coverage.iter().enumerate() {
                 let x = mask.left + i as i32 % mask.width as i32;
@@ -117,6 +118,7 @@ fn crossing_outlines_cover_what_they_enclose() {
                     match rule {
                         Rule::NonZero => winding != 0,
                         Rule::EvenOdd => winding % 2 != 0,
+                        Rule::AtLeast(times) => winding.abs() >= times,
                     }
                 });
                 let (part, inside) = (f64::from(part) / 255., inside.count() as f64 / 1024.);
@@ -185,7 +187,16 @@ fn a_stroke_that_folds_is_filled_in_few_steps() {
         })
         .collect();
     let chart = steps(&stroked([0., 100.], &curves, 30, 3.));
+    // Thin bars that lean over one another in every row and do not cross.
+    let bars: Vec<_> = (0..200)
+        .map(|i| [0., 0.2, 10.2, 10.].map(|x| x + f64::from(i) / 2.))
+        .map(|[a, b, c, d]| [[a, 0.], [b, 0.], [c, 1.], [d, 1.]])
+        .collect();
+    let bars = steps(&outline(
+        &bars.iter().map(|bar| &bar[..]).collect::<Vec<_>>(),
+    ));
     assert!(bend < 200_000 && chart < 200_000, "{bend} and {chart}");
+    assert_eq!(bars, 0);
 }
 
 #[test]

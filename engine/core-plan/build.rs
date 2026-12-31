@@ -372,6 +372,10 @@ fn main() {
     product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
     product::fixed_boxes();
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
+    product::marked(
+        "exact_visibility_motion",
+        product::code_links::VISIBILITY_MOTION,
+    );
     product::marked("exact_live_time", product::code_links::LIVE_TIME);
     product::marked("exact_transitions", product::code_links::TRANSITIONS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
@@ -515,8 +519,10 @@ fn main() {
         println!("cargo:rustc-cfg=exact_window_rotors");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_selection");
+        println!("cargo:rustc-cfg=exact_list_primary");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");

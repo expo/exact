@@ -964,6 +964,29 @@ component Scan:
         errors.iter().any(|e| e.message.contains("settingschange")),
         "{errors:?}"
     );
+    diagnostics(
+        &build(&shared.replace(
+            "camera-view facingMode",
+            "camera-view frameRate=60 facingMode",
+        )),
+        0,
+    );
+    let mac = contract::preflight(&app.0, Some("macos")).unwrap_err();
+    assert!(
+        mac.iter().any(|e| e.remedy.contains("frameRate")),
+        "{mac:?}"
+    );
+    let rated = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    for target in ["android", "web"] {
+        contract::check_plan_target(&rated, target, None, &file).unwrap();
+    }
+    for target in ["ios", "macos"] {
+        let errors = contract::check_plan_target(&rated, target, None, &file).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains("frameRate")),
+            "{errors:?}"
+        );
+    }
     diagnostics(&build(&shared), 0);
     let plain = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
     for target in ["macos", "linux", "windows", "tvos"] {

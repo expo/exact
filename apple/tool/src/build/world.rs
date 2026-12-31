@@ -119,8 +119,14 @@ pub(super) fn motion_stub(worlds: &BTreeMap<String, String>) -> &'static str {
     }
 }
 
-pub(super) fn motion_header(prefix: &str) -> String {
-    format!("bool {prefix}motion_target(void *, uint32_t *);\nbool {prefix}answer_motion(void *, bool, bool);\n")
+/// What a session offers its worlds: records, messages and the answer to a motion request.
+pub fn world_session_header(prefix: &str) -> String {
+    format!(
+        "bool {prefix}motion_target(void *, uint32_t *);\n\
+         bool {prefix}answer_motion(void *, bool, bool);\n\
+         bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
+         bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
+    )
 }
 
 pub(super) fn attach(
@@ -134,8 +140,7 @@ pub(super) fn attach(
     return_if!(worlds.is_empty());
     *bridge += header();
     if !captured {
-        *bridge += &motion_header("exact_session_");
-        *bridge += "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n";
+        *bridge += &world_session_header("exact_session_");
     }
     if two_contacts {
         *bridge += contact_header();

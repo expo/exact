@@ -1,4 +1,5 @@
 use super::{host, received, Engine, Event, Snapshot, Text, Verdict, VIEWPORT};
+use exact_engine_api::Deadlines;
 
 #[test]
 fn display_slot_toggle_reflows_the_sibling_on_each_press() {
@@ -201,5 +202,314 @@ fn apple_visibility_follows_the_nearest_declaration_between_revisions() {
         });
         assert_eq!(frames[0], frames[1]);
         assert_eq!(frames[1], frames[2]);
+    }
+}
+
+fn apple_scene(mac: bool) -> exact_core_plan::Links {
+    use exact_core_plan::native_tables::NativeTables;
+    let mut links = exact_core_link::apple_window(mac, false);
+    links.native = Some(if mac {
+        &NativeTables::APPKIT_TEST
+    } else {
+        &NativeTables::UIKIT_TEST
+    });
+    links
+}
+
+#[test]
+fn apple_visibility_changes_paint_input_and_reading_order_on_one_deadline() {
+    use exact_scene::flag::PRESSABLE;
+    let plan = contract::compile(
+        r##"component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button (open ? "Close" : "Open") testId="menu" press=toggle
+      column(width=240, background-color="#ff0000", visibility=(open ? "visible" : "hidden"), translate=(open ? "0 0" : "min(100px, 50%) 0"), transition=(open ? "translate 600ms" : "translate 600ms, visibility 0s 600ms")):
+        button "Settings" testId="settings" press=toggle
+"##,
+    ).unwrap();
+    for mac in [false, true] {
+        let links = apple_scene(mac);
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), links).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let panel = scene.item(scene.roots()[0]).unwrap().children[1];
+        let settings = super::find(&mut engine, "settings").unwrap();
+        let menu = super::find(&mut engine, "menu").unwrap();
+        let check = |scene: &Snapshot, shown| {
+            assert_eq!(scene.row::<exact_scene::Paint>(panel).is_some(), shown);
+            assert_eq!(
+                scene.item(settings).unwrap().node.flags & PRESSABLE != 0,
+                shown
+            );
+            assert_eq!(scene.reading_order().contains(&settings), shown);
+        };
+        let send = |engine: &mut exact_core_engine::CoreEngine, event| {
+            assert_eq!(engine.post(event), Verdict::Queued);
+            engine.run()
+        };
+        let advance = |ms| Event::Clock { by_ms: Some(ms) };
+        for reverse in [true, false] {
+            assert_eq!(
+                send(&mut engine, Event::Press { node: menu }),
+                Verdict::Accepted
+            );
+            super::present(&mut engine, &mut scene);
+            check(&scene, true);
+            assert_eq!(
+                send(&mut engine, advance(if reverse { 300. } else { 599. })),
+                Verdict::Accepted
+            );
+            assert!(engine.take_revision().unwrap().is_none());
+            check(&scene, true);
+            if reverse {
+                assert_eq!(
+                    send(&mut engine, Event::Press { node: settings }),
+                    Verdict::Accepted
+                );
+                super::present(&mut engine, &mut scene);
+                assert!(engine.deadline().is_none());
+                assert_eq!(send(&mut engine, advance(300.)), Verdict::Accepted);
+                check(&scene, true);
+            }
+        }
+        assert_eq!(send(&mut engine, advance(1.)), Verdict::Accepted);
+        super::present(&mut engine, &mut scene);
+        check(&scene, false);
+        #[cfg(exact_native)]
+        assert_eq!(
+            scene.row::<exact_scene::Transform>(panel).unwrap().0.tx,
+            100.
+        );
+        assert_eq!(
+            send(&mut engine, Event::Press { node: settings }),
+            Verdict::Dropped
+        );
+        assert_eq!(
+            send(&mut engine, Event::Press { node: menu }),
+            Verdict::Accepted
+        );
+        super::present(&mut engine, &mut scene);
+        check(&scene, true);
+    }
+}
+
+#[test]
+fn apple_visibility_duration_ends_at_unmount() {
+    let plan = contract::compile(r#"component App:
+  state open = true
+  state mounted = true
+  action toggle:
+    open = !open
+  action mount:
+    mounted = !mounted
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      button "Mount" testId="mount" press=mount
+      if mounted:
+        text "x" testId="label" visibility=(open ? "visible" : "hidden") transition=(open ? "none" : "visibility 350ms")
+"#).unwrap();
+    for mac in [true, false] {
+        let links = apple_scene(mac);
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), links).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let toggle = super::find(&mut engine, "toggle").unwrap();
+        let mount = super::find(&mut engine, "mount").unwrap();
+        let press = |engine: &mut exact_core_engine::CoreEngine, node| {
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        };
+        press(&mut engine, toggle);
+        assert_eq!(engine.deadline().unwrap().at_ms, 350.);
+        press(&mut engine, mount);
+        super::present(&mut engine, &mut scene);
+        assert!(engine.deadline().is_none());
+        press(&mut engine, mount);
+        super::present(&mut engine, &mut scene);
+        let label = super::find(&mut engine, "label").unwrap();
+        assert!(scene.row::<Text>(label).is_none());
+        press(&mut engine, toggle);
+        super::present(&mut engine, &mut scene);
+        assert_eq!(scene.row::<Text>(label).unwrap().1, "x");
+    }
+}
+
+#[test]
+fn apple_visibility_reverses_in_the_deadline_turn() {
+    let plan = contract::compile(r#"component App:
+  state open = true
+  task reopen when !open:
+    after(600, toggle)
+  action toggle:
+    open = !open
+  view:
+    column:
+      button (open ? "Close" : "Open") testId="toggle" press=toggle
+      text "x" testId="label" visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms"
+"#).unwrap();
+    for mac in [true, false] {
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                .unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let node = super::find(&mut engine, "toggle").unwrap();
+        let label = super::find(&mut engine, "label").unwrap();
+        for event in [Event::Press { node }, Event::Clock { by_ms: Some(600.) }] {
+            assert_eq!(engine.post(event), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            super::present(&mut engine, &mut scene);
+            assert!(scene.row::<Text>(label).is_some());
+        }
+        assert!(engine.deadline().is_none());
+    }
+}
+
+#[test]
+fn apple_visibility_delays_reveal_until_a_later_list_overrides_it() {
+    use exact_core_plan::BindingKey;
+    let mut plan = contract::compile(r#"component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle transition="translate 1s"
+      text "x" testId="label" visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms" opacity=1
+"#).unwrap();
+    for overridden in [false, true] {
+        if overridden {
+            // Seed a wire plan with a later literal overriding the timed list.
+            let fixed = plan
+                .bindings
+                .iter()
+                .find(|b| b.direct_text(&plan) == Some("translate 1s"))
+                .unwrap();
+            let last = plan.bindings.to_mut().last_mut().unwrap();
+            *last = fixed;
+        }
+        for mac in [true, false] {
+            let mut engine =
+                exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                    .unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            super::present(&mut engine, &mut scene);
+            let node = super::find(&mut engine, "toggle").unwrap();
+            let label = super::find(&mut engine, "label").unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            if !overridden {
+                assert_eq!(engine.deadline().unwrap().at_ms, 600.);
+                assert_eq!(
+                    engine.post(Event::Clock { by_ms: Some(599.) }),
+                    Verdict::Queued
+                );
+                assert_eq!(engine.run(), Verdict::Accepted);
+                assert!(engine.take_revision().unwrap().is_none());
+                assert!(scene.row::<Text>(label).is_none());
+                assert_eq!(
+                    engine.post(Event::Clock { by_ms: Some(1.) }),
+                    Verdict::Queued
+                );
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            assert!(engine.deadline().is_none());
+            super::present(&mut engine, &mut scene);
+            assert!(scene.row::<Text>(label).is_some());
+        }
+    }
+}
+
+#[test]
+fn apple_visibility_keeps_running_unless_the_list_becomes_none() {
+    for (list, waiting) in [("translate 600ms", true), ("none", false)] {
+        let plan = contract::compile(&format!(r#"component App:
+  state open = true
+  state timed = true
+  action close:
+    open = false
+  action change:
+    timed = false
+  view:
+    column:
+      button "Close" testId="close" press=close
+      button "Change" testId="change" press=change
+      text "x" testId="label" visibility=(open ? "visible" : "hidden") transition=(timed ? "translate 600ms, visibility 600ms -300ms" : "{list}")
+"#)).unwrap();
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(false))
+                .unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        for id in ["close", "change"] {
+            let node = super::find(&mut engine, id).unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            if id == "close" {
+                assert_eq!(engine.deadline().unwrap().at_ms, 300.);
+            }
+        }
+        assert_eq!(engine.deadline().is_some(), waiting, "{list}");
+    }
+}
+
+#[test]
+fn apple_visibility_respects_still_updates() {
+    still_panel(false);
+}
+
+#[test]
+fn apple_visibility_respects_reduce_motion() {
+    still_panel(true);
+}
+
+fn still_panel(reduced: bool) {
+    for mac in [false, true] {
+        let policy = if reduced {
+            ""
+        } else {
+            r#"motion(transition="none")"#
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = true
+  action close:
+    {policy}
+    open = false
+  view:
+    column:
+      button "Close" testId="close" press=close
+      text "x" testId="label" visibility=(open ? "visible" : "hidden") transition="visibility 600ms"
+"#
+        ))
+        .unwrap();
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                .unwrap();
+        engine.open("/").unwrap();
+        if reduced {
+            engine.resize_preferences(1);
+        }
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let node = super::find(&mut engine, "close").unwrap();
+        let label = super::find(&mut engine, "label").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert!(engine.deadline().is_none(), "reduced={reduced}");
+        super::present(&mut engine, &mut scene);
+        assert!(scene.row::<Text>(label).is_none());
     }
 }

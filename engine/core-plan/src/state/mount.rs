@@ -342,6 +342,22 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .map(|k| Box::new(k.clone())),
         ..State::default()
     };
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+    if let Some(columns) = links
+        .selected_columns::<SELECT>()
+        .filter(|c| c.projects_visibility())
+    {
+        if crate::visibility::selected(used) && crate::visibility::timed(p) {
+            let times =
+                state.live_times.take().map(|t| *t).unwrap_or_else(|| {
+                    crate::live_time::LiveTimes::new(columns, host_facts.as_ref())
+                });
+            let rows = session.styles.as_ref().and_then(|s| s.paint());
+            let mut times = times.with_panels(p, order, rows)?;
+            times.preferences(viewport_sample.preferences);
+            state.live_times = Some(Box::new(times));
+        }
+    }
     // A slot initializer can read the locale before its row exists. The launch
     // sample is available here even when the plan has no host resources.
     let mut changes = BTreeMap::new();

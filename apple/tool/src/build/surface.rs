@@ -30,7 +30,7 @@ pub fn apple_shaders(
     standalone: bool,
 ) -> std::result::Result<Shaders, String> {
     for (name, node) in shader_canvases(plan) {
-        if !standalone || app.join("delivery.json").is_file() {
+        if !standalone || contract::delivery_file(app).is_file() {
             return Err(format!("{name} needs a standalone Apple build without signed updates. Remove delivery.json or use a gradient."));
         }
         if exact_shader_build::read_from_two_places(plan, node.0 as usize, name) {

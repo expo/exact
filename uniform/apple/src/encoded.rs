@@ -188,7 +188,7 @@ impl Encoded {
 impl Source<Raster> for Encoded {
     fn make(&self, key: &RasterKey) -> Raster {
         autoreleasepool(|_| {
-            if key.size.iter().product::<u32>() as usize * 4 < LARGE {
+            if key.is_mask() || key.size.iter().product::<u32>() as usize * 4 < LARGE {
                 return Raster::Copied(key.resample(&self.decode()));
             }
             match self.kept(key) {
@@ -307,7 +307,7 @@ mod tests {
             kind: 0,
             source: "photo".into(),
             fit: 0,
-            tinted: false,
+            tint: None,
             extend: 0,
         };
         let drawing = Drawing {

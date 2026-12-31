@@ -824,7 +824,7 @@ fn list_selection_on_appkit() {
         )
         .replace(
             "virtualized=true",
-            r#"virtualized=true, bind=selected, contextPopover="actions""#,
+            r#"virtualized=true, bind=selected, press=archive, contextPopover="actions""#,
         )
         .replace(
             "for t in visible key=t.id",

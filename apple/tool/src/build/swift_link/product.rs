@@ -225,7 +225,7 @@ pub(super) fn link_and_finalize(
     )?;
     fs::write(ctx.out.join("symbols.txt"), &symbols)?;
     let binary = fs::read(ctx.executable)?;
-    let index = selection::SymbolIndex::parse(&symbols)?;
+    let index = selection::SymbolIndex::parse_host(&symbols, &names.module)?;
     check_image_roots(&ctx.hooks, &index)?;
     let hooks = &ctx.hooks;
     macro_rules! check_hosts {
@@ -239,7 +239,6 @@ pub(super) fn link_and_finalize(
             )+
         };
     }
-    // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
         ctx.own.config.uikit.inline_cancel, "inline search with `cancel`", "InlineSearch.swift" => ["InlineSearch"];
         ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "FilePreview", "FilePreviewCommand"];
@@ -284,7 +283,8 @@ pub(super) fn link_and_finalize(
         hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.config.share_files || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
         hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
-        hooks.app_http && !hooks.background_tasks.is_empty(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
+        hooks.app_http && !hooks.background_tasks.is_empty() && hooks.ibex_carrier, "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
+        hooks.app_code && hooks.app_services, "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
         hooks.app_socket, "a WebSocket in `dataActor`", "ActorSocket.swift" => ["ActorSocket", "exact_actor_socket_install"];
@@ -308,7 +308,7 @@ pub(super) fn link_and_finalize(
         ctx.keyboard_host, "keyboard resize", "KeyboardHost.swift" => ["KeyboardHost"];
         ctx.hooks.image_events.any(), "<image load=...>", "ImageLoad.swift" => ["ImageLoadHost"];
     }
-    reject_if!(symbols.contains("SceneAudioView") != ctx.own.config.playback.audio =>
+    reject_if!(index.has_root("SceneAudioView") != ctx.own.config.playback.audio =>
         "SceneAudioView must link exactly when the plan declares audio");
     let sites_symbol = sites_symbol(ctx.origin, ctx.selected_inputs, ctx.hooks.worker_engine);
     publication::verify_executable_markers(
@@ -350,6 +350,19 @@ pub(super) fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
+    if ctx.own.config.app_services.secrets {
+        if let Some(desc) = ctx
+            .manifest
+            .json
+            .pointer("/apple/permissions/NSFaceIDUsageDescription")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            opts.usage_descriptions
+                .entry("NSFaceIDUsageDescription".into())
+                .or_insert_with(|| desc.to_owned());
+        }
+    }
     widgets::package(ctx, &mut opts, &entitlements)?;
     widgets::shortcuts(
         &ctx.own.packages,

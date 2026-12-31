@@ -428,7 +428,10 @@ export function __exactLocalPump() {
 
     let mut d = open();
     assert_eq!(d.asked("leave").unwrap(), "saw 1");
-    assert_eq!([next(&d), next(&d)], ["1", "closed"]);
+    // The reader can take the value and close the stream before `send` returns to the counter.
+    let mut said = [next(&d), next(&d)];
+    said.sort();
+    assert_eq!(said, ["1", "closed"]);
 
     // The function waits for a second number when the page no longer wants its answer.
     let mut d = open();
@@ -436,6 +439,133 @@ export function __exactLocalPump() {
     assert_eq!(next(&d), "1");
     d.services.cancel(1);
     assert_eq!(next(&d), "closed");
+}
+
+/// The function goes on only when the page has its last value, and stops with its resource.
+#[test]
+fn a_page_shows_each_value_while_app_ts_reads_a_stream() {
+    const MODULE: &str = "module:\n  stream counts(room: string): number lossless(8)\n";
+    const PAGE: &str = r#"component App:
+  state room = "birds"
+  resource total = totals(room) as shape number else empty()
+  action move:
+    room = "trees"
+  view:
+    column:
+      button "Move" press=move testId="move"
+      text `${total}` testId="total"
+      text (failed(total) ? "failed" : "well") testId="state"
+"#;
+    const IMPORT: &str = r#"import { counts } from "local/meter";
+export async function* totals(room: string) {
+  let total = 0;
+  for await (const count of counts({ room })) yield total += count;
+}
+"#;
+    const BUNDLE: &str = r#"
+const pending = new Map();
+function ask(op, text) {
+    let id;
+    const reply = new Promise((done) => pending.set(id = String(__exact_turn_host(op, text)), done));
+    return [id, reply];
+}
+export async function* totals(room) {
+    let [stream, reply] = ask("@stream local/meter#counts", JSON.stringify({ room }));
+    for (let total = 0; ; reply = ask("@next", stream)[1]) {
+        const counts = await reply;
+        if (!counts.length) return;
+        for (const count of counts) {
+            if (count < 0) throw new Error("below zero");
+            yield total += count;
+        }
+    }
+}
+export function __exactLocalPump() {
+    const text = __exact_turn_host("poll", "");
+    if (!text) return false;
+    const [, id, body] = /^(\d+):.(.*)$/.exec(text);
+    pending.get(id)(JSON.parse(body));
+    return true;
+}
+"#;
+    struct Counts(mpsc::Sender<(String, Sender<Json>)>);
+    impl Service for Counts {
+        fn invoke(&mut self, ctx: &Context, _: &str, args: &Fields) -> Result<Json, String> {
+            let room = args["room"].as_str().unwrap().to_owned();
+            self.0.send((room, ctx.sender()?)).unwrap();
+            Ok(Json::Null)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+    for (file, text) in [
+        ("modules/meter/linux/lib.rs", "// boundary double"),
+        ("modules/meter/module.contract", MODULE),
+        (
+            "app.json",
+            r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        ),
+        ("app.contract", PAGE),
+        ("app.ts", IMPORT),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+    }
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (opened, streams) = mpsc::channel();
+    let package = Package {
+        schema: local::load(root, "local/meter", Target::Linux).unwrap(),
+        open: Box::new(move || Box::new(Counts(opened))),
+        library: None,
+    };
+    let grants = SessionGrants::default();
+    let mut services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+    let module = exact_js_ibex_compile::compile_module("app.ts", BUNDLE).unwrap();
+    services.run_script(&plan, module.bytes).unwrap();
+    let mut host = crate::Host::<Services, ()>::boot(plan, "/", services, (), (480, 360)).unwrap();
+    let (notify, ready) = mpsc::channel();
+    host.wake_with(Box::new(move || {
+        let _ = notify.send(());
+    }));
+    host.frame().unwrap();
+    let until = |host: &mut crate::Host<Services, ()>, name: &str, shown: &str| {
+        host.settle().unwrap();
+        host.frame().unwrap();
+        while host.text(name).as_deref() != Some(shown) {
+            let woken = ready.recv_timeout(LIMIT);
+            woken.unwrap_or_else(|_| panic!("{name}: {:?}, not {shown}", host.text(name)));
+            host.settle().unwrap();
+            host.frame().unwrap();
+        }
+    };
+    let next = || streams.recv_timeout(LIMIT).unwrap();
+
+    let (room, birds) = next();
+    assert_eq!(room, "birds");
+    for (count, total) in [(3, "3"), (4, "7"), (5, "12")] {
+        birds.send(count.into()).unwrap();
+        until(&mut host, "total", total);
+    }
+    host.press(host.find("move").unwrap()).unwrap();
+    host.settle().unwrap();
+    let (room, trees) = next();
+    assert_eq!(room, "trees");
+    let (told, closed) = mpsc::channel();
+    birds.on_close(move || told.send(()).unwrap());
+    closed.recv_timeout(LIMIT).unwrap();
+    // Each value waits for the page, so none is lost and the last one stays.
+    let sending = std::thread::spawn(move || {
+        for _ in 0..20 {
+            trees.send(1.into()).unwrap();
+        }
+        trees
+    });
+    until(&mut host, "total", "20");
+    let trees = sending.join().unwrap();
+    assert_eq!(host.text("state").as_deref(), Some("well"));
+    trees.send((-1).into()).unwrap();
+    until(&mut host, "state", "failed");
 }
 
 #[cfg(feature = "reminder-clicks")]

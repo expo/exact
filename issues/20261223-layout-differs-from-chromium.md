@@ -376,10 +376,10 @@ Unless the line says otherwise, these are gaps and not choices.
 
 - A border that an author writes on a checkbox: Chromium and Firefox draw their own checkbox and leave
   the border out. A web page made by Exact does so too, and a native host should show the border.
-- A height limit of a canvas does not reach its automatic width: `max-height: 30px` gives 300 by 30 px,
-  and 60 by 30 px in both browsers; `min-height: 200px` gives 300 by 200 px, not 400 by 200. With
-  `box-sizing: border-box` its limits are off by the padding. Without a width it is not stretched across
-  a flex column, and a width of `min-content` or another keyword differs.
+- A canvas with boxes in it is not sized as an empty one. Without a size it is 300px wide whatever the limits
+  of its height are, no flex column stretches it, and a width of `min-content` or another keyword is that of
+  its boxes. They can also enlarge it: around a box of 20 by 400px it is 300 by 400px. In both browsers the
+  content of a canvas does not count.
 - By choice, a range 10px wide at 2:1 keeps the height of the platform's range. The browsers make it 5px
   high.
 - An absolute box with a width, a height and a ratio is at least as wide as its content:

@@ -1,5 +1,5 @@
 //! Publication-time app sources (LLP 1177.023 §5.4 and §6).
-use crate::{diagnostic, lowering, plan::Plan, provenance};
+use crate::{diagnostic, lowering, plan::Plan, provenance, resource::sources::resource_steps};
 use exact_data_seam::{DataError, DataSource};
 use exact_diag::Diagnostic;
 use exact_plan::{asm::Asm, builder::PlanBuilder, DerivesId, Opcode, TypeKind, TypesId, Value};
@@ -290,7 +290,7 @@ fn specialize_app_code(
         .into_iter()
         .map(|(lang, bytes)| (lang.file_name(), bytes))
         .collect();
-    if app.join("delivery.json").exists() {
+    if contract::delivery_file(app).exists() {
         return Err(refuse(
             diagnostic::STATIC,
             format!("An app with {file} takes no signed updates yet; remove delivery.json."),
@@ -488,6 +488,17 @@ fn specialize_app_code(
             module: ts_module,
         }));
     }
+
+    // Runtime compiled sources and direct functions require their declared web service grants.
+    exact_library_build::check_service_grants(app, manifest, Some(code::Host::Web)).map_err(
+        |why| {
+            refuse(
+                diagnostic::INPUT,
+                why,
+                "Check grants and settings in app.json",
+            )
+        },
+    )?;
 
     // Compile each language that owns at least one web source or a direct function used by app.ts.
     let mut compiled_by_lang: Vec<(code::Language, code::CompiledCode)> = Vec::new();
@@ -697,8 +708,7 @@ fn app_source(plan: &exact_plan::Plan, name: &str) -> bool {
         && plan.module_named(name).is_none()
 }
 
-/// These fields describe the publication. An update sequence or staging
-/// state still needs an installed delivery host.
+/// A page stays on its published generation. It has no pending native restart.
 pub(crate) fn delivery(
     compiled: &mut exact_plan::Plan,
     manifest: &contract::Manifest,
@@ -731,7 +741,7 @@ pub(crate) fn delivery(
             .map(|field| {
                 let name = compiled.str(compiled.field(field).name);
                 match name {
-                    "version" | "buildNumber" | "production" => metadata.field(name),
+                    "version" | "buildNumber" | "production" | "staged" => metadata.field(name),
                     _ => None,
                 }
             })
@@ -752,7 +762,7 @@ pub(crate) fn delivery(
                 diagnostic::refusal(
                     diagnostic::STATIC,
                     format!("Cannot publish exactDelivery(): {reason}"),
-                    "Read version, buildNumber or production without refreshing the resource",
+                    "Read version, buildNumber, production or staged without refreshing the resource",
                 )
             })?;
     }
@@ -773,15 +783,6 @@ fn reads_page(plan: &Plan, step: &exact_plan::bytecode::Instruction) -> bool {
         && plan
             .pagination(exact_plan::ResourcesId(step.args[0] as u32))
             .is_some()
-}
-
-fn resource_steps(
-    plan: &exact_plan::Plan,
-) -> Result<Vec<exact_plan::bytecode::Instruction>, String> {
-    let mut steps = crate::resource::sources::steps_in_use(plan)
-        .map_err(|error| format!("cannot read plan code ({error:?})"))?;
-    steps.retain(|step| crate::active::uses_resource(step.op));
-    Ok(steps)
 }
 
 fn fold(

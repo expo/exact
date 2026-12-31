@@ -548,6 +548,11 @@ pub(crate) fn parameters(
             },
         )
         .collect::<String>();
+    let prefix = if prefix.contains("t._eventComposing") && plan.reads_selection_affinity(h) {
+        prefix.replace("t._eventComposing)]", "t._eventComposing),'automatic']")
+    } else {
+        prefix
+    };
     let prefix = if exact_core_plan::relative_paths(plan) {
         prefix.replace("f.duration??null", "f.duration??null,f.relativePath??''")
     } else {
@@ -966,6 +971,11 @@ fn runtime_for(
         );
         let edge = if hooks.window_across {
             reach::across(&edge)
+        } else {
+            edge
+        };
+        let edge = if hooks.window_leftward {
+            reach::leftward(&edge)
         } else {
             edge
         };

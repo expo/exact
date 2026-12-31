@@ -97,7 +97,7 @@ fn opposite_baked_guards_resolve_in_cold_route_evaluation() {
     for route in ["/", "/detail"] {
         let runner = crate::projection::boot(compiled.clone(), route).unwrap();
         for (&id, &arm) in gates {
-            let actual = crate::regions::evaluate(&plan, &runner, plan.region(id).subject);
+            let actual = runner.eval_root(plan.region(id).subject);
             assert_eq!(actual, Ok(Value::Bool(arm == 0)), "{route}, region {id:?}");
         }
     }

@@ -145,12 +145,6 @@ impl SourceMap {
         {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
-        if let Some(error) = sites
-            .access_actions
-            .and_then(|span| crate::module_targets::access_actions_refusal(target, span))
-        {
-            errors.push(error);
-        }
         use exact_core_plan::SuggestionKind;
         for (site, kind) in [
             (sites.slider_marks, SuggestionKind::Range),

@@ -100,14 +100,14 @@ extension UserDefaults {
   func windowFocusChanged(_ host: SessionView) {
     updateFocus()
     guard let scene = host.snapshot else { return }
-    for list in columns.keys { refreshCounts(host, scene, list) }
+    for list in columns.keys { refreshSidebarInk(host, scene, list) }
   }
 
-  private func refreshCounts(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) {
-    let badges = scene.subtree([list]).filter { id in
-      filledCount(scene, id, scene.row(id, .paint))
+  private func refreshSidebarInk(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) {
+    let ids = scene.subtree([list]).filter { id in
+      filledCount(scene, id, scene.row(id, .paint)) || macPreferredSymbol(scene, id)
     }
-    if !badges.isEmpty { host.refreshAppearances(in: badges) }
+    if !ids.isEmpty { host.refreshAppearances(in: ids) }
   }
 
   func countColours(
@@ -161,7 +161,7 @@ extension UserDefaults {
       else {
         if let column = columns.removeValue(forKey: list) {
           column.clear()
-          if !host.isWindowKey && lists.contains(list) { refreshCounts(host, scene, list) }
+          if !host.isWindowKey && lists.contains(list) { refreshSidebarInk(host, scene, list) }
           host.keyViewLoopDirty = true
         }
         continue
@@ -169,7 +169,7 @@ extension UserDefaults {
       let entering = columns[list] == nil
       let column = columns[list] ?? MacSidebarColumn()
       columns[list] = column
-      if entering && !host.isWindowKey { refreshCounts(host, scene, list) }
+      if entering && !host.isWindowKey { refreshSidebarInk(host, scene, list) }
       column.display(
         host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry), resized: resized)
     }
@@ -220,6 +220,7 @@ extension UserDefaults {
   fileprivate private(set) var inWindow = false
   private var backing: MacSidebarBacking?
   private let plate = MacSidebarPlate(.selection)
+  fileprivate var emphasizedRow: UInt32? { plate.isEmphasized ? plate.row?.nodeId : nil }
 
   private var prefix = ""
   private var typedAt: TimeInterval = 0
@@ -418,19 +419,38 @@ private final class MacSidebarPlate: MacSidebarBacking {
   }
 
   private func emphasize(_ keys: Bool) {
-    if keys != isEmphasized {
+    let changed = keys != isEmphasized
+    if changed {
       isEmphasized = keys
       state = keys ? .active : .followsWindowActiveState
     }
     // A revision can change the authored scheme while the same row keeps the accent.
     guard let row, let host = row.enclosingSessionView(), let scene = host.snapshot else { return }
     let desired = keys ? NSAppearance(named: .darkAqua) : macAuthoredAppearance(scene, row.nodeId)
-    guard row.appearance?.name != desired?.name else { return }
-    row.appearance = desired
+    if row.appearance?.name != desired?.name {
+      row.appearance = desired
+    } else if !changed {
+      return
+    }
     if !host.retired && host.views[row.nodeId] === row {
       host.refreshAppearances(in: scene.subtree([row.nodeId]))
     }
   }
+}
+
+@inline(__always) private func macPreferredSymbol<T>(_: T, _: UInt32) -> Bool { false }
+
+@MainActor func macSidebarInk(
+  _ lists: MacSidebarLists, _ key: Bool, _ scene: Snapshot, _ id: UInt32
+) -> NSColor? {
+  let ancestors = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
+  for node in ancestors {
+    guard let column = lists.column(node) else { continue }
+    if !key { return .disabledControlTextColor }
+    if let row = column.emphasizedRow, ancestors.contains(row) { return .white }
+    break
+  }
+  return nil
 }
 
 @inline(__always) func isMacSidebarBacking(_ view: NSView) -> Bool { view is MacSidebarBacking }
