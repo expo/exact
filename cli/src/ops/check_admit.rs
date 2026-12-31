@@ -229,11 +229,13 @@ pub(super) fn linux_findings(
         linux::providers::links(plan),
         linux::account::links(plan),
     ];
-    let closed = windows.map(|links| linux::without_browser(plan, links));
-    let links = windows
-        .into_iter()
-        .chain(closed)
-        .chain([linux::delivery::live_links()]);
+    let open = [(true, false), (false, false), (true, true), (false, true)];
+    let links = open.into_iter().flat_map(|(opens, drawn)| {
+        let windows = windows.map(|links| linux::opened(plan, links, opens, drawn));
+        windows
+            .into_iter()
+            .chain([linux::delivery::live_links(drawn)])
+    });
     let Some((missing, mut sites)) = links.into_iter().find_map(|links| {
         let mut sites = Sites::new();
         let missing = links

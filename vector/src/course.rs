@@ -73,7 +73,8 @@ impl Change {
 }
 
 impl Course {
-    /// Asks for the values at `now`, in seconds. When `still`, those that changed are at their ends at once.
+    /// Asks for the values at `now`, in seconds. When `still`, those that changed since the last time are at
+    /// their ends at once, and the others go on.
     pub fn seek(&mut self, now: f64, still: bool) {
         (self.now, self.still, self.moves) = (Some(now), still, false);
     }
@@ -121,7 +122,10 @@ impl Course {
     /// Puts what shows now in the place of a value.
     fn show(&mut self, key: (Mover, Moving), timing: NativeTiming, value: &mut Value) {
         let Some(now) = self.now else { return };
-        let Some(moved) = self.values.get_mut(&key).filter(|it| !self.still && it.to.fixed == value.fixed) else {
+        let Some(moved) = self.values.get_mut(&key).filter(|it| match self.still {
+            true => it.to == *value,
+            false => it.to.fixed == value.fixed,
+        }) else {
             self.values.insert(key, Moved { to: value.clone(), change: None });
             return;
         };

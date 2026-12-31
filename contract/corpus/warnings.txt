@@ -127,6 +127,16 @@ component App:
       column max-width=860 align-self="center":
         text "Tools"
 ---
+== lower-fixed-height
+component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column gap=8:
+      button "Save the letter" height=46 press=save
+      text (saved ? "Saved" : "Not saved")
+---
 == lower-fixed-text
 component App:
   view:

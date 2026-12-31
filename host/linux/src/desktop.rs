@@ -863,7 +863,7 @@ async fn session(
     }
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
-    let fixed = Fixed::new();
+    let fixed = native::container();
     let overlay = gtk4::Overlay::new();
     overlay.set_child(Some(&ground));
     #[cfg(feature = "world-trial")]

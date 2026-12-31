@@ -71,7 +71,9 @@ function editorLines(source,paragraphs,content,limit,hidden){
   blank(source.length+1);
   return lines;
 }
-/*}else{*//*}read*/// One source value and a pair of UTF-16 offsets outlive each DOM projection.
+/*}else{*//*}read*//*fonts{*/// On macOS, textareas with directionless selections select the text that Undo restores.
+const selectDeleted=/^Mac/.test(navigator.platform)&&document.createElement('textarea').selectionDirection==='none';
+/*}else{*//*}fonts*/// One source value and a pair of UTF-16 offsets outlive each DOM projection.
 function styledEditor(){
   const n=document.createElement('div');
   n.setAttribute('contenteditable','plaintext-only');
@@ -328,7 +330,9 @@ function styledEditor(){
     return {text:value.slice(0,a)+close+data+open+value.slice(b),caret:a+close.length+data.length,from:a,to:b,part};
   }
   function splice(a,b,data,type,prior){
-    return write(...replace(a,b,data),type,data,prior);
+/*fonts{*/    if(selectDeleted&&start===end&&a<b&&type?.startsWith('delete')&&n.hasAttribute('data-exact-fonts'))
+      prior=[value,a,b,type.endsWith('Backward')];
+/*}else{*//*}fonts*/    return write(...replace(a,b,data),type,data,prior);
   }
   // Put `text` at an offset, or move the selection of `prior` there with its hidden syntax. A move
   // is one edit, so a refused one leaves the text where it was.

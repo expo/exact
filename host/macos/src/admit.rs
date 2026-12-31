@@ -126,7 +126,7 @@ pub(crate) fn collection_product(
         selected.archive_plan.ibex_carrier
     };
     reject_if!(!actor && (dir.join("app.ts").exists() || has_non_code_source) =>
-        "Declare dataActor in app.json for a macOS account development build or remove app.ts and its calls.");
+        "Declare dataActor in app.json for a macOS account build or remove app.ts and its calls.");
     reject_if!(contract::delivery_file(dir).exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>
@@ -683,15 +683,10 @@ pub(super) fn plan_refusals(
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     let manifest = crate::build::mapped_manifest(app_dir, map);
     let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
-    if (is_origin
-        || manifest
-            .as_ref()
-            .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json)))
-        && exact_apple_stamp::classify::unlinked_template(plan).is_some()
-    {
+    if is_origin && exact_apple_stamp::classify::unlinked_template(plan).is_some() {
         out.push(keyed(
             "node.template",
-            "For a share `template`, build a standalone Mac app with the default AppKit renderer. Remove `renderer` from app.json and build without a collection.",
+            "For a share `template`, build a standalone Mac app without a collection.",
         ));
     }
     if exact_core_plan::show_file_required(plan) {

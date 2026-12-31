@@ -1671,8 +1671,13 @@ of two tabs, a reply that changes one of 100 titles visits one row per
 mounted copy (`a_route_keeps_the_fetched_list_in_each_page`).
 In a direct loop over `stack(nav)`, Back can reuse the surviving visits
 without rendering their rows
-(`each_page_keeps_its_own_list`). In a loop over `nav.tabs`, Back changes
-the tab record that holds the stack, so that tab renders again.
+(`each_page_keeps_its_own_list`). In a loop over `nav.tabs`, a push or Back
+also changes the record of the tab. Under the same name only its stack can
+differ, so the tab renders again and keeps its children. Each site under it
+that reads the tab beyond `name` renders again, also where only a handler
+reads it. A component call whose arguments or content read the stack renders
+its whole body. Every other page stands with the record it captured
+(`a_stack_in_a_tab_changes_without_rendering_the_pages_that_stay`).
 
 A virtualized list that uses the router as its source keeps its window
 (`a_virtualized_list_of_routes_keeps_its_window`). A plan without a router

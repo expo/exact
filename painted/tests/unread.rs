@@ -103,6 +103,26 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("Three"), [0.; 0]);
 }
 
+/// Only the hosts that can share one have the row that says what it is.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_template_is_drawn_for_its_picture_and_on_no_page() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text \"One\"\n      template id=\"report\" width=360 scale=2:\n        text \"Two\" testId=\"two\"\n",
+    );
+    let scene = page.snapshot();
+    let words = |read: Read| -> Vec<_> {
+        let drawn = read.display.into_iter().filter_map(|it| it.text);
+        drawn.map(|text| text.to_string()).collect()
+    };
+    assert_eq!(words(read(scene).unwrap()), ["One"]);
+    let part = Part {
+        top: scene.parent(page.find("two")),
+        ..Part::default()
+    };
+    assert_eq!(words(read_part(scene, part).unwrap()), ["Two"]);
+}
+
 /// The page of a host whose windows the uniform renderer draws.
 #[cfg(any(exact_native, exact_box_paint))]
 fn start_uniform(text: &str) -> support::Harness {

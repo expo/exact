@@ -44,7 +44,11 @@ mod dialogs;
 mod fields;
 mod focus;
 pub(crate) use focus::displayed;
-#[cfg(all(feature = "status-item", feature = "kept-window"))]
+#[cfg(all(
+    feature = "status-item",
+    feature = "kept-window",
+    any(feature = "commands", feature = "toggles")
+))]
 pub(crate) use focus::opens_picker;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]

@@ -187,8 +187,7 @@ pub(super) fn link_and_finalize(
     }
     if let Some(object) = &ctx.uniform {
         args.push(object.display().to_string());
-        let frameworks = ["Metal", "MetalPerformanceShaders", "Accelerate"];
-        args.extend(swift_args("-framework", frameworks));
+        args.extend(swift_args("-framework", uniform::FRAMEWORKS));
     }
     let symbols_out = device_symbols(&mut args, ctx.options, action.dsym());
     let linked_app_code = app_code_build(ctx);

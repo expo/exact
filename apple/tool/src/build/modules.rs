@@ -21,9 +21,9 @@ mod surface;
 pub use surface::{
     apple_shaders, canvas_refusals, capture_folders, capture_links, drawn_selector, draws_with_gpu,
     given as given_to_surfaces, has_drawer, has_shader, hears_surfaces, linux_library,
-    repairs as surface_repairs, surface_args_header, surface_editor,
+    repairs as surface_repairs, surface_args_header, surface_editor, surface_platform,
     swift_hooks as surface_swift_hooks, web_module as web_surface_module, Given as GivenToSurfaces,
-    WebModule as WebSurfaceModule, CAPTURE_HEADER, EDITOR_HEADER,
+    WebModule as WebSurfaceModule, CAPTURE_HEADER, EDITOR_HEADER, MAC_SURFACE_TRAITS,
 };
 mod uniform;
 pub use uniform::uniform_archive;
@@ -71,7 +71,9 @@ pub use origin_product::{
 };
 mod app_bytecode;
 pub mod app_code;
-pub use app_bytecode::{admit_account_actor, admit_kept, resolve as resolve_app_bytecode};
+pub use app_bytecode::{
+    admit_account_actor, admit_kept, admit_release_sockets, resolve as resolve_app_bytecode,
+};
 
 pub mod actor;
 

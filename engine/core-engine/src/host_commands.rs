@@ -156,7 +156,7 @@ pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     StillTransitions,
     /// Answer this ticket when the motions that the carrying revision starts on the element have
     /// ended. Node 0 names no element, so nothing moves.
-    #[cfg(exact_motion_results)]
+    #[cfg(any(not(exact_core_product), exact_motion_results))]
     AwaitMotion(u32, Id),
 }
 
@@ -1372,6 +1372,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Fullscreen(on) => Some(Fullscreen(on)),
                 #[cfg(exact_motion_transaction)]
                 StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),
+                // A build without the results creates none.
+                #[cfg(not(any(exact_core_product, exact_motion_results)))]
+                AwaitMotion(..) => None,
                 #[cfg(exact_motion_results)]
                 AwaitMotion(ticket, id) => {
                     let node = match target(&id) {
