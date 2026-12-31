@@ -144,6 +144,7 @@ typedef struct exact_net_transfer_op_ {
 
 typedef struct exact_net_transfer_sub_ {
     uint64_t sub_id;
+    bool dead;
     exact_transfer_event_cb on_event;
     exact_drop_cb on_drop;
     void *userdata;
@@ -162,6 +163,7 @@ typedef struct exact_net_ws_ {
 struct exact_net_state_ {
     uint64_t next_transfer_sub;
     uint64_t next_socket;
+    uint32_t transfer_dispatch_depth;
     exact_net_http_stream_ *streams;
     exact_net_transfer_op_ *transfer_ops;
     exact_net_transfer_sub_ *transfer_subs;
@@ -190,6 +192,43 @@ static inline const char *exact_net_error_kind_name(int kind) {
         case EXACT_NET_ERR_UNSENT: return "unsent";
         default: return "other";
     }
+}
+
+static inline const char *exact_http_error_code(int kind) {
+    (void)kind;
+    return "E_NETWORK";
+}
+
+static inline const char *exact_ws_error_code(int kind) {
+    switch (kind) {
+        case EXACT_NET_ERR_TIMEOUT: return "E_TIMEOUT";
+        case EXACT_NET_ERR_REFUSED_BY_GRANT: return "E_DENIED";
+        case EXACT_NET_ERR_CANCELLED: return "E_CANCELLED";
+        case EXACT_NET_ERR_INVALID_INPUT: return "E_INVALID";
+        case EXACT_NET_ERR_PROTOCOL: return "E_PROTOCOL";
+        default: return "E_SOCKET";
+    }
+}
+
+static inline int exact_transfer_error_kind(exact_str code) {
+    if (exact_str_eq_cstr(code, "E_ALREADY_RUNNING")
+        || exact_str_eq_cstr(code, "E_INVALID")) return EXACT_NET_ERR_INVALID_INPUT;
+    if (exact_str_eq_cstr(code, "E_NETWORK")) return EXACT_NET_ERR_NO_CONNECTION;
+    if (exact_str_eq_cstr(code, "E_DENIED")) return EXACT_NET_ERR_REFUSED_BY_GRANT;
+    if (exact_str_eq_cstr(code, "E_CANCELLED")) return EXACT_NET_ERR_CANCELLED;
+    if (exact_str_eq_cstr(code, "E_TIMEOUT")) return EXACT_NET_ERR_TIMEOUT;
+    return EXACT_NET_ERR_OTHER;
+}
+
+static inline const char *exact_transfer_error_code(exact_str code) {
+    if (exact_str_eq_cstr(code, "E_ALREADY_RUNNING")) return "E_ALREADY_RUNNING";
+    if (exact_str_eq_cstr(code, "E_UNSUPPORTED")) return "E_UNSUPPORTED";
+    if (exact_str_eq_cstr(code, "E_NETWORK")) return "E_NETWORK";
+    if (exact_str_eq_cstr(code, "E_DENIED")) return "E_DENIED";
+    if (exact_str_eq_cstr(code, "E_INVALID")) return "E_INVALID";
+    if (exact_str_eq_cstr(code, "E_CANCELLED")) return "E_CANCELLED";
+    if (exact_str_eq_cstr(code, "E_TIMEOUT")) return "E_TIMEOUT";
+    return "E_TRANSFER";
 }
 
 static inline exact_str exact_headers_find_(
@@ -597,11 +636,26 @@ static inline uint64_t exact_transfer_on_event(
 
 static inline void exact_transfer_off_event(exact_runtime *rt, uint64_t sub_id) {
     if (!rt->net) return;
+    if (rt->net->transfer_dispatch_depth > 0u) {
+        for (exact_net_transfer_sub_ *s = rt->net->transfer_subs; s; s = s->next) {
+            if (!s->dead && s->sub_id == sub_id) {
+                s->dead = true;
+                s->on_event = NULL;
+                exact_drop_cb drop = s->on_drop;
+                void *ud = s->userdata;
+                s->on_drop = NULL;
+                s->userdata = NULL;
+                if (drop) drop(ud);
+                break;
+            }
+        }
+        return;
+    }
     for (exact_net_transfer_sub_ **p = &rt->net->transfer_subs; *p; p = &(*p)->next) {
         if ((*p)->sub_id == sub_id) {
             exact_net_transfer_sub_ *hit = *p;
             *p = hit->next;
-            if (hit->on_drop) hit->on_drop(hit->userdata);
+            if (!hit->dead && hit->on_drop) hit->on_drop(hit->userdata);
             free(hit);
             break;
         }
@@ -659,6 +713,7 @@ static inline uint64_t exact_ws_send(
     if (!item) abort();
     item->call_id = EXACT_SESSION;
     item->req_id = sock_id;
+    item->ws_seq = seq;
     item->kind = EXACT_WS_SEND;
     exact_val_w_list(&item->record, 5u);
     exact_val_w_f64(&item->record, (double)EXACT_WS_SEND);
@@ -804,7 +859,7 @@ static inline bool exact_ws_read_failed_event(
     if (sid_f < 0.0 || sid_f >= 9e15 || kind_f < 0.0 || kind_f > 255.0) return false;
     if (has_status && (status_f < 0.0 || status_f > 65535.0)) return false;
     *sock_out = (uint64_t)sid_f;
-    out->kind = (int)kind_f;
+    out->kind = has_status ? EXACT_NET_ERR_HTTP_STATUS : (int)kind_f;
     out->has_status = has_status;
     out->status = has_status ? (uint16_t)status_f : 0u;
     out->headers = hdrs;
@@ -967,7 +1022,7 @@ static inline bool exact_net_refuse_wasm_(exact_runtime *rt, exact_work_item_ *i
         exact_net_ws_ *ws = exact_net_find_ws_(rt, item->req_id, false);
         if (ws && ws->cbs.on_sent) {
             ws->cbs.on_sent(
-                rt, ws->sock_id, ws->next_seq, false,
+                rt, ws->sock_id, item->ws_seq, false,
                 exact_str_lit("WebAssembly memory limit: payload exceeds 16 MiB batch limit"),
                 ws->userdata);
         }
@@ -978,65 +1033,65 @@ static inline bool exact_net_refuse_wasm_(exact_runtime *rt, exact_work_item_ *i
 
 static inline void exact_net_drop_call_(exact_runtime *rt, uint64_t call_id) {
     if (!rt->net) return;
-    for (exact_net_http_stream_ **p = &rt->net->streams; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_net_http_stream_ *d = *p;
-            *p = d->next;
-            exact_net_emit_http_cancel_(rt, d->req_id);
-            if (d->cbs.on_drop) d->cbs.on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_net_http_stream_ *d = NULL;
+        for (exact_net_http_stream_ **p = &rt->net->streams; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) { d = *p; *p = d->next; break; }
         }
+        if (!d) break;
+        exact_net_emit_http_cancel_(rt, d->req_id);
+        if (d->cbs.on_drop) d->cbs.on_drop(d->userdata);
+        free(d);
     }
-    for (exact_net_transfer_op_ **p = &rt->net->transfer_ops; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_net_transfer_op_ *d = *p;
-            *p = d->next;
-            if (d->on_drop) d->on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_net_transfer_op_ *d = NULL;
+        for (exact_net_transfer_op_ **p = &rt->net->transfer_ops; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) { d = *p; *p = d->next; break; }
         }
+        if (!d) break;
+        if (d->on_drop) d->on_drop(d->userdata);
+        free(d);
     }
-    for (exact_net_ws_ **p = &rt->net->sockets; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_net_ws_ *d = *p;
-            *p = d->next;
-            exact_net_emit_ws_close_(rt, d->sock_id, 1000u, "");
-            if (d->cbs.on_drop) d->cbs.on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_net_ws_ *d = NULL;
+        for (exact_net_ws_ **p = &rt->net->sockets; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) { d = *p; *p = d->next; break; }
         }
+        if (!d) break;
+        exact_net_emit_ws_close_(rt, d->sock_id, 1000u, "");
+        if (d->cbs.on_drop) d->cbs.on_drop(d->userdata);
+        free(d);
     }
 }
 
 static inline void exact_net_close_(exact_runtime *rt) {
     if (!rt->net) return;
-    while (rt->net->streams) {
-        exact_net_http_stream_ *s = rt->net->streams;
-        rt->net->streams = s->next;
-        if (s->cbs.on_drop) s->cbs.on_drop(s->userdata);
-        free(s);
-    }
-    while (rt->net->transfer_ops) {
-        exact_net_transfer_op_ *op = rt->net->transfer_ops;
-        rt->net->transfer_ops = op->next;
-        if (op->on_drop) op->on_drop(op->userdata);
-        free(op);
-    }
-    while (rt->net->transfer_subs) {
-        exact_net_transfer_sub_ *sub = rt->net->transfer_subs;
-        rt->net->transfer_subs = sub->next;
-        if (sub->on_drop) sub->on_drop(sub->userdata);
-        free(sub);
-    }
-    while (rt->net->sockets) {
-        exact_net_ws_ *ws = rt->net->sockets;
-        rt->net->sockets = ws->next;
-        if (ws->cbs.on_drop) ws->cbs.on_drop(ws->userdata);
-        free(ws);
+    while (rt->net->streams || rt->net->transfer_ops
+        || rt->net->transfer_subs || rt->net->sockets) {
+        while (rt->net->streams) {
+            exact_net_http_stream_ *s = rt->net->streams;
+            rt->net->streams = s->next;
+            if (s->cbs.on_drop) s->cbs.on_drop(s->userdata);
+            free(s);
+        }
+        while (rt->net->transfer_ops) {
+            exact_net_transfer_op_ *op = rt->net->transfer_ops;
+            rt->net->transfer_ops = op->next;
+            if (op->on_drop) op->on_drop(op->userdata);
+            free(op);
+        }
+        while (rt->net->transfer_subs) {
+            exact_net_transfer_sub_ *sub = rt->net->transfer_subs;
+            rt->net->transfer_subs = sub->next;
+            if (!sub->dead && sub->on_drop) sub->on_drop(sub->userdata);
+            free(sub);
+        }
+        while (rt->net->sockets) {
+            exact_net_ws_ *ws = rt->net->sockets;
+            rt->net->sockets = ws->next;
+            if (ws->cbs.on_drop) ws->cbs.on_drop(ws->userdata);
+            free(ws);
+        }
     }
     free(rt->net);
     rt->net = NULL;
@@ -1192,10 +1247,24 @@ static inline int exact_net_handle_event_(
         ev.headers = hdrs;
         ev.header_count = hcount;
         if (!rt->net || !rt->net->transfer_subs) return 2;
-        for (exact_net_transfer_sub_ *s = rt->net->transfer_subs; s; ) {
-            exact_net_transfer_sub_ *next = s->next;
-            if (s->on_event) s->on_event(rt, &ev, s->userdata);
-            s = next;
+        uint64_t max_sub_id = rt->net->next_transfer_sub;
+        rt->net->transfer_dispatch_depth++;
+        for (exact_net_transfer_sub_ *s = rt->net->transfer_subs; s; s = s->next) {
+            if (!s->dead && s->sub_id <= max_sub_id && s->on_event) {
+                s->on_event(rt, &ev, s->userdata);
+            }
+        }
+        rt->net->transfer_dispatch_depth--;
+        if (rt->net->transfer_dispatch_depth == 0u) {
+            for (exact_net_transfer_sub_ **p = &rt->net->transfer_subs; *p; ) {
+                if ((*p)->dead) {
+                    exact_net_transfer_sub_ *d = *p;
+                    *p = d->next;
+                    free(d);
+                } else {
+                    p = &(*p)->next;
+                }
+            }
         }
         return 1;
     }
@@ -1208,6 +1277,7 @@ static inline int exact_net_handle_event_(
             || !exact_net_decode_headers_(rt, r, &hdrs, &hcount)) return -1;
         exact_net_ws_ *ws = exact_net_find_ws_(rt, (uint64_t)sid_f, false);
         if (!ws) return 2;
+        ws->call_id = EXACT_SESSION;
         if (ws->cbs.on_open) ws->cbs.on_open(rt, ws->sock_id, proto, hdrs, hcount, ws->userdata);
         return 1;
     }

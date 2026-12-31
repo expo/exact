@@ -85,8 +85,10 @@ struct exact_svc_state_ {
     exact_clock_sample clock;
     int life_state;
     exact_life_cb life_cb;
+    exact_drop_cb life_drop;
     void *life_ud;
     exact_file_watch_cb file_watch_cb;
+    exact_drop_cb file_watch_drop;
     void *file_watch_ud;
     uint64_t next_timer;
     uint64_t next_pkg_sub;
@@ -164,18 +166,38 @@ static inline int exact_life_state(exact_runtime *rt) {
     return rt->svc ? rt->svc->life_state : EXACT_LIFE_FOREGROUND;
 }
 
-static inline void exact_life_on_event(exact_runtime *rt, exact_life_cb cb, void *userdata) {
+static inline void exact_life_on_event_with_drop(
+    exact_runtime *rt, exact_life_cb cb, exact_drop_cb on_drop, void *userdata
+) {
     struct exact_svc_state_ *svc = exact_svc_ensure_(rt);
+    exact_drop_cb prev_drop = svc->life_drop;
+    void *prev_ud = svc->life_ud;
     svc->life_cb = cb;
+    svc->life_drop = on_drop;
     svc->life_ud = userdata;
+    if (prev_drop) prev_drop(prev_ud);
+}
+
+static inline void exact_life_on_event(exact_runtime *rt, exact_life_cb cb, void *userdata) {
+    exact_life_on_event_with_drop(rt, cb, NULL, userdata);
+}
+
+static inline void exact_file_on_change_with_drop(
+    exact_runtime *rt, exact_file_watch_cb cb, exact_drop_cb on_drop, void *userdata
+) {
+    struct exact_svc_state_ *svc = exact_svc_ensure_(rt);
+    exact_drop_cb prev_drop = svc->file_watch_drop;
+    void *prev_ud = svc->file_watch_ud;
+    svc->file_watch_cb = cb;
+    svc->file_watch_drop = on_drop;
+    svc->file_watch_ud = userdata;
+    if (prev_drop) prev_drop(prev_ud);
 }
 
 static inline void exact_file_on_change(
     exact_runtime *rt, exact_file_watch_cb cb, void *userdata
 ) {
-    struct exact_svc_state_ *svc = exact_svc_ensure_(rt);
-    svc->file_watch_cb = cb;
-    svc->file_watch_ud = userdata;
+    exact_file_on_change_with_drop(rt, cb, NULL, userdata);
 }
 
 static inline uint64_t exact_timer_set_rt(
@@ -1047,74 +1069,89 @@ static inline exact_svc_op_ *exact_svc_take_op_(exact_runtime *rt, uint8_t ev_ki
 
 static inline void exact_svc_drop_call_(exact_runtime *rt, uint64_t call_id) {
     if (!rt->svc) return;
-    for (exact_svc_timer_ **p = &rt->svc->timers; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_svc_timer_ *d = *p;
-            *p = d->next;
-            exact_svc_emit_timer_clear_(rt, d->timer_id);
-            if (d->on_drop) d->on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_svc_timer_ *d = NULL;
+        for (exact_svc_timer_ **p = &rt->svc->timers; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) { d = *p; *p = d->next; break; }
         }
+        if (!d) break;
+        exact_svc_emit_timer_clear_(rt, d->timer_id);
+        if (d->on_drop) d->on_drop(d->userdata);
+        free(d);
     }
-    for (exact_svc_op_ **p = &rt->svc->ops; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_svc_op_ *d = *p;
-            *p = d->next;
-            if (d->on_drop) d->on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_svc_op_ *d = NULL;
+        for (exact_svc_op_ **p = &rt->svc->ops; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) { d = *p; *p = d->next; break; }
         }
+        if (!d) break;
+        if (d->on_drop) d->on_drop(d->userdata);
+        free(d);
     }
-    for (exact_pkg_sub_ **p = &rt->svc->pkg_subs; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_pkg_sub_ *d = *p;
-            *p = d->next;
-            if (d->on_drop) d->on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_pkg_sub_ *d = NULL;
+        for (exact_pkg_sub_ **p = &rt->svc->pkg_subs; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) { d = *p; *p = d->next; break; }
         }
+        if (!d) break;
+        if (d->on_drop) d->on_drop(d->userdata);
+        free(d);
     }
-    for (exact_stream_cb_ **p = &rt->svc->streams; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_stream_cb_ *d = *p;
-            *p = d->next;
-            if (d->on_drop) d->on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_stream_cb_ *d = NULL;
+        for (exact_stream_cb_ **p = &rt->svc->streams; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) { d = *p; *p = d->next; break; }
         }
+        if (!d) break;
+        if (d->on_drop) d->on_drop(d->userdata);
+        free(d);
     }
 }
 
 static inline void exact_svc_close_(exact_runtime *rt) {
     if (!rt->svc) return;
-    while (rt->svc->timers) {
-        exact_svc_timer_ *t = rt->svc->timers;
-        rt->svc->timers = t->next;
-        if (t->on_drop) t->on_drop(t->userdata);
-        free(t);
-    }
-    while (rt->svc->ops) {
-        exact_svc_op_ *op = rt->svc->ops;
-        rt->svc->ops = op->next;
-        if (op->on_drop) op->on_drop(op->userdata);
-        free(op);
-    }
-    while (rt->svc->pkg_subs) {
-        exact_pkg_sub_ *s = rt->svc->pkg_subs;
-        rt->svc->pkg_subs = s->next;
-        if (s->on_drop) s->on_drop(s->userdata);
-        free(s);
-    }
-    while (rt->svc->streams) {
-        exact_stream_cb_ *s = rt->svc->streams;
-        rt->svc->streams = s->next;
-        if (s->on_drop) s->on_drop(s->userdata);
-        free(s);
+    while (rt->svc->timers || rt->svc->ops || rt->svc->pkg_subs || rt->svc->streams
+        || rt->svc->life_drop || rt->svc->file_watch_drop) {
+        while (rt->svc->timers) {
+            exact_svc_timer_ *t = rt->svc->timers;
+            rt->svc->timers = t->next;
+            if (t->on_drop) t->on_drop(t->userdata);
+            free(t);
+        }
+        while (rt->svc->ops) {
+            exact_svc_op_ *op = rt->svc->ops;
+            rt->svc->ops = op->next;
+            if (op->on_drop) op->on_drop(op->userdata);
+            free(op);
+        }
+        while (rt->svc->pkg_subs) {
+            exact_pkg_sub_ *s = rt->svc->pkg_subs;
+            rt->svc->pkg_subs = s->next;
+            if (s->on_drop) s->on_drop(s->userdata);
+            free(s);
+        }
+        while (rt->svc->streams) {
+            exact_stream_cb_ *s = rt->svc->streams;
+            rt->svc->streams = s->next;
+            if (s->on_drop) s->on_drop(s->userdata);
+            free(s);
+        }
+        if (rt->svc->life_drop) {
+            exact_drop_cb d = rt->svc->life_drop;
+            void *ud = rt->svc->life_ud;
+            rt->svc->life_cb = NULL;
+            rt->svc->life_drop = NULL;
+            rt->svc->life_ud = NULL;
+            d(ud);
+        }
+        if (rt->svc->file_watch_drop) {
+            exact_drop_cb d = rt->svc->file_watch_drop;
+            void *ud = rt->svc->file_watch_ud;
+            rt->svc->file_watch_cb = NULL;
+            rt->svc->file_watch_drop = NULL;
+            rt->svc->file_watch_ud = NULL;
+            d(ud);
+        }
     }
     free(rt->svc);
     rt->svc = NULL;

@@ -96,6 +96,7 @@ void *exact_zig_rt_open(
         exact_zig_hook_open_,
         exact_zig_hook_close_,
         exact_zig_hook_dispatch_,
+        NULL,
     };
     return exact_rt_open_(host, hooks);
 }
@@ -518,6 +519,28 @@ void exact_zig_ws_close(
 }
 
 void exact_zig_ws_drop(exact_runtime *rt, uint64_t sock_id) { exact_ws_drop(rt, sock_id); }
+
+exact_str exact_zig_net_error_kind_name(int32_t kind) {
+    return exact_str_from_cstr(exact_net_error_kind_name((int)kind));
+}
+
+exact_str exact_zig_http_error_code(int32_t kind) {
+    return exact_str_from_cstr(exact_http_error_code((int)kind));
+}
+
+exact_str exact_zig_ws_error_code(int32_t kind) {
+    return exact_str_from_cstr(exact_ws_error_code((int)kind));
+}
+
+int32_t exact_zig_transfer_error_kind(const uint8_t *code, size_t code_len) {
+    exact_str s = { (const char *)code, code_len };
+    return (int32_t)exact_transfer_error_kind(s);
+}
+
+exact_str exact_zig_transfer_error_code(const uint8_t *code, size_t code_len) {
+    exact_str s = { (const char *)code, code_len };
+    return exact_str_from_cstr(exact_transfer_error_code(s));
+}
 
 /* --- Packages --- */
 void exact_zig_package_call(

@@ -270,9 +270,9 @@ pub(super) fn render_bridge_c(
     }
 
     let hooks_init = if has_sources {
-        "{ sizeof(exact_bld_app_box_), exact_bld_app_open_, exact_bld_app_close_, exact_bld_dispatch_ }"
+        "{ sizeof(exact_bld_app_box_), exact_bld_app_open_, exact_bld_app_close_, exact_bld_dispatch_, NULL }"
     } else {
-        "{ 0u, NULL, NULL, NULL }"
+        "{ 0u, NULL, NULL, NULL, NULL }"
     };
     let scope_bind = if has_sources {
         "    exact_runtime *rt_ = (exact_runtime *)raw;\n\

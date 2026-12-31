@@ -250,9 +250,9 @@ pub(super) fn render_bridge_c(
 
     // Runtime open / turn (with native trap containment) / release / close.
     let hooks_init = if has_sources {
-        "{ sizeof(exact_lsr_state_), exact_lsr_app_open_, exact_lsr_app_close_, exact_lsr_dispatch_ }"
+        "{ sizeof(exact_lsr_state_), exact_lsr_app_open_, exact_lsr_app_close_, exact_lsr_dispatch_, NULL }"
     } else {
-        "{ 0u, NULL, NULL, NULL }"
+        "{ 0u, NULL, NULL, NULL, NULL }"
     };
     let scope_bind = if has_sources {
         "    exact_runtime *rt_ = (exact_runtime *)raw;\n\

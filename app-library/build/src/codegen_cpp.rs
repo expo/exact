@@ -1055,7 +1055,7 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
         out,
         "    {src_array} \\\n\
          \x20   static void *exact_cpp_open_(const exact_host *host) {{ \\\n\
-         \x20       exact_hooks_ h{{ sizeof(exact::detail::CppRtState), &exact::detail::cpp_app_open<APP_TY>, &exact::detail::cpp_app_close, &exact_cpp_dispatch_ }}; \\\n\
+         \x20       exact_hooks_ h{{ sizeof(exact::detail::CppRtState), &exact::detail::cpp_app_open<APP_TY>, &exact::detail::cpp_app_close, &exact_cpp_dispatch_, &exact::detail::cpp_post_events }}; \\\n\
          \x20       return exact::detail::guarded_open(host, h); \\\n\
          \x20   }} \\\n\
          \x20   static int32_t exact_cpp_turn_(void *p, const exact_batch *e, exact_batch *w) {{ return exact::detail::guarded_turn(p, e, w); }} \\\n\
@@ -1231,7 +1231,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, has_sources: bool) {
     if !has_sources {
         out.push_str(
             "    static void *exact_cpp_direct_open_(const exact_host *host) { \\\n\
-             \x20       exact_hooks_ h{ 0, nullptr, nullptr, nullptr }; \\\n\
+             \x20       exact_hooks_ h{ 0, nullptr, nullptr, nullptr, nullptr }; \\\n\
              \x20       return exact::detail::guarded_open(host, h); \\\n\
              \x20   } \\\n\
              \x20   static int32_t exact_cpp_direct_turn_(void *p, const exact_batch *e, exact_batch *w) { return exact::detail::guarded_turn(p, e, w); } \\\n\

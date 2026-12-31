@@ -355,6 +355,7 @@ typedef struct exact_pending_req_ {
 typedef struct exact_work_item_ {
     uint64_t call_id;
     uint64_t req_id;
+    uint64_t ws_seq;
     uint8_t kind;
     exact_buf record;
     exact_buf suffix;
@@ -416,6 +417,7 @@ typedef struct {
     void (*app_open)(void *app, exact_runtime *rt);
     void (*app_close)(void *app);
     exact_dispatch_fn_ dispatch;
+    void (*post_events)(void *app, exact_runtime *rt);
 } exact_hooks_;
 
 struct exact_svc_state_;
@@ -833,15 +835,18 @@ static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
     rt->work_tail = NULL;
     for (exact_work_item_ *w = rt->work_head; w; w = w->next) rt->work_tail = w;
 
-    for (exact_pending_req_ **p = &rt->reqs; *p; ) {
-        if ((*p)->call_id == call_id) {
-            exact_pending_req_ *d = *p;
-            *p = d->next;
-            if (d->on_drop) d->on_drop(d->userdata);
-            free(d);
-        } else {
-            p = &(*p)->next;
+    for (;;) {
+        exact_pending_req_ *hit = NULL;
+        for (exact_pending_req_ **p = &rt->reqs; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call_id) {
+                hit = *p;
+                *p = hit->next;
+                break;
+            }
         }
+        if (!hit) break;
+        if (hit->on_drop) hit->on_drop(hit->userdata);
+        free(hit);
     }
     exact_svc_drop_call_(rt, call_id);
     exact_net_drop_call_(rt, call_id);
@@ -1057,6 +1062,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
     }
 
     exact_svc_drain_pending_(rt);
+    if (rt->hooks.post_events) rt->hooks.post_events(rt->app, rt);
 
     /* Emit work records. On wasm32, split across turns under EXACT_WASM_RECORDS / EXACT_WASM_BYTES
      * while reserving room for pending auto-keeps; native hosts impose no batch limit. */
