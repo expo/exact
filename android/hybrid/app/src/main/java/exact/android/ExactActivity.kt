@@ -184,6 +184,8 @@ open class ExactActivity : SourcePictureActivity() {
             Native.ensureLoaded()
             true
         }
+        // The first page is the longest turn that the owner has.
+        keepOwnerAwake()
 
         darkMode = isNightMode(resources.configuration)
         val bootPalette = themeState.initFrom(this)
@@ -772,6 +774,10 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onUserInteraction() {
         super.onUserInteraction()
+        keepOwnerAwake()
+    }
+
+    private fun keepOwnerAwake() {
         owner.wake()
         presentations.removeCallbacks(restOwner)
         presentations.postDelayed(restOwner, AWAKE_MS)
