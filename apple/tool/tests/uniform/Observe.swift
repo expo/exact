@@ -125,6 +125,21 @@ final class UniformTests: XCTestCase {
     XCTAssertEqual(seen.last, "0000ff", "\(seen)")
   }
 
+  /// A list with many groups has the card of each, and one line between two rows.
+  func groups() throws {
+    try expect("Over 0", "ffffff", "in a long list")
+    var seen: Set<String> = []
+    for _ in 0..<20 {
+      let (over, below) = (app.staticTexts["Over 0"].frame, app.staticTexts["Below 0"].frame)
+      let screen = XCUIScreen.main.screenshot().image
+      let down = stride(from: over.midY, to: below.midY, by: 1 / screen.scale)
+      seen = Set(try down.map { try colour(at: CGPoint(x: over.midX, y: $0), of: screen) })
+      if seen == ["ffffff", "e7e7e8"] { return }
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+    XCTFail("between two rows is \(seen)")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
@@ -163,7 +178,7 @@ final class UniformTests: XCTestCase {
     XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
     try expect("Under", "ff0000", "under a navigation bar")
     try spins()
-    try expect("Over 0", "ffffff", "in a list of many groups")
+    try groups()
     app.buttons["untitle"].tap()
     try expect("Green", "00ff00", "after a page with a bar")
     XCUIDevice.shared.press(.home)
