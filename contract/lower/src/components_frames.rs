@@ -186,7 +186,13 @@ pub(crate) fn framed_candidate<'a>(
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, draws, scrolled, placed): (bool, bool, bool, bool, bool),
+    (keyed, strict, draws, scrolled, placed): (
+        bool,
+        bool,
+        impl Fn(&[Attr], &[Node]) -> bool,
+        bool,
+        bool,
+    ),
     tied: &BTreeSet<&str>,
     views: &BTreeMap<String, crate::DeclaredView>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
@@ -291,7 +297,7 @@ pub(crate) fn framed_candidate<'a>(
                         continue;
                     }
                     // A native host bakes a drawing before a call supplies its arguments.
-                    if !draws {
+                    if !draws(attrs, children) {
                         return Err("computed-svg");
                     }
                     in_svg = true;

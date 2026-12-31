@@ -91,6 +91,12 @@ impl Entry {
 
     pub(super) fn style_input(&mut self, plan: &Plan, scope: &Scope, op: &Instruction) {
         use Opcode as O;
+        if scope.numeric_style.is_none()
+            && scope.svg_length.is_none()
+            && !(scope.optional_style && scope.component_def.is_some() && op.op == O::LoadDerive)
+        {
+            return;
+        }
         let id = op.args[0] as usize;
         self.style_type = match op.op {
             O::LoadResource => payload(plan, plan.resources[id].ty),
@@ -756,6 +762,15 @@ pub(crate) fn finite_lower(
         {
             *cx.traps = true;
             numeric_css(cx.plan, id, value, dimension, cx.scope.block_gutter, map)
+        } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            // The item is one of the list's, so its CSS is one of theirs.
+            let mut arms = String::new();
+            for item in items.iter() {
+                let key = super::literal(item).ok_or("choose between literal values")?;
+                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
+            }
+            cx.scope.spend(arms.len())?;
+            Ok(format!("(v=>{{{arms}}})({})", value.js))
         } else if let Some(Swatch { id, reset, arm }) = &cx.scope.swatch {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);
@@ -788,15 +803,6 @@ pub(crate) fn finite_lower(
                 "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
-        } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
-            // The item is one of the list's, so its CSS is one of theirs.
-            let mut arms = String::new();
-            for item in items.iter() {
-                let key = super::literal(item).ok_or("choose between literal values")?;
-                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
-            }
-            cx.scope.spend(arms.len())?;
-            Ok(format!("(v=>{{{arms}}})({})", value.js))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
         }

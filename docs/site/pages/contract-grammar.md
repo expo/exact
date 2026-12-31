@@ -767,6 +767,39 @@ component Choice(label: string, chosen: action(string)):
 - `params:` rows accept optional `range`, `step`, `control`, `options`, `label`, `help`, `group` and `priority` fields.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) and `out` members are refused (`syntax-no-two-way-binding`, `syntax-no-out-member`).
 
+A web build can share a button body when its background reads the button’s state. Put the button’s `id` on the button and draw `children` beside the `svg`. Each call keeps its own corner radius. A string prop can supply the fill when the compiler can trace it through the calls to literal colors.
+
+```contract
+component App:
+  state count = 0
+  action inc:
+    count = count + 1
+  view:
+    column gap=8:
+      ActionButton(id="save", paint="#2563eb", press=inc):
+        text "Save"
+      ActionButton(id="send", paint="#475569", press=inc):
+        text "Send"
+      text `${count}`
+
+component ActionButton(id: string, paint: string, press: action()):
+  slot
+  state down = false
+  action onDown:
+    down = true
+  action onUp:
+    down = false
+  derive radius = down ? 8 : 20
+  view:
+    button id=id press=press pointerdown=onDown pointerup=onUp appearance="none" position="relative" min-height=40 color="white":
+      svg position="absolute" left=0 top=0 width="100%" height="100%" aria-hidden=true:
+        rect x=0 y=0 width="100%" height="100%" rx=radius ry=radius fill=paint transition="rx 200ms ease, ry 200ms ease"
+      row position="relative" pointer-events="none":
+        children
+```
+
+Set `EXACT_FRAMING_CENSUS=1` when you build to see which calls share a body. Look for `remaining_inline_uses` of zero on `ActionButton`. If you put `children` inside the drawing, each call needs a copy so the compiler can lower the supplied shapes inside their `svg`.
+
 ### State and derived values
 
 ```text

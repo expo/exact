@@ -1457,112 +1457,35 @@ for (const [at, text] of [[2, 'b:b'], [3, 'only:b'], [0, 'a:a']]) {
     );
 }
 
+#[path = "component_feed_tests.rs"]
+mod feeds;
+
 #[test]
-fn ten_virtual_lists_share_one_factory() {
-    let calls: String = (0..10)
-        .map(|i| format!("      Feed(id=\"f{i}\")\n"))
-        .collect();
-    let source = format!(
-        r#"component App:
+fn a_shared_button_draws_its_own_corners_and_paint() {
+    let source = r##"component App:
   view:
     column:
-{calls}component Feed(id: string):
-  state selected = -1
-  action pick(item: number):
-    selected = item
+      Pad(paint="#2563eb"):
+        text "Save"
+      Pad(paint="#475569"):
+        text "Send"
+component Pad(paint: string, id: string = ""):
+  slot
+  state down = false
+  action toggle:
+    down = !down
+  derive radius = down ? 8 : 20
   view:
-    list id=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
-      for item in range(100) key=item:
-        button press=pick(item) height=30 appearance="none" testId=`${{id}}-${{item}}`:
-          text `${{item}} ${{selected}}`
-"#
+    button id=id press=toggle appearance="none" position="relative":
+      svg width=100 height=40:
+        rect x=0 y=0 width=100 height=40 rx=radius ry=radius fill=paint transition="rx 200ms ease, ry 200ms ease"
+      row:
+        children
+"##;
+    runs_alike(
+        "Pad",
+        source,
+        2,
+        "for (const i of [0,1,0]) { buttons(root)[i].onclick(ev()); show(); }",
     );
-    let shared = super::tests::component_page(CALLS, &source);
-    let copied = super::tests::component_page(CALLS, &apart(&source, "Feed"));
-    assert_eq!(shared.matches("..._c0(").count(), 10);
-    assert!(!copied.contains("function _c"));
-    assert!(shared.len() < copied.len());
-    super::component_dom::run(
-        &super::component_dom::extract_scripts(&shared),
-        r#"
-const assert = require('node:assert/strict');
-const feeds = root.children.at(-1).children;
-for (const feed of feeds) Object.assign(feed, {clientHeight: 90, scrollTop: 0});
-frame(1);
-buttons(feeds[0])[1].onclick(ev());
-frame(2);
-buttons(feeds[9])[2].onclick(ev());
-frame(3);
-assert.deepEqual(feeds.map(feed => walk(feed)[0]), ['0 1', ...Array(8).fill('0 -1'), '0 2']);
-"#,
-    );
-}
-
-/// Each call of a shared feed opens with the rows that its own height shows.
-#[test]
-fn feeds_with_a_height_from_the_call_share_one_factory() {
-    let page = |size: &str, heights: &[&str]| {
-        let calls = heights.iter().map(|h| format!("      Feed(h={h})\n"));
-        let source = format!(
-            r#"style fill:
-  flex=1
-  min-height=0
-component App:
-  state wide = false
-  action widen:
-    wide = !wide
-  view:
-    column height=600:
-      button "Widen" press=widen
-{}component Feed(h: {}):
-  view:
-    list listStyle="none" virtualized=true {size} estimated-item-height=44:
-      for item in range(100) key=item:
-        text `row ${{item}}` height=44
-"#,
-            calls.collect::<String>(),
-            if heights[0].starts_with(['"', '(']) {
-                "string"
-            } else {
-                "number"
-            },
-        );
-        let shared = super::tests::component_page(CALLS, &source);
-        let copied = super::tests::component_page(CALLS, &apart(&source, "Feed"));
-        assert_eq!(shared.matches("..._c0(").count(), heights.len(), "{source}");
-        assert!(!copied.contains("function _c"), "{source}");
-        let rows = |page: &str| page.matches("data-window-item=").count();
-        assert_eq!(rows(&shared), rows(&copied), "{source}");
-        assert!(
-            shared.len() < copied.len(),
-            "{} {}",
-            shared.len(),
-            copied.len()
-        );
-        shared
-    };
-    page("height=h", &["88", "132", "440", "88"]);
-    page("height=\"100%\"", &["88"; 4]);
-    page("flex=1 min-height=0", &["88"; 4]);
-    page("class=fill", &["88"; 4]);
-    for size in ["height=h", "height=h max-height=\"none\""] {
-        page(size, &["\"\"", "\"unset\"", "\"88px\"", "\"\""]);
-    }
-    page(
-        "height=(h == \"88px\" ? \"90px\" : h)",
-        &["\"88px\"", "\"132px\"", "\"40vh\"", "\"88px\""],
-    );
-    let shared = page(
-        "height=h",
-        &[
-            "\"88px\"",
-            "\"25%\"",
-            "(wide ? \"132px\" : \"40vh\")",
-            "\"88px\"",
-        ],
-    );
-    // A page writes only the heights that some call can pass.
-    for css in ["height:88px", "height:25%", "height:132px", "height:40vh"] {
-        assert!(shared.contains(css), "{css}");
-    }
 }
