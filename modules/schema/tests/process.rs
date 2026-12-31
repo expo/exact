@@ -357,18 +357,26 @@ fn cancelling_a_windows_write_frees_its_turn() {
         &[
             "-NoProfile",
             "-Command",
-            "Write-Output ready; Start-Sleep 60",
+            "Write-Output $PID; Start-Sleep 60",
         ],
         Some("login"),
     );
     let page = Page::start(&mut provider, args, Some("lines")).unwrap();
-    assert_eq!(page.next().1, "ready");
+    let id = page.next().1.parse::<u32>().unwrap();
     let call = write(&mut provider, &"x".repeat(MUCH));
     assert!(call.deferred);
     call.cancelled.store(true, Ordering::Release);
     assert!(call.answer().unwrap_err().contains("cancelled"));
     close(&mut provider).answer().unwrap();
-    drop(page);
+    page.0.close();
+    assert_stopped(&mut provider, id);
+}
+
+#[cfg(windows)]
+fn assert_stopped(provider: &mut Provider, id: u32) {
+    let check = format!("$p = Get-Process -Id {id} -ErrorAction SilentlyContinue; if ($p -and !$p.WaitForExit(10000)) {{ exit 1 }}; exit 0");
+    let args = asks(SHELL, &["-NoProfile", "-Command", &check], Some("login"));
+    assert_eq!(run(provider, args).unwrap().code, 0.);
 }
 
 #[cfg(windows)]
@@ -402,8 +410,7 @@ $p.Id
     let id = page.next().1.parse::<u32>().unwrap();
     close(&mut provider).answer().unwrap();
     assert_eq!(page.next(), ("exit".into(), "0".into()));
-    let check = format!("if (Get-Process -Id {id} -ErrorAction SilentlyContinue) {{ exit 1 }}");
-    assert_eq!(run(&mut provider, shell(&check)).unwrap().code, 0.);
+    assert_stopped(&mut provider, id);
 }
 
 #[cfg(unix)]
