@@ -173,6 +173,10 @@ final class UniformTests: XCTestCase {
 
   func testDrawing() throws {
     app.launch()
+    try CHECKS()
+  }
+
+  func pages() throws {
     try expect("Red", "ff0000", "at first")
     try expect("Yellow", "ffff00", "over the list")
     try expect("Inner", "00ffff", "in a list over the list")
@@ -216,6 +220,8 @@ final class UniformTests: XCTestCase {
       try colour(at: corner, of: XCUIScreen.main.screenshot().image), "ffffff",
       "past the round corner of a page")
     try spins()
+    // The simulator has no camera, so the host turns the button off.
+    try expect("Scan", "999999", "in a button that is off")
     try groups()
     try copies()
     app.buttons["untitle"].tap()
@@ -227,5 +233,15 @@ final class UniformTests: XCTestCase {
     app.activate()
     try expect("Green", "00ff00", "after the background")
     try expect("Purple", "800080", "after the background")
+  }
+
+  /// UIKit has a page that a list fills higher than the scene says, and a tab list beside it lower.
+  func bar() throws {
+    try expect("Red", "ff0000", "in a list that fills its page")
+    let tab = app.buttons["tab"].frame
+    let beside = CGPoint(x: tab.minX + 12, y: tab.midY)
+    XCTAssertEqual(
+      try colour(at: beside, of: XCUIScreen.main.screenshot().image), "ffa500",
+      "in a tab list beside the pages")
   }
 }

@@ -814,7 +814,10 @@ pub(super) fn admit_product(
     }
     let host = target.presenter();
     if !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-        && plan.bindings.iter().any(exact_core_plan::scales_font(plan))
+        && plan
+            .bindings
+            .unique_iter()
+            .any(exact_core_plan::scales_font(plan))
     {
         return Err(
             "Only iOS and macOS support `-exact-scaled()`. Use `font-size=20` for a fixed size."
@@ -1284,7 +1287,11 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
     use exact_core_plan::presentation::{may_have_gesture, transition_properties, LIST_TRANSITION};
     use exact_core_plan::{node_bindings, vocab::NodeType};
     use exact_motion::Property::{Rotate, Scale, Translate};
-    if !crate::plan_uses_box_lists(p) && !p.bindings.iter().any(|b| b.is_style(StyleId::Transition))
+    if !crate::plan_uses_box_lists(p)
+        && !p
+            .bindings
+            .unique_iter()
+            .any(|b| b.is_style(StyleId::Transition))
     {
         return Ok(());
     }
@@ -1410,7 +1417,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return check_android_commands(p, true, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
-    } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {
+    } else if !apple_scene && p.bindings.unique_iter().any(|b| rotates(&b)) {
         "Select the native UIKit transform presenter, use a z rotation on AppKit or an Android canvas leaf, or remove `rotate`."
     } else if scene || host == Some(AdmissionHost::UIKit) {
         return Ok(());

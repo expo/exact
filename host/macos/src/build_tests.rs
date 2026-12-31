@@ -1109,11 +1109,14 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
 #[test]
 fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
     let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
-    let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
+    // A virtual list gives a page an engine on its own thread.
+    let picture = format!(
+        "{text}      image \"https://example.com/a.png\" width=9 height=9\n      list virtualized=true height=99:\n        for i in range(8) key=i:\n          text \"Row\"\n"
+    );
     for (source, uniform) in [(text, false), (text, true), (&picture, true)] {
         let plan = contract::compile(source).unwrap();
         let mut config = super::MacosAppConfig::defaults_for("Drawn");
-        config.uniform = uniform;
+        (config.uniform, config.worker_engine) = (uniform, true);
         let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
         let (header, links) = crate::links::emit_with_updates(&selected, true, false, true);
         assert_eq!(header.contains("#include \"Uniform.h\""), uniform);
@@ -1129,6 +1132,11 @@ fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
         ] {
             assert_eq!(args.contains(flag), uniform, "{flag}: {args}");
         }
+        // Such an engine draws on that thread.
+        assert_eq!(
+            links.contains("exact_worker_set_ahead(session"),
+            source == picture
+        );
         // The host asks each text whether it has links or is in a dialog.
         let work = tempfile::tempdir().unwrap();
         super::write_host_headers(work.path(), &selected, (header, links), false).unwrap();

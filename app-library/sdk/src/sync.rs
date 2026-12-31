@@ -8,10 +8,13 @@ use std::sync::Condvar;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-/// Error returned by [`Sender::try_send`].
+/// Error returned by [`Sender::try_send`] and [`Stream::try_send`](crate::Stream::try_send), with
+/// the value that was not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrySendError<T> {
+    /// The channel's buffer, or the stream's credit window, has no room now.
     Full(T),
+    /// Every receiver is gone, or the screen closed the stream.
     Closed(T),
 }
 

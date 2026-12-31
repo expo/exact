@@ -36,6 +36,23 @@ pub(in crate::desktop) fn bytes_from_source(
     api::encode_update(&app, &plan).unwrap()
 }
 
+/// A release of an app that takes updates at its next launch.
+pub(in crate::desktop) fn updated_bytes(source: &str) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = json!({"app":{"id":"test.app","name":"Board"}}).to_string();
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    let plan = contract::compile(source).unwrap();
+    let app = api::delivery::updated_product(dir.path(), &plan, None).unwrap();
+    api::encode_update(&app, &plan).unwrap()
+}
+
+/// Sign and install an update for the next launch.
+pub(in crate::desktop) fn renew(f: &Fixture, install: &Installation, data: &[u8]) -> ReleaseId {
+    install
+        .install_at(&signed(f, 1, data), data, || Some(NOW))
+        .unwrap()
+}
+
 pub(super) fn bootstrap(f: &Fixture) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "domain":f.root.domain, "channel":f.root.channel,
