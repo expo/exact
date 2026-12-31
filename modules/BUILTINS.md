@@ -140,8 +140,8 @@ together. See [how to keep a date selected when the week moves](../docs/site/pag
 | `width`, `height` | `number` | All | |
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | [`keyboardHeight`](../docs/site/pages/styles.md#safe-areas-and-layout-regions) | `number` | Web, iOS, Android | 0 |
-| `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
-| `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
+| `prefersColorScheme` | `string` | Web, iOS, macOS, Android, Linux | `"light"` |
+| `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux, Windows | `false` |
 | `prefersReducedResourceUsage` | `bool` | iOS 27 or later with the iOS 27 SDK or later | `false` on earlier iOS versions or SDKs. Other hosts refuse it |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
 | `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
@@ -1382,7 +1382,9 @@ The same enter and leave events tell you when the window opens and closes.
 
 On iOS, include `"host": { "ios": { "backgroundModes": ["audio"] } }` in
 `app.json`. The viewer can turn off automatic entry in system settings.
-On macOS and the web, omit the attribute and
+On the web, the attribute works in
+[Chrome on desktop](../web/INTERACTIONS.md#float-a-video-when-the-viewer-leaves-the-page).
+On macOS, omit it and
 [float the video from a press](../web/INTERACTIONS.md#float-a-video).
 
 ```contract
@@ -1426,7 +1428,8 @@ component App:
 `startTime` and `endTime` play one part of a video on the web, in a
 standalone iOS, Mac or Android app, and in a Linux or
 [Windows app](../docs/site/pages/platforms/windows.md#play-part-of-a-video).
-A character can keep all its moves in one file and go from one to the next.
+In this eight-second clip, the character waits from 0 to 2.5 seconds and
+waves from 5 to 8 seconds.
 
 ```contract
 component App:
@@ -1438,23 +1441,23 @@ component App:
     to = 2.5
     repeats = true
   action wave:
-    from = 2.5
-    to = 5
+    from = 5
+    to = 8
     repeats = false
   view:
     column:
-      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=320 height=80
       button "Wave" press=wave
 ```
 
-The wave starts when the idle part ends. `ended` fires then, and the
-action sets the idle part as the next one, so the character never stops.
+Press Wave while the character waits. At the end of that pass, the player
+skips to second 5 and sends `ended`. The `idle` action queues the return
+to second 0 while the wave plays.
 
-Both are positions in the file, in seconds. The part starts with the
-picture that the file shows at `startTime` and ends with the last one
-before `endTime`. Without `startTime` the part starts with the file, and
-without `endTime` it ends with it. Do not add `controls`, because they
-show the whole file.
+`startTime` and `endTime` are positions in the file, in seconds.
+The first picture is the one at `startTime`. The last is the one just
+before `endTime`. Omit either bound to use the start or end of the file.
+Leave out `controls` because they show the whole file.
 
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
@@ -1468,8 +1471,12 @@ if the start is negative or the resulting part is empty.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
-  Before any other part, the last frame can stay for a frame or two. On
-  Android it stays until the player has found the new place, also in a loop.
+  For a jump in a local file, standalone iOS and Mac apps prepare the
+  next part while this one plays. Choose it early enough for the player
+  to decode its first picture. A late choice, a repeat or a jump in a
+  network video can hold the last frame while the player seeks.
+  On the web the last frame can stay for a frame or two. On Android it
+  stays until the player has found the new place, also in a loop.
   Linux goes on without a cut, unless you set the part in the last quarter
   second of a loop.
 - To start the new part at once, also call `fastSeek` with a time in it.
@@ -1478,10 +1485,10 @@ if the start is negative or the resulting part is empty.
   part is set by then, the video first pauses on the last frame. It goes
   on when you set a new part.
 
-On the web, in a standalone iOS or macOS app or in a Linux app, use
-`-exact-video-cuts` when you know the cuts before playback starts. The player prepares the
-next cut while the current one plays, so it can skip a section without
-stopping to seek. This preview plays seconds 1–5 and 7–10 of a local file.
+If you know the cuts before playback starts, use `-exact-video-cuts`
+on the web, on Android or Linux, or in a standalone iOS or macOS app.
+The player prepares picture and sound together, so it can skip a section
+without stopping to seek. This preview plays seconds 1–5 and 7–10 of a local file.
 
 ```contract
 component App:
@@ -1492,10 +1499,16 @@ component App:
 Each pair gives a start and an exclusive end in seconds. Use increasing,
 non-overlapping parts within the file. You can bind the list to a string.
 On iOS, macOS and Linux, changing it starts a new preview at `currentTime`
-or at the first cut if you omit `currentTime`. On the web the video
+or at the first cut if you omit `currentTime`. On Android and the web the video
 keeps its place, or goes to the next cut if that place is now in a gap.
 Leave out `startTime`, `endTime`, `loop`, `controls`, `metadata` and
 `-exact-video-start`.
+
+On Android, use a local MP4 without B-frames. Put a keyframe within
+one microsecond of each start, at 1 and 7 seconds in this example.
+The player copies the selected samples before playback, so allow cache
+space for the preview. If an edit removes everything after the playhead,
+the player stops at the new end and reports it once the seek lands.
 
 Each cut sends `ended`. A join needs no new `playing` or `seeked`.
 `timeupdate`, `playing`, `currentTime` and `fastSeek` use seconds in the

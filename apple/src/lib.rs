@@ -73,6 +73,8 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_mac_combobox)]
+mod combobox;
 #[cfg(exact_focus_look)]
 mod focus_look;
 #[cfg(all(exact_native, exact_glass_unions))]

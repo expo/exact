@@ -177,14 +177,14 @@ impl Dialogs {
                 {
                     continue;
                 }
-                let (p, pressed) = self.parts.get(&child).ok_or(POPOVER_ERR)?;
+                let (p, input) = self.parts.get(&child).ok_or(POPOVER_ERR)?;
                 let kind = item_at(child)?.node.kind;
                 if kind != Kind::Button as u32 && kind != Kind::Pressable as u32 {
                     return Err(POPOVER_ERR.into());
                 }
                 let columns = p.carried();
                 if !preview(p)
-                    && *pressed
+                    && input.press
                     && [
                         exact_scene::Role::Menuitem,
                         exact_scene::Role::Menuitemcheckbox,
@@ -208,7 +208,7 @@ impl Dialogs {
                 let action = columns.get(PropId::Popovertargetaction as u16);
                 if preview(p) {
                     if has_preview
-                        || !*pressed
+                        || !input.press
                         || parent(reader, child) != Some(node)
                         || action.is_some()
                         || [
@@ -230,7 +230,7 @@ impl Dialogs {
                     result.dialogs.insert(child);
                     continue;
                 }
-                if *pressed {
+                if input.press {
                     if !matches!(action, Some(Value::Str(a)) if a.with_str(exact_core_plan::native_tables::is_popover_hide_action))
                     {
                         return Err(POPOVER_ERR.into());
@@ -293,7 +293,11 @@ impl Dialogs {
             add(&mut beside, parent(reader, node));
             add(&mut result.entries, route(reader, node));
         }
-        for (&id, (props, press)) in &self.parts {
+        for (&id, (props, input)) in &self.parts {
+            if input.suppress_menu {
+                continue;
+            }
+            let press = &input.press;
             // A row aims its shared menu on a hold, whether or not it handles a tap.
             if let Some(name) = context_id(props) {
                 let row = &item_at(id)?.node;

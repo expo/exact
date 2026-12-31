@@ -149,12 +149,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
-    /// Whether the control is a link whose `href` is empty. Its press is dropped, unless the
+    /// Whether the control is a link whose `href` is empty or unset. Its press is dropped, unless the
     /// control also runs something else.
     pub(super) fn leads_nowhere(&self, id: SlotId) -> bool {
         self.session.as_ref().is_some_and(|session| {
             session.reader().get(id).is_some_and(|row| {
-                row.properties.owned(StringProperty::Href) == Ok(Some(String::new()))
+                match row.properties.string(StringProperty::Href) {
+                    Some(href) => href.with_str(str::is_empty),
+                    None => session.node_site(id).is_some_and(|site| {
+                        super::super::publication::binds_href(&self.plan, site.0)
+                    }),
+                }
             })
         })
     }

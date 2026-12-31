@@ -42,7 +42,7 @@ struct AppWindowUpdates {
         && !ranges.consume(host, update.kind, update.arg)
         && !url.consume(host, update.kind, update.arg) && !saving
       {
-        if update.kind == 0 {
+        if update.kind == 0 && update.request >> 63 == 0 {
           applyWorkerDialog(host, update)
         } else {
           applyWorkerHostCommand(host, update, &reveal)

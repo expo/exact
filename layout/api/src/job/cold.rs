@@ -568,6 +568,10 @@ impl<'a> ColdContext<'a> {
                 || !may_change_at_content_height(tree, &self.state.arena, self.root),
             "{node:?} may hold a layout of the general solver"
         );
+        if may && !self.resizes() && self.state.deferred.settling.is_none() {
+            // An edit asks of a few boxes, often new ones: the root can hold far more than they do.
+            return may_change_at_content_height(tree, &self.state.arena, node);
+        }
         may && self.finds_a_change(tree, node)
     }
 

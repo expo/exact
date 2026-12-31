@@ -36,10 +36,12 @@ extension UniformPages {
       exact_uniform_bordered(view, macShowsBorders())
     #endif
     #if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
+      let appearance = NSApp.effectiveAppearance
+      guard colouredBy !== appearance else { return }
+      colouredBy = appearance
       // Its name also says whether the contrast is raised.
-      let appearance = NSApp.effectiveAppearance.name.rawValue
-      guard coloured != appearance else { return }
-      coloured = appearance
+      guard coloured != appearance.name.rawValue else { return }
+      coloured = appearance.name.rawValue
       exact_uniform_colours(view, uniformSystemColour)
     #endif
   }

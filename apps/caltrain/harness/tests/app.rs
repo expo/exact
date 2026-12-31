@@ -211,10 +211,17 @@ fn the_home_screen_shows_both_boards_with_live_countdowns() {
         south.len()
     );
     // The first northbound departure after 11:10 UTC on the seeded schedule.
-    let first = ids_with_prefix(&engine, "countdown-mv-north");
-    let countdown = text_of(&mut engine, &first[0]).unwrap();
-    let minutes: f64 = countdown.parse().unwrap();
-    assert!(minutes > 0.0 && minutes < 60.0, "{countdown}");
+    let (minutes, first) = ids_with_prefix(&engine, "countdown-mv-north")
+        .into_iter()
+        .map(|id| {
+            (
+                text_of(&mut engine, &id).unwrap().parse::<f64>().unwrap(),
+                id,
+            )
+        })
+        .min_by(|(a, _), (b, _)| a.total_cmp(b))
+        .unwrap();
+    assert!(minutes > 0.0 && minutes < 60.0, "{minutes}");
 
     // Layout ran on boot; the station name has a non-empty frame.
     let name_node = node_of(&mut engine, "station-name");
@@ -228,7 +235,7 @@ fn the_home_screen_shows_both_boards_with_live_countdowns() {
 
     // A minute of ticks under the seekable clock: the countdown drops by one.
     advance(&mut engine, &mut evaluator, 60_000.0);
-    let later: f64 = text_of(&mut engine, &first[0]).unwrap().parse().unwrap();
+    let later: f64 = text_of(&mut engine, &first).unwrap().parse().unwrap();
     assert_eq!(later, minutes - 1.0);
 }
 
