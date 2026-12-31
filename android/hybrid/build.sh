@@ -671,18 +671,14 @@ for option in \
     "$has_sheet_stops:--cfg exact_sheet_stops" \
     "$has_native_slots:--cfg exact_native_slots" \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
-    "$has_context:--cfg exact_context_events"
+    "$has_context:--cfg exact_context_events" \
+    "$has_dialogs:--cfg exact_dialogs" \
+    "$has_route_sheets:--cfg exact_route_sheets"
 do
     if [ "${option%:*}" = 1 ]; then
         rustflags="${option#*:} $rustflags"
     fi
 done
-if [ "$has_dialogs" = "1" ]; then
-    rustflags="--cfg exact_dialogs $rustflags"
-fi
-if [ "$has_route_sheets" = 1 ]; then
-    rustflags="--cfg exact_route_sheets $rustflags"
-fi
 if [ "$has_popovers" = 1 ]; then
     rustflags="--cfg exact_popovers $rustflags"
 fi
