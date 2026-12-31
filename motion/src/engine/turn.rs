@@ -127,9 +127,9 @@ fn track(shown: &Shown, duration: f64, easing: Easing) -> Animation {
 
 /// The value of the last play that applies to `set`. `sample` reads a play at a local time.
 ///
-/// An exit starts from what the entrance or the return that it interrupts showed, and any other
-/// play from `own`. A value on its way back is below the row, so an animation that the row starts
-/// later covers it.
+/// An exit starts from what the entrance or the return that it interrupts showed. An endless
+/// animation gives it no start, and any other play starts from `own`. A value on its way back is
+/// below the row, so an animation that the row starts later covers it.
 pub(super) fn topmost<V>(
     plays: &[AnimationPlay],
     set: Set,
@@ -143,17 +143,21 @@ pub(super) fn topmost<V>(
         let mut plays = plays.iter().rev().filter(|p| layer(p.turn));
         plays.find_map(|p| {
             let left = p.left.filter(|_| leaves);
-            sample(p, left.unwrap_or_else(|| p.local(now)), own)
+            let value = sample(p, left.unwrap_or_else(|| p.local(now)), own)?;
+            Some((value, left.is_some()))
         })
     };
     let below = last(|turn| matches!(turn, Turn::No | Turn::Entrance), own)
         .or_else(|| last(Turn::beside, own));
     if !leaves {
-        return below;
+        return below.map(|(value, _)| value);
     }
-    let interrupts = plays.iter().any(|p| p.left.is_some());
-    let from = below.as_ref().filter(|_| interrupts).unwrap_or(own);
-    last(|turn| turn == Turn::Exit, from).or(below)
+    let from = match &below {
+        Some((value, true)) => value,
+        _ => own,
+    };
+    let exit = last(|turn| turn == Turn::Exit, from);
+    exit.or(below).map(|(value, _)| value)
 }
 
 impl AnimationPlay {
@@ -333,10 +337,20 @@ impl Engine {
         if still {
             plays.iter_mut().for_each(|p| p.turn = Turn::No);
         }
-        let gone = |play: &mut AnimationPlay| still || play.local(now) >= play.animation.duration;
+        install(self, &row);
+        let plays = self.animation_plays(node);
+        let gone = |track: &mut AnimationPlay| {
+            // A value waits only while its entrance is in the row.
+            let set = track.animation.keyframes.0[0].values.first();
+            let set = set.map(|(property, _)| *property);
+            let enters =
+                |p: &AnimationPlay| p.turn == Turn::Entrance && animates(&p.animation, set);
+            still
+                || track.local(now) >= track.animation.duration
+                || track.turn == Turn::Wait && !plays.iter().any(enters)
+        };
         let gone: Vec<_> = tracks.extract_if(.., gone).collect();
         self.dirty_mask(node, super::animate::plays_mask(&gone, false));
-        install(self, &row);
         if !tracks.is_empty() {
             self.animations.entry(node).or_default().extend(tracks);
             self.schedule_animations(node);

@@ -372,6 +372,44 @@ fn an_exit_leaves_the_rest_of_an_entrance_moving() {
 }
 
 #[test]
+fn an_endless_animation_gives_an_exit_no_start_beside_an_entrance() {
+    let mut engine = Engine::new();
+    mount(
+        &mut engine,
+        NODE,
+        "appear 2s linear, slide 1s linear infinite",
+    );
+    engine.advance(0.5).unwrap();
+    engine.play_exit(NODE, &rows("leave 1s linear")).unwrap();
+    let shown = [(0., [0.25, 0.]), (0.25, [0.1875, 25.]), (0.5, [0.125, 50.])];
+    course(&mut engine, NODE, shown);
+}
+
+#[test]
+fn a_value_stops_waiting_for_an_entrance_that_the_app_takes_away() {
+    for row in ["", "late 1s linear"] {
+        let mut engine = Engine::new();
+        mount(&mut engine, NODE, "");
+        let (exit, entrance) = ("leave 1s linear both", "appear 1s linear 200ms");
+        turn(&mut engine, [NODE, BACK], exit, 0.4, entrance);
+        engine.set_animations(BACK, &rows(entrance)).unwrap();
+        course(&mut engine, BACK, [(0.1, [0.6, 30.])]);
+        engine.frame();
+        engine.set_animations(BACK, &rows(row)).unwrap();
+        let mut changed = engine.frame().into_iter();
+        assert!(changed.any(|v| v.property == Property::Opacity && v.value.x == 1.));
+        course(
+            &mut engine,
+            BACK,
+            [
+                (0., [1., 30.]),
+                (0.1, [if row.is_empty() { 1. } else { 0.84 }, 20.]),
+            ],
+        );
+    }
+}
+
+#[test]
 fn an_animation_that_starts_during_a_return_shows_over_it() {
     let mut engine = Engine::new();
     mount(&mut engine, NODE, "");

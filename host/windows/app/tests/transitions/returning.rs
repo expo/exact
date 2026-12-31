@@ -64,6 +64,7 @@ fn an_element_that_returns_goes_on_from_what_its_exit_shows() {
     for rule in [
         ALL,
         r#"to opacity=0.2 transform="translateX(100px) skewX(20deg)""#,
+        r##"to background-color="#0000ff""##,
     ] {
         let mut window = Window::open(&page(
             &card(r#"-exact-exit-animation="leave 1s linear both""#),
@@ -146,6 +147,21 @@ fn a_returning_row_finds_its_own_exit_and_a_reused_number_stays_still() {
         assert_eq!(blue(&window), [Some([60, 99]); 2]);
     }
     assert_eq!(window.due(), None);
+}
+
+#[test]
+fn a_row_of_a_list_goes_on_from_its_own_exit() {
+    let rows = r##"list width=300 height=200:
+          for name in (step == 1 ? ["b", "c"] : ["b", "c", "a"]) key=name:
+            box width=40 height=20 background-color=(name == "a" ? "#ff0000" : "#0000ff") -exact-exit-animation="leave 1s linear both""##;
+    let mut window = Window::open(&page(rows, r#"to translate="100px 0""#));
+    window.click("next");
+    window.wait(400.);
+    window.click("next");
+    for (wait, left) in [(0., 40), (200., 20), (200., 0)] {
+        window.wait(wait);
+        assert_eq!(window.row(50, |c| c == RED), Some([left, left + 39]));
+    }
 }
 
 #[test]

@@ -47,14 +47,18 @@ impl Stage {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_element_that_returns_goes_on_from_what_its_exit_shows() {
-    let mut stage = Stage::open(&PAGE.replace("STYLE", ""), "card", 4, true);
+    let source = PAGE.replace("STYLE", "").replace(
+        "  to opacity=0",
+        "  to background-color=\"#0000ff\" opacity=0",
+    );
+    let mut stage = Stage::open(&source, "card", 4, true);
     let (gone, rest) = (stage.widget(), stage.seen());
     stage.next();
     stage.at(10.);
     stage.at(10.2);
     let fifth = stage.seen();
     stage.at(10.4);
-    stage.expect((0.6, [90., 68.], 80., 0xff0000ff));
+    stage.expect((0.6, [90., 68.], 80., 0x990066ff));
     let turned = |w: &Widget| {
         let corner = w.compute_point(w.parent().as_ref()?, &Point::new(100., 0.))?;
         let origin = w.compute_point(w.parent().as_ref()?, &Point::new(0., 0.))?;
@@ -82,6 +86,33 @@ fn seeded_element_that_returns_goes_on_from_what_its_exit_shows() {
     stage.at(12.2);
     stage.alike(rest);
     assert_eq!(stage.player.step(13.), None);
+}
+
+/// The box before the card has a session start time, so placing it moves the clock past the end.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_element_that_returns_after_its_exit_enters_afresh() {
+    let clock = r#"      box width=9 height=9 animation=(step == 2 ? "beat 3s" : "beat 2s") -exact-animation-start-time=0
+      if step"#;
+    let source = PAGE
+        .replace("STYLE", "")
+        .replace(
+            "component App",
+            "keyframes beat:\n  to opacity=0.5\n\ncomponent App",
+        )
+        .replace("      if step", clock);
+    let mut stage = Stage::open(&source, "card", 2, true);
+    let rest = stage.seen();
+    stage.next();
+    for seconds in [60., 60.9] {
+        stage.at(stage.player.hold_clock(seconds));
+    }
+    stage.player.hold_clock(61.1);
+    stage.next();
+    stage.follow();
+    stage.alike(rest);
+    stage.at(stage.player.hold_clock(61.2));
+    stage.alike(rest);
 }
 
 #[gtk4::test]

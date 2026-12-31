@@ -48,8 +48,13 @@ impl State {
 
     fn turn(&mut self, gone: u64, key: u64) -> Vec<Moved> {
         let old = &self.boxes[&gone];
-        let list = old.list.as_ref().map(|l| l.sample(&self.engine, gone));
         let count = old.exit.0.len();
+        // A box with a session start time can move the clock past the end between two frames.
+        let end = self.engine.exit_end(gone, count);
+        if end.is_some_and(|end| end <= self.engine.now()) {
+            return self.release(|_, key, _| key == gone);
+        }
+        let list = old.list.as_ref().map(|l| l.sample(&self.engine, gone));
         self.engine.turn_exit(gone, count, key, list.as_ref());
         self.drop_exit(gone)
     }
