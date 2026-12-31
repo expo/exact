@@ -428,6 +428,8 @@ pub(crate) fn defer_nav_eligible(
         && !startup
         && census.embed.is_none()
         && !crate::routes::split::active(plan, census)
+        // The first render and the router share the set of sheet presenters.
+        && !crate::routes::split::stacked_sheets(plan)
         && plan.resources.is_empty()
         // Window commands and reuse messages need the URL codec before the first link.
         && !crate::route_window::enabled(plan)

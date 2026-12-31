@@ -5050,6 +5050,29 @@ Its result, when it passes:
             "description": "The platform that --target names.",
             "type": "string"
           },
+          "skipped": {
+            "description": "Each step left out by an on block, with the platforms of the block.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "line": {
+                  "type": "integer"
+                },
+                "on": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "line",
+                "on"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "unknown": {
             "description": "Why the test could not run.",
             "type": "string"

@@ -27,7 +27,7 @@ struct Device {
 struct Installed {
     package: String,
     minimum: u32,
-    language: app_code::Language,
+    languages: Vec<app_code::Language>,
     /// What compiled app code answers there. The rest of the app was built for these.
     sources: Vec<String>,
     direct: Vec<(String, String)>,
@@ -137,9 +137,15 @@ impl AndroidRunner {
     /// `None` means that the edit needs a whole build.
     fn reload_app_code(&mut self) -> Option<Result<(), String>> {
         let (device, installed) = (self.device.clone()?, self.installed.as_ref()?);
-        let lang = match app_code::detect_for(&self.app, app_code::Host::Android) {
-            Ok(Some((lang, _))) if lang == installed.language => lang,
-            Ok(_) => return None,
+        let langs: Vec<_> = match app_code::detect_all_for(&self.app, app_code::Host::Android) {
+            Ok(found) => {
+                let ls: Vec<_> = found.into_iter().map(|(l, _)| l).collect();
+                if ls == installed.languages && !ls.is_empty() {
+                    ls
+                } else {
+                    return None;
+                }
+            }
             Err(why) => return Some(Err(why)),
         };
         match app_code::sources(&self.app) {
@@ -154,11 +160,15 @@ impl AndroidRunner {
         }
         let work = self.work(&device);
         let code = work.join("app-code");
-        let file = lang.file_name();
+        let file = langs
+            .iter()
+            .map(|l| l.file_name())
+            .collect::<Vec<_>>()
+            .join(", ");
         let package = installed.package.clone();
         let minimum = installed.minimum;
 
-        let (artifact, ext) = if lang == app_code::Language::Kotlin {
+        let (artifact, ext) = if langs == [app_code::Language::Kotlin] {
             let app = self.app.clone();
             let compiled = self
                 .ensure_kotlin_compiler(&code)
@@ -182,7 +192,7 @@ impl AndroidRunner {
         };
         self.generation += 1;
         let name = format!("{}-{}.{ext}", std::process::id(), self.generation);
-        let sent = device.send(&package, &artifact, &name, file);
+        let sent = device.send(&package, &artifact, &name, &file);
         if sent.is_ok() {
             eprintln!("exact dev (Android): reloaded {file} on {}", device.serial);
         }
@@ -212,10 +222,12 @@ impl AndroidRunner {
             "exact dev (Android): running {package} on {}",
             device.serial
         );
-        if let Some((language, _)) =
-            app_code::detect_for(&self.app, app_code::Host::Android).map_err(refusal)?
-        {
-            if language != app_code::Language::Kotlin {
+        let found =
+            app_code::detect_all_for(&self.app, app_code::Host::Android).map_err(refusal)?;
+        if !found.is_empty() {
+            let languages: Vec<_> = found.into_iter().map(|(l, _)| l).collect();
+            let has_kotlin = languages.contains(&app_code::Language::Kotlin);
+            if !has_kotlin {
                 self.kotlin_compiler = None;
             }
             let manifest = Manifest::read(&self.app).map_err(refusal)?;
@@ -223,7 +235,7 @@ impl AndroidRunner {
                 .map_err(refusal)?;
             let code_work = work.join("app-code");
             self.code_files = app_code::files(&self.app, &code_work, device.target());
-            if language == app_code::Language::Kotlin {
+            if has_kotlin {
                 let app = self.app.clone();
                 if let Ok(worker) = self.ensure_kotlin_compiler(&code_work) {
                     // Warm the JIT once so the first edit stays well under 2 s.
@@ -233,7 +245,7 @@ impl AndroidRunner {
             self.installed = Some(Installed {
                 package,
                 minimum,
-                language,
+                languages,
                 sources: app_code::sources(&self.app).map_err(refusal)?,
                 direct: direct_fingerprint(&self.app).map_err(refusal)?,
             });

@@ -486,8 +486,7 @@ fn prepare_inner(
             Some(app_data::Input::AppCode {
                 ts_inputs,
                 ts_sources,
-                file_name,
-                app_rs,
+                code_files,
                 direct,
                 module,
             }) => {
@@ -502,7 +501,9 @@ fn prepare_inner(
                     )?;
                 }
                 inputs.extend(ts_inputs);
-                inputs.insert(file_name.into(), app_rs);
+                for (name, bytes) in code_files {
+                    inputs.insert(name.into(), bytes);
+                }
                 app_module = module;
                 None
             }

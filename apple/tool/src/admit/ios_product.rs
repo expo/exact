@@ -326,6 +326,7 @@ pub fn check_ios_bundles(
                     format!("Remove {attr} from this node or use a product without a Canvas drawer.")
                 }
                 "rotate" | "rotate_axis" => ROTATION_HINT.into(),
+                "visibility" => VISIBILITY_HINT.into(),
                 "transition" => {
                     transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
                 }

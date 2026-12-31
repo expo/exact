@@ -1,5 +1,4 @@
 let $left=65536,$deep=0,$free=0;
-const $charged=new Map();
 const $step=n=>{
   const left=$left-n;
   $left=$deep?left:65536;
@@ -11,17 +10,17 @@ const $each=(items,filter,fn)=>{
   try{return filter?items.filter(step):items.map(step)}
   finally{if(!--$deep)$left=65536}
 };
-const $derive=(key,charged,read)=>{
+const $derive=(charged,read)=>{
   const outer=$left;
-  const run=body=>{$left=65536;const value=body();$charged.set(key,65536-$left);return value};
+  const run=body=>{$left=65536;const value=body();run.steps=65536-$left;return value};
   $deep++;
   try{
     const value=read(run);
     // A cached value can come from an uncounted read.
-    if(!$free&&$charged.get(key)>65536)$step(65537);
+    if(!$free&&run.steps>65536)$step(65537);
     return value;
   }
-  finally{$deep--;$left=outer;if(charged&&$deep)$step($charged.get(key)||0)}
+  finally{$deep--;$left=outer;if(charged&&$deep)$step(run.steps||0)}
 };
 // The inspector's records read conditions that the page skips, so they must not stop it.
 const $uncounted=read=>{

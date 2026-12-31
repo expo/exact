@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "list_steps_tests.rs"]
 mod list_steps;
+#[path = "derive_read_tests.rs"]
+mod reads;
 
 fn prelude(plan: &Plan) -> String {
     let definitions = emit_definitions(plan);
@@ -202,7 +204,7 @@ function read(k){{const items=[k];return {title}+{code};}}
 if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
 s0='used';
 if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
-if(deriveCache.size!==3)throw Error('expected two codes and one title without forwarding entries');
+if(deriveCache.size!==3)throw Error('expected two codes and one title across both components');
 "#,
         runtime(false, false, false),
         prelude(&plan),
@@ -268,6 +270,7 @@ const $work={{derives:{{}}}};
 function read(k,label,index){{const items=[[1,label],index];return {expr};}}
 if([read('x','A',0),read('x','A',1),read('x','B',1),read('y','B',1)].join('')!=='A!A!B!B!')process.exit(1);
 if([0,1,2].some(id=>$work.derives[id]!==3))process.exit(1);
+if(deriveCache.get('0|x').inputs!=='B')process.exit(2);
 "#,
         prelude(&plan)
     );
@@ -366,7 +369,7 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         }
         assert!(execute(&script), "{body}: {script}");
         if body == "box.inner.value" {
-            let seed = script.replace("[s0?.[0]?.[0]]", "[]");
+            let seed = script.replace("derived(0,k,s0?.[0]?.[0],", "derived(0,k,0,");
             assert_ne!(script, seed);
             assert!(!execute(&seed));
         }
@@ -408,6 +411,7 @@ component App:
     .unwrap();
     let plan = Plan::new(&compiled);
     plan.facts.derive_cache.set(true);
+    assert!(!share_checked_read(&plan, 0));
     let scope = Scope::default();
     let code = plan.derives[1].body;
     let deps = inputs(&plan, code, &scope).unwrap();
@@ -430,23 +434,25 @@ fn seeded_callback_read_is_lazy_and_local_to_one_evaluation() {
   state items = [0, 1, 2, 3]
   state wanted = 2
   derive picked = wanted + 0
-  derive found = items.filter(x => x > 0 && x == picked)
+  derive offset = wanted > 1 ? none : some(1 - wanted)
+  derive found = items.filter(x => x > 0 && x == picked + (offset ?? 0))
   view
     text found.length.toString()
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
     plan.facts.derive_cache.set(true);
-    let read = call(&plan, 1, &Scope::default()).unwrap();
+    let read = call(&plan, 2, &Scope::default()).unwrap();
     let functions = plan.facts.derive_functions.borrow();
-    let body = functions[&1].render_raw(1);
+    let body = functions[&2].render_raw(2);
     let check = r#"
 function verify(items, wanted, expected, n) {
     s0=items;
     s1=wanted;
-    visits=0;
+    visits=offsets=0;
     const values=read();
     if (values.join()!==expected) throw Error('value');
+    if (offsets!==n) throw Error('offsets '+offsets+' instead of '+n);
     if (visits!==n) throw Error('reads '+visits+' instead of '+n);
 }
 verify([],2,'',0);
@@ -454,16 +460,24 @@ verify([0,0],3,'',0);
 verify([0,1,2,3],2,'2',1);
 verify([0,1,2,3],1,'1',1);
 verify([0,1,2,3],1,'1',0);
+verify([0,1,2,3],0,'1',1);
 "#;
     let plain = runtime(false, false, false);
     let runtime = format!(
-        "{}{}{}{plain}let s0,s1,visits;function d0(){{visits++;return s1;}}const read=()=>{read};",
+        "{}{}{}{plain}let s0,s1,visits,offsets;
+function d0(){{visits++;return s1;}}
+function d1(){{offsets++;return s1>1?null:1-s1;}}
+const read=()=>{read};",
         crate::bindings::EQUALITY,
         equality(),
         include_str!("finite.js")
     );
     for (fault, code) in [
         ("", body.to_owned()),
+        (
+            "offsets 3",
+            body.replace("($d1??=[d1('')])[0]", "($d1??=d1(''))"),
+        ),
         ("reads 3", body.replace("($d0??=d0(''))", "d0('')")),
         ("reads 1", body.replace("let $d0;", "let $d0=d0('');")),
         ("value", format!("let $d0;{}", body.replace("let $d0;", ""))),
@@ -620,6 +634,20 @@ catch(error) {{ if(!error.message.includes('NonFiniteValue') || !error.message.i
             crate::expr::Helper::FiniteParts.source(),
         )));
     }
+    plan.facts.derive_cache.set(true);
+    let price = call(&plan, 1, &Scope::default()).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0=1;
+if({price}!==10)throw Error("initial");
+s0=2;
+if({price}!==5||deriveCache.size!==1)throw Error("expected only the quote cache");
+s0=0;
+try {{ {price}; throw Error("accepted"); }}
+catch(error) {{ if(!error.message.includes("NonFiniteValue"))throw error; }}"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
 }
 
 #[test]
