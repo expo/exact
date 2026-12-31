@@ -352,9 +352,9 @@ pub(crate) fn region(
         Ok(format!("viewportList({id},k,{inputs},()=>{{{compute}}})"))
     }
 }
-// Keep the slot map through a patch. If a write fails, the next turn still
-// needs to find the rows the walk did not reach. Only a parent with old
-// children can give a new range rows to adopt.
+// A patch updates the slot map in place. After a refused write the map can
+// differ from the page, so `viewportRollback` discards it. Only a parent
+// with old children can give a new range rows to adopt.
 // A matching sequence of keys keeps its slot map. Both paths update
 // text, controls, events and attributes through the same writer.
 // An inline callback that closes over the old rows would keep them
@@ -362,15 +362,17 @@ pub(crate) fn region(
 const DOM_HOOKS: &[(&str,&str)]=&[
     ("parent._rows=rows;", concat!(
         "const before=parent._rows,ordered=viewportOrdered(parent,before,rows);",
-        "parent._rows=rows;let position=0;"
+        "parent._rows=rows;let position=0;viewportOpen++;"
     )),
     ("let cursor=parent.firstElementChild", "let cursor=ordered?null:viewportCursor(parent,parent.firstChild)"),
     ("for(const row of rows){", concat!(
         "for(const row of rows){if(ordered&&before[position++]===row)continue;",
-        "if(row.group){let unit=old.get(row.key);const fresh=!unit;",
-        "if(!unit){unit=viewportRange(parent,row,claim,cursor);old.set(row.key,unit);}",
+        "if(row.group){let unit=old.get(row.key);",
+        "if(!unit){unit=viewportRange(parent,row,claim,cursor);",
+        "cursor=unit.start;",
+        "old.set(row.key,unit);}",
         "patch(unit,row.children);if(ordered)continue;",
-        "if(!fresh&&unit.start!==cursor)viewportMove(parent,unit,cursor);cursor=viewportCursor(parent,unit.end.nextSibling);continue;}"
+        "if(unit.start!==cursor)viewportNodes(unit,node=>parent.insertBefore(node,cursor));cursor=viewportCursor(parent,unit.end.nextSibling);continue;}"
     )),
     ("const fresh=!node;old.delete(row.key);", "const fresh=!node;"),
     ("node.dataset.k=row.key;}", "node.dataset.k=row.key;old.set(row.key,node);}"),
@@ -391,7 +393,12 @@ const CHANGES_HOOKS: &[(&str, &str)] = &[
     ),
 ];
 
-pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<String> {
+pub(crate) fn dom(
+    plan: &Plan,
+    mut source: String,
+    retire: &str,
+    after_patch: &str,
+) -> Checked<String> {
     if !enabled(plan) {
         return Ok(source);
     }
@@ -400,6 +407,9 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         "const old=parent._slots=viewportOld(parent),claim=old.size&&old;".into()
     })?;
     source.patch_all(DOM_HOOKS)?;
+    let last = "else parent.insertBefore(node,cursor);";
+    let end = crate::control_emission::walk_end(&source, last, after_patch)? + after_patch.len();
+    source.insert_str(end, "viewportOpen--;");
     let place = "if(node===cursor||";
     if source.matches(place).count() != 2 {
         return Err("ordered viewport rows need both placement hooks".into());
@@ -420,6 +430,13 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     } else {
         RUNTIME.to_owned()
     };
+    runtime.patch(
+        "/*viewport.anchor*/",
+        pick(
+            focused,
+            "if(node.contains(document.activeElement))cursor=node;",
+        ),
+    )?;
     if nested {
         // On a tie, defer the range at the cursor so a rotation moves it once.
         runtime.patch(
@@ -447,25 +464,6 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
             ))?;
         } else {
             source.after("unit.start!==cursor", &format!("&&({place})"))?;
-        }
-    }
-    if plan.facts.adoption.get().is_some_and(|a| a.structural) {
-        // A newly marked range can already have siblings on both sides.
-        // Find its physical ends before placing the rows in live key order. The walk stops at the
-        // marks of a neighbor, which are comments.
-        runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);",concat!(
-            "let first=slots.values().next().value,last=first;",
-            "while(first&&slots.has(first.previousSibling?.dataset?.k))first=first.previousSibling;",
-            "while(last&&slots.has(last.nextSibling?.dataset?.k))last=last.nextSibling;"
-        ))?;
-        if nested {
-            // A new range is in its place when it has no rows, or when the cursor is on one of them:
-            // the patch puts that row into the range. A move in front of it would never end.
-            source.before(
-                "old.set(row.key,unit);",
-                "if(!unit._slots.size||unit._slots.has(cursor?.dataset?.k))cursor=unit.start;",
-            )?;
-            source.patch("if(!fresh&&unit.start!==cursor", "if(unit.start!==cursor")?;
         }
     }
     runtime.push_if(moved, "function viewportHolds(start,node){return node&&start.compareDocumentPosition(node)&4&&start._viewportEdge.compareDocumentPosition(node)&2;}\n");
@@ -548,7 +546,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     };
     runtime.patch("/*viewport.remove*/", remove)?;
     for (from, to) in [
-        ("/*viewport.foreign*/", "$work.domScans++;"),
+        ("/*viewport.foreign*/", "$work.domScans++,"),
         ("/*viewport.scan*/", "$work.domScans++;"),
         ("/*viewport.range*/", "$work.domScans++;"),
         ("/*viewport.transfer*/", "$work.domScans++;"),
@@ -570,7 +568,10 @@ pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
     runtime.after("const saved=snapshot();", "viewportBegin();")?;
     // A drawing turn closes the journal in its finally block.
     if !plan.facts.drawings.enabled() {
-        runtime.patch("}return verdict;", "}viewportEnd();return verdict;")?;
+        runtime.patch(
+            "}return verdict;",
+            "}finally{viewportEnd();}return verdict;",
+        )?;
     }
     Ok(())
 }
@@ -606,7 +607,7 @@ pub(crate) fn preserve(
         )
     });
     let leave = if hooks.holds_leaving {
-        format!("{select}viewportLeave(parent,node,key);")
+        format!("{select}viewportLeave(parent,node);")
     } else {
         "node.remove();".into()
     };
@@ -715,8 +716,6 @@ pub(crate) fn adopt_own_site(
 // For a change at the ends, give the ordinary patcher just the departing
 // and arriving rows. Descriptor identity proves the overlap needs no writes.
 // A returning key must still go through full placement to keep its node.
-// Even a partial batch gives its live slots back to the range. On failure,
-// leave its row cache empty so rollback visits those slots.
 const EDGES: &str = r#"
 function viewportEdges(unit,rows,batch){
   const before=unit._rows,slots=unit._slots;
@@ -742,12 +741,9 @@ function viewportEdges(unit,rows,batch){
   for(const row of removed)changed.set(row.key,slots.get(row.key));
   const end=lead?slots.get(before[0].key):unit.end;
   const edge={_slots:changed,firstChild:null,insertBefore(node){unit.insertBefore(node,end);}};
-  unit._rows=null;
-  try{patch(edge,added,null,batch);}
-  finally{
-    for(const row of removed)slots.delete(row.key);
-    for(const [key,node]of changed)slots.set(key,node);
-  }
+  patch(edge,added,null,batch);
+  for(const row of removed)slots.delete(row.key);
+  for(const [key,node]of changed)slots.set(key,node);
   unit._rows=rows;
   return true;
 }
@@ -918,26 +914,32 @@ function viewportShorter(unit,cursor){
   return false;
 }
 "#;
+// A refused write can stop a patch between any two steps: a range half moved, a mark without its
+// pair, a row described but not placed. `viewportOpen` counts the patches that did not finish.
+// `viewportReset` then forgets what every node recorded and takes the marks out, so that the rows
+// are matched by key with the elements on the page. The undo can be refused too, so a turn also
+// starts with this check. A reset that fails leaves the count for that turn and does not keep the
+// undo from restoring the state. A turn inside the patch of another leaves the nodes to a later turn.
+// A new range forms at the cursor and takes the rows of its own that stand together there. The patch
+// moves in the others. It never moves the row that holds the focus, so a range with that row forms
+// around it.
 const RUNTIME: &str = r#"
 const viewportRegions=new Map(),viewportJournals=[];
-function viewportBegin(){viewportJournals.push(new Map());}
-function viewportRemember(identity){const journal=viewportJournals.at(-1);if(journal&&!journal.has(identity))journal.set(identity,viewportRegions.get(identity));}
-function viewportRollback(){const journal=viewportJournals.at(-1);if(!journal)return;for(const [identity,entry]of journal)if(entry)viewportRegions.set(identity,entry);else viewportRegions.delete(identity);journal.clear();}
-function viewportEnd(){const journal=viewportJournals.pop(),parent=viewportJournals.at(-1);if(parent)for(const [identity,entry]of journal)if(!parent.has(identity))parent.set(identity,entry);}
-function viewportForget(identity){viewportRemember(identity);viewportRegions.delete(identity);}
-function viewportList(id,key,inputs,compute){const identity='viewport-list:'+id+'|'+key,old=viewportRegions.get(identity);if(old&&bindingCache.get(identity)!==old&&inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i])))bindingCache.set(identity,old);const value=kept('viewport-list:'+id,key,inputs,compute),entry=bindingCache.get(identity);if(entry!==old){viewportRemember(identity);viewportRegions.set(identity,entry);}return value;}
+let viewportOpen=0;
+function viewportReset(i){if(!viewportOpen||viewportJournals[i])return;for(let node,walk=document.createNodeIterator(r,129);node=walk.nextNode();)node._viewportEdge?node.remove():node._row=node._rows=node._slots=null;viewportOpen=0;}
+function viewportBegin(){viewportReset(0);viewportJournals.push(new Map());}
+function viewportRemember(identity,entry){for(const journal of viewportJournals){if(!journal.has(identity))journal.set(identity,entry);}}
+function viewportRollback(){try{viewportReset(1)}catch{}for(const [identity,entry]of viewportJournals.at(-1)??[])entry?viewportRegions.set(identity,entry):viewportRegions.delete(identity);}
+function viewportEnd(){viewportJournals.pop();}
+function viewportForget(identity){viewportRemember(identity,viewportRegions.get(identity));viewportRegions.delete(identity);}
+function viewportList(id,key,inputs,compute){const identity='viewport-list:'+id+'|'+key,old=viewportRegions.get(identity);if(old&&bindingCache.get(identity)!==old&&inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i])))bindingCache.set(identity,old);const value=kept('viewport-list:'+id,key,inputs,compute),entry=bindingCache.get(identity);if(entry!==old){viewportRemember(identity,old);viewportRegions.set(identity,entry);}return value;}
 
 function rowLeaves(rows,out=[]){/*viewport.flatten*/rows.forEach(r=>r.group?rowLeaves(r.children,out):out.push(r));return out;}
-function viewportCursor(parent,node){while(node&&node!==parent.end&&!node._viewportEdge&&!node.dataset?.k){/*viewport.foreign*/node=node.nextSibling;}return node===parent.end?null:node;}
-function viewportOrdered(parent,before,rows){
-  if(before?.length!==rows.length||parent._slots?.size!==rows.length)return false;
-  for(let i=0;i<rows.length;i++)if(rows[i].key!==before[i].key)return false;
-  return true;
-}
+function viewportCursor(parent,node,step='nextSibling'){while(node&&node!==parent.end&&!node._viewportEdge&&!node.dataset?.k)/*viewport.foreign*/node=node[step];return node===parent.end?null:node;}
+function viewportOrdered(parent,before,rows){return parent._slots?.size===rows.length&&before?.length===rows.length&&rows.every((row,i)=>row.key===before[i].key);}
 function viewportOld(parent){if(parent._slots)return parent._slots;const old=new Map();for(const node of parent.children){/*viewport.scan*/const key=node.dataset.k;if(key)old.set(old.has(key)?Symbol():key,node);}return old;}
-function viewportMove(parent,unit,cursor){viewportNodes(unit,node=>parent.insertBefore(node,cursor));}
-function viewportNodes(unit,visit){let node=unit.start;while(node){const next=node===unit.end?null:node.nextSibling;/*viewport.range*/visit(node);node=next;}}
-function viewportRange(parent,row,old,cursor){const start=document.createComment(''),end=document.createComment(''),physical=parent.physical||parent;start._viewportEdge=end._viewportEdge=true;const slots=new Map();if(old)for(const {key} of rowLeaves(row.children)){/*viewport.transfer*/const node=old.get(key);if(node){slots.set(key,node);old.delete(key);}}const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);parent.insertBefore(start,first||cursor);parent.insertBefore(end,last?last.nextSibling:cursor);return {start,end,physical,_slots:slots,get firstChild(){const node=start.nextSibling;return node===end?null:node;},insertBefore(node,before){physical.insertBefore(node,before||end);},remove(){viewportNodes(this,/*viewport.remove*/);}};}
+function viewportNodes(unit,visit){for(let node=unit.start,next;node;node=next){next=node!==unit.end&&node.nextSibling;/*viewport.range*/visit(node);}}
+function viewportRange(parent,row,old,cursor){const start=new Comment,end=new Comment,physical=parent.physical||parent;start._viewportEdge=end._viewportEdge=true;const slots=new Map();if(old)for(const {key} of rowLeaves(row.children)){/*viewport.transfer*/const node=old.get(key);if(node){slots.set(key,node);old.delete(key);/*viewport.anchor*/}}const reach=step=>{let last;for(let node=cursor;slots.has(node?.dataset?.k);node=viewportCursor(parent,node[step],step))last=node;return last;},last=reach('nextSibling');parent.insertBefore(start,reach('previousSibling')||cursor);parent.insertBefore(end,last?last.nextSibling:cursor);return {start,end,physical,_slots:slots,get firstChild(){return start.nextSibling;},insertBefore(node,before){physical.insertBefore(node,before||end);},remove(){viewportNodes(this,/*viewport.remove*/);}};}
 "#;
 const STYLE_RUNTIME: &str = r#"
 const viewportStyles=new WeakMap();

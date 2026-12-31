@@ -10,6 +10,7 @@
 #![deny(missing_docs)]
 
 mod apple_colours;
+pub use apple_colours::apple_class_colours;
 mod bound;
 mod budget;
 mod check;

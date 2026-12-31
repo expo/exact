@@ -14,6 +14,7 @@ internal data class FrameDocument(
 ) {
     val opens get() = policy and 1 != 0
     val veto get() = policy and 2 != 0 || (inline && listens(NAVIGATE))
+    val reportsAll get() = veto && (!inline || policy and 4 != 0)
     val scripts = flags and 1 != 0
     val fits = flags and 128 != 0
     val inline = source.startsWith("data:text/html", ignoreCase = true)

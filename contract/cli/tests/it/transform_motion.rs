@@ -139,10 +139,10 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
         ))
     };
     for (source, refused) in [
-        (app(r#"row transform=(on ? "rotateY(0.25turn)" : none)"#), "macos android linux windows"),
+        (app(r#"row transform=(on ? "rotateY(0.25turn)" : none)"#), "android linux windows"),
         (app(r#"box transform=(`${on}` == "rotateY(6deg)" ? "none" : "skewX(5deg)")"#), ""),
-        (app(r#"box transform="rotateY(6deg)""#), "macos android linux windows"),
-        (app(r#"column translate="2px" rotate=1 transform=(on ? "none" : "perspective(800px) rotateY(-6deg)")"#), "macos android linux windows"),
+        (app(r#"box transform="rotateY(6deg)""#), "android linux windows"),
+        (app(r#"column translate="2px" rotate=1 transform=(on ? "none" : "perspective(800px) rotateY(-6deg)")"#), "android linux windows"),
         (sway("transform=\"skewX(5deg)\""), ""),
         (sway("transform=\"scale(2) rotate(5deg)\""), ""),
         (app("box transform=(on ? \"none\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), ""),
@@ -251,14 +251,14 @@ component App:
   resource page = exactPage() as shape Page
   view:
     column:
-      if page.platform == "web" || page.platform == "ios":
+      if page.platform == "web" || page.platform == "ios" || page.platform == "macos":
         box transform="rotateY(6deg)"
-      box transform=(page.platform == "web" || page.platform == "ios" ? "rotateY(6deg)" : "none")
+      box transform=(page.platform == "web" || page.platform == "ios" || page.platform == "macos" ? "rotateY(6deg)" : "none")
 "#;
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
     session
-        .check_target(path, Some("macos"), &mut Default::default())
+        .check_target(path, Some("android"), &mut Default::default())
         .unwrap();
 }
 

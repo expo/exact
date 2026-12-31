@@ -458,8 +458,6 @@ impl Selected {
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.box_transforms = !has_canvas
             && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_lists(plan));
-        self.config.uikit.box_tilts = self.config.box_transforms
-            && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_tilts(plan));
         self.config.list_transitions = self.config.box_transforms
             && (resident
                 || self.is_dynamic_core()
@@ -803,6 +801,8 @@ impl Selected {
             self.config.root_settings = plan.root_settings_required();
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);
+            // Use the large-table validation threshold as a proxy for launch work (LLP 1277 D8).
+            self.config.uikit.large_binding_table = plan.bindings.len() >= 65_536;
             self.config.uikit.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             if self.embedded {
                 // The host supplies its own session. Its images live in the primary scene.

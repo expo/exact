@@ -13,15 +13,10 @@ pub(super) fn select_keyboard_text(table: &mut Value) {
         }
         for row in table["tables"].as_array_mut().unwrap() {
             if let Value::Array(mut fields) = row[key].take() {
-                if key == "list_fields" {
-                    for (feature, extension) in [
-                        ("CARGO_CFG_EXACT_BOX_TILTS", "tilt_fields"),
-                        ("CARGO_CFG_EXACT_LIST_TRANSITIONS", "list_transition_fields"),
-                    ] {
-                        if std::env::var_os(feature).is_some() {
-                            fields.extend_from_slice(list(&row[extension]));
-                        }
-                    }
+                if key == "list_fields"
+                    && std::env::var_os("CARGO_CFG_EXACT_LIST_TRANSITIONS").is_some()
+                {
+                    fields.extend_from_slice(list(&row["list_transition_fields"]));
                 }
                 row["fields"].as_array_mut().unwrap().extend_from_slice(&fields);
                 row["default_fields"] = Value::Array(fields);
@@ -60,17 +55,7 @@ pub(super) fn optional_record(c: &mut String, table: &Value, r: &Value, extra: &
     } else if let Some(text) =
         r["list_transition_fields"].as_array().filter(|_| flag == "EXACT_BOX_TRANSFORMS")
     {
-        let tilt = list(&r["tilt_fields"]);
-        w!(
-            c,
-            "#if defined(EXACT_BOX_TILTS) && defined(EXACT_LIST_TRANSITIONS) && defined({flag})\n"
-        );
-        let all = [extra, fields, tilt, text].concat();
-        super::record(&mut String::new(), c, s(r), list(&r["fields"]), &all, &[]);
-        w!(c, "#elif defined(EXACT_BOX_TILTS) && defined({flag})\n");
-        let turned = [extra, fields, tilt].concat();
-        super::record(&mut String::new(), c, s(r), list(&r["fields"]), &turned, &[]);
-        w!(c, "#elif defined(EXACT_LIST_TRANSITIONS) && defined({flag})\n");
+        w!(c, "#if defined(EXACT_LIST_TRANSITIONS) && defined({flag})\n");
         let both = [extra, fields, text].concat();
         super::record(&mut String::new(), c, s(r), list(&r["fields"]), &both, &[]);
         w!(c, "#elif defined({flag})\n");

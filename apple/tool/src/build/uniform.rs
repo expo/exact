@@ -12,7 +12,6 @@ const SCENE: &[&str] = &[
     "audio",
     "background_layers",
     "box_edges",
-    "box_tilts",
     "box_transforms",
     "canvas_field_events",
     "canvas_images",

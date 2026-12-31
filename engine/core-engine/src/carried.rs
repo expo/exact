@@ -278,169 +278,10 @@ pub(super) fn separator_role(
     Some(Role::Separator as u32)
 }
 
-/// Audio shares the source and transport flags of its VideoMedia row.
+#[cfg(any(test, exact_native))]
+mod media;
 #[cfg(exact_native)]
-pub(super) fn publish_media(
-    sides: &mut exact_scene::Sides,
-    node: u32,
-    properties: &Properties,
-    fit: u32,
-) -> Result<(), exact_core::CoreFault> {
-    let Some(set) = properties.carried() else {
-        return Ok(());
-    };
-    let audio = properties
-        .string(StringProperty::SemanticTag)
-        .is_some_and(|tag| tag == "audio");
-    if audio {
-        #[cfg(not(exact_audio))]
-        return Ok(());
-        #[cfg(exact_audio)]
-        {
-            let [volume, rate] = levels(set.as_ref());
-            crate::publication::side(sides, exact_scene::AudioPlayback::new(node, volume, rate));
-        }
-    }
-    let [volume, rate, position] = video_playback(set.as_ref(), audio);
-    let src = match set.get(PropId::Src as u16) {
-        Some(Value::Str(s)) => s.try_string()?,
-        _ => String::new(),
-    };
-    let flags = video_flags(set.as_ref(), &src);
-    #[cfg(any(exact_now_playing, exact_video_part, exact_video_cuts))]
-    let (mut src, mut flags) = (src, flags);
-    #[cfg(exact_now_playing)]
-    {
-        flags |= append_metadata(&mut src, set.as_ref())?;
-    }
-    #[cfg(exact_video_part)]
-    {
-        flags |= append_part(&mut src, set.as_ref());
-    }
-    #[cfg(exact_video_cuts)]
-    {
-        flags |= append_cuts(&mut src, set.as_ref())?;
-    }
-    let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
-    crate::publication::insert(sides, media, src);
-    Ok(())
-}
-
-#[cfg(any(test, exact_video_cuts))]
-fn append_cuts(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::CoreFault> {
-    let Some(list) = column_text(set, PropId::VideoCuts) else {
-        return Ok(0);
-    };
-    list.with_str(|cuts| {
-        src.try_reserve(1 + cuts.len())?;
-        src.push('\0');
-        src.push_str(cuts);
-        Ok(1 << 13)
-    })
-}
-
-#[cfg(any(test, exact_now_playing))]
-fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::CoreFault> {
-    if src.contains('\0') || column_text(set, PropId::MediaTitle).is_none() {
-        return Ok(0);
-    }
-    for id in [
-        PropId::MediaTitle,
-        PropId::MediaArtist,
-        PropId::MediaAlbum,
-        PropId::MediaArtwork,
-    ] {
-        src.push('\0');
-        if let Some(text) = column_text(set, id) {
-            src.push_str(&text.try_string()?.replace('\0', "�"));
-        }
-    }
-    Ok(128)
-}
-
-/// The part of a media file to play: `startTime` and `endTime`, each as the hexadecimal bits
-/// of a double, or empty.
-#[cfg(any(test, exact_video_part))]
-fn append_part(src: &mut String, set: &dyn Set) -> u32 {
-    let times = [PropId::StartTime, PropId::EndTime].map(|id| number(set, id));
-    if times == [None; 2] {
-        return 0;
-    }
-    for time in times {
-        src.push('\0');
-        let Some(time) = time else { continue };
-        for shift in (0..64).step_by(4).rev() {
-            let digit = (time.to_bits() >> shift) as u32 & 15;
-            src.push(char::from_digit(digit, 16).unwrap());
-        }
-    }
-    1 << 10
-}
-
-/// The volume and the speed.
-#[cfg(any(test, exact_native))]
-fn levels(set: &dyn Set) -> [f32; 2] {
-    let level = |id, min, max| number(set, id).unwrap_or(1.).clamp(min, max) as f32;
-    [
-        level(PropId::Volume, 0., 1.),
-        level(PropId::PlaybackRate, 0.25, 4.),
-    ]
-}
-
-/// The levels and the second to seek to, or -1 without a usable `currentTime`. An audio's
-/// player reads its levels in AudioPlayback, so a new one leaves the VideoMedia row unchanged.
-#[cfg(any(test, exact_native))]
-fn video_playback(set: &dyn Set, audio: bool) -> [f32; 3] {
-    let [volume, rate] = if audio { [1.; 2] } else { levels(set) };
-    let time = if !audio
-        || cfg!(any(
-            not(exact_core_product),
-            exact_audio_reports,
-            exact_media_seek
-        )) {
-        number(set, PropId::CurrentTime).filter(|n| *n >= 0.)
-    } else {
-        None
-    };
-    let position = time.map_or(-1., |n| n.min(f32::MAX.into()) as f32);
-    [volume, rate, position]
-}
-
-#[cfg(any(test, exact_native))]
-fn video_flags(set: &dyn Set, src: &str) -> u32 {
-    let has_scheme = src.split_once(':').is_some_and(|(s, _)| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    });
-    let enabled = |id: PropId| matches!(set.get(id as u16), Some(Value::Bool(true)));
-    let paused = match set.get(PropId::Paused as u16) {
-        Some(Value::Bool(v)) => *v,
-        _ => !enabled(PropId::Autoplay),
-    };
-    let continues = cfg!(any(test, exact_video_policy))
-        && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
-            .is_some_and(|word| word == &"continuesIfPossible");
-    let automatic = cfg!(any(test, exact_video_picture))
-        && enabled(PropId::CanStartPictureInPictureAutomaticallyFromInline);
-    let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
-    let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
-    let best = cfg!(any(test, exact_video_start)) && column_text(set, PropId::VideoStart).is_some();
-    u32::from(paused)
-        | (u32::from(enabled(PropId::Loop)) << 1)
-        | (u32::from(enabled(PropId::Muted)) << 2)
-        | (u32::from(enabled(PropId::Playsinline)) << 3)
-        | (u32::from(!src.is_empty() && !has_scheme) << 4)
-        | (u32::from(enabled(PropId::Controls)) << 5)
-        | (u32::from(continues) << 6)
-        | (u32::from(stays) << 8)
-        | (u32::from(stacked) << 9)
-        | (u32::from(best) << 11)
-        | (u32::from(automatic) << 12)
-}
-
-#[cfg(test)]
-mod video_tests;
+pub(super) use media::publish_media;
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 mod ranges;
@@ -544,10 +385,147 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
     }
 }
 
+#[cfg(all(exact_native, exact_box_transforms))]
+fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<(u32, [f32; 6])> {
+    use exact_core_plan::paint::BoxMatrix;
+    if let Some(list) = p.transform_list {
+        return Some(match list.matrix {
+            BoxMatrix::Affine(m) => (1, m.map(f32::from_bits)),
+            BoxMatrix::Tilt(angle, inverse) => {
+                (2, [angle, inverse, 0, 0, 0, 0].map(f32::from_bits))
+            }
+        });
+    }
+    p.animations
+        .iter()
+        .flat_map(|entries| entries.iter())
+        .any(|a| !a.transforms.is_empty())
+        .then_some((1, [1., 0., 0., 1., 0., 0.]))
+}
+
+/// An identity transform still needs a row when it carries a presentation policy.
 #[cfg(exact_native)]
-mod transform;
-#[cfg(exact_native)]
-pub(super) use transform::transform_row;
+pub(super) fn transform_row(
+    node: u32,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    policy: exact_core_plan::presentation::Presentation,
+) -> Option<exact_scene::Transform> {
+    let [scale, scale_y] = paint
+        .and_then(|p| p.scale)
+        .filter(|factors| factors.iter().all(|n| n.is_finite()))
+        .unwrap_or([1.0; 2]);
+    let [mut tx, mut ty] = paint.and_then(|p| p.translate).unwrap_or_default();
+    let mut policy = policy;
+    if let Some(paint) = paint {
+        // Keep the same policy and keys. The next change starts at the model
+        // value reached during direct manipulation, including a reversal.
+        if let Some(list) = paint.transition {
+            list.apply(&mut policy);
+        }
+        if paint.skip_transition[0] {
+            // Distinguish none from a zero-duration linear transition.
+            let disabled = exact_scene::TransitionTiming {
+                curve: u32::MAX,
+                ..Default::default()
+            };
+            policy.timing = [disabled; 4];
+            policy.background = disabled;
+            policy.rotate = disabled;
+        }
+        if let Some(duration) = paint.layout_duration {
+            policy.layout.duration = duration;
+        }
+        if paint.skip_transition[1] {
+            policy.layout = Default::default();
+        }
+    }
+    let [mut tx_pct, mut ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
+    #[cfg(exact_box_transforms)]
+    let list = paint.and_then(box_list);
+    let pivot = paint.and_then(|p| p.scale_origin);
+    #[cfg(exact_box_transforms)]
+    let pivot = pivot.filter(|_| list.is_none());
+    // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
+    #[cfg(exact_android_canvas)]
+    if let Some(pivot) = pivot {
+        // The canvas resolves percentages in the box that it shows, so only the scale moves the
+        // row. It runs the offset on the clock of the scale.
+        [tx, ty, tx_pct, ty_pct] = pivot_offset(pivot, [scale, scale_y]);
+        policy.transitions &= !4;
+        if policy.transitions & 1 != 0 {
+            policy.transitions |= 4;
+            policy.timing[2] = policy.timing[0];
+        }
+    }
+    #[cfg(not(exact_android_canvas))]
+    if let Some(pivot) = pivot {
+        tx += pivot.at[0] * (1. - scale);
+        if policy.transitions & 9 == 8 {
+            // The new scale applies immediately, even to the first frame of a height transition.
+            // Keep the part that depends on the displayed height separate from the fixed offset.
+            ty += pivot.length[1] * (1. - scale_y);
+            ty_pct += pivot.percent[1] * (1. - scale_y);
+        } else {
+            ty += pivot.at[1] * (1. - scale_y);
+        }
+        // Recomputing the pivot on resize is not a translate transition. The pivot follows the
+        // clock of the scale or of the height.
+        policy.transitions &= !4;
+        if policy.transitions & 9 != 0 {
+            policy.transitions |= 32;
+        }
+    }
+    let tz = paint.and_then(|p| p.translate_z).unwrap_or(0.0);
+    let [tx, ty, tx_pct, ty_pct, tz] =
+        [tx, ty, tx_pct, ty_pct, tz].map(|v| if v.is_finite() { v } else { 0.0 });
+    let ([axis_x, axis_y, axis_z], angle) = paint
+        .and_then(|p| p.rotation)
+        .map(exact_core_plan::paint::Rotation::transform)
+        .unwrap_or(exact_core_plan::paint::IDENTITY_ROTATION);
+    #[cfg(exact_box_transforms)]
+    let has_list = list.is_some();
+    #[cfg(not(exact_box_transforms))]
+    let has_list = false;
+    if [tx, ty, tx_pct, ty_pct, tz, angle] == [0.0; 6]
+        && [scale, scale_y] == [1.0; 2]
+        && !has_list
+        && !policy.styled()
+    {
+        return None;
+    }
+    #[cfg_attr(not(exact_box_transforms), allow(unused_mut))]
+    let mut row = exact_scene::Transform::new(
+        node,
+        tx,
+        ty,
+        tx_pct,
+        ty_pct,
+        tz,
+        scale,
+        scale_y,
+        angle,
+        axis_x,
+        axis_y,
+        axis_z,
+        policy.continuous.into(),
+        policy.touch,
+        policy.transitions,
+        policy.timing[0],
+        policy.timing[1],
+        policy.timing[2],
+        policy.timing[3],
+        policy.layout,
+        policy.rotate,
+        policy.background,
+    );
+    #[cfg(exact_box_transforms)]
+    if let Some((kind, matrix)) = list {
+        row.has_list = kind;
+        row.matrix = matrix;
+        [row.pivot_x, row.pivot_y] = paint.and_then(|p| p.scale_origin).unwrap_or_default().at;
+    }
+    Some(row)
+}
 
 /// Only non-default styles or hidden edges need a presenter (LLP 1172.002 E7).
 #[cfg(exact_native)]
@@ -704,7 +682,7 @@ pub(super) fn keyframe_anim_row(
     #[cfg(exact_android_canvas)]
     let pivot = paint.scale_origin;
     #[cfg(all(exact_android_canvas, exact_box_transforms))]
-    let pivot = pivot.filter(|_| transform::box_list(paint).is_none());
+    let pivot = pivot.filter(|_| box_list(paint).is_none());
     let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
         slice
             .iter()

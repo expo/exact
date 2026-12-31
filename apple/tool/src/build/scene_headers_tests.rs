@@ -347,9 +347,7 @@ fn only_box_lists_extend_the_transform_row() {
         );
         assert_eq!(bridge.contains("EXACT_BOX_TRANSFORMS"), lists);
         assert_eq!(bridge.contains("EXACT_LIST_TRANSITIONS"), transitions);
-        assert_eq!(bridge.contains("EXACT_BOX_TILTS"), tilt);
         assert_eq!(sources.iter().any(|p| p.ends_with("BoxTilt.swift")), tilt);
-        assert_eq!(args.iter().any(|a| a.contains("exact_box_tilts")), tilt);
         assert_eq!(
             args.iter().any(|a| a.contains("exact_list_transitions")),
             transitions
@@ -358,8 +356,6 @@ fn only_box_lists_extend_the_transform_row() {
             let source = dir.path().join("bridge.c");
             let last = if transitions {
                 "functions_count"
-            } else if tilt {
-                "perspective"
             } else {
                 "pivot_y"
             };
@@ -412,14 +408,6 @@ fn only_box_lists_extend_the_transform_row() {
         let tilt = style.contains("rotateY");
         standalone(&plan, uses, transitions, tilt);
         let bindings = host().emit(&plan).unwrap();
-        assert_eq!(bindings.required_cfgs.contains(&"exact_box_tilts"), tilt);
-        assert_eq!(
-            bindings
-                .required_flags
-                .iter()
-                .any(|f| f == "-DEXACT_BOX_TILTS"),
-            tilt
-        );
         assert_eq!(
             bindings
                 .required_sources

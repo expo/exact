@@ -98,6 +98,7 @@ paths = [
     "web/tests/pinch-browser.test.mjs",
     "web/tests/page-parts-browser.test.mjs",
     "web/tests/page-scroll-browser.test.mjs",
+    "web/tests/path-choice.contract",
     "web/tests/paused-start-browser.test.mjs",
     "web/tests/published-address-browser.test.mjs",
     "web/tests/published-pages-browser.test.mjs",

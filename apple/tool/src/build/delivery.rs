@@ -900,7 +900,6 @@ pub(super) struct AccountArchive<'a> {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
-    pub box_tilts: bool,
     pub list_transitions: bool,
     pub background_layers: bool,
     pub live_options: bool,
@@ -981,7 +980,6 @@ fn archive_variant(
         (account.is_some_and(|a| a.popover_rect), "-popover-rect"),
         (account.is_some_and(|a| a.search_tokens), "-tokens"),
         (account.is_some_and(|a| a.box_transforms), "-box-transforms"),
-        (account.is_some_and(|a| a.box_tilts), "-box-tilts"),
         (
             account.is_some_and(|a| a.list_transitions),
             "-list-transitions",
@@ -1151,7 +1149,6 @@ fn archive_variant(
             (account.popover_anchor, "exact_popover_anchor"),
             (account.popover_rect, "exact_popover_rect"),
             (account.box_transforms, "exact_box_transforms"),
-            (account.box_tilts, "exact_box_tilts"),
             (account.list_transitions, "exact_list_transitions"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),

@@ -78,12 +78,8 @@ pub struct BoxList {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoxMatrix {
     Affine([u32; 6]),
-    /// Float bits of the angle in degrees and the CSS used distance. Zero means no projection.
-    #[cfg(any(not(any(exact_core_product, exact_native)), exact_box_tilts))]
-    Tilt {
-        degrees: u32,
-        perspective: u32,
-    },
+    /// Degrees and reciprocal camera distance, both stored as float bits.
+    Tilt(u32, u32),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -171,11 +167,10 @@ pub struct ColourScope {
 impl PaintInputs<'_> {
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub fn matrix(&self) -> Option<[f32; 6]> {
-        match self.transform_list?.matrix {
-            BoxMatrix::Affine(bits) => Some(bits.map(f32::from_bits)),
-            #[cfg(any(not(any(exact_core_product, exact_native)), exact_box_tilts))]
-            BoxMatrix::Tilt { .. } => None,
-        }
+        self.transform_list.and_then(|list| match list.matrix {
+            BoxMatrix::Affine(m) => Some(m.map(f32::from_bits)),
+            BoxMatrix::Tilt(..) => None,
+        })
     }
 
     pub fn colour_scope(&self) -> Option<ColourScope> {

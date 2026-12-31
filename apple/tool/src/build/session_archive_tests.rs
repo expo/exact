@@ -298,7 +298,6 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             popover_anchor: false,
             popover_rect: false,
             box_transforms: false,
-            box_tilts: false,
             list_transitions: false,
             background_layers: false,
             box_edges: false,

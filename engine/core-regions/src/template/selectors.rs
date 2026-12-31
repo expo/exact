@@ -6,10 +6,42 @@ use exact_plan::{
     ArmsId, Code,
 };
 
-pub(super) type Cache = RefCell<BTreeMap<(u32, usize), Option<Selection>>>;
+#[derive(Default)]
+pub(super) struct Cache {
+    slots: RefCell<BTreeMap<(u32, usize), Option<Selection>>>,
+    /// Whether a site, or an arm's content, reads more of a tab than its name.
+    tabs: RefCell<BTreeMap<(u32, Result<Site, u32>), bool>>,
+}
+
+/// The fields of a tab's record.
+const NAME: usize = 0;
+const STACK: u64 = 1;
+
+/// Whether `region` repeats over `nav.tabs`.
+pub fn over_tabs(p: &Plan, region: u32) -> bool {
+    let Some(router) = p.router else { return false };
+    let row = &p.regions[region as usize];
+    if row.kind != RegionKind::Each {
+        return false;
+    }
+    let code = p.code_at(row.subject);
+    let mut ops = instructions_of(code).map(|i| i.map(|i| (i.op, i.args[0])));
+    ops.next() == Some(Ok((Opcode::LoadSlot, u64::from(router.0))))
+        && ops.next() == Some(Ok((Opcode::Field, STACK)))
+        && matches!(ops.next(), Some(Ok((Opcode::Return, _))))
+}
+
+/// Whether two records of `nav.tabs` name one tab, so that only their stacks can differ.
+pub fn same_tab(old: &Value, new: &Value) -> bool {
+    let name = |tab| exact_core_eval::op::record_field(tab, NAME as _, 0).ok();
+    let old = name(old);
+    old.is_some() && old == name(new)
+}
 
 #[derive(Default)]
 pub(super) struct Deferred {
+    /// Walk the content that a call passes to its body too. Without it a slot ends the walk.
+    pub fills: bool,
     pub defs: BTreeSet<u32>,
     pub entered: Vec<u32>,
     pub cold: Vec<u32>,
@@ -85,13 +117,7 @@ impl Forest {
             Ok(())
         };
         late.entered.push(r.arms.start);
-        while let Some(arm) = late.entered.pop().or_else(|| late.cold.pop()) {
-            self.check_group(p, Group::Arm(arm), 0, Some(&mut late), &mut check)
-                .ok()?;
-        }
-        for (code, owner) in late.args {
-            check(code, owner).ok()?;
-        }
+        self.check_late(p, &mut late, &mut check).ok()?;
         if !found.edges.is_empty() {
             let subject = instructions_of(p.code_at(r.subject))
                 .collect::<Result<Vec<_>, _>>()
@@ -111,9 +137,84 @@ impl Forest {
         props.is_subset(&late.defs).then_some(found)
     }
 
+    /// Check the arms and arguments that a walk left for later, and those they lead to.
+    fn check_late(
+        &self,
+        p: &Plan,
+        late: &mut Deferred,
+        check: &mut dyn FnMut(Code, Option<ArmsId>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        while let Some(arm) = late.entered.pop().or_else(|| late.cold.pop()) {
+            self.check_group(p, Group::Arm(arm), 0, Some(late), check)?;
+        }
+        for (code, owner) in core::mem::take(&mut late.args) {
+            check(code, owner)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `site`, or the content of an arm, can depend on the stack of the tab whose
+    /// loop is `region`: anything under it, now or in a handler, reads more of the tab than
+    /// its name. An incomplete proof answers `true`.
+    pub(super) fn reads_tab(&self, p: &Plan, region: u32, site: Result<Site, u32>) -> bool {
+        let cache = self.selectors.get_or_init(Box::default);
+        if let Some(&known) = cache.tabs.borrow().get(&(region, site)) {
+            return known;
+        }
+        let reads = self.finds_tab(p, region, site).is_err();
+        cache.tabs.borrow_mut().insert((region, site), reads);
+        reads
+    }
+
+    fn finds_tab(&self, p: &Plan, region: u32, site: Result<Site, u32>) -> Result<(), String> {
+        let row = Some(ArmsId(p.regions[region as usize].arms.start));
+        let mut seen = BTreeSet::new();
+        let mut check = |code: Code, owner| {
+            let mut pending = vec![(code, owner)];
+            while let Some((code, owner)) = pending.pop() {
+                let depth = p.frame_cut(owner, row);
+                // The arms around the content of a call end at the call. What it reads beyond
+                // them can be the tab.
+                let own = p.frame_cut(owner, None).map_or(0, |n| n.saturating_sub(1));
+                if !seen.insert((code.offset, code.len, depth, own)) {
+                    continue;
+                }
+                let tab = |id| depth.map_or(id >= own, |depth| id == depth);
+                let mut ops = instructions_of(p.code_at(code));
+                while let Some(op) = ops.next() {
+                    let op = op.map_err(|_| String::new())?;
+                    let id = op.args[0] as u32;
+                    match op.op {
+                        // The arguments of a call under `site` are checked with the call. A
+                        // call around the tabs has no argument that reads one of them.
+                        Opcode::LoadDerive if p.component_prop(id).is_none() => {
+                            let d = p.derives.get(id as usize).ok_or_else(String::new)?;
+                            pending.push((d.body, d.owner));
+                        }
+                        Opcode::LoadItem if tab(id) => match ops.next() {
+                            Some(Ok(f)) if f.op == Opcode::Field && f.args[0] != STACK => {}
+                            _ => return Err(String::new()),
+                        },
+                        _ => {}
+                    }
+                }
+            }
+            Ok(())
+        };
+        let mut late = Deferred {
+            fills: true,
+            ..Deferred::default()
+        };
+        match site {
+            Ok(site) => self.check_site(p, site, 0, Some(&mut late), &mut check)?,
+            Err(arm) => late.entered.push(arm),
+        }
+        self.check_late(p, &mut late, &mut check)
+    }
+
     pub fn selected_keys(&self, p: &Plan, region: u32, scope: &dyn Scope) -> Option<Vec<String>> {
         let (slots, changes) = scope.slot_changes()?;
-        let mut cache = self.selectors.get_or_init(Box::default).borrow_mut();
+        let mut cache = self.selectors.get_or_init(Box::default).slots.borrow_mut();
         let mut keys = Vec::new();
         for (&id, after) in changes {
             let read = cache

@@ -317,7 +317,6 @@ pub(super) fn account_archive<'a>(
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
         box_transforms: hooks.box_transforms,
-        box_tilts: hooks.box_tilts,
         list_transitions: hooks.list_transitions,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
@@ -413,7 +412,6 @@ pub(super) fn command(
             "-box-transforms",
             "exact_box_transforms",
         ),
-        (hooks.box_tilts, "-box-tilts", "exact_box_tilts"),
         (
             hooks.list_transitions,
             "-list-transitions",

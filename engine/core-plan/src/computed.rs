@@ -704,7 +704,10 @@ pub fn family_keyword(b: &BindingsRow, raw: &str) -> Option<StyleValue> {
 }
 
 /// Leave functions such as `light-dark(…)` intact when splitting shadow layers and tokens.
-fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator<Item = &'a str> {
+pub(crate) fn split_top<'a>(
+    raw: &'a str,
+    sep: impl Fn(char) -> bool + 'a,
+) -> impl Iterator<Item = &'a str> {
     let mut depth = 0usize;
     raw.split(move |c| {
         match c {

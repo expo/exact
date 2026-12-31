@@ -71,7 +71,9 @@ function editorLines(source,paragraphs,content,limit,hidden){
   blank(source.length+1);
   return lines;
 }
-/*}else{*//*}read*/// One source value and a pair of UTF-16 offsets outlive each DOM projection.
+/*}else{*//*}read*//*fonts{*/// On macOS, textareas with directionless selections select the text that Undo restores.
+const selectDeleted=/^Mac/.test(navigator.platform)&&document.createElement('textarea').selectionDirection==='none';
+/*}else{*//*}fonts*/// One source value and a pair of UTF-16 offsets outlive each DOM projection.
 function styledEditor(){
   const n=document.createElement('div');
   n.setAttribute('contenteditable','plaintext-only');
@@ -328,7 +330,9 @@ function styledEditor(){
     return {text:value.slice(0,a)+close+data+open+value.slice(b),caret:a+close.length+data.length,from:a,to:b,part};
   }
   function splice(a,b,data,type,prior){
-    return write(...replace(a,b,data),type,data,prior);
+/*fonts{*/    if(selectDeleted&&start===end&&a<b&&type?.startsWith('delete')&&n.hasAttribute('data-exact-fonts'))
+      prior=[value,a,b,type.endsWith('Backward')];
+/*}else{*//*}fonts*/    return write(...replace(a,b,data),type,data,prior);
   }
   // Put `text` at an offset, or move the selection of `prior` there with its hidden syntax. A move
   // is one edit, so a refused one leaves the text where it was.
@@ -605,7 +609,12 @@ function styledEditor(){
         if(indent)done=splice(e.inputType==='deleteContentBackward'?indent[2]??start-1:indent[0],start,'',e.inputType);
         else if((back||ahead)&&shown[back?a-1:b]==='\n'){
           back?a--:b++;
-          // A quoted line without text leaves with its markers.
+/*fonts{*/          if(near&&n.hasAttribute('data-exact-fonts')){
+            if(near.collapsed&&e.inputType==='deleteSoftLineBackward'&&start<value.length)return e.preventDefault();
+            if(e.inputType==='deleteWordBackward')a=Math.min(a,shownBefore(near.startContainer,near.startOffset));
+            if(e.inputType==='deleteWordForward')b=Math.max(b,shownBefore(near.endContainer,near.endOffset));
+          }
+/*}else{*//*}fonts*/          // A quoted line without text leaves with its markers.
           const from=sourceAt(a,true),to=sourceAt(b,false);
           const mark=n._indents.find(([i,j,last])=>last!==undefined&&(j===from||i===to));
           if(mark)done=splice(Math.min(from,mark[0]),Math.max(to,mark[1]),'',e.inputType);

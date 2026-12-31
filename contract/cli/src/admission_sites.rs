@@ -841,7 +841,7 @@ pub(crate) fn reorder_refusals(
 
 fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut Vec<CompileError>) {
     use exact_core_plan::{node_bindings, BindingKey};
-    if matches!(target, "web" | "ios") {
+    if matches!(target, "web" | "ios" | "macos") {
         return;
     }
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -857,7 +857,7 @@ fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut 
         errors.push(contract_lower::LowerError {
             id: "lower-attr-value",
             span: source.map_or(Span::default(), |(_, span)| span),
-            message: format!("The web and iOS draw `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`."),
+            message: format!("The web, iOS and macOS draw `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`."),
         }.into());
     }
 }
