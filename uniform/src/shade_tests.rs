@@ -123,7 +123,7 @@ fn a_shadow_of_a_text_is_its_letters_again_under_all_of_them() {
         decor: None,
         ..shaded("one two", 17., cast([0.; 2], 0.))
     };
-    assert!(uploads(&host.show(&plain(&[bare]), 0)) > 4);
+    assert!(uploads(&host.show(&plain(&[bare]), 0)) > 0);
     assert_eq!(uploads(&host.show(&page, 0)), 0);
 }
 

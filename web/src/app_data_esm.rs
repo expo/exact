@@ -1215,7 +1215,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     };
     let keeps_records = plan.facts.keeps_records.get()
-        && crate::number_rows::repeats(plan, |row| resource(plan, row));
+        && crate::number_rows::repeats(plan, |_, row| resource(plan, row));
     let [answer, late_answer] = [("row", "out"), ("cur", "val")].map(|(row, value)| {
         let answer = format!("{row}.decode({value})");
         if keeps_records {

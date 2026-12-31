@@ -252,7 +252,7 @@ impl CoreLayoutDriver {
         if style.typography().clamp > 0 && ov == [0, 0] {
             ov = [1, 1];
         }
-        if kind.is_scroll() && !style.written(StylePropId::OVERFLOW_Y) {
+        if kind.is_scroll() && !style.authored(StylePropId::OVERFLOW_Y) {
             ov[1] = 3;
         }
         let display = match style.display {
@@ -341,7 +341,7 @@ impl CoreLayoutDriver {
                 // The initial value is `normal`, which a grid does not stretch
                 // images or boxes with a ratio for (CSS Grid 2 §6.2).
                 Align::Stretch
-                    if display == Display::Grid && !style.written(StylePropId::ALIGN) =>
+                    if display == Display::Grid && !style.authored(StylePropId::ALIGN) =>
                 {
                     AlignItems::Normal
                 }
@@ -472,13 +472,13 @@ impl CoreLayoutDriver {
         }
         if kind == LayoutKind::ProgressBar {
             let em = style.text.size(style.font_size).max(0.);
-            if !style.written(StylePropId::WIDTH) && matches!(out.size[0], LengthValue::Auto) {
+            if !style.authored(StylePropId::WIDTH) && matches!(out.size[0], LengthValue::Auto) {
                 out.size[0] = LengthValue::Px(10. * em);
             }
-            if !style.written(StylePropId::HEIGHT) && matches!(out.size[1], LengthValue::Auto) {
+            if !style.authored(StylePropId::HEIGHT) && matches!(out.size[1], LengthValue::Auto) {
                 out.size[1] = LengthValue::Px(em);
             }
-            if !style.written(StylePropId::BOX_SIZING) {
+            if !style.authored(StylePropId::BOX_SIZING) {
                 out.box_sizing = BoxSizing::BorderBox;
             }
         }
@@ -503,8 +503,11 @@ impl CoreLayoutDriver {
         // Admission passes content sizing only for an `input` that wraps its value.
         let editor = kind == LayoutKind::TextArea
             || kind == LayoutKind::Field && style.content_sized_field();
-        // No automatic minimum: an editor with lines scrolls and an `svg` clips.
-        let clips = editor || kind == LayoutKind::Svg && !style.written(StylePropId::OVERFLOW_X);
+        // No automatic minimum: an editor with lines scrolls. An `svg` hides what overflows an axis
+        // the author leaves unsaid, and one such axis is enough (SVG 2 §6.8, CSS Overflow 3 §3.1).
+        let overflow = [StylePropId::OVERFLOW_X, StylePropId::OVERFLOW_Y];
+        let clips =
+            editor || kind == LayoutKind::Svg && !overflow.iter().all(|&p| style.authored(p));
         for (axis, min) in out.min_size.iter_mut().enumerate() {
             if *min == LengthValue::Auto && (clips || axis == 0 && kind == LayoutKind::ProgressBar)
             {
@@ -523,7 +526,7 @@ impl CoreLayoutDriver {
                 | LayoutKind::Dates
                 | LayoutKind::DateTimeLocal
                 | LayoutKind::Color
-                    if !style.written(StylePropId::BOX_SIZING) =>
+                    if !style.authored(StylePropId::BOX_SIZING) =>
                 {
                     out.box_sizing = BoxSizing::BorderBox;
                 }
