@@ -328,16 +328,22 @@ component App:
         button role="tab" appearance="none" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
           Icon(src="https://example.com/home.png")
           text "Home"
-        button role="tab" appearance="none" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search"):
+        button SEARCH appearance="none" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search"):
           Icon(src="https://example.com/search.png")
           text "Search"
 component Icon(src: string):
   view:
     image src alt="" width=20 height=20
 "#;
-    shares_alike("tabs", source, &[("Icon", 2)]);
-    let (shared, _) = accepted(source);
-    let mut bars = 0;
-    exact_core_plan::visit_native_tab_bars(&shared, true, |_| true, |_, _| bars += 1);
-    assert_eq!(bars, 1);
+    for search in [
+        r#"role="tab""#,
+        r#"role="tab button" rel="search" tabPlacement="separate""#,
+    ] {
+        let source = source.replace("SEARCH", search);
+        shares_alike(search, &source, &[("Icon", 2)]);
+        let (shared, _) = accepted(&source);
+        let mut bars = 0;
+        exact_core_plan::visit_native_tab_bars(&shared, true, |_| true, |_, _| bars += 1);
+        assert_eq!(bars, 1, "{search}");
+    }
 }

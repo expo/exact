@@ -341,8 +341,11 @@ fn use_contexts<'a>(
                     .clone()
                     .any(|a| matches!(a.value, Expr::Bool(true, _)));
                 at.in_text = around.runs && crate::tags::paragraph(tag);
-                at.tab = attrs.iter().any(|a| {
-                    a.name == "role" && !matches!(&a.value, Expr::Str(role, _) if role != "tab")
+                at.tab = attrs.iter().any(|a| match &a.value {
+                    // Only a search tab has this attribute, and its `role` can list fallbacks.
+                    _ if a.name == "tabPlacement" => true,
+                    Expr::Str(role, _) => a.name == "role" && role == "tab",
+                    _ => a.name == "role",
                 });
                 at.bad |= strict && crate::attrs::sizing::sets_size(tag, attrs, styles)
                     || BAD_TAGS.contains(&tag.as_str())
