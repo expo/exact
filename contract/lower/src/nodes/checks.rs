@@ -161,6 +161,18 @@ impl Lowerer<'_> {
         if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
             let mut words = Vec::new();
             crate::values::string_leaves(&attr.value, &mut words);
+            if words.iter().any(|(word, _)| *word == "customizable") {
+                if tag != "header" || !matches!(attr.value, Expr::Str(..)) {
+                    return Err(LowerError {
+                        id: "lower-attr-tag",
+                        message: r#"Write toolbarPlacement="customizable" as a literal on a route's first native header or remove the placement."#.into(),
+                        span: attr.span,
+                    });
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.bar_customization.get_or_insert(attr.span);
+                }
+            }
             if words.iter().any(|(word, _)| *word == "menu") {
                 if !self.in_header || tag != "row" || !matches!(attr.value, Expr::Str(..)) {
                     return Err(LowerError {

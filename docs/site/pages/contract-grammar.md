@@ -1551,9 +1551,9 @@ Later clips in the same Android session use the transfer rate estimated while ea
 
 On Linux, use an https `.m3u8` address, as a literal or [from data](platforms/linux.md#play-a-feed). The player reads the master once and starts at the largest `RESOLUTION` that fits the box in screen pixels, or at the smallest if none fits. Separate audio groups, encrypted streams and media on other servers work too. A metered connection keeps the ordinary start. [Play a video](platforms/linux.md#play-a-stream) on Linux lists what the app needs.
 
-On [Windows](platforms/windows.md#play-part-of-a-video), use an HTTPS `.m3u8` address. On an unmetered connection a clip starts at the largest `RESOLUTION` that fits the box in screen pixels, or at the smallest if none fits. The preference affects the first rendition only.
+On [Windows](platforms/windows.md#play-part-of-a-video), use an HTTPS `.m3u8` address. On an unmetered connection a clip starts at the largest `RESOLUTION` that fits the box in screen pixels, or at the smallest if none fits. With or without the preference, the app asks Windows to go no higher than the smallest rendition that fills the box.
 
-On Linux and in standalone iOS and macOS apps, give each clip in a feed the same `-exact-video-start="best"` preference. The first clip starts with the sharpest rendition that fits. Later clips also use recent transfer rates, from the same window on Linux and from the same session on iOS and macOS. For example, after a transfer at 4 Mbit/s, the player can start at 360p (0.9 Mbit/s) even in a box that fits 1080p (6 Mbit/s). A faster transfer can bring the next start back to 1080p. Clips prepared before the measurement keep their original choice.
+On Linux and Windows and in standalone iOS and macOS apps, give each clip in a feed the same `-exact-video-start="best"` preference. The first clip starts with the sharpest rendition that fits. Later clips also use recent transfer rates, from the same window on Linux and Windows and from the same session on iOS and macOS. For example, after a transfer at 4 Mbit/s, the player can start at 360p (0.9 Mbit/s) even in a box that fits 1080p (6 Mbit/s). A faster transfer can bring the next start back to 1080p. Clips prepared before the measurement keep their original choice.
 
 The Apple player also uses the inline picture size as a preferred limit during playback. Use this preference with a simple `.m3u8` playlist for an unencrypted recording. Before playback, the app reads the master and up to eight media playlists on the same server to check for encryption. That can add a round trip before the first frame. Files, live or protected streams, separate audio groups, and expensive or constrained connections keep the ordinary start. External playback uses the original URL.
 
@@ -1832,7 +1832,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 
 The table describes the default renderer. There, Windows accepts `:hover` and `:focus-visible` and shows the resting style. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer):
 
-- **Windows** draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, on the element or a child that it names, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows and `#name:`. See [state styles on Windows](platforms/windows.md#before-you-ship).
+- **Windows** draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, on the element or a child that it names. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows and `#name:`. See [state styles on Windows](platforms/windows.md#before-you-ship).
 - **Linux** leaves out `scale` in `:hover`, `:focus-visible` and `:active`, also for a child that they name.
 - **Android** leaves out `:hover`, also for a child that it names.
 

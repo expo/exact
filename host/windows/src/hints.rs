@@ -189,7 +189,8 @@ fn lines(scene: &Snapshot, root: u32) -> String {
             continue;
         }
         let mut text = String::new();
-        tree::words(scene, id, &mut text);
+        // Admission refuses `visibility` inside a hint.
+        tree::words(scene, &|_| false, id, &mut text);
         let text = text.trim();
         if text.is_empty() {
             continue;

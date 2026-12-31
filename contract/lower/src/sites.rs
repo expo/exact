@@ -284,6 +284,8 @@ pub struct Sites {
     pub title_editor: Option<Span>,
     /// First command in the navigation title's menu.
     pub title_menu: Option<Span>,
+    /// First header with a user arrangement.
+    pub bar_customization: Option<Span>,
     /// First button reserved for a navigation item’s trailing edge or overflow.
     pub bar_placement: Option<Span>,
     /// First priority on a button in the iOS bottom toolbar.
@@ -338,6 +340,8 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// First native button that shows a spinner.
     pub button_spinner: Option<Span>,
+    /// First alert with an explicit Quit policy.
+    pub alert_quit: Option<Span>,
     /// First alert with a severity.
     pub severity: Option<Span>,
     /// First picture in an alert.

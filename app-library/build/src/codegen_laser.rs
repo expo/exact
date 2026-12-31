@@ -378,22 +378,61 @@ fn emit_pv_write_expr(out: &mut String, indent: &str, ty: &TypeRef, expr: &str, 
     }
 }
 
-fn is_scalar_lsr_ty(ty: &TypeRef) -> bool {
-    matches!(
-        ty,
-        TypeRef::Number | TypeRef::Bool | TypeRef::Unit | TypeRef::StringEnum(_)
-    )
-}
-
-fn lsr_move_expr(ty: &TypeRef, var: &str) -> String {
-    if is_scalar_lsr_ty(ty) {
-        var.to_owned()
-    } else {
-        format!("take(edit {var})")
+fn lsr_owns_list_inner<'a>(ty: &'a TypeRef, ir: &'a AppIr, seen: &mut BTreeSet<&'a str>) -> bool {
+    match ty {
+        TypeRef::Number | TypeRef::Bool | TypeRef::Unit | TypeRef::StringEnum(_) => false,
+        TypeRef::String | TypeRef::InlineStringEnum(_) | TypeRef::List(_) => true,
+        TypeRef::Option(inner) => lsr_owns_list_inner(inner, ir, seen),
+        TypeRef::Record(name) => {
+            if !seen.insert(name.as_str()) {
+                return false;
+            }
+            ir.records
+                .iter()
+                .find(|r| r.name == *name)
+                .is_some_and(|r| {
+                    r.fields
+                        .iter()
+                        .any(|f| lsr_owns_list_inner(&f.ty, ir, seen))
+                })
+        }
+        TypeRef::TaggedEnum(name) => {
+            if !seen.insert(name.as_str()) {
+                return false;
+            }
+            ir.tagged_enums
+                .iter()
+                .find(|t| t.name == *name)
+                .is_some_and(|t| {
+                    t.variants
+                        .iter()
+                        .flat_map(|v| &v.fields)
+                        .any(|f| lsr_owns_list_inner(&f.ty, ir, seen))
+                })
+        }
     }
 }
 
-fn emit_pv_read_stmt(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tmp: &mut usize) {
+fn lsr_owns_list(ty: &TypeRef, ir: &AppIr) -> bool {
+    lsr_owns_list_inner(ty, ir, &mut BTreeSet::new())
+}
+
+fn lsr_move_expr(ty: &TypeRef, ir: &AppIr, var: &str) -> String {
+    if lsr_owns_list(ty, ir) {
+        format!("take(edit {var})")
+    } else {
+        var.to_owned()
+    }
+}
+
+fn emit_pv_read_stmt(
+    out: &mut String,
+    indent: &str,
+    ty: &TypeRef,
+    ir: &AppIr,
+    var: &str,
+    tmp: &mut usize,
+) {
     match ty {
         TypeRef::Number => {
             let _ = writeln!(out, "{indent}let {var} = try pv_r_f64(data, edit p)");
@@ -421,11 +460,13 @@ fn emit_pv_read_stmt(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tm
         }
         TypeRef::Record(rn) => {
             let rty = lsr_ident(rn);
-            let _ = writeln!(out, "{indent}var {var} = try pv_r_{rty}(data, edit p)");
+            let kw = if lsr_owns_list(ty, ir) { "var" } else { "let" };
+            let _ = writeln!(out, "{indent}{kw} {var} = try pv_r_{rty}(data, edit p)");
         }
         TypeRef::TaggedEnum(tn) => {
             let tty = lsr_ident(tn);
-            let _ = writeln!(out, "{indent}var {var} = try pv_r_{tty}(data, edit p)");
+            let kw = if lsr_owns_list(ty, ir) { "var" } else { "let" };
+            let _ = writeln!(out, "{indent}{kw} {var} = try pv_r_{tty}(data, edit p)");
         }
         TypeRef::Option(inner) => {
             let opt = lsr_opt_name(inner);
@@ -438,11 +479,11 @@ fn emit_pv_read_stmt(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tm
                  {indent}var {var}: {opt} = {opt}.None\n\
                  {indent}if {has}:"
             );
-            emit_pv_read_stmt(out, &format!("{indent}\t"), inner, &iv, tmp);
+            emit_pv_read_stmt(out, &format!("{indent}\t"), inner, ir, &iv, tmp);
             let _ = writeln!(
                 out,
                 "{indent}\t{var} = {opt}.Some(v: {})",
-                lsr_move_expr(inner, &iv)
+                lsr_move_expr(inner, ir, &iv)
             );
         }
         TypeRef::List(inner) => {
@@ -457,13 +498,17 @@ fn emit_pv_read_stmt(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tm
                  {indent}for {idx} in 0..<{n}:",
                 lsr_type_owned(ty)
             );
-            emit_pv_read_stmt(out, &format!("{indent}\t"), inner, &iv, tmp);
-            let _ = writeln!(out, "{indent}\t{var}.add({})", lsr_move_expr(inner, &iv));
+            emit_pv_read_stmt(out, &format!("{indent}\t"), inner, ir, &iv, tmp);
+            let _ = writeln!(
+                out,
+                "{indent}\t{var}.add({})",
+                lsr_move_expr(inner, ir, &iv)
+            );
         }
     }
 }
 
-fn emit_record_pv(out: &mut String, r: &RecordIr, _ir: &AppIr) {
+fn emit_record_pv(out: &mut String, r: &RecordIr, ir: &AppIr) {
     let ty = lsr_ident(&r.name);
     let mut tmp = 0;
     let _ = writeln!(
@@ -486,8 +531,8 @@ fn emit_record_pv(out: &mut String, r: &RecordIr, _ir: &AppIr) {
     for f in &r.fields {
         let fname = lsr_ident(&f.name);
         let v = format!("rf_{fname}");
-        emit_pv_read_stmt(out, "\t", &f.ty, &v, &mut tmp);
-        args.push(format!("{fname}: {}", lsr_move_expr(&f.ty, &v)));
+        emit_pv_read_stmt(out, "\t", &f.ty, ir, &v, &mut tmp);
+        args.push(format!("{fname}: {}", lsr_move_expr(&f.ty, ir, &v)));
     }
     if args.is_empty() {
         let _ = writeln!(out, "\treturn {ty}()\n");
@@ -496,7 +541,7 @@ fn emit_record_pv(out: &mut String, r: &RecordIr, _ir: &AppIr) {
     }
 }
 
-fn emit_tagged_pv(out: &mut String, t: &TaggedEnumIr, _ir: &AppIr) {
+fn emit_tagged_pv(out: &mut String, t: &TaggedEnumIr, ir: &AppIr) {
     let ty = lsr_ident(&t.name);
     let mut tmp = 0;
     let _ = writeln!(
@@ -555,8 +600,8 @@ fn emit_tagged_pv(out: &mut String, t: &TaggedEnumIr, _ir: &AppIr) {
                     let fname = lsr_ident(&f.name);
                     let fv = format!("vf_{fname}");
                     out.push_str("\t\tif not try pv_r_opt(data, edit p): return ExactErr.Value\n");
-                    emit_pv_read_stmt(out, "\t\t", &f.ty, &fv, &mut tmp);
-                    inits.push(format!("{fname}: {}", lsr_move_expr(&f.ty, &fv)));
+                    emit_pv_read_stmt(out, "\t\t", &f.ty, ir, &fv, &mut tmp);
+                    inits.push(format!("{fname}: {}", lsr_move_expr(&f.ty, ir, &fv)));
                 } else {
                     out.push_str("\t\ttry pv_r_skip(data, edit p, 0)\n");
                 }
@@ -912,7 +957,7 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
                 match &p.kind {
                     SourceParamKind::Value(ty) => {
                         let av = format!("a{idx}");
-                        emit_pv_read_or_fail(&mut out, "\t\t", ty, &av, &mut tmp);
+                        emit_pv_read_or_fail(&mut out, "\t\t", ty, ir, &av, &mut tmp);
                         call_args.push(av);
                     }
                     SourceParamKind::Table { record, .. } => {
@@ -963,7 +1008,14 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
     out
 }
 
-fn emit_pv_read_or_fail(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tmp: &mut usize) {
+fn emit_pv_read_or_fail(
+    out: &mut String,
+    indent: &str,
+    ty: &TypeRef,
+    ir: &AppIr,
+    var: &str,
+    tmp: &mut usize,
+) {
     // Wrap fallible read in a helper match so `exact_laser_dispatch` stays infallible (`-> bool`).
     match ty {
         TypeRef::Number => {
@@ -1015,18 +1067,20 @@ fn emit_pv_read_or_fail(out: &mut String, indent: &str, ty: &TypeRef, var: &str,
         }
         TypeRef::Record(rn) => {
             let rty = lsr_ident(rn);
+            let kw = if lsr_owns_list(ty, ir) { "var" } else { "let" };
             let _ = writeln!(
                 out,
-                "{indent}var {var} = pv_r_{rty}(data, edit p) else:\n\
+                "{indent}{kw} {var} = pv_r_{rty}(data, edit p) else:\n\
                  {indent}\texact_fail(call, \"E_ARGUMENTS\", \"invalid {rty}\")\n\
                  {indent}\treturn true"
             );
         }
         TypeRef::TaggedEnum(tn) => {
             let tty = lsr_ident(tn);
+            let kw = if lsr_owns_list(ty, ir) { "var" } else { "let" };
             let _ = writeln!(
                 out,
-                "{indent}var {var} = pv_r_{tty}(data, edit p) else:\n\
+                "{indent}{kw} {var} = pv_r_{tty}(data, edit p) else:\n\
                  {indent}\texact_fail(call, \"E_ARGUMENTS\", \"invalid {tty}\")\n\
                  {indent}\treturn true"
             );
@@ -1044,11 +1098,11 @@ fn emit_pv_read_or_fail(out: &mut String, indent: &str, ty: &TypeRef, var: &str,
                  {indent}var {var}: {opt} = {opt}.None\n\
                  {indent}if {has}:"
             );
-            emit_pv_read_or_fail(out, &format!("{indent}\t"), inner, &iv, tmp);
+            emit_pv_read_or_fail(out, &format!("{indent}\t"), inner, ir, &iv, tmp);
             let _ = writeln!(
                 out,
                 "{indent}\t{var} = {opt}.Some(v: {})",
-                lsr_move_expr(inner, &iv)
+                lsr_move_expr(inner, ir, &iv)
             );
         }
         TypeRef::List(inner) => {
@@ -1065,8 +1119,12 @@ fn emit_pv_read_or_fail(out: &mut String, indent: &str, ty: &TypeRef, var: &str,
                  {indent}for {idx} in 0..<{n}:",
                 lsr_type_owned(ty)
             );
-            emit_pv_read_or_fail(out, &format!("{indent}\t"), inner, &iv, tmp);
-            let _ = writeln!(out, "{indent}\t{var}.add({})", lsr_move_expr(inner, &iv));
+            emit_pv_read_or_fail(out, &format!("{indent}\t"), inner, ir, &iv, tmp);
+            let _ = writeln!(
+                out,
+                "{indent}\t{var}.add({})",
+                lsr_move_expr(inner, ir, &iv)
+            );
         }
     }
 }

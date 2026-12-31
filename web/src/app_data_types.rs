@@ -42,11 +42,23 @@ pub(crate) fn signatures(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(String, Vec<String>), String> {
+    signatures_excluding(plan, map, &[])
+}
+
+pub(crate) fn signatures_excluding(
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    exclude: &[String],
+) -> Result<(String, Vec<String>), String> {
     let declarations = map
-        .publication_declarations(plan, true, false)?
+        .publication_declarations_excluding(plan, true, false, exclude)?
         .ok_or("Missing app.ts source declarations")?;
     let plan = declarations.widget_sources.as_ref().unwrap_or(plan);
-    Ok((declarations.text, source_names(plan)))
+    let mut names = source_names(plan);
+    if !exclude.is_empty() {
+        names.retain(|name| !exclude.iter().any(|skip| skip == name));
+    }
+    Ok((declarations.text, names))
 }
 
 pub(crate) fn check(

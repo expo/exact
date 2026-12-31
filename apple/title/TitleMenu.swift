@@ -36,7 +36,7 @@ import UIKit
 @MainActor func installTitleCommands(
   _ page: UIViewController, _ placed: (UInt32) -> [UIBarButtonItem]
 ) {
-  let buttons = placed(1 << 29)
+  let buttons = placed(1 << 28)
   let item = page.navigationItem
   if let menu = TitleCommands.current(item) {
     menu.buttons = buttons

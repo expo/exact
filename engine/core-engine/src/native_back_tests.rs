@@ -623,7 +623,7 @@ component App:
     );
     let bold = host.node("bold");
     let item = host.scene.row::<ChromeItem>(bold).unwrap().0;
-    let placement = (3 << 23) | (1 << 29);
+    let placement = (3 << 23) | (1 << 28) | (1 << 29);
     assert_eq!(item.flags & placement, 3 << 23);
     assert_eq!(
         host.scene.row::<Chrome>(item.route).unwrap().0.title_mode,
@@ -643,7 +643,7 @@ component App:
     for (expected, disabled) in [(2, 0), (0, 2), (2, 0)] {
         let flags = host.scene.row::<ChromeItem>(share).unwrap().0.flags;
         assert_ne!(centered, flags & placement);
-        assert_eq!((flags & placement, flags & 2), (1 << 29, disabled));
+        assert_eq!((flags & placement, flags & 2), (1 << 28, disabled));
         let axis = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 18) & 3;
         assert_eq!((axis(count), axis(play)), (1, expected));
         let priority = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 21) & 3;
@@ -1050,4 +1050,59 @@ fn title_buttons_match_the_release_selector() {
             .is_some_and(|(item, _)| item.flags & (1 << 26) != 0);
         assert_eq!(grouped, selected && crate::bar::TITLE_GROUPS, "{source}");
     });
+}
+
+#[test]
+fn customizable_header_publishes_ids_independently_of_the_document() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state locked = false
+  action toggle:
+    locked = !locked
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header id="editor" toolbarPlacement="customizable":
+            h2 "Document"
+            button "Done" testId="done" toolbarPlacement="pinned-trailing" press=toggle
+            button "Share" id="share" testId="open" press=toggle
+            button (locked ? "Read" : "Edit") id="筆:2" testId="pen" disabled=locked press=toggle
+            button "Tools" id="tools" testId="tools" popovertarget="palette"
+            button "Options" id="more" testId="more" commandfor="options" command="show-modal"
+          column id="palette" popover="auto"
+          dialog id="options" aria-label="Options"
+"#;
+    let mut host = presented(source);
+    let done = host.node("done");
+    let (item, spec) = host.scene.row::<ChromeItem>(done).unwrap();
+    assert_eq!((item.flags >> 23 & 3, item.flags >> 29 & 1), (1, 0));
+    assert_eq!(spec, "4:Done0:0:");
+    for id in ["tools", "more"] {
+        let button = host.node(id);
+        let (item, spec) = host.scene.row::<ChromeItem>(button).unwrap();
+        assert_eq!(item.flags & (3 << 28), 1 << 29);
+        assert!(spec.ends_with(&format!("6:editor{}:{id}", id.len())));
+    }
+    let pen = host.node("pen");
+    for (disabled, title) in [(0, "Edit"), (2, "Read")] {
+        let (item, spec) = host.scene.row::<ChromeItem>(pen).unwrap();
+        assert_eq!((item.flags >> 29 & 1, item.flags & 2), (1, disabled));
+        assert_eq!(spec, &format!("4:{title}0:0:6:editor5:筆:2"));
+        assert!(host.apply(&Op::Press("open")).contains("Accepted"));
+        host.apply(&Op::Present);
+    }
+    for heading in [
+        r#"h1 "Document""#,
+        r#"h2 "Document" text-align="start""#,
+        r#"h2 "Document" text-align="left""#,
+    ] {
+        let mut page = presented(&source.replace(r#"h2 "Document""#, heading));
+        let share = page.node("open");
+        let item = page.scene.row::<ChromeItem>(share).unwrap().0;
+        let (row, title) = page.scene.row::<Chrome>(item.route).unwrap();
+        assert_eq!(title, "Document");
+        assert_eq!(row.title_mode, 0, "{heading}");
+    }
 }

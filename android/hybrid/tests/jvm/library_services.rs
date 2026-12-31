@@ -621,13 +621,18 @@ public abstract class Activity extends Context {
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <unistd.h>
 
-typedef struct { atomic_int state; } Handle;
+typedef struct { atomic_int state; atomic_int triggered; } Handle;
 static atomic_int life_freed = 0;
 static atomic_int life_uaf = 0;
 static atomic_int bg_uaf = 0;
 static atomic_int bg_double_free = 0;
 static atomic_int bg_live = 0;
+static atomic_int bg_run_http = 0;
+static atomic_int bg_run_started = 0;
+static atomic_int bg_trigger_count = 0;
+static atomic_int bg_run_delay_ms = 0;
 
 JNIEXPORT jlong JNICALL Java_exact_android_ProbeNative_lifeNew(JNIEnv *e, jclass c) {
     (void)e; (void)c;
@@ -649,6 +654,18 @@ JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgDoubleFreeCount(JNIEnv *
 }
 JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgLiveCount(JNIEnv *e, jclass c) {
     (void)e; (void)c; return atomic_load(&bg_live);
+}
+JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgRunHttpCount(JNIEnv *e, jclass c) {
+    (void)e; (void)c; return atomic_load(&bg_run_http);
+}
+JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgRunStartedCount(JNIEnv *e, jclass c) {
+    (void)e; (void)c; return atomic_load(&bg_run_started);
+}
+JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgTriggerCount(JNIEnv *e, jclass c) {
+    (void)e; (void)c; return atomic_load(&bg_trigger_count);
+}
+JNIEXPORT void JNICALL Java_exact_android_ProbeNative_bgSetRunDelayMs(JNIEnv *e, jclass c, jint ms) {
+    (void)e; (void)c; atomic_store(&bg_run_delay_ms, ms);
 }
 
 JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_pushLife(
@@ -682,6 +699,8 @@ JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_bgCancelTrigger(
     Handle *h = (Handle *)(uintptr_t)ptr;
     if (!h) return;
     if (atomic_load(&h->state) != 1) atomic_fetch_add(&bg_uaf, 1);
+    atomic_store(&h->triggered, 1);
+    atomic_fetch_add(&bg_trigger_count, 1);
 }
 JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_bgCancelFree(
     JNIEnv *e, jclass c, jlong ptr
@@ -691,6 +710,27 @@ JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_bgCancelFree(
     if (!h) return;
     if (atomic_exchange(&h->state, 2) != 1) atomic_fetch_add(&bg_double_free, 1);
     atomic_fetch_sub(&bg_live, 1);
+}
+JNIEXPORT jint JNICALL Java_exact_android_LibraryServicesNative_runBackground(
+    JNIEnv *e, jclass c,
+    jstring source, jobject classLoader, jlong timeoutMs, jlong cancelHandle,
+    jobject host, jstring dataDir, jstring cachesDir, jstring tempDir, jobject httpFactory
+) {
+    (void)e; (void)c;
+    if (!source || !classLoader || timeoutMs <= 0 || cancelHandle == 0 || !host || !dataDir || !cachesDir || !tempDir) {
+        return 2;
+    }
+    if (httpFactory != NULL) {
+        atomic_fetch_add(&bg_run_http, 1);
+    }
+    Handle *h = (Handle *)(uintptr_t)cancelHandle;
+    atomic_fetch_add(&bg_run_started, 1);
+    int delay_ms = atomic_load(&bg_run_delay_ms);
+    for (int elapsed = 0; elapsed < delay_ms; elapsed += 2) {
+        if (atomic_load(&h->triggered)) return 1;
+        usleep(2000);
+    }
+    return atomic_load(&h->triggered) ? 1 : 0;
 }
 "#,
     )
@@ -721,7 +761,9 @@ JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_bgCancelFree(
     let native_stub = stage.0.join("NativeStub.kt");
     fs::write(
         &native_stub,
-        "package exact.android\ninternal object Native { fun ensureLoaded() {} }\n",
+        "package exact.android\n\
+         internal object Native { fun ensureLoaded() {} }\n\
+         internal fun createLibraryHttpFactory(context: android.content.Context): Any? = Object()\n",
     )
     .unwrap();
     let jar = stage.0.join("library-services.jar");

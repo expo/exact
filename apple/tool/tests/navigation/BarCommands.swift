@@ -65,7 +65,7 @@ extension ChromeBarItemsMain {
     snap.store.texts[(UInt64(SceneTable.chrome.rawValue) << 32) | 20] = "Draft"
     snap.chromeItems[22]?.flags = 1 | 3 << 23
     snap.chromeItems[23]?.flags = 3 | 3 << 23
-    snap.chromeItems[25]?.flags = 1 | 1 << 29
+    snap.chromeItems[25]?.flags = 1 | 1 << 28
     for mode: UInt32 in [3, 4] {
       snap.chromes[20]?.title_mode = mode
       session.applyNavigationChrome(changed: true, coverage: [21])
@@ -106,7 +106,7 @@ extension ChromeBarItemsMain {
   static func checkTitleMenu(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
     let kids = snap.kids[21]!
     let titles = item.rightBarButtonItems?.map(\.title)
-    let placement: UInt32 = 1 << 29
+    let placement: UInt32 = 1 << 28
     let table = UInt64(SceneTable.chromeitem.rawValue) << 32
     snap.store.texts[table | 68] = "9:Duplicate0:0:"
     snap.store.texts[table | 69] = "6:Export0:0:"

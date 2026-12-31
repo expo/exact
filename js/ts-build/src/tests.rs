@@ -917,7 +917,7 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
     let refusal = |source: &str| {
         fs::write(root.join("app.ts"), source).unwrap();
         let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
-        let declared = env.declarations(&snapshot.work.env_reads, "");
+        let declared = env.declarations(root, &snapshot.work.env_reads, "");
         declared.expect_err(source).message
     };
     for expr in [
@@ -945,6 +945,16 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
     assert!(
         unused.contains("Remove unused TEST_BASE from app.json env"),
         "{unused}"
+    );
+    fs::write(
+        root.join("watchos.ts"),
+        "export const base = import.meta.env.TEST_BASE;",
+    )
+    .unwrap();
+    let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
+    assert!(
+        env.declarations(root, &snapshot.work.env_reads, "").is_ok(),
+        "a setting that only the watch entry reads is used"
     );
 }
 
