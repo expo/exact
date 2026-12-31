@@ -233,6 +233,8 @@ pub struct Sites {
     /// Calls that can share app files. A computed list has no literal entries.
     pub share_files:
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
+    /// The first `"#id"` in the `files=` of each share, keyed the same way.
+    pub share_pictures: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The path of each showFile call, with its value when literal.

@@ -575,8 +575,8 @@ class SceneBoxView: SceneLayerNode {
     }
     guard !pointerEventsNone, expandedHitBounds.contains(local) else { return nil }
     if macHitsEveryBox(), bounds.contains(local) { return self }
-    // A disabled button absorbs the click. Its press and focus guards still apply.
-    if isPressable { return self }
+    // A disabled button or pan boundary must still shield the view behind it.
+    if isPressable || pointerTarget.stopsPan { return self }
     if isDisabled { return nil }
     if isFocusableNode || listensHover || pointerTarget.hits || windowRegion.hits
       || headerFace.pinned

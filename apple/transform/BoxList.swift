@@ -3,14 +3,19 @@ import QuartzCore
 /// The pivot is relative to the centre on UIKit and to the frame origin on AppKit.
 struct MotionList: Equatable {
   var matrix: CGAffineTransform?
-  private var tilt: CGPoint?
+  private struct Tilt: Equatable {
+    let degrees: Float
+    let inverseDistance: Float
+    let aboutX: Bool
+  }
+  private var tilt: Tilt?
   var pivot = CGPoint.zero
 
   init(_ row: ExactSceneTransform? = nil, centre: CGPoint = .zero) {
     guard let row, row.has_list != 0 else { return }
     let (a, b, c, d, x, y) = row.matrix
-    if row.has_list == 2 {
-      tilt = CGPoint(x: CGFloat(a), y: CGFloat(b))
+    if row.has_list == 2 || row.has_list == 3 {
+      tilt = Tilt(degrees: a, inverseDistance: b, aboutX: row.has_list == 3)
     } else {
       matrix = CGAffineTransform(
         a: CGFloat(a), b: CGFloat(b), c: CGFloat(c), d: CGFloat(d), tx: CGFloat(x), ty: CGFloat(y))
@@ -26,8 +31,9 @@ struct MotionList: Equatable {
       functions = CATransform3DMakeAffineTransform(m)
     } else if let tilt {
       var camera = CATransform3DIdentity
-      camera.m34 = -tilt.y
-      functions = CATransform3DRotate(camera, tilt.x * .pi / 180, 0, 1, 0)
+      camera.m34 = -CGFloat(tilt.inverseDistance)
+      functions = CATransform3DRotate(
+        camera, CGFloat(tilt.degrees) * .pi / 180, tilt.aboutX ? 1 : 0, tilt.aboutX ? 0 : 1, 0)
     } else {
       return base
     }

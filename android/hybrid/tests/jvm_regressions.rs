@@ -355,6 +355,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/LineRoomTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/BaseDirectionTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFadeTest.java"));
@@ -557,6 +558,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.LineRoomTest"),
         "java LineRoomTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.BaseDirectionTest"),
+        "java BaseDirectionTest",
     );
     run_checked(
         jdk.command("java")

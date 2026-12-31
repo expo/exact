@@ -78,11 +78,13 @@ pub(crate) fn compress(plan: Vec<u8>) -> Vec<u8> {
 
 /// The signer's counterpart of withDecodedPlanBytes, including the extra
 /// byte that distinguishes a complete frame from a truncated decode.
-pub(crate) fn decode(bytes: &[u8]) -> Result<exact_plan::Plan, String> {
+pub fn decode(bytes: &[u8]) -> Result<exact_plan::Plan, String> {
+    exact_plan::Plan::decode(&unframe(bytes)?).map_err(|e| format!("Cannot decode Mac plan: {e}"))
+}
+
+fn unframe(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
     #[cfg(target_os = "macos")]
-    let decoded;
-    #[cfg(target_os = "macos")]
-    let bytes = if let Some(frame) = bytes.strip_prefix(MAGIC) {
+    if let Some(frame) = bytes.strip_prefix(MAGIC) {
         #[link(name = "compression")]
         unsafe extern "C" {
             fn compression_decode_buffer(
@@ -116,10 +118,48 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<exact_plan::Plan, String> {
         if count != length as usize {
             return Err("Cannot decompress Mac plan".into());
         }
-        decoded = buffer;
-        &decoded[..count]
-    } else {
-        bytes
-    };
-    exact_plan::Plan::decode(bytes).map_err(|e| format!("Cannot decode Mac plan: {e}"))
+        buffer.truncate(count);
+        return Ok(buffer.into());
+    }
+    Ok(bytes.into())
+}
+
+/// Read a plan for publishing. An unknown format leaves its state comparison pending.
+pub fn comparison_plan(bytes: &[u8]) -> Result<Option<exact_plan::Plan>, String> {
+    comparison_on(bytes, cfg!(target_os = "macos"))
+}
+
+fn comparison_on(bytes: &[u8], mac: bool) -> Result<Option<exact_plan::Plan>, String> {
+    if bytes.starts_with(MAGIC) {
+        if !mac {
+            return Err("Cannot read a compressed Mac plan; run this on a Mac.".into());
+        }
+        return Ok(exact_plan::Plan::decode(&unframe(bytes)?).ok());
+    }
+    Ok(exact_plan::Plan::decode(bytes).ok())
+}
+
+#[cfg(test)]
+mod comparison_tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_unknown_compressed_plan_is_not_compared_but_a_damaged_frame_is_refused() {
+        let frame = super::compress(vec![0; 100_000]);
+        assert!(frame.starts_with(super::MAGIC));
+        assert!(super::comparison_plan(&frame).unwrap().is_none());
+        assert!(super::comparison_plan(&frame[..16])
+            .unwrap_err()
+            .contains("decompress"));
+        assert!(super::decode(&frame).is_err());
+    }
+
+    #[test]
+    fn a_compressed_plan_needs_a_mac() {
+        assert!(super::comparison_on(super::MAGIC, false)
+            .unwrap_err()
+            .contains("run this on a Mac"));
+        assert!(super::comparison_on(b"older plan", false)
+            .unwrap()
+            .is_none());
+    }
 }

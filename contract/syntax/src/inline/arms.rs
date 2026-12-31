@@ -187,9 +187,9 @@ fn open_when<'a>(
         }
         ctx.folded_arms |= !prunes;
     }
-    let prev_route = routes::route_arm_match(written).map(|(route, entry)| {
+    let prev_route = routes::route_arm_match(written).map(|(routes, entry)| {
         ctx.route_entry.replace(RouteVisit {
-            route,
+            routes,
             entry,
             parent_instance: ctx.instance,
             depth: ctx.gates.len() + 1 + usize::from(routes::asks_guards(then)),

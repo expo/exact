@@ -547,6 +547,130 @@ for (const apart of [false, true]) published(
     expect(steps).toEqual(found[mode]);
   });
 
+// Four feeds that draw their own rows. The first two fill the space that a header and a composer
+// leave in a column, and the others take their height from the call. The page scrolls around them.
+const sizedFeeds = apart => {
+  const ids = ['a', 'b', 'c', 'd'], name = id => `Feed${apart ? id.toUpperCase() : ''}`;
+  const rows = pad => `for i in range(300) key=i:
+${pad}  button \`\${id}\${i} \${picked}\` press=pick(i) height=44 appearance="none" testId=\`\${id}\${i}\``;
+  const body = id => `component ${name(id)}(id: string, h: string):
+  state picked = -1
+  action pick(i: number):
+    picked = i
+  view:
+    if h == "":
+      list id=id testId=id virtualized=true listStyle="none" flex=1 min-height=0 estimated-item-height=30:
+        ${rows('        ')}
+    else:
+      list id=id testId=id virtualized=true listStyle="none" height=h estimated-item-height=30:
+        ${rows('        ')}
+`;
+  const feed = (id, h) => `${name(id)}(id="${id}", h="${h}")`;
+  return `component App:
+  state header = 400
+  state composer = 0
+  action open:
+    header = 40
+    composer = 60
+  action grow:
+    composer = 160
+  action close:
+    header = 400
+  action reveal:
+    scrollIntoView("a", 200, block="start", behavior="instant")
+    scrollIntoView("c", 250, block="end", behavior="instant")
+  view:
+    column:
+      row:
+        button "Open" press=open
+        button "Grow" press=grow
+        button "Close" press=close
+        button "Reveal" press=reveal
+      row height=400:
+        column width=200 height=400:
+          view height=header flex-shrink=0
+          ${feed('a', '')}
+          view height=composer flex-shrink=0
+        column width=200 height="50vh":
+          view height=20 flex-shrink=0
+          ${feed('b', '')}
+          view height=composer flex-shrink=0
+      column height=200:
+        ${feed('c', '132px')}
+      column height=200:
+        ${feed('d', '50%')}
+      view height=1500
+${(apart ? ids : ['a']).map(body).join('')}`;
+};
+const windowed = {};
+for (const apart of [false, true]) published(
+  `windows of ${apart ? 'components of their own' : 'one shared component'} follow the height that each call gives them`,
+  apart ? 'feeds-apart' : 'feeds-shared', sizedFeeds(apart), '/', async (page, mode) => {
+    const steps = [];
+    const read = async () => {
+      await frames(page);
+      await frames(page);
+      steps.push(await page.evaluate(() => ({
+        lists: ['a', 'b', 'c', 'd'].map(id => {
+          const list = document.querySelector(`[data-testid=${id}]`), box = list.getBoundingClientRect();
+          const rows = [...list.querySelectorAll('button')].map(node => {
+            const at = node.getBoundingClientRect();
+            return [node.textContent, at.top - box.top, at.height];
+          });
+          return {box: [box.x, box.y, box.width, box.height], top: list.scrollTop, end: list.scrollHeight, rows};
+        }),
+        focus: document.activeElement.dataset.testid ?? '',
+        page: [scrollY, document.documentElement.scrollHeight],
+      })));
+      return steps.at(-1);
+    };
+    const click = name => page.getByRole('button', {name, exact: true}).evaluate(node => node.click());
+    const heights = seen => seen.lists.map(({box}) => box[3]);
+    // Every row that the window of a list shows is mounted, and most of the others are not.
+    const whole = seen => seen.lists.forEach(({box, rows}) => {
+      expect(rows.length).toBeLessThan(80);
+      if (box[3] === 0) return;
+      const shown = rows.filter(([, top, height]) => top + height > 0 && top < box[3]);
+      expect(shown.length).toBeGreaterThanOrEqual(Math.floor(box[3] / 44));
+      expect(Math.min(...shown.map(([, top]) => top))).toBeLessThanOrEqual(0);
+    });
+    await page.setViewportSize({width: 800, height: 720});
+    expect(heights(await read())).toEqual([0, 340, 132, 100]);
+    await click('Open');
+    const opened = await read();
+    expect(heights(opened)).toEqual([300, 280, 132, 100]);
+    whole(opened);
+    await scrollTo(page, 'a', 900);
+    await scrollTo(page, 'b', 3000);
+    await scrollTo(page, 'd', 5000);
+    await page.getByTestId('b70').focus();
+    const moved = await read();
+    expect(moved.lists.map(({top}) => top)).toEqual([900, 3000, 0, 5000]);
+    whole(moved);
+    await page.keyboard.press('Enter');
+    await click('Grow');
+    const grown = await read();
+    expect(heights(grown)).toEqual([200, 180, 132, 100]);
+    expect(grown.focus).toBe('b70');
+    whole(grown);
+    await page.setViewportSize({width: 800, height: 900});
+    const taller = await read();
+    expect(heights(taller)).toEqual([200, 270, 132, 100]);
+    whole(taller);
+    await click('Close');
+    expect(heights(await read())[0]).toBe(0);
+    await click('Open');
+    whole(await read());
+    await click('Reveal');
+    const revealed = await read();
+    expect([revealed.lists[0].top, revealed.lists[2].top]).toEqual([200 * 44, 251 * 44 - 132]);
+    whole(revealed);
+    await page.evaluate(() => scrollTo(0, 500));
+    expect((await read()).page[0]).toBe(500);
+    windowed[mode] ??= steps;
+    expect(steps).toEqual(windowed[mode]);
+  });
+
 published('a saved router captures focus and scroll before deferred commands', 'saved-router', `routes nav:
   tab home "/" render=build
   tab about "/about" render=build

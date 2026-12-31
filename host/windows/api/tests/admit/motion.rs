@@ -5,6 +5,8 @@ use super::{admit, plan, refused, view, App, Runner};
 fn motion_brings_the_player_that_none_does_not_need() {
     let runner = |body: &str| admit(&view(body), &App::default()).unwrap();
     for body in [
+        "column -exact-animation-start-time=500",
+        r#"column animation="none" -exact-animation-start-time=500"#,
         "column transition=\"none\"",
         "button \"a\" transition=\"none\"",
     ] {

@@ -122,6 +122,38 @@ mod tests {
     }
 
     #[test]
+    fn a_paste_reads_the_copied_part_of_the_html() {
+        let copied = "<b>Thé 🍵</b>";
+        let data = html_format(copied, copied.len()).unwrap();
+        assert_eq!(html_fragment(data.as_bytes()), Some(copied));
+        let read = |start: &str, end: &str| {
+            let data = format!("Version:0.9\r\nStartHTML:-1\r\nEndHTML:-1\r\nStartFragment:{start}\r\nEndFragment:{end}\r\nSourceURL:https://example.com/\r\né");
+            html_fragment(data.as_bytes()).map(str::to_owned)
+        };
+        assert_eq!(read("0", "7").as_deref(), Some("Version"));
+        for (start, end) in [
+            ("7", "7"),
+            ("7", "0"),
+            ("0", "9999"),
+            ("-1", "-1"),
+            ("0", ""),
+            ("0", "99999999999999999999999"),
+        ] {
+            assert_eq!(read(start, end), None, "{start}..{end}");
+        }
+        assert_eq!(html_fragment("<b>é</b>".as_bytes()), None);
+        assert_eq!(html_fragment(b""), None);
+        // The body can look like a header.
+        let body = "Version:0.9\r\n<b>StartFragment:0\r\nEndFragment:7\r\n</b>";
+        assert_eq!(html_fragment(body.as_bytes()), None);
+        // Half of a letter, and a whole page.
+        let split = "StartFragment:036\r\nEndFragment:037\r\né";
+        assert_eq!(html_fragment(split.as_bytes()), None);
+        let page = html_format(&"x".repeat((1 << 20) + 1), usize::MAX).unwrap();
+        assert_eq!(html_fragment(page.as_bytes()), None);
+    }
+
+    #[test]
     fn capped_read_distinguishes_an_extra_pair_from_a_lone_surrogate() {
         const N: usize = 8;
         for prefix in ["\r\n".repeat(N - 1) + "a", "\r\n".repeat(N)] {
@@ -181,6 +213,26 @@ pub(crate) fn decode(data: &[u16], multiline: bool, limit: usize) -> Result<Stri
         cr = ch == '\r';
     }
     Err("INVALID_TEXT")
+}
+
+/// The copied part of the `HTML Format`, whose header gives its place in bytes. A page copied
+/// whole must not hold the window, so more than 1 MiB counts as none, as on macOS.
+/// <https://learn.microsoft.com/windows/win32/dataxchg/html-clipboard-format>
+#[cfg(any(all(windows, feature = "forms"), test))]
+pub(crate) fn html_fragment(data: &[u8]) -> Option<&str> {
+    // The header ends where the markup starts.
+    let header = data.split(|b| *b == b'<').next()?;
+    let offset = |key: &[u8]| -> Option<usize> {
+        let start = header.windows(key.len()).position(|part| part == key)? + key.len();
+        let digits = header[start..].iter().take_while(|b| b.is_ascii_digit());
+        let end = start + digits.count();
+        std::str::from_utf8(&header[start..end]).ok()?.parse().ok()
+    };
+    let part = data.get(offset(b"StartFragment:")?..offset(b"EndFragment:")?)?;
+    if part.is_empty() || part.len() > 1 << 20 {
+        return None;
+    }
+    std::str::from_utf8(part).ok()
 }
 
 #[cfg(any(feature = "clipboard-rich", test))]
