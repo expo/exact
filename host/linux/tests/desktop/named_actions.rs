@@ -1,0 +1,102 @@
+//! What a screen reader can do on an element with `aria-actions` (LLP 1114.008).
+use super::{semantics::button_window, *};
+
+const APP: &str = r#"component App:
+  state step = 0
+  state boxes = 2
+  action advance:
+    step = step + 1
+  action add:
+    boxes = boxes + 1
+  action adjust(key: string):
+    boxes = boxes + 1
+  view:
+    column width=240 height=400:
+      button "Advance" testId="advance" press=advance height=20
+      list role="list" aria-label="Words" height=200:
+        for word in ["cat", "dog"] key=word:
+          column role="group" a11y-merge=true aria-actions="hear open":
+            text word
+          button (step == 0 ? "Hear" : "Hear again") id="hear" testId=`hear ${word}` press=add disabled=(step == 1 && word == "dog")
+          if step < 2:
+            button "Open Dr. Who" id="open" press=advance
+      row:
+        column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-actions="add twin" testId="boxes":
+          text `${boxes}`
+        button "+" id="add" press=add aria-label="Add a box"
+        button "+" id="twin" press=advance aria-label="Add a box"
+      text "Plain" testId="plain"
+"#;
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_element_offers_the_presses_of_the_buttons_that_it_names() {
+    let plan = contract::compile(APP).unwrap();
+    exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+    let host = Host::boot(plan, "/", (), (), (240, 400)).unwrap();
+    let advance = target(&host, "advance");
+    let mut actions = vec![Action::Presented(1)];
+    for step in 2..4 {
+        actions.extend([Action::Press(advance), Action::Presented(step)]);
+    }
+    actions.push(Action::End);
+    let (tx, pressed) = mpsc::channel();
+    let mut state = button_window(tx);
+    state.window.present();
+    let expected: [[&[&str]; 3]; 3] = [
+        [
+            &["Hear.", "Open Dr. Who"],
+            &["Hear.", "Open Dr. Who"],
+            &["Add a box.", "Add a box.."],
+        ],
+        // A disabled button is not offered.
+        [
+            &["Hear again.", "Open Dr. Who"],
+            &["Open Dr. Who"],
+            &["Add a box.", "Add a box.."],
+        ],
+        [
+            &["Hear again."],
+            &["Hear again."],
+            &["Add a box.", "Add a box.."],
+        ],
+    ];
+    let frames = replies(host, actions);
+    assert_eq!(frames.len(), expected.len());
+    for (frame, expected) in frames.into_iter().zip(expected) {
+        let find = |name: &str| {
+            let c = frame.controls.iter().find(|c| c.name == name && c.group);
+            c.unwrap_or_else(|| panic!("no {name}")).target
+        };
+        let owners = ["cat", "dog", "Boxes"].map(find);
+        let titled = |title: &str| {
+            let found = frame.controls.iter().filter(|c| c.title == title);
+            found.map(|c| c.target).collect::<Vec<_>>()
+        };
+        let (hear, plain) = (
+            [titled("Hear"), titled("Hear again")].concat(),
+            titled("Plain"),
+        );
+        state.present(frame).unwrap();
+        let widget = |target: Target| native::spoken(&state.widgets[&target].widget);
+        for (owner, names) in owners.into_iter().zip(expected) {
+            let mut offered = state.actions.names(&widget(owner));
+            offered.sort();
+            assert_eq!(offered, names);
+        }
+        assert_eq!(state.actions.names(&widget(plain[0])), [""; 0]);
+
+        // A screen reader runs an action by the name that it read.
+        let cat = widget(owners[0]);
+        cat.activate_action(expected[0][0], None).unwrap();
+        let sent: Vec<_> = pressed.try_iter().collect();
+        assert!(matches!(sent[..], [Action::Press(t)] if t == hear[0]));
+        // The button can go out of use after the reader has read the name.
+        state.widgets[&hear[0]].widget.set_sensitive(false);
+        let _ = cat.activate_action(expected[0][0], None);
+        assert_eq!(pressed.try_iter().count(), 0);
+        assert!(!state.actions.names(&cat).contains(&expected[0][0].into()));
+        state.widgets[&hear[0]].widget.set_sensitive(true);
+    }
+    state.window.destroy();
+}

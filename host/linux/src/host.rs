@@ -670,6 +670,15 @@ impl<
         self.enabled(node) && !self.inert(node)
     }
 
+    /// Those of `nodes` that name buttons with `aria-actions`, with the mounted buttons.
+    #[cfg(feature = "places")]
+    pub fn access_actions(&self, nodes: impl Iterator<Item = u32>) -> Vec<(u32, Vec<u32>)> {
+        match exact_core_plan::access_actions(self.engine.plan()) {
+            true => self.companion.access_actions(&self.engine, nodes),
+            false => Vec::new(),
+        }
+    }
+
     /// The node an author named with `id` or `testId`, in the applied revision.
     pub fn find(&self, name: &str) -> Option<u32> {
         self.companion.nodes.iter().find_map(|(&id, m)| {

@@ -261,6 +261,19 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "moves a window by its title bar alone. Remove `app-region`",
     },
     AppleOnly {
+        hosts: APP_HOSTS,
+        used: exact_core_plan::access_actions,
+        site: |sites| sites.access_actions,
+        message: "cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own",
+    },
+    // GTK tells AT-SPI of one action on a button, its click. The entry above refuses tvOS.
+    AppleOnly {
+        hosts: (&["web", "ios", "macos", "android", "windows", "tvos"], "a web, iOS, macOS, Android or Windows"),
+        used: exact_core_plan::pressed_access_actions,
+        site: |sites| sites.pressed_access_actions,
+        message: "cannot offer another button's press on an element that has its own `press` or `href`. Move `aria-actions` to a `text` or a merged group beside it",
+    },
+    AppleOnly {
         hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
@@ -305,14 +318,6 @@ impl AppleOnly {
             .into()
         })
     }
-}
-
-pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "ios" | "macos" | "android")).then(|| contract_lower::LowerError {
-        id: "lower-attr-tag",
-        span,
-        message: format!("`{target}` cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own."),
-    }.into())
 }
 
 pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileError> {
