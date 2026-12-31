@@ -38,7 +38,7 @@ The grammar blocks use these marks:
 
 ### Host support
 
-A form can be valid Contract and still be refused by a host. A **Hosts** column in this reference says which hosts accept a form when you run `exact check <host>`, for the web, iOS, macOS, Android and Linux. "None yet" means that all five refuse it.
+A form can be valid Contract and still be refused by a host. A **Hosts** column in this reference says which hosts accept a form when you run `exact check <host>`. In these tables, "All five" is shorthand for the web, iOS, macOS, Android and Linux; rows that also list Windows name it explicitly or write "All six". See [What Windows shows](platforms/windows.md#what-windows-shows) for the Windows alpha summary. "None yet" means that every host refuses it.
 
 A host can accept an event or a control before it sends or draws it. [Interactions across hosts](interactions.md) and [Controls on each host](controls.md) list those cases.
 
@@ -935,7 +935,7 @@ tool     = "tool" NAME ( "reads" | "writes" | "destroys" )
            [ "returns" expr ] [ "fails" "when" expr ] [ "available" "when" expr ] NL ;
 ```
 
-A `sequence` describes tracks of sounds and notes on one clock. `contract build` accepts the declaration, but `exact check` refuses it on all five hosts. Its `play` takes the tracks then `bpm=` or `clock=`, and any of `from=`, `countIn=`, `clockOut=` and `ended=`.
+A `sequence` describes tracks of sounds and notes on one clock. `contract build` accepts the declaration, but `exact check` refuses it on every host. Its `play` takes the tracks then `bpm=` or `clock=`, and any of `from=`, `countIn=`, `clockOut=` and `ended=`.
 
 A `tool` offers a root action to an agent or the system. Its string describes it to the caller. Each modifier (`additive`, `idempotent`, `closed`) can appear at most once in any order, and `additive` is valid only with `writes`. The `returns`, `fails when` and `available when` clauses appear at most once each in that order, and can go on indented lines.
 
@@ -2019,7 +2019,7 @@ Windows refuses all four focus events.
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All five |
+| `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All five, Windows |
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 

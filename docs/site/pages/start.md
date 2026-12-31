@@ -71,7 +71,7 @@ For the web, [create an app](#create-an-app) now. For other platforms, follow th
 | [Web](../../@main/web/AUTHORING.md) | Any computer | Nothing more |
 | [iOS](platforms/ios.md) | A Mac with Apple silicon | Xcode and the Rust target `aarch64-apple-ios-sim` |
 | [macOS](platforms/macos.md) | A Mac with Apple silicon | Xcode |
-| [Android](platforms/android.md) | A Mac or Linux computer | JDK 17 or later, the Android SDK and NDK, Kotlin and the Rust target `aarch64-linux-android` |
+| [Android](platforms/android.md) | macOS, Linux or Windows (plain development APKs on Windows) | JDK 17 or later, the Android SDK and NDK, Kotlin and the Rust target `aarch64-linux-android` |
 | [Linux](platforms/linux.md) | Linux x86-64 | GTK 4.14 development files, and the Linux presenters from the clone |
 | [Windows](platforms/windows.md) | Windows x64 or Arm | The Visual Studio C++ build tools, and the Windows programs from the clone |
 | [Terminal](platforms/terminal.md) | A Mac or Linux computer | `exact-tui-build` and `exact-tui-stub` from the clone |
@@ -175,7 +175,7 @@ test "Hello greets the world":
   expect text "greeting" == "Hello world"
 ```
 
-In a second terminal, run these commands in the app's directory. They need no device, simulator or platform SDK. The last two commands require macOS or Linux.
+In a second terminal, run these commands in the app's directory. They need no device, simulator or platform SDK. Only `exact verify` requires macOS or Linux.
 
 ```sh
 exact check
