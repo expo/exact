@@ -71,6 +71,20 @@ final class UniformTests: XCTestCase {
     XCTAssertEqual(try colour(at: edge, of: XCUIScreen.main.screenshot().image), "a52a2a")
   }
 
+  /// A spinner has the colour of the words beside it, and would else be grey.
+  func spins() throws {
+    let label = app.staticTexts["Busy"].frame
+    let screen = XCUIScreen.main.screenshot().image
+    var brightest = 0
+    for x in stride(from: label.minX - 26, to: label.minX - 6, by: 1) {
+      for y in stride(from: label.midY - 10, to: label.midY + 10, by: 1) {
+        let red = try colour(at: CGPoint(x: x, y: y), of: screen).prefix(2)
+        brightest = max(brightest, Int(red, radix: 16) ?? 0)
+      }
+    }
+    XCTAssertGreaterThan(brightest, 200)
+  }
+
   /// A link has CSS's colour for one, a menu when it is held, and opens the browser.
   func follows() throws {
     let link = app.links["the lake"]
@@ -124,6 +138,7 @@ final class UniformTests: XCTestCase {
     app.buttons["titled"].tap()
     XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
     try expect("Under", "ff0000", "under a navigation bar")
+    try spins()
     app.buttons["untitle"].tap()
     try expect("Green", "00ff00", "after a page with a bar")
     XCUIDevice.shared.press(.home)

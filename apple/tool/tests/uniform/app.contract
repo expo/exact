@@ -102,3 +102,6 @@ component Titled(visitId: string):
       row background-color="#ff0000":
         text "Under"
       button "Back" press=goBack testId="untitle"
+      button buttonStyle="filled" press=goBack:
+        progress
+        text "Busy"

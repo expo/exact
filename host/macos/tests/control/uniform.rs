@@ -118,6 +118,49 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
 }
 
 #[test]
+#[ignore = "drives a hidden development window through its control socket"]
+fn a_spinner_in_a_drawn_button_can_be_seen_on_it() {
+    let page = r#"component Page:
+  view:
+    column width="100%" height="100%":
+      button buttonStyle="filled" aria-label="Save" width=60 height=60:
+        progress
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.busy", "name": "Busy"});
+    let manifest = json!({"name": "Busy", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let cache = workspace_root().join("target/macos-drawn-busy");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    for scheme in ["light", "dark"] {
+        let window = Control::start(&host.executable, &["--exact-appearance", scheme]);
+        window.send(r#"{"op":"resize","width":320,"height":240}"#);
+        let png = app.path().join("page.png");
+        let request = json!({"op": "snapshot", "path": png}).to_string();
+        // The button's own colour, and the one in the spinner that differs most from it.
+        let shown = || {
+            assert_eq!(window.send(&request)["ok"], true);
+            let picture = Picture::read(&png);
+            let scale = picture.width / 320;
+            let [ground, ..] = picture.pixel(10 * scale, 30 * scale);
+            let inside = (20 * scale..40 * scale)
+                .flat_map(|x| (20 * scale..40 * scale).map(move |y| (x, y)));
+            let differs = inside.map(|(x, y)| picture.pixel(x, y)[0].abs_diff(ground));
+            (ground, differs.max().unwrap())
+        };
+        let asked = Instant::now();
+        let mut seen = shown();
+        while seen.1 < 40 && asked.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+            seen = shown();
+        }
+        assert_eq!(seen.0 < 128, scheme == "light", "{scheme}: {seen:?}");
+        assert!(seen.1 >= 40, "{scheme}: {seen:?}");
+    }
+}
+
+#[test]
 #[ignore = "builds a release app and reads its window"]
 fn the_uniform_renderer_draws_what_an_engine_on_its_own_thread_says() {
     let dir = tempfile::tempdir().unwrap();
