@@ -627,3 +627,42 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     expect(await positions(page)).toEqual([80, 160, 0]);
   }, [], {}, engine);
 }
+
+for (const action of ['history', 'waiting', 'replaced', 'hidden', 'fallback', 'fallback-hidden']) {
+  const engines = action === 'history' ? ['chromium', 'firefox', 'webkit'] : ['chromium'];
+  for (const engine of engines) published(`Back keeps live columns in ${engine} (${action})`, 'split-back', shelf, '/shelf', async page => {
+    if (action.startsWith('fallback')) {
+      await page.addInitScript(() => Object.defineProperty(window, 'navigation', {value: undefined}));
+      await page.reload();
+      expect(await page.evaluate(() => !!window.navigation)).toBe(false);
+    }
+    await openBook(page, 50, 100);
+    expect(await positions(page, 120, 220, 320)).toEqual([120, 220, 320]);
+    const list = page.getByTestId('shelf-scroll');
+    const hidden = action.endsWith('hidden');
+    if (hidden) await list.evaluate(node => { node.parentElement.style.visibility = 'hidden'; });
+    if (action === 'replaced') await list.evaluate(node => {
+      navigation.addEventListener('currententrychange', () => node.replaceWith(node.cloneNode(true)), {once: true});
+    });
+    await page.goBack();
+    await frames(page);
+    if (hidden) {
+      await list.evaluate(node => { node.parentElement.style.visibility = ''; });
+      await frames(page);
+    }
+    const restored = hidden || action === 'replaced';
+    expect(await positions(page)).toEqual([120, restored ? 100 : 220]);
+    if (restored || action === 'fallback') return;
+    await positions(page, 140, 240);
+    if (action === 'waiting') await page.addStyleTag({content: '[data-testid=book-scroll] > * { display: none !important }'});
+    await page.goForward();
+    await frames(page);
+    expect(await positions(page)).toEqual([140, 240, action === 'waiting' ? 0 : 320]);
+    if (action === 'waiting') {
+      expect(await positions(page, 160, 260, 0)).toEqual([160, 260, 0]);
+      await page.goBack();
+      await frames(page);
+      expect(await positions(page)).toEqual([160, 260]);
+    }
+  }, [], {}, engine);
+}

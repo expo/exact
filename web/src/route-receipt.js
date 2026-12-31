@@ -109,7 +109,8 @@ else if(changed)routeBlur.restore=null;
       /*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({focus,focusVisit,focusFrame,scroll});
     }else /*}else{*//*}shell-travel*/stamp(url/*retry-receipt{*/,false,true/*}else{*//*}retry-receipt*/);
   }else/*}else{*//*}native-pop*/{/*native-pop{*/requests.clear();pending=null;/*}else{*//*}native-pop*/
-/*continuation{*/    /*route-scroll{*/previous=routeTop();/*}else{*//*}route-scroll*/
+/*split-scroll-reader{*//*split-decl{*/    if(!navigation.traverseTo)routeSplitCapture(routeScrollers());
+/*}else{*//*}split-decl*//*}else{*//*}split-scroll-reader*//*continuation{*/    /*route-scroll{*/previous=routeTop();/*}else{*//*}route-scroll*/
 /*}else{*//*}continuation*/    /*slide{*/return routeSlide(()=>{
     /*}else{*//*}slide*//*tx-split{*/const txRaw=routeAddress(),txFrom=current().router;let txAt;try{txAt=routeURL(txRaw,true);}catch{location.reload();return;}const txTarget=txAt.row.name;
     const txCommit=()=>{traversing=true;try{turn(()=>{nav=routeMove('go',nav,txRaw,txAt,txFrom);/*stack-hash{*/routeReadHash();/*}else{*//*}stack-hash*/});}finally{traversing=false;}routeRestore();};
@@ -139,5 +140,5 @@ else if(changed)routeBlur.restore=null;
   /*}else{*//*}pending-panes*//*}else{*//*}native-pop*/
 });
 addEventListener('pageshow',({persisted})=>{
-  if(persisted){record=null;/*startup{*/if(adoption)return;/*}else{*//*}startup*//*native-pop{*/pending=null;requests.clear();/*owner-kept{*//*}else{*//*recent-push{*/recentPush=null;/*}else{*//*}recent-push*//*}owner-kept*//*}else{*//*}native-pop*//*guards{*/routeFencePoll();/*}else{*//*}guards*//*route-scroll{*/routeScrollRestore(true);/*}else{*//*}route-scroll*/}
+  if(persisted){record=null;/*split-scroll-reader{*//*split-decl{*/routeListsLeft=undefined;/*}else{*//*}split-decl*//*}else{*//*}split-scroll-reader*//*startup{*/if(adoption)return;/*}else{*//*}startup*//*native-pop{*/pending=null;requests.clear();/*owner-kept{*//*}else{*//*recent-push{*/recentPush=null;/*}else{*//*}recent-push*//*}owner-kept*//*}else{*//*}native-pop*//*guards{*/routeFencePoll();/*}else{*//*}guards*//*route-scroll{*/routeScrollRestore(true);/*}else{*//*}route-scroll*/}
 });

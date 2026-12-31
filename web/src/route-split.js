@@ -204,15 +204,16 @@ function routeSplitCapture(nodes){
   routeListsLeft=new WeakMap();
   for(const node of nodes){
     const pane=splitOwner(node),id=pane?.dataset.exactVisit;
-    if(id&&routeShown(node))routeListsLeft.set(node,[pane,id]);
+    if(id&&routeShown(node))routeListsLeft.set(node,[pane,id,routeSplitPanes.includes(pane)]);
   }
   return nodes;
 }
-function routeSplitLive(node){
+function routeSplitLive(node,restore){
   const prior=routeListsLeft?.get(node);
   if(!prior)return false;
-  const [pane,id]=prior;
-  return routeSplitPanes.includes(pane)&&pane.dataset.exactVisit===id&&splitOwner(node)===pane;
+  const [pane,id,list]=prior;
+  return (restore&&list||routeSplitPanes.includes(pane))&&
+    pane.dataset.exactVisit===id&&splitOwner(node)===pane;
 }
 /*}else{*//*}split-decl*//*}else{*//*}split-position*/
 /*split-width{*/function routeWidth(value){
