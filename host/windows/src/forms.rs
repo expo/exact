@@ -192,6 +192,8 @@ pub(crate) struct Forms {
     focus: Option<Editor>,
     /// Whether the app has heard that this editor has the focus.
     heard: bool,
+    /// The element that had the focus at the last call, with its generation.
+    was: Option<(u32, u32)>,
     /// Another window has the keyboard. The page keeps its focus and hears that the field lost it.
     pub away: bool,
     serial: u64,
@@ -209,17 +211,22 @@ impl Forms {
             if left.is_some() && left == host.focus() {
                 host.set_focus(None);
             }
-            let next = host.focused_field().and_then(|node| {
+            let known = |node| {
                 let generation = host.snapshot().item(node)?.node.generation;
                 Some((node, generation))
-            });
+            };
+            let next = host.focused_field().and_then(known);
+            let now = host.focus().and_then(known);
             let same = next == self.focus.map(|f| (f.node, f.generation));
             if same && (next.is_none() || self.heard != self.away) {
+                self.was = now.filter(|_| !self.away);
                 break;
             }
             let old = self.focus.take();
             if let Some(old) = old.filter(|_| std::mem::take(&mut self.heard)) {
-                host.editor_focus(old, false, None)?;
+                let other = now.filter(|_| !self.away);
+                host.editor_focus(old, false, other)?;
+                self.was = Some((old.node, old.generation)).filter(|_| !self.away);
             }
             if let Some((node, generation)) = next {
                 self.serial += 1;
@@ -231,7 +238,7 @@ impl Forms {
                 self.focus = Some(editor);
                 if !self.away {
                     self.heard = true;
-                    host.editor_focus(editor, true, None)?;
+                    host.editor_focus(editor, true, self.was)?;
                 }
             }
         }

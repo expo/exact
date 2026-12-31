@@ -397,6 +397,38 @@ fn a_field_reports_its_focus_once_as_the_window_leaves_and_returns() {
 }
 
 #[test]
+fn a_focus_event_names_the_element_on_the_other_side() {
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  action left(e: FocusEvent):
+    log = `${log}${e.target}>${e.relatedTarget ?? "-"} `
+  action entered(e: FocusEvent):
+    log = `${log}${e.target}<${e.relatedTarget ?? "-"} `
+  action go:
+    log = ""
+  view:
+    column width=300:
+      input id="a" testId="a" focus=entered blur=left aria-label="A" width=200 height=32
+      input id="b" testId="b" focus=entered blur=left aria-label="B" width=200 height=32
+      button "Go" id="go" testId="go" press=go
+      text log testId="log"
+"#,
+    );
+    for name in ["a", "b", "go", "a"] {
+        let node = window.node(name);
+        window.display.host.set_focus(Some(node));
+        window.send(Input::Expose);
+    }
+    for here in [false, true] {
+        window.display.follow_keyboard(here);
+        window.send(Input::Expose);
+    }
+    let log = window.display.host.text("log").unwrap();
+    assert_eq!(log.trim(), "a<- a>b b<a b>go a<go a>- a<-");
+}
+
+#[test]
 fn a_decimal_bind_takes_its_number_when_the_field_is_left() {
     let mut window = Window::open(
         r#"component App:
