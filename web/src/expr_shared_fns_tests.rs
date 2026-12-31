@@ -1363,3 +1363,19 @@ assert.throws(south, /IterationLimit/);
 assert.deepEqual(writes, []);"#
     ));
 }
+
+#[test]
+fn a_route_builder_used_by_a_granted_command_is_shared() {
+    let source = ROUTE_BUILDER.replace(
+        "seen = seen.concat([address(photo, id), address(!photo, id)])",
+        "seen = seen.concat([`item ${seen.length}`])\n    copyText(address(!photo, id))",
+    );
+    assert!(build(&source).unwrap_err().contains("clipboard.write"));
+    let manifest =
+        r#"{"app":{"id":"dev.exact.books","name":"Books"},"grants":["clipboard.write"]}"#;
+    let (dir, result) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+    assert_eq!(shared(&html).len(), 1);
+    assert!(html.contains("PathParameter:"));
+}
