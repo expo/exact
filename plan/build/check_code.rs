@@ -34,19 +34,31 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
         let key = (u64::from(c.offset) << 32) | u64::from(c.len);
         let hash = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let slot = (hash >> 55) as usize;
-        let validated = &mut scratch.validated;
         #[cfg(not(any(exact_flat_code, exact_text_root)))]
-        let (validated, slot) = if scratch.wide.is_empty() {
-            (&mut validated[..], slot)
+        let slot = if scratch.wide.is_empty() {
+            slot
         } else {
-            let slot = validation_slot(&scratch.wide, key, hash);
-            (&mut scratch.wide[..], slot)
+            validation_slot(&scratch.wide, key, hash)
         };
-        if key != 0 && validated[slot] == key {
+        if key != 0 && scratch.validated()[slot] == key {
             return Ok(());
         }
+        // A body that repeats a valid one is checked by the instructions it changes. If one is
+        // refused, read the whole body for the place of the first refusal.
+        #[cfg(exact_code_shapes)]
+        if let Some((shape, changed)) = code.changed(c) {
+            let valid = self.check_instructions_in::<PAGES>(code, shape, scratch).is_ok()
+                && self.check_body::<PAGES>(&changed, scratch, (slot, key)).is_ok();
+            if valid {
+                return Ok(());
+            }
+        }
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
-        let bytes = bytes.as_slice();
+        self.check_body::<PAGES>(bytes.as_slice(), scratch, (slot, key))
+    }
+    // The storage of pages has several callers, which would each get a copy of this loop.
+    #[cfg_attr(not(exact_flat_code), inline(never))]
+    fn check_body<const PAGES: bool>(&self, bytes: &[u8], scratch: &mut JumpChecks, (slot, key): (usize, u64)) -> Result<(), CodeError> {
         if bytes.is_empty() { return Err(CodeError::Empty); }
         let mut at = 0usize;
         let mut last = 0;
@@ -115,7 +127,7 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
             }
         }
         check_callbacks(jumps, bodies)?;
-        validated[slot] = key;
+        scratch.validated()[slot] = key;
         Ok(())
     }
 "#,

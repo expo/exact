@@ -297,7 +297,7 @@ export function orderedPage(site, seed) {
     document.getElementById = id => root.querySelector('[data-testid='+id+']');
     document.currentScript = { parentNode: root, parentElement: root, replaceWith() {}, remove() {} };
     const context = vm.createContext({
-      document, location, history, navigation, console, crypto, URL, AbortController, DOMException, structuredClone, queueMicrotask,
+      document, navigator: { onLine: true }, location, history, navigation, console, crypto, URL, AbortController, DOMException, structuredClone, queueMicrotask,
       Element: RouteNode, CSS: routeCSS, matchMedia: routeMedia,
       performance: {now: () => time},
       setTimeout(run, delay = 0, ...args) {

@@ -215,7 +215,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// Whether an open dialog keeps the pointer from `node`, also before the dialog is painted.
     #[cfg(feature = "pointer-events")]
-    fn behind_dialog(&self, node: u32) -> bool {
+    pub(in crate::host) fn behind_dialog(&self, node: u32) -> bool {
         let top = self.companion.open_modals.last();
         top.and_then(|id| self.companion.dialog(id))
             .is_some_and(|dialog| !self.inside(node, dialog))

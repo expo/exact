@@ -74,3 +74,7 @@ internal class ControlPictures {
 /** Whether the host draws what is in the box of a node that is no view. */
 internal val SceneNode.isDrawnControl
     get() = kind == KIND_BUTTON || PROGRESS && kind == KIND_PROGRESS || TOGGLES && isToggle || SLIDERS && kind == KIND_RANGE
+
+/** Whether the host draws all of a node: a control, or what it cuts a hole for, with the poster of a video. */
+internal val SceneNode.isHosts
+    get() = isDrawnControl || kind == KIND_VIDEO || kind == KIND_FRAME || kind == KIND_NATIVE_VIEW

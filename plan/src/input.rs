@@ -44,6 +44,7 @@ pub trait IntoPlan {
 }
 
 /// A decoded plan keeps its validation mask only while the plan is immutable.
+/// Message syntax and key order are checked once per catalog at lookup.
 /// Extracting a bare PlanRef loses the proof, even if the caller shares it again.
 #[derive(Clone)]
 pub struct PlanInput(PlanRef, Option<u128>);
@@ -58,13 +59,19 @@ impl PlanInput {
     pub fn decode_product<const TABLES: u128, const PAGED: bool>(
         bytes: &[u8],
     ) -> Result<Self, PlanError> {
-        let plan = Plan::decode_product::<TABLES, PAGED>(bytes)?;
+        let plan = Plan::decode_tables::<TABLES, PAGED>(bytes, None, None, false, true)?;
         Ok(Self(PlanRef::new(plan), Some(TABLES)))
     }
 
     /// Validate a permanent mapping, borrowing node rows, strings, bytecode and data.
     pub fn decode_mapped<const TABLES: u128>(bytes: &'static [u8]) -> Result<Self, PlanError> {
-        let plan = Plan::decode_admitted_mapped::<TABLES>(bytes)?;
+        let plan = Plan::decode_tables::<TABLES, false>(
+            bytes,
+            Some(Lending::Pools(bytes)),
+            None,
+            false,
+            true,
+        )?;
         Ok(Self(PlanRef::new(plan), Some(TABLES)))
     }
 

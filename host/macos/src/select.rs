@@ -23,6 +23,12 @@ use menus::{
     can_have_role, menu_groups, menu_popovers, paragraph_menus, role_inside, toolbar_groups,
 };
 
+pub(crate) fn mac_combobox(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::TextInput as u8 && can_have_role(plan, &node, "combobox")
+    })
+}
+
 pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
     selection::has_role(plan, &["tree", "treeitem"])
         || selection::native_property(
@@ -93,6 +99,7 @@ macro_rules! selection_flags {
             pub illustrations: Vec<(usize, String, String)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
+            pub reader_pages: Vec<(usize, bool)>,
             pub reader_taps: Vec<usize>,
             pub reader_automatic: Vec<usize>,
             pub reader_losses: Vec<usize>,
@@ -170,6 +177,7 @@ macro_rules! selection_flags {
                     illustrations: exact_apple_tool::build::reader::illustrations($plan),
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
+                    reader_pages: exact_apple_tool::build::reader::pages($plan),
                     reader_taps: exact_apple_tool::build::reader::tapped_links($plan),
                     reader_automatic: exact_apple_tool::build::reader::automatic_links($plan),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
@@ -300,6 +308,7 @@ selection_flags! {
         mac_save: false,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
+        mac_combobox: false [hint] from mac_combobox(plan),
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input, account_control] from exact_core_plan::lists::uses_selection(plan),
         list_primary: false [input, account_control] from plan.has_list_primary(),
@@ -872,7 +881,7 @@ selection_flags! {
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(config.prewarm_reader && base.webview
             && plan.nodes.iter().filter(|n| n.node_type == NodeType::WebView as u8).count()
-                > base.illustrations.len()),
+                > base.illustrations.len() + base.reader_pages.len()),
         reader_find: false derived(base.webview && exact_core_plan::opens_find(plan)),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
         worlds: false,

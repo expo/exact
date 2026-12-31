@@ -136,6 +136,15 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub defects: Defects,
 }
 
+pub(crate) fn binds_href(plan: &Plan, declaration: u32) -> bool {
+    // Virtual list spacers and wrappers have no authored node.
+    let Some(node) = plan.nodes.get(declaration as usize) else {
+        return false;
+    };
+    exact_core_plan::node_bindings(plan, &node)
+        .any(|b| exact_core_plan::BindingKey::is_prop(&b, PropId::Href))
+}
+
 impl<const SELECT: u32> Sites<SELECT> {
     /// Only the plan decides which actions pass a key on. Each press still follows live slots.
     #[cfg(all(

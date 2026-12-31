@@ -175,6 +175,7 @@ fn stateless_counts_runtime_keys_without_rewriting_the_bundle() {
         Default::default(),
         &Default::default(),
         super::Publication::Stateless,
+        false,
     )
     .unwrap();
     assert_eq!(output, src);
@@ -202,6 +203,7 @@ fn confined_app_and_generated_keys_share_the_app_count() {
                 Default::default(),
                 &Default::default(),
                 publication,
+                false,
             )
         };
         use super::Publication::*;

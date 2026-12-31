@@ -3,7 +3,7 @@
 const pictures=new Set();
 function dropPictures(){
   if(!pictures.size)return;
-  const held=new Set(resources.map(row=>row.value?.[0]));
+  const held=new Set(/*embed{*/routeEmbedAc.signal.aborted?[]:/*}else{*//*}embed*/resources.map(row=>row.value?.[0]));
   for(const src of pictures)if(!held.has(src)){pictures.delete(src);URL.revokeObjectURL(src);/*decoder{*/r._pictures?.forget(src);/*}else{*//*}decoder*/}
 }
 /*decoder{*/async /*}else{*//*}decoder*/function settlePicture(capability,reply){
@@ -24,3 +24,4 @@ function dropPictures(){
   complete(capability,reply);
   dropPictures();
 }
+/*embed{*/routeEmbedAc.signal.addEventListener('abort',dropPictures);/*}else{*//*}embed*/
