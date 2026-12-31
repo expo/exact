@@ -1139,12 +1139,21 @@ component App:
     await press(page, 'Again');
     await press(other, 'Again');
     while (asked < 2) await page.evaluate(() => new Promise(requestAnimationFrame));
-    held = undefined;
+    // A window that hears of the reset deletes what is stored, so the next answers wait for it.
+    const heard = async () => {
+      held = Promise.withResolvers();
+      const next = held;
+      await other.waitForRequest('https://session.invalid/news');
+      held = undefined;
+      next.resolve();
+    };
     title = 'next';
+    let told = heard();
     await press(page, 'Sign out');
     await heading(page, 'login');
     expect(await stored()).not.toContain('first');
     resolve();
+    await told;
     // Both windows dropped their request and asked again. Only the one that called `reset` knows
     // that the server has heard of the sign-out, so it stores its answers.
     await says(page, 'News next');
@@ -1152,7 +1161,9 @@ component App:
     expect(await stored()).toEqual(['next', 'next']);
 
     // A sign-in asks for the next person's answer in the action that resets.
+    told = heard();
     await press(page, 'Enter');
+    await told;
     await says(page, 'News next');
     expect(await stored()).toContain('next');
   }, [], {}, engine);
