@@ -1465,3 +1465,28 @@ fn only_paged_uikit_products_link_the_bundle_pointer() {
         }
     }
 }
+
+#[test]
+fn only_large_ios_release_plans_build_the_reader_for_speed() {
+    let mut plan = contract::compile("component App\n  state n = 0\n  view\n    text n\n").unwrap();
+    let row = plan.bindings.iter().next().unwrap();
+    for (rows, development, speed) in [
+        (65535, false, false),
+        (65536, false, true),
+        (65536, true, false),
+    ] {
+        plan.bindings.to_mut().resize(rows, row);
+        let mut selected = Selected::for_build(&BuildAction::LinkOwn(Own::Core), development);
+        register(&mut selected, &plan, false, false, false, ("", ""));
+        for target in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {
+            let archive = selected.ios_plan(development, ("rust", target, "session"), false);
+            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.windows(2)
+                    .any(|pair| pair
+                        == ["--config", "profile.release.package.exact-plan.opt-level=3"]),
+                speed
+            );
+        }
+    }
+}
