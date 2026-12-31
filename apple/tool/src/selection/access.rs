@@ -137,6 +137,7 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
         .iter()
         .filter(|r| r["uikit"]["feature"] == "accessibility")
         .filter(|r| flag.is_none_or(|flag| r["uikit"]["swift_flag"] == flag))
+        .filter(|r| r["name"] != "toolbar" || page_toolbars(plan))
         .flat_map(|r| {
             std::iter::once(&r["name"]).chain(r["aliases"].as_array().into_iter().flatten())
         })
@@ -148,6 +149,15 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .iter()
             .filter(|b| b.is_prop(PropId::AccessibilityRole))
             .any(|b| may_name_role(plan, &b, &names))
+}
+
+/// UIKit owns a placed bar. Only a toolbar in the page needs the group reader.
+pub(crate) fn page_toolbars(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
+            .is_some_and(|binding| may_name_role(plan, &binding, &["toolbar"]))
+            && !super::has_prop(plan, &node, PropId::ToolbarPlacement)
+    })
 }
 
 /// Whether an element can be a toolbar or a grid that the arrow keys move in.

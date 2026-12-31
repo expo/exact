@@ -64,7 +64,7 @@ extension AccessibilityChecks {
         failures.append("Expected \(title), found \(actual)")
       }
     }
-    func move(_ input: String, _ target: String, _ flags: UIKeyModifierFlags = []) {
+    func send(_ input: String, _ flags: UIKeyModifierFlags = []) {
       let commands = host.keyCommands ?? []
       guard let key = commands.first(where: { $0.input == input && $0.modifierFlags == flags }),
         let action = key.action
@@ -72,6 +72,9 @@ extension AccessibilityChecks {
       guard UIApplication.shared.sendAction(action, to: nil, from: key, for: nil) else {
         return failures.append("No responder for \(input)")
       }
+    }
+    func move(_ input: String, _ target: String, _ flags: UIKeyModifierFlags = []) {
+      send(input, flags)
       expect(target)
     }
     func expectLeft(_ left: String, of right: String) {
@@ -122,12 +125,16 @@ extension AccessibilityChecks {
         }
       }
     }
-    func press(_ title: String) {
+    func press(_ title: String, key: String? = nil) {
       readerBeforePress =
         UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject?
       waitingFor = scene.header.revision
       step += 1
-      control(title)?.sendActions(for: .touchUpInside)
+      if let key {
+        send(key)
+      } else {
+        control(title)?.sendActions(for: .touchUpInside)
+      }
       poll()
     }
     switch step {
@@ -163,13 +170,55 @@ extension AccessibilityChecks {
       press("Next")
     case 7:
       expect("Next")
+      if host.gridCommands != nil || control("Next")?.focusGroupIdentifier != nil {
+        failures.append("The toolbar with a key action lost its own Tab order")
+      }
+      let toolbar = scene.all.first { scene.role($0) == .toolbar && scene.name($0) == "Actions" }
+      let actions = toolbar.flatMap { host.accessibleTree($0).first as? NSObject }
+      if actions?.accessibilityLabel != "Actions"
+        || actions?.accessibilityContainerType != .semanticGroup
+        || actions?.isAccessibilityElement != false
+        || actions?.accessibilityElements?.compactMap({ ($0 as? NSObject)?.accessibilityLabel })
+          != ["Lose", "Skip", "Remain"]
+      {
+        failures.append("Expected a named toolbar containing three separate buttons")
+      }
+      guard let first = control("First"), let group = first.focusGroupIdentifier,
+        control("Second")?.focusGroupIdentifier == group,
+        control("Third")?.focusGroupIdentifier == group,
+        control("Top")?.focusGroupIdentifier != group,
+        first.focusGroupPriority.rawValue > UIFocusGroupPriority.ignored.rawValue,
+        first.focusGroupPriority.rawValue < UIFocusGroupPriority.previouslyFocused.rawValue,
+        focus("First")
+      else {
+        failures.append("Expected one Tab group with First below a remembered member in priority")
+        return finish()
+      }
+      expectLeft("Second", of: "First")
+      move(UIKeyCommand.inputLeftArrow, "Second")
+      move(UIKeyCommand.inputRightArrow, "First")
+      move(UIKeyCommand.inputRightArrow, "Third")
+      move(UIKeyCommand.inputUpArrow, "Third")
+      guard focus("Top") else {
+        failures.append("Could not focus Top")
+        return finish()
+      }
+      move(UIKeyCommand.inputUpArrow, "Bottom")
+      move(UIKeyCommand.inputDownArrow, "Top")
+      move(UIKeyCommand.inputDownArrow, "Middle")
+      move(UIKeyCommand.inputLeftArrow, "Middle")
       guard focus("Lose") else {
         failures.append("Could not focus Lose")
         return finish()
       }
-      press("Lose")
+      move(UIKeyCommand.inputEnd, "Remain")
+      move(UIKeyCommand.inputHome, "Lose")
+      press("Lose", key: " ")
     case 8:
       expect("Remain")
+      if control("Remain")?.focusGroupIdentifier != nil || host.gridCommands != nil {
+        failures.append("Kept the Tab stop after the toolbar became a group")
+      }
       priority("1", "3")
       guard focus("1"), let keys = window as? KeyWindow,
         let screen = window.rootViewController as? ScreenController,

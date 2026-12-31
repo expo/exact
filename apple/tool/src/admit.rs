@@ -1064,15 +1064,15 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {
-                Role::Row => {
-                    node.node_type == NodeType::View as u8
-                        && !exact_core_plan::has_press_action(plan, &node)
-                }
-                Role::Toolbar => {
+                Role::Toolbar if selection::has_prop(plan, &node, PropId::ToolbarPlacement) => {
                     last_prop(plan, &node, PropId::ToolbarPlacement)
                         .and_then(|b| single_constant_word(plan, &b))
                         .as_deref()
                         == Some("bottom")
+                }
+                Role::Row | Role::Toolbar => {
+                    node.node_type == NodeType::View as u8
+                        && !exact_core_plan::has_press_action(plan, &node)
                 }
                 Role::Spinbutton if hosts_spinbutton(plan, &node) => true,
                 Role::Combobox | Role::Slider | Role::Spinbutton => native_role == Some(role),

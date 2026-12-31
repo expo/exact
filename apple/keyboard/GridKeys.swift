@@ -8,9 +8,9 @@ private func boundary(_ role: SceneRole) -> Bool {
 }
 
 extension Snapshot {
-  fileprivate func gridOwner(_ id: UInt32) -> UInt32? {
+  fileprivate func keyGroupOwner(_ id: UInt32) -> UInt32? {
     guard let root = focusPath(id).first(where: { boundary(role($0)) }) else { return nil }
-    return role(root) == .grid ? root : nil
+    return role(root) == .grid || role(root).pageToolbar ? root : nil
   }
 }
 
@@ -22,6 +22,7 @@ private struct Member {
 
 /// A listener anywhere in the group takes over the keys and the Tab order.
 private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], supplied: Bool) {
+  let toolbar = scene.role(root).pageToolbar
   var controls: [Member] = []
   var supplied = false
   func visit(_ id: UInt32, row: UInt32?, cell: UInt32?, selected: Bool) {
@@ -41,7 +42,9 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
     }
     let authored: ExactSceneAuthored? = scene.row(id, .authored)
     let chosen = selected || (authored?.state ?? 0) & SceneState.selected != 0
-    if let row, let cell, let stop = scene.controlStop(id) {
+    if toolbar, let stop = scene.controlStop(id) {
+      controls.append(Member(stop: stop, row: root, cell: id, selected: false))
+    } else if let row, let cell, let stop = scene.controlStop(id) {
       controls.append(Member(stop: stop, row: row, cell: cell, selected: chosen))
     }
     for child in scene.children(id) { visit(child, row: row, cell: cell, selected: chosen) }
@@ -56,8 +59,8 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   var roots = Set<UInt32>()
   func retire(_ id: UInt32, _ next: SceneRole?) {
     let old = scene.role(id)
-    guard old != next, old == .grid || old == .row || old == .gridcell,
-      let root = scene.gridOwner(id)
+    guard old != next, old == .grid || old.pageToolbar || old == .row || old == .gridcell,
+      let root = scene.keyGroupOwner(id)
     else { return }
     roots.insert(root)
   }
@@ -76,28 +79,44 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   for id in retired.map(changed.union) ?? changed {
     if let view = host.views[id] as? UIControl,
       view.focusGroupIdentifier?.hasPrefix("exact.") == true,
-      retired?.contains(id) == true || scene.gridOwner(id) == nil
+      retired?.contains(id) == true || scene.keyGroupOwner(id) == nil
     {
       view.focusGroupIdentifier = nil
       view.focusGroupPriority = .ignored
     }
   }
-  for root in ancestors.union(changed) where scene.role(root) == .grid {
+  for root in ancestors.union(changed)
+  where scene.role(root) == .grid || scene.role(root).pageToolbar {
     let (controls, supplied) = members(scene, root)
     let identifier = supplied ? nil : "exact.\(ObjectIdentifier(host)).\(root)"
+    var entering = !supplied && scene.role(root).pageToolbar
     for member in controls {
       guard let view = host.views[member.stop.id] as? UIControl else { continue }
       view.focusGroupIdentifier = identifier
-      view.focusGroupPriority = member.selected && !supplied ? .prioritized : .ignored
+      if entering && view.canBecomeFocused {
+        // Prefer the first authored button even when the row starts on the right.
+        view.focusGroupPriority = UIFocusGroupPriority(
+          rawValue: UIFocusGroupPriority.previouslyFocused.rawValue - 1)
+        entering = false
+      } else {
+        view.focusGroupPriority = member.selected && !supplied ? .prioritized : .ignored
+      }
     }
   }
 }
 
 /// Use the window coordinates of cells, including layout rows with no view of their own.
 @MainActor func focusGrid(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> FocusGroup? {
-  guard let root = scene.gridOwner(id) else { return nil }
+  guard let root = scene.keyGroupOwner(id) else { return nil }
   let (controls, supplied) = members(scene, root)
   guard !supplied, controls.contains(where: { $0.stop.id == id }) else { return nil }
+  if scene.role(root).pageToolbar {
+    let row = controls.compactMap { member -> FocusGroupCell? in
+      guard host.focusView(member.stop, scene) != nil else { return nil }
+      return FocusGroupCell(stops: [member.stop])
+    }
+    return FocusGroup(id: root, grid: false, rows: [row])
+  }
   var group = FocusGroup(id: root, grid: true)
   var row: UInt32?
   var cell: UInt32?
@@ -138,7 +157,7 @@ extension SessionView {
 
   var gridCommands: [UIKeyCommand]? {
     guard let scene = snapshot, let stop = focusedControl(scene),
-      focusGrid(self, scene, stop.id) != nil
+      let group = focusGrid(self, scene, stop.id)
     else { return nil }
     let arrows = [
       UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow,
@@ -151,7 +170,12 @@ extension SessionView {
       key.allowsAutomaticMirroring = false
       return key
     }
-    return (arrows + ends).map { command($0, []) } + ends.map { command($0, .control) }
+    var inputs = arrows + ends
+    if scene.role(group.id).pageToolbar && scene.node(stop.id)?.kind == SceneKind.button.rawValue {
+      inputs += [" ", "\r"]
+    }
+    let keys = inputs.map { command($0, []) }
+    return group.grid ? keys + ends.map { command($0, .control) } : keys
   }
 
   @objc func moveGrid(_ key: UIKeyCommand) {
@@ -167,14 +191,20 @@ extension SessionView {
     }
     let next: FocusStop?
     switch key.input {
-    case UIKeyCommand.inputLeftArrow: next = (runsLeft() ? at.after : at.before).first
-    case UIKeyCommand.inputRightArrow: next = (runsLeft() ? at.before : at.after).first
-    case UIKeyCommand.inputUpArrow: next = at.up.first
-    case UIKeyCommand.inputDownArrow: next = at.down.first
     case UIKeyCommand.inputHome:
       next = key.modifierFlags == .control ? group.stops.first : at.before.last
     case UIKeyCommand.inputEnd:
       next = key.modifierFlags == .control ? group.stops.last : at.after.last
+    case _ where scene.role(group.id).pageToolbar:
+      if key.input == " " || key.input == "\r" {
+        focusView(stop, scene)?.sendActions(for: .touchUpInside)
+        return
+      }
+      next = group.toolbarArrow(scene, key.input, at, runsLeft)
+    case UIKeyCommand.inputLeftArrow: next = (runsLeft() ? at.after : at.before).first
+    case UIKeyCommand.inputRightArrow: next = (runsLeft() ? at.before : at.after).first
+    case UIKeyCommand.inputUpArrow: next = at.up.first
+    case UIKeyCommand.inputDownArrow: next = at.down.first
     default: return
     }
     if let next { focusControl(next) }

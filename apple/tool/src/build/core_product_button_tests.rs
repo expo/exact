@@ -333,6 +333,34 @@ fn only_products_with_keyboard_controls_link_focus_recovery() {
 }
 
 #[test]
+fn only_page_toolbars_link_toolbar_keys() {
+    for (attributes, toolbar, groups, access) in [
+        (r#"role="toolbar""#, true, true, true),
+        (r#"role=(open ? "toolbar" : "group")"#, true, true, true),
+        (
+            r#"role="toolbar" toolbarPlacement="bottom""#,
+            false,
+            false,
+            false,
+        ),
+        (r#"role="group""#, false, false, true),
+        (r#"role="grid""#, false, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state open = false\n  view:\n    row {attributes}:\n      button \"Bold\"\n"
+        )).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_event_fields(&plan, false);
+        let mut files = Vec::new();
+        hooks.link_control_focus(&mut files, &mut String::new(), &mut String::new());
+        let linked = |name: &str| files.iter().any(|path| path.ends_with(name));
+        assert_eq!(linked("GridKeys.swift"), groups, "{attributes}");
+        assert_eq!(linked("ToolbarKeys.swift"), toolbar, "{attributes}");
+        assert_eq!(selection::accessibility(&plan), access, "{attributes}");
+    }
+}
+
+#[test]
 fn resident_hosts_link_date_metrics() {
     let sample = contract::compile(
         r#"component App:
