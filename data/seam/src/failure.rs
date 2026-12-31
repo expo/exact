@@ -10,8 +10,7 @@ use crate::source::DataError;
 /// The closed failure vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureCode {
-    /// A request the source made reached no server: no connection, DNS,
-    /// TLS, a reset (`FailureKind::Network`, the driver's `fail fetch`).
+    /// A resource lost its connection, or a request is proved unsent.
     Offline,
     /// A request's deadline (`exactTimeout`) passed (`FailureKind::Timeout`).
     Timeout,
@@ -27,17 +26,20 @@ pub enum FailureCode {
     /// Anything else: the source's own error, an aborted request, a host
     /// that cannot make it, a module's budget, a seam that cannot carry it.
     Error,
+    /// A write may have reached a server.
+    Unknown,
 }
 
 impl FailureCode {
-    /// Every code, in the grammar's order.
-    pub const ALL: [FailureCode; 6] = [
+    /// Every infrastructure code.
+    pub const ALL: [FailureCode; 7] = [
         FailureCode::Offline,
         FailureCode::Timeout,
         FailureCode::Refused,
         FailureCode::Shape,
         FailureCode::Storage,
         FailureCode::Error,
+        FailureCode::Unknown,
     ];
 
     /// The code's spelling in Contract.
@@ -49,6 +51,7 @@ impl FailureCode {
             FailureCode::Shape => "shape",
             FailureCode::Storage => "storage",
             FailureCode::Error => "error",
+            FailureCode::Unknown => "unknown",
         }
     }
 
@@ -76,7 +79,7 @@ impl FailureCode {
     /// A failed request's code, when the source lets its failure through.
     pub fn of_kind(kind: FailureKind) -> FailureCode {
         match kind {
-            FailureKind::Network => FailureCode::Offline,
+            FailureKind::Network | FailureKind::Unsent => FailureCode::Offline,
             FailureKind::Timeout => FailureCode::Timeout,
             FailureKind::Refused => FailureCode::Refused,
             FailureKind::Unsupported | FailureKind::Aborted | FailureKind::NotFound => {

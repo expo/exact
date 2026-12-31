@@ -8,13 +8,16 @@ pub(super) struct Dialogs {
     open: Vec<Opening>,
     serial: u64,
     /// The dialog that the current press began outside.
-    outside: Option<String>,
+    pub(super) outside: Option<String>,
     /// The dialogs that actions closed since the last frame, by `id`.
     pub(super) closed: Vec<String>,
     /// The box that holds the topmost alert's buttons.
     pub(super) actions: Option<u32>,
     /// While nothing has the focus: where Tab starts.
     start: Option<Spot>,
+    /// The popovers that were last told that they are open, by node and generation.
+    #[cfg(feature = "status-item")]
+    pub(super) popovers: Vec<Mount>,
 }
 
 /// An element that has or had the focus, and its place in the page.

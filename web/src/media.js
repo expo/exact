@@ -75,13 +75,15 @@ function closePicture(el, st, removing = false) {
 
 /*}else{*//*}picture*/
 
-/*picture-command{*/
-function requestPicture(id, key) {
-  focusById(id, key, el => {
+/*picture-request{*/
+function requestPicture(id, key/*media.auto-picture{*/, film) {
+  // A `film` floats by itself, and no action hears of a refusal.
+  const start = /*}else{*/) {
+  focusById(id, key, /*}media.auto-picture*/el => {
     const st = mediaStates.get(el);
     if (!st) return;
     st.requests = (st.requests || 0) + 1;
-    queuePicture(async () => {
+    /*media.auto-picture{*/return /*}else{*//*}media.auto-picture*/queuePicture(async () => {
       try {
         if (el.localName !== 'video' || el.srcObject || !document.pictureInPictureEnabled || typeof el.requestPictureInPicture !== 'function') {
           return pictureError(el, 'NotSupportedError');
@@ -94,15 +96,18 @@ function requestPicture(id, key) {
           await settled;
         }
       } catch (error) {
-        pictureError(el, error?.name);
+        /*media.auto-picture{*/if (!film) /*}else{*//*}media.auto-picture*/pictureError(el, error?.name);
       } finally {
         st.onPicture = null;
         st.requests--;
       }
     });
-  });
+  }/*media.auto-picture{*/;
+  return /*media.film*/;/*}else{*/);/*}media.auto-picture*/
 }
+/*}else{*//*}picture-request*/
 
+/*picture-command{*/
 function exitCurrentPicture() {
   queuePicture(async () => {
     const el = currentPicture();
@@ -111,6 +116,56 @@ function exitCurrentPicture() {
   });
 }
 /*}else{*//*}picture-command*/
+
+/*media.auto-picture{*/
+// When a viewer leaves the page, Chrome hides it, checks its address for up to 0.5 s and then runs
+// the action. It asks only for a page that still sounds, so `mediaLeaving` plays on until then.
+let mediaLeaving, mediaLeaveTimer, mediaFloats = false;
+
+// `asked` is true for the browser's own button, which takes any video.
+function mediaToFloat(asked) {
+  const videos = [...r.querySelectorAll('video')].filter(el => {
+    const st = mediaStates.get(el);
+    if (!st || st.retired || el.disablePictureInPicture || el.closest('[inert],[hidden],[data-route-top="false"]')) return false;
+    if (asked) return true;
+    const box = el.getBoundingClientRect();
+    return st.props.auto && !el.paused && !el.muted && el.volume > 0
+      && box.width > 0 && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+  });
+  return videos.filter(el => !el.paused).pop() ?? videos.pop();
+}
+
+function mediaEnter(details) {
+  const el = mediaToFloat(details?.enterPictureInPictureReason === 'useraction');
+  if (!el || el === currentPicture()) return;
+  clearTimeout(mediaLeaveTimer);
+  mediaLeaving = el;
+  requestPicture(null, null, el).then(() => {
+    mediaLeaving = null;
+    mediaSyncAll();
+  });
+}
+
+function mediaLeave() {
+  clearTimeout(mediaLeaveTimer);
+  mediaLeaving = mediaHidden && mediaFloats && !currentPicture() ? mediaToFloat() : null;
+  if (mediaLeaving) mediaLeaveTimer = setTimeout(() => {
+    mediaLeaving = null;
+    mediaSyncAll();
+  }, 1000);
+}
+
+function mediaOffer() {
+  const wanted = [...mediaStates].some(([el, st]) => st.props.auto && !st.retired && !el.disablePictureInPicture);
+  if (wanted === mediaFloats) return;
+  try {
+    navigator.mediaSession.setActionHandler('enterpictureinpicture', wanted ? mediaEnter : null);
+    mediaFloats = wanted;
+  } catch {
+    // The browser has no such action.
+  }
+}
+/*}else{*//*}media.auto-picture*/
 
 /*media.seek{*/
 // Moves a player each time an action asks. One without metadata moves when it has them.
@@ -160,7 +215,7 @@ function mediaShow(el, st) {
 /*}else{*//*}media.session*/
 
 function mediaInactive(el) {
-  return mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*//*media.background{*/ && !mediaContinues(el)/*}else{*//*}media.background*/ || !el.isConnected || !!el.closest('[inert],[hidden],[data-route-top="false"]');
+  return mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*//*media.auto-picture{*/ && el !== mediaLeaving/*}else{*//*}media.auto-picture*//*media.background{*/ && !mediaContinues(el)/*}else{*//*}media.background*/ || !el.isConnected || !!el.closest('[inert],[hidden],[data-route-top="false"]');
 }
 
 function mediaEmitError(el, code) {
@@ -231,6 +286,7 @@ function mediaPart(el, st, props, srcChanged) {
 }
 
 function mediaGo(el, st) {
+  /*media.cuts{*/if (st.cuts && st.over) mediaCut(st, 0);/*}else{*//*}media.cuts*/
   st.over = 0;
   st.seek = st.part[0];
   if (el.readyState) st.onMeta();
@@ -238,13 +294,19 @@ function mediaGo(el, st) {
 
 function mediaNext(el, st) {
   const end = st.part[1];
-  [st.part, st.next] = [st.next];
-  if (Math.abs(st.part[0] - end) > 0.001) mediaGo(el, st);
+  /*media.cuts{*/if (st.cuts) mediaCut(st, st.at + 1);
+  else /*}else{*//*}media.cuts*/[st.part, st.next] = [st.next];
+  if (Math.abs(st.part[0] - end) > 0.001) /*media.cuts{*/{
+    st.own = st.part[0];
+    mediaGo(el, st);
+  }
+  /*}else{*/mediaGo(el, st);/*}media.cuts*/
 }
 
 // A move to a time in the next part starts that part at once.
 function mediaWithin(el, st, time) {
-  if (st.next && time >= st.next[0] && time < st.next[1]) [st.part, st.next] = [st.next];
+  /*media.cuts{*/if (st.cuts) mediaCut(st, mediaCutAt(st, time));
+  else /*}else{*//*}media.cuts*/if (st.next && time >= st.next[0] && time < st.next[1]) [st.part, st.next] = [st.next];
   const [start, end] = st.part;
   // As at the end of a file, Play then starts the part again.
   st.over = el.paused && time >= end ? end - 0.001 : 0;
@@ -277,7 +339,7 @@ function mediaWatch(el, st) {
     const [start, end] = st.part, { duration } = el;
     // This frame is the last one if the next has no place in the part. The browser itself ends or
     // repeats a part that ends with the file.
-    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && start)) mediaEnd(el, st, time);
+    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && start)/*media.cuts{*/ && !st.player?.turns(time)/*}else{*//*}media.cuts*/) mediaEnd(el, st, time);
   };
   // A browser that rounds its times can report the start of the part up to 0.1 s early.
   const outside = time => time < st.part[0] - 0.2 || time >= st.part[1];
@@ -342,11 +404,15 @@ function mediaState(el) {
       if (st.retired || st.seek === undefined) return;
       const target = st.seek;
       st.seek = undefined;
+      /*media.cuts{*/
+      st.hush = target === st.own;
+      st.own = undefined;
+      /*}else{*//*}media.cuts*/
       mediaSet(el, 'currentTime', /*media.part{*/st.part ? mediaWithin(el, st, target) : /*}else{*//*}media.part*/target);
     };
     el.addEventListener('loadedmetadata', st.onMeta);
     mediaStates.set(el, st);
-    /*media.part{*/if (el.localName === 'video') mediaWatch(el, st);/*}else{*//*}media.part*/
+    /*media.part{*/if (el.localName === 'video') mediaWatch(el, st);/*media.cuts{*/else if (el.localName === 'exact-video') st.player = mediaTurns(el, st);/*}else{*//*}media.cuts*//*}else{*//*}media.part*/
     /*media.listed{*/
     // The browser tells each file that does not play, and not the player that none is left.
     el.addEventListener('error', e => {
@@ -371,6 +437,7 @@ function mediaState(el) {
       mediaVisibilityHooked = true;
       document.addEventListener('visibilitychange', () => {
         mediaHidden = document.visibilityState === 'hidden';
+        /*media.auto-picture{*/mediaLeave();/*}else{*//*}media.auto-picture*/
         mediaSyncAll();
       });
     }
@@ -436,7 +503,7 @@ function mediaSyncPlayback(el, st) {
     if (resume) mediaPlay(el, st);
     return;
   }
-  const paused = !!props.paused || props.src === '' || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
+  const paused = !!props.paused || props.src === ''/*media.cuts{*/ || st.player && !st.cuts/*}else{*//*}media.cuts*/ || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
     /*media.early{*/
@@ -534,7 +601,8 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
   }
   /*}else{*//*}media.times*/
   /*media.part{*/
-  if (st.part || 'startTime' in props || 'endTime' in props) mediaPart(el, st, props, srcChanged);
+  /*media.cuts{*/if ('cuts' in props) mediaCuts(el, st, props, srcChanged);
+  else /*}else{*//*}media.cuts*/if (st.part || 'startTime' in props || 'endTime' in props) mediaPart(el, st, props, srcChanged);
   /*}else{*//*}media.part*/
   const timeChanged = changed('currentTime');
   if (timeChanged || srcChanged && props.currentTime != null) {
@@ -561,6 +629,7 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
   /*}else{*//*}media.early*/
   st.applied = { ...props };
   /*media.session{*/mediaShow(el, st);/*}else{*//*}media.session*/
+  /*media.auto-picture{*/mediaOffer();/*}else{*//*}media.auto-picture*/
 }
 
 function mediaSyncAll() {
@@ -578,6 +647,7 @@ function mediaUnmount(node) {
   // A closing picture keeps its entry until the browser returns the window.
   if (st/*picture{*/ && !st.retired/*}else{*//*}picture*/) {
     st.retired = true;
+    /*media.auto-picture{*/mediaOffer();/*}else{*//*}media.auto-picture*/
     /*media.session{*/
     if (node === mediaShown) {
       mediaShown = null;

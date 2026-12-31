@@ -4,6 +4,7 @@ use crate::{
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
     rules::{LINE_THROUGH, Place, UNDERLINE, rules},
+    run_boxes::run_boxes,
     runs,
     wash::wash,
 };
@@ -978,6 +979,10 @@ fn draw(
     if unread.is_some() {
         return Ok(());
     }
+    let corner = [rectangle.0, rectangle.1];
+    if let Some(decor) = decor {
+        run_boxes(&decor.runs, corner, group, manner, (out, changes));
+    }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
         let at = out.items.len();
@@ -1079,7 +1084,6 @@ fn draw(
         };
     };
     let colour = colour.unwrap_or(INK);
-    let corner = [rectangle.0, rectangle.1];
     let name = (keeps && looks().next().is_none())
         .then(|| {
             let how = (scale, scheme);
@@ -1250,7 +1254,7 @@ fn images(
 }
 
 /// The background of a box and its border, and what `looks` change of them.
-fn fills<'a>(
+pub(crate) fn fills<'a>(
     rectangle: exact_painted::Frame,
     paint: &Paint,
     (patterns, decor, group): (u32, Option<&exact_painted::Decor>, u32),

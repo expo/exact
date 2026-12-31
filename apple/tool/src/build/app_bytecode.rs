@@ -85,7 +85,7 @@ pub fn resolve(
     development: bool,
     resident: bool,
 ) -> Result<Option<Vec<u8>>, String> {
-    resolve_for_host(dir, plan, map, development, resident, false)
+    resolve_for_host(dir, plan, map, development, resident, false, "ios")
 }
 
 /// The calls left for app.ts or its bytecode after compiled app code has answered its own.
@@ -102,9 +102,10 @@ pub(super) fn resolve_for_host(
     development: bool,
     resident: bool,
     host_answers: bool,
+    target: &str,
 ) -> Result<Option<Vec<u8>>, String> {
     // Only an account collection can supply app sources on iOS.
-    let store = exact_js_ts_build::secret_store("ios", map.collection_source().is_some());
+    let store = exact_js_ts_build::secret_store(target, map.collection_source().is_some());
     let sidecar = dir.join("app.ibc");
     let own = if resident {
         Vec::new()
@@ -130,6 +131,11 @@ pub(super) fn resolve_for_host(
         let expected =
             remaining_sources(declarations.widget_sources.as_ref().unwrap_or(plan), &own);
         let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+        let env = if target == "ios" {
+            env.with_system_locale()
+        } else {
+            env
+        };
         let reserved = reserved()?;
         let direct_surface = if super::app_code::file(dir).is_some() {
             let inspected = super::app_code::direct::inspect(dir)?;

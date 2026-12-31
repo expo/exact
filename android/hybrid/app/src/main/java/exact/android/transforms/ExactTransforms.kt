@@ -145,8 +145,8 @@ internal class ExactTransforms {
 
     fun hasTransform(id: Int): Boolean = hasAuthoredTransform(id) || sticky?.containsKey(id) == true
 
-    fun addStickyTo(ids: MutableSet<Int>) {
-        sticky?.let { ids.addAll(it.keys) }
+    fun forEachSticky(visit: (Int) -> Unit) {
+        sticky?.keys?.forEach(visit)
     }
 
     fun dx(node: SceneNode): Float {

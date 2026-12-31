@@ -29,6 +29,7 @@ pub(in crate::inline) fn visit_inputs(
         .chain(root.derives.iter().map(|d| d.name.as_str()))
         .collect();
     let mut inputs = Vec::new();
+    let mut earlier = BTreeSet::new();
     'request: for (resource, r) in root.resources.iter().enumerate() {
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
@@ -50,10 +51,15 @@ pub(in crate::inline) fn visit_inputs(
                 }
             };
             let Some(&slot) = slots.get(name.as_str()) else {
-                if visits.contains_key(&name)
-                    || (before.is_some() && settled.contains(name.as_str()))
-                {
+                if before.is_some() && settled.contains(name.as_str()) {
                     errors.push(refuse("before its input state initializes"));
+                    continue 'request;
+                }
+                if let Some((source, _)) = visits.get(&name) {
+                    if source == owner && earlier.contains(name.as_str()) {
+                        continue;
+                    }
+                    errors.push(refuse("unless it is an earlier resource of this visit"));
                     continue 'request;
                 }
                 if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
@@ -79,6 +85,7 @@ pub(in crate::inline) fn visit_inputs(
                 pending.extend(init.into_iter().map(|id| (id, Some(slot))));
             }
         }
+        earlier.insert(r.name.as_str());
         inputs.extend(
             required
                 .into_iter()
@@ -88,14 +95,14 @@ pub(in crate::inline) fn visit_inputs(
     inputs
 }
 
-/// List of all active `Entry` visits currently on route `route_name`.
+/// List of all active `Entry` visits currently on one of the routes `names`, which share an arm.
 /// When `file` declares settled route guards, returns `[]` while `@route_hold` is true
 /// so lifted visit-owned `resources.each` fire 0 protected requests during `Hold`
 /// (`LLP 1212.001` D2).
 pub(in crate::inline) fn route_visits_expr(
     file: &File,
     routes: &RoutesDecl,
-    route_name: &str,
+    names: &[String],
     span: Span,
 ) -> Expr {
     let tabbed = routes.rows.iter().any(|r| r.tab);
@@ -130,16 +137,10 @@ pub(in crate::inline) fn route_visits_expr(
             span,
         )
     };
-    let name_eq = Expr::Binary(
-        BinOp::Eq,
-        Box::new(Expr::Member(
-            Box::new(Expr::Ident("@re".into(), span)),
-            "name".into(),
-            span,
-        )),
-        Box::new(Expr::Str(route_name.into(), span)),
-        span,
-    );
+    let rows: Vec<_> = (routes.rows.iter())
+        .filter(|row| names.contains(&row.name))
+        .collect();
+    let name_eq = visits_any("@re", &rows, span);
     let pred = if settled_guards {
         Expr::Binary(
             BinOp::And,
@@ -150,8 +151,8 @@ pub(in crate::inline) fn route_visits_expr(
     } else {
         name_eq
     };
-    let row = routes.rows.iter().find(|row| row.name == route_name);
-    let pred = match row.and_then(|row| not_refused(file, routes, row, "@re")) {
+    // Routes that share an arm share their guards.
+    let pred = match not_refused(file, routes, rows[0], "@re") {
         Some(asked) => Expr::Binary(BinOp::And, Box::new(pred), Box::new(asked), span),
         None => pred,
     };
@@ -196,7 +197,7 @@ pub(in crate::inline) fn route_resource_lookup_expr(
     let eq_id = Expr::Binary(
         BinOp::Eq,
         Box::new(Expr::Member(
-            Box::new(Expr::Ident("@rv".into(), span)),
+            Box::new(Expr::Ident("@candidate".into(), span)),
             "id".into(),
             span,
         )),
@@ -208,7 +209,7 @@ pub(in crate::inline) fn route_resource_lookup_expr(
         vec![
             visits.clone(),
             Expr::Arrow {
-                params: vec!["@rv".into(), "@ri".into()],
+                params: vec!["@candidate".into(), "@ri".into()],
                 body: Box::new(Expr::Ternary(
                     Box::new(eq_id),
                     Box::new(some_list),
@@ -240,16 +241,38 @@ pub(in crate::inline) fn zero_expr_for_type(
     span: Span,
 ) -> Expr {
     let mut visiting = BTreeSet::new();
-    let overrides: Vec<&Expr> = placeholder
+    let overrides = placeholder
         .filter(|p| p.source == "empty")
-        .map(|p| p.args.iter().collect())
+        .map(|p| p.args.as_slice())
         .unwrap_or_default();
-    build_zero_expr(ty, &overrides, file, span, &mut visiting)
+    build_zero_expr(ty, overrides, file, span, &mut visiting)
+}
+
+// A lookup needs a value expression. Only a resource declaration can call `empty`.
+fn field_value(ty: &TypeExpr, value: &Expr, file: &File, visiting: &mut BTreeSet<String>) -> Expr {
+    match (ty, value) {
+        (_, Expr::Call(name, args, at)) if name == "empty" => {
+            build_zero_expr(ty, args, file, *at, visiting)
+        }
+        (TypeExpr::Option(inner, _), Expr::Some(v, at)) => {
+            Expr::Some(Box::new(field_value(inner, v, file, visiting)), *at)
+        }
+        (TypeExpr::List(inner, _) | TypeExpr::BoundedList(inner, ..), Expr::List(items, at)) => {
+            Expr::List(
+                items
+                    .iter()
+                    .map(|v| field_value(inner, v, file, visiting))
+                    .collect(),
+                *at,
+            )
+        }
+        _ => value.clone(),
+    }
 }
 
 fn build_zero_expr(
     ty: &TypeExpr,
-    overrides: &[&Expr],
+    overrides: &[Expr],
     file: &File,
     span: Span,
     visiting: &mut BTreeSet<String>,
@@ -267,7 +290,9 @@ fn build_zero_expr(
                     let mut args = Vec::with_capacity(shape.fields.len());
                     for field in &shape.fields {
                         let override_val = overrides.iter().find_map(|a| match a {
-                            Expr::NamedArg(n, v, _) if n == &field.name => Some((**v).clone()),
+                            Expr::NamedArg(n, v, _) if n == &field.name => {
+                                Some(field_value(&field.ty, v, file, visiting))
+                            }
                             _ => None,
                         });
                         let val = override_val.unwrap_or_else(|| {

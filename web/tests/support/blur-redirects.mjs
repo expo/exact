@@ -243,8 +243,8 @@ export function blurRedirectTests(page,once){
     const send=fetch;
     window.fetch=(...args)=>{send(...args);throw new TypeError('draft offline')};
    `,"[editState(),get('failure')?.textContent,navigation.canGoForward]");
-   expect(await run('back')).toEqual([accepted('replaceState'),'offline',true]);
-   expect(await run('push')).toEqual([accepted('pushState'),'offline',false]);
+   expect(await run('back')).toEqual([accepted('replaceState'),'unknown',true]);
+   expect(await run('push')).toEqual([accepted('pushState'),'unknown',false]);
    const lost=await run('back',s=>once(s,'catch(error){queueMicrotask(','catch(error){throw error;queueMicrotask('));
    expect(lost).toEqual([[nativeEdit,'/other','/detail','initial','initial',false,
     [['replaceState','/other','fresh',false]],[['/other','fresh']],[]],'none',true]);

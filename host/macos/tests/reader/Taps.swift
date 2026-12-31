@@ -6,6 +6,8 @@ struct ReaderTaps {
   @MainActor static func main() {
     NSApplication.shared.setActivationPolicy(.prohibited)
     Task {
+      await check(scripted: false, all: true)
+      await check(scripted: true, all: true)
       await check(scripted: false)
       await check(scripted: true)
       exit(0)
@@ -13,15 +15,26 @@ struct ReaderTaps {
     NSApplication.shared.run()
   }
 
-  @MainActor static func check(scripted: Bool) async {
+  @MainActor static func check(scripted: Bool, all: Bool = false) async {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [],
       backing: .buffered, defer: true)
     let reader = ExactWebViewReader(frame: window.contentView!.bounds)
     window.contentView!.addSubview(reader)
+    window.setFrameOrigin(NSPoint(x: -20000, y: 0))
     window.orderFrontRegardless()
-    let html = try! Data(
+    defer { window.orderOut(nil) }
+    var html = try! Data(
       contentsOf: URL(fileURLWithPath: "../../apple/tool/tests/reader/taps.html"))
+    let path = scripted ? "script" : "refresh"
+    if all {
+      let attempt =
+        scripted
+        ? "<script>onload=()=>setTimeout(()=>location='https://example.com/script')</script>"
+        : "<meta http-equiv='refresh' content='0;url=https://example.com/refresh'>"
+      let body = String(decoding: html, as: UTF8.self).components(separatedBy: "<script>")[0]
+      html = Data((attempt + body).utf8)
+    }
     var loads = 0
     var reports: [String] = []
     let receive: @MainActor (String?) -> Bool = { _ in true }
@@ -39,6 +52,7 @@ struct ReaderTaps {
           scripted
           ? ReaderTapGate(localPolicy: policy, height: height)
           : ReaderLinkGate(localPolicy: policy, height: height)
+        gate.reportsAll = all
         gate.report = { _, url in
           reports.append(url)
           return true
@@ -65,8 +79,13 @@ struct ReaderTaps {
             pressure: 1)!)
       }
     }
+    if all {
+      await expect(path) { !reports.isEmpty }
+      precondition(reports == ["automatic\nhttps://example.com/" + path], "\(reports)")
+      reports.removeAll()
+    }
     precondition(reports.isEmpty, "script on load: \(reports)")
-    if scripted {
+    if scripted && !all {
       click(90)
       await expect("delayed click") {
         let text = try? await web.evaluateJavaScript("document.querySelector('button').textContent")
@@ -85,7 +104,7 @@ struct ReaderTaps {
     await expect("pressed link") { !reports.isEmpty }
     precondition(reports == ["https://example.com/notes"] && loads == 1)
     precondition(web.url?.absoluteString == (scripted ? "exact:document" : "about:blank"))
-    guard scripted else {
+    guard scripted && !all else {
       weak var previous: WKNavigationDelegate?
       previous = web.navigationDelegate
       reader.detach()

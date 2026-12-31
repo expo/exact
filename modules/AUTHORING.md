@@ -2653,8 +2653,12 @@ and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
 authorizing the group for each App ID, including for Developer ID distribution.
-If `host.macos.widgetBundle` shares a `group.` identifier, build with
-`--unsigned` and sign the widget and app externally with separate profiles.
+If `host.macos.widgetBundle` shares a `group.` identifier, build a direct
+release with `--release --sign-identity <identity>` and pass
+`--provisioning-profile` twice, once for the app and once for
+`<bundle-id>.widgets`. See
+[Your own WidgetKit extension](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
+for the command. To sign both bundles yourself, use `--release --unsigned`.
 To share a group without a profile grant, use your Team ID in place of `group` in
 both strings, such as `ABC1234567.org.example.shared` and
 `group:ABC1234567.org.example.shared/`. Sign both apps with the same team.
@@ -4206,6 +4210,75 @@ export function implementation() {
 }
 ```
 
+#### Add a stream
+
+A module with a `stream` can run in Rust on the web too. The provider has no
+threads there, so it sends only while one of its calls runs: from the function
+that opens the stream, or from a later call through a `Sender` that it kept. The
+page gets the values when that call returns. This module counts, and tells each
+reader the new total:
+
+```text
+module:
+  stream total: number latest-value
+  async add(count: number) -> number
+```
+
+```rust
+use super::api::{AddArgs, Context, Operations, Sender, TotalArgs};
+
+#[derive(Default)]
+pub struct Provider {
+    total: f64,
+    readers: Vec<Sender<f64>>,
+}
+
+impl Operations for Provider {
+    fn total(&mut self, _: &Context, _: TotalArgs, sender: Sender<f64>) -> Result<(), String> {
+        sender.send(self.total)?;
+        self.readers.push(sender);
+        Ok(())
+    }
+
+    fn add(&mut self, _: &Context, args: AddArgs) -> Result<f64, String> {
+        self.total += args.count;
+        // `send` fails once the page has closed the stream.
+        self.readers.retain(|sender| sender.send(self.total).is_ok());
+        Ok(self.total)
+    }
+}
+```
+
+`send` never waits on the web. A `lossless` stream keeps all its values in the
+module's memory until the call returns. Leave room within the 256 MiB limit
+to encode them. If the module runs out of memory or a close hook panics,
+the call fails with `provider panicked` and open streams end with `provider retired`.
+
+If the values come from the browser, such as from a WebSocket, send them from the
+script and let Rust answer the other calls. For a module that also declares
+`read parse(text: string) -> string`:
+
+```ts
+import { implementation as rust } from "exact:rust";
+
+export function implementation() {
+  const module = rust();
+  return {
+    ...module,
+    async *lines({ room }, { signal }) {
+      const reply = await fetch("https://rooms.example/" + room, { signal });
+      const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let part; !(part = await reader.read()).done; ) {
+        yield await module.parse({ text: part.value }, { signal });
+      }
+    },
+  };
+}
+```
+
+The provider in Rust still needs a `lines` function, because the same source
+runs on every host. The page does not call it here.
+
 ### Decode pictures on the web
 
 A module can read a picture format that the browser cannot, such as HEIC outside
@@ -4361,8 +4434,6 @@ script without Rust.
   alone. The console gets the text of the panic.
 - A crate must not import JavaScript. The build names such an import.
 - The decoder cannot start a thread or read a clock.
-- A module with a `stream` cannot use this import. Put the decoder into a module of
-  its own.
 
 ### Answer while other calls run
 
@@ -4397,7 +4468,8 @@ cannot use `context.later`. Send values through its `Sender` instead.
 ### Send a stream from Rust
 
 On iOS, macOS, Android, Linux and Windows, a provider in `rust/` can keep one
-connection open and send what arrives to the page. Each subscription gets its
+connection open and send what arrives to the page. On the web it has no
+connection or thread, but [its calls can send](#add-a-stream). Each subscription gets its
 own sender. When a screen leaves, use that sender’s `on_close` hook to cancel
 the subscription while other screens keep using the connection.
 

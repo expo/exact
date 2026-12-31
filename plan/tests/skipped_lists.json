@@ -1,0 +1,463 @@
+{
+ "_comment": "LLP 1016.005 D6. Each decoder reads `answer` as it reads `kept`, or refuses it where that is null, and writes `warnings`. A `why` of null differs between decoders.",
+ "contract": "type Image = { uri: string }\ntype Post = { id: string, kind: enum<\"text\", \"image\">, score: number, embed: Image?, tags: string[3] skip invalid, labels: string[3] }\ntype Page = { cursor: string?, feed: Post[4] skip invalid }\nsource page() -> Page:\n  url \"https://a.test/page\"\nsource posts() -> Post[] skip invalid:\n  url \"https://a.test/posts\"\ncomponent App:\n  resource page = page() as shape Page\n  resource posts = posts() as shape Post[]\n  view:\n    text \"{page.feed.length} {posts.length}\"\n",
+ "cases": [
+  {
+   "name": "a good answer",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":\"a\"},\"tags\":[],\"labels\":[]},{\"id\":\"c\",\"kind\":\"text\",\"score\":0.30000000000000004,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":\"a\"},\"tags\":[],\"labels\":[]},{\"id\":\"c\",\"kind\":\"text\",\"score\":0.30000000000000004,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": []
+  },
+  {
+   "name": "a bad item first",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":\"a\"},\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":\"a\"},\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 3,
+     "first": 0,
+     "path": [
+      "embed",
+      "uri"
+     ],
+     "why": "expected a string, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a bad item in the middle",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]},{\"id\":\"c\",\"kind\":\"text\",\"score\":0.30000000000000004,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"c\",\"kind\":\"text\",\"score\":0.30000000000000004,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 3,
+     "first": 1,
+     "path": [
+      "embed",
+      "uri"
+     ],
+     "why": "expected a string, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a bad item last",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":\"a\"},\"tags\":[],\"labels\":[]},{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":\"a\"},\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 3,
+     "first": 2,
+     "path": [
+      "embed",
+      "uri"
+     ],
+     "why": "expected a string, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "two bad items name the first",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]},{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 2,
+     "of": 3,
+     "first": 1,
+     "path": [
+      "embed",
+      "uri"
+     ],
+     "why": "expected a string, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a bad item alone",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 1,
+     "first": 0,
+     "path": [
+      "embed",
+      "uri"
+     ],
+     "why": "expected a string, got null",
+     "every": true
+    }
+   ]
+  },
+  {
+   "name": "every item bad",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]},{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 2,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "embed",
+      "uri"
+     ],
+     "why": "expected a string, got null",
+     "every": true
+    }
+   ]
+  },
+  {
+   "name": "null as an item",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},null]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 1,
+     "path": [],
+     "why": "expected an object, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a missing field",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\"},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [],
+     "why": "field `kind` is missing",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "an unknown enum member",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"video\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "kind"
+     ],
+     "why": null,
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a marked list in a marked list",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"t\",1,\"u\"],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":\"a\"},\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"t\",\"u\"],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":\"a\"},\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Post.tags",
+     "left_out": 1,
+     "of": 3,
+     "first": 1,
+     "path": [],
+     "why": "expected a string, got a number",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "copies of a marked list count together",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"t\",1],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[2,\"u\",\"v\"],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"t\"],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"u\",\"v\"],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Post.tags",
+     "left_out": 2,
+     "of": 5,
+     "first": 1,
+     "path": [],
+     "why": "expected a string, got a number",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "an unmarked list fails its item",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[\"t\",1]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "labels"
+     ],
+     "why": null,
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a marked list that is no list fails its item",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":{},\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "tags"
+     ],
+     "why": null,
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a marked list that is no list at the top",
+   "source": "page",
+   "answer": "{\"cursor\":null,\"feed\":{}}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "a bad field beside the list",
+   "source": "page",
+   "answer": "{\"cursor\":1,\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "too many items in an item",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[\"1\",\"2\",\"3\",\"4\"]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "a full marked list with a bad item",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},null,{\"id\":\"c\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"c\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 4,
+     "first": 2,
+     "path": [],
+     "why": "expected an object, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "too many items in a marked list, one of them bad",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},null,{\"id\":\"c\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "too many items in a marked list in an item, one of them bad",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"1\",2,\"3\",\"4\"],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "too many items in an unmarked list in an item, one of them bad",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[\"1\",2,\"3\",\"4\"]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "a bad field before a list with too many items",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"video\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[\"1\",\"2\",\"3\",\"4\"]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "kind"
+     ],
+     "why": null,
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "the answer itself is a marked list",
+   "source": "posts",
+   "answer": "[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]}]",
+   "kept": "[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]",
+   "warnings": [
+    {
+     "list": "posts",
+     "left_out": 1,
+     "of": 2,
+     "first": 1,
+     "path": [
+      "embed",
+      "uri"
+     ],
+     "why": "expected a string, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "spaces and escapes stay",
+   "source": "page",
+   "answer": " { \"feed\" : [ {\"id\":\"é\\u0022]\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]} ,\n null ] , \"cursor\" : \"n\" } ",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"é\\u0022]\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 1,
+     "path": [],
+     "why": "expected an object, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a secret in a bad value",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":\"hunter2\",\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "score"
+     ],
+     "why": "expected a number, got a string",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a marked list after the bad field is not read",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"tags\":[1],\"id\":\"x\",\"kind\":\"video\",\"score\":1,\"embed\":null,\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "kind"
+     ],
+     "why": null,
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a marked list before the bad field counts",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"t\",1],\"labels\":[1]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "labels"
+     ],
+     "why": null,
+     "every": false
+    },
+    {
+     "list": "Post.tags",
+     "left_out": 1,
+     "of": 2,
+     "first": 1,
+     "path": [],
+     "why": "expected a string, got a number",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a repeated name keeps its last value",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[null,1,2],\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},null]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 1,
+     "path": [],
+     "why": "expected an object, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "a malformed body after a bad item",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":{\"uri\":null},\"tags\":[],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]",
+   "kept": null,
+   "warnings": []
+  }
+ ]
+}

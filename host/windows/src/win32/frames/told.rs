@@ -161,15 +161,10 @@ impl Open {
         }
     }
 
-    /// A link or submission that the window has already refused.
-    pub(super) unsafe fn presses(&self, uri: String, forms: Option<Forms>) {
-        let Some(forms) = forms else { return };
-        if uri.starts_with("https://") || uri.starts_with("http://") {
-            self.tell(
-                Navigate,
-                forms.sent(&uri).unwrap_or(uri),
-                Default::default(),
-            );
+    /// A step that the document cannot take. Only a press can open a new window.
+    pub(super) unsafe fn attempted(&self, uri: String, forms: Option<Forms>, pressed: bool) {
+        if let Some(to) = forms.and_then(|f| f.navigation(uri, pressed, self.asks())) {
+            self.tell(Navigate, to, Default::default());
         }
     }
 

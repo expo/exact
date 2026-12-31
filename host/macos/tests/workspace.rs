@@ -528,6 +528,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 || line.contains("func macDrawsBoxAlone(")
                 || line.contains("func addMacParagraphs(")
                 || line.contains("func mountedMacView(")
+                || line.contains("func macChildViews(")
                 || line.contains("func macAudioView(")
                 || line.contains("func retireMacAudio(")
                 || line.contains("func configureMacAudio(")

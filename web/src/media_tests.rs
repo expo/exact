@@ -247,6 +247,74 @@ fn a_folder_input_reports_a_folder_with_too_many_files() {
 }
 
 #[test]
+fn only_a_video_with_cuts_has_the_script_and_the_box_for_them() {
+    let page = |source: &str, video: &str, extra: &str| {
+        let work = tempfile::tempdir().unwrap();
+        let app = work.path().join("app");
+        std::fs::create_dir_all(app.join("assets")).unwrap();
+        std::fs::write(app.join("assets/clip.mp4"), b"video").unwrap();
+        let source = format!("component App:\n  action enter:\n    requestPictureInPicture(\"clip\")\n  view:\n    column:\n      video {source} id=\"clip\" muted=true {video}\n{extra}");
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        let manifest = r#"{"app":{"id":"dev.exact.clip","name":"Clip"}}"#;
+        std::fs::write(app.join("app.json"), manifest).unwrap();
+        let out = work.path().join("out");
+        let result = crate::build(&crate::tests::options(&app, &out));
+        if result.exit_code != 0 {
+            return Err(format!("{:?}", result.findings));
+        }
+        Ok(std::fs::read_to_string(out.join("index.html")).unwrap())
+    };
+    let cuts = "-exact-video-cuts=\"0:1,2:3\"";
+    let file = "\"assets/clip.mp4\"";
+    let html = page(file, cuts, "").unwrap();
+    assert!(
+        html.contains("<exact-video ") && html.contains("mediaTurns"),
+        "{html}"
+    );
+    let html = page(file, "startTime=1 endTime=2", "").unwrap();
+    assert!(
+        !html.contains("exact-video") && !html.contains("Turns"),
+        "{html}"
+    );
+    let refused = page(file, cuts, "      button \"Float\" press=enter\n").unwrap_err();
+    assert!(refused.contains("without `-exact-video-cuts`"), "{refused}");
+    let auto = format!("{cuts} canStartPictureInPictureAutomaticallyFromInline=true");
+    let refused = page(file, &auto, "").unwrap_err();
+    assert!(refused.contains("without `-exact-video-cuts`"), "{refused}");
+    let listed = page("", cuts, "        source src=\"assets/clip.mp4\"\n").unwrap_err();
+    assert!(listed.contains("Name one file in `src`"), "{listed}");
+}
+
+#[test]
+fn only_a_video_that_floats_by_itself_has_the_script_for_it() {
+    let page = |player: &str| {
+        let source = format!("component App:\n  action start:\n    requestPictureInPicture(\"clip\")\n  view:\n    column:\n      {player}\n      video \"https://example.com/b.mp4\" id=\"clip\"\n      button \"Float\" press=start\n");
+        let manifest = r#"{"app":{"id":"dev.exact.clip","name":"Clip"}}"#;
+        let (dir, result) = crate::tests::build_app(manifest, &source, false);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html"));
+        (html.unwrap_or_default(), format!("{:?}", result.findings))
+    };
+    let auto = "canStartPictureInPictureAutomaticallyFromInline";
+    let video = r#"video "https://example.com/a.mp4""#;
+    let (without, findings) = page(video);
+    assert!(without.contains("requestPictureInPicture"), "{findings}");
+    for part in ["mediaLeav", "mediaOffer", "setActionHandler", "automatic"] {
+        assert!(!without.contains(part), "{part}: {without}");
+    }
+    assert_eq!(page(&format!("{video} {auto}=false")).0, without);
+    let (with, findings) = page(&format!("{video} {auto}=true"));
+    assert!(
+        with.contains("setActionHandler('enterpictureinpicture'"),
+        "{findings}"
+    );
+    let (_, findings) = page(&format!("audio \"https://example.com/a.mp3\" {auto}=true"));
+    assert!(
+        findings.contains(&format!("Use {auto} on a video with a URL source")),
+        "{findings}"
+    );
+}
+
+#[test]
 fn media_refuses_javascript_and_data_src_urls() {
     for bad in [
         "javascript:alert(1)",

@@ -1,0 +1,11 @@
+--- a/plan/observe/src/persist.rs
++++ b/plan/observe/src/persist.rs
+@@ -294,7 +294,7 @@
+         }
+         Ok(())
+     }
+-    for (reader, writer, rollback) in [(candidate, recovery, false), (recovery, candidate, true)] {
++    for (reader, writer, rollback) in [(candidate, recovery, false)] {
+         for slot in reader
+             .slots
+             .iter()

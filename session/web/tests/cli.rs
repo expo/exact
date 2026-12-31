@@ -895,3 +895,34 @@ component App:
         assert_eq!(p["presenter"], "DOM");
     }
 }
+
+#[test]
+fn a_declared_unsent_mutation_shows_offline_in_exact_test_web() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"name":"Write failures","app":{"id":"org.exact.fixture.unsent","name":"Write failures"}}"#).unwrap();
+    let source = include_str!("../../../engine/core-engine/tests/timeouts/write-failures.contract")
+        .replace("`${f.code}|${f.reason}|${f.message}`", "f.code");
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.test.contract"),
+        r#"test "unsent and lost writes":
+  before data
+  fail fetch "https://fixture.example/read" as unsent times 1
+  clock data
+  expect text "read" == "offline"
+  fail fetch "https://fixture.example/save" as unsent times 1
+  tap "save"
+  expect text "write" == "offline"
+  fail fetch "https://fixture.example/save" times 1
+  tap "save"
+  expect text "write" == "unknown"
+"#,
+    )
+    .unwrap();
+    let report = exact(app.path(), &["test", "web"]).unwrap();
+    assert_eq!(report["verdict"], "pass", "{report}");
+    let tests = report["result"]["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 1);
+    assert_eq!(tests[0]["failures"], serde_json::json!([]), "{report}");
+    assert!(tests[0]["unknown"].is_null(), "{report}");
+}

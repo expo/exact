@@ -19,7 +19,7 @@ fn seeded_a_video_in_an_account_window_hears_and_moves() {
   action add:"#,
         )
         .replace(
-            r#"button "Add note" press=add testId="add""#,
+            r#"button "Add note" press=add disabled=(draft.trim() == "" || pending(added)) testId="add""#,
             r#"video "assets/character.mp4" id="hero" autoplay=true startTime=from endTime=5 ended=next playing=runs width=240 height=100
           button "Now" press=now
           text `At ${second}`"#,
@@ -35,6 +35,7 @@ fn seeded_a_video_in_an_account_window_hears_and_moves() {
             let event = Event {
                 target: hero,
                 source: "assets/character.mp4".into(),
+                cuts: None,
                 kind,
                 time,
             };
@@ -83,6 +84,7 @@ fn seeded_a_video_of_the_last_account_cannot_reach_the_next_screen() {
             send(Action::Played(Box::new(Event {
                 target,
                 source: "assets/character.mp4".into(),
+                cuts: None,
                 kind: Ended,
                 time: None,
             })))
