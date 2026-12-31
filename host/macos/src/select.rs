@@ -84,6 +84,7 @@ macro_rules! selection_flags {
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
             pub(crate) split_preferences: Vec<(u32, String, bool)>,
+            pub inspector_widths: String,
             pub route_dividers: Vec<(u32, u32, u32, u32)>,
             pub route_heights: Vec<(u32, String)>,
             pub form_widths: Vec<(u32, f64)>,
@@ -223,7 +224,7 @@ macro_rules! selection_flags {
                     text_size_limit: _,
                     // The shared text session is a build choice. Development hosts
                     // and releases with signed updates keep the general readers.
-                    text_root: _, uikit: _, quick: _,
+                    text_root: _, uikit: _, quick: _, mac_updates: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
                     queries, mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
@@ -868,8 +869,12 @@ selection_flags! {
 impl SelectedPlan {
     /// Finish archive selection and return the generated links for this plan.
     pub fn core_links(&mut self, plan: &Plan) -> Result<String, crate::MacosAdmissionRefusal> {
+        // The minimal archive was inspected before the build read delivery.json.
+        // A fixed evaluator now needs the product's kind list as well.
         if let Some(links) = self.release_links.take() {
-            return links;
+            if !self.archive_plan.mac_updates || self.archive_plan.any_expression {
+                return links;
+            }
         }
         let mut gaps = Default::default();
         self.archive_plan
@@ -1334,6 +1339,7 @@ pub(crate) fn select_with_modules(
                 .push((split.route.0 + 1, plan.str(route.name).to_owned(), choice));
         }
     }
+    s.inspector_widths = selection::inspector_widths(plan);
     s.route_dividers.extend(
         plan.route_splits
             .iter()

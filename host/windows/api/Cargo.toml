@@ -23,7 +23,7 @@ exact-grants = { path = "../../../grants", optional = true }
 exact-js-ibex = { path = "../../../js/ibex", optional = true }
 exact-core-link = { path = "../../../engine/core-link", features = ["frame-moves"] }
 exact-core-route = { path = "../../../engine/core-route" }
-exact-core-plan = { path = "../../../engine/core-plan" }
+exact-core-plan = { path = "../../../engine/core-plan", features = ["windows-cursor"] }
 exact-kernel-style = { path = "../../../kernel/style" }
 # The CLI adds `local-photos`, so the runner for text links no JPEG decoder.
 exact-linux-api = { path = "../../linux/api" }
