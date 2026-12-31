@@ -146,6 +146,8 @@ fn the_picture_is_where_the_widgets_are() {
         let window = window().await;
         shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
         shows(&window, row(1), ROW).await;
+        let renderer = window.renderer().unwrap();
+        assert_eq!(renderer.type_().name(), "GskVulkanRenderer");
         let list = scroller(&shows(&window, row(3), ROW).await).unwrap();
         let list = list.vadjustment();
 

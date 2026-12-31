@@ -335,6 +335,7 @@ selection_flags! {
         markdown_runs: true [standard_library] from selection::markdown_labels(plan),
         geometry_observers: true [input] from handles(plan, &[Resize, Intersect, Truncationchange]),
         host_requires_std: true,
+        visibility: true from exact_core_link::canvas_visibility(plan),
         paint_order: true,
         ibex_carrier: true from exact_core_plan::has_app_sources(plan)
             && !crate::calls::store_owns_all(plan, config),
@@ -367,6 +368,10 @@ selection_flags! {
         bar_groups: true [hint] from toolbar_groups(plan),
         bar_placement: true [hint] from plan.bindings.iter().any(|b|
             b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
+        toolbar_changes: true [shown] derived(base.archive_plan.bar_placement
+            && plan.nodes.iter().any(|node| exact_core_plan::handles(plan, &node, Change)
+                && exact_core_plan::node_bindings(plan, &node).any(|b|
+                    b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")))),
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
@@ -519,6 +524,7 @@ selection_flags! {
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
         symbol_value: true from selection::symbol_value(plan),
+        symbol_modes: true from selection::symbol_modes(plan),
         symbol_scale: true from selection::symbol_scale(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),

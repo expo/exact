@@ -249,9 +249,10 @@ pub fn compile(
         entry,
         |plan| {
             let manifest = contract::Manifest::read(app).map_err(|why| why.to_string())?;
-            let Some((lang, _)) = app_code::detect_for(app, app_code::Host::Watchos)? else {
+            let langs = app_code::detect_all_for(app, app_code::Host::Watchos)?;
+            let Some(&(lang, _)) = langs.first() else {
                 return Err(
-                    "To answer locally on Apple Watch, export the watch sources from compiled app code (app.rs, app.c, or app.swift)."
+                    "To answer locally on Apple Watch, export the watch sources from compiled app code (app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift)."
                         .into(),
                 );
             };
@@ -264,7 +265,10 @@ pub fn compile(
             }
             exact_library_build::grants(&manifest.json)?;
             let needed = exact_core_plan::app_sources(plan);
-            let exported = app_code::check_sources(app, lang, &needed)?;
+            let exported: Vec<String> = app_code::check_all_sources(app, &needed)?
+                .into_iter()
+                .flat_map(|(_, srcs)| srcs)
+                .collect();
             if let Some(missing) = needed.iter().find(|name| !exported.contains(name)) {
                 return Err(format!(
                     "The watch entry cannot run app.ts to answer `{missing}`. Export `{missing}` from {file}."
@@ -383,7 +387,7 @@ impl Watch<'_> {
         } else {
             false
         };
-        let app_code_objects = if product.app_code || watch_widgets_need_code {
+        let app_code_built = if product.app_code || watch_widgets_need_code {
             let app_dir = self
                 .app_dir
                 .ok_or("compiled app code on watchOS needs the app directory")?;
@@ -395,7 +399,10 @@ impl Watch<'_> {
                 minimum: MINIMUM_OS,
                 plan: Some(plan),
             };
-            Some(code.objects(self.release).map_err(Failure::check)?)
+            Some(
+                code.objects_with_flags(self.release)
+                    .map_err(Failure::check)?,
+            )
         } else {
             None
         };
@@ -465,8 +472,9 @@ impl Watch<'_> {
         }
         args.push(archive.display().to_string());
         if product.app_code {
-            if let Some(objects) = &app_code_objects {
+            if let Some((objects, flags)) = &app_code_built {
                 args.extend(objects.iter().map(|path| path.display().to_string()));
+                args.extend(flags.iter().cloned());
             }
         }
         args.extend([
@@ -529,7 +537,9 @@ impl Watch<'_> {
                 MINIMUM_OS,
                 work,
                 swift_cache_root,
-                app_code_objects.as_ref(),
+                app_code_built
+                    .as_ref()
+                    .map(|(objects, flags)| (objects.as_slice(), flags.as_slice())),
             )?;
         }
         publication::finish_extension(bundle, &executable, self.simulator)
@@ -539,3 +549,7 @@ impl Watch<'_> {
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "watch_langs_tests.rs"]
+mod langs_tests;

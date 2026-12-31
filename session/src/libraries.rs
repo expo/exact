@@ -9,40 +9,42 @@ use crate::state::{Seen, State};
 use crate::test_faults::Faults;
 use exact_engine_api::{Call as EngineCall, CapabilityInfo, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
-use exact_library_build::{build_host_library, Host, Language};
+use exact_library_build::{build_host_libraries, Host, Language};
 use exact_library_session::abi;
 use exact_library_session::network::{MakeClient, Network};
-use exact_library_session::{load_dynamic_entry, DynamicEntry, Libraries};
+use exact_library_session::{load_dynamic_entry_named, DynamicEntry, Libraries};
 use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, HopTimeout, OnHopDone};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-/// Built host library shared across tests in one `SuiteBuild`.
+/// Built host libraries shared across tests in one `SuiteBuild`.
 #[derive(Clone)]
 pub(crate) struct BuiltLibrary {
-    pub entry: DynamicEntry,
+    pub entries: Vec<DynamicEntry>,
     pub grants: String,
     pub sources: Vec<String>,
 }
 
-/// Builds (or reuses from the shared `exact check` work directory) the native shared library for
-/// `app` on this machine and loads its `exact_library_app` entry point.
+/// Builds (or reuses from the shared `exact check` work directory) the native shared libraries for
+/// every compiled language in `app` on this machine and loads each language's entry point.
 pub(crate) fn build_library(
     app: &Path,
     plan: &exact_plan::Plan,
-    lang: Language,
+    langs: &[Language],
     exported_sources: &[String],
 ) -> Result<BuiltLibrary, String> {
-    lang.check_host(Host::Hostless)?;
+    for &lang in langs {
+        lang.check_host(Host::Hostless)?;
+    }
     let grants = if app.join("app.json").is_file() {
         let manifest = contract::Manifest::read(app)?;
         exact_library_build::grants(&manifest.json)?
     } else {
         String::new()
     };
-    let plans = if lang == Language::Rust {
+    let plans = if langs.iter().any(|lang| lang.needs_plans()) {
         Some(contract::app_code_plans(app, Some(plan), None)?)
     } else {
         None
@@ -53,10 +55,16 @@ pub(crate) fn build_library(
     } else {
         contract::root::checkout()
     };
-    let built = build_host_library(app, &root, plans.as_ref())?;
-    let entry = load_dynamic_entry(&built.library)?;
+    let built = build_host_libraries(app, &root, plans.as_ref())?;
+    let mut entries = Vec::with_capacity(built.len());
+    for item in built {
+        entries.push(load_dynamic_entry_named(
+            &item.library,
+            item.language.entry_symbol(),
+        )?);
+    }
     Ok(BuiltLibrary {
-        entry,
+        entries,
         grants,
         sources: exported_sources.to_vec(),
     })
@@ -216,7 +224,7 @@ impl HostlessLibraries {
                 }))
             })
         };
-        libraries.install_loaded(built.entry, &built.grants, &expected, |grants| {
+        libraries.install_loaded_all(&built.entries, &built.grants, &expected, |grants| {
             Network::new(grants, make_client.clone())
         })?;
         libraries.set_plan(plan);

@@ -277,6 +277,7 @@ impl Package<'_> {
         Ok(Built {
             library,
             files: vec![source],
+            link_flags: Vec::new(),
         })
     }
 
@@ -318,6 +319,7 @@ impl Package<'_> {
         Ok(Built {
             library,
             files: vec![source],
+            link_flags: Vec::new(),
         })
     }
 }

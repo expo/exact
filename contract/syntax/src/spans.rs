@@ -94,6 +94,7 @@ leaves!(
     f64,
     u16,
     [u16; 2],
+    [f64; 4],
     [u32; 4],
     u8,
     u32,
@@ -244,7 +245,7 @@ structs! {
     SoundDecl { source, span }
     FontFaceDecl { weight, italic, source, span }
     DragLeg { dx, dy, over, hold, during }
-    TestDecl { name, hosts, steps, span }
+    TestDecl { name, hosts, steps, skipped, span }
     PropertyDecl { span, kind, name, lines }
     PropertyLine { span, form }
     FnDecl { name, params, ret, body, span }
@@ -330,6 +331,7 @@ record_variants! {
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
         AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
+        Capture { id, path, clip, width, height, error, message, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
         Emit { target, event, payload, held, refused, span }, ReleaseEmit { name, refused, span },
@@ -349,6 +351,7 @@ record_variants! {
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
         ExpectMediaSession { field, value, span }, ExpectMediaSessionAction { action, present, span },
         Midi { step, span }, ExpectWakelock { held, span },
+        On { hosts, steps, span },
         Burst { steps, span },
         Perf { steps, span }, ExpectPerf { subject, target, at_most, value, span }, ExpectFetch { assertion, span },
         ExpectRequest { method, url, body, file, span }, ExpectNoRequests { span }, ExpectNoFailures { span },
@@ -622,7 +625,8 @@ impl Step {
     /// Where: the step's line.
     pub fn span(&self) -> Span {
         match self {
-            Step::Burst { span, .. }
+            Step::On { span, .. }
+            | Step::Burst { span, .. }
             | Step::Tap { span, .. }
             | Step::TapRefusal { span, .. }
             | Step::Drag { span, .. }
@@ -643,6 +647,7 @@ impl Step {
             | Step::ExpectSocket { span, .. }
             | Step::AnswerFetch { span, .. }
             | Step::FailFetch { span, .. }
+            | Step::Capture { span, .. }
             | Step::AnswerCall { span, .. }
             | Step::FailCall { span, .. }
             | Step::FailSecret { span, .. }

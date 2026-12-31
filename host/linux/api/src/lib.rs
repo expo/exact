@@ -62,12 +62,13 @@ pub use images::{copied_png, copied_raster};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
     own_still, packaged_sources, plain_size, png, png_pixels, raster, sources as image_sources,
-    still, still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
+    stand_in, still, still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{
     asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
-    request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
+    request_headers, socket_url, transport, web_link, Transport, HEADERS_REPAIR,
+    LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
@@ -218,7 +219,7 @@ pub use window::{
     before_unload, desktop_links, keydown, opens_browser, reads_page, status_item, window_links,
     without_browser,
 };
-use window::{command_control, interactions, Interactions};
+use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
@@ -486,6 +487,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         collection_commands,
         other_commands,
     } = interactions(p, drawing);
+    #[cfg(feature = "query-clock")]
+    if cfg!(not(feature = "query-motion")) && motion && presenter.query_window() {
+        return Err(live::MOTION_REPAIR.into());
+    }
     if MOTION {
         motion::owned(app, p, presenter, drags)?;
     }
@@ -565,7 +570,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if let Some(world) = app.world {
         if keydown(p) {
-            return Err(presenter::KEYDOWN_REFUSAL.into());
+            return Err(presenter::GAME_KEYS_REFUSAL.into());
         }
         if exact_core_plan::host_facts::reads_frames(p) {
             return Err(
@@ -593,8 +598,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let linked = presenter == Provider::Providers;
     #[cfg(not(feature = "providers"))]
     let linked = false;
+    let shows_remote = linked || presenter.query_window();
     if app.payload.is_some()
-        && (app.id != p.app_id || app.binding.is_some() || (!linked && app.images.remote()))
+        && (app.id != p.app_id || app.binding.is_some() || (!shows_remote && app.images.remote()))
     {
         return Err(
             "Linux bundled providers require the declared app identity and no other provider"

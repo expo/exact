@@ -317,6 +317,36 @@ fn collection_call_events_do_not_enable_clipboard_reads() -> crate::Result<()> {
 }
 
 #[test]
+fn account_call_events_explain_the_windowless_limit() -> crate::Result<()> {
+    let dir = history_app()?;
+    let entry = dir.path().join("app.contract");
+    let manifest = dir.path().join("app.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+    let fixture = root().join("contract/tests/fixtures/account/app.json");
+    let account: serde_json::Value = serde_json::from_slice(&fs::read(fixture)?)?;
+    doc["auth"] = account["auth"].clone();
+    doc["app"] = account["app"].clone();
+    fs::write(manifest, doc.to_string())?;
+    let source = fs::read_to_string(&entry)?.replace(
+        "  order (id)",
+        "  order (id)\n  partition account keep-sealed",
+    );
+    fs::write(&entry, source)?;
+    let errors = contract::compile_path_ported_for_target(&entry, "ios")
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("callEvents")
+                && error.message.contains("account")
+                && error.message.contains("local collection")),
+        "{errors:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn collection_call_transport_admission() -> crate::Result<()> {
     let dir = history_app()?;
     let app = dir.path();
@@ -433,7 +463,7 @@ fn run_incoming(name: &str, entry: &std::path::Path) -> crate::Result<()> {
     )?;
     let server = std::net::TcpListener::bind("127.0.0.1:0")?;
     server.set_nonblocking(true)?;
-    let mut device = crate::simulator::Simulator::fresh_named("f3-calls-collection-ios")?;
+    let mut device = crate::simulator::Simulator::fresh_named("f3-calls-with-account-collection")?;
     let mut child = None;
     let result = (|| -> crate::Result<()> {
         device.install(&product)?;

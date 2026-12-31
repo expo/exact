@@ -323,7 +323,7 @@ pub(super) fn platforms_with_call(step: &Step, app: &Path) -> String {
         .collect();
     on.first().map_or_else(String::new, |first| {
         let all = on.join(", ");
-        format!(". The app has this call on {all}: add `--target {first}`")
+        format!(". The app has this call on {all}: add `--target {first}`, or indent this step under `on {all}` to skip it on other platforms")
     })
 }
 
