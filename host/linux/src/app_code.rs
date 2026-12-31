@@ -583,6 +583,22 @@ impl AppCode {
         self.libraries.libraries()
     }
 
+    /// As `keep`, and gives app.ts the direct functions of these libraries.
+    #[cfg(all(feature = "data-actor", feature = "app-code-direct"))]
+    pub(crate) fn lending(
+        &self,
+        keep: impl crate::data_actor::Keep,
+    ) -> impl crate::data_actor::Keep {
+        let libraries = self.libraries();
+        move |app: exact_js_ibex::IbexAppCarrier| {
+            let app = keep(app)?;
+            match libraries.is_empty() {
+                true => Ok(app),
+                false => app.with_direct_libraries(libraries.clone()),
+            }
+        }
+    }
+
     /// Dispatches a call from raw plan bytes when a compiled library owns `source`, returning
     /// `Some(answer)` otherwise so another carrier (such as `app.ts`) can answer it.
     pub fn dispatch_bytes(&mut self, source: &str, args: &[u8], answer: Answer) -> Option<Answer> {

@@ -866,6 +866,8 @@ pub(in crate::desktop) fn worker_frames(
         commands: options.commands.is_some(),
         #[cfg(feature = "commands")]
         port: None,
+        #[cfg(feature = "app-code")]
+        platform_main: None,
         input,
         events,
         frames,

@@ -85,6 +85,19 @@ impl Collecting {
         self.engine.take_ordered_clipboard_writes()
     }
 
+    /// [`CoreEngine::stream_turn`] for a source of the collection's app.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn stream_turn(
+        &mut self,
+        capability: &Capability,
+        event: &exact_core_engine::StreamTurn,
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => self.dispatch(|engine| engine.stream_turn(cap, event)),
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
     #[cfg(all(feature = "app-modules", not(exact_core_product)))]
     pub fn open_actor_read(&mut self, capability: &Capability) -> Verdict {
         self.open_stream_read(capability, false)

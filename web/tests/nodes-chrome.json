@@ -807,7 +807,11 @@
   },
   {
    "property": "videoCuts",
-   "reason": "Remove `-exact-video-cuts` or build a standalone iOS or macOS app or a Linux app."
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "frameNavigation",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],
  "View": {

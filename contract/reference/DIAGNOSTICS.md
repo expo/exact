@@ -11165,9 +11165,9 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
-/dataActor: Only an iOS or macOS app whose collection belongs to an account can use dataActor beside a collection. Remove dataActor or the collection.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
+/dataActor: This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
@@ -11427,7 +11427,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-table`
 
 ```text
-rename …: it cannot begin with a message that has arms, and then U+001F
+rename …: it cannot begin with U+001F, or with a message that has arms and then U+001F
 ```
 
 ### `strings-unknown-key`

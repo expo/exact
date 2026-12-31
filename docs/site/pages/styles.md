@@ -864,11 +864,20 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor aria-label="Edit draft" background-color="#ffffff":
-        input aria-label="Draft"
+      dialog id="editor" class=Editor aria-label="Edit draft" background-color="light-dark(#eeeeee, #111111)" width="14rem" min-height="10rem" padding=16:
+        input aria-label="Draft" placeholder="Draft"
+        button "Done" command="close" commandfor="editor"
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+To match a system colour, replace the `background-color` line above with a platform colour or a token that names one.
+
+```text
+background-color="-exact-platform-color(ios systemTealColor, macos controlAccentColor, light-dark(#30b0c7, #40c8e0))"
+```
+
+The iOS panel uses the system teal. The macOS panel preview follows the system accent. Both update while the dialog stays open. The final pair supplies the colour on other hosts and when a named asset is missing. These colours are opaque. Use a translucent pair as in the first example to keep the page visible.
 
 On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 
@@ -915,9 +924,9 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | `border` | Yes | No | Yes | No |
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
-On Android and Windows, this padding makes room only where Exact breaks the lines itself: in every text of an Android app that justifies or balances one of its texts, and in an app with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). The background does not cover all of that room yet.
+On Android and Windows, this padding makes room only where Exact breaks the lines itself: in every text of an Android app that justifies or balances one of its texts, and in an app with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). The background covers that room with the uniform renderer only.
 
-`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. With the [uniform renderer](platforms/windows.md#before-you-ship) it also draws `dashed` and `dotted` borders on boxes, texts and buttons. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. With the [uniform renderer](platforms/windows.md#before-you-ship) it also draws `dashed` and `dotted` borders on boxes, texts and buttons. That renderer draws the `border` of an inner `text` on Android and Windows too. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
 A native app can wrap the whole paragraph by the `white-space` of the outer `text`, whatever an inner `text` says. A line can then break inside an inner `text` with `white-space="nowrap"`, which the web keeps together. Put a no-break space, `"\u{a0}"`, between words that must stay on one line.
 

@@ -486,6 +486,7 @@ pub(super) struct SwiftHooks {
     pub key_caps: bool,
     pub press_caps: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,

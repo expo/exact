@@ -37,6 +37,8 @@ pub const ACCESSIBILITY_SWIFT: &str =
 pub mod exgl {
     include!(concat!(env!("OUT_DIR"), "/exgl.rs"));
 }
+#[cfg(any(exact_tier2_text, test))]
+pub mod run_boxes;
 
 #[cfg(any(not(exact_core_no_std), exact_native, feature = "native_headers", test))]
 pub mod shadow {

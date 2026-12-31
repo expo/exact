@@ -251,16 +251,15 @@ pub fn platform_name<'a>(value: &'a str, host: &str) -> Option<&'a str> {
     })
 }
 
-/// The last argument of a `-exact-platform-color(…)`: hex, or a `light-dark()` pair of hex.
+/// The last argument of a `-exact-platform-color(…)`. A CSS function can contain commas.
 pub fn platform_fallback(value: &str) -> Option<&str> {
     let args = value
         .strip_prefix("-exact-platform-color(")?
         .strip_suffix(')')?;
-    let start = match args.ends_with(')') {
-        true => args.rfind("light-dark(")?,
-        false => args.rfind(',')? + 1,
-    };
-    Some(args[start..].trim())
+    crate::computed::split_top(args, |c| c == ',')
+        .skip(1)
+        .last()
+        .map(str::trim)
 }
 
 /// The RGBA of a hex colour, or of the side of a `light-dark(#hex, #hex)` pair. A platform colour
