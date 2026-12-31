@@ -68,7 +68,7 @@ fn whole_gesture<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
 
 /// Whether the gesture of an element can move it along the x axis, or else the y axis. A gesture
 /// that reads a value can.
-#[cfg(not(exact_core_product))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic))]
 pub fn may_drag_along(p: &Plan, node: &NodesRow, x: bool) -> bool {
     use exact_motion::gesture::{GestureClause, GestureProgram, InputChannel};
     may_have_gesture(p, node)
@@ -123,7 +123,7 @@ pub fn appkit_clauses(spec: &str) -> (bool, bool, bool) {
 }
 
 /// AppKit moves a box only for a swipe. A standalone pan reports its travel.
-#[cfg(not(exact_core_product))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic))]
 pub fn may_swipe(plan: &Plan, node: &NodesRow) -> bool {
     may_have_gesture(plan, node)
         && known_gesture(plan, node).is_none_or(|dsl| classify_pointer(dsl).0)
