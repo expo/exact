@@ -794,7 +794,7 @@ component App:
 - **`refused` is `SESSION_ENDED` when the server has ended the session.** The other words are those of Convex Auth, such as `INVALID_CREDENTIALS`. It is empty while someone is signed in.
 - **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
 - **`signIn` and `resume` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
-- **You can sign in while `signOut` waits for the server.** The wait lasts up to 3 seconds. When it ends, `signOut` leaves the new sign-in alone. It returns `true` once the server has accepted the new password, even if the new connection is not ready yet. A reset would end that sign-in too, so `leave` resets only on `false`. While the new password is still being checked, `signOut` returns `false`. If your app can start a sign-in that early, do not reset while `pending(entered)` is true.
+- **You can sign in while `signOut` waits for the server.** The wait lasts up to 3 seconds. When it ends, `signOut` leaves the new sign-in alone. It waits until the server has checked the new password, and returns `true` if that signed someone in, even if the new connection is not ready yet. A reset would end that sign-in too, so `leave` resets only on `false`.
 - **Signing out closes the connection.** The `reset` in `then` also clears the live list. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them, or [keep the sign-in on the web](#keep-the-convex-sign-in-on-the-web).
 
 ### Keep the Convex sign-in on iOS and macOS
@@ -885,11 +885,11 @@ const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth), k
 Any script on the page can read the refresh token in `localStorage`. An app that needs more protection should keep its session on its own server.
 
 - **Keep `account()` and `resume()` in the root component.** After a reload or a navigation reset, `resume` exchanges the saved token for a new one. Without a network it waits.
-- **Tabs share one sign-in.** Signing in or out in one tab changes the account in the others. A sign-in replaces the one before it even if the password is wrong, so everyone is signed out then.
+- **Tabs share one sign-in.** Signing in or out in one tab changes the account in the others. A new sign-in ends the one before it as soon as it starts. If it fails or gets no answer, every tab stays signed out.
 - **Signing out while `resume` still waits removes the token from the browser.** The server is not told, and its session ends when it expires.
 - **Publish over HTTPS.** On HTTPS and localhost, [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) let one tab at a time exchange the token. A reload can lose the reply, so the server must accept the old token until the next one is used, as Convex Auth 2.1 does.
 - **If the browser blocks storage**, the sign-in lasts only on this page. If it refuses to remove the token, `failed(left)` lets the app warn the person.
-- **Use `keptInStorage` only on the web.** Native builds and `exact test` refuse it. Test the page with `exact test web`.
+- **Use `keptInStorage` only on the web, in a session actor.** Name the functions of `app.ts` in `dataActor`, as the example does. Native builds and `exact test` refuse it. Test the page with `exact test web`.
 
 ### Read a reply as it arrives
 

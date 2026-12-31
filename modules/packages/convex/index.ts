@@ -231,6 +231,8 @@ export function convexAccount<Login extends unknown[]>(
   let tokens: Tokens | undefined
   let renewal: Promise<void> | undefined
   let resuming: Promise<boolean> | undefined
+  // The wait of the last sign-in for its answer.
+  let entering: Promise<unknown> | undefined
 
   function until<T>(answer: Promise<T>): Promise<T | undefined> {
     return new Promise((resolve, reject) => {
@@ -344,7 +346,9 @@ export function convexAccount<Login extends unknown[]>(
     /** Resolves to whether someone is signed in. Rejects without an answer for 15 seconds. */
     async signIn(...login: Login): Promise<boolean> {
       end("")
-      const answer = await apart(mutate => within(15_000, auth.signIn(mutate, ...login)))
+      const asked = apart(mutate => within(15_000, auth.signIn(mutate, ...login)))
+      entering = asked
+      const answer = await asked
       if (!answer) return false
       if ("refused" in answer) {
         account.set({ signedIn: false, refused: answer.refused })
@@ -354,8 +358,9 @@ export function convexAccount<Login extends unknown[]>(
     },
 
     /**
-     * Resolves to whether a newer sign-in has replaced the connection, without waiting for its
-     * token to be accepted. Rejects if the device may still keep the token.
+     * Resolves to whether a newer sign-in has replaced the connection. It waits for the answer to
+     * that sign-in, but not for its token to be accepted. Rejects if the device may still keep the
+     * token.
      */
     async signOut(): Promise<boolean> {
       const leaving = client
@@ -366,6 +371,7 @@ export function convexAccount<Login extends unknown[]>(
       }
       // A sign-in that started during the wait has ended the old one, and keeps its own token.
       if (client === leaving) end("")
+      else for (let last; last !== entering;) await (last = entering)?.catch(() => {})
       if (!tokens) await kept?.remove()
       return client !== undefined
     },

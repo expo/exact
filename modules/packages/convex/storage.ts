@@ -16,11 +16,15 @@ export function keptInStorage(name: string): Kept {
   let page: Parameters<NonNullable<Kept["share"]>>[1]
   // The identifier that this page follows. "" is nobody, or a sign-in that the browser cannot keep.
   let own: string | undefined
-  let spent: string | undefined
   let entering: Promise<unknown> | undefined
 
-  const stored = (): [id: string, token: string] =>
-    JSON.parse(localStorage.getItem(item) ?? '["",""]')
+  /** An entry that cannot be read counts as this page's own, without a token. */
+  function stored(): [id: string, token: string] {
+    try {
+      const [id, token] = JSON.parse(localStorage.getItem(item) ?? '["",""]')
+      return [id, token]
+    } catch { return [own ?? "", ""] }
+  }
 
   function save(id: string, token: string) {
     own = id
@@ -59,13 +63,12 @@ export function keptInStorage(name: string): Kept {
 
   /** Follows a sign-in or a sign-out of another tab, or of the client before a reset. */
   function look() {
-    let id: string
-    try { [id] = stored() } catch { return }
+    const [id] = stored()
     if (entering || id === (own ?? "")) return
     own = ""
     page.end("")
     // The first call can still return what `end` cancelled.
-    void page.resume().then(signedIn => signedIn || page.resume()).catch(() => {})
+    if (id) void page.resume().then(signedIn => signedIn || page.resume()).catch(() => {})
   }
 
   return {
@@ -108,19 +111,12 @@ export function keptInStorage(name: string): Kept {
           const id = own
           return (await locked(async live => {
             if (!id) return auth.refresh(mutate, token)
+            const [now, newest] = stored()
+            if (now !== id) return look()
             // Another tab's write can arrive after its lock. Convex Auth 2.1 accepts the token that
             // was exchanged last until a newer one is used, and REFRESH_GRACE_MS (5 seconds) keeps
             // such repeats out of its limit.
-            if (stored()[1] === spent) await new Promise<unknown>(resolve => {
-              addEventListener("storage", resolve, { once: true, signal })
-              setTimeout(resolve, 1000)
-            })
-            if (!live()) return
-            if (stored()[0] !== id) return look()
-            spent = stored()[1]
-            const next = await auth.refresh(mutate, spent)
-            // Some servers never change the token, so it is not spent.
-            if (next?.refreshToken === spent) spent = undefined
+            const next = await auth.refresh(mutate, newest || token)
             if (!live()) return
             if (stored()[0] !== id) return look()
             if (next) save(id, next.refreshToken)
@@ -131,13 +127,9 @@ export function keptInStorage(name: string): Kept {
           const id = own
           await locked(async live => {
             const [now, newest] = id ? stored() : []
-            await auth.signOut(mutate, now && now === id ? newest! : token).catch(() => {})
+            await auth.signOut(mutate, now === id && newest || token).catch(() => {})
             if (id && live()) drop(id)
           }, 3000).catch(() => { if (id) drop(id) })
-          if (!entering) return
-          // The package then looks for a new sign-in, and connects it in the turn of its answer.
-          await entering.catch(() => {})
-          await new Promise(resolve => setTimeout(resolve))
         },
       }
     },

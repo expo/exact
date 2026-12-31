@@ -39,7 +39,7 @@ let browser, server, context, play;
 const fresh = () => ({
   life: 3600, serial: 0, access: new Map(), sessions: new Map(), exchanges: 0, running: 0, most: 0, revoked: [],
   // A test sets one to a promise, and the answer waits for it.
-  signOut: null, refresh: null,
+  signIn: null, signOut: null, refresh: null,
 });
 
 function access(user) {
@@ -56,8 +56,12 @@ function tokens(user, family = {}) {
 }
 
 const functions = {
-  'auth:signInWithUsernamePassword': ({ username, password }) => password === 'right'
-    ? { status: 'complete', tokens: tokens(username) } : { status: 'error', userError: { error: 'INVALID_CREDENTIALS' } },
+  async 'auth:signInWithUsernamePassword'({ username, password }) {
+    if (play.signIn) play.asked();
+    await play.signIn;
+    return password === 'right'
+      ? { status: 'complete', tokens: tokens(username) } : { status: 'error', userError: { error: 'INVALID_CREDENTIALS' } };
+  },
   async 'auth:refreshSession'({ refreshToken }) {
     const session = play.sessions.get(refreshToken);
     play.exchanges++;
@@ -111,17 +115,19 @@ function publish() {
   manifest.dataActor.sources = ['messages', 'connection', 'account', 'resume', 'signIn', 'signOut'];
   const swap = (text, from, to) => { if (!text.includes(from)) throw Error('The guide has no ' + from); return text.replace(from, to); };
   // The buttons do what the guide's screen has no control for: a sign-in on top of another or during
-  // a sign-out, a reset alone, and a sign-out during a restore.
+  // a sign-out, a reset alone, and a sign-out during a restore or while nobody is signed in.
   let contract = swap(blocks('Sign in to Convex', 'contract app.contract')[0], '    column gap=8 padding=16:\n',
-    '    column gap=8 padding=16:\n      button "Enter again" press=again\n      button "Enter wrongly" press=wrongly\n      button "Start over" press=restart\n      for row in list key=row:\n        text row\n');
+    '    column gap=8 padding=16:\n      button "Enter again" press=again\n      button "Enter wrongly" press=wrongly\n      button "Start over" press=restart\n      button "Leave" press=exit\n      for row in list key=row:\n        text row\n');
   contract = swap(contract, '  action exit:\n', '  action again:\n    send entered = signIn("robin", "right")\n  action wrongly:\n    send entered = signIn("robin", "wrong")\n  action restart:\n    nav = reset(nav, path("home"))\n  action exit:\n');
-  contract = swap(contract, '      elif pending(resumed):', '      elif pending(resumed):\n        button "Cancel" press=exit');
   mkdirSync(join(app, 'convex/_generated'), { recursive: true });
   cpSync(join(process.env.SDK_MATRIX, 'node_modules/convex'), join(app, 'node_modules/convex'), { recursive: true });
   const written = {
     'app.json': JSON.stringify(manifest), 'app.contract': contract, 'convex/_generated/api.ts': API,
     'app.ts': imported + '\n' + swap(swap(source, 'wss://happy-animal-123.convex.cloud', origin),
-      'const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth))', client.trim()),
+      'const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth))', 
+      // An exchange over HTTP fails without a network, where the Convex client waits.
+      swap(client.trim(), 'convexAuth(api.auth)', '{ ...auth, refresh: (mutate, token) => "offline" in globalThis ? Promise.reject(Error("offline")) : auth.refresh(mutate, token) }')
+        .replace('const client', 'const auth = convexAuth(api.auth)\nconst client')),
   };
   for (const [file, text] of Object.entries(written)) writeFileSync(join(app, file), text);
   const run = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site],
@@ -338,6 +344,44 @@ for (const answers of [true, false]) {
   }, 60_000);
 }
 
+test('a sign-out waits for a new sign-in that takes longer than its own limit', async () => {
+  const errors = await start();
+  const page = await tab();
+  await signIn(page, 'kit');
+  await shows(page, 'for kit');
+  await page.clock.install();
+  await during('signOut', () => during('signIn', async answer => {
+    await page.clock.fastForward(4000);
+    answer();
+    await shows(page, 'for robin');
+  }, () => press(page, 'Enter again')), () => press(page, 'Sign out'));
+  await settled(page);
+  await shows(page, 'for robin');
+  expect(errors).toEqual([]);
+}, 60_000);
+
+test('an exchange that failed is tried again after one second', async () => {
+  await start();
+  const page = await tab();
+  await signIn(page, 'kit');
+  await shows(page, 'for kit');
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.evaluate(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    globalThis.failed = 0;
+    navigator.locks.request = (...args) => request(...args).catch(error => { failed++; throw error; });
+    globalThis.offline = true;
+  });
+  await press(page, 'Start over');
+  await page.waitForFunction(() => failed === 1, undefined, { polling: 'raf' });
+  await page.evaluate(() => { delete globalThis.offline; });
+  await page.clock.runFor(1000);
+  await exchanged(1);
+  await page.clock.resume();
+  await shows(page, 'for kit');
+}, 60_000);
+
 test('a sign-out without an answer ends here and in the other tab, which can sign in at once', async () => {
   await start();
   const first = await tab(), second = await tab();
@@ -359,7 +403,7 @@ test('signing out during a restore leaves nobody signed in', async () => {
   await signIn(page, 'kit');
   await shows(page, 'for kit');
   await during('refresh', async () => {
-    await press(page, 'Cancel');
+    await press(page, 'Leave');
     await signedOut(page);
   }, () => page.reload());
   await removed(page);
@@ -389,6 +433,33 @@ test('without storage the sign-in lasts on this page, and a token left behind is
   await shows(page, 'This device may still keep the sign-in.');
   await signedOut(page);
   expect(play.revoked).toEqual([play.newest]);
+}, 60_000);
+
+test('a page that cannot read storage signs in and out', async () => {
+  const errors = await start();
+  const block = names => { for (const name of names) Storage.prototype[name] = () => { throw new DOMException('blocked', 'SecurityError') }; };
+  const page = await tab();
+  await signIn(page, 'kit');
+  await shows(page, 'for kit');
+  await page.evaluate(block, ['getItem']);
+  await press(page, 'Sign out');
+  await signedOut(page);
+  expect(play.revoked).toEqual([play.newest]);
+  expect(await page.evaluate(() => 'exact.convex messages' in localStorage)).toBe(false);
+
+  await context.addInitScript(block, ['getItem', 'setItem', 'removeItem']);
+  await page.reload();
+  await signedOut(page);
+  await press(page, 'Leave');
+  await signIn(page, 'kit', 'wrong');
+  await shows(page, REFUSED);
+  expect(await page.getByText('This device may still keep the sign-in.').count()).toBe(0);
+  await signIn(page, 'kit');
+  await shows(page, 'for kit');
+  await press(page, 'Sign out');
+  await signedOut(page);
+  expect(play.revoked[1]).toBe(play.newest);
+  expect(errors).toEqual([]);
 }, 60_000);
 
 test('a browser without Web Locks keeps and shares the sign-in', async () => {
