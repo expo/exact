@@ -959,7 +959,10 @@ fn visit_inputs(
     }
     Ok(deps)
 }
-fn node_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
+pub(crate) fn node_inputs<'a>(
+    plan: &'a Plan<'_>,
+    site: NodesId,
+) -> impl Iterator<Item = Code> + 'a {
     let bindings = plan.node(site).bindings;
     bindings
         .iter()
