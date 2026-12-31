@@ -1107,6 +1107,9 @@ pub(crate) fn atom_icons(plan: &Plan) -> BTreeSet<String> {
         .view_nodes()
         .filter_map(|(_, node)| {
             let faces = crate::plan::first_prop(plan, &node, PropId::AtomFaces)?;
+            if !crate::regions::emitted_node(plan, &node) {
+                return None;
+            }
             Some((faces.expr, node.arm))
         })
         .collect();
@@ -1114,8 +1117,12 @@ pub(crate) fn atom_icons(plan: &Plan) -> BTreeSet<String> {
         return BTreeSet::new();
     }
     let mut walker = AssetWalker::new(plan, &seeds);
+    let icon = exact_kernel_style::decorations::ATOM_FACE_FIELDS
+        .iter()
+        .position(|name| *name == "icon")
+        .expect("AtomFace has an icon field");
     for (_, _, _, projection) in &mut walker.queue {
-        projection.path.push(2);
+        projection.path.push(icon as u16);
     }
     walker.run().into_iter().filter(|s| !s.is_empty()).collect()
 }
@@ -1203,9 +1210,12 @@ pub(crate) fn collect(
         }
     }
     sources.extend(
-        atom_icons(plan)
-            .into_iter()
-            .filter(|s| local_asset_literal(s)),
+        plan.facts
+            .replies
+            .icons
+            .iter()
+            .filter(|s| local_asset_literal(s))
+            .cloned(),
     );
     for image in map_images(plan) {
         if image.starts_with("symbol:") {
@@ -1422,6 +1432,13 @@ pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap
         digest.update(asset.stamp.len.to_le_bytes());
         digest.update(asset.digest.as_bytes());
     }
+}
+
+pub(crate) fn encoded_path(path: &str) -> String {
+    url::form_urlencoded::byte_serialize(path.as_bytes())
+        .collect::<String>()
+        .replace("%2F", "/")
+        .replace('+', "%20")
 }
 
 /// Collected asset names are relative to the publication, independent of route depth.

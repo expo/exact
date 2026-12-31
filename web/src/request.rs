@@ -374,6 +374,7 @@ impl Server {
             insets,
             self.sides,
             None,
+            &source.facts.replies.icons,
         )
         .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(

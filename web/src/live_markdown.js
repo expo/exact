@@ -194,8 +194,8 @@ function atomTables(text,kinds,faces,press){
         const weight=view.getUint16(pos+1,true);
         const scale=view.getFloat32(pos+3,true),len=view.getUint32(pos+7,true);
         pos+=11;
-        /*ranges{*//*mapped{*/let range;if(mapped){/*}else{*//*}mapped*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
-        pos+=8;/*mapped{*/range=a<0?[]:[a,b];}/*}else{*//*}mapped*//*}else{*//*}ranges*//*editor{*/
+        /*offsets{*//*mapped{*/let range;if(mapped){/*}else{*//*}mapped*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
+        pos+=8;/*mapped{*/range=a<0?[]:[a,b];}/*}else{*//*}mapped*//*}else{*//*}offsets*//*editor{*/
         let link;
         if(links>2){
           const size=view.getUint32(pos,true);pos+=4;

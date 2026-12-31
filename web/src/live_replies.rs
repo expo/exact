@@ -74,7 +74,7 @@ pub(crate) struct Replies {
     pub field_press: bool,
     /// The texts that draw atoms.
     pub atom_texts: BTreeSet<usize>,
-    icons: BTreeSet<String>,
+    pub(crate) icons: BTreeSet<String>,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
@@ -158,21 +158,31 @@ impl Replies {
         Ok(dom)
     }
 
-    pub fn style(&self, plan: &Plan, css: &mut String) {
+    pub fn style(&self, plan: &Plan, icons: &BTreeSet<String>, css: &mut String) {
         // Only names the app supplies can select artwork. Runtime data never enters CSS.
-        for icon in &self.icons {
+        for icon in icons {
             if icon.contains(['"', '\\', '<', '>', '\n', '\r', '\x0c']) {
                 continue;
             }
             let paint = if let Ok(symbol) = props::symbol(plan, icon) {
                 format!("background:currentColor;mask:{}", symbol.atom_mask())
-            } else if crate::assets::local_asset(icon).is_some() || icon.starts_with("https://") {
-                format!(
-                    r#"background:url("{}") center/contain no-repeat"#,
-                    crate::assets::url_for(plan, icon)
-                )
             } else {
-                continue;
+                let url = if let Some((name, suffix)) = crate::assets::local_asset(icon) {
+                    let Some(path) = plan.facts.asset_urls.get(name) else {
+                        continue;
+                    };
+                    let root = crate::embed_build::root(plan);
+                    format!("{root}{}{suffix}", crate::assets::encoded_path(path))
+                } else if icon.starts_with("https://")
+                    && !icon.contains(char::is_whitespace)
+                    && props::image_url(icon).is_ok()
+                    && url::Url::parse(icon).is_ok()
+                {
+                    icon.clone()
+                } else {
+                    continue;
+                };
+                format!(r#"background:url("{url}") center/contain no-repeat"#)
             };
             let selector = format!(r#"[data-exact-atom][data-exact-icon="{icon}"]"#);
             css.push_str(&format!("{selector}{{display:inline-block;white-space:pre!important}}{selector}::before{{content:'';display:inline-block;width:1cap;height:1cap;margin-inline-end:.25em;{paint}}}"));
@@ -323,9 +333,6 @@ impl Replies {
             } else {
                 result.atom_texts.insert(i);
             }
-        }
-        if result.atoms || !result.atom_texts.is_empty() {
-            result.icons = crate::assets::atom_icons(plan);
         }
         result.field_press = crate::events::presses_field(plan);
         result.editor = result.markdown_editor || result.atoms;
@@ -728,7 +735,8 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         let reader = select_template(&reader, "editor", formats);
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);
-        let reader = select_template(&reader, "ranges", mapped || formats);
+        let reader = select_template(&reader, "offsets", mapped || formats);
+        let reader = select_template(&reader, "ranges", preview || formats);
         let reader = select_template(&reader, "dev", development);
         let reader = select_template(&reader, "file", replies.files.is_some());
         let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);

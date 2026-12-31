@@ -529,6 +529,7 @@ fn prepare_inner(
     plan.moved = Some(&moved);
     plan.places = Some((map, app));
     readers.check_baked(&plan, &mut replies, map, app)?;
+    replies.icons = assets::atom_icons(&plan);
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
     #[cfg(test)]

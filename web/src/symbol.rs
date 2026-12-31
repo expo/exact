@@ -331,7 +331,7 @@ impl Symbol {
     pub(crate) fn atom_mask(&self) -> String {
         use base64::Engine;
         if let Some((_, mask)) = &self.mask {
-            return mask.clone();
+            return mask.replace("var(--exact-mask-size)", "contain");
         }
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{}">{}</svg>"#,
@@ -458,10 +458,7 @@ fn file_symbol(plan: &Plan, file: &str, view_box: &str) -> Result<Symbol, String
     let published = plan.facts.asset_urls.get(file).ok_or_else(|| {
         format!("Supply the declared icon file {file} under the app's assets directory")
     })?;
-    let url = url::form_urlencoded::byte_serialize(published.as_bytes())
-        .collect::<String>()
-        .replace("%2F", "/")
-        .replace('+', "%20");
+    let url = crate::assets::encoded_path(published);
     let root = crate::embed_build::root(plan);
     // The external image applies its own viewBox origin.
     let size = view_box
