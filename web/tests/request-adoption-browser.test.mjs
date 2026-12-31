@@ -40,7 +40,7 @@ beforeAll(async () => {
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets)\//.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    if (/^\/(regions|assets|exact-pkg)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
     if (!file) return void response.writeHead(404).end();
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
@@ -284,6 +284,14 @@ for (const [session, costs] of [['public-keyed', '100 200'], ['public-part', '0.
   await reads('save', 'Saved');
   await reads('costs', costs);
   await reads('title', 'Host 7');
+  assert.ok(await kept(page), 'the page keeps its nodes');
+}, {...details, session}), 30000);
+
+for (const session of ['public-paged', 'public-stream', 'public-shared']) test('the browser asks app.ts for what no host can answer: ' + session, () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), '');
+  await reads('title', 'Browser 7');
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
   assert.ok(await kept(page), 'the page keeps its nodes');
 }, {...details, session}), 30000);
 

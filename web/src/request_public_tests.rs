@@ -111,13 +111,18 @@ fn the_document_holds_only_declared_fields_and_no_markup_of_an_answer() {
     assert_eq!(body, json!({"title": title}).to_string());
 }
 
-#[test]
-fn a_misfit_or_a_failure_shows_as_a_failed_read_without_its_text() {
+/// A page that shows the code and the message of a failed read.
+fn told() -> Server {
     let code = r#"text (match failure(item) { case some(f) => `${f.code}:${f.message}`, case none => "Answered" })"#;
-    let told = server(&edit(&[(
+    server(&edit(&[(
         r#"text failed(item) ? "No answer" : "Answered""#,
         code,
-    )]));
+    )]))
+}
+
+#[test]
+fn a_misfit_or_a_failure_shows_as_a_failed_read_without_its_text() {
+    let told = told();
     let refused = |code: &str| {
         CallFailure::with_source_code(
             CallFailureKind::Unavailable,
@@ -192,7 +197,7 @@ fn a_read_of_the_host_counts_against_every_limit() {
 
 #[test]
 fn a_late_answer_fails_the_read_and_a_late_page_is_not_sent() {
-    let server = server(FIXTURE);
+    let server = told();
     let start = Instant::now();
     for (render_timeout, status) in [(LIMITS.render_timeout, 200), (LIMITS.fetch_timeout, 504)] {
         let clock = Mutex::new(start);
@@ -210,7 +215,10 @@ fn a_late_answer_fails_the_read_and_a_late_page_is_not_sent() {
             .unwrap();
         assert_eq!(page.status, status, "{page:?}");
         assert!(!page.html.contains("Late"));
-        assert_eq!(page.html.contains("No answer"), status == 200);
+        assert_eq!(page.html.contains(">timeout:<"), status == 200);
+        if status == 200 {
+            assert_eq!(data(&page.html)["0"]["[\"7\"]"]["code"], "timeout");
+        }
     }
 }
 
@@ -275,6 +283,20 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
 }
 
 #[test]
+fn a_list_whose_next_page_depends_on_a_read_of_the_browser_stays_there() {
+    let source = edit(&[
+        ("component App:", "type Page = {\n  next: string?,\n}\nsource reviews(cursor: string) -> Page:\n  url \"https://shop.example/api/{cursor}\"\ncomponent App:"),
+        ("  action again", "  resource cost = price(route.params.id, Size(width=2, unit=\"cm\", note=none)) when open as shape number\n  resource feed = reviews(cursor ?? \"first\")\n    pages cursor: string\n    next page => cost > 0 ? page.next : none\n    limit 3\n    when open\n  action again"),
+        ("type Detail = {", "type Size = {\n  width: number,\n  unit: string,\n  note: string?,\n}\ntype Detail = {"),
+        ("        SaveButton()", "        text `${cost} ${feed.length}`\n        SaveButton()"),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title": "Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    let rest = BTreeSet::from(["cost".to_owned(), "feed".to_owned()]);
+    assert_eq!(page.left_out, rest);
+}
+
+#[test]
 fn a_page_without_a_host_for_its_source_leaves_the_read_to_the_browser() {
     for public in [&[][..], &["lookup"]] {
         let server = prepared(FIXTURE, APP, public).unwrap();
@@ -316,7 +338,43 @@ fn preparation_refuses_a_name_that_a_host_cannot_answer() {
         ("component App:", "source lookup(id: string) -> Detail:\n  url \"https://shop.example/api/{id}\"\ncomponent App:"),
     ]);
     assert!(refusal(&http, "lookup").contains("only a function of app.ts"));
-    let paged = edit(&[
+    let (paged, app) = paged();
+    let error = prepared(&paged, &app, &["lookup"]).err().unwrap();
+    assert!(error.contains("the pages of lookup()"), "{error}");
+    let live = live();
+    let error = prepared_with(SHARED, &live, &[("app.ts", APP)], &["lookup"])
+        .err()
+        .unwrap();
+    assert!(error.contains("only a function of app.ts"), "{error}");
+}
+
+const SHARED: &str = r#"{"name":"Shared","app":{"id":"dev.exact.web.shared","name":"Shared"},"dataActor":{"scope":"session-reset","sources":["lookup"]}}"#;
+const OWNED: &str = r#"{"name":"Owned","app":{"id":"dev.exact.web.owned","name":"Owned"},"modules":["app-sources"]}"#;
+const MODULE: &str =
+    "export function implementation() { return { lookup: id => ({ title: id }) }; }\n";
+const RUST: &str = r#"use exact_app::Error;
+use exact_types::Detail;
+
+#[derive(Default)]
+struct App;
+
+exact_app::export!(App: lookup);
+
+impl App {
+    async fn lookup(&self, id: String) -> Result<Detail, Error> {
+        Ok(Detail { title: id })
+    }
+}
+"#;
+
+/// The fixture for a build that cannot run its sources.
+fn live() -> String {
+    edit(&[("render=build", "render=client")])
+}
+
+/// The fixture and an `app.ts` whose `lookup` answers one page of a list.
+fn paged() -> (String, String) {
+    let source = edit(&[
         ("  title: string,", "  title: string,\n  next: string?,"),
         (
             "lookup(route.params.id) when open as shape Detail else empty()",
@@ -326,14 +384,7 @@ fn preparation_refuses_a_name_that_a_host_cannot_answer() {
     ]);
     let app = APP.replace("{title: string}", "{title: string, next: string | null}");
     let app = app.replace("${id}`", "${id}`, next: null");
-    let error = prepared(&paged, &app, &["lookup"]).err().unwrap();
-    assert!(error.contains("the pages of lookup()"), "{error}");
-    let live = edit(&[("render=build", "render=client")]);
-    let shared = r#"{"name":"Shared","app":{"id":"dev.exact.web.shared","name":"Shared"},"dataActor":{"scope":"session-reset","sources":["lookup"]}}"#;
-    let error = prepared_with(shared, &live, &[("app.ts", APP)], &["lookup"])
-        .err()
-        .unwrap();
-    assert!(error.contains("only a function of app.ts"), "{error}");
+    (source, app)
 }
 
 const PACKAGE: &str = r#"{"name":"Package","app":{"id":"dev.exact.web.package","name":"Package"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
@@ -361,26 +412,10 @@ fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
     };
     refused(PACKAGE, &package(), &[], "notificationStatus");
 
-    let rust = r#"use exact_app::Error;
-use exact_types::Detail;
+    refused(MANIFEST, FIXTURE, &[("app.rs", RUST)], "lookup");
 
-#[derive(Default)]
-struct App;
-
-exact_app::export!(App: lookup);
-
-impl App {
-    async fn lookup(&self, id: String) -> Result<Detail, Error> {
-        Ok(Detail { title: id })
-    }
-}
-"#;
-    refused(MANIFEST, FIXTURE, &[("app.rs", rust)], "lookup");
-
-    let owned = r#"{"name":"Owned","app":{"id":"dev.exact.web.owned","name":"Owned"},"modules":["app-sources"]}"#;
-    let module = "export function implementation() { return { lookup: id => ({ title: id }) }; }\n";
-    let live = edit(&[("render=build", "render=client")]);
-    refused(owned, &live, &[("modules/web/index.mjs", module)], "lookup");
+    let live = live();
+    refused(OWNED, &live, &[("modules/web/index.mjs", MODULE)], "lookup");
     assert_eq!(wrong, []);
 }
 
@@ -435,25 +470,91 @@ fn a_marked_list_leaves_out_what_does_not_match() {
     assert_eq!(sent, json!({"title": "Lamp", "tags": ["new", "red"]}));
 }
 
-#[test]
-fn only_an_app_that_reads_app_ts_publishes_the_reader_of_its_answers() {
-    let scripts = |manifest: &str, source: &str, files: &[(&str, &str)]| {
-        let app = app_of(manifest, source, files);
-        let out = tempfile::tempdir().unwrap();
-        crate::tests::publish(app.path(), out.path());
-        let mut pending = vec![out.path().to_owned()];
-        let mut text = String::new();
-        while let Some(path) = pending.pop() {
-            if path.is_dir() {
-                pending.extend(std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
-            } else if let Ok(script) = std::fs::read_to_string(path) {
-                text += &script;
-            }
+/// The text of every file that the release of an app publishes.
+fn published(manifest: &str, source: &str, files: &[(&str, &str)]) -> String {
+    let app = app_of(manifest, source, files);
+    let out = tempfile::tempdir().unwrap();
+    crate::tests::publish(app.path(), out.path());
+    let mut pending = vec![out.path().to_owned()];
+    let mut text = String::new();
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
+        } else if let Ok(script) = std::fs::read_to_string(path) {
+            text += &script;
         }
-        assert!(text.contains("function readAnswers("));
-        text
-    };
-    let asks = "row.lastKey=row.signature=row.previousArgs=null";
-    assert!(scripts(MANIFEST, FIXTURE, &[("app.ts", APP)]).contains(asks));
-    assert!(!scripts(PACKAGE, &package(), &[]).contains(asks));
+    }
+    assert!(text.contains("function readAnswers("));
+    text
+}
+
+/// The reader finds the answers of a host, and lets the first turn ask again for the reads of a queue.
+#[test]
+fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
+    let reader = [
+        "row.signature??row.lastKey",
+        "row.lastKey=row.signature=row.previousArgs=null",
+    ];
+    let (paged, pages) = paged();
+    let (package, fixture, live) = (package(), FIXTURE.to_owned(), live());
+    let mut wrong = Vec::new();
+    for (what, manifest, source, file, parts) in [
+        (
+            "app.ts",
+            MANIFEST,
+            &fixture,
+            Some(("app.ts", APP)),
+            [true; 2],
+        ),
+        (
+            "dataActor",
+            SHARED,
+            &live,
+            Some(("app.ts", APP)),
+            [false, true],
+        ),
+        (
+            "pages",
+            MANIFEST,
+            &paged,
+            Some(("app.ts", &*pages)),
+            [false; 2],
+        ),
+        (
+            "app.rs",
+            MANIFEST,
+            &fixture,
+            Some(("app.rs", RUST)),
+            [false; 2],
+        ),
+        (
+            "modules/web",
+            OWNED,
+            &live,
+            Some(("modules/web/index.mjs", MODULE)),
+            [false; 2],
+        ),
+        ("package", PACKAGE, &package, None, [false; 2]),
+    ] {
+        let text = published(manifest, source, file.as_slice());
+        let found = reader.map(|part| text.contains(part));
+        if found != parts {
+            wrong.push((what, found));
+        }
+    }
+    assert_eq!(wrong, []);
+}
+
+#[test]
+fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
+    for (manifest, source, file) in [
+        (MANIFEST, FIXTURE.to_owned(), ("app.rs", RUST)),
+        (OWNED, live(), ("modules/web/index.mjs", MODULE)),
+    ] {
+        let server = prepared_with(manifest, &source, &[file], &[]).unwrap();
+        let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
+        assert_eq!(page.status, 500, "{page:?}");
+        let why = page.refusal.unwrap();
+        assert_eq!(why, "Serve the published shell for lookup()");
+    }
 }

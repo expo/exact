@@ -415,7 +415,8 @@ fn publish_request_adoption() {
 }
 
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
-/// answer for each item of a list, with a record among the arguments.
+/// answer for each item of a list, with a record among the arguments. The browser asks for the pages
+/// of `paged` and the values of `stream` and `shared`, which no host can answer.
 #[test]
 fn publish_public_sources() {
     let temp = tempfile::tempdir().unwrap();
@@ -436,17 +437,50 @@ fn publish_public_sources() {
             ("        SaveButton()", shown),
         ],
     );
-    for (name, source, public) in [
-        ("public", source, &["lookup"][..]),
-        ("public-keyed", &keyed, &["lookup", "price"]),
-        ("public-part", &keyed, &["lookup"]),
+    let paged = replace(
+        source,
+        &[
+            ("  title: string,", "  title: string,\n  next: string?,"),
+            (
+                "lookup(route.params.id) when open as shape Detail else empty()",
+                "lookup(cursor ?? route.params.id)\n    pages cursor: string\n    next page => page.next\n    limit 3\n    when open\n    as shape Detail",
+            ),
+            ("text item.title", "text item.map(page => page.title).join(\" \")"),
+        ],
+    );
+    let live = replace(source, &[("render=build", "render=client")]);
+    let app = include_str!("request-public/app.ts");
+    let pages = "export async function lookup(id: string) { return {title: `Browser ${id}`, next: null}; }\n";
+    let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
+    let manifest = include_str!("request-public/app.json");
+    let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
+    let shared = manifest.replacen(
+        '{',
+        r#"{"dataActor":{"scope":"session-reset","sources":["lookup"]},"#,
+        1,
+    );
+    for (name, source, app_ts, manifest, public) in [
+        ("public", source, app, manifest, &["lookup"][..]),
+        ("public-keyed", &keyed, app, manifest, &["lookup", "price"]),
+        ("public-part", &keyed, app, manifest, &["lookup"]),
+        ("public-paged", &paged, pages, manifest, &[]),
+        ("public-stream", &live, stream, &linked, &[]),
+        ("public-shared", &live, app, &shared, &[]),
     ] {
         let app = temp.path().join(name);
-        fs::create_dir(&app).unwrap();
+        fs::create_dir_all(app.join("modules/link/web")).unwrap();
         for (file, text) in [
             ("app.contract", source),
-            ("app.ts", include_str!("request-public/app.ts")),
-            ("app.json", include_str!("request-public/app.json")),
+            ("app.ts", app_ts),
+            ("app.json", manifest),
+            (
+                "modules/link/module.contract",
+                "module:\n  stream titles: string latest-value\n",
+            ),
+            (
+                "modules/link/web/index.mjs",
+                "export async function* titles() { yield 'Browser'; await new Promise(() => {}); }\n",
+            ),
         ] {
             fs::write(app.join(file), text).unwrap();
         }
@@ -481,7 +515,11 @@ fn publish_public_sources() {
             )
             .unwrap();
             assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
-            assert_eq!(answer.left_out.len(), usize::from(name == "public-part"));
+            let left_out = matches!(
+                name,
+                "public-part" | "public-paged" | "public-stream" | "public-shared"
+            );
+            assert_eq!(answer.left_out.len(), usize::from(left_out), "{name}");
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
         }
     }

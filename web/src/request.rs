@@ -443,11 +443,7 @@ fn needs_browser(
     if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
         return true;
     }
-    let codes = resource.args.iter().chain(resource.gate.iter());
-    let mut codes: Vec<_> = codes.map(|arg| plan.arg(arg).expr).collect();
-    if let Some((list, key)) = plan.resource_each(resource) {
-        codes.extend([list, key]);
-    }
+    let codes = crate::active::resource_inputs(plan, resource).collect();
     plan.any_instruction(codes, |read| {
         crate::active::reads_resource(read.op) && {
             let row = &plan.resources[read.args[0] as usize];

@@ -85,12 +85,13 @@ impl Client {
     }
 }
 
-/// Whether each call of the source gives one value of `app.ts`, and no later one.
+/// Whether each call of a source of `app.ts` gives one value, and no later one. A `dataActor` can
+/// give later ones.
 pub(crate) fn answers_once(plan: &Plan, name: &str) -> bool {
     let module = &plan.facts.app_module;
     let streams = module.local_imports && module.iterator_sources.contains(name);
     let shared = module.client.as_ref().is_some_and(|c| c.has_source(name));
-    !(module.has_owned_sources() || module.links_wasm() || streams || shared)
+    !(streams || shared)
 }
 
 /// Whether the script can reset the router, by an action or by a guard that refuses a tab.
