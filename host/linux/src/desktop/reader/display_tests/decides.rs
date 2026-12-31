@@ -20,7 +20,7 @@ const PAGE: &str = r##"<body style="margin:0"><style>a,form,button{display:block
 const FRAME: &str = "<script>onmessage = ({ data }) => data === 'back' ? history.back() : data ? location = data : location.reload()</script>";
 
 /// The same for a page whose app can let it go on. The hidden frame posts to the address of a form.
-const WAYS: &str = r##"<body style="margin:0"><style>a,form,button,input{display:block;width:200px;height:25px;margin:0}</style>
+const WAYS: &str = r##"<body style="margin:0"><style>a,form,button,input,label{display:block;width:200px;height:25px;margin:0}</style>
 <form action="/post" method="post"><button name="reply" value="yes &amp; no">Post</button></form>
 <a href="/link">Link</a>
 <form action="/turn" method="post"><button name="reply" value="yes">Turn</button></form>
@@ -31,6 +31,7 @@ const WAYS: &str = r##"<body style="margin:0"><style>a,form,button,input{display
 <button onclick="new FormData(document.forms[0]); setTimeout(() => inner.submit(), 1500)">Data</button>
 <a href="#place">Place</a>
 <form action="/first" method="post"><button style="display:none">First</button><input type="image" alt="Image" formaction="/image"></form>
+<form action="/label" method="post"><label for="by">Label</label><button id="by" name="reply" value="label" style="display:none"></button></form>
 <form id="inner" action="/post" method="post" target="inside"><input type="hidden" name="reply" value="inside"></form>
 <iframe hidden name="inside" src="/moved"></iframe><p id="place">"##;
 
@@ -456,20 +457,18 @@ fn goes_on(sandbox: &str) {
         tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
         assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
 
-        // An image sends a form to an address of its own.
-        press(&tab, 9.).await;
-        assert_eq!(
-            hears(&tab, ASKS).await,
-            (one("navigate /ways  form /image"), none())
-        );
-        answer(&tab, true);
-        let (_, sent) = hears(&tab, LOADED).await;
-        assert!(
-            sent.len() == 1 && sent[0].starts_with("POST /image x=20&y="),
-            "{sent:?}"
-        );
-        tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
-        assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
+        // An image sends a form to an address of its own, and a label presses the button of one.
+        for (row, to, fields) in [(9., "/image", "x=20&y="), (10., "/label", "reply=label")] {
+            press(&tab, row).await;
+            let asks = format!("navigate /ways  form {to}");
+            assert_eq!(hears(&tab, ASKS).await, (vec![asks], none()));
+            answer(&tab, true);
+            let (_, sent) = hears(&tab, LOADED).await;
+            let posts = format!("POST {to} {fields}");
+            assert!(sent.len() == 1 && sent[0].starts_with(&posts), "{sent:?}");
+            tab.mount.ask(Ask::Navigate(format!("{home}/ways")));
+            assert_eq!(hears(&tab, LOADED).await, (none(), loaded("GET /ways")));
+        }
 
         // The form that the app allows arrives once, with what it posts.
         press(&tab, 0.).await;

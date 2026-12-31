@@ -819,6 +819,13 @@ fn seeded_the_last_request_of_a_page_belongs_to_its_last_step() {
     let number = holds.hold(step("window"), None);
     assert_eq!(holds.paused(&paused("fifth")), Turn::Stops);
     assert_eq!(holds.answered(number, true).unwrap().request, None);
+    // A step that starts takes the place of one that waits, also before its own request pauses.
+    assert!(holds.starts(Some(step("five")), false));
+    assert_eq!(holds.paused(&paused("d")), Turn::Asks(step("five")));
+    let number = holds.hold(step("five"), Some("d".into()));
+    assert!(holds.starts(Some(step("six")), false));
+    assert_eq!(holds.answered(number, true), None);
+    assert_eq!(holds.paused(&paused("e")), Turn::Asks(step("six")));
 }
 
 #[test]

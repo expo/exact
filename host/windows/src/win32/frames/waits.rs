@@ -80,6 +80,7 @@ impl Open {
             self.holds.borrow_mut().starts_here();
             return Ok(true);
         }
+        self.drops();
         let step = kind.map(|kind| Step {
             kind,
             to: to.into(),

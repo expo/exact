@@ -112,7 +112,7 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         let package = encode(&app, &plan).unwrap();
         // A presenter that cannot stop a web page refuses the marked package.
         let decides = handlers.contains("https:")
-            && ["navigate=stopped", "navigate=late"].iter().any(|h| handlers.contains(h));
+            && handlers.contains("navigate=stopped");
         let marked = package.windows(8).any(|text| text == b"-decides");
         assert_eq!(marked, decides, "{handlers}");
         assert_eq!(package.windows(10).any(|text| text == b"-automatic"), handlers.contains("-exact-navigation"));
@@ -120,6 +120,35 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         let (app, _) = decode(&package).unwrap();
         let shipped: Vec<_> = app.images.documents.into_values().collect();
         assert_eq!(shipped, vec!["<p>Draft</p>"; files], "{handlers}");
+    }
+}
+
+/// A presenter that can only refuse every step would let the page of `late` go without asking, also
+/// beside one that it can stop.
+#[test]
+fn seeded_a_page_that_waits_for_the_app_marks_the_package() {
+    let root = tempfile::tempdir().unwrap();
+    let web =
+        |handler: &str| format!(r#""https://example.invalid/" sandbox="" navigate={handler}"#);
+    let both = format!(
+        "{} height=200\n      iframe {}",
+        web("late"),
+        web("stopped")
+    );
+    for (handlers, stops, waits) in [
+        (web("moved"), false, false),
+        (web("stopped"), true, false),
+        (web("late"), false, true),
+        (both, true, true),
+    ] {
+        let plan = moving(&handlers, false);
+        let package = encode(&describe(root.path(), &plan, false).unwrap(), &plan).unwrap();
+        let marked = |mark: &[u8]| package.windows(mark.len()).any(|text| text == mark);
+        assert_eq!(
+            (marked(b"-decides"), marked(b"-waits")),
+            (stops, waits),
+            "{handlers}"
+        );
     }
 }
 

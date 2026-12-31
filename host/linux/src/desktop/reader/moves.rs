@@ -175,14 +175,15 @@ globalThis.navigation?.addEventListener("navigate", ({ destination }) => {
 const NAMED: Duration = Duration::from_secs(1);
 
 /// The same for a form of a page without scripts, where WebKit gives no event to [`STEPS`]. The
-/// form that the person sends has the focus. After a press inside a frame, the frame has it.
+/// form that the person sends has the focus. After a press inside a frame, the frame has it. After
+/// one on a label nothing has, and the label is under the pointer.
 const FOCUSED: &str = r##"
 {
-    const { activeElement } = document, { form } = activeElement;
-    const submits = field => field.form === form && ["submit", "image"].includes(field.type);
-    const button = submits(activeElement) ? activeElement
-        : [...document.querySelectorAll("button, input")].find(submits);
-    if (form) sends(form, button);
+    const { activeElement, body } = document;
+    const field = activeElement === body ? document.querySelector("label:hover")?.control : activeElement;
+    const form = field?.form;
+    const submits = other => other.form === form && ["submit", "image"].includes(other.type);
+    if (form) sends(form, submits(field) ? field : [...document.querySelectorAll("button, input")].find(submits));
 }
 "##;
 

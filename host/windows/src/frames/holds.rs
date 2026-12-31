@@ -121,8 +121,9 @@ impl Holds {
     }
 
     /// A step starts, or none that the app decides about. Whether its request will pause: a page
-    /// loaded ahead takes the place of a GET alone.
+    /// loaded ahead takes the place of a GET alone. A step that waits comes to nothing.
     pub fn starts(&mut self, step: Option<Step>, posts: bool) -> bool {
+        self.held = None;
         let pauses = step.is_none() || posts || !self.preloads;
         self.next = pauses.then_some(step);
         self.goes = false;
