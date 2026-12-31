@@ -6,7 +6,9 @@ use super::registry::probe_builtin;
 use super::widths::WidthMemos;
 use super::*;
 use crate::incremental::{within, Reads};
-use crate::natural::{keep_that_none_changes, keeps_content_width, may_change_at_content_height};
+use crate::natural::{
+    keep_that_none_changes, keeps_content_width, may_change_at_content_height, Asked,
+};
 use core::cell::Cell;
 use core::num::NonZeroU64;
 
@@ -291,6 +293,7 @@ pub struct ColdContext<'a> {
     /// expects one once a resize has handed a box over. A first layout notes here that
     /// [`Self::look_for_changes`] has found one.
     may_change: Cell<Option<bool>>,
+    asked: Asked,
     /// The box being solved has no given width, so no child of it is answered generally.
     pub general_held: bool,
     /// Answers so far that this run's cold solvers did not work out themselves.
@@ -541,7 +544,7 @@ impl<'a> ColdContext<'a> {
     pub fn look_for_changes(&self, tree: &dyn LayoutTree, node: NodeKey) {
         if self.answers_generally()
             && self.may_change.get() != Some(true)
-            && !keep_that_none_changes(tree, &self.state.arena, node)
+            && !keep_that_none_changes(tree, &self.state.arena, &self.asked, node)
         {
             self.may_change.set(Some(true));
         }
@@ -1376,6 +1379,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             any_known,
             root: q.node,
             may_change: Cell::new(may_change),
+            asked: Asked::default(),
             general_held: false,
             answers_taken: 0,
             enough: LayoutUnit::MIN,

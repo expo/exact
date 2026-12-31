@@ -1096,6 +1096,9 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.packages.calls {
         bridge.push_str(&native_views::calls::ios_header(ctx.origin.is_some()));
+        if ctx.origin.is_some_and(|o| o.account.is_some()) {
+            bridge.push_str("const uint8_t *exact_account_view_registration(void *, size_t *);\n");
+        }
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));

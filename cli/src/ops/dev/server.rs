@@ -103,6 +103,8 @@ pub struct DevServer {
     run_root: PathBuf,
     bound: SocketAddr,
     public_url: String,
+    /// Serve the pages of a release build, whose routes load as they do when published.
+    pub release: bool,
     generation: u64,
     session: exact_static_web::DevSession,
     ios_compiler: Option<Box<contract::CompileSession>>,
@@ -167,6 +169,7 @@ impl DevServer {
             run_root,
             bound,
             public_url,
+            release: false,
             generation: 0,
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
             ios_compiler: (std::env::var_os("EXACT_DEV_EMIT_IOS").as_deref() == Some("1".as_ref()))
@@ -211,9 +214,13 @@ impl DevServer {
             self.session.build_observed(&exact_static_web::Build {
                 app: self.app.clone(),
                 out: out.clone(),
-                development: true,
+                development: !self.release,
                 fragment: None,
             });
+        if self.release {
+            // This worker would keep a stored copy of the site at this address after the server stops.
+            let _ = fs::remove_file(out.join("exact-offline.js"));
+        }
         let passed = envelope.verdict == Verdict::Pass;
         let app_code_error = !passed
             && !envelope.findings.is_empty()

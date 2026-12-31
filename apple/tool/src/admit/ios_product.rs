@@ -231,6 +231,16 @@ pub fn check_ios_bundles(
         check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));
     }
+    if account
+        && links_incoming_calls(plan)
+        && exact_apple_stamp::plist::supports_multiple_scenes(plan)
+    {
+        refusals.push(app_error(
+            Some("modules.send".into()),
+            "Account callEvents requires one iOS window.".into(),
+            Some("Remove openWindow or remove callEvents.".into()),
+        ));
+    }
     if is_origin {
         refusals.extend(
             exact_module_schema::local::standalone_ios_refusals(plan)
@@ -419,7 +429,7 @@ pub fn check_ios_bundles(
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
         || manifest.json["share_target"]["claim"] == "acknowledged"
-        || (is_origin && !account && links_incoming_calls(plan))
+        || (is_origin && links_incoming_calls(plan))
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)
