@@ -965,3 +965,24 @@ fn share_template_has_its_own_layout_inside_a_hidden_box_or_scroll() {
         }
     }
 }
+
+#[test]
+fn caret_affinity_checks_offsets_before_conversion() {
+    let range = |a, b| {
+        let args = [
+            Value::str("note"),
+            Value::Number(a),
+            Value::Number(b),
+            Value::NONE,
+            Value::str("upstream"),
+        ];
+        assert!(EditorCommand::read("setSelectionRange", &args).is_none());
+        element_command("setSelectionRange", &args, &[])
+    };
+    assert!(range(1.2, 1.8).is_none());
+    let Some(TextRange(_, caret)) = range(-1., -1.) else {
+        panic!()
+    };
+    let expected = if cfg!(exact_host_appkit) { u32::MAX } else { 0 };
+    assert_eq!(caret.offsets, [expected; 2]);
+}

@@ -824,8 +824,12 @@ impl<
                     }
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
+                    #[cfg(all(feature = "services", feature = "script-worker"))]
+                    Mail::Read(call, read) => self.show_read(call, read),
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
+                    #[cfg(all(test, not(feature = "services"), feature = "script-worker"))]
+                    Mail::Read(..) => {}
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
                     #[cfg(any(feature = "queries", feature = "linked-queries"))]
                     Mail::Reread => {

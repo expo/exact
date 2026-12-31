@@ -103,6 +103,22 @@ fn switching_patterns_leaves_paint_alone_and_retires_the_last_pattern() {
     }
 }
 
+/// UIKit's tint marks colours in the word that holds the patterns.
+#[test]
+fn a_mark_of_the_accent_colour_is_no_pattern() {
+    let app = source("component App\n  view\n    box testId=\"card\" width=30 height=20 border-width=1 border-style=\"solid\" border-color=\"#112233\"\n");
+    let id = app.find("card");
+    for pattern in [0, (KernelBorderStyle::Dashed as u32) << 24] {
+        let mut tables = app.snapshot().tables();
+        let row = BorderPattern::new(id, (31 << BorderPattern::ACCENT_SHIFT) | pattern);
+        let row = (row, String::new());
+        tables.sides.border_patterns.insert(id.into(), row);
+        let read = exact_painted::read(&fresh(tables)).unwrap();
+        let card = read.display.iter().find(|d| d.node == id).unwrap();
+        assert_eq!(card.patterns, pattern);
+    }
+}
+
 #[test]
 fn chart_pays_only_for_visible_patterned_lines() {
     let chart = r##"component Chart:

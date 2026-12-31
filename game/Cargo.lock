@@ -663,6 +663,7 @@ dependencies = [
  "exact-game-surface",
  "exact-gpu-bake",
  "exact-gpu-device",
+ "exact-gpu-gles",
  "exact-gpu-manifest",
  "exact-gpu-surface",
  "exact-gpu-vulkan",
@@ -1979,6 +1980,7 @@ version = "0.1.0"
 dependencies = [
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-vulkan",
 ]
 
 [[package]]

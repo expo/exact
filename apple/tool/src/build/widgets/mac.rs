@@ -51,7 +51,7 @@ pub(crate) fn select_mapped(
     if widgets.is_empty() {
         return Ok(None);
     }
-    if app_dir.join("delivery.json").is_file() {
+    if contract::delivery_file(app_dir).is_file() {
         return Err(
             "Mac widget plans ship in the app extension. Remove delivery.json or the Mac widgets."
                 .into(),

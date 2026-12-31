@@ -699,7 +699,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(row, &key);
                 a.count_str(&key, 1, true);
             };
-            lists::inspect::<SELECT>(p, node_id, links, target, &fixed_children, &mut record);
+            lists::inspect(
+                &opt_outs.mounts,
+                node_id,
+                links,
+                target,
+                &fixed_children,
+                &mut record,
+            );
         }
         let opt_out = opt_outs.for_node(n);
         if computed_appearance

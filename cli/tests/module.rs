@@ -16,6 +16,9 @@ mod installed;
 mod opened;
 #[path = "module/platform.rs"]
 mod platform;
+#[cfg(unix)]
+#[path = "module/script_streams.rs"]
+mod script_streams;
 #[path = "module/speech.rs"]
 mod speech;
 

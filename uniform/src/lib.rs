@@ -33,7 +33,7 @@ mod workers;
 
 pub use again::{Again, Stand, Stood, again};
 pub use atlas::forget_letters;
-pub use border::{Border, Covering, Part as BorderPart};
+pub use border::{Border, Covering, Part as BorderPart, Pattern};
 pub use bytes::Bytes;
 pub use copy::{COPY_WGSL, Copier, Pull};
 pub use cover::uncover;

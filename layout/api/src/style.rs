@@ -12,6 +12,8 @@ use exact_layout_unit::*;
 mod order;
 mod overflow;
 mod resolve;
+mod root_size;
+pub(crate) use root_size::RootSize;
 mod row_users;
 mod slots;
 mod state;
