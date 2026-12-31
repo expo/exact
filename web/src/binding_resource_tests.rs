@@ -193,3 +193,46 @@ component App:
     assert_eq!(members.values, ["resources[0].value"]);
     assert_eq!(view(&[3, 0]), ["resources[0].value"]);
 }
+
+#[test]
+fn keyed_caption_ignores_width_but_the_page_keeps_both_fields() {
+    let compiled = contract::compile(
+        r#"type Reader = { title: string, width: number }
+component App:
+  resource reader = exactSurface("reader") as shape Reader
+  view:
+    column:
+      text reader.width.toString()
+      for id in ["a","b"] key=id:
+        row:
+          text id
+          text reader.title
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope::default();
+    let page = inputs(&plan, codes(&plan, None, None).0, &scope).unwrap();
+    let arm = plan.regions[0].arms.iter().next().unwrap();
+    let row = codes(&plan, None, Some(arm)).0;
+    let visible = inputs(&plan, row.clone(), &scope).unwrap();
+    assert_eq!(page, ["resources[0].value"]);
+    assert_eq!(visible, ["resources[0].value?.[0]"]);
+    let title = plan.bindings.iter().last().unwrap().expr;
+    let guard = vec![title];
+    assert_eq!(inputs(&plan, guard.clone(), &scope).unwrap(), page);
+    for view in [&page, &visible] {
+        let members = version_inputs(
+            &plan,
+            guard.clone(),
+            &scope,
+            Version::Membership(view),
+            false,
+        )
+        .unwrap();
+        assert_eq!(&members.values, view);
+    }
+    let mask = version_inputs(&plan, guard, &scope, Version::Resource, false).unwrap();
+    assert!(mask.values.contains(&page[0]));
+    assert!(mask.values.contains(&visible[0]));
+}

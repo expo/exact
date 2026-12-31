@@ -610,6 +610,8 @@ fn version_inputs(
 ) -> Result<VersionInputs, String> {
     let mut values = BTreeSet::new();
     let mut fields = BTreeMap::new();
+    // A visit may read the item outside the arm that reads the surface field.
+    let mut reads_row = matches!(kind, Version::Resource | Version::Membership(_));
     if kind.is_view() && plan.facts.replies.reads_live_markdown(&codes) {
         values.insert("!!liveReader".to_owned());
     }
@@ -645,6 +647,7 @@ fn version_inputs(
                 callback_end = callback_end.max(i.args[0] as usize);
             }
             let callback = i.pc < callback_end;
+            reads_row |= matches!(i.op, Opcode::LoadItem | Opcode::LoadIndex);
             let id = i.args[0] as u32;
             let count = if kind != Version::Resource
                 && !callback
@@ -791,28 +794,11 @@ fn version_inputs(
             if i.op == Opcode::LoadResource
                 && plan.pagination(exact_plan::ResourcesId(id)).is_none()
             {
-                use exact_plan::TypeKind::{Bool, List, Number, String};
-                let reply = &plan.resources[id as usize];
-                // At the root a scalar label can share its parent's whole-reply check.
-                let repeated = scope
-                    .frame_region(0)
-                    .is_some_and(|row| plan.region(row).kind == exact_plan::RegionKind::Each);
                 let field = ops
                     .peek()
                     .filter(|op| op.op == Opcode::Field)
-                    .map(|op| op.args[0] as usize)
-                    .filter(|&key| {
-                        plan.field_type(reply.ty, key).is_some_and(|field| {
-                            let kind = plan.type_(field).kind;
-                            kind == List
-                                || repeated
-                                    && !plan.facts.development
-                                    && matches!(kind, String | Bool | Number)
-                                    && plan.type_(reply.ty).fields.len > 1
-                                    && !callback
-                                    && reply.each.is_empty()
-                                    && !crate::resource::sources::platform(plan, reply)
-                        })
+                    .and_then(|op| {
+                        records::resource_field(plan, scope, id, op.args[0] as usize, callback)
                     });
                 // A visit arm may read one field while the enclosing view reads several.
                 // Mark both as active so the visit guard also keeps the whole resource.
@@ -835,8 +821,8 @@ fn version_inputs(
     // Keep one input per resource even on a view that reads many fields.
     values.extend(fields.into_iter().map(|(value, field)| match field {
         Some(_) if matches!(kind, Version::Membership(view) if view.contains(&value)) => value,
-        Some(key) => format!("{value}?.[{key}]"),
-        None => value,
+        Some((key, needs_row)) if !needs_row || reads_row => format!("{value}?.[{key}]"),
+        _ => value,
     }));
     for (index, fields) in slots {
         fields.project(format!("s{index}"), scope, kind, false, &mut values);
