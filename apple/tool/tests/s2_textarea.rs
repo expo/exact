@@ -824,6 +824,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("../keyboard/LeavingField.swift"));
     sources.push(manifest.join("../keyboard/FieldAccessory.swift"));
     sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
+    sources.push(manifest.join("../controls/HintSize.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
     sources.push(manifest.join("../controls/FieldLimit.swift"));
     sources.push(manifest.join("../controls/FieldGraphemes.swift"));
@@ -835,6 +836,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
     sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
     sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
+    sources.push(manifest.join("tests/s2_textarea/HintPixels.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/WaitingFormats.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));

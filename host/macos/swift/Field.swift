@@ -140,6 +140,12 @@ class MacPlaceholderLabel: NSTextField {
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { nil }
 }
 
+@inline(__always) private func alignHint<T>(
+  _ attrs: inout [NSAttributedString.Key: Any], _ field: T, _ hint: NSFont?
+) {}
+@inline(__always) private func hintLineHeight<T>(_ cell: T) -> CGFloat? { nil }
+@inline(__always) private func hintOverhang<T>(_ field: T) -> Bool { false }
+
 struct MacPlaceholderCache: Equatable {
   let alignment: NSTextAlignment, lineBreakMode: NSLineBreakMode
   let color: NSColor, font: NSFont
@@ -159,11 +165,12 @@ extension NSTextField {
 
   func applyMacFont(_ face: NSFont) {
     guard font != face else { return }
+    (cell as? MacInsetCell)?.placeholderCache = nil
     font = face
     alignMacEditor()
   }
 
-  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool = false) {
+  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool = false, hint: NSFont? = nil) {
     let insetCell = cell as? MacInsetCell
     // AppKit draws plain placeholders at nearly full contrast in a bare field.
     let bare = !isBezeled && !isBordered
@@ -177,7 +184,7 @@ extension NSTextField {
       alignMacEditor()
       return
     }
-    let resolvedFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    let resolvedFont = hint ?? font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
     let align = currentEditor()?.alignment ?? alignment
     let key = MacPlaceholderCache(
       alignment: align, lineBreakMode: lineBreakMode, color: resolved, font: resolvedFont,
@@ -190,12 +197,13 @@ extension NSTextField {
       paragraph.lineBreakMode = lineBreakMode
       attrs[.paragraphStyle] = paragraph
     }
+    alignHint(&attrs, self, hint)
     let next = NSAttributedString(string: text, attributes: attrs)
+    insetCell?.placeholderCache = key
     if placeholderAttributedString != next {
       placeholderAttributedString = next
       alignMacEditor()
     }
-    insetCell?.placeholderCache = key
   }
 
   func applyMacAlignment(_ align: NSTextAlignment) {
@@ -288,7 +296,9 @@ extension SceneTextField: NSTextLayoutManagerDelegate {
       field.placeholderAttributedString
       ?? NSAttributedString(string: field.placeholderString ?? "", attributes: [.font: font])
   }
-  guard let text, !text.string.utf8.allSatisfy({ $0 < 128 }) else { return 0 }
+  guard let text, hintOverhang(field) || !text.string.utf8.allSatisfy({ $0 < 128 }) else {
+    return 0
+  }
   let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(text), nil)
   return ink.isEmpty
     ? 0 : max(0, ceil(ink.maxY - floor(font.ascender)), ceil(-ink.minY - floor(-font.descender)))
@@ -386,9 +396,11 @@ extension MacInsetCell {
     let scale = controlView.map { macRasterScale($0, $0.window?.backingScaleFactor ?? 2.0) } ?? 2.0
     let height = cellSize(forBounds: NSRect(x: 0, y: 0, width: max(1, box.width), height: 1000))
       .height
-    let y = ((box.midY - height / 2) * scale).rounded() / scale
+    let editorHeight = hintLineHeight(self as NSTextFieldCell) ?? height
+    let y = ((box.midY - editorHeight / 2) * scale).rounded() / scale
     return NSRect(
-      x: box.minX, y: max(box.minY, y), width: box.width, height: min(height, box.height))
+      x: box.minX, y: max(box.minY, y), width: box.width,
+      height: min(max(editorHeight, height), box.height))
   }
 }
 
@@ -745,7 +757,7 @@ class SceneTextAreaView: NSTextView {
     autoresizingMask = [.width]
   }
 
-  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool) {
+  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool, hint: NSFont? = nil) {
     guard !text.isEmpty else {
       if let placeholderField, placeholderCache != nil {
         placeholderCache = nil
@@ -763,7 +775,8 @@ class SceneTextAreaView: NSTextView {
       self.placeholderField = placeholderField
     }
     let resolved = colour ?? (dark ? macAreaDark : macAreaLight)
-    let targetFont = authoredStyle?.font ?? font ?? .systemFont(ofSize: NSFont.systemFontSize)
+    let targetFont =
+      hint ?? authoredStyle?.font ?? font ?? .systemFont(ofSize: NSFont.systemFontSize)
     let key = MacPlaceholderCache(
       alignment: alignment, lineBreakMode: .byWordWrapping, color: resolved, font: targetFont,
       text: MacLabelText(value: text))

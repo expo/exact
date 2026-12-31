@@ -279,6 +279,7 @@ struct TextAreaProbeMain {
     window.addSubview(host)
     window.makeKeyAndVisible()
     window.layoutIfNeeded()
+    checkHintSizes(window)
     checkLeavingField(host, window)
     checkInputMode(window)
     let s = host.snapshot!
