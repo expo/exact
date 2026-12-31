@@ -537,6 +537,21 @@ pub(super) fn plan_refusals(
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
         ));
     }
+    if exact_core_plan::opens_find(plan) {
+        if is_origin {
+            out.push(keyed(
+                "command.openFind",
+                "Build a standalone Mac app for `openFind`, or use ⌘F in the focused editor.",
+            ));
+        } else if !crate::reader::selected(plan)
+            && !exact_core_plan::native_tables::editor_find(plan)
+        {
+            out.push(keyed(
+                "command.openFind",
+                "Give the requested id to an `iframe` or a `textarea -exact-find=true`, or remove `openFind`.",
+            ));
+        }
+    }
     if is_origin {
         if exact_apple_stamp::classify::unlinked_inspector_width(plan).is_some() {
             out.push(keyed(

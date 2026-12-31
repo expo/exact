@@ -280,6 +280,24 @@ Use these placements in the iOS entry. On other hosts, omit them and put the but
 
 On iOS 16 and later, `button "Done" toolbarPlacement="pinned-trailing" press=done` stays at the trailing edge of the header, past search and More. Keep the pinned group small because it cannot move into More. Use `button "Archive" toolbarPlacement="overflow" press=archive` for a command that belongs only in More. A disabled command stays in the menu. On macOS use a high priority for Done and an explicit menu for Archive.
 
+On iPadOS 16 and later, let people move and remove buttons in a route’s first native header. On iPadOS 27, choose **View > Customize Toolbar** in the menu bar.
+
+```text
+header id="editor" toolbarPlacement="customizable":
+  h2 document
+  button "Share" id="share" press=share
+  button "Annotate" id="annotate" disabled=locked press=annotate
+  button "Print" id="print" press=printDocument
+```
+
+Give the header a literal `id` for each arrangement. Reuse it for documents that share the arrangement. Give each button a distinct literal `id` and put it directly in the header. Keep these IDs when you translate a label. [UIKit saves the arrangement](https://developer.apple.com/documentation/uikit/uinavigationitem/customizationidentifier) across launches. Use `disabled` for permissions so the button keeps its place. Pinned and overflow-only actions stay outside the editor.
+
+The title stays inline, even with an `h1` or a leading-aligned `h2`. A button can use `press`, `popovertarget` or `commandfor` with `command="show-modal"`. Include at least one customizable button besides the control named by `navigationBack`. On a pushed route, UIKit uses that control for Back.
+
+On iPadOS 17 and later, a popover can point to a visible button. On iPadOS 16 UIKit does not report the button’s frame, so a popover uses the page as its anchor.
+
+On iPhone the buttons keep their declared positions. For hosts other than iOS, omit `toolbarPlacement="customizable"`. On Mac, use a [window toolbar](platforms/macos.md#let-people-arrange-the-windows-toolbar).
+
 On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
 
 In a route’s native header on iOS and macOS, put related buttons in a named row. When space is short, the system can replace the buttons with one menu named by the row’s `aria-label`.

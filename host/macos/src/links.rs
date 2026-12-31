@@ -262,6 +262,7 @@ class MacMenuView: SceneSelectView {
     swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
         include_str!("../swift/TextAreaFind.swift")
     ] else r#"@inline(__always) func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+@inline(__always) func macOpenEditorFind(_ host: SessionView, _ id: UInt32) -> Bool { false }
 @inline(__always) func macReleaseFindBar(_ scroll: NSScrollView) {}
 "#);
     if selected.markdown_editor || selected.field_atoms {

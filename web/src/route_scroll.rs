@@ -2,7 +2,7 @@ use crate::control_emission::{choose, disabled_guard, optional, pick};
 use crate::events::Template;
 use crate::routes::back_or_select;
 use crate::{expr::Scope, mode::dom_parent, plan::Place, plan::Plan, projection::props::has_prop};
-use exact_plan::bytecode::{instructions, Instruction};
+use exact_plan::bytecode::Instruction;
 use exact_plan::{ArmsId, Code, NodesId, Opcode, RegionKind, RegionsId, Stdlib};
 
 fn projection(plan: &Plan, code: Code, op: Opcode, arg: u64) -> Option<Instruction> {
@@ -131,19 +131,8 @@ pub(crate) fn frame(plan: &Plan, code: Code, scope: &Scope) -> Option<u64> {
 }
 
 pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
-    let mut ops = instructions(plan.code(code));
-    let entry = ops.next()?.ok()?;
-    let id = ops.next()?.ok()?;
-    let stringify = ops.next()?.ok()?;
-    let end = ops.next()?.ok()?;
-    (entry.op == Opcode::LoadItem
-        && id.op == Opcode::Field
-        && id.args[0] == 0
-        && stringify.op == Opcode::Call
-        && stringify.args[0] == Stdlib::ToString as u64
-        && end.op == Opcode::Return
-        && ops.next().is_none())
-    .then_some(entry.args[0])
+    let (depth, field) = crate::derive::row_field_text(plan, code)?;
+    (field == 0).then_some(depth)
 }
 
 // Zoom can round either offset. Retry only for a difference of at least one CSS pixel.
@@ -269,8 +258,8 @@ pub(crate) fn admit(plan: &Plan, census: &mut crate::census::Census) {
 
 /// Whether the view has a box that scrolls.
 pub(crate) fn scrolls(plan: &Plan) -> bool {
-    let mut nodes = plan.nodes.iter().enumerate();
-    nodes.any(|(site, node)| is_scroller(plan, site, &node))
+    plan.view_nodes()
+        .any(|(site, node)| is_scroller(plan, site, &node))
 }
 
 /// Browser restoration alone can run before a fade reveals the page. A stack of sheets

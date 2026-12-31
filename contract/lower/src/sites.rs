@@ -282,6 +282,8 @@ pub struct Sites {
     pub compact_group: Option<Span>,
     /// First editable navigation title.
     pub title_editor: Option<Span>,
+    /// First header with a user arrangement.
+    pub bar_customization: Option<Span>,
     /// First button reserved for a navigation item’s trailing edge or overflow.
     pub bar_placement: Option<Span>,
     /// First priority on a button in the iOS bottom toolbar.
