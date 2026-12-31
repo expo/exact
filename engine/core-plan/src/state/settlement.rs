@@ -1014,7 +1014,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             refused_style.report(&mut journal);
             let live_times = if let Some(lt) = state.live_times.as_deref() {
-                let (next, _) = lt.stage(turn, &mut names, state.now_ms, &lt.context)?;
+                let still = cfg!(exact_visibility_motion)
+                    && commands.iter().any(|(name, _)| name == "motion");
+                let (next, _) =
+                    lt.stage_update(turn, &mut names, state.now_ms, &lt.context, still)?;
                 Some(Box::new(next))
             } else {
                 None

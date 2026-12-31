@@ -116,7 +116,18 @@ fn only_an_app_that_can_do_without_vulkan_installs_without_it() {
         let status = std::process::Command::new("python3")
             .args(["-c", edit, source])
             .arg(&out)
-            .args(["org.example", "Fog", drawn, "", "29", "", "", optional])
+            .args([
+                "org.example",
+                "Fog",
+                drawn,
+                "",
+                "29",
+                "",
+                "",
+                optional,
+                "0",
+                "0",
+            ])
             .status();
         assert!(status.unwrap().success());
         std::fs::read_to_string(&out).unwrap()
