@@ -730,7 +730,7 @@ A component that you use more than once needs a name that nothing else refers to
 
 The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS, Android and Linux play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
 
-A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux, only a `transition` eases a press.
+A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux, and on Windows with the [uniform renderer](platforms/windows.md#before-you-ship), only a `transition` eases a press.
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 

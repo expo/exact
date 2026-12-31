@@ -766,7 +766,9 @@ component App:
         if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
                 // The Android canvas blurs images and shades the text of a label.
-                if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior" {
+                if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior"
+                    || host == AdmissionHost::AppKit && key == "style.text_shadow"
+                {
                     assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
                     continue;
                 }

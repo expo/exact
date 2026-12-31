@@ -343,3 +343,52 @@ component App:
         assert!(!swift.contains("class MacSwipeInput"));
     }
 }
+
+#[test]
+fn text_shadow_refusals_name_a_label_with_visible_overflow() {
+    let dir = tempfile::tempdir().unwrap();
+    for (element, key) in [
+        (r#"text "7" overflow="hidden""#, "value.style.shadow_clip"),
+        ("column", "value.style.text_shadow"),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    {element} text-shadow=\"0 1px 3px black\"\n"
+        ))
+        .unwrap();
+        let errors = exact_macos::admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| {
+                e.key.as_deref() == Some(key)
+                    && e.guidance.as_deref()
+                        == Some(
+                            "Apply `text-shadow` to a standalone text label with visible overflow.",
+                        )
+            }),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn text_shadow_requires_static_digits() {
+    let dir = tempfile::tempdir().unwrap();
+    for mode in ["numeric", "numeric-countdown"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    text "78" -exact-content-transition="{mode}" text-shadow="0 1px 3px black"
+"#
+        ))
+        .unwrap();
+        let errors = exact_macos::admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| {
+                e.key.as_deref() == Some("style.content_transition")
+                    && e.guidance.as_deref().is_some_and(|hint| {
+                        hint.contains("-exact-content-transition") && hint.contains("text-shadow")
+                    })
+            }),
+            "{errors:?}"
+        );
+    }
+}

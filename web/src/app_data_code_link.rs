@@ -317,6 +317,7 @@ pub(crate) fn combine_all_modules(
         return Ok(compiled.into_iter().next().unwrap().0);
     }
 
+    let typescript = ts.is_some();
     let ts_local_imports = ts.as_ref().is_some_and(|(m, _)| m.local_imports);
     let ts_client = ts.as_ref().and_then(|(m, _)| m.client.clone());
     let has_client = ts_client.is_some();
@@ -530,6 +531,7 @@ pub(crate) fn combine_all_modules(
         asset_path,
         exports,
         assets,
+        typescript,
         local_imports: ts_local_imports,
         client: ts_client,
         wasm_paths,
