@@ -410,6 +410,8 @@ component App:
 
 #[test]
 fn a_shader_canvas_keeps_the_apps_uikit_commands() {
+    use exact_module_schema::local::shader::PACKAGE_ID;
+
     let app = tempfile::tempdir().unwrap();
     let app = app.path();
     fs::create_dir(app.join("assets")).unwrap();
@@ -417,13 +419,14 @@ fn a_shader_canvas_keeps_the_apps_uikit_commands() {
     fs::write(app.join("assets/fog.wgsl"), shader).unwrap();
     let mut manifest = serde_json::json!({
         "app": {"id": "org.example.fog", "name": "Fog"},
-        "packages": ["@exact/shader"],
+        "packages": [PACKAGE_ID],
         "grants": ["clipboard.write"]
     });
     let write =
         |value: &serde_json::Value| fs::write(app.join("app.json"), value.to_string()).unwrap();
     write(&manifest);
-    let source = r#"use shader from "@exact/shader"
+    let source = format!(
+        r#"use shader from "{PACKAGE_ID}"
 component App:
   action copy:
     copyText("hello")
@@ -431,8 +434,9 @@ component App:
     column:
       button "Copy" press=copy
       canvas surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
-"#;
-    let plan = compile(app, source);
+"#
+    );
+    let plan = compile(app, &source);
     crate::admit_ios_plan(&plan, app, false).unwrap();
     let built = release(app).unwrap();
     let links = fs::read_to_string(built.out.path().join("Links.swift")).unwrap();
