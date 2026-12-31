@@ -1,6 +1,38 @@
 //! Link the compiled app with its archives, sign it for the simulator and finish its bundle.
 use super::*;
 
+/// The archive worker and release packaging need line tables before the executable is stripped.
+pub(in crate::build) fn device_symbols(
+    args: &mut Vec<String>,
+    options: Options,
+    explicit: Option<&Path>,
+) -> Option<PathBuf> {
+    if options.simulator {
+        return None;
+    }
+    let path = explicit.map(Path::to_path_buf).or_else(|| {
+        (!options.development)
+            .then(|| std::env::var_os("EXACT_DEVICE_DSYM").map(PathBuf::from))
+            .flatten()
+    })?;
+    args.push("-gline-tables-only".into());
+    Some(path)
+}
+
+pub(in crate::build) fn save_dsym(executable: &Path, destination: &Path) -> Result<()> {
+    let source = dsym_path(executable);
+    match fs::rename(&source, destination) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            fs::create_dir(destination)?;
+            resident::copy_dir(&source, destination, false)?;
+            fs::remove_dir_all(source)?;
+            Ok(())
+        }
+        Err(e) => Err(format!("preserve device dSYM: {e}").into()),
+    }
+}
+
 pub(super) fn dsym_path(executable: &Path) -> PathBuf {
     let mut path = executable.as_os_str().to_os_string();
     path.push(".dSYM");

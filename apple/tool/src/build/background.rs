@@ -7,7 +7,7 @@
 //! slots, and dispatches wakes into the declared bundled JS handler. Plain apps emit
 //! nothing and retain zero `BackgroundTasks` or `ExactBackgroundAdapter` symbols (`P9`).
 
-use super::super::Result;
+use super::super::{paths::SwiftFiles, Result};
 use super::{DeliveryHooks, SwiftHooks};
 use exact_apple_stamp::plist::{
     background_tasks_from_manifest, physical_slot_suffix, BackgroundTaskSpec,
@@ -25,6 +25,8 @@ impl SwiftHooks {
         plan: &exact_plan::Plan,
         ibex_bytes: Option<&[u8]>,
         launches: bool,
+        header: &mut String,
+        sources: &mut Vec<std::path::PathBuf>,
     ) -> Result<()> {
         let (tasks, compiled) = prepare_for_app(
             Some(app_dir),
@@ -41,7 +43,13 @@ impl SwiftHooks {
             .into_iter()
             .filter_map(|activity| Some((activity.kind, activity.press?)))
             .collect();
-        needs_launch(&self.background_tasks, launches)
+        needs_launch(&self.background_tasks, launches)?;
+        let ibex_bg_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        if ibex_bg_http && self.has_script_background_tasks() {
+            *header += super::super::http_links::WAKE_HTTP_HEADER;
+            sources.swift(true, "background/WakeHTTP");
+        }
+        Ok(())
     }
 
     pub(in crate::build) fn has_script_background_tasks(&self) -> bool {

@@ -544,21 +544,14 @@ pub(super) fn link(
             sources.sidebar_delegate(owner.sidebar);
         }
         let mut delivery_header = String::new();
-        delivery_json =
-            delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        let app_code_digest = if app_code {
-            app_code::delivery_digest(app_dir, &plan, &manifest.json).map_err(Failure::check)?
-        } else {
-            None
-        };
-        delivery_json = delivery::record_ios_needs(
-            &bundle,
-            delivery_json,
-            &plan,
-            app_dir,
-            &manifest,
-            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
-            app_code_digest.as_deref(),
+        let secrets =
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets);
+        delivery_json = delivery::prepare_ios(
+            (&bundle, app_dir),
+            (&plan, &manifest),
+            &own.packages,
+            (secrets, app_code),
+            (&mut delivery_header, &mut sources),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
@@ -1177,12 +1170,9 @@ pub(super) fn link(
             &plan,
             app_bytecode.as_deref(),
             own.packages.launches(),
+            &mut header,
+            &mut sources,
         )?;
-        let ibex_bg_http = app_http && (ibex_carrier || !app_code);
-        if ibex_bg_http && hooks.has_script_background_tasks() {
-            header += http_links::WAKE_HTTP_HEADER;
-            sources.swift(true, "background/WakeHTTP");
-        }
         hooks.select_image_readers(&plan, reloadable);
         hooks.link_images(
             &own.config,

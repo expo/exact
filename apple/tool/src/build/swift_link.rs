@@ -974,37 +974,7 @@ pub(super) fn optimized_module(name: &str, version: &str, sdk: &str, triple: &st
     module_command(name, version, sdk, triple, [SWIFT_OPTIMIZATION.into()])
 }
 
-/// The archive worker and release packaging need line tables before the executable is stripped.
-pub(super) fn device_symbols(
-    args: &mut Vec<String>,
-    options: Options,
-    explicit: Option<&Path>,
-) -> Option<PathBuf> {
-    if options.simulator {
-        return None;
-    }
-    let path = explicit.map(Path::to_path_buf).or_else(|| {
-        (!options.development)
-            .then(|| std::env::var_os("EXACT_DEVICE_DSYM").map(PathBuf::from))
-            .flatten()
-    })?;
-    args.push("-gline-tables-only".into());
-    Some(path)
-}
-
-pub(super) fn save_dsym(executable: &Path, destination: &Path) -> Result<()> {
-    let source = dsym_path(executable);
-    match fs::rename(&source, destination) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-            fs::create_dir(destination)?;
-            resident::copy_dir(&source, destination, false)?;
-            fs::remove_dir_all(source)?;
-            Ok(())
-        }
-        Err(e) => Err(format!("preserve device dSYM: {e}").into()),
-    }
-}
+pub(super) use product::{device_symbols, save_dsym};
 
 pub(super) fn module_runtime(triple: &str) -> Vec<PathBuf> {
     let runtime = root().join("modules/apple-runtime");

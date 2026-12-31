@@ -452,6 +452,34 @@ const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_ios(
+    paths: (&Path, &Path),
+    app: (&exact_plan::Plan, &contract::Manifest),
+    packages: &native_views::local::Packages,
+    flags: (bool, bool),
+    out: (&mut String, &mut Vec<PathBuf>),
+) -> Result<Option<Vec<u8>>> {
+    let (bundle, app_dir) = paths;
+    let (plan, manifest) = app;
+    let (secrets, app_code) = flags;
+    let bootstrap = prepare(app_dir, out.0, out.1, packages)?;
+    let app_code_digest = if app_code {
+        super::app_code::delivery_digest(app_dir, plan, &manifest.json).map_err(Failure::check)?
+    } else {
+        None
+    };
+    record_ios_needs(
+        bundle,
+        bootstrap,
+        plan,
+        app_dir,
+        manifest,
+        secrets,
+        app_code_digest.as_deref(),
+    )
+}
+
 pub(super) fn record_ios_needs(
     bundle: &Path,
     bootstrap: Option<Vec<u8>>,
