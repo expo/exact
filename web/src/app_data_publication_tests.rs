@@ -855,8 +855,13 @@ fn a_typescript_package_names_the_module_that_it_needs() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     copy_fixture(&app, RESOURCE);
-    let package = exact_js_ts_build::CONVEX;
-    for import in ["import { convex } from", "export type { Connection } from"] {
+    use exact_js_ts_build::CONVEX;
+    let upload = format!("{CONVEX}/upload");
+    for (import, package) in [
+        ("import { convex } from", CONVEX),
+        ("export type { Connection } from", CONVEX),
+        ("import { convexUpload } from", &upload),
+    ] {
         let source = format!(
             "{import} \"{package}\";
 export function countLetters(value: string) {{ return value.length }}
@@ -866,7 +871,7 @@ export function countLetters(value: string) {{ return value.length }}
         let result = publish(&app, &temp.path().join("out"), false);
         let message = &result.findings[0].message;
         assert!(
-            message.contains(package) && message.contains("app-sources"),
+            message.contains(CONVEX) && message.contains("app-sources"),
             "{message}"
         );
     }

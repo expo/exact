@@ -7,6 +7,7 @@ publish = false
 
 [features]
 startup-probe = []
+windows = ["dep:exact-origin-home", "dep:exact-core-engine"]
 app-modules = ["exact-apple-session/app-modules", "exact-engine-origin/app-modules"]
 # The build selects this for an origin whose plan declares a projected order.
 projected-order = []
@@ -16,6 +17,8 @@ notebook-write-stamps = ["projected-order"]
 timer = []
 
 [dependencies]
+exact-origin-home = { path = "../../engine/origin-home", optional = true }
+exact-core-engine = { path = "../../engine/core-engine", optional = true }
 exact-apple-session = { path = ".." }
 exact-apple-shown = { path = "../shown" }
 exact-collection-door = { path = "../../engine/api/collections" }

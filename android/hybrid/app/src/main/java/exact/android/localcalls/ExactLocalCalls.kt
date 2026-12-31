@@ -331,6 +331,7 @@ internal class LocalCalls(context: Activity) {
                             // An answer can already wait here when its screen goes.
                             val gone = lease.orphaned && lease.orphan != null
                             val error = if (gone) null else result.exceptionOrNull()
+                            if (error is ExactTargetGone) android.util.Log.w("Exact", "$op: ${error.message}")
                             val answer = when {
                                 gone -> ByteArray(0)
                                 error is ExactCallFailure -> "${error.code} ${error.reason}".encodeToByteArray()
