@@ -191,16 +191,15 @@ pub(crate) struct Run {
     key_used: usize,
     /// A value it staged has a destructor, run after publication.
     drops: bool,
-    /// Its first `declared` keys were its scope's when it last published, and this
-    /// run has declared the same keys in the same places so far.
     published: bool,
-    same: bool,
+    /// Unconsumed rows up to `declared` still form a distinct published suffix.
+    aligned: bool,
     declared: usize,
 }
 
 impl Run {
     fn retains_keys(&self) -> bool {
-        self.same && self.used == self.declared
+        self.aligned && self.keys.is_empty() && self.used == self.declared
     }
 
     pub fn new(scope: (u32, u32)) -> Run {
@@ -233,7 +232,7 @@ impl Run {
         let interrupted = std::mem::replace(&mut self.interrupted, true);
         #[cfg(all(test, debug_assertions))]
         let used = self.used;
-        let at = self.declare_instance(scope, L::ID, || Box::new(Buffer::<L>(None)));
+        let at = self.declare_instance(scope, L::ID, looks, || Box::new(Buffer::<L>(None)));
         #[cfg(all(test, debug_assertions))]
         if self.declaration_seed == 3 && at < used {
             self.interrupted = interrupted;
@@ -648,7 +647,11 @@ impl Present<'_> {
         run.live = live;
         run.interrupted = false;
         run.scope = (group as u32, key);
-        (run.same, run.declared, run.published) = (run.published, run.used, false);
+        (run.aligned, run.declared, run.published) = (run.published, run.used, false);
+        #[cfg(all(test, debug_assertions))]
+        if run.declaration_seed != 0 {
+            run.aligned = false;
+        }
         run.used = 0;
         run.index = Declarations::default();
         // A run that aborted keeps what it staged until a cleanup clears it.

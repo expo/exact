@@ -240,17 +240,59 @@ impl Run {
         &mut self,
         scope: (u32, u32),
         look_id: u64,
+        looks: Judge,
         empty: fn() -> Erased,
     ) -> usize {
-        #[cfg(not(all(test, debug_assertions)))]
-        if self.same && self.used < self.declared {
-            if let (Owner::Instance { scope: s, key }, id) = &self.rows[self.used].0 {
-                if *s == scope && *id == look_id && &**key == self.writer.as_bytes() {
-                    let at = self.used;
-                    self.used += 1;
-                    return at;
-                }
+        let at = self.used;
+        let matches = |((owner, id), _, _): &Declaration| {
+            *id == look_id
+                && matches!(owner, Owner::Instance { scope: s, key }
+                if *s == scope && &**key == self.writer.as_bytes())
+        };
+        if self.aligned && at < self.declared && matches(&self.rows[at]) {
+            self.used += 1;
+            return at;
+        }
+
+        // Bound suffix moves even for a complete shuffle. Until publication,
+        // the key buffer records insertions and deletions in the published order.
+        const LIMIT: usize = 4;
+        if self.aligned && self.declared != 0 && self.scope.1 == u32::MAX && self.keys.len() < LIMIT
+        {
+            let tail = &mut self.rows[at..self.declared];
+            if let Some(skip) = tail.iter().take(LIMIT + 1).position(matches) {
+                self.keys
+                    .extend(tail[..skip].iter().map(|row| row.0.clone()));
+                tail.rotate_left(skip);
+                self.declared -= skip;
+                self.used += 1;
+                return at;
             }
+            let key = (
+                Owner::Instance {
+                    scope,
+                    key: self.writer.as_bytes().into(),
+                },
+                look_id,
+            );
+            // Published rows are distinct. A missing key can only duplicate
+            // another insertion in this run.
+            if !self.keys.contains(&key)
+                && looks.is_some_and(|(store, _)| store.locate(&key).is_none())
+            {
+                self.keys.push(key.clone());
+                if let Some(row) = self.rows.get_mut(self.declared) {
+                    row.0 = key;
+                    row.2.born = 0;
+                } else {
+                    self.rows.push((key, empty(), Default::default()));
+                }
+                self.rows[at..=self.declared].rotate_right(1);
+                self.declared += 1;
+                self.used += 1;
+                return at;
+            }
+            return self.declare(key, empty);
         }
         let owner = Owner::Instance {
             scope,
@@ -260,15 +302,12 @@ impl Run {
     }
 
     pub(super) fn declare(&mut self, key: RowKey, empty: fn() -> Erased) -> usize {
-        // Fast path: a retained scope declaring its previous keys in order.
-        // `self.same` starts from `run.published` in `prepare`, so previously
-        // published rows in `0..self.declared` are distinct.
-        #[cfg(not(all(test, debug_assertions)))]
-        if self.same && self.used < self.declared && self.rows[self.used].0 == key {
+        if self.aligned && self.used < self.declared && self.rows[self.used].0 == key {
             let at = self.used;
             self.used += 1;
             return at;
         }
+        self.aligned = false;
         let threshold = 84;
         #[cfg(all(test, debug_assertions))]
         let threshold = match self.declaration_seed {
@@ -315,11 +354,9 @@ impl Run {
             if row.0 != key {
                 row.0 = key;
                 row.2.born = 0;
-                self.same = false;
             }
         } else {
             self.rows.push((key, empty(), Default::default()));
-            self.same = false;
         }
         at
     }
