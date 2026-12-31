@@ -765,8 +765,8 @@ impl Tray {
     }
 
     /// Open without showing the window. It shows if the first frame has no item, or if no panel
-    /// takes the item in time. Returns whether the window waits.
-    pub fn open_hidden(&self) -> bool {
+    /// takes the item in time. Returns whether the window waits. `size` gets the window's size.
+    pub fn open_hidden(&self, size: impl FnOnce(i32, i32)) -> bool {
         if !self.shared.waits.get() {
             return false;
         }
@@ -774,7 +774,7 @@ impl Tray {
         WidgetExt::realize(window);
         // GTK gives a hidden window no size, and the first frame needs one.
         let (width, height) = window.default_size();
-        let _ = self.shared.input.send(Action::Size(width, height));
+        size(width, height);
         let shared = Rc::downgrade(&self.shared);
         glib::timeout_add_local_once(PANEL, move || {
             if let Some(shared) = shared.upgrade().filter(|shared| shared.waits.take()) {

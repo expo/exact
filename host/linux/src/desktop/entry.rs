@@ -66,7 +66,7 @@ impl LaunchUrl {
         self.path.is_some()
     }
 
-    #[cfg(feature = "tray")]
+    #[cfg(any(feature = "notifications", feature = "tray"))]
     pub(super) fn at_login(&self) -> bool {
         #[cfg(feature = "login-item")]
         return self.at_login;

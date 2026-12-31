@@ -132,6 +132,43 @@ fn seeded_the_login_shows_the_window_if_the_first_frame_has_no_item() {
     });
 }
 
+#[cfg(feature = "custom-sidebar")]
+#[test]
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_the_login_puts_the_sidebar_in_its_pane_before_the_window_opens() {
+    let aside = "      aside toolbarPlacement=\"sidebar\" width=220:\n        text \"Aside\"\n";
+    let source = APP.replace("      if ready:", &format!("{aside}      if ready:"));
+    assert_ne!(source, APP);
+    /// The width of the page, once the aside is in the pane.
+    fn page(window: &Window) -> Option<i32> {
+        let mut widgets = vec![window.clone().upcast::<Widget>()];
+        let aside = loop {
+            let widget = widgets.pop()?;
+            let label = widget.downcast_ref::<Label>();
+            if label.is_some_and(|label| label.text() == "Aside") {
+                break widget;
+            }
+            let children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+            widgets.extend(children);
+        };
+        let split = aside.ancestor(gtk4::Paned::static_type())?;
+        let split = split.downcast::<gtk4::Paned>().unwrap();
+        let page = split.end_child().unwrap();
+        (!aside.is_ancestor(&page)).then(|| page.width())
+    }
+    run(&source, |panel| {
+        panel.open();
+        panel.until("the first page", |p| p.tip() == "Back 0 hidden");
+        assert!(on_gtk(page).is_some(), "the hidden page holds the aside");
+        panel.call(ITEM_PATH, ITEM, "Activate", (0i32, 0i32).to_variant());
+        panel.window(true);
+        panel.until("the page beside the pane", |_| {
+            on_gtk(page).is_some_and(|width| width > 0) && on_gtk(|w| says(w, "Aside"))
+        });
+        press("Leave");
+    });
+}
+
 #[cfg(feature = "origin")]
 #[test]
 #[ignore = "requires a GTK display and a session bus"]
