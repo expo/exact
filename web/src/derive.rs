@@ -1083,6 +1083,13 @@ fn settled_root(plan: &Plan, id: usize) -> bool {
     d.owner.is_none() && !d.unsettled && page_derive(plan, id).is_none()
 }
 
+pub(crate) fn share_checked_read(plan: &Plan, id: u32) -> bool {
+    plan.facts.derive_cache.get()
+        && !plan.facts.development
+        && !plan.facts.test_hooks
+        && settled_root(plan, id as usize)
+}
+
 // Skip a reader only when its checks belong to settled inputs. An input
 // evaluated at the read can still refuse here.
 pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {

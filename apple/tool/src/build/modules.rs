@@ -146,6 +146,7 @@ pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
+pub mod wall_clock;
 
 #[cfg(all(test, target_os = "macos"))]
 mod extension_tests;

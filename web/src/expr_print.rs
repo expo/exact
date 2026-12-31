@@ -131,6 +131,10 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if negated == Some(no) {
         return format!("({no}||{yes})");
     }
+    // The test can refuse even when both arms print the same value.
+    if yes == no {
+        return format!("({condition},{yes})");
+    }
     // $num returns a number or null. Its fallback must stay lazy even for zero.
     if yes.starts_with("$num(") && condition == format!("({yes}!==null)") {
         return format!("({yes}??{no})");
@@ -386,7 +390,8 @@ pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> bool {
         }
         match op.op {
             LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
-            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not => (),
+            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal
+            | JumpIfFalse | Jump => (),
             LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
             _ => return false,
         }
@@ -637,55 +642,50 @@ pub(super) fn joins_lists(i: &Instruction) -> bool {
     i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ListWork {
-    None,
-    Steps,
-    Callbacks,
+/// Whether two different actions that the page can run join lists and count their steps. They then share the code of
+/// the counter.
+pub(super) fn shares_list_budget(plan: &Plan) -> bool {
+    *plan.facts.shares_list_budget.get_or_init(|| {
+        (plan.actions.iter())
+            .filter(|action| {
+                exact_plan::bytecode::instructions(plan.code(action.body))
+                    .flatten()
+                    .any(|op| joins_lists(&op))
+            })
+            .filter(|action| crate::active::reached(plan).codes.contains(&action.body))
+            .map(|action| action.body.offset)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            > 1
+    })
 }
 
-pub(super) fn list_work(ops: &[Instruction]) -> ListWork {
-    let mut work = ListWork::None;
-    for i in ops {
-        if matches!(i.op, Opcode::Map | Opcode::Filter) {
-            return ListWork::Callbacks;
-        }
-        if i.op == Opcode::Call
-            && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
-        {
-            work = ListWork::Steps;
-        }
-    }
-    work
+pub(super) fn list_work(ops: &[Instruction]) -> bool {
+    ops.iter().any(|i| {
+        matches!(i.op, Opcode::Map | Opcode::Filter)
+            || i.op == Opcode::Call
+                && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
+    })
 }
 
-// Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
-// a resource has a limit on the size of a value.
-pub(super) fn list_budget(plan: &Plan, ops: &[Instruction], page: bool, each: bool) -> String {
-    let mut out = String::new();
-    let work = list_work(ops);
-    if work != ListWork::None {
-        out.push_str(
-            "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
-        );
+// A resource page measures each retained value. Keeping the counter and loop
+// together avoids exporting both helpers across a split page.
+pub(super) fn page_budget(ops: &[Instruction]) -> String {
+    let mut out = String::from(
+        "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
+    );
+    if ops
+        .iter()
+        .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter))
+    {
+        out.push_str(concat!(
+            "const $each=(items,filter,fn)=>{let size;const kept=[];",
+            "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
+            "if(filter&&!v)continue;const item=filter?items[i]:v;",
+            "size=pageSize(item,size);kept.push(item)}return kept};"
+        ));
     }
-    if work == ListWork::Callbacks && each {
-        if page {
-            out.push_str(concat!(
-                "const $each=(items,filter,fn)=>{let size;const kept=[];",
-                "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
-                "if(filter&&!v)continue;const item=filter?items[i]:v;",
-                "size=pageSize(item,size);kept.push(item)}return kept};"
-            ));
-        } else {
-            Helper::ActionEach.require(plan);
-            out.push_str("const $each=(a,f,g)=>$ae($step,a,f,g);");
-        }
-    }
-    if page {
-        return out;
-    }
-    out.replace("pageSteps", &MAX_LIST_STEPS.to_string())
+    out
 }
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
@@ -737,15 +737,28 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
         _ => return Err(format!("unhandled stepped list function {f:?}")),
     };
     helper.require(plan);
-    let mut value = entry(js, matches!(f, Sum | Includes | IndexOf));
+    let mut value = entry(js, matches!(f, Sum | Join | Includes | IndexOf));
     if page && matches!(f, Concat | Flat | Split | Graphemes) {
         value.js = format!("pageValue({})", value.js);
     }
     Ok(value)
 }
 
+// Only a complete literal can be erased. A checked list or a word produced by
+// a call must still run, even when the value of that call is known.
+fn literal_membership(args: &[Entry]) -> Option<(bool, usize)> {
+    let word = args[1].value.as_ref()?.as_str()?;
+    let list = &args[0].js;
+    if !list.starts_with("[\"") || args[1].js != quote(word) {
+        return None;
+    }
+    let words: Vec<String> = serde_json::from_str(list).ok()?;
+    let hit = words.iter().position(|v| v == word);
+    Some((hit.is_some(), hit.map_or(words.len(), |i| i + 1)))
+}
+
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
-/// With a `budget`, a call on a list counts its steps; the flag is that of [`list_budget`].
+/// A budget counts list steps. Its flag selects resource page size checks.
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,
@@ -756,6 +769,15 @@ pub(super) fn call(
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
+    if f == Stdlib::Includes && !plan.facts.development {
+        if let Some((found, steps)) = literal_membership(&args) {
+            if budget.is_some() {
+                *traps = true;
+                return Ok(entry(format!("($step({steps}),{found})"), true));
+            }
+            return Ok(known(Value::Bool(found)).unwrap());
+        }
+    }
     if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;
         return counted_list_call(plan, f, &args, page);

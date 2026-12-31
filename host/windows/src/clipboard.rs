@@ -227,25 +227,33 @@ pub fn lost_focus(window: HWND) {
 #[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
 fn bitmap(width: u32, height: u32, rgba: &[u8]) -> Result<Owned<HGLOBAL>> {
     use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
+    let len = rgba.len();
     let header = BITMAPINFOHEADER {
         biSize: size_of::<BITMAPINFOHEADER>() as u32,
         biWidth: width as i32,
-        biHeight: -(height as i32),
+        biHeight: height as i32,
         biPlanes: 1,
         biBitCount: 32,
+        biSizeImage: len as u32,
         ..Default::default()
     };
     unsafe {
-        let len = rgba.len();
         let block = Owned::new(GlobalAlloc(GMEM_MOVEABLE, size_of_val(&header) + len)?);
         locked(*block, |data| {
             let start = data.cast::<BITMAPINFOHEADER>();
             start.write(header);
             let pixels = std::slice::from_raw_parts_mut(start.add(1).cast::<u8>(), len);
-            for (dest, pixel) in pixels.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
-                // BI_RGB has no alpha. Composite on the white page of a plain editor.
-                let white = |v: u8| 255 - ((255 - v as u16) * pixel[3] as u16 / 255) as u8;
-                dest.copy_from_slice(&[white(pixel[2]), white(pixel[1]), white(pixel[0]), 0]);
+            // Windows can fail to synthesize CF_BITMAP from a top-down DIB.
+            let stride = width as usize * 4;
+            for (out, row) in pixels
+                .chunks_exact_mut(stride)
+                .zip(rgba.rchunks_exact(stride))
+            {
+                for (dest, pixel) in out.chunks_exact_mut(4).zip(row.chunks_exact(4)) {
+                    // BI_RGB has no alpha. Composite on the white page of a plain editor.
+                    let white = |v: u8| 255 - ((255 - v as u16) * pixel[3] as u16 / 255) as u8;
+                    dest.copy_from_slice(&[white(pixel[2]), white(pixel[1]), white(pixel[0]), 0]);
+                }
             }
             Ok(())
         })?;

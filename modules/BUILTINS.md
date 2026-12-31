@@ -113,18 +113,16 @@ Every host accepts all nine fields of `exactTime()`.
 On iOS, macOS, Android and Linux, `formatLocale` includes `hc-h23` or `hc-h12`
 when the person chose 24- or 12-hour time and the locale has the other, as in
 `en-US-u-hc-h23`. On Linux the locale is that of `LC_TIME`, and the choice is
-GNOME's time format setting. Windows and the web do not tell this choice. A
-macOS app with an account collection tells it only when the app has
-[translated text](../docs/site/pages/contract.md#translated-text).
+GNOME's time format setting. Windows and the web do not tell this choice.
 
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
 person's own choice in system settings. Android, Linux and the web follow
 `formatLocale`, which includes that choice on Android 14 and later. A
 browser that does not report week data gives 7.
 
-An iOS app with an account collection reads the local clock, time zone and
-calendar settings each time it mounts a view, including after a change of
-account. Changes to those settings take effect on the next mount.
+On iOS and macOS, each open account view follows midnight, clock corrections,
+time zone changes and regional settings. The locale and first weekday change
+together. See [how to keep a date selected when the week moves](../docs/site/pages/contract.md#the-date).
 
 ### Viewport fields
 

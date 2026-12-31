@@ -201,8 +201,17 @@ impl<T: LayoutTree> Asking<'_, T> {
             if let Some(serial) = written.or_else(|| asked.then(earlier).flatten()) {
                 shared[run] = serial;
             }
+            // A scroller that kept its rows asked them nothing, so it has no records to share. Those of
+            // its other run name rows that it did not place.
+            let asked_children = |run| {
+                let children = self.tree.children(rec.child).iter();
+                let observed = |child| self.state.caches.observation(child);
+                (children.filter_map(observed)).any(|obs| obs.parent_run == run)
+            };
             // A box above shares its runs of this pass, and each asked this one.
-            if again.is_some() || joins.is_some_and(|run| shares.contains(run)) {
+            if (again.is_some() || joins.is_some_and(|run| shares.contains(run)))
+                && written.is_none_or(asked_children)
+            {
                 // Records already applied keep their serial.
                 let applied = again.filter(|&(id, run)| at(run).is_none() || at_once(id));
                 let earlier = applied.map(|(_, run)| run);
