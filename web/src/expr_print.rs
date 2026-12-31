@@ -337,6 +337,11 @@ pub(crate) fn action_arguments(
     (bindings, checks, String::new())
 }
 
+// Keep pageValue's size check when a page wraps a state or derive read in some().
+pub(super) fn scalar_read(scope: &Scope, kind: TypeKind) -> bool {
+    !scope.page && matches!(kind, TypeKind::Bool | TypeKind::Number | TypeKind::String)
+}
+
 pub(super) fn load_slot(
     plan: &Plan,
     scope: &Scope,
@@ -377,7 +382,7 @@ pub(super) fn load_slot(
         scalar_text,
         bool_val,
         slot: (option || scope.swatch.is_some() || scope.validate_only).then_some(id),
-        ..entry(value, false)
+        ..entry(value, scalar_read(scope, kind))
     })
 }
 

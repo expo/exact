@@ -17,11 +17,15 @@ fn short_circuit_chains_print_each_operand_once() {
 }
 
 #[test]
-fn mutation_pages_compare_lengths_directly_and_lists_by_value() {
+fn mutation_pages_compare_scalars_directly_and_lists_by_value() {
     let source = include_str!("../../apps/web-fixture/requests/scalar.contract").replace(
         "  action save:",
-        r#"  derive unchanged = answers == [Answer(title="First")]
+        r#"  state query = ""
+  derive unchanged = answers == [Answer(title="First")]
   derive ready = answers.length != 0
+  derive trimmed = query.trim()
+  derive hits = answers.filter(a => a.title == query).length
+  derive rest = answers.filter(a => a.title != trimmed).length
   action save:"#,
     );
     let compiled = contract::compile(&source).unwrap();
@@ -29,6 +33,9 @@ fn mutation_pages_compare_lengths_directly_and_lists_by_value() {
     let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
     assert!(read(0).contains("equal("));
     assert!(read(1).contains("!=="));
+    plan.facts.derive_cache.set(true);
+    assert!(read(3).contains("==="));
+    assert!(read(4).contains("!=="));
 }
 
 #[test]

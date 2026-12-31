@@ -616,7 +616,8 @@ pub(super) fn lower_ops(
                         && !capture_thunk(plan, &plan.derives[id as usize]) =>
                 {
                     let d = &plan.derives[id as usize];
-                    let option = is_option(d.ty);
+                    let kind = plan.type_(d.ty).kind;
+                    let option = kind == TypeKind::Option;
                     let mut read = crate::derive::call(plan, id, scope)?;
                     // A callback changes its arguments but keeps the enclosing
                     // row. Read lazily so an empty list or skipped branch cannot
@@ -648,7 +649,7 @@ pub(super) fn lower_ops(
                     Some(Entry {
                         option,
                         callback_list: (d.owner.is_none() && index_list(d.ty)).then_some(('d', id)),
-                        ..entry(read, false)
+                        ..entry(read, printer::scalar_read(scope, kind))
                     })
                 }
                 Opcode::LoadDerive => {
