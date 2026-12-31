@@ -705,11 +705,15 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
         await frame();
         entry.style.width = '16ch';
         await frame();
-        return {copies, gap:entry.scrollHeight - entry.scrollTop - entry.clientHeight, away};
+        const gap = entry.scrollHeight - entry.scrollTop - entry.clientHeight;
+        entry.setSelectionRange(entry.value.length - 2, entry.value.length, 'backward');
+        entry.style.width = '24ch';
+        await frame();
+        return {copies, gap, away};
       `);
-      // At the end only the marker is needed, even when the field must scroll.
+      // At the end only the marker is needed. Inside "end", copy those three letters too.
       const throughLine = 9 * row.length + 1;
-      expect({away, visible:gap <= 4, copies}).toEqual({away:0, visible:true, copies:[throughLine, throughLine, 1, 1, 1]});
+      expect({away, visible:gap <= 4, copies}).toEqual({away:0, visible:true, copies:[throughLine, throughLine, 1, 1, 1, 4, 4]});
     });
     test(`${mode} a resize checks whether an edit moved the end offscreen without a scroll`, async () => {
       const {gap, moved} = await resizeProbe(`
@@ -763,13 +767,14 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
         // A row fits exactly without the edge and wraps with it.
         entry.style.cssText = 'box-sizing:border-box;width:24ch;height:100px;font:16px/20px monospace;padding:0;overflow-wrap:anywhere;' + edge;
         entry.focus();
-        entry.setSelectionRange(${text.length - 1}, ${text.length - 1});
+        // Keep one more paragraph below the caret so it is measured from the top.
+        entry.setSelectionRange(${text.length - 5}, ${text.length - 5});
         entry.scrollTop = entry.scrollHeight;
         await frame();
         const taken = entry.offsetWidth - entry.clientWidth;
         entry.style.width = '12ch';
         await frame();
-        kept[name] = [taken, entry.scrollHeight - entry.scrollTop - entry.clientHeight <= 4];
+        kept[name] = [taken, entry.scrollHeight - entry.scrollTop - entry.clientHeight <= 24];
         entry.blur();
       }
       return kept;
@@ -779,9 +784,9 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
         hairline:[0, true], scrollbar:[15, true]});
     });
     for (const [name, part, change, lost] of [
-      ['fraction of the width', 'whole=parseFloat(style.width)', 'whole=parseInt(style.width)', ['content', 'padded', 'track']],
-      ['border', 'if(border)', 'if(false)', ['hairline']],
-      ['scrollbar', '(bar<1?0:Math.round(bar))', '0', ['scrollbar']],
+      ['fraction of the width', 'px(s.width)', 'parseInt(s.width)', ['content', 'padded', 'track', 'hairline']],
+      ['border', '-px(s.borderLeftWidth)-px(s.borderRightWidth)', '0', ['hairline']],
+      ['scrollbar', 'Math.round(inner-width)', '0', ['scrollbar']],
     ]) test(`${mode} seed: a copy that ignores the ${name}`, async () => {
       const kept = await keepsEdges(patch(part, change));
       expect(Object.keys(kept).filter(key => !kept[key][1])).toEqual(lost);
