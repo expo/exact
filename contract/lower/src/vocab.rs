@@ -30,6 +30,11 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
     }
 }
 
+/// Whether a `:hover:` or `:focus-visible:` block takes the row. A host admits those blocks apart.
+pub fn in_state_block(name: &str) -> bool {
+    crate::states::HOST_ROWS.contains(&name)
+}
+
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {

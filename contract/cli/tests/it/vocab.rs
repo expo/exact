@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 
 mod entries;
 mod functions;
+mod hosts;
 
 pub(super) fn vocab(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_contract"))
