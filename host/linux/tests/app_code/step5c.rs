@@ -471,14 +471,16 @@ struct MockDesktopPackages {
     held: Mutex<Vec<(Token, String, Replies)>>,
     unsubscribed: Arc<AtomicBool>,
     os_name: &'static str,
+    batch: usize,
 }
 
 impl MockDesktopPackages {
-    fn new(os_name: &'static str, unsubscribed: Arc<AtomicBool>) -> Self {
+    fn new(os_name: &'static str, unsubscribed: Arc<AtomicBool>, batch: usize) -> Self {
         Self {
             held: Mutex::new(Vec::new()),
             unsubscribed,
             os_name,
+            batch,
         }
     }
 
@@ -510,7 +512,7 @@ impl DesktopPackageHost for MockDesktopPackages {
         }
         let mut held = self.held.lock().unwrap();
         held.push((token, req.operation, replies.clone()));
-        if held.len() == 2 {
+        if held.len() == self.batch {
             let pair: Vec<_> = held.drain(..).collect();
             drop(held);
             for (tok, op, rep) in pair {
@@ -691,6 +693,7 @@ pub fn run_step5c_desktop_session(build_host: BuildHost, contract_target: &'stat
         app_code.set_package_host(Arc::new(MockDesktopPackages::new(
             contract_target,
             unsubscribed.clone(),
+            2,
         )));
 
         let (tx, rx) = mpsc::channel();
@@ -752,9 +755,12 @@ pub fn run_app_ts_and_package_with_services(build_host: BuildHost, contract_targ
     let (work_root, app_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let app = app_dir.path();
     let app_id = "dev.exact.combo.ts.pkg.svc";
+    const PKG_SCOPE: &str = "@exact";
+    let clipboard_pkg = format!("{PKG_SCOPE}/clipboard");
     let manifest = serde_json::json!({
         "app": { "id": app_id, "name": "TsPkgSvc" },
-        "grants": []
+        "packages": [&clipboard_pkg],
+        "grants": ["clipboard.write"]
     });
     std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     std::fs::write(
@@ -767,9 +773,7 @@ pub fn run_app_ts_and_package_with_services(build_host: BuildHost, contract_targ
         "export function tsGreeting(): string { return \"ts-beside-rs\"; }\n",
     )
     .unwrap();
-    const PKG_SCOPE: &str = "@exact";
-    let rs_src = format!(
-        r#"use exact_app::{{files, packages, timers, Error}};
+    let rs_src = r#"use exact_app::{files, time, Error};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -777,28 +781,24 @@ struct ComboApp;
 
 exact_app::export!(ComboApp: rsPkgAndSvc);
 
-impl ComboApp {{
-    async fn rs_pkg_and_svc(&self) -> Result<String, Error> {{
-        timers::sleep(Duration::from_millis(5)).await;
+impl ComboApp {
+    async fn rs_pkg_and_svc(&self) -> Result<String, Error> {
+        time::sleep(Duration::from_millis(5)).await;
         files::private::write("combo.txt", b"svc-files-ok").await?;
-        let raw = files::private::read("combo.txt").await?.unwrap_or_default();
-        let file = String::from_utf8(raw).unwrap_or_default();
-        let pkg = packages::call(
-            "{PKG_SCOPE}/clipboard",
-            "writeHtml",
-            exact_app::__private::Value::List(vec![]),
-            vec![],
+        let file = files::private::read_string("combo.txt")
+            .await?
+            .unwrap_or_default();
+        let pkg = exact_packages::clipboard::write_html(
+            exact_packages::clipboard::WriteHtmlOptions {
+                html: "<b>hi</b>".into(),
+                text: Some("hi".into()),
+            },
         )
         .await?;
-        let pkg_s = match pkg {{
-            exact_app::__private::Value::String(s) => s,
-            other => format!("{{other:?}}"),
-        }};
-        Ok(format!("pkg={{pkg_s}}:file={{file}}"))
-    }}
-}}
-"#
-    );
+        Ok(format!("pkg={pkg}:file={file}"))
+    }
+}
+"#;
     std::fs::write(app.join("app.rs"), rs_src).unwrap();
 
     let contract::PortCompiled::Ordinary(plan, map) = contract::CompileSession::new()
@@ -840,6 +840,7 @@ impl ComboApp {{
     app_code.set_package_host(Arc::new(MockDesktopPackages::new(
         contract_target,
         Arc::new(AtomicBool::new(false)),
+        1,
     )));
     let carrier = ScriptWithAppCode::open(app_code, plan.clone(), ibc, ()).unwrap();
     let (tx, rx) = mpsc::channel();
