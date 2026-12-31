@@ -4,10 +4,25 @@ use crate::plan::Plan;
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 
-// A present item has no dependency on the fallback. The fallback derive
-// tracks its own inputs when the item is absent.
-pub(super) fn item_or_derive(plan: &Plan, body: Code) -> bool {
-    item_fallback(plan, body).is_some_and(|(_, read)| read.op == Opcode::LoadDerive)
+// A present item must not read the fallback to build a cache key. A derive
+// tracks its own inputs. A resource holds its value unless a read joins pages.
+pub(super) fn item_or_fallback(plan: &Plan, body: Code, joined: bool) -> bool {
+    let Some((_, next)) = item_fallback(plan, body) else {
+        return false;
+    };
+    match next.op {
+        Opcode::LoadResource => plan
+            .pagination(exact_plan::ResourcesId(next.args[0] as u32))
+            .is_none(),
+        Opcode::LoadDerive => {
+            let d = &plan.derives[next.args[0] as usize];
+            joined
+                || d.owner.is_none()
+                    && crate::plan::direct(plan, d.body)
+                        .is_some_and(|i| i.op == Opcode::LoadResource)
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn fallback_resource(plan: &Plan, body: Code) -> Option<(u64, u32)> {

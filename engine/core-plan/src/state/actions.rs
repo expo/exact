@@ -130,7 +130,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn keyboard_press(&self, target: SlotId) -> Value {
         let record = mouse_record(0, 0., 0., 0., [0.; 2]);
         if crate::EVENT_FACTS {
-            with_facts(record, self.press_facts(target, None))
+            with_facts(record, self.press_facts(|| Some(target), None))
         } else {
             record
         }

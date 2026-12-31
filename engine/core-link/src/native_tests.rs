@@ -1482,3 +1482,19 @@ component App:
         emit_uikit(&plan, true, false, true, false).unwrap();
     }
 }
+
+#[test]
+fn only_timed_keyframes_link_the_session_clock() {
+    for (value, timed) in [("", false), ("1000", true), ("count", true)] {
+        let start = if value.is_empty() {
+            String::new()
+        } else {
+            format!(" -exact-animation-start-time={value}")
+        };
+        let plan = feedback_plan(&format!(r#"text "C" animation="breathe 1s"{start}"#));
+        assert_eq!(
+            crate::command::answer(&plan, "--has-animation-start"),
+            Some(timed)
+        );
+    }
+}

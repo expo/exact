@@ -834,6 +834,7 @@ pub(in super::super) fn crossing(
 pub(in super::super) fn held(mask: gdk::ModifierType) -> crate::Held {
     use gdk::ModifierType as M;
     crate::Held {
+        locks: 0,
         shift: mask.contains(M::SHIFT_MASK),
         control: mask.contains(M::CONTROL_MASK),
         alt: mask.contains(M::ALT_MASK),

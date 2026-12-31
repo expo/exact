@@ -377,7 +377,9 @@ pub(crate) fn lookup_for(
         {
             None
         }
-        "style.animation_start_time" if !uikit => None,
+        "style.animation_start_time" if !uikit && host != crate::AdmissionHost::AndroidCanvas => {
+            None
+        }
         "style.scroll_snap_stop" if !apple_canvas => None,
         "style.press_haptic" if !apple => Some(Metadata),
         _ => lookup(key),

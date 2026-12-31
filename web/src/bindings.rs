@@ -442,9 +442,10 @@ struct VersionInputs {
 fn row_choice(
     plan: &Plan,
     scope: &Scope,
-    derive: &exact_plan::DerivesRow,
+    (arm, body): (Option<ArmsId>, Code),
     kind: Version,
-    pending: &mut Vec<(Code, Option<ArmsId>)>,
+    inline: bool,
+    mut enqueue: impl FnMut(Code),
 ) -> Option<(String, String)> {
     use exact_plan::Opcode::{
         Eq, Field, Ge, Gt, JumpIfFalse, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
@@ -452,8 +453,8 @@ fn row_choice(
     if !projects_rows(plan, scope, kind) {
         return None;
     }
-    let arm = derive.owner?;
-    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
+    let arm = arm?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(body))
         .map(Result::unwrap)
         .peekable();
     let mut first = ops.next()?;
@@ -474,7 +475,7 @@ fn row_choice(
     if item.op == LoadDerive {
         let source = &plan.derives[item.args[0] as usize];
         let [row, field] = crate::plan::pair(plan, source.body)?;
-        if source.owner != derive.owner || row.op != LoadItem || field.op != Field {
+        if source.owner != Some(arm) || row.op != LoadItem || field.op != Field {
             return None;
         }
         item = row;
@@ -496,7 +497,7 @@ fn row_choice(
     let includes = test == Opcode::Call
         && call.args[0] == exact_plan::Stdlib::Includes as u64
         && selection.is_some();
-    if !ordered && !includes && !matches!(test, Eq | Ne) {
+    if !matches!(test, Eq | Ne) && (inline || !ordered && !includes) {
         return None;
     }
     let owner = scope.owner(plan, Some(arm)).ok()?;
@@ -513,7 +514,7 @@ fn row_choice(
                 if !scope.instances
                     || scope.visit.is_some()
                     || !plan.instance_value(id)
-                    || u64::from(plan.frame_cut(derive.owner, slot.owner)?) <= item.args[0]
+                    || u64::from(plan.frame_cut(Some(arm), slot.owner)?) <= item.args[0]
                 {
                     return None;
                 }
@@ -569,21 +570,15 @@ fn row_choice(
         if jump.args[0] < u64::from(consumed) {
             return None;
         }
-        pending.push((
-            Code {
-                len: first.pc as u32,
-                ..derive.body
-            },
-            derive.owner,
-        ));
+        enqueue(Code {
+            len: first.pc as u32,
+            ..body
+        });
     }
-    pending.push((
-        Code {
-            offset: derive.body.offset + consumed,
-            len: derive.body.len - consumed,
-        },
-        derive.owner,
-    ));
+    enqueue(Code {
+        offset: body.offset + consumed,
+        len: body.len - consumed,
+    });
     Some((input, value))
 }
 
@@ -711,7 +706,11 @@ fn version_inputs(
                 let input = if !crate::derive::validates(plan, id)
                     && !crate::derive::pending_group(plan, id)
                 {
-                    if let Some(choice) = row_choice(plan, scope, row, kind, &mut pending) {
+                    if let Some(choice) =
+                        row_choice(plan, scope, (row.owner, row.body), kind, false, |code| {
+                            pending.push((code, row.owner))
+                        })
+                    {
                         choices.push(choice);
                     } else if effects.nonliteral {
                         pending.push((row.body, row.owner));
@@ -905,84 +904,19 @@ fn version_inputs(
     Ok(VersionInputs { values, router })
 }
 
-fn visit_inputs(
-    plan: &Plan,
-    node: NodesId,
-    scope: &Scope,
-    all: Vec<Code>,
-) -> Result<VersionInputs, String> {
-    let version = if plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8 {
-        Version::Text
-    } else {
-        Version::Full
-    };
-    if plan.resources.is_empty() {
-        return version_inputs(plan, all, scope, version, false);
-    }
-    // A text leaf with a single platform binding can compare its fields on the row itself.
-    if let [code] = all.as_slice() {
-        if plan.facts.release_single_session
-            && plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8
-            && crate::resource::sources::subscription_only(plan)
-            && crate::derive::effects(plan, *code).resource
-        {
-            return Ok(VersionInputs {
-                values: crate::derive::inputs(plan, *code, scope)?,
-                router: None,
-            });
-        }
-    }
-    let Some((visit, depth)) = members::visit(plan, &plan.node(node), scope) else {
-        return version_inputs(plan, all, scope, version, false);
-    };
-    let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
-    let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
-    // Visit guards match the resource calls and individual fields above.
-    let visit_kind = Version::Visit {
-        text: version == Version::Text,
-    };
-    let mut deps = version_inputs(plan, all, scope, visit_kind, false)?;
-    if resources.is_empty() {
-        return Ok(deps);
-    }
-    let mut excluded = BTreeMap::<String, Vec<String>>::new();
-    for (name, codes) in members::visit_codes(plan, node, visit) {
-        let active = version_inputs(plan, codes, scope, Version::Resource, false)?.values;
-        for input in &resources {
-            if active.binary_search(input).is_err() {
-                excluded
-                    .entry(input.clone())
-                    .or_default()
-                    .push(crate::resource::quote(name));
-            }
-        }
-    }
-    for dep in &mut deps.values {
-        // A count and any comparison on it follow the reply of the list.
-        let input = dep
-            .split_once("?.length")
-            .map_or(dep.as_str(), |(list, _)| list);
-        if let Some(names) = excluded.get(input) {
-            // Replace can change the name while keeping the visit's key.
-            let guard = names
-                .iter()
-                .map(|name| format!("{item}[1]==={name}"))
-                .collect::<Vec<_>>()
-                .join("||");
-            *dep = format!("{guard}?undefined:{dep}");
-            plan.facts.visit_resource_inputs.set(true);
-        }
-    }
-    Ok(deps)
-}
 fn node_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
-    let bindings = plan.node(site).bindings;
-    bindings
-        .iter()
-        .map(|id| plan.binding(id))
+    binding_inputs(plan, site).chain(other_inputs(plan, site))
+}
+
+fn binding_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
+    crate::plan::bindings(plan, &plan.node(site))
         .filter(|b| !crate::mode::pin(b) && !crate::projection::props::inert_binding(b))
         .map(|b| b.expr)
-        .chain(crate::mode::inputs(plan, site))
+}
+
+fn other_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
+    crate::mode::inputs(plan, site)
+        .into_iter()
         .chain(crate::projection::props::artwork::role_inputs(plan, site))
         .chain(crate::drawing::codes(plan, &plan.node(site)))
         .chain(crate::resource::pane_inputs(plan, site.0 as usize))
@@ -1012,10 +946,36 @@ enum Reads<'a> {
 }
 
 #[derive(Default)]
-struct Subtree {
+struct Subtree<'a> {
+    row: Option<(&'a Scope, ArmsId)>,
+    choices: BTreeSet<(String, String)>,
     codes: Vec<Code>,
     navigation: bool,
     entered: BTreeSet<u32>,
+}
+
+impl Subtree<'_> {
+    // A nested arm has an item and an index of its own.
+    fn read(&mut self, plan: &Plan, arm: Option<ArmsId>, code: Code) {
+        let row = self.row.filter(|&(_, row)| Some(row) == arm);
+        if let Some(choice) = row.and_then(|(scope, _)| {
+            row_choice(plan, scope, (arm, code), Version::Full, true, |part| {
+                self.codes.push(part)
+            })
+        }) {
+            self.choices.insert(choice);
+        } else {
+            self.codes.push(code);
+        }
+    }
+
+    fn node(&mut self, plan: &Plan, site: NodesId) {
+        let arm = plan.node(site).arm;
+        for code in binding_inputs(plan, site) {
+            self.read(plan, arm, code);
+        }
+        self.codes.extend(other_inputs(plan, site));
+    }
 }
 
 impl Reads<'_> {
@@ -1046,7 +1006,7 @@ impl Reads<'_> {
         for (id, node) in plan.nodes_at(parent, arm) {
             let site = NodesId(id as u32);
             if view {
-                inputs.codes.extend(node_inputs(plan, site));
+                inputs.node(plan, site);
                 inputs.navigation |=
                     crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
             }
@@ -1054,7 +1014,8 @@ impl Reads<'_> {
         }
         for (_, region) in plan.regions_at(parent, arm) {
             if view {
-                inputs.codes.extend([region.subject, region.key]);
+                inputs.read(plan, arm, region.subject);
+                inputs.codes.push(region.key);
             }
             for arm in region.arms.iter() {
                 if !matches!(self, Self::View(selected) if !selected(arm)) {
@@ -1151,31 +1112,44 @@ pub(crate) struct RowInputs {
 }
 
 pub(crate) fn row_plan(plan: &Plan, id: usize, scope: &Scope) -> Result<RowInputs, String> {
-    let node = plan.node(NodesId(id as u32));
-    let (mut all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
-    all.extend(node_inputs(plan, NodesId(id as u32)));
+    let site = NodesId(id as u32);
+    let node = plan.node(site);
     // Selection reads option values and implicit labels as well as its own model.
-    let own = crate::plan::bindings(plan, &node)
-        .map(|b| b.expr)
-        .collect::<Vec<_>>();
+    let own: Vec<_> = crate::plan::bindings(plan, &node).map(|b| b.expr).collect();
     let select =
         crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "select");
-    let fast = crate::leaf_updates::indices(plan, if select { &all } else { &own });
+    // Routed pages share their selection inputs across rows and visits.
+    let mut inputs = Subtree {
+        row: node
+            .arm
+            .filter(|_| !select && plan.router.is_none())
+            .map(|arm| (scope, arm)),
+        ..Subtree::default()
+    };
+    Reads::View(&|_| true).visit(plan, Some(site), node.arm, &mut inputs);
+    inputs.node(plan, site);
+    let fast = crate::leaf_updates::indices(plan, if select { &inputs.codes } else { &own });
     let VersionInputs {
         values: mut deps,
         router,
-    } = visit_inputs(plan, NodesId(id as u32), scope, all)?;
+    } = members::visit_inputs(plan, site, scope, inputs.codes)?;
+    for (choice, selection) in inputs.choices {
+        // Another read of the selection already renews every row.
+        if !deps.contains(&selection) && !deps.contains(&choice) {
+            deps.push(choice);
+        }
+    }
     for slot in &fast {
         deps.push(format!("s{slot}"));
     }
     argument_inputs(plan, id, &mut deps);
     if plan.router.is_some()
-        && (navigation
+        && (inputs.navigation
             || crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::NavigationKey)
                 .is_some())
     {
-        let visibility = (!navigation)
-            .then(|| visit_visibility(plan, NodesId(id as u32), scope))
+        let visibility = (!inputs.navigation)
+            .then(|| visit_visibility(plan, site, scope))
             .flatten();
         let visibility = match (visibility, router) {
             (Some(_), Some(index)) => deps.remove(index),
