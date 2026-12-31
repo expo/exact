@@ -1621,7 +1621,7 @@ component App:
 - Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
 - The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
 - On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows the app has a single window whose sources all use GET, and needs [the picture cache runner](platforms/windows.md). Run `exact check linux` or `exact check windows` to check the window and sources.
-- In a Linux app with an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and send `{secret:…}` in each source. The app keeps the pictures of the account that signed in, and signing out deletes them.
+- In a Linux app with an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and send `{secret:…}` in each source. The app keeps the pictures of the account that signed in and shows them without a connection too. Signing out deletes them.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
 

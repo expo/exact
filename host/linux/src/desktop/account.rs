@@ -78,6 +78,8 @@ enum Answer {
     Refresh(RefreshTicket, Refreshing),
     Profile(DoorCapability, Reply),
     Picture(DoorCapability, Reply),
+    /// A picture that is not kept, so the server has to answer.
+    Unkept(exact_auth_door::DoorWork),
 }
 
 fn profile(reply: Reply, subject: &str) -> Reply {
@@ -320,13 +322,18 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         if let Some(engine) = self.door.engine() {
             while engine.run() != exact_engine_api::Verdict::Idle {}
         }
-        for answer in self.answers.try_iter() {
+        while let Ok(answer) = self.answers.try_recv() {
             match answer {
                 Answer::Proof(ticket, proof) => self.door.proved(&ticket, proof),
                 Answer::Exchange(ticket, reply) => self.door.exchanged(&ticket, reply),
                 Answer::Refresh(ticket, reply) => self.door.refreshed(&ticket, reply),
                 Answer::Profile(cap, reply) | Answer::Picture(cap, reply) => {
                     self.door.deliver(&cap, reply)
+                }
+                // What the door holds back or answers here goes out with `release` below.
+                Answer::Unkept(work) => {
+                    self.fetch(work);
+                    continue;
                 }
             };
         }

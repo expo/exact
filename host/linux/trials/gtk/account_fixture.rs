@@ -35,9 +35,28 @@ pub fn notebook_with(
     notebook_at("", source, manifest, tables)
 }
 
+/// [`notebook`] with `manifest`, whose access tokens last `access_ttl`.
+pub fn notebook_lasting(
+    access_ttl: Duration,
+    source: &str,
+    manifest: &str,
+) -> Result<Notebook, String> {
+    open("", Some(access_ttl), source, manifest, &[])
+}
+
 /// The provider's endpoints and the addresses in the files begin with the path `mount`.
 pub fn notebook_at(
     mount: &'static str,
+    source: &str,
+    manifest: &str,
+    tables: &[(&str, &str)],
+) -> Result<Notebook, String> {
+    open(mount, None, source, manifest, tables)
+}
+
+fn open(
+    mount: &'static str,
+    access_ttl: Option<Duration>,
     source: &str,
     manifest: &str,
     tables: &[(&str, &str)],
@@ -47,6 +66,7 @@ pub fn notebook_at(
     let provider = TestIdp::spawn(IdpConfig {
         accounts: vec!["north".into(), "south".into()],
         mount,
+        access_ttl,
         picture: Some(DOT),
         api_key: manifest.contains("tokenRequest").then_some("public-key"),
         allowed_callback_schemes: vec!["com.exact.notebookauth".into()],

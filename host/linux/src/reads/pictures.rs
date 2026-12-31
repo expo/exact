@@ -34,7 +34,8 @@ struct Fetch {
     #[cfg(feature = "picture-cache")]
     entry: Option<cache::Entry>,
     url: String,
-    headers: Vec<(String, String)>,
+    /// None looks for a kept picture and asks no server.
+    headers: Option<Vec<(String, String)>>,
     answer: Box<dyn Wanted>,
 }
 
@@ -42,6 +43,10 @@ struct Fetch {
 pub(crate) trait Wanted: Send {
     fn picture(&self) -> Option<&Picture>;
     fn give(self: Box<Self>, reply: Reply);
+    /// No file has the picture that [`SourcePictures::recall`] looked for.
+    fn missed(self: Box<Self>) {
+        self.give(refused("no picture is kept"));
+    }
     /// Whether nothing waits for the reply.
     fn closed(&self) -> bool {
         self.picture().is_some_and(|picture| !picture.live())
@@ -299,16 +304,41 @@ impl SourcePictures {
     pub(crate) fn ask(&self, ask: Ask<'_>, answer: Box<dyn Wanted>) {
         #[cfg(not(feature = "picture-cache"))]
         let _ = (ask.source, ask.forced);
-        let fetch = Fetch {
+        self.queue(Fetch {
             #[cfg(feature = "picture-cache")]
             entry: self
                 .cache
                 .as_ref()
                 .and_then(|cache| cache.entry(ask.source, ask.url, ask.forced)),
             url: ask.url.to_owned(),
-            headers: ask.headers,
+            headers: Some(ask.headers),
             answer,
+        });
+    }
+
+    /// Look for a kept picture of `source` before the request has a credential. False means the
+    /// source keeps none, and `answer` is not made.
+    #[cfg(all(target_os = "linux", feature = "account", feature = "picture-cache"))]
+    pub(crate) fn recall(
+        &self,
+        source: &str,
+        url: &str,
+        answer: impl FnOnce() -> Box<dyn Wanted>,
+    ) -> bool {
+        let cache = self.cache.as_ref();
+        let Some(entry) = cache.and_then(|cache| cache.entry(source, url, false)) else {
+            return false;
         };
+        self.queue(Fetch {
+            entry: Some(entry),
+            url: url.to_owned(),
+            headers: None,
+            answer: answer(),
+        });
+        true
+    }
+
+    fn queue(&self, fetch: Fetch) {
         let mut queue = self.queue.lock().unwrap();
         if queue.is_none() {
             match self.open() {
@@ -331,9 +361,15 @@ impl SourcePictures {
                     let next = receive.lock().unwrap().recv();
                     let Ok(fetch) = next else { break };
                     // The row can have left before its turn came.
-                    if !fetch.answer.closed() {
-                        let reply = store.fetch(&agent, &fetch).unwrap_or_else(failure);
-                        fetch.answer.give(reply);
+                    if fetch.answer.closed() {
+                        continue;
+                    }
+                    match store
+                        .fetch(&agent, &fetch)
+                        .unwrap_or_else(|e| Some(failure(e)))
+                    {
+                        Some(reply) => fetch.answer.give(reply),
+                        None => fetch.answer.missed(),
                     }
                 })?;
         }
@@ -342,44 +378,52 @@ impl SourcePictures {
 }
 
 impl Store {
-    fn fetch(self: &Arc<Self>, agent: &ureq::Agent, fetch: &Fetch) -> Result<Reply, ureq::Error> {
+    /// The reply, or `None` if only a kept picture is wanted and there is none.
+    fn fetch(
+        self: &Arc<Self>,
+        agent: &ureq::Agent,
+        fetch: &Fetch,
+    ) -> Result<Option<Reply>, ureq::Error> {
         let Some(picture) = fetch.answer.picture() else {
-            return Ok(refused("the request wants no picture"));
+            return Ok(Some(refused("the request wants no picture")));
         };
         #[cfg(feature = "picture-cache")]
         if let Some(bytes) = fetch.entry.as_ref().and_then(cache::Entry::load) {
             if let Ok(checked) = self.check(&bytes) {
-                return Ok(self.keep(picture, bytes, checked));
+                return Ok(Some(self.keep(picture, bytes, checked)));
             }
         }
+        let Some(headers) = &fetch.headers else {
+            return Ok(None);
+        };
         let mut request = allow(agent.get(&fetch.url), fetch.answer.limit());
-        for (name, value) in &fetch.headers {
+        for (name, value) in headers {
             request = request.header(name, value);
         }
         let reply = request.call()?;
         if !reply.status().is_success() {
-            return response(reply);
+            return response(reply).map(Some);
         }
         #[cfg(feature = "picture-cache")]
         let save = fetch.entry.as_ref().filter(|_| cache::permitted(&reply));
         let Some(bytes) = body(reply, &*fetch.answer)? else {
-            return Ok(refused("the picture is larger than 16 MiB"));
+            return Ok(Some(refused("the picture is larger than 16 MiB")));
         };
         let checked = match self.check(&bytes) {
             Ok(checked) => checked,
             Err(error) => {
                 eprintln!("A source answered no picture that can be shown: {error}");
-                return Ok(Reply::Failed {
+                return Ok(Some(Reply::Failed {
                     kind: FailureKind::Decode,
                     message: "the reply is no picture".into(),
-                });
+                }));
             }
         };
         #[cfg(feature = "picture-cache")]
         if let Some(entry) = save.filter(|_| !fetch.answer.closed()) {
             entry.save(&bytes);
         }
-        Ok(self.keep(picture, bytes, checked))
+        Ok(Some(self.keep(picture, bytes, checked)))
     }
 }
 

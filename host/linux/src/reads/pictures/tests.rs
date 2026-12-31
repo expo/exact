@@ -417,6 +417,13 @@ fn windows_share_the_store_and_each_signs_out_for_itself() {
     second.press("leave");
     let files = std::fs::read_dir(root.path().join("pictures")).unwrap();
     assert_eq!(files.count(), 1, "only the lock is left");
+    // The store goes on for the windows that are still signed in.
+    other.press("turn");
+    expect(&mut other, 10, "the other account goes on");
+    let mut later = open("two");
+    expect(&mut later, 10, "the first page went at the sign-out");
+    later.press("turn");
+    expect(&mut later, 0, "the other window saved the second page");
 }
 
 #[cfg(feature = "picture-cache")]

@@ -8,6 +8,16 @@ use exact_core_engine::{HttpOwner, Picture};
 
 pub(super) type Open = Box<dyn FnOnce() -> Result<reads::Reads, String> + Send>;
 
+/// Whether the window of `app` fetches pictures.
+pub(super) fn fetches(app: &api::App, plan: &exact_plan::Plan) -> bool {
+    // A page can use the size of a picture that no `image` shows.
+    app.images.remote()
+        || plan
+            .fetches
+            .iter()
+            .any(|fetch| plan.answers_picture(&fetch))
+}
+
 /// The answer goes through the door, which drops it for a login that has ended and refreshes
 /// the token once after a 401.
 struct Asked {
@@ -18,7 +28,10 @@ struct Asked {
 
 impl Asked {
     fn deliver(&mut self, reply: Reply) {
-        let answer = Answer::Picture(self.work.capability().clone(), reply);
+        self.tell(Answer::Picture(self.work.capability().clone(), reply));
+    }
+
+    fn tell(&mut self, answer: Answer) {
         if self
             .send
             .take()
@@ -36,6 +49,9 @@ impl Wanted for Asked {
     fn give(mut self: Box<Self>, reply: Reply) {
         self.deliver(reply);
     }
+    fn missed(mut self: Box<Self>) {
+        self.tell(Answer::Unkept(self.work.clone()));
+    }
 }
 
 impl Drop for Asked {
@@ -47,19 +63,41 @@ impl Drop for Asked {
 }
 
 impl<B: LeasedBackend + 'static> Session<'_, B> {
-    /// Fetch the picture that `work` asks for. False means the door has more to hand out.
+    /// Show the picture that `work` asks for. False means the door has more to hand out.
     pub(super) fn show(&mut self, work: DoorWork) -> bool {
-        let engine = self.door.engine_ref().map(|engine| engine.engine());
-        let owner = engine.and_then(|engine| engine.http_owner(work.engine_capability()?));
-        let source = match owner {
-            Some(HttpOwner::Resource(name)) => name.to_owned(),
-            _ => String::new(),
-        };
-        let asked = Box::new(Asked {
+        // A kept picture needs no token, so it also shows while the token cannot be renewed.
+        #[cfg(feature = "picture-cache")]
+        if let Some(pictures) = self.pictures.as_ref().and_then(|reads| reads.pictures()) {
+            let asked = || -> Box<dyn Wanted> { Box::new(self.asked(&work)) };
+            if !work.forced() && pictures.recall(&self.source(&work), work.url(), asked) {
+                return true;
+            }
+        }
+        self.fetch(work)
+    }
+
+    fn asked(&self, work: &DoorWork) -> Asked {
+        Asked {
             work: work.clone(),
             send: Some(self.send.clone()),
             input: self.input.clone(),
-        });
+        }
+    }
+
+    /// The declared source that `work` asks.
+    fn source(&self, work: &DoorWork) -> String {
+        let engine = self.door.engine_ref().map(|engine| engine.engine());
+        let owner = engine.and_then(|engine| engine.http_owner(work.engine_capability()?));
+        match owner {
+            Some(HttpOwner::Resource(name)) => name.to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    /// Ask the server for the picture. False means the door has more to hand out.
+    pub(super) fn fetch(&mut self, work: DoorWork) -> bool {
+        let source = self.source(&work);
+        let asked = Box::new(self.asked(&work));
         let Some(reads) = &self.pictures else {
             asked.give(reads::refused("this window shows no pictures"));
             return true;

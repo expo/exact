@@ -140,6 +140,81 @@ fn an_account_keeps_its_pictures_until_it_signs_out() {
     ended().unwrap();
 }
 
+/// The collection opens without a server, and so do the pictures.
+#[test]
+fn an_expired_token_and_no_server_leave_the_kept_pictures() {
+    const LASTS: Duration = Duration::from_secs(1);
+    let public = crate::reads::pictures::tests::serve();
+    let source = source().replace("http://127.0.0.1:1/", &format!("{public}/"));
+    let settings = manifest(serde_json::json!({ "sources": ["thumb"] }));
+    let fixture = fixture::notebook_lasting(LASTS, &source, &settings).unwrap();
+    let (app, _) = described(&fixture).unwrap();
+    let folder = fixture.data.path().join("pictures");
+    let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
+    let open = |authorize: Authorize| {
+        let (root, policy) = (folder.clone(), *app.images.cache.clone().unwrap());
+        let answers = Answers {
+            images: app.images.clone(),
+            pictures: Some(Box::new(move || reads::Reads::cached(root, policy))),
+            ..Default::default()
+        };
+        answering(&fixture, &store, authorize, false, |_| {}, answers)
+    };
+    let (input, mut pages, ended) = open(Arc::new(|step, _| north(step)));
+    let outside = page(&mut pages);
+    input.send(Action::Presented(outside.receipt.id)).unwrap();
+    let sign_in = target(&outside, "Sign in").unwrap();
+    input.send(Action::Press(sign_in)).unwrap();
+    wait_for(&input, &mut pages, |f| ready(f) == READY);
+    input.send(Action::End).unwrap();
+    ended().unwrap();
+
+    fixture
+        .provider
+        .set_faults(exact_auth_test_idp::FaultConfig {
+            reject_bearer: true,
+            http_500_token: true,
+            ..Default::default()
+        });
+    // Every token was issued before now.
+    std::thread::sleep(LASTS);
+    let (input, mut pages, ended) = open(Arc::new(|_, _| panic!("the account is signed in")));
+    wait_for(&input, &mut pages, |f| ready(f) == READY);
+    input.send(Action::End).unwrap();
+    ended().unwrap();
+}
+
+/// The size of a picture needs its file, also when no `image` shows it.
+#[test]
+fn an_account_window_reads_the_size_of_a_picture_it_does_not_show() {
+    let shown = "            image (pictures.at(i)?.src ?? \"\") alt=id width=16 height=16\n          image \"http://127.0.0.1:1/public\" alt=\"Public\" width=16 height=16";
+    let size = "            text `${id} is ${pictures.at(i)?.width ?? 0} wide`";
+    let source = source();
+    assert!(source.contains(shown));
+    let source = source.replace(shown, size);
+    let settings = manifest(serde_json::json!({ "sources": ["thumb"] }));
+    let fixture = fixture::notebook_with(&source, &settings, &[]).unwrap();
+    let (app, plan) = described(&fixture).unwrap();
+    assert!(super::super::pictures::fetches(&app, &plan));
+}
+
+/// Signing out of one copy must not take the pictures of another.
+#[test]
+fn each_copy_of_an_app_has_its_own_pictures() {
+    let settings = manifest(serde_json::json!({ "sources": ["thumb"] }));
+    let fixture = fixture::notebook_with(&source(), &settings, &[]).unwrap();
+    let (app, _) = described(&fixture).unwrap();
+    let account = api::account::get(&app).unwrap();
+    let cache = fixture.data.path().join("cache");
+    let copies = ["/one/app", "/two/app"].map(|path| {
+        let path = std::path::Path::new(path);
+        let namespace = account.namespace(&app.id, false, path).unwrap();
+        crate::desktop::account_reads(&app, &namespace, || Ok(cache.clone())).unwrap()
+    });
+    let folders = std::fs::read_dir(cache.join("accounts")).unwrap();
+    assert_eq!(folders.count(), copies.len());
+}
+
 #[test]
 fn an_account_window_names_the_picture_that_it_cannot_ask_for() {
     let keep = || serde_json::json!({ "sources": ["thumb"] });

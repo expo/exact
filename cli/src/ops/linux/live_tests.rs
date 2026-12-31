@@ -329,6 +329,8 @@ component App:
     let parts = super::super::parts(&app, &plan);
     assert!(parts.iter().any(|(part, _)| *part == api::live::READS));
     assert!(parts.contains(&(api::PICTURES, api::PICTURES_REPAIR)));
+    // One copy at a time holds the store.
+    assert!(super::super::keeps(&app, &plan));
     reopen(&root, app, &plan);
 }
 

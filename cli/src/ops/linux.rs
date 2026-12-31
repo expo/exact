@@ -738,7 +738,10 @@ fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
     // The store of its submissions.
     let submits =
         app.provider(plan).query_window() && api::transport(app, plan) == api::Transport::Sends;
-    submits || plan.root_settings_required() || (app.app_code.is_some() && plan.router.is_some())
+    submits
+        || api::keeps_pictures(app)
+        || plan.root_settings_required()
+        || (app.app_code.is_some() && plan.router.is_some())
 }
 
 /// The program of an app.

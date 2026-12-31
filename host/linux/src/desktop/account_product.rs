@@ -188,6 +188,7 @@ fn run_with(
         verify_install(&app.id, &record.auth)?;
     }
     let transport = package_api::Transport::for_issuer(&record.auth.issuer)?;
+    let pictures = super::pictures::fetches(&app, &plan);
     let namespace = record.namespace(&app.id, system, &path)?;
     let Some(api::Payload::Account(record)) = app.payload.take() else {
         unreachable!()
@@ -200,12 +201,12 @@ fn run_with(
         connected.calls
     });
     let (id, name) = (app.id.clone(), app.name.clone());
+    let folder = namespace.clone();
     let answers = Answers {
         images: app.images.clone(),
-        pictures: app
-            .images
-            .remote()
-            .then(|| -> super::pictures::Open { Box::new(move || super::reads(&app)) }),
+        pictures: pictures.then(|| -> super::pictures::Open {
+            Box::new(move || super::account_reads(&app, &folder, super::cache_root))
+        }),
         #[cfg(feature = "script")]
         script,
         #[cfg(feature = "app-code")]
