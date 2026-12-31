@@ -1055,6 +1055,22 @@ component App:
       text "Starred"
 ```
 
+On iOS 26 and macOS 26, choose how a symbol shows progress and how the system shades its colors. Set either style or both on the image.
+
+```contract
+component App:
+  state progress = 0.5
+  view:
+    row:
+      image "symbol:heart" alt="Progress" -exact-symbol-value=progress -exact-symbol-variable-value-mode="draw"
+      image "symbol:sf/flame.fill" alt="Streak" color="-exact-system-orange" -exact-symbol-color-rendering-mode="gradient"
+```
+
+- `-exact-symbol-variable-value-mode="draw"` draws more of the symbol as `-exact-symbol-value` increases from 0 to 1. Use `"color"` to reveal layers at their thresholds. Symbols without draw layers use color.
+- `-exact-symbol-color-rendering-mode="gradient"` asks the system to shade the symbol in the current appearance. Use `"flat"` for solid colors. You can still choose the layers with `-exact-symbol-rendering`.
+
+Omit either style or set it to `"auto"` for the system default. Earlier Apple systems ignore both styles. The web, Android, Linux and Windows refuse them.
+
 To keep an SF Symbol on Apple devices and use an existing role elsewhere, pair `sf` with `role` in `app.forma`. Apple devices draw `hand.tap` for Gestures. Other hosts draw their own pencil. The compiler checks the role at its declaration. Use either `role` or `svg` for the fallback.
 
 ```forma

@@ -29,10 +29,9 @@ a host that cannot link these providers.
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps, can read the clipboard's text with
-  [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
-  macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
-  apps, can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  [`readText`](#exactclipboard), copy HTML with `writeHtml`,
+  copy addresses with `writeUrl` and report changes with `clipboardKinds`.
+  These apps and Windows apps can copy a picture with `writeImage` and [paste one](#paste-a-picture)
   with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
@@ -201,7 +200,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Linux | `scheduleLocal`, `cancelLocal`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Windows | `scheduleLocal` and `cancelLocal` |
@@ -951,8 +950,8 @@ Every host except Windows supports `readText`. On Windows, let a person
 paste into a text field. To receive what a person pastes into a field, use its
 [`paste` event](BUILTINS.md#read-the-html-of-a-paste), which needs no grant.
 
-Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
-web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
+Every host except Windows supports `writeHtml` and `writeUrl`. iOS, macOS,
+Android and Linux support `clipboardKinds`.
 All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -1301,12 +1300,13 @@ as `日`.
 
 `writeUrl` writes an absolute address, such as `https://example.org/a` or
 `mailto:ada@example.org`. A plain-text field gets the address. With a
-`title`, formatted text on Linux and the web gets a link that shows the
-title, for `http`, `https` and `mailto` addresses. On iOS, macOS and Linux,
+`title`, formatted text on Android, Linux and the web gets a link that shows the
+title, for `http`, `https` and `mailto` addresses. Android also uses the title
+as the clip label and offers the address as `text/uri-list`. On iOS, macOS and Linux,
 apps that take addresses, such as browsers, also get it as one. On iOS and
 macOS the title goes with that address, as its `public.url-name`. The call
 fails for an address without a scheme, or with a space in it. The code is
-`invalidArgument` on iOS and macOS, and `INVALID_URL` on Linux and the web.
+`invalidArgument` on iOS and macOS, and `INVALID_URL` on Android, Linux and the web.
 
 On Linux and the web, the writes of a Contract action run in order, and the
 last successful one stays on the clipboard. For example, `writeHtml` then
@@ -1385,12 +1385,12 @@ copy on this Mac. Android 13 and later
 Earlier versions have no system preview. Other apps can still paste
 a sensitive copy and a keyboard may keep it.
 
-Android limits the text and HTML together to 1,000,000 bytes per copy. On
+Android limits the text, HTML and link title together to 1,000,000 bytes per copy. On
 Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
 ASCII text. If the copy is too large, the previous clip stays in place.
 A failed `writeHtml` reports `TooLarge` through `failure(copied)?.code`.
-In `app.ts`, read the `code` of the error that it throws.
-The `writeText` statement has no reply.
+In `app.ts`, catch the error from `await writeHtml(...)` or `await writeUrl(...)`
+and read its `code`. The Contract statements `writeText` and `writeUrl` have no reply.
 
 #### Show Paste only when it can paste
 
@@ -1427,13 +1427,19 @@ component App:
 The answer is true for text that starts with, or contains, an address, also
 without `https://`, and for a copied link that has no text. A `mailto:`
 address counts too. The clipboard can change before the person chooses to
-paste, so check the text that `readText` returns. On Android, Windows and the
-web, always offer to paste.
+paste, so check the text that `readText` returns. On Windows and the web,
+always offer to paste.
 
-On iOS, macOS and Linux, `clipboardKinds` tells an app what the clipboard
+On iOS, macOS, Android and Linux, `clipboardKinds` tells an app what the clipboard
 holds without reading its contents or asking for permission. Its four flags
-are `text`, `url`, `html` and `image`. A copied file sets `url`. On iOS and
-macOS its name does not count as text, even beside a picture.
+are `text`, `url`, `html` and `image`. A copied file sets `url` on Linux, iOS
+and macOS. On iOS and macOS its name does not count as text, even beside a picture.
+
+Android checks the clip description when the window gains focus and whenever
+the clipboard changes while it has focus. The flags correspond to `text/plain`,
+`text/uri-list`, `text/html` and `image/*`, even for a sensitive copy. An
+address copied as plain text sets only `text`. The app receives neither the
+label nor the contents, and Android shows no paste notice.
 
 The values update when the app becomes active. While it is active, they
 follow the clipboard on Linux, and on iOS they follow what the app itself
@@ -1441,15 +1447,24 @@ copies. macOS does not report a change, so there they also update when a menu
 opens. When a copy with `expiresIn` runs out while the app stays in front,
 the flags keep their values until the app next becomes active or copies.
 
+The buttons below need `clipboard.write` and `clipboard.read` in `grants`.
+
 ```contract
-use clipboardKinds, ClipboardKinds from "@exact/clipboard"
+use clipboardKinds, ClipboardKinds, writeUrl, readText, ClipboardText from "@exact/clipboard"
 
 component App:
   resource kinds = clipboardKinds() as shape ClipboardKinds
+  mutation pasted as shape ClipboardText
+  action link:
+    writeUrl(url="https://example.org/tea", title="Tea")
+  action paste:
+    send pasted = readText()
   view:
     column:
-      if kinds.text:
-        text "There is text to paste"
+      button "Copy link" press=link
+      if kinds.text || kinds.url:
+        button "Paste" press=paste
+      text (match pasted { case some(c) => c.text ?? "No text", case none => "" })
 ```
 
 The web refuses it, because a page can learn what the clipboard holds only
@@ -3807,6 +3822,9 @@ add the grant and mode to `app.json` and rebuild the app.
 A Swift module using `CKSyncEngine` needs only these entries alongside its
 CloudKit settings. To run a Contract action in a standalone iOS app with a
 single window, bind `pushmessage` on the outermost node of the root component.
+A local collection can wake for [incoming calls](packages/calls/README.md)
+through the Swift transport. It cannot run `pushmessage` because the
+collection host cannot track the action’s HTTP requests before a window opens.
 
 ```contract
 use pushmessage, PushMessage from "@exact/notifications"
