@@ -635,7 +635,6 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 if let Some(uniform) = &mut labels.uniform {
                     let changes = crate::uniform::Changes {
                         effect: (!plain).then_some(&effect),
-                        #[cfg(feature = "motion")]
                         rests: motion.as_ref().is_none_or(|motion| motion.rests()),
                     };
                     uniform.show(host, host.palette(), &mut painted.frame, dest, &changes)?;

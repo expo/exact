@@ -110,12 +110,12 @@ extension FaceTrackingModule {
   func overlap() async throws {
     var requests = 0
     var second: Task<Bool, Error>?
-    context.beforeReply = {
+    context.beforeReply = { _ in
       requests += 1
       precondition(requests == 1)
       second = Task { try await self.start() }
       let deadline = ContinuousClock.now + .seconds(5)
-      while self.waiters?.isEmpty == true {
+      while self.waiters.count < 2 {
         precondition(ContinuousClock.now < deadline)
         await Task.yield()
       }
@@ -182,7 +182,22 @@ extension FaceTrackingModule {
     }
     precondition(hasPitch, "Missing head pitch")
 
-    // Pass five images in the same order to replay through Vision on a Mac.
+    // Two 480 × 640 frames with relaxed and raised inner brows, after leveling.
+    func brow(_ coordinates: [(Double, Double)]) -> [CGPoint] {
+      coordinates.map { CGPoint(x: $0.0, y: $0.1) }
+    }
+    let relaxed = FaceFrame(
+      rightEye: box(225, 263, 31.4, 11.3), leftEye: box(300, 259, 31.3, 10.2), lips: .null,
+      rightBrow: brow([(212, 296), (237, 301), (261, 293), (259, 285), (237, 292), (213, 290)]),
+      leftBrow: brow([(349, 285), (327, 293), (303, 289), (304, 281), (326, 284), (347, 279)])
+    )
+    let raised = FaceFrame(
+      rightEye: box(211, 339, 31.1, 6.4), leftEye: box(285, 341, 28.9, 5.7), lips: .null,
+      rightBrow: brow([(192, 368), (215, 383), (243, 383), (243, 372), (217, 373), (194, 362)]),
+      leftBrow: brow([(329, 371), (309, 384), (285, 383), (286, 372), (308, 374), (328, 365)])
+    )
+    precondition(relaxed.values[2] < 0.1 && raised.values[2] > 0.65)
+    // Pass the five original images, optionally followed by the two brow frames.
     let images = try CommandLine.arguments.dropFirst(2).map { path in
       let url = URL(fileURLWithPath: path)
       let image = CIImage(contentsOf: url)!
@@ -195,6 +210,10 @@ extension FaceTrackingModule {
         precondition(sample[54] * Float(angle) > 0.03)
         precondition(sample[24] < 0.2 && sample[20] < 0.2 && sample[21] < 0.2)
       }
+    }
+    if images.count == 7 {
+      print("Inner brow", images[5][2], images[6][2])
+      precondition(images[5][2] < 0.1 && images[6][2] > 0.65, "Missing inner brow lift")
     }
     let samples = images.isEmpty ? recorded : images
     let (rest, blink, open, right, left) = (
@@ -211,7 +230,8 @@ extension FaceTrackingModule {
     }
     let expression = FaceFrame(
       rightEye: box(0, 0, 30, 12), leftEye: box(80, 0, 30, 6), lips: .null,
-      mouth: box(0, -60, 40, 20), rightBrow: box(0, 29, 30, 6), leftBrow: box(80, 10, 30, 4)
+      mouth: box(0, -60, 40, 20), rightBrow: [CGPoint(x: 0, y: 29), CGPoint(x: 30, y: 35)],
+      leftBrow: [CGPoint(x: 80, y: 10), CGPoint(x: 110, y: 14)]
     ).values
     precondition(expression[4] > 0 && expression[0] > 0 && expression[21] > 0)
     precondition(expression[37] > 0 && expression[24] == 0)
@@ -233,7 +253,7 @@ extension FaceTrackingModule {
     attempted!.checkStopped()
     for duringPermission in [true, false] {
       let cancel: () -> Void = { withUnsafeCurrentTask { $0?.cancel() } }
-      module.context.beforeReply = { if duringPermission { cancel() } }
+      module.context.beforeReply = { _ in if duringPermission { cancel() } }
       attempted = nil
       module.openCamera = { reader in
         attempted = reader
@@ -250,6 +270,20 @@ extension FaceTrackingModule {
       attempted?.checkStopped()
     }
     module.context.beforeReply = nil
+    var caller: Task<Bool, Error>!
+    module.openCamera = { reader in
+      attempted = reader
+      let running = await reader.open(true)
+      caller.cancel()
+      return running
+    }
+    caller = Task { try await module.start() }
+    do {
+      _ = try await caller.value
+      preconditionFailure("Last waiter left the camera running")
+    } catch is CancellationError {}
+    precondition(module.active == nil)
+    attempted!.checkStopped()
     module.openCamera = { reader in
       attempted = reader
       let result = await reader.open(true)
@@ -260,6 +294,7 @@ extension FaceTrackingModule {
     precondition(!stopped && module.active == nil)
     attempted!.checkStopped()
     module.openCamera = { await $0.open(true) }
+    try await module.checkCancellation { $0.active != nil }
     try await module.overlap()
     let first = module.active!
     await module.replay(samples)

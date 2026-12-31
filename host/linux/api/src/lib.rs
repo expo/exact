@@ -446,6 +446,9 @@ fn decorations(p: &Plan) -> Result<(), Refusals> {
 }
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
+    if exact_core_plan::host_facts::navigation_reader(p).is_some() {
+        return Err(format!("Linux {}", exact_core_plan::host_facts::NAVIGATION_REMEDY).into());
+    }
     presenter::check_geometry(p)?;
     if app.id.len() > 120
         || !app.id.contains('.')
@@ -1151,6 +1154,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | BorderWidthLeft
                         | ScrollSnapType
                         | ScrollSnapAlign
+                        | ScrollSnapStop
                         | FontWeight
                         | TextAlign
                         | TextColor

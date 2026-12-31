@@ -6064,6 +6064,8 @@ component Child:
 ### `route-split-target`
 
 ```text
+On …, `exact.navigation` needs a routed pane. Use an `outlet` or give the root a `navigationKey` and bind each pane’s `navigationKey` to its visit ID.
+The shape of `exact.navigation` does not match its record. Declare `entries` as a list of `{ id: string, interactive: bool, width: number }`.
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
 This host shows one screen of a split at a time, so `visitVisible()` cannot follow the panes. Remove `split` from the route in this entry, or move the task or request to the root component and compare `top(nav).name` in its `when`.
 `…` cannot hide a split's pane. Keep … for iOS and macOS.…
@@ -10433,7 +10435,6 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
-An iOS account collection needs an active scene to restore the login before it can verify a call's recipient. Remove callEvents or use it with a local collection.
 An iOS collection cannot track HTTP requests from pushmessage before a window opens. Remove pushmessage or use a standalone iOS app with one window.
 Bind notificationclick on the root to receive scheduleLocal actions.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.

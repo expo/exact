@@ -195,12 +195,12 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
         if menu() {
             return None;
         }
-        // A page or dialog without focus still takes keys. Leave title bar controls to GTK.
-        let node = match gtk4::prelude::GtkWindowExt::focus(&window) {
-            Some(_) => Some(native::focused_node(&window)?),
-            None => None,
-        };
-        Some((visit, node, focus.get()))
+        // A page or dialog without focus still takes keys. GTK gives the first focus of a window to
+        // the scroller around the page. Leave title bar controls to GTK.
+        let node = native::focused_node(&window);
+        let other = gtk4::prelude::GtkWindowExt::focus(&window)
+            .is_some_and(|w| node.is_none() && !w.is::<gtk4::ScrolledWindow>());
+        (!other).then(|| (visit, node, focus.get()))
     };
     let keys = gtk4::EventControllerLegacy::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);

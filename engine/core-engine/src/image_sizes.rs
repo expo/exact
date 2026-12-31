@@ -337,7 +337,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut compare = false;
         let next = self.take_revision_observing_edits(|e| {
             let core = e.session.as_ref().expect("open session").core();
-            compare = core
+            compare |= core
                 .pending_edit_ids()
                 .any(|slot| e.view.sites.site(core, slot).filter(image_site).is_some());
         })?;

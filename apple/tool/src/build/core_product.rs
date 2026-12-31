@@ -471,6 +471,13 @@ impl Selected {
         self.config.confirm_leave = uikit && (self.links_every_reader(resident) || confirms_leave);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
+        if !uikit {
+            if let Some((_, message)) = exact_apple_stamp::classify::unlinked_visible_visits(plan) {
+                return Err(message.into());
+            }
+        }
+        self.config.visible_visits = self.links_every_reader(resident)
+            || exact_core_plan::host_facts::reads_visible_visits(plan);
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
         self.config.glass_availability =
             self.links_every_reader(resident) || selection::glass_availability(plan);

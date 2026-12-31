@@ -178,7 +178,7 @@ pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
 pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-pub use queries::file_picker_targets;
+pub use queries::picker_targets;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
@@ -967,6 +967,14 @@ impl Links {
             let selected = SELECT & self.property_mask;
             if host == AdmissionHost::Portable && self.windows_display() && key == "style.cursor" {
                 return Some(Lower::Paint(crate::vocab::StyleId::Cursor as u16));
+            }
+            if host == AdmissionHost::Portable
+                && self.windows_display()
+                && key == "style.scroll_snap_stop"
+            {
+                return Some(Lower::Style(
+                    exact_core::style_ir::StylePropId::SCROLL_SNAP_STOP,
+                ));
             }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable

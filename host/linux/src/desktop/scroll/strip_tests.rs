@@ -229,6 +229,101 @@ fn seeded_a_pager_builds_the_pages_near_its_port() {
     );
 }
 
+/// A wheel, a fling and `scrollBy` over full-width pages.
+fn swipe_a_pager(stop: &'static str, name: &'static str) {
+    let source = PAGE
+        .replace("OPTIONS", r#"scroll-snap-type="x mandatory""#)
+        .replace("view width=w height", r#"view width="100%" height"#)
+        .replace(
+            r#"scroll-snap-align="start""#,
+            &format!(r#"scroll-snap-align="start" scroll-snap-stop="{stop}""#),
+        )
+        .replace(
+            r#"scrollIntoView("shelf", 700, inline="center")"#,
+            r#"scrollBy("shelf", 1200, 0)"#,
+        );
+    let always = stop == "always";
+    in_window(name, contract::compile(&source).unwrap(), async move {
+        let hand = Hand::opened("Card 0").await;
+        let port = port_of(&hand, "Card 0");
+        rests(&hand, &port, 0, 0, PORT).await;
+        // Button 7 turns the wheel to the right, about 53 pixels each time.
+        let wheel = ["click", "--repeat", "30", "--delay", "8", "7"];
+        hand.over(port.upcast_ref(), 0.5, &wheel).await;
+        let axis = port.hadjustment();
+        if always {
+            rests(&hand, &port, 1, 0, PORT).await;
+        } else {
+            glib::timeout_future(std::time::Duration::from_millis(600)).await;
+            assert!(axis.value() >= f64::from(3 * PORT), "{}", axis.value());
+        }
+        if always {
+            // A turn back before the pause is a swipe of its own, from the card that it leaves.
+            let resting = axis.value();
+            glib::timeout_future(2 * crate::snap::QUIET).await;
+            let there = ["click", "--repeat", "10", "--delay", "8", "7"];
+            let back = ["click", "--repeat", "12", "--delay", "8", "6"];
+            hand.over(port.upcast_ref(), 0.5, &[&there[..], &back[..]].concat())
+                .await;
+            rests(&hand, &port, 1, 0, PORT).await;
+            assert_eq!(axis.value(), resting);
+        }
+        // A turn that ends in momentum, which GTK runs from a speed in turns per second.
+        let resting = || {
+            let mut cards = built(port.upcast_ref()).into_iter();
+            cards.find(|card| place(&hand, &port, *card) == Some(0))
+        };
+        let from = resting().unwrap();
+        // The next turn starts another swipe.
+        glib::timeout_future(2 * crate::snap::QUIET).await;
+        hand.over(port.upcast_ref(), 0.5, &["click", "7"]).await;
+        let controllers = port.observe_controllers();
+        let wheels = controllers.iter::<glib::Object>().flatten();
+        let wheel = wheels
+            .filter_map(|c| c.downcast::<gtk4::EventControllerScroll>().ok())
+            .next()
+            .unwrap();
+        wheel.emit_by_name::<()>("decelerate", &[&100f64, &0f64]);
+        let (mut last, mut still) = (f64::NAN, 0);
+        while still < 15 {
+            glib::timeout_future(std::time::Duration::from_millis(20)).await;
+            still = if axis.value() == last { still + 1 } else { 0 };
+            last = axis.value();
+        }
+        let page = resting().unwrap();
+        if always {
+            assert_eq!(page, from + 1);
+        } else {
+            assert!(page > from + 1, "{from} to {page}");
+        }
+        rests(&hand, &port, page, 0, PORT).await;
+        press(&hand, "Center");
+        rests(&hand, &port, page + if always { 1 } else { 3 }, 0, PORT).await;
+        // A reveal goes where the app says, past the pages between.
+        press(&hand, "Start");
+        rests(&hand, &port, 1500, 0, PORT).await;
+        hand.0.close();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_swipe_ends_at_the_first_page_that_stops_it() {
+    swipe_a_pager(
+        "always",
+        "scroll::strip_tests::a_swipe_ends_at_the_first_page_that_stops_it",
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_swipe_passes_pages_that_do_not_stop_it() {
+    swipe_a_pager(
+        "normal",
+        "scroll::strip_tests::a_swipe_passes_pages_that_do_not_stop_it",
+    );
+}
+
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_a_strip_keeps_the_card_that_it_names() {

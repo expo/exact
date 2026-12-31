@@ -309,6 +309,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
+            visible_visits: false,
             frame_counts: false,
             activities: mask & 32 != 0,
         };
@@ -527,18 +528,20 @@ fn the_session_and_image_archives_match_the_label_reader() {
 #[test]
 fn resident_rust_flags_match_the_uikit_host() {
     use crate::build::prebuilt::{Recipe, ResidentKind};
-    for kind in [
-        ResidentKind::Core,
-        ResidentKind::Calls,
-        ResidentKind::Canvas,
-        ResidentKind::CanvasCalls,
+    for recipe in [
+        Recipe::LIVE,
+        Recipe::new(ResidentKind::Core),
+        Recipe::new(ResidentKind::Calls),
+        Recipe::new(ResidentKind::Canvas),
+        Recipe::new(ResidentKind::CanvasCalls),
     ] {
-        let recipe = Recipe::new(kind);
+        let kind = recipe.kind;
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert_eq!(flags.contains("exact_shared_labels"), !kind.draws());
             assert!(flags.contains("exact_layout_pan"));
             assert_eq!(flags.contains("exact_motion_results"), !kind.draws());
+            assert_eq!(flags.contains("exact_visible_visits"), !kind.draws());
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());

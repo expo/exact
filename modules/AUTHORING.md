@@ -232,10 +232,12 @@ call fails or the user declines.
   `send started = startFaceTracking()` with `mutation started as shape bool`.
   On Android, disable Start until the call finishes. The host rejects a
   second presentation while the first is pending. On iOS and macOS, starts that
-  overlap a permission request share its result.
+  overlap a permission request share its result. Cancelling a pending Swift
+  task withdraws only that call. If the last caller cancels before startup
+  finishes, the provider releases the camera. Call `stopFaceTracking()` when
+  leaving the avatar to stop capture for everyone.
   Starting again during capture returns true. Offer manual controls on
   unsupported devices or after denial.
-  Call `stopFaceTracking()` when leaving the avatar.
   After an interruption or failure, start again from a press.
 - Edit `modules/face-tracking/ios/Provider.swift` on iOS or
   `modules/face-tracking/macos/Provider.swift` on macOS. Give
@@ -254,7 +256,10 @@ call fails or the user declines.
   unwrapped `values` with `withUnsafeBytes(of:)`
   before returning. Use `time` for the frame timestamp in seconds.
   The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
-  the iOS `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
+  the iOS `FaceReader.locations` order, each from zero to one. ARKit supplies
+  all 52 weights on supported iOS devices. Android maps the 51 matching
+  MediaPipe scores to slots 0–50. Slot 51 (tongue out) stays zero on Android.
+  Slots 52–55 give the
   head rotation in ARKit world space on iOS and relative to the camera on macOS.
   Slots 56–59 and 60–63 give the left and right eye rotations relative to the
   head. Each quaternion is x, y, z, w.
@@ -263,9 +268,12 @@ call fails or the user declines.
   No sample passes through Contract.
 - On macOS, Vision tracks the largest face in the default camera feed.
   Use a camera that delivers an upright picture.
-  The provider estimates brow down (0–1), outer brow up (3–4), blink (8–9),
+  The provider estimates brow down (0–1), inner brow up (2),
+  outer brow up (3–4), blink (8–9),
   wide eyes (20–21), jaw opening (24), pucker (37) and mouth stretch (45–46).
-  For example, use `values[24]` for jaw opening and `values[8]` for left blink.
+  For example, use `values[2]` to raise the inner ends of both brows,
+  `values[24]` for jaw opening and `values[8]` for left blink. The two stretch
+  slots share one mouth width measurement.
   Other weights stay at zero and both eye rotations stay at identity.
   These estimates use landmark proportions and can vary by face and angle.
   The provider requests up to 60 frames a second where the camera allows it
@@ -4512,8 +4520,9 @@ imports a stream.
 
 A function that a resource calls can be an
 [async generator](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*).
-On Linux and Windows, the page then shows each value that it yields. The web
-refuses to build one. This one counts the bytes of the packets above:
+On Linux, Windows and the web, the page shows each value the function yields.
+Use the Rust provider above on Linux and Windows and the JavaScript provider
+on the web. This function counts the bytes as the packets arrive.
 
 ```ts
 import { packets } from "local/link";
@@ -4539,9 +4548,16 @@ component App:
 
 The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
-When the resource closes or its arguments change, the function stops at the
-`yield` or `await` where it is, without its `finally` blocks, and its streams
-close.
+When the resource closes or its arguments change, its streams close too.
+
+On the web, Exact aborts the module read before it calls `return()` on the iterator.
+Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
+its `finally` block can wait until that promise settles. In the provider, pass
+`signal` to the operation that waits for the next packet so it can stop too.
+
+On Linux and Windows, cancellation stops the function at its `yield` or `await`
+without running `finally`. Use `sender.on_close` in the Rust provider to
+unsubscribe.
 
 Only a resource without `for` or `pages` can take the values, outside the
 screens of an `outlet`. A function that an action calls with `send` answers once.
@@ -8701,8 +8717,9 @@ Swift module directly from a Contract action. It must work without a window or
 a user gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
 need a scene. A
 [local call history](https://exact.expo.dev/docs/packages#keep-a-local-call-history)
-can record the event before the first window opens. Account collections cannot
-use `callEvents` on iOS. Canvas apps need a scene. Request microphone access
+can record the event before the first window opens. For an account collection,
+use one window, register `event.token` and `event.registration` together and
+include the registration in each push. Canvas apps need a scene. Request microphone access
 beforehand.
 
 To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in

@@ -300,9 +300,18 @@ pub struct BuiltBundle {
 }
 
 impl BuiltBundle {
+    /// An empty slice means the import survived bundling without a native grant.
+    pub fn fetch_grants(&self) -> Option<&[String]> {
+        self.fetch.as_deref()
+    }
+
     pub fn needs_host_capabilities(&self) -> bool {
+        self.fetch.is_some() || self.needs_capabilities_beyond_fetch()
+    }
+
+    pub fn needs_capabilities_beyond_fetch(&self) -> bool {
         self.grants != GrantedCapabilities::default()
-            || self.fetch.is_some()
+            || self.sockets.is_some()
             || self.secrets.is_some()
             || self.direct_app
             || self.direct_table
@@ -494,6 +503,20 @@ pub fn build_app(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<BuiltBundle,
     )
 }
 
+// Other entries can change whether a setting is used without changing this bundle's cache key.
+fn checked_snapshot(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+    roots: Option<&mut snapshot::PackageRoots>,
+) -> Result<snapshot::Snapshot, BuildError> {
+    let snapshot = match roots {
+        Some(roots) => snapshot::copy_hoisted(req, roots)?,
+        None => snapshot::copy(req)?,
+    };
+    env.check(req.app_dir, req.entry_file, &snapshot.work.env_reads)?;
+    Ok(snapshot)
+}
+
 fn build_snapshot(
     tools: &Tools,
     req: &BuildRequest<'_>,
@@ -501,10 +524,7 @@ fn build_snapshot(
     output: &ToolOutput<'_>,
     mut roots: Option<snapshot::PackageRoots>,
 ) -> Result<BuiltBundle, BuildError> {
-    let snapshot = match &mut roots {
-        Some(roots) => snapshot::copy_hoisted(req, roots)?,
-        None => snapshot::copy(req)?,
-    };
+    let snapshot = checked_snapshot(req, public_env, roots.as_mut())?;
     build_staged(
         tools,
         req,
@@ -558,8 +578,7 @@ fn build_staged(
         == (BuildMode::Development {
             skip_typecheck: true,
         });
-    let mut types =
-        public_env.declarations(req.app_dir, &snapshot.work.env_reads, req.contract_dts)?;
+    let mut types = public_env.declarations(req.contract_dts);
     if snapshot.work.reader {
         if !publication.actor() {
             return Err(BuildError::new(
