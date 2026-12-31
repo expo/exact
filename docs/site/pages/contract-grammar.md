@@ -2660,7 +2660,7 @@ last place over the element.
 For the element's size, take a `HoverEvent` instead. The width and height of a
 `PointerEvent` measure the contact.
 
-`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, macOS, iOS, Android and Linux, and on `PointerEvent` on the web, macOS, iOS, Android and Linux. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
+`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. Both work on `KeyboardEvent`, `MouseEvent` and `PointerEvent` on the web, macOS, iOS, Android and Linux. On the web and Android, a `PointerEvent` also answers `e.getModifierState("ScrollLock")`. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
 `exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`.
 

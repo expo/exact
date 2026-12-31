@@ -360,7 +360,7 @@ fn contact_facts_reach_the_card_and_hover_names_the_card_itself() {
     log = `${e.target} ${e.width} ${e.movementX} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")}`
   view:
     column:
-      box id="card" testId="pad" width=160 height=80 hover=over pointerdown=drag pointermove=drag pointerup=drag contextmenu=drag:
+      box id="card" testId="pad" width=160 height=80 hover=over pointerdown=drag pointermove=drag pointerup=drag pointercancel=drag contextmenu=drag:
         box id="handle" width=60 height=40
       text log testId="log"
 "#).unwrap();
@@ -368,6 +368,14 @@ fn contact_facts_reach_the_card_and_hover_names_the_card_itself() {
     let pad = app.node("pad");
     for bad in ["0,9,0,0", "6,NaN,0,0", "6,9,1,0", "6,9,0", "6,9,0,0,0"] {
         assert!(!app.send(pad, DOWN, &format!("10,10,10,10,0.5,1,16|{bad}")));
+    }
+    for suffix in ["!", "@10,10", "|6,9,0,0!", "|6,9,0,0@10,10"] {
+        assert!(!app.send(pad, DOWN, &format!("10,10,10,10,0.5,1,16{suffix}")));
+        assert!(!app.send(
+            pad,
+            NativeEvent::Contextmenu,
+            &format!("10,10,10,10,0,0,16{suffix}")
+        ));
     }
     for (kind, sample, expected) in [
         (
@@ -391,7 +399,7 @@ fn contact_facts_reach_the_card_and_hover_names_the_card_itself() {
             "handle 1 1 77 0 false false false",
         ),
         (
-            UP,
+            CANCEL,
             "90,8,90,8,0,0,16!@10,10",
             "card 1 1 0 0 false false false",
         ),
@@ -420,4 +428,25 @@ fn contact_facts_reach_the_card_and_hover_names_the_card_itself() {
         assert!(app.send(pad, kind, sample), "{kind:?}");
         assert_eq!(app.text("log"), expected);
     }
+}
+
+#[cfg(all(exact_android_canvas, exact_context_events))]
+#[test]
+fn pen_secondary_button_opens_a_menu_without_optional_fields() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action menu(e: PointerEvent):
+    log = `${e.pointerType} ${e.button}`
+  view:
+    column:
+      box testId="pad" width=160 height=80 contextmenu=menu
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert!(app.send(pad, NativeEvent::Contextmenu, "10,10,10,10,0,2,32"));
+    assert_eq!(app.text("log"), "pen 2");
 }

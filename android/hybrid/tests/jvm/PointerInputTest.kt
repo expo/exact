@@ -137,9 +137,9 @@ internal fun testPointerInput(create: (SceneState, (Int) -> Unit, PointerReport)
     expect("touch exploration")
     scene.nodes.getValue(TALK).opacity = 0f
     for (tool in listOf(MotionEvent.TOOL_TYPE_MOUSE, MotionEvent.TOOL_TYPE_STYLUS)) {
-        val flags = if (tool == MotionEvent.TOOL_TYPE_MOUSE) 1 else 33
+        val flags = if (tool == MotionEvent.TOOL_TYPE_MOUSE) 257 else 289
         for (action in listOf(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT)) {
-            hover(action, tool, android.view.KeyEvent.META_SHIFT_ON)
+            hover(action, tool, android.view.KeyEvent.META_SHIFT_ON or android.view.KeyEvent.META_SCROLL_LOCK_ON)
             canvas.syncGesturesFromScene()
         }
         finishHover()
@@ -215,13 +215,16 @@ internal fun testPointerInput(create: (SceneState, (Int) -> Unit, PointerReport)
     touch(MotionEvent.ACTION_DOWN, 40, 130, button = MotionEvent.BUTTON_PRIMARY)
     touch(MotionEvent.ACTION_MOVE, 44, 130, button = MotionEvent.BUTTON_PRIMARY)
     touch(MotionEvent.ACTION_MOVE, 45, 130, button = MotionEvent.BUTTON_PRIMARY)
-    touch(MotionEvent.ACTION_UP, 45, 130, button = MotionEvent.BUTTON_PRIMARY)
+    touch(MotionEvent.ACTION_MOVE, 45, 130, button = MotionEvent.BUTTON_PRIMARY)
+    touch(MotionEvent.ACTION_MOVE, 41, 130, button = MotionEvent.BUTTON_PRIMARY)
+    touch(MotionEvent.ACTION_UP, 41, 130, button = MotionEvent.BUTTON_PRIMARY)
     expect(
         "a mouse captures on the event after crossing four dp",
         "$TALK $DOWN 20.0,20.0,40.0,130.0,0.5,1,0",
         "$TALK $MOVE 24.0,20.0,44.0,130.0,0.5,1,0|1.0,1.0,4.0,0.0",
         "$TALK $MOVE 25.0,20.0,45.0,130.0,0.5,1,0|1.0,1.0,1.0,0.0",
-        "$TALK $UP 25.0,20.0,45.0,130.0,0,0,0!", "press $TALK",
+        "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,0|1.0,1.0,-4.0,0.0!",
+        "$TALK $UP 21.0,20.0,41.0,130.0,0,0,0!", "press $TALK",
     )
     holds(held)
     fingers(held)
@@ -330,15 +333,19 @@ private fun PointerRig.longPresses() {
     expect("the rest of that touch")
     scene.endSelection(canvas)
 
-    down(40, 580)
+    touch(MotionEvent.ACTION_DOWN, 40, 580, keys = android.view.KeyEvent.META_NUM_LOCK_ON, size = 18f to 12f)
     rest()
     expect(
-        "a long press that asks for a menu", "$MORE $DOWN 20.0,20.0,40.0,580.0,0.5,1,16",
-        "$MORE $CANCEL 20.0,20.0,40.0,580.0,0,0,16", "$MORE $CONTEXTMENU 20.0,20.0,40.0,580.0,0,0,16",
+        "a long press that asks for a menu", "$MORE $DOWN 20.0,20.0,40.0,580.0,0.5,1,144|6.0,9.0,0.0,0.0",
+        "$MORE $CANCEL 20.0,20.0,40.0,580.0,0,0,144|6.0,9.0,0.0,0.0", "$MORE $CONTEXTMENU 20.0,20.0,40.0,580.0,0,0,144|6.0,9.0,0.0,0.0",
     )
     move(60, 580)
     up(60, 580)
     expect("the rest of that press")
+
+    touch(MotionEvent.ACTION_DOWN, 40, 580, button = MotionEvent.BUTTON_STYLUS_PRIMARY, pen = 0.5f)
+    touch(MotionEvent.ACTION_UP, 40, 580, pen = 0f)
+    expect("the pen asks for a menu at once", "$MORE $CONTEXTMENU 20.0,20.0,40.0,580.0,0,2,32")
 }
 
 private fun PointerRig.targets() {

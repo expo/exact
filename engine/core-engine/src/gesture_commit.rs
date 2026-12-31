@@ -342,8 +342,9 @@ fn parse_commit(
                     -1.0
                 }
                 (Contextmenu, 0.0) if device != 0 => -1.0,
+                (Contextmenu, 2.0) if cfg!(exact_android_canvas) && device == 2 => 2.0,
                 _ if device != 0
-                    && !((cfg!(exact_host_appkit) || ANDROID_FACTS) && device == 2)
+                    && !(cfg!(exact_host_appkit) && device == 2)
                     && (kind == Contextmenu || !cfg!(exact_pointer_events)) =>
                 {
                     return None

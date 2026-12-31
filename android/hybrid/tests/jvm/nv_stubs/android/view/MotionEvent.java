@@ -59,6 +59,7 @@ public final class MotionEvent {
         MotionEvent copy = new MotionEvent(o.downTime, o.eventTime, o.action, o.x, o.y, o.rawX, o.rawY, o.source);
         if (o.recycled) throw new IllegalStateException("Copy after recycle");
         copy.pointerId = o.pointerId;
+        copy.setToolForTest(o.tool, o.pressure);
         copy.setSizeForTest(o.major, o.minor);
         copy.flags = o.flags;
         copy.metaState = o.metaState;
