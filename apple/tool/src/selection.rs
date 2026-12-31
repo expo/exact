@@ -362,6 +362,7 @@ pub fn native_hints(plan: &Plan) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
+        || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut")
         || icon_rows(plan)
         || selection_actions(plan)
         || keyboard_actions(plan)
@@ -390,6 +391,7 @@ pub fn menu_commands(plan: &Plan) -> bool {
                             | "dock"
                             | "status"
                             | "selection"
+                            | "shortcut"
                             | "only"
                             | "search"
                             | "separator"

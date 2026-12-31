@@ -208,6 +208,25 @@ On macOS, a chord with Command or Control, such as `Mod+D`, can still press a bu
 
 On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A dialog on Linux does the same. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
 
+On iPhone and iPad, put `-exact-menu="shortcut only"` on a separate button outside a toolbar that becomes inert. The button has no box, touch target or accessibility element. It keeps its shortcut while the toolbar is hidden. Give both buttons the same action and disabled condition. Put the shortcut on the page button alone.
+
+```contract
+component App:
+  state hidden = false
+  state changed = true
+  action undo:
+    changed = false
+  action toggle:
+    hidden = !hidden
+  view:
+    column:
+      button "Undo" -exact-menu="shortcut only" aria-keyshortcuts="Meta+z" disabled=(!changed) press=undo
+      row inert=hidden aria-hidden=hidden opacity=(hidden ? 0 : 1):
+        button "Undo" disabled=(!changed) press=undo
+      button "Toggle toolbar" press=toggle
+      text (changed ? "Changed" : "Restored")
+```
+
 On Android, the shortcuts work with a hardware keyboard:
 
 - A text field that has the focus keeps the keys that edit it, such as the arrows, Ctrl+A and Ctrl+Z. If it has `keydown`, the action also hears each chord that presses a button, before the button. A `canvas` or `view` with `keydown` that has the focus hears every key first.

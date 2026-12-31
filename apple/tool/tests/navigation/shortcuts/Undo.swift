@@ -38,6 +38,7 @@ final class Observe: XCTestCase {
   @MainActor func testShake() {
     shake(nil)
     for _ in 0..<2 { app.buttons["Grade"].tap() }
+    app.buttons["Toggle"].tap()
     shake("Undo last grade")
     answer("Cancel")
     expect("Score 2")
@@ -126,6 +127,7 @@ final class Observe: XCTestCase {
       row.tap()
     }
     for _ in 0..<2 { app.buttons["Grade"].tap() }
+    app.buttons["Toggle"].tap()
     choose("Undo last grade")
     expect("Score 1")
     choose("Grade again")
@@ -136,8 +138,18 @@ final class Observe: XCTestCase {
     // XCTest loses the first chord that it sends to an app it launched before.
     app.typeKey("j", modifierFlags: .command)
     for _ in 0..<2 { app.buttons["Grade"].tap() }
+    XCTAssertFalse(app.buttons["Undo last grade"].exists)
+    let undo = app.buttons["Undo"]
+    let frame = undo.frame
+    let location = app.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+    app.buttons["Toggle"].tap()
+    XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+    location.tap()
     app.typeKey("z", modifierFlags: .command)
     expect("Score 1")
+    app.buttons["Toggle"].tap()
+    XCTAssertTrue(undo.waitForExistence(timeout: 5))
     app.typeKey("z", modifierFlags: [.command, .shift])
     expect("Score 2")
     app.textFields["Answer"].tap()

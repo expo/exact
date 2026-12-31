@@ -135,6 +135,7 @@ impl SwiftHooks {
             ];
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
+                swift(self.shortcut_only, include_str!("../../../keyboard/ShortcutOnly.swift"), ""),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 swift(self.find_button, include_str!("../../../keyboard/FindButton.swift"), ""),
                 swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
@@ -149,6 +150,7 @@ impl SwiftHooks {
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
                 " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
+                swift(self.shortcut_only, "scene.isShortcutOnly(id) || ", ""),
                 swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
                 swift(covered, " ?? soleSession?.modals.presentedWindow", ""),

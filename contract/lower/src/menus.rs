@@ -40,7 +40,9 @@ pub(crate) fn menu_placement(
     if !(link || tag == "button") || rest.is_empty() {
         return invalid();
     }
-    if !link && (rest == "status" || contract_syntax::selection_menu(value)) {
+    if !link
+        && (rest == "status" || value == "shortcut only" || contract_syntax::selection_menu(value))
+    {
         return Ok(attr.clone());
     }
     let mut destination = None;
@@ -659,9 +661,30 @@ pub(crate) fn menu_only(
 ) -> Result<Option<Vec<Attr>>, LowerError> {
     let host = lowerer.cx.shortcut_platform;
     let placement = literal(attrs, "-exact-menu").filter(|_| tag == "button");
+    if placement == Some("shortcut only") {
+        let fix = if !matches!(host, None | Some("ios")) {
+            Some("requires iOS. Remove the placement and keep the visible button here.")
+        } else if !has(attrs, "press") || !has(attrs, "aria-keyshortcuts") {
+            Some("needs press= and aria-keyshortcuts on the same button.")
+        } else if has(attrs, "display") {
+            Some("has no box. Remove display and use disabled to suspend the shortcut.")
+        } else {
+            None
+        };
+        if let Some(fix) = fix {
+            return err(
+                "lower-menu-placement",
+                format!(r#"`-exact-menu="shortcut only"` {fix}"#),
+                span,
+            );
+        }
+    }
     let Some(placement) = placement.filter(|placement| {
         let (_, words) = contract_syntax::menu_words(placement);
-        words.contains(&"only") && (words.contains(&"selection") || host == Some("macos"))
+        words.contains(&"only")
+            && (words.contains(&"selection")
+                || *placement == "shortcut only"
+                || host == Some("macos"))
     }) else {
         return Ok(None);
     };
