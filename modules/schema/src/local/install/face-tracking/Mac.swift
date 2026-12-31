@@ -177,7 +177,10 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
   }
 }
 
+private func area(_ box: CGRect) -> CGFloat { box.width * box.height }
+
 private struct FaceTracker {
+  private var previousBox = CGRect.null
   private var left = SIMD4<Float>(0, 0, 0, 1)
   private var right = SIMD4<Float>(0, 0, 0, 1)
 
@@ -192,6 +195,13 @@ private struct FaceTracker {
   }
 
   mutating func sample(_ face: FaceFrame, image: CVPixelBuffer? = nil) -> SIMD64<Float> {
+    // The largest face can change without an empty frame. Carry a blink
+    // forward only if the overlap covers at least half of each face box.
+    let box = face.boundingBox
+    if area(previousBox.intersection(box)) < max(area(previousBox), area(box)) / 2 {
+      self = FaceTracker()
+    }
+    previousBox = box
     var values = face.weightsAndHead
     let restore = CGAffineTransform(rotationAngle: CGFloat(face.roll))
     func turn(_ eye: CGRect, _ pupil: CGPoint?, previous: SIMD4<Float>) -> SIMD4<Float> {
@@ -297,6 +307,7 @@ private struct FaceFrame {
   let rightEye: CGRect
   let leftEye: CGRect
   let lips: CGRect
+  var boundingBox = CGRect.null
   var mouth = CGRect.null
   var rightBrow: [CGPoint] = []
   var leftBrow: [CGPoint] = []
@@ -310,10 +321,9 @@ private struct FaceFrame {
     // The landmarks-only detector rounds yaw to 45 degrees and omits pitch.
     let faces = VNDetectFaceRectanglesRequest()
     try handler.perform([faces])
-    func area(_ face: VNFaceObservation) -> CGFloat {
-      face.boundingBox.width * face.boundingBox.height
+    guard let face = faces.results?.max(by: { area($0.boundingBox) < area($1.boundingBox) }) else {
+      return nil
     }
-    guard let face = faces.results?.max(by: { area($0) < area($1) }) else { return nil }
     let request = VNDetectFaceLandmarksRequest()
     request.inputFaceObservations = [face]
     try handler.perform([request])
@@ -345,7 +355,8 @@ private struct FaceFrame {
     let (left, leftPupil) = eye(marks.rightEye, marks.rightPupil)
     return FaceFrame(
       rightEye: right, leftEye: left,
-      lips: bounds(points(marks.innerLips)), mouth: bounds(points(marks.outerLips)),
+      lips: bounds(points(marks.innerLips)), boundingBox: face.boundingBox,
+      mouth: bounds(points(marks.outerLips)),
       rightBrow: points(marks.leftEyebrow), leftBrow: points(marks.rightEyebrow),
       rightPupil: rightPupil, leftPupil: leftPupil,
       yaw: face.yaw?.floatValue ?? 0, pitch: face.pitch?.floatValue ?? 0, roll: roll

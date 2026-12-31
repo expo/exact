@@ -131,23 +131,39 @@ extension FaceTrackingModule {
 }
 
 @main struct Replay {
-  static func buffer() -> CVPixelBuffer {
+  static func buffer(width: Int = 480) -> CVPixelBuffer {
     var buffer: CVPixelBuffer?
-    CVPixelBufferCreate(nil, 480, 560, kCVPixelFormatType_32BGRA, nil, &buffer)
+    CVPixelBufferCreate(nil, width, 560, kCVPixelFormatType_32BGRA, nil, &buffer)
     return buffer!
+  }
+
+  static func picture(width: Int, _ draw: (CGContext) -> Void) -> CVPixelBuffer {
+    let image = buffer(width: width)
+    CVPixelBufferLockBaseAddress(image, [])
+    defer { CVPixelBufferUnlockBaseAddress(image, []) }
+    let c = CGContext(
+      data: CVPixelBufferGetBaseAddress(image), width: width, height: 560, bitsPerComponent: 8,
+      bytesPerRow: CVPixelBufferGetBytesPerRow(image), space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
+        | CGImageAlphaInfo.premultipliedFirst.rawValue)!
+    draw(c)
+    return image
   }
 
   static func portrait(
     _ x: CGFloat, _ y: CGFloat, blink: Bool, tilt: CGFloat = 0, wink: Bool = false
   ) -> CVPixelBuffer {
-    let image = buffer()
-    CVPixelBufferLockBaseAddress(image, [])
-    defer { CVPixelBufferUnlockBaseAddress(image, []) }
-    let c = CGContext(
-      data: CVPixelBufferGetBaseAddress(image), width: 480, height: 560, bitsPerComponent: 8,
-      bytesPerRow: CVPixelBufferGetBytesPerRow(image), space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
-        | CGImageAlphaInfo.premultipliedFirst.rawValue)!
+    picture(width: 480) { c in
+      drawFace(c, at: 240, scale: 0.6, x: x, y: y, blink: blink, tilt: tilt, wink: wink)
+    }
+  }
+
+  static func drawFace(
+    _ c: CGContext, at centerX: CGFloat, scale: CGFloat, x: CGFloat, y: CGFloat, blink: Bool,
+    tilt: CGFloat = 0, wink: Bool = false
+  ) {
+    c.saveGState()
+    defer { c.restoreGState() }
     func oval(
       _ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ gray: CGFloat,
       _ edge: CGFloat? = nil
@@ -163,11 +179,11 @@ extension FaceTrackingModule {
         gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
       c.restoreGState()
     }
-    oval(240, 280, 600, 600, 0.6, 0.4)
-    c.translateBy(x: 240, y: 280)
+    oval(centerX, 280, 600, 600, 0.6, 0.4)
+    c.translateBy(x: centerX, y: 280)
     c.rotate(by: tilt)
-    c.translateBy(x: -144, y: -168)
-    c.scaleBy(x: 0.6, y: 0.6)
+    c.scaleBy(x: scale, y: scale)
+    c.translateBy(x: -240, y: -280)
     oval(240, 330, 176, 220, 0.15, 0.05)
     oval(240, 270, 161, 218, 0.96, 0.49)
     for center: CGFloat in [171, 309] {
@@ -215,7 +231,6 @@ extension FaceTrackingModule {
     oval(240, 159, 62, 5, 0.08)
     oval(240, 125, 39, 13, 0.44)
     oval(240, 107, 55, 29, 0.85)
-    return image
   }
 
   static func checkEyePixels() {
@@ -319,21 +334,44 @@ extension FaceTrackingModule {
     let first = try tracker.detect(closed)!
     precondition(lost == nil && turns(first) == [identity, identity])
 
+    // Both faces stay visible. The one on the left blinks, then the
+    // one on the right becomes the largest with both eyes still shut.
+    func pair(_ left: CGFloat, _ right: CGFloat, blink: Bool) -> CVPixelBuffer {
+      picture(width: 640) { c in
+        drawFace(c, at: 160, scale: left, x: 15, y: 0, blink: blink)
+        c.clip(to: CGRect(x: 320, y: 0, width: 320, height: 560))
+        drawFace(c, at: 480, scale: right, x: 0, y: 0, blink: true)
+      }
+    }
+    let looking = try tracker.detect(pair(0.6, 0.42, blink: false))!
+    let blinking = try tracker.detect(pair(0.58, 0.42, blink: true))!
+    let switched = try tracker.detect(pair(0.42, 0.6, blink: true))!
+    precondition(looking[57] > 0.1 && looking[61] > 0.1)
+    precondition(turns(blinking) == turns(looking), "Lost gaze during a blink")
+    precondition(turns(switched) == [identity, identity], "Inherited the other face's gaze")
+
     var face = FaceFrame(
       rightEye: CGRect(x: 0, y: 0, width: 40, height: 16),
       leftEye: CGRect(x: 80, y: 0, width: 40, height: 16), lips: .null,
+      boundingBox: CGRect(x: 0, y: 0, width: 0.5, height: 0.5),
       rightPupil: CGPoint(x: 12, y: 8), leftPupil: CGPoint(x: 100, y: 4))
     let both = turns(tracker.sample(face))
     precondition(both[0].x > 0 && both[0].y == 0 && both[1].x == 0 && both[1].y < 0)
     let invalid = FaceFrame(
       rightEye: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 16),
       leftEye: CGRect(x: 80, y: 0, width: 40, height: CGFloat.infinity), lips: .null,
-      rightPupil: face.rightPupil, leftPupil: face.leftPupil)
+      boundingBox: face.boundingBox, rightPupil: face.rightPupil, leftPupil: face.leftPupil)
     precondition(turns(tracker.sample(invalid)) == both, "Invalid lids changed the eye turns")
+    face.boundingBox.origin.x = 0.25
     face.leftPupil = nil
     face.rightPupil = CGPoint(x: 28, y: 8)
     let single = turns(tracker.sample(face))
     precondition(single[0] == both[0] && single[1].y > 0)
+    // The new box overlaps less than half of the old one. Only the
+    // visible pupil can supply a turn on this frame.
+    face.boundingBox.size.width = 0.24
+    let changed = turns(tracker.sample(face))
+    precondition(changed[0] == identity && changed[1] == single[1])
   }
 
   @MainActor static func main() async throws {

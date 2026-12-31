@@ -286,7 +286,11 @@ call fails or the user declines.
   Apply each rotation to the corresponding eye of the person, relative to
   the head. Positive x turns the eyes down. Positive y turns them toward the
   right of the unmirrored picture. Each eye holds its last direction during
-  a blink. After face loss, each starts at identity until its pupil is visible.
+  a blink. The provider compares the largest face in consecutive frames.
+  If Vision loses the face or the two boxes overlap by less than half of
+  either box, each eye starts at identity until its pupil is visible.
+  This can happen when a different face becomes the largest or when the
+  person moves quickly.
 
   The Mac estimates direction from the pupils, lids and visible whites of
   the eyes. Lighting and camera angle can affect the result. The provider
