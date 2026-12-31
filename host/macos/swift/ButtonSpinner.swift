@@ -35,7 +35,7 @@ private final class MacButtonSpinner: NSProgressIndicator {
 /// The room for the spinner that `source` stands for. Any other source removes the spinner.
 @MainActor func macButtonSpinner(_ face: MacButtonFace, _ source: String) -> NSImage? {
   let shown = face.subviews.first as? MacButtonSpinner
-  let control = face.superview as? SceneControlView
+  let control = face.control
   guard let words = spinnerWords(source) else {
     if let shown {
       shown.removeFromSuperview()

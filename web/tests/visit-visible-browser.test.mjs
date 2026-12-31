@@ -268,11 +268,12 @@ for (const flags of [[], ['--dev']]) {
 
   const computed = value => `inset=0 navigationPresentation=(big ? "modal" : "${value}"):\n      text "Note"`;
   const noteState = ['component Note:\n', 'component Note:\n  state big = false\n'];
-  // A sheet leaves the page below it on screen, and a full-screen page covers it.
+  // A sheet leaves the page below it on screen, and a full-screen page covers it. A page that asks
+  // for `push` in a split opens beside its list.
   for (const [name, change, shown, width, ...more] of [
     ['sheet', ['"/note" Note', '"/note" modal Note'], true],
     ['fullscreen', ['"/note" Note', '"/note" fullscreen Note'], false],
-    ['compact-page', ['"/note" Note', '"/note" modal-on-compact Note'], false, 500],
+    ['compact-sheet', ['"/note" Note', '"/note" modal-on-compact Note'], true, 500],
     ['wide-push', ['"/note" Note', '"/note" modal-on-compact Note'], false, 900],
     ['asked-sheet', ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="sheet":\n      text "Note"'], true],
     ['asked-fullscreen', ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="fullscreen":\n      text "Note"'], false],
@@ -281,7 +282,7 @@ for (const flags of [[], ['--dev']]) {
     ['computed-empty-over-modal', ['inset=0:\n      text "Note"', computed('')], false, 900, noteState, ['"/note" Note', '"/note" modal Note']],
     ['asked-push', ['"/note" Note', '"/note" modal Note'], false, 900,
       ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="push":\n      text "Note"']],
-    ['asked-push-in-split', ['"/" Reader:\n    note "/note" Note', '"/" split Reader empty=Blank:\n    note "/note" modal Note\n    other "/other" Blank'], false, 900,
+    ['asked-push-in-split', ['"/" Reader:\n    note "/note" Note', '"/" split Reader empty=Blank:\n    note "/note" modal Note\n    other "/other" Blank'], true, 900,
       ['component Note:\n', 'component Blank:\n  view:\n    column:\n      text "Blank"\n\ncomponent Note:\n'],
       ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="push":\n      text "Note"']],
   ]) test(`a page below ${name} ${shown ? 'goes on' : 'pauses'}, ${form}`, async () => {
@@ -364,6 +365,36 @@ for (const flags of [[], ['--dev']]) {
     expect(await at.after(2000)).toBe('0 0 1');
     await at.press('stop');
     expect(await at.after(1000)).toBe('0 0 2');
+    await at.close();
+  }, 60000);
+
+  test(`a page's task reads the answer to its own visit, ${form}`, async () => {
+    const items = [];
+    const source = 'source loadItem(id: string) -> string:\n  url "https://notes.example/items/{id}"\n\n' + edit(
+      ['"/note" Note', '"/note/:id" Note'],
+      ['href="/note"', 'href="/note/a"'],
+      ['component Note:\n', `component Note(id: string):
+  resource item = loadItem(id) as shape string else empty()
+  state copy = ""
+  action fill:
+    copy = \`\${id} \${item}\`
+  task seed when copy == "" && item != "":
+    after(1, fill)
+`],
+      ['text "Note"\n', 'text copy testId="copy"\n      link "Next" href="/note/b" testId="next"\n'],
+    );
+    const at = await open(`answer-${form}`, source, '/', {flags, items});
+    const copied = text => at.page.waitForFunction(text => {
+      advance(1);
+      return [...document.querySelectorAll('[data-testid=copy]')].some(node => !node.closest('[inert]') && node.textContent === text);
+    }, text);
+    await at.press('note');
+    await copied('a item 1');
+    await at.page.locator('[data-testid=next]').last().click();
+    await copied('b item 2');
+    await at.press('back');
+    await copied('a item 1');
+    expect(items.map(url => url.at(-1))).toEqual(['a', 'b']);
     await at.close();
   }, 60000);
 

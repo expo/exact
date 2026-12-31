@@ -94,7 +94,7 @@ pub(crate) fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerErro
     looks_for(tag, attrs, true)
 }
 
-fn looks_for(tag: &str, attrs: &[Attr], ios: bool) -> Result<Option<Look>, LowerError> {
+fn looks_for(tag: &str, attrs: &[Attr], sidebars: bool) -> Result<Option<Look>, LowerError> {
     if tag == "list" {
         if let Some(a) = attrs.iter().rev().find(|a| a.name == "appearance") {
             let written = match &a.value {
@@ -138,7 +138,7 @@ fn looks_for(tag: &str, attrs: &[Attr], ios: bool) -> Result<Option<Look>, Lower
             named.span,
         );
     }
-    look(named_style, named.span, ios).map(Some)
+    look(named_style, named.span, sidebars).map(Some)
 }
 
 /// A sheet row's name mark: the lowering takes marked rows out before an
@@ -279,7 +279,11 @@ pub(crate) fn list_rows(
         "ground"
     };
     let mut sheet = vec![
-        m("background-color", ground, span),
+        if list.source {
+            s("background-color", "transparent", span)
+        } else {
+            m("background-color", ground, span)
+        },
         s("listStyle", style, span),
     ];
     for (row, value) in list_space(list.look, children, span) {
@@ -502,6 +506,8 @@ pub(crate) fn sections(
         } else if list.look.style == "grouped" {
             inset::align(&mut sections, &metric("label-inset-edge"));
         }
+    } else if list.source {
+        inset::source_list(&mut sections, &actions::chevron(class.cx));
     }
     Ok(sections)
 }

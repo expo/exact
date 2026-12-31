@@ -5,24 +5,48 @@
 use super::*;
 use exact_plan::bytecode::CheckedInputs;
 
-/// Only a body with its own call or callback warrants a lookup. Follow its
-/// inputs through lazy component arguments, which can refuse navigation.
+/// Calls, callbacks and record construction warrant a lookup on their own.
+/// A repeated input can be two adjacent loads or one load bound to a
+/// local. Follow lazy arguments too, as they can refuse navigation.
 fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
-    use exact_plan::bytecode::instructions;
+    use exact_plan::bytecode::{input_instructions, instructions, Instruction};
     use Opcode::*;
     let Option::Some(row) = plan.unsettled_body(derive) else {
         return false;
     };
     let code = plan.code_at(row.body);
-    if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter))) {
-        return false;
+    let works = |s: Instruction| match s.op {
+        #[cfg(exact_functions)]
+        CallFn => (plan.functions.get(s.args[0] as usize))
+            .is_some_and(|row| row.form() != exact_plan::FunctionForm::Arithmetic),
+        op => matches!(op, Call | Map | Filter | Record),
+    };
+    let direct = instructions(&code).any(|s| s.is_ok_and(works));
+    if !direct {
+        let mut head = instructions(&code).flatten();
+        let repeated = head.next().is_some_and(|a| {
+            a.op == LoadDerive
+                && plan.unsettled_body(a.args[0] as u32).is_some()
+                && head.next().is_some_and(|b| {
+                    b.op == BindLocal || b.op == LoadDerive && a.args[0] == b.args[0]
+                })
+        });
+        if !repeated {
+            return false;
+        }
     }
-    checked.check(plan, &code, |step| match step.op {
+    let allowed = |step: Instruction| match step.op {
         Call => Stdlib::from_wire(step.args[0] as u8).is_some_and(repeatable),
         LoadParam | StoreSlot | Command | Send | Refresh | MoreResource | RetryResource
         | CallActionProp => false,
         _ => true,
-    })
+    };
+    if direct {
+        return checked.check(plan, &code, allowed);
+    }
+    // A repeated input must fit the same budget whichever reader runs first.
+    let mut steps = input_instructions(plan, &code).enumerate();
+    steps.all(|(index, step)| index < 64 && step.is_ok_and(allowed))
 }
 
 /// A route verb journals each refusal, and a measured box marks its reader for the next
@@ -44,11 +68,9 @@ fn readers(plan: &Plan) -> Vec<Option<bool>> {
     let mut loads = alloc::vec![0u8; plan.derives.len()];
     let mut count = |body, sites| {
         let code = plan.code_at(body);
-        for step in instructions(&code).flatten() {
-            if step.op == Opcode::LoadDerive {
-                if let Some(n) = loads.get_mut(step.args[0] as usize) {
-                    *n = n.saturating_add(sites);
-                }
+        for derive in exact_plan::bytecode::loaded_derives(&code) {
+            if let Some(n) = loads.get_mut(derive.0 as usize) {
+                *n = n.saturating_add(sites);
             }
         }
     };

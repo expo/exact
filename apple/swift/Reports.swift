@@ -126,14 +126,20 @@ func mainAxis(_ s: UIScrollView, at destination: CGPoint? = nil) -> (
 extension SessionView: UIScrollViewDelegate {
   // Invert firstVisibleOffset on the reporting axis of the innermost list.
   func restoreRowOffset(_ scroll: UIScrollView, _ rect: CGRect, _ kind: UInt32) {
-    let offset = Double(Float(bitPattern: kind ^ Float.infinity.bitPattern))
+    seekRow(
+      scroll, at: Double(Float(bitPattern: kind ^ Float.infinity.bitPattern)), relativeTo: rect)
+  }
+
+  func seekRow(_ scroll: UIScrollView, at offset: Double, relativeTo rect: CGRect? = nil) {
     let axis = mainAxis(scroll)
     guard offset.isFinite, axis.valid else { return }
     let position: Double
     if axis.across && listAcross(scroll) && scrollsLeft(self, UInt32(clamping: scroll.tag)) {
-      position = axis.maximum - Double(scroll.contentSize.width - rect.maxX) - offset
+      let leading = rect.map { scroll.contentSize.width - $0.maxX } ?? 0
+      position = axis.maximum - Double(leading) - offset
     } else {
-      position = Double(axis.across ? rect.minX : rect.minY) + offset
+      let leading = rect.map { axis.across ? $0.minX : $0.minY } ?? 0
+      position = Double(leading) + offset
     }
     let origin = CGFloat(max(0, min(axis.maximum, position)) - axis.inset)
     var next = scroll.contentOffset

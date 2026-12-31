@@ -2,6 +2,9 @@
 pub struct Session {
     #[cfg(any(test, exact_android_diagnostics))]
     next_report: u64,
+    /// How many journal lines the log has read.
+    #[cfg(any(test, exact_android_diagnostics))]
+    next_line: usize,
     pub(crate) engine: ActiveEngine,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,

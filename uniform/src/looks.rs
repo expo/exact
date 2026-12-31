@@ -148,27 +148,20 @@ impl Page {
         for change in changes {
             match change.to {
                 To::Colour(items, to) => {
-                    let items = self.items[items].iter_mut();
-                    items
-                        .filter_map(Item::colour_mut)
-                        .for_each(|colour| *colour = to);
+                    for item in &mut self.items[items] {
+                        match item {
+                            Item::Quad(index) => self.quads[*index as usize].colour = to,
+                            Item::Glyph(glyph) => glyph.colour = to,
+                            Item::Outlined(outlined) => outlined.colour = to,
+                            Item::Shadow(_) | Item::Image(_) | Item::Gradient(_) => {}
+                        }
+                    }
                 }
                 To::Opacity(fade, to) => self.fades[fade].opacity = to,
             }
         }
         self.fades.retain(|fade| fade.opacity != 255);
         self
-    }
-}
-
-impl Item {
-    fn colour_mut(&mut self) -> Option<&mut [u8; 4]> {
-        match self {
-            Self::Quad(quad) => Some(&mut quad.colour),
-            Self::Glyph(glyph) => Some(&mut glyph.colour),
-            Self::Outlined(outlined) => Some(&mut outlined.colour),
-            Self::Shadow(_) | Self::Image(_) | Self::Gradient(_) => None,
-        }
     }
 }
 

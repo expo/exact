@@ -64,8 +64,12 @@ pub(super) struct Pictures<'a> {
     pub lines: Option<&'a HashMap<u32, lines::Row>>,
     /// Whether an element of the app has an `intersect` action.
     pub observed: bool,
+    /// Whether an element of the app can show inside a hidden one.
+    pub nests: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
+    #[cfg(feature = "videos")]
+    pub videos: Option<&'a api::videos::Sources>,
     pub images: &'a [exact_core_engine::ImageNodeRow],
 }
 
@@ -109,6 +113,26 @@ fn number_from_row(
     }
 }
 
+/// The elements in a dialog in reading order, those with `autofocus` before the others.
+pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
+    let (scene, companion) = (host.view.snapshot, host.view.companion);
+    let mut inside = Vec::new();
+    let mut next = vec![dialog.node];
+    while let Some(item) = next.pop().and_then(|node| scene.item(node)) {
+        inside.push(Target {
+            visit: dialog.visit,
+            node: item.node.node,
+            generation: item.node.generation,
+        });
+        next.extend(item.children.iter().rev());
+    }
+    inside.sort_by_key(|t| {
+        let asks = companion.node(t.node).and_then(|m| m.preferences.as_ref());
+        !asks.is_some_and(|p| p.autofocus)
+    });
+    inside
+}
+
 pub(super) fn project<const MOTION: bool>(
     fills: &mut Vec<paint::Quad>,
     host: &Surface<'_>,
@@ -127,8 +151,11 @@ pub(super) fn project<const MOTION: bool>(
         registry,
         lines,
         observed,
+        nests,
         mut drawings,
         mut photos,
+        #[cfg(feature = "videos")]
+        videos,
         images,
     }: Pictures<'_>,
     #[cfg(feature = "world-trial")] receipt: &mut Receipt,
@@ -168,6 +195,15 @@ pub(super) fn project<const MOTION: bool>(
     };
     let mut dialog = None;
     let mut in_dialog = false;
+    #[cfg(feature = "custom-sidebar")]
+    let sidebar_root = host
+        .view
+        .sidebar_host
+        .filter(|s| s.separated)
+        .and_then(|_| companion.custom_sidebar());
+    #[cfg(not(feature = "custom-sidebar"))]
+    let sidebar_root = None;
+    let in_sidebar = std::cell::Cell::new(false);
     let mut controls = Vec::new();
     let mut delegated = std::collections::HashSet::new();
     let mut groups = HashMap::new();
@@ -177,6 +213,7 @@ pub(super) fn project<const MOTION: bool>(
     let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty()
         || companion.nodes.values().any(|m| m.held.is_some());
     let owners = native::hover::owners(scene, companion);
+    let keyed = std::cell::OnceCell::new();
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -186,6 +223,8 @@ pub(super) fn project<const MOTION: bool>(
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
     let blends = std::cell::Cell::new(false);
+    #[cfg(feature = "surfaces")]
+    let window = palette;
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
         blends.set(false);
         if kind == Kind::Canvas && canvas == Some(rect) {
@@ -241,7 +280,11 @@ pub(super) fn project<const MOTION: bool>(
             .row::<Authored>(node)
             .map(|(r, _)| *r)
             .unwrap_or_default();
-        if meta.semantic_tag.as_deref() == Some("dialog") {
+        // An authored ancestor can own a main-window widget. The pane starts a new
+        // coordinate space, so no widget in it can attach above the aside.
+        let pane = sidebar_root.filter(|_| in_sidebar.get());
+        let pane_root = Some(node) == pane;
+        if companion.modal_box(node) {
             in_dialog = true;
             if top == Some(node) {
                 let motion = meta.motion.take().filter(|_| MOTION);
@@ -267,6 +310,7 @@ pub(super) fn project<const MOTION: bool>(
                     rect,
                     title: name,
                     alert: role == Role::Alertdialog,
+                    stops: None,
                     meta: Box::new(meta),
                 });
             }
@@ -293,6 +337,11 @@ pub(super) fn project<const MOTION: bool>(
                 .and_then(api::symbol)
         };
         let mut symbol = icon(node);
+        // The picture of a video is its poster.
+        #[cfg(feature = "videos")]
+        let poster = (kind == Kind::Video)
+            .then(|| photos.remove(&node))
+            .flatten();
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
         let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
@@ -307,6 +356,8 @@ pub(super) fn project<const MOTION: bool>(
         let root = companion.menu_root(node);
         // The window lifts an open dialog out of the boxes around it.
         let card = top.filter(|_| in_dialog);
+        // An svg and a box with a gesture play nothing else.
+        let visible = (meta.motion.as_ref().filter(|_| MOTION)).and_then(|m| m.visible);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
             meta.motion.take().filter(|m| m.plays())
         } else {
@@ -317,7 +368,9 @@ pub(super) fn project<const MOTION: bool>(
         let mut in_port = false;
         let mut top = item.node.y;
         let mut sticky = None;
-        while let Some(id) = ancestor.filter(|&id| Some(id) != card) {
+        while let Some(id) =
+            ancestor.filter(|&id| !pane_root && Some(id) != card && Some(id) != pane)
+        {
             if companion.menu_root(id) {
                 moving = true;
                 break;
@@ -351,31 +404,39 @@ pub(super) fn project<const MOTION: bool>(
         }
         // A widget of its own keeps it out of the content that scrolls.
         let lifted = fixed(node).is_some();
-        #[cfg(feature = "context-menus")]
         let around = fixed(node).and_then(|f| {
             let past = f.path.len() - usize::from(!f.pinned);
             let path = f.path[..past].iter().copied();
             let path = path.take_while(|&id| Some(id) != card);
-            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
-                let node = (!hears(&meta)).then_some(path.clone())?;
-                let node = { node }.find(|&id| companion.node(id).is_some_and(hears))?;
-                let generation = scene.item(node)?.node.generation;
+            let named = |node| {
                 Some(Target {
                     node,
-                    generation,
+                    generation: scene.item(node)?.node.generation,
                     ..target
                 })
+            };
+            #[cfg(feature = "context-menus")]
+            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
+                let node = (!hears(&meta)).then_some(path.clone())?;
+                named({ node }.find(|&id| companion.node(id).is_some_and(hears))?)
             };
             let around = Around {
                 #[cfg(feature = "commands")]
                 pointer: nearest(layers::hears_pointer)
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                #[cfg(feature = "context-menus")]
                 context: nearest(layers::asks_context),
+                hovers: path
+                    .clone()
+                    .filter_map(|id| {
+                        let meta = companion.node(id)?;
+                        let hears = meta.has_hover && !meta.pointer_ignored;
+                        hears.then_some((named(id)?, layers::crosses(meta)))
+                    })
+                    .collect(),
             };
             around.hears().then(|| Box::new(around))
         });
-        #[cfg(not(feature = "context-menus"))]
-        let around = None::<()>;
         let hovered = paint::hover_paints(scene, companion, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
@@ -387,7 +448,7 @@ pub(super) fn project<const MOTION: bool>(
             && matches!(kind, Kind::Box | Kind::Scroll)
             && (MOTION || !item.children.is_empty())
             && (meta.opacity < 1. || meta.opacity_varies);
-        blends.set(fades || lifted);
+        blends.set(fades || lifted || in_sidebar.get());
         moving |= hovered || fades || lifted;
         if motion.is_some() || hovered || fades || lifted {
             movers.insert(node);
@@ -408,7 +469,9 @@ pub(super) fn project<const MOTION: bool>(
         let background = palette.box_paint(scene, node).filter(|p| {
             whole
                 || in_port
+                || in_sidebar.get()
                 || (CANVASES && kind == Kind::Canvas)
+                || kind == Kind::Video
                 || material(palette, &meta).is_some()
                 || moving
                 || (over_world
@@ -489,6 +552,8 @@ pub(super) fn project<const MOTION: bool>(
         let mut picker = None;
         #[cfg(feature = "surfaces")]
         let mut drawn = None;
+        #[cfg(feature = "videos")]
+        let mut video = None;
         let title = match kind {
             #[cfg(feature="commands")]
             Kind::Date | Kind::Time | Kind::File | Kind::Color => {
@@ -590,7 +655,7 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "surfaces")]
             Kind::Canvas if photo.is_none() => {
                 let holds = !item.children.is_empty();
-                drawn = surface::Packet::read(host.engine, item.node, [holds, clips]);
+                drawn = surface::Packet::read(host, window, item.node, [holds, clips]);
                 if drawn.is_none() {
                     unsupported = Some(kind);
                     return false;
@@ -601,6 +666,18 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas if photo.is_some() => {
                 group = true;
+                String::new()
+            }
+            #[cfg(feature = "videos")]
+            Kind::Video => {
+                video = videos.and_then(|videos| {
+                    video::Packet::read(host.engine, scene, companion, node, videos)
+                });
+                let Some(packet) = &mut video else {
+                    unsupported = Some(kind);
+                    return false;
+                };
+                packet.poster = poster;
                 String::new()
             }
             Kind::Scroll => {
@@ -616,6 +693,7 @@ pub(super) fn project<const MOTION: bool>(
                     extent.1,
                 );
                 compiled |= program.is_some();
+                let across = host.engine.reports_scroll_x(node);
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
@@ -625,13 +703,14 @@ pub(super) fn project<const MOTION: bool>(
                     } else {
                         host.engine.scroll_quiet_interval(node)
                     },
-                    across: host.engine.reports_scroll_x(node),
+                    across,
                     joins_press: host.joins_press,
+                    pictured: images.iter().any(|row| row.kind != 2),
                     program,
                     rows: list.and_then(|_| {
                         reserve_list(&mut controls, item.children.len());
                         Some(Box::new(scroll::MountedRows {
-                            bounds: scroll::mounted_rows(scene, &item.children)?,
+                            bounds: scroll::mounted_rows(scene, &item.children, across)?,
                             shift: host.engine.display_list_shift(node)?,
                         }))
                     }),
@@ -668,7 +747,7 @@ pub(super) fn project<const MOTION: bool>(
                     && (!whole || meta.opacity == 1.)
                     && !(fades && clips);
                 // The root holds a page that has to scroll as a whole.
-                let holds = whole && scene.parent(node).is_none();
+                let holds = pane_root || whole && scene.parent(node).is_none();
                 let holds = holds || fades || lifted || meta.anchor_name || row.is_some();
                 if passive && !holds && native::structure(role).is_none() {
                     return false;
@@ -686,11 +765,15 @@ pub(super) fn project<const MOTION: bool>(
             parts.line_inks = line_inks;
         }
         let spills = (MOTION || hovers || fades) && !clips;
-        // A box that has lost its last child still holds that child's exit.
-        if rect.is_empty() && !(group && (fades || spills && kind == Kind::Box)) {
+        // A box that has lost its last child still holds that child's exit, one with `hover` tells
+        // of the pointer over a fixed box in it, and what the window puts elsewhere still inherits
+        // from a box without an area.
+        let heads = nests && (visible.is_some() || motion.is_some());
+        let kept = fades || heads || meta.has_hover || spills && kind == Kind::Box;
+        if rect.is_empty() && !(group && kept) {
             return true;
         }
-        let mut ancestor = scene.parent(node).filter(|_| !root);
+        let mut ancestor = scene.parent(node).filter(|_| !root && !pane_root);
         let mut parent = None;
         let mut in_button = false;
         let mut hidden = authored.state & state::HIDDEN != 0;
@@ -715,7 +798,7 @@ pub(super) fn project<const MOTION: bool>(
                     .row::<Authored>(id)
                     .is_some_and(|(row, _)| row.state & state::HIDDEN != 0)
             });
-            ancestor = above(node);
+            ancestor = above(node).filter(|_| !pane_root);
         }
         let mut above_card = false;
         while let Some(id) = ancestor {
@@ -732,6 +815,9 @@ pub(super) fn project<const MOTION: bool>(
             hidden |= scene
                 .row::<Authored>(id)
                 .is_some_and(|(row, _)| row.state & state::HIDDEN != 0);
+            if Some(id) == pane {
+                break;
+            }
             ancestor = scene.parent(id);
         }
         if group {
@@ -773,6 +859,19 @@ pub(super) fn project<const MOTION: bool>(
         let style = scene
             .row::<exact_scene::TextStyle>(style_node)
             .map(|(r, _)| *r);
+        // `visibility` comes from the element around it, also where the window puts a fixed box
+        // elsewhere. In an app that nests nothing, the boxes hide with the widget that holds them.
+        let within = (MOTION && nests).then(|| {
+            let around = std::iter::successors(scene.parent(node), |&id| scene.parent(id));
+            let mut around = around.take_while(|&id| Some(id) != card);
+            let has = |id: &u32| {
+                let motion = companion.node(*id).and_then(|m| m.motion.as_ref());
+                motion.is_some_and(|m| m.plays())
+            };
+            let id = around.find(has)?;
+            Some((id, scene.item(id)?.node.generation))
+        });
+        let within = within.flatten();
         let menu = layers::Command::read(host, node);
         let resolved = root || meta.popover.is_none() || menu.is_some();
         // A draggable link can lift even without a router.
@@ -789,9 +888,19 @@ pub(super) fn project<const MOTION: bool>(
                 .is_none_or(|l| l.enabled(host.engine.plan(), &addresses));
         #[cfg(all(feature = "commands", feature = "origin"))]
         let routed = routed || link.is_some();
+        let keys = {
+            use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
+            let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
+            match role {
+                Role::Toolbar | Role::Grid if own().contains(&node) => None,
+                Role::Toolbar if authored.state & state::VERTICAL != 0 => Some(Column),
+                Role::Toolbar => Some(Row),
+                Role::Grid => Some(Grid),
+                _ => None,
+            }
+        };
         controls.push(Control {
             palette,
-            #[cfg(feature = "context-menus")]
             around,
             #[cfg(all(feature = "providers", not(exact_native)))]
             child: None,
@@ -832,6 +941,8 @@ pub(super) fn project<const MOTION: bool>(
                 .and_then(|d| d.packet(host, active, node, rect.w)),
             #[cfg(feature = "surfaces")]
             drawn,
+            #[cfg(feature = "videos")]
+            video,
             #[cfg(feature = "showcase")]
             region,
             port,
@@ -855,8 +966,14 @@ pub(super) fn project<const MOTION: bool>(
                 .unwrap_or_default(),
             parent,
             role,
+            written: scene.role(node).unwrap_or(Role::None),
+            keys,
             symbol,
-            rtl: flags & flag::LAYOUTRTL != 0,
+            // On a scroller the flag says where its content starts.
+            rtl: match keys {
+                Some(_) => host.engine.is_rtl(node),
+                None => flags & flag::LAYOUTRTL != 0,
+            },
             graphic,
             photo,
             hidden,
@@ -870,6 +987,8 @@ pub(super) fn project<const MOTION: bool>(
             group,
             passive,
             modal: in_dialog,
+            #[cfg(feature = "custom-sidebar")]
+            sidebar: in_sidebar.get(),
             font,
             ink,
             language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
@@ -883,8 +1002,10 @@ pub(super) fn project<const MOTION: bool>(
                     unread.get_or_insert(why);
                     None
                 }
-                None => None,
-            },
+                None => (visible.is_some() || within.is_some())
+                    .then(|| Box::new(motion::Motion::still(visible))),
+            }
+            .map(|motion| motion.inside(within, nests)),
             hover: native::hover::Hover::read(
                 scene,
                 companion,
@@ -916,6 +1037,8 @@ pub(super) fn project<const MOTION: bool>(
         &mut paint::Scoped {
             composes: whole && positions.is_none(),
             blends: &blends,
+            #[cfg(feature = "custom-sidebar")]
+            sidebar: &in_sidebar,
             delegate: |id, kind, rect, palette| {
                 positions.is_none() && native(id, kind, rect, palette)
             },

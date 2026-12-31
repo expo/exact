@@ -885,3 +885,68 @@ fn modal_content_fits_after_padding_and_reservations() {
         }
     }
 }
+
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+#[test]
+fn equal_actions_wrap_when_either_native_button_outgrows_its_half() {
+    for (container, label) in [
+        ("row", "Learn new cards"),
+        (r#"view display="flex""#, "New"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state mode = ""
+  action choose(value: string):
+    mode = value
+  view:
+    column:
+      {container} flex-wrap="wrap" gap="-exact-system":
+        button "{label}" press=choose("new") testId="new" flex-grow=1 flex-basis="calc(50% - 4px)" min-width="max-content"
+        button "Review" press=choose("due") testId="due" flex-grow=1 flex-basis="calc(50% - 4px)" min-width="max-content"
+      text mode
+"#
+        );
+        let (mut engine, mut scene) = open_words(&source);
+        let ids = ["new", "due"].map(|id| node_id(&mut engine, id));
+        // Eight points per character and 24 points of button chrome.
+        let half = label.len().max("Review".len()) as f32 * 8. + 24.;
+        let fit = 2. * half + 8.;
+        for width in [fit, fit - 1., fit + 20.] {
+            assert_eq!(
+                engine.resize(sample_at(width, 844.).viewport()),
+                Verdict::Accepted
+            );
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(ids, ["new", "due"].map(|id| node_id(&mut engine, id)));
+            let [a, b] = ["new", "due"].map(|id| node_frame(&mut engine, &scene, id));
+            let slot = if width < fit {
+                width
+            } else {
+                (width - 8.) / 2.
+            };
+            assert_eq!((a.2, b.2), (slot, slot), "{label} {width} {a:?} {b:?}");
+            if width < fit {
+                assert_eq!((b.0, b.1), (a.0, a.1 + a.3 + 8.));
+            } else {
+                assert_eq!((b.0, b.1), (a.0 + slot + 8., a.1));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_view_box_joined_by_signs_keeps_its_ratio() {
+    let (mut engine, scene) = open_intrinsic(
+        r#"component App:
+  view:
+    column width=120 align-items="flex-start":
+      svg testId="spaced" width=120 viewBox="-5 -5 24 12"
+      svg testId="joined" width=120 viewBox="-5-5 24 12"
+      svg testId="points" width=120 viewBox=".5.5 24 12"
+"#,
+    );
+    for id in ["spaced", "joined", "points"] {
+        let (_, _, width, height) = node_frame(&mut engine, &scene, id);
+        assert_eq!((width, height), (120., 60.), "{id}");
+    }
+}

@@ -8,7 +8,7 @@ fn app(style: &str) -> String {
 
 #[test]
 fn all_hosts_admit_the_display_radius_and_its_fallback() {
-    let files = crate::diagnostics::App::new("display-corner");
+    let files = crate::diagnostics::App::new();
     for (index, style) in [
         r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
         r#"border-radius="ENV( -exact-display-corner-radius )""#,

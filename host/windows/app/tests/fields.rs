@@ -2,8 +2,11 @@
 #![cfg(feature = "standard")]
 use exact_plan::Value;
 use exact_windows::forms::{Active, Shown};
-use exact_windows::{Answer, Calls, Display, Held, Input, Sources};
+use exact_windows::{
+    Answer, Calls, Display, EditorCommand, Held, Input, ReplacementSelection, Sources,
+};
 use exact_windows_editor::draft::{Draft, Sent};
+use exact_windows_editor::{AfterReplacement, Document};
 
 struct Page;
 
@@ -336,6 +339,42 @@ fn seeded_an_action_can_leave_the_field() {
 }
 
 #[test]
+fn blur_cancels_a_pending_replacement_and_its_focus() {
+    let mut window = Window::open(
+        r#"component App:
+  state draft = "a"
+  action leave:
+    setRangeText("draft", "x")
+    blur()
+  action insert:
+    blur()
+    setRangeText("draft", "y")
+  view:
+    column:
+      input id="draft" bind=draft aria-label="Draft" width=200 height=40
+      button "Leave" press=leave testId="leave"
+      button "Insert" press=insert testId="insert"
+"#,
+    );
+    window.click("leave");
+    assert!(window.shown().active.is_none());
+    assert_eq!(window.display.field_commands(), []);
+    for focused in [false, true] {
+        if focused {
+            window.display.host.press(window.node("insert")).unwrap();
+            window.send(Input::Expose);
+        } else {
+            window.click("insert");
+        }
+        assert_eq!(window.active().face.field.node, window.node("draft"));
+        assert!(matches!(
+            window.display.field_commands().as_slice(),
+            [EditorCommand::Replace(edit)] if edit.text == "y"
+        ));
+    }
+}
+
+#[test]
 fn seeded_an_action_can_leave_a_button() {
     let mut window = Window::open(
         r##"component App:
@@ -636,6 +675,58 @@ mod painted {
     }
 
     #[test]
+    fn unfocused_textarea_refreshes_its_face_on_unchanged_text() {
+        let mut w = open(TOGGLE);
+        w.click("note");
+        w.click("toggle");
+        let styled = pixels(&w);
+        w.click("toggle");
+        assert!(pixels(&w) != styled);
+        w.click("toggle");
+        assert!(pixels(&w) == styled);
+    }
+
+    #[test]
+    fn decoration_background_is_independent_of_text_alpha() {
+        for ink in ["#00000000", "#00000080"] {
+            let source = SOURCE
+                .replace(
+                    "color=\"#15803d\"",
+                    "color=\"#15803d\" background-color=\"#ffcc00\"",
+                )
+                .replace("textarea ", &format!("textarea color=\"{ink}\" "));
+            assert!(pixels(&open(&source)).contains(&0xffffcc00), "{ink}");
+        }
+    }
+
+    #[test]
+    fn decorations_keep_their_colour_across_focus_and_scroll() {
+        let prefix = "row\\n".repeat(40);
+        let source = SOURCE
+            .replace("let x = 1;\\n", &prefix)
+            .replace("start=11", "start=160")
+            .replace("start=13, end=15", "start=162, end=164")
+            .replace(
+                "color=\"#15803d\"",
+                "color=\"#15803d\" background-color=\"#ffcc00\"",
+            )
+            .replace(
+                "    textarea",
+                "    column:\n      input id=\"other\" aria-label=\"Other\"\n      textarea",
+            );
+        let mut window = open(&source);
+        let yellow = |w: &Window| pixels(w).into_iter().filter(|&p| p == 0xffffcc00).count();
+        assert_eq!(yellow(&window), 0);
+        window.click("note");
+        let serial = window.active().published.serial;
+        report(&mut window, serial, 160, 0.);
+        let focused = yellow(&window);
+        assert!(focused > 10);
+        window.click("other");
+        assert_eq!(yellow(&window), focused);
+    }
+
+    #[test]
     fn seeded_a_textarea_is_painted_where_its_editor_was_scrolled_to() {
         let at = lines(0..30).len() + 1;
         let mut long = note(&lines(0..90));
@@ -704,9 +795,142 @@ fn only_the_named_focused_field_takes_a_range() {
             window.click("choose");
             let active = window.active();
             assert_eq!(active.face.field.node, window.node("draft"));
-            assert_eq!(window.display.host.take_field_range(), Some(([2, 3], true)));
-            assert_eq!(window.display.host.take_field_range(), None);
+            let range = EditorCommand::Range {
+                offsets: [2, 3],
+                backward: true,
+                ticket: 0,
+            };
+            assert_eq!(window.display.field_commands(), [range]);
+            assert_eq!(window.display.field_commands(), []);
         }
+    }
+}
+
+/// Do in a document what the window's editor does with the app's commands.
+fn obey(window: &mut Window, document: &mut Document) {
+    for command in window.display.field_commands() {
+        match command {
+            EditorCommand::Range { offsets, .. } => {
+                document.select(document.command_range(offsets)).unwrap()
+            }
+            EditorCommand::Replace(edit) => {
+                let after = match edit.selection {
+                    ReplacementSelection::Preserve => AfterReplacement::Preserve,
+                    ReplacementSelection::Select => AfterReplacement::Select,
+                    ReplacementSelection::Start => AfterReplacement::Start,
+                    ReplacementSelection::End => AfterReplacement::End,
+                };
+                let replacement = document.replacement(edit.range, &edit.text, after);
+                let (range, next) = replacement.unwrap();
+                if let Some(edit) = document.replace(range, &edit.text).unwrap() {
+                    let sent = window.draft().record(edit);
+                    window.give(sent);
+                    window.answer();
+                }
+                document.select(next).unwrap();
+            }
+            _ => panic!("no other command"),
+        }
+    }
+}
+
+#[test]
+fn an_action_edits_the_field_it_names_in_order() {
+    let mut window = Window::open(
+        r#"component App:
+  state draft = "a🦊b"
+  state inputs = 0
+  action edit(value: string):
+    draft = value
+    inputs = inputs + 1
+  action emoji:
+    setRangeText("draft", "XY", 3, 3, "end")
+  action over:
+    focus("draft")
+    setSelectionRange("draft", 1, 3)
+    setRangeText("draft", "Z")
+  action same:
+    setRangeText("draft", "a", 0, 1, "select")
+  action last:
+    setRangeText("draft", "!", 99, 99, "end")
+  view:
+    column width=300:
+      textarea id="draft" value=draft input=edit testId="draft" aria-label="Draft" width=200 height=40
+      input testId="other" aria-label="Other" width=200 height=32
+      button "Emoji" press=emoji testId="emoji"
+      button "Over" press=over testId="over"
+      button "Last" press=last testId="last"
+      button "Same" press=same testId="same"
+      text `${inputs}` testId="inputs"
+"#,
+    );
+    // The command brings the focus, and the field's own caret stays where it was.
+    window.click("other");
+    window.click("emoji");
+    let field = window.active().face.field;
+    assert_eq!(field.node, window.node("draft"));
+    let mut document = Document::new(field, 1, "a🦊b").unwrap();
+    obey(&mut window, &mut document);
+    assert_eq!(window.text("draft"), "a🦊XYb");
+    assert_eq!(document.selection(), 5..5);
+    // A selection made in the same action is the one that is replaced.
+    window.click("over");
+    obey(&mut window, &mut document);
+    assert_eq!(window.text("draft"), "aZXYb");
+    assert_eq!(document.selection(), 1..2);
+    window.click("last");
+    obey(&mut window, &mut document);
+    assert_eq!(window.text("draft"), "aZXYb!");
+    assert_eq!(document.selection(), 6..6);
+    // Replacing like with like can change the selection without another input.
+    window.click("same");
+    obey(&mut window, &mut document);
+    assert_eq!(document.selection(), 0..1);
+    assert_eq!(window.display.host.text("inputs").unwrap(), "3");
+    assert_eq!(window.active().published.serial, 0);
+}
+
+#[test]
+fn a_replacement_goes_only_to_a_field_that_can_take_it() {
+    let page = |field: &str| {
+        Window::open(&format!(
+            r#"component App:
+  state draft = "a"
+  action fill:
+    setRangeText("draft", "x\ny")
+  view:
+    column width=300:
+      {field} aria-label="Draft" width=200 height=40
+      button "Fill" press=fill testId="fill"
+"#
+        ))
+    };
+    for (field, text) in [
+        (r#"input id="draft" bind=draft"#, "xy"),
+        (r#"input type="password" id="draft" bind=draft"#, "xy"),
+        (r#"textarea id="draft" bind=draft"#, "x\ny"),
+    ] {
+        let mut window = page(field);
+        window.click("fill");
+        let commands = window.display.field_commands();
+        let [EditorCommand::Replace(edit)] = &commands[..] else {
+            panic!("{field}: {commands:?}");
+        };
+        assert_eq!((&*edit.text, edit.range), (text, None), "{field}");
+    }
+    for field in [
+        r#"input id="draft" value=draft disabled=true"#,
+        r#"input id="draft" value=draft readonly=true"#,
+        r#"input type="password" id="draft" value=draft readonly=true"#,
+        r#"textarea id="draft" value=draft readonly=true"#,
+        r#"input id="other" value=draft"#,
+        r#"button "Not a field" id="draft""#,
+        "input id=\"draft\" value=draft aria-label=\"One\"\n      input id=\"draft\" value=draft",
+    ] {
+        let mut window = page(field);
+        window.click("fill");
+        assert_eq!(window.display.field_commands(), [], "{field}");
+        assert_eq!(window.display.host.focus(), Some(window.node("fill")));
     }
 }
 
@@ -809,4 +1033,97 @@ fn a_modal_field_opens_over_inert_content_without_a_page_change() {
     window.click("done");
     assert_eq!(window.display.host.snapshot().header.revision, before);
     assert!(window.shown().active.is_none());
+}
+
+const SOURCE: &str = r##"decoration comment color="#15803d" font-style="italic"
+decoration error color="#dc2626" text-decoration-line="underline"
+component Example:
+  state draft = "let x = 1;\n// note"
+  derive marks = TextDecorations(value=draft, spans=[TextDecorationSpan(name="comment", start=11, end=999), TextDecorationSpan(name="error", start=13, end=15), TextDecorationSpan(name="missing", start=0, end=18), TextDecorationSpan(name="error", start=16, end=16)])
+  action edit(value: string)
+    draft = value
+  view:
+    textarea id="note" width=250 height=60 value=draft input=edit decorations=marks font-family="monospace" aria-label="Source"
+"##;
+
+#[test]
+fn decorations_follow_the_published_text() {
+    let mut w = Window::open(SOURCE);
+    w.click("note");
+    let current = w.active();
+    assert_eq!(current.published.text, "let x = 1;\n// note");
+    let runs = current.decorations.as_deref().unwrap();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0].range, 11..13);
+    assert_eq!(runs[1].range, 13..15);
+    assert_eq!(runs[2].range, 15..18);
+    assert!(runs.iter().all(|r| r.italic));
+    assert_eq!(runs[0].rgba, 0x15803dff);
+    assert_eq!(runs[1].rgba, 0xdc2626ff);
+    assert!(runs[1].source.as_ref().unwrap().underline);
+    let edit = w.append("!");
+    w.give(edit);
+    assert_eq!(w.active().decorations.unwrap()[2].range, 15..19);
+}
+
+#[test]
+fn decoration_offsets_follow_normalized_line_endings() {
+    for (kind, start) in [("textarea", 5), ("input", 3)] {
+        let source = SOURCE
+            .replace("textarea", kind)
+            .replace(r#" font-style="italic""#, "")
+            .replace(r"let x = 1;\n", r"a\u000d\nb\u000dc")
+            .replace("start=11", "start=6");
+        let mut w = Window::open(&source);
+        w.click("note");
+        let runs = w.active().decorations.unwrap();
+        assert_eq!(runs[0].range, start..start + 7);
+    }
+}
+
+#[test]
+fn decoration_offsets_follow_an_unacknowledged_draft() {
+    let source = SOURCE
+        .replace("draft = value", "other = value")
+        .replace("  derive marks", "  state other = \"\"\n  derive marks");
+    let mut w = Window::open(&source);
+    w.click("note");
+    let sent = w.draft().edit(0..0, "😀");
+    w.give(sent);
+    let current = w.active();
+    assert!(current.published.text.starts_with('😀'));
+    assert_eq!(current.decorations.unwrap()[0].range, 13..15);
+}
+
+const TOGGLE: &str = r#"decoration regular font-style="normal"
+decoration emphasis font-style="italic" font-weight=700
+component App:
+  state heavy = false
+  state draft = "Sample"
+  derive marks = TextDecorations(value=draft, spans=heavy ? [TextDecorationSpan(name="emphasis", start=0, end=6)] : [TextDecorationSpan(name="regular", start=0, end=6)])
+  action toggle:
+    heavy = !heavy
+  action edit(value: string)
+    draft = value
+  view:
+    column:
+      textarea id="note" value=draft input=edit decorations=marks aria-label="Source" width=250 height=40
+      button "Toggle" press=toggle testId="toggle"
+"#;
+
+#[test]
+fn a_textarea_changes_its_face_without_an_edit() {
+    let mut w = Window::open(TOGGLE);
+    for heavy in [false, true, false] {
+        w.click("note");
+        let current = w.active();
+        assert_eq!(current.published.text, "Sample");
+        let runs = current.decorations.unwrap();
+        assert_eq!(runs[0].italic, heavy);
+        assert_eq!(
+            runs[0].source.as_ref().unwrap().weight,
+            heavy.then_some(700)
+        );
+        w.click("toggle");
+    }
 }

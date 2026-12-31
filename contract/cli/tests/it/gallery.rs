@@ -6,7 +6,8 @@
 //! gallery's; nothing of the app's own build or describe changes.
 #![cfg(unix)]
 
-use std::path::{Path, PathBuf};
+use crate::folder::Folder;
+use std::path::Path;
 
 const LIB: &str = r#"type Info = {
   title: string,
@@ -63,9 +64,8 @@ component App
 /// An app using a private library package's `Card` (an enum and a bool
 /// variant, a prop of every other kind, a slot) and `Needs` (an inject the
 /// gallery can't provide).
-fn fixture(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-gallery-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn fixture() -> Folder {
+    let dir = Folder::new();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(lib.join("package.json"), r#"{"name":"@acme/lib","version":"1.0.0","private":true,"exports":{".":"./index.contract"}}"#).unwrap();
@@ -97,7 +97,7 @@ fn plan(app: &Path) -> Vec<u8> {
 
 #[test]
 fn the_gallery_places_each_cell_refuses_one_the_compiler_wont_take_and_leaves_the_app_alone() {
-    let dir = fixture("cells");
+    let dir = fixture();
     let before = (
         plan(&dir),
         contract::forma_params::params_of(&dir.join("app.contract")).files,
@@ -151,7 +151,6 @@ fn the_gallery_places_each_cell_refuses_one_the_compiler_wont_take_and_leaves_th
         "{:?}",
         after.1
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The same package with `Card` and its shape `Info` in a file the entry
@@ -213,7 +212,7 @@ component App
 
 #[test]
 fn a_shape_the_package_does_not_export_refuses_the_cells_that_build_it_not_the_gallery() {
-    let dir = fixture("unexported");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(lib.join("card.contract"), CARD).unwrap();
     std::fs::write(lib.join("index.contract"), INDEX).unwrap();
@@ -235,7 +234,6 @@ fn a_shape_the_package_does_not_export_refuses_the_cells_that_build_it_not_the_g
     }
     let text = std::fs::read_to_string(&g.source).unwrap();
     assert!(!text.contains("use Info"), "{text}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn write(dir: &Path, files: &[(&str, &str)]) {
@@ -252,11 +250,11 @@ fn package(name: &str, exports: &str) -> String {
 
 #[test]
 fn the_gallery_never_writes_over_the_apps_sources_nor_where_another_install_is_reached() {
-    let dir = fixture("destination");
+    let dir = fixture();
     let app = dir.join("app.contract");
     // The app's own directory, a directory among its sources, a file this didn't write.
     for (out, why) in [
-        (dir.clone(), "the app's own directory"),
+        (dir.to_path_buf(), "the app's own directory"),
         (dir.join("src"), "never among sources"),
     ] {
         let e = contract::gallery::generate(&app, &out).unwrap_err();
@@ -291,20 +289,16 @@ fn the_gallery_never_writes_over_the_apps_sources_nor_where_another_install_is_r
     );
     // Outside the app, a directory among sources (no node_modules or target in its path); and a cache no
     // node_modules of the app's reaches.
-    let away = std::env::temp_dir().join(format!("exact3-gallery-away-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&away);
+    let away = Folder::new();
     let e = contract::gallery::generate(&app, &away.join("docs")).unwrap_err();
     assert!(e.contains("never among sources"), "{e}");
     let e = contract::gallery::generate(&app, &away.join("target/g")).unwrap_err();
     assert!(e.contains("can't reach the app's packages"), "{e}");
-    let _ = std::fs::remove_dir_all(&away);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn each_component_is_the_declaration_the_apps_use_reaches_spelled_as_the_app_spells_it() {
-    let dir = std::env::temp_dir().join(format!("exact3-gallery-names-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     let card = "component Card\n  props\n    tone: enum<\"plain\", \"quiet\">\n  parts\n    face: paint\n  view\n    text tone part=\"face\" opacity=(tone == \"quiet\" ? 0.5 : 1)\n";
     write(
         &dir,
@@ -365,14 +359,12 @@ fn each_component_is_the_declaration_the_apps_use_reaches_spelled_as_the_app_spe
             .starts_with("com.exact."),
         "{manifest}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A named `@slot` and the unnamed sample each need a distinct test ID.
 #[test]
 fn each_named_slot_gets_a_sample() {
-    let dir = std::env::temp_dir().join(format!("exact3-gallery-slots-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     write(
         &dir,
         &[
@@ -445,13 +437,12 @@ component App:
     ] {
         assert!(text.contains(sample), "{sample}\n{text}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_shape_the_loader_renamed_is_brought_by_its_own_name_and_a_refusal_at_a_librarys_span_is_that_cells(
 ) {
-    let dir = fixture("renamed");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     // A component whose placeholder the library refuses at its own span (a string as an alignment).
     let index = format!("{LIB}\ncomponent Align\n  props\n    align: string\n  parts\n    face: paint\n  view\n    text \"a\" part=\"face\" text-align=align\n");
@@ -485,12 +476,11 @@ fn a_shape_the_loader_renamed_is_brought_by_its_own_name_and_a_refusal_at_a_libr
             && text.contains("info=Info(title=\"title\", n=0)"),
         "{text}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_design_reads_the_apps_assets_and_a_shape_is_brought_by_the_name_the_package_exports() {
-    let dir = fixture("assets");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     // `Card` and its `Info` in a file the entry re-exports, `Info` as `PublicInfo`.
     std::fs::write(lib.join("card.contract"), CARD).unwrap();
@@ -525,15 +515,13 @@ fn the_design_reads_the_apps_assets_and_a_shape_is_brought_by_the_name_the_packa
         std::fs::read_link(out.join("assets")).unwrap(),
         dir.join("assets").canonicalize().unwrap()
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A library package's own example app inside its tree, linking the
 /// package by its name: the app's own `use`s, by the loader's record.
 #[test]
 fn an_app_inside_its_library_package_is_the_apps_own_and_a_compiler_record_has_a_placeholder() {
-    let root = std::env::temp_dir().join(format!("exact3-gallery-holding-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = Folder::new();
     let pkg = root.join("pkg");
     write(
         &pkg,
@@ -557,7 +545,6 @@ fn an_app_inside_its_library_package_is_the_apps_own_and_a_compiler_record_has_a
         text.contains(r#"Note(marks=TextDecorations(value="value", spans=[]))"#),
         "{text}"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn git_init(dir: &Path) {
@@ -571,7 +558,7 @@ fn git_init(dir: &Path) {
 
 #[test]
 fn the_cli_reports_when_git_closes_its_input_pipe() {
-    let dir = fixture("git-pipe");
+    let dir = fixture();
     git_init(&dir);
     let mut out = dir.join("target/gallery");
     // The three paths sent to git exceed a 64 KiB pipe, so its early exit
@@ -587,7 +574,6 @@ fn the_cli_reports_when_git_closes_its_input_pipe() {
         .env("GIT_DIR", "/dev/null")
         .output()
         .unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{error}");
     assert!(output.stdout.is_empty());
@@ -599,14 +585,13 @@ fn the_cli_reports_when_git_closes_its_input_pipe() {
 
 #[test]
 fn a_checkout_under_a_target_directory_and_a_cache_git_does_not_ignore_are_refused() {
-    let base = std::env::temp_dir().join(format!("exact3-gallery-git-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    let base = Folder::new();
     // A repository whose checkout sits under a directory named `target`: its app's `src` is still sources.
     let repo = base.join("target/repo");
     std::fs::create_dir_all(&repo).unwrap();
     git_init(&repo);
     write(&repo, &[(".gitignore", "node_modules/\n")]);
-    let app = fixture("git-app");
+    let app = fixture();
     let at = repo.join("apps/x");
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     std::fs::rename(&app, &at).unwrap();
@@ -624,12 +609,11 @@ fn a_checkout_under_a_target_directory_and_a_cache_git_does_not_ignore_are_refus
     );
     contract::gallery::generate(&at.join("app.contract"), &at.join("node_modules/.cache/g"))
         .expect("the gallery");
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
 fn a_refused_cell_keeps_its_packages_design_and_a_chain_of_re_exports_names_the_shape() {
-    let dir = fixture("chain");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     // `Info` reaches the entry through a barrel, renamed; `Align` fails its placeholder and is the app's only use.
     write(
@@ -717,16 +701,14 @@ fn a_refused_cell_keeps_its_packages_design_and_a_chain_of_re_exports_names_the_
     );
     let text = std::fs::read_to_string(&g.source).unwrap();
     assert!(text.contains("use ByPath from \"@acme/lib\""), "{text}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_refused_probe_leaves_no_manifest_so_the_next_run_proceeds_and_git_must_ignore_every_file() {
-    let dir = fixture("retry");
+    let dir = fixture();
     let app = dir.join("app.contract");
     // A cache no node_modules reaches: refused, and nothing of the gallery's left there.
-    let other = std::env::temp_dir().join(format!("exact3-gallery-other-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&other);
+    let other = Folder::new();
     let out = other.join("target/g");
     let e = contract::gallery::generate(&app, &out).unwrap_err();
     assert!(e.contains("can't reach the app's packages"), "{e}");
@@ -752,7 +734,6 @@ fn a_refused_probe_leaves_no_manifest_so_the_next_run_proceeds_and_git_must_igno
         e.contains("git doesn't ignore what the gallery writes"),
         "{e}"
     );
-    let _ = std::fs::remove_dir_all(&other);
 }
 
 const HANDLED: &str = r#"component Row
@@ -806,7 +787,7 @@ component App
 /// ListRow and SwitchRow).
 #[test]
 fn a_symbols_prop_gets_a_role_and_a_handlers_action_its_payloads_parameters() {
-    let dir = fixture("handled");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(lib.join("index.contract"), HANDLED).unwrap();
     std::fs::write(dir.join("app.contract"), APP_HANDLED).unwrap();
@@ -829,7 +810,6 @@ fn a_symbols_prop_gets_a_role_and_a_handlers_action_its_payloads_parameters() {
     ] {
         assert!(text.contains(line), "{line:?} in {text}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const BOUNDARIES: &str = r#"component Stem:
@@ -931,7 +911,7 @@ component App
 /// stays `noop` too, which `press` and `navigate` both take.)
 #[test]
 fn a_stem_a_shadow_a_shared_signature_and_an_action_the_view_calls_otherwise() {
-    let dir = fixture("boundaries");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(
         lib.join("index.contract"),
@@ -966,7 +946,6 @@ fn a_stem_a_shadow_a_shared_signature_and_an_action_the_view_calls_otherwise() {
         assert!(text.contains(line), "{line:?} in {text}");
     }
     assert_eq!(text.matches("  action noop_bool(").count(), 1, "{text}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const PICS: &str = r#"component Pic
@@ -1022,7 +1001,7 @@ component App
 /// image loads; a text prop keeps its name.
 #[test]
 fn a_string_shown_as_an_image_gets_a_neutral_picture_and_text_keeps_its_name() {
-    let dir = fixture("images");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(lib.join("index.contract"), PICS).unwrap();
     std::fs::write(dir.join("app.contract"), PICS_APP).unwrap();
@@ -1058,7 +1037,6 @@ fn a_string_shown_as_an_image_gets_a_neutral_picture_and_text_keeps_its_name() {
     assert!(!banner.contains(&format!("icon={neutral}")), "{banner}");
     // Sized by itself, as a browser sizes an SVG without a size, for native readers.
     assert!(text.contains("width='150' height='150'"), "{banner}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const STYLED: &str = r#"component Dot
@@ -1158,7 +1136,7 @@ component App
 /// holds a colour but takes no colour alone; its name may be a token's).
 #[test]
 fn a_string_written_as_a_style_row_gets_a_value_of_its_kind() {
-    let dir = fixture("styled");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(lib.join("index.contract"), STYLED).unwrap();
     std::fs::write(
@@ -1233,7 +1211,6 @@ fn a_string_written_as_a_style_row_gets_a_value_of_its_kind() {
         .find(|l| l.contains(r#"Spelled(ink="-EXACT-LABEL""#))
         .expect("Spelled's -EXACT-LABEL cell");
     assert!(!spelled.contains(r#"mark="-exact-label""#), "{spelled}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const PATHS: &str = r#"component Glyph
@@ -1274,7 +1251,7 @@ component App
 /// passed to, gets a neutral square, not its name, which no path parses; a text prop keeps its name.
 #[test]
 fn a_string_drawn_as_a_paths_data_gets_a_neutral_square_and_text_keeps_its_name() {
-    let dir = fixture("paths");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(lib.join("index.contract"), PATHS).unwrap();
     std::fs::write(dir.join("app.contract"), PATHS_APP).unwrap();
@@ -1300,7 +1277,6 @@ fn a_string_drawn_as_a_paths_data_gets_a_neutral_square_and_text_keeps_its_name(
         .expect("a Tab cell");
     assert!(tab.contains(&format!("shape={square}")), "{tab}");
     assert!(tab.contains(r#"title="title""#), "{tab}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const BADGES: &str = r#"component Badge:
@@ -1332,7 +1308,7 @@ component App
 /// keeps its name.
 #[test]
 fn a_string_compared_with_literals_gets_a_cell_per_literal_and_the_empty_one() {
-    let dir = fixture("badges");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(lib.join("index.contract"), BADGES).unwrap();
     std::fs::write(dir.join("app.contract"), BADGES_APP).unwrap();
@@ -1367,7 +1343,6 @@ fn a_string_compared_with_literals_gets_a_cell_per_literal_and_the_empty_one() {
     let text = std::fs::read_to_string(&g.source).unwrap();
     assert!(text.contains(r#"badge="verifier""#), "{text}");
     assert!(text.contains(r#"label="label""#), "{text}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const ENUM_BADGES: &str = r#"component Badge:
@@ -1416,7 +1391,7 @@ component App
 /// cell); an enum the view never compares stays at its first value.
 #[test]
 fn an_enum_compared_with_literals_gets_a_cell_per_value() {
-    let dir = fixture("enum-badges");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(lib.join("index.contract"), ENUM_BADGES).unwrap();
     std::fs::write(dir.join("app.contract"), ENUM_BADGES_APP).unwrap();
@@ -1442,7 +1417,6 @@ fn an_enum_compared_with_literals_gets_a_cell_per_value() {
     assert!(badge
         .iter()
         .all(|c| !c.values.iter().any(|(p, _)| p == "other")));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An enum guarded by `!=` gets a cell per value too (a PersonRow's or PostCard's gallery
@@ -1450,7 +1424,7 @@ fn an_enum_compared_with_literals_gets_a_cell_per_value() {
 /// `==`).
 #[test]
 fn an_enum_guarded_by_not_equal_gets_a_cell_per_value_too() {
-    let dir = fixture("ne-badges");
+    let dir = fixture();
     let lib = dir.join("node_modules/@acme/lib");
     std::fs::write(lib.join("index.contract"), NE_BADGES).unwrap();
     std::fs::write(
@@ -1475,5 +1449,4 @@ fn an_enum_guarded_by_not_equal_gets_a_cell_per_value_too() {
     assert!(badge
         .iter()
         .all(|c| !c.values.iter().any(|(p, _)| p == "note")));
-    let _ = std::fs::remove_dir_all(&dir);
 }

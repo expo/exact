@@ -30,7 +30,7 @@ const HELPER: [(bool, &str); 11] = [
     (false, "if(f?.isConnected&&document.activeElement!==f)try{f.focus({preventScroll:true});}catch{}}"),
 ];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Selection {
     browser: bool,
     dialog: bool,
@@ -78,6 +78,10 @@ pub(crate) struct Selection {
     pub(crate) show_file: bool,
     /// A mutation takes the outcome of a `share`.
     share_send: bool,
+    /// A mutation takes the answer to a `requestPermission`.
+    pub(crate) permission_send: bool,
+    /// A mutation takes the end of a `loadModel` or an `unloadModel`.
+    pub(crate) model_send: bool,
     copy_text: bool,
     /// Commands and sends of the clipboard package that write.
     copy_commands: bool,
@@ -424,6 +428,23 @@ pub(crate) fn scrolls_placed(plan: &Plan) -> bool {
     selected(plan).scrolls && crate::route_scroll::places(plan)
 }
 
+impl Selection {
+    /// What the lowering of a command records.
+    fn lowered(&self) -> [&Cell<bool>; 3] {
+        [&self.own_reveal_end, &self.field_command, &self.block_moves]
+    }
+
+    pub(crate) fn take_lowered(&self) -> [bool; 3] {
+        self.lowered().map(Cell::take)
+    }
+
+    pub(crate) fn include_lowered(&self, other: [bool; 3]) {
+        for (cell, other) in self.lowered().into_iter().zip(other) {
+            cell.set(cell.get() || other);
+        }
+    }
+}
+
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
     plan.facts.commands.get_or_init(|| {
         let roots = command_roots(plan);
@@ -461,6 +482,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             }
             if instruction.op != Opcode::Command {
                 seen.share_send |= crate::outbound::sent(plan, instruction);
+                seen.permission_send |= crate::world::permission::sent(plan, instruction);
+                seen.model_send |= crate::world::model::sent(plan, instruction);
                 seen.copy_sends |= instruction.op == Opcode::Send
                     && crate::modules::copies(
                         plan,
@@ -670,9 +693,11 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
         && !name.starts_with(exact_plan::MOTION_THEN)
         && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
-/// Whether the browser can refuse this command, or this `share` for a mutation, outside a press.
+/// Whether the browser can refuse this command, or this `share` or `requestPermission` for a
+/// mutation, outside a press.
 pub(crate) fn gated(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {
     crate::outbound::sent(plan, op)
+        || crate::world::permission::sent(plan, op)
         || op.op == Opcode::Command
             && needs_activation(plan, plan.str(exact_plan::StrId(op.args[0] as u32)))
 }
@@ -1051,15 +1076,10 @@ pub(crate) fn wire(
         let field = idref::field::authored_field(plan);
         script.push_str(&idref::field::read_authored(field, &focus));
         if plan.facts.mounted_refs {
-            let references = select_template(
-                &select_template(
-                    &select_template(include_str!("mounted-references.js"), "bound-dialog", bound),
-                    "exits",
-                    exits,
-                ),
-                "interest",
-                crate::tooltip::has_interest(plan),
-            );
+            let references =
+                select_template(include_str!("mounted-references.js"), "bound-dialog", bound);
+            let references = select_template(&references, "exits", exits)
+                .replace("REFERENCE_RULES", &idref::mounted_rules(plan));
             let references = select_template(&references, "covered", covers);
             let references = select_template(&references, "copies", copied);
             let names = idref::field::names(plan);

@@ -8,6 +8,7 @@ use exact_engine_api::{SafeAreaInsets, DEFAULT_VIEWPORT};
 
 const APP: &str = r#"component App
   state log = ""
+  state kinds = ".epub,image/*"
   state many = true
   state shown = true
   action choose
@@ -22,6 +23,8 @@ const APP: &str = r#"component App
     log = log + " cancelled"
   action failed(message: string)
     log = log + " " + message
+  action filter
+    kinds = "bad, text/*, .csv, text/csv"
   action single
     many = false
   action remove
@@ -30,10 +33,11 @@ const APP: &str = r#"component App
     column
       button "Import" press=choose testId="choose"
       button "Day" press=pickDay testId="pick-day"
+      button "Filter" press=filter testId="filter"
       button "Single" press=single testId="single"
       button "Remove" press=remove testId="remove"
       if shown
-        input type="file" id="docs" accept=".epub,image/*" multiple=many input=live change=receive cancel=stopped error=failed display="none" aria-label="Documents" testId="docs"
+        input type="file" id="docs" accept=kinds multiple=many input=live change=receive cancel=stopped error=failed display="none" aria-label="Documents" testId="docs"
       input type="file" change=receive aria-label="Any" testId="any"
       input type="date" id="day" aria-label="Day" testId="day"
       text log testId="log"
@@ -85,6 +89,8 @@ fn a_file_input_opens_from_an_action_and_its_mount_hears_the_answer() {
     assert_eq!(input.text, ".epub,image/*");
     assert_eq!(input.label, "Documents");
     assert_eq!(input.file.unwrap() & 32, 32, "several files");
+    let covered = input.flags & exact_android::FLAG_COVERED != 0;
+    assert!(covered && !input.inert, "hidden, and `showPicker` opens it");
 
     let day = node(&mirror, "day");
     for (button, input) in [("choose", docs), ("pick-day", day)] {
@@ -96,6 +102,9 @@ fn a_file_input_opens_from_an_action_and_its_mount_hears_the_answer() {
     let input = &mirror.nodes[&docs];
     assert_eq!(input.file.unwrap() & 32, 0, "one file");
     assert_eq!(input.text, ".epub,image/*", "the record is whole");
+
+    press(&mut session, &mut mirror, "filter");
+    assert_eq!(mirror.nodes[&docs].text, ".csv,text/csv");
 
     // The host queues both events against the scene that it shows.
     let files = "app:/tmp/picked/a/0-one.epub\0one.epub\0application/epub+zip\03\0app:/tmp/picked/a/1-one.epub\0one.epub\0image/png\04";
@@ -137,4 +146,92 @@ fn a_file_input_opens_from_an_action_and_its_mount_hears_the_answer() {
         30,
     );
     assert!(!late, "the input has gone");
+}
+
+#[test]
+fn a_file_target_hears_types_before_the_ordered_files() {
+    let plan = contract::compile(
+        r#"component App:
+  state result = ""
+  action show(e: DragEvent):
+    result = e.types.join(",") + ":" + e.files.map(f => f.name + f.size.toString()).join(",")
+  action failed(reason: string):
+    result = reason
+  view:
+    column dropAccept="image/*, .csv" dragenter=show drop=show error=failed testId="target":
+      text result testId="result"
+"#,
+    )
+    .unwrap();
+    assert!(exact_core_plan::needs_file_drops(&plan));
+    let boot = Session::boot(
+        &plan.encode(),
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    );
+    #[cfg(not(exact_android_file_drops))]
+    assert!(boot.err().unwrap().contains("exact_android_file_drops"));
+    #[cfg(exact_android_file_drops)]
+    {
+        use exact_scene::NativeEvent::*;
+        let mut session = boot.unwrap();
+        let mut mirror = wire::Mirror::default();
+        let bytes = session.take_and_acknowledge_delta().unwrap();
+        assert!(bytes.windows(4).any(|w| w == b"DROP"));
+        mirror.apply(&bytes);
+        let id = mirror.any_by_test_id("target")[0];
+        let result = mirror.any_by_test_id("result")[0];
+        let header = "Files,image/png\n1\n2\n3\n4\n";
+        let paths = "app:/tmp/picked/a/0\0a.png\0image/png\x001\0app:/tmp/picked/a/1\0b.png\0image/png\x002";
+        for (kind, value, expected) in [
+            (LocalEnter, header.to_owned(), "Files,image/png:"),
+            (
+                LocalDrop,
+                format!("{header}{paths}"),
+                "Files,image/png:a.png1,b.png2",
+            ),
+            (FileError, String::new(), "copy-failed"),
+        ] {
+            assert!(session.native_event(
+                mirror.revision,
+                id,
+                mirror.nodes[&id].generation,
+                kind as u32,
+                value,
+                20
+            ));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(mirror.nodes[&result].text, expected);
+        }
+    }
+}
+
+#[cfg(all(
+    exact_file_input,
+    exact_file_cancel,
+    exact_file_error,
+    not(exact_file_folders)
+))]
+#[test]
+fn a_file_picker_without_tree_support_refuses_a_folder() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    input type="file" webkitdirectory=true aria-label="Album"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let error = Session::boot(
+        &plan,
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .err()
+    .expect("a folder requires the tree picker");
+    assert!(error.contains("exact_file_folders"), "{error}");
 }

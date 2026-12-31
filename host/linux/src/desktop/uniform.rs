@@ -587,8 +587,8 @@ impl Stage {
         stage
     }
 
-    /// The stage behind `page`, which scrolls the whole page of the app `name` in `window`.
-    pub fn new(name: &str, window: &gtk4::Window, page: &ScrolledWindow) -> Self {
+    /// The stage behind `page`, which scrolls the whole page of the app `name`.
+    pub fn new(name: &str, page: &ScrolledWindow) -> Self {
         let shared = Shared::open(name);
         if let Err(why) = &shared {
             eprintln!("The uniform renderer cannot draw: {why}");
@@ -600,7 +600,6 @@ impl Stage {
             gtk4::style_context_add_provider_for_display(&display, &looks, priority);
         }
         let stage = Self::on(Rc::new(RefCell::new(shared)));
-        window.add_controller(words::copying());
         stage.imp().page.set(Some(page));
         stage.follow(page);
         stage
@@ -699,6 +698,31 @@ impl Stages {
         Self {
             page,
             over: Default::default(),
+        }
+    }
+
+    /// Has GTK put the tiles together with Vulkan too, where a GPU draws them. GTK's renderer for
+    /// OpenGL compiles its shaders at each start, but is the faster one without a GPU. The window
+    /// takes its renderer as it opens. GTK reads this name before `GSK_RENDERER`, which would also
+    /// pass to the programs that the app starts, and takes another renderer if this one fails.
+    pub fn prefer_vulkan(&self) {
+        use glib::object::ObjectType;
+        let shared = self.page.imp().shared.borrow();
+        let mut shared = shared.borrow_mut();
+        let gpu = shared.as_mut().is_ok_and(|shared| shared.view.has_gpu());
+        if !gpu || std::env::var_os("GSK_RENDERER").is_some() {
+            return;
+        }
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        // SAFETY: The display is alive, and GTK only reads the name, which is a constant.
+        unsafe {
+            glib::gobject_ffi::g_object_set_data(
+                display.as_ptr().cast(),
+                c"gsk-renderer".as_ptr(),
+                c"vulkan".as_ptr().cast_mut().cast(),
+            );
         }
     }
 

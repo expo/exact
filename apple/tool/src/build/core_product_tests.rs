@@ -112,7 +112,11 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
                 Some("links.rs"),
             );
             assert!(!args.iter().any(|a| a.contains(DYNAMIC)), "{args:?}");
-            for cfg in [IOS_DEVELOPMENT, "exact_core_development"] {
+            for cfg in [
+                IOS_DEVELOPMENT,
+                "exact_core_development",
+                "exact_preview_clock",
+            ] {
                 assert_eq!(args.iter().any(|a| a.contains(cfg)), development, "{cfg}");
             }
         }
@@ -128,13 +132,24 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         SELECTS,
         DYNAMIC,
         IOS_DEVELOPMENT,
+        "exact_preview_clock",
         "exact_typography",
         "exact_pointer_samples",
+        "exact_split_detail_bar",
         "exact_update_refusals",
         "exact_layout_pan",
     ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
+    let phone = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-typography", "inputs"),
+        &Selected::of(&BuildAction::PhoneHost),
+    );
+    let saves = |arg: &String| arg.contains("exact_phone_saves");
+    assert!(phone.iter().any(saves));
+    assert!(!dev.iter().any(saves));
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
     assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
     host.config.images = true;
@@ -172,6 +187,8 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_suggestions",
         "exact_arrangement",
         "exact_date_input",
+        "exact_date_metrics",
+        "exact_button_metrics",
         "exact_multiple_dates",
         "exact_search_tokens",
         "exact_color_input",
@@ -854,6 +871,46 @@ fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
 }
 
 #[test]
+fn only_a_split_with_a_detail_header_links_its_bar_and_sidebar_button() {
+    use crate::build::prebuilt_reader_tests::split_header;
+    let title = "header:\n  h2 \"All Decks\"";
+    for (detail, body, linked) in [
+        ("", title, false),
+        ("empty=Decks", "text \"Pick a deck\"", false),
+        ("default=all", title, true),
+        ("empty=Decks", title, true),
+        (
+            "empty=Decks",
+            "header appearance=\"none\":\n  h2 \"Inline\"",
+            false,
+        ),
+        (
+            "default=all",
+            "column:\n  header:\n    h2 \"Nested\"",
+            false,
+        ),
+        (
+            "default=all",
+            "text \"First\"\nheader:\n  h2 \"Later\"",
+            false,
+        ),
+        (
+            "default=all",
+            "head title=\"Library\"\nheader:\n  h2 \"All Decks\"",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&split_header(detail, body)).unwrap();
+        let args = native_archive_args(&plan, false);
+        let bar = args
+            .iter()
+            .any(|arg| arg.contains("exact_split_detail_bar"));
+        let sidebar = swift_hooks::owner_policy(&plan).split_detail_bar;
+        assert_eq!((bar, sidebar), (linked, linked), "{detail} {body}");
+    }
+}
+
+#[test]
 fn bar_menu_reader_only_enters_selected_products() {
     let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
     for enabled in [false, true] {
@@ -1010,6 +1067,8 @@ component App:
         let host = canvas::Host::Standalone {
             declares_activities: false,
             ibex_carrier: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -1289,10 +1348,113 @@ fn canvas_queries_use_the_drawers_archive() {
         panic!("expected an ordinary plan");
     };
     let mut product = Selected::of(&BuildAction::Link);
-    product.config.queries = queries::ios(&app, &manifest, &plan, false).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    canvas::tests::write_query_crate(data.path());
+    product.config.queries = queries::ios(data.path(), &manifest, &plan, false).unwrap();
     assert!(product.config.queries.is_some());
     product
         .configure_plan_providers(&plan, &manifest.json, (true, false, false))
         .unwrap();
     assert_eq!(product.own, None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn looking_up_a_delivered_plan_leaves_the_bundle_unloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("probe");
+    let main = dir.path().join("main.swift");
+    let links = dir.path().join("Links.swift");
+    std::fs::write(&links, BUNDLED_PLAN).unwrap();
+    let applier = dir.path().join("Applier.swift");
+    let applier_source = std::fs::read_to_string(root().join("apple/swift/Applier.swift")).unwrap();
+    let loader = applier_source
+        .split_once("import UIKit")
+        .unwrap()
+        .1
+        .split_once("func clampBaseline")
+        .unwrap()
+        .0;
+    std::fs::write(&applier, format!("import Foundation\n{loader}")).unwrap();
+
+    // Compile the product matcher without the unit-test cfg that also enables it.
+    let lib = std::fs::read_to_string(root().join("apple/src/lib.rs")).unwrap();
+    let matcher = lib
+        .split_once("pub fn bundled_plan")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let source = dir.path().join("bundle.rs");
+    let object = dir.path().join("bundle.o");
+    std::fs::write(
+        &source,
+        format!(
+            r#"#![no_std]
+use core::slice;
+pub fn bundled_plan{matcher}
+}}
+#[no_mangle]
+pub unsafe extern "C" fn borrows(p: *const u8, n: usize) -> bool {{
+    bundled_plan(slice::from_raw_parts(p, n)).is_some()
+}}
+"#
+        ),
+    )
+    .unwrap();
+    assert!(std::process::Command::new("rustc")
+        .args(["--edition=2021", "--crate-type=lib", "--emit=obj", "-O"])
+        .args(["--cfg", "exact_core_product", "--cfg", "exact_core_no_std"])
+        .args(["--cfg", "exact_bundled_plan"])
+        .arg(source)
+        .arg("-o")
+        .arg(&object)
+        .status()
+        .unwrap()
+        .success());
+    std::fs::write(dir.path().join("hello.plan"), [42u8; 4096]).unwrap();
+    std::fs::write(
+        &main,
+        r#"import Foundation
+var count = -1
+precondition(exactBundledPlan(&count) == nil && count == 0)
+@_silgen_name("borrows") func borrows(_ bytes: UnsafeRawPointer, _ count: Int) -> Bool
+let data = try loadBundledPlan()
+let base = exactBundledPlan(&count)
+precondition(count == 4096, "loader did not publish the bundle")
+data.withUnsafeBytes {
+  precondition($0.baseAddress == base)
+  precondition(borrows($0.baseAddress!, $0.count), "product did not borrow the bundle")
+  precondition(!borrows($0.baseAddress!, $0.count - 1))
+}
+try loadBundledPlan().withUnsafeBytes { precondition($0.baseAddress == base) }
+"#,
+    )
+    .unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .args(["--sdk", "macosx", "swiftc", "-target"])
+        .arg(format!(
+            "{}-apple-macos13.0",
+            std::env::consts::ARCH.replace("aarch64", "arm64")
+        ))
+        .args([
+            "-Osize",
+            "-whole-module-optimization",
+            "-Xfrontend",
+            "-internalize-at-link"
+        ])
+        .arg(object)
+        .arg(applier)
+        .arg(links)
+        .arg(main)
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new(program)
+        .status()
+        .unwrap()
+        .success());
 }

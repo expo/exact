@@ -227,6 +227,12 @@ test('preview publication checks origin and sandbox before emitting a page', () 
     const list = {origins:[other, origin]};
     const manifest = {app:{id:'dev.exact.previews', name:'Editor'}};
     const cases = [
+      ['src="/embed" sandbox=""', undefined, null, "'self'"],
+      ['src="//other.example/" sandbox=""', undefined, 'absolute HTTPS'],
+      ['src="/embed" sandbox="allow-same-origin"', undefined, 'Remove allow-same-origin'],
+      ['\n      iframe src="/embed" sandbox=""\n      iframe src="https://preview.example/" sandbox="allow-same-origin"',
+        {origins:["'self'", origin]}, 'Remove allow-same-origin', null, 'column:'],
+      ['src=url sandbox=""', {origins:["'self'", origin]}, null, "'self' " + origin],
       ['src=url sandbox=""', undefined, 'Set web_previews.origin'],
       ['src="https://preview.example/"', undefined, 'literal sandbox'],
       ['src="https://preview.example/" sandbox="allow-top-navigation"', undefined, 'sandbox tokens'],
@@ -693,6 +699,27 @@ ${sources.map(([source], i) => `      iframe src="${source}" sandbox="" width=20
         .map(frame => frame.evaluate(() => [document.compatMode, document.body.innerText, !!document.body.querySelector('style')])));
       const expected = ['50% é', '50% é', '50% é', ...sources.flatMap(([, body]) => [body, body])];
       expect(shown.sort(), engine).toEqual(expected.sort().map(body => ['CSS1Compat', body, false]));
+      await browser.close();
+    }
+
+    publish('relative', `component App:
+  state url = "/embed.html?first"
+  action next:
+    url = "//other.example/"
+  view:
+    column:
+      button "Next" press=next
+      iframe src=url sandbox="allow-scripts" title="Bound"
+`, {origin:"'self'"});
+    writeFileSync(resolve(site, 'embed.html'), '<p>Embedded</p>');
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      browser = await suiteBrowser(engine);
+      const relative = await browser.newPage();
+      await relative.goto(reader.url.href);
+      await relative.frameLocator('iframe').getByText('Embedded').waitFor({timeout:5000});
+      expect(relative.frames()[1].url()).toBe(reader.url.origin + '/embed.html?first');
+      await relative.getByRole('button', {name:'Next'}).click();
+      await relative.locator('iframe').waitFor({state:'detached', timeout:5000});
       await browser.close();
     }
 

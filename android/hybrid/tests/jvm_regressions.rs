@@ -12,6 +12,8 @@ mod collection;
 mod full_host;
 #[path = "jvm/host_classes.rs"]
 mod host_classes;
+#[path = "jvm/plain_classes.rs"]
+mod plain_classes;
 #[path = "jvm/plain_video.rs"]
 mod plain_video;
 #[path = "jvm/provider.rs"]
@@ -23,12 +25,9 @@ mod tools;
 #[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
 mod shown;
 
-#[cfg(any(
-    exact_orientationlock,
-    exact_window_requests,
-    all(exact_android_share, exact_android_haptics)
-))]
 mod wire;
+#[path = "jvm/world.rs"]
+mod world;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,6 +35,9 @@ use std::process::Command;
 
 #[path = "jvm/links.rs"]
 mod links;
+#[cfg(all(exact_reminder_clicks, exact_local_calls))]
+#[path = "jvm/reminders.rs"]
+mod reminders;
 
 #[path = "jvm/account.rs"]
 mod account;
@@ -53,6 +55,8 @@ mod event_streams;
 mod frame_counts;
 #[path = "jvm/kept_secrets.rs"]
 mod kept_secrets;
+#[path = "jvm/library_http.rs"]
+mod library_http;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;
@@ -155,15 +159,19 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     // tests/updates.rs compiles the host with updates.
     full_kt.retain(|path| !path.to_str().unwrap().contains("android/delivery/"));
-    full_kt.retain(|p| !p.ends_with("RustSources.kt"));
+    full_kt.retain(|p| !p.ends_with("RustSources.kt") && !p.ends_with("QueryFolders.kt"));
     // An app has the host of a world or the one of its own surfaces.
     full_kt.retain(|p| {
         !p.ends_with("world/SurfaceKeyboard.kt")
             && !p.ends_with("world/ExactSurfaceHost.kt")
             && !p.ends_with("world/SurfaceNative.kt")
     });
-    // A release has no AppCodeDev.kt, an app without inline atoms no MarkdownLabels.kt.
-    let left_out = ["appcode/AppCodeDev.kt", "atoms/MarkdownLabels.kt"];
+    // A release uses AppCode.kt, an app without inline atoms no MarkdownLabels.kt.
+    let left_out = [
+        "appcode/AppCodeDev.kt",
+        "appcode/AppCodeKotlinDev.kt",
+        "atoms/MarkdownLabels.kt",
+    ];
     full_kt.retain(|p| !left_out.iter().any(|name| p.ends_with(name)));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
@@ -215,6 +223,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageDiskCacheTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageRoomTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SourcePicturesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
@@ -243,10 +252,14 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let host = root.join("android/hybrid/app/src/main/java/exact/android");
     let surface_classes = stage.0.join("surface-classes");
+    assert!(!full_classes
+        .join("exact/android/QueryFolders.class")
+        .exists());
     let mut surfaces = full_kt
         .iter()
         .filter(|file| {
             file.starts_with(root.join("android/hybrid/app"))
+                && !file.ends_with("pickers/FileFolders.kt")
                 && !file.ends_with("world/ExactWorldHost.kt")
                 && !file.ends_with("ExactWorldPostQueue.kt")
                 && !file.ends_with("atoms/Atoms.kt")
@@ -256,6 +269,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .cloned()
         .collect::<Vec<_>>();
     surfaces.extend([
+        host.join("pickers/FileFoldersStub.kt"),
         host.join("world/ExactSurfaceHost.kt"),
         host.join("world/SurfaceNative.kt"),
         host.join("world/SurfaceKeyboard.kt"),
@@ -279,6 +293,25 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&surface_classes),
         "kotlinc the activity with the host of an app's own surfaces",
     );
+
+    // D8 keeps unused methods. An ordinary picker must compile without tree references.
+    let package = surface_classes.join("exact/android");
+    assert!(!package.join("FolderOverflow.class").exists());
+    for class in ["FilePicker", "FilePickerKt"] {
+        let bytes = fs::read(package.join(format!("{class}.class"))).unwrap();
+        for name in [
+            "OPEN_DOCUMENT_TREE",
+            "Choose folder",
+            "too-many-files",
+            "10,000",
+            "FileFoldersStubKt",
+        ] {
+            assert!(
+                !bytes.windows(name.len()).any(|w| w == name.as_bytes()),
+                "{class} keeps {name}"
+            );
+        }
+    }
 
     // Run the compiled controller and canvas with framework, image and JNI stand-ins.
     let gesture_classes = stage.0.join("gesture-classes");
@@ -579,9 +612,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "SocketStreamStub.kt"
                                 // Only a linear gradient needs the alias for its single ramp.
                                 | "BackgroundLayersStub.kt"
+                                // Only a file input needs the folder stub.
+                                | "FileFoldersStub.kt"
                                 // They stand in for parts of SelectMenu.kt.
                                 | "OptionGroupsStub.kt"
                                 | "OptionLinesStub.kt"
+                                // It needs the code that an app wrote.
+                                | "AppCodeKotlinStub.kt"
                         )
                 })
             }));
@@ -865,266 +902,7 @@ object PlainStubParityTest {
     assert!(!dialogs.windows(status.len()).any(|w| w == status));
     let android = stub_classes.join("exact/android");
     let compile_only = include_str!("../compile/compile-only.txt");
-    // Keep the scan independent. Adding a class to the packaging list must
-    // never exempt it from the bytecode checks below.
-    for file in [
-        "AccessSetsStubKt.class",
-        "AppSchemeStubKt.class",
-        "AtomsStubKt.class",
-        "BorderPatternStubKt.class",
-        "BoxListsStubKt.class",
-        "BoxShadowStubKt.class",
-        "ButtonValueStubKt.class",
-        "UniformStubKt.class",
-        "CaretStubKt.class",
-        "ChildOrderStubKt.class",
-        "CollectionStubKt.class",
-        "CompositionStubKt.class",
-        "ContextPressStubKt.class",
-        "InterestStubKt.class",
-        "DescriptionStubKt.class",
-        "DialPaintsStubKt.class",
-        "DialogBackdropStubKt.class",
-        "DisclosureStubKt.class",
-        "DisplayCornerStubKt.class",
-        "ScreenTurnStubKt.class",
-        "PointersStubKt.class",
-        "ElementActionsStubKt.class",
-        "EventFactsStubKt.class",
-        "EventStreamsStubKt.class",
-        "ExactControlsStubKt.class",
-        "ExactWorldHostStubKt.class",
-        "ExactDynamicPaletteStubKt.class",
-        "ExactExternalLinkStubKt.class",
-        "ExactGradientsStubKt.class",
-        "ExactPickerHostStubKt.class",
-        "ExitMotionStub.class",
-        "ExitMotionStubKt.class",
-        "FieldCommandsStubKt.class",
-        "FieldDecorationsStubKt.class",
-        "FieldSchemeStubKt.class",
-        "FilePickerStubKt.class",
-        "FocusPairsStubKt.class",
-        "FocusStopsStubKt.class",
-        "FrameCountsStubKt.class",
-        "FullSizeSheetsStubKt.class",
-        "HapticsStubKt.class",
-        "HitSlopStubKt.class",
-        "HoverLookStubKt.class",
-        "ImageBlurStubKt.class",
-        "ImageFadeStubKt.class",
-        "KeySurfaceStubKt.class",
-        "KeyframesStubKt.class",
-        "LaunchQueueStubKt.class",
-        "LaunchingApplicationStubKt.class",
-        "LayerPlacesStubKt.class",
-        "LineRoomStubKt.class",
-        "ListRevealsStubKt.class",
-        "ListStripStubKt.class",
-        "LiveUpdateStubKt.class",
-        "MarkdownFieldStubKt.class",
-        "MaterialBackdropStubKt.class",
-        "MotionResultsStubKt.class",
-        "NodeViewsStubKt.class",
-        "OpenUrlStubKt.class",
-        "PageKeyframesStubKt.class",
-        "PointerInputStubKt.class",
-        "NativeSlotsStubKt.class",
-        "SlottedChildStub.class",
-        "PressDetailStubKt.class",
-        "PressFeedbackStubKt.class",
-        "ProgressStubKt.class",
-        "PullRefreshStubKt.class",
-        "RevealResultsStubKt.class",
-        "RoundedClipsStubKt.class",
-        "SceneOverflowStubKt.class",
-        "ScrollClipStubKt.class",
-        "ScrollDragsStubKt.class",
-        "ScrollSnapStubKt.class",
-        "ScrollZoomStubKt.class",
-        "SwipeRowsStubKt.class",
-        "SelectMenuStubKt.class",
-        "SelectionEventsStubKt.class",
-        "SettingsStubKt.class",
-        "ShapedSelectionStubKt.class",
-        "SharePicturesStubKt.class",
-        "ShareStubKt.class",
-        "SharedElementsStub.class",
-        "SharedElementsStubKt.class",
-        "SheetStopsStubKt.class",
-        "ShortcutsStubKt.class",
-        "ShowFileStubKt.class",
-        "ShowPickerStubKt.class",
-        "SliderStubKt.class",
-        "SnapChangesStubKt.class",
-        "PinchesStubKt.class",
-        "SpinbuttonStubKt.class",
-        "StateWordsStubKt.class",
-        "StatusBarStubKt.class",
-        "TextDecorationStubKt.class",
-        "TextGroupsStubKt.class",
-        "TextLanguageStubKt.class",
-        "TextLineInkStubKt.class",
-        "TextSelectionStubKt.class",
-        "TimePickerStubKt.class",
-        "TogglesStubKt.class",
-        "WheelScrollStubKt.class",
-    ] {
-        assert!(compile_only.lines().any(|name| name == file), "{file}");
-        fs::remove_file(android.join(file)).unwrap();
-    }
-    for file in [
-        "PlacementStubKt.class",
-        "PlacementStub.class",
-        "PlacementNative.class",
-        "ExactFrameHostStubKt.class",
-        "ExactFrameHost.class",
-        "SceneCommandsKt.class",
-    ] {
-        fs::remove_file(android.join(file)).unwrap();
-    }
-    assert!(!android.join("BoxListEntry.class").exists());
-    assert!(!android.join("RippleMatrices.class").exists());
-    assert!(!android.join("MotionResults.class").exists());
-    assert!(!android.join("TextureHolder.class").exists());
-    assert!(!android.join("TextureHolderKt.class").exists());
-    assert!(!android.join("CompositionNative.class").exists());
-    assert!(!android.join("SettingsNative.class").exists());
-    // D8 keeps unused methods and the callbacks Kotlin generates for them.
-    let mut keyboard_callers = Vec::new();
-    for entry in fs::read_dir(&android).unwrap() {
-        let file = entry.unwrap().path();
-        if file.extension().is_some_and(|ext| ext == "class") {
-            let bytes = fs::read(&file).unwrap();
-            let contains = |name: &str| bytes.windows(name.len()).any(|w| w == name.as_bytes());
-            if contains("showSoftInput") {
-                keyboard_callers.push(file.clone());
-            }
-            for name in [
-                "exact/android/BoxListsStubKt",
-                "motionTracks",
-                "readSceneCommands",
-                "applyFieldCommand",
-                "focusCommand",
-                "getTextCursorDrawable",
-                "nativeCursorFilter",
-                "getTextSelectHandle",
-                "syncSelection",
-                "fieldTheme",
-                "ExactFrameHost",
-                "FieldSchemeStubKt",
-                // A Kotlin source map can mention the inlined factory. A class reference
-                // has its own length-prefixed UTF-8 entry in the constant pool.
-                "\0\x1dexact/android/UniformStubKt",
-                "caretColor",
-                "ProgressStubKt",
-                "drawProgress",
-                "ProgressKt",
-                "prepareRings",
-                "trackRing",
-                "TogglesStubKt",
-                "KeySurfaceStubKt",
-                "FocusStopsStubKt",
-                "ShortcutsStubKt",
-                "pressShortcut",
-                "takesKeys",
-                "isToggle",
-                "pressToggle",
-                "trackToggle",
-                "SliderStubKt",
-                "TextGroupsStubKt",
-                "TextSelectionStubKt",
-                "ShapedSelectionStubKt",
-                "SelectionEventsStubKt",
-                "ContextPressStubKt",
-                "PointerInputStubKt",
-                "startActionMode",
-                "setOnKeyListener",
-                "setSystemGestureExclusionRects",
-                "ExactGradientsStubKt",
-                "StatusBarStubKt",
-                "CornerNative",
-                "ScreenTurnNative",
-                "PointersNative",
-                "getRoundedCorner",
-                "BorderPatternStubKt",
-                "ImageBlurStubKt",
-                "ImageFadeStubKt",
-                "HitSlopStubKt",
-                "ElementActionsStubKt",
-                "AccessSetsStubKt",
-                "ButtonValueStubKt",
-                "InterestStubKt",
-                "DescriptionStubKt",
-                "SharedElementsStub",
-                "ExitMotionStub",
-                "NodeViewsStubKt",
-                "\0\x1fexact/android/NativeSlotsStubKt",
-                "\0\x1eexact/android/SlottedChildStub",
-                "SpinbuttonStubKt",
-                "StateWordsStubKt",
-                "android/widget/CompoundButton",
-                "android/widget/CheckBox",
-                "PressFeedbackStubKt",
-                "KeyframesStubKt",
-                "HoverLookStubKt",
-                "\0\u{22}exact/android/DialogBackdropStubKt",
-                "LayerPlacesStubKt",
-                "ScrollDragsStubKt",
-                "SwipeRowsStubKt",
-                "SnapChangesStubKt",
-                "PinchesStubKt",
-                "FieldCommandsStubKt",
-                "MarkdownFieldStubKt",
-                "MARKDOWN_BIT",
-                "formatField",
-                "CompositionStubKt",
-                "CompositionNative",
-                "sampleComposition",
-                "beforeComposition",
-                "startComposition",
-                "ListRevealsStubKt",
-                "MaterialBackdropStubKt",
-                "RoundedClipsStubKt",
-                "outsideRoundedClip",
-                "clipRadii",
-                "exact/android/SceneNodes",
-                "TRACK_OVERFLOW",
-                "SceneOverflowStubKt",
-                "SceneOverflowIndex",
-                // Kotlin keeps the inline stub file name in its source map.
-                // Only a class reference has the name's length before it.
-                "\0\u{1d}exact/android/BoxShadowStubKt",
-                "\0\u{19}exact/android/AtomsStubKt",
-                "\0\u{1e}exact/android/ScrollClipStubKt",
-                "\0\u{1d}exact/android/ListStripStubKt",
-                "\0\u{21}exact/android/DisplayCornerStubKt",
-                "\0\u{1e}exact/android/ScreenTurnStubKt",
-                "\0\u{1c}exact/android/PointersStubKt",
-                "\0\u{1e}exact/android/FocusPairsStubKt",
-                "\0\u{1e}exact/android/EventFactsStubKt",
-                // An inlined call leaves its name inside a longer one.
-                "\0\u{b}takePalette",
-                "\0\u{b}bootSession",
-                "dispatchWheel",
-                "holdForWheel",
-                "getScaledVerticalScrollFactor",
-                "windowedScroll",
-                "ExactControlsStubKt",
-                "nativeControl",
-                "NativeControl",
-                "tabBar",
-                "indexControl",
-            ] {
-                assert!(!contains(name), "plain host retained {name} in {file:?}");
-            }
-        }
-    }
-    assert_eq!(
-        keyboard_callers.len(),
-        1,
-        "only autofocus should show the keyboard in a plain host: {keyboard_callers:?}"
-    );
+    plain_classes::check(&android, compile_only);
     host_classes::check(&jdk, &full_classes, &stub_classes);
     let native_stub = android.join("ExactNativeViewHostStubKt.class");
     if native_stub.try_exists().unwrap() {

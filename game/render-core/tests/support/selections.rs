@@ -127,6 +127,13 @@ pub fn collect_golden_selections(arm_hex: &str) -> Vec<(String, Selection)> {
         pixel.attach(r, ViewId(0));
     });
 
+    record_case(&mut out, "2d-sprites-meshes", false, |r| {
+        r.add(Sprites::without_atlas().shapes().meshes());
+    });
+    record_case(&mut out, "2d-sprites-mesh-masks", false, |r| {
+        r.add(Sprites::without_atlas().shapes().mesh_masks());
+    });
+
     // 2. exact-game-2d: ScreenHud (without and with atlas).
     record_case(&mut out, "2d-screen-hud", false, |r| {
         r.add(Sprites::screen_hud());

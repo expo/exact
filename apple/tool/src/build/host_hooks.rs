@@ -7,12 +7,72 @@ impl SwiftHooks {
         let caps = r#"getModifierState("CapsLock")"#;
         self.press_detail = reloadable || plan.reads_mouse_record();
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
+        self.custom_controls = reloadable || selection::custom_controls(plan);
+        self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.grid_keys =
+            self.control_focus && (reloadable || selection::may_have_role(plan, &["grid"]));
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
         self.press_pointer = reads("MouseEvent", "pointerType");
         self.key_caps = reads("KeyboardEvent", caps);
         self.press_caps = reads("MouseEvent", caps);
+    }
+
+    pub(in crate::build) fn link_control_focus(
+        &self,
+        files: &mut Vec<std::path::PathBuf>,
+        header: &mut String,
+        swift: &mut String,
+    ) {
+        if !self.control_focus {
+            return;
+        }
+        *header += selection::FOCUS_HEADER;
+        files.swift(true, "scene/FocusGroup");
+        files.swift(true, "keyboard/ControlFocus");
+        files.swift(self.grid_keys, "keyboard/GridKeys");
+        if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
+            files.swift(true, "keyboard/CommandTarget");
+        }
+        let window = if self.window_host {
+            "window ?? modals.presentedWindow"
+        } else {
+            "window"
+        };
+        let _ = writeln!(
+            swift,
+            "extension SessionView {{ var controlWindow: UIWindow? {{ {window} }} }}"
+        );
+        if self.scene_content {
+            swift.push_str(
+                r#"extension SceneContent: ControlEnvironment {
+  override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+    preferredControl ?? super.preferredFocusEnvironments
+  }
+}
+"#,
+            );
+            if self.grid_keys {
+                swift.push_str(
+                    r#"extension SceneContent {
+  override var keyCommands: [UIKeyCommand]? { host?.gridCommands ?? super.keyCommands }
+  @objc func moveGrid(_ key: UIKeyCommand) { host?.moveGrid(key) }
+}
+"#,
+                );
+            }
+        }
+        for (linked, class) in [
+            (self.button, "SceneButton"),
+            (self.checkbox, "SceneCheckbox"),
+            (self.switch_control, "SceneSwitch"),
+            (self.custom_controls, "SceneControlBase"),
+        ] {
+            if linked {
+                let _ = writeln!(swift, "extension {class} {{ override var canBecomeFocused: Bool {{ isEnabled && isUserInteractionEnabled && !accessibilityElementsHidden }} }}");
+            }
+        }
     }
 
     pub(in crate::build) fn checks_script(&self) -> bool {
@@ -46,8 +106,8 @@ impl SwiftHooks {
             );
         }
         // A fullscreen route takes the host out of the window. These still work above it.
-        let covered =
-            self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
+        let covered = self.window_host
+            && (self.menu_commands || self.find_button || self.undo_button || self.pad_buttons);
         let collection = self.local_collection || self.account_view;
         let quick_actions = self.icon_rows || self.icon_items;
         swift_sources! { out;
@@ -73,6 +133,7 @@ impl SwiftHooks {
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
+                swift(self.find_button, include_str!("../../../keyboard/FindButton.swift"), ""),
                 swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
                 swift(self.pad_buttons, include_str!("../../../keyboard/PadInputs.swift"), ""),
                 swift(self.pad_buttons, include_str!("../../../keyboard/PadKeys.swift"), ""),
@@ -93,6 +154,12 @@ impl SwiftHooks {
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"
+            ];
+            self.shortcuts && (self.find_button || self.undo_button) => [
+                "extension ScreenController {\n  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {\n",
+                swift(self.find_button, "    if action == #selector(find(_:)) { return findButton != nil }\n", ""),
+                swift(self.undo_button, "    if action == #selector(undo(_:)) { return undoButtons?.canUndo == true }\n    if action == #selector(redo(_:)) { return undoButtons?.canRedo == true }\n", ""),
+                "    return super.canPerformAction(action, withSender: sender)\n  }\n}\n"
             ];
             quick_actions && !collection => ["typealias IconScreen = ScreenController\n", include_str!("../../../quick-actions/Launch.swift")];
             quick_actions && collection => [
@@ -387,7 +454,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         window_hooks::emit_owner_hooks(out, self);
         let worker = self.ibex_carrier || self.rust_queries || self.app_code;
         let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
-        out.when(worker && !self.app_http, crate::build::APP_HTTP_STUB);
+        let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let library_http = self.app_http && self.app_code;
+        out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
+        out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
         out.when(worker && !self.app_socket, crate::build::APP_SOCKET_STUB);
         if worker {
             out.push_str(match (self.app_code, self.app_code_loaded) {
@@ -396,12 +466,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 (false, _) => crate::build::app_code::NONE,
             });
         }
+        out.when(ibex_http && !self.app_upload, crate::build::APP_UPLOAD_STUB);
         out.when(
-            self.app_http && !self.app_upload,
-            crate::build::APP_UPLOAD_STUB,
-        );
-        out.when(
-            self.app_http && !self.app_download,
+            ibex_http && !self.app_download,
             crate::build::APP_DOWNLOAD_STUB,
         );
         out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
@@ -458,6 +525,16 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                      \x20   }}\n\
                      \x20   return (try? loadBundledPlan()).flatMap {{ IbexCarrierHost.loadBundled(plan: $0) }}\n\
                      \x20 }}"
+                );
+            } else if self.resident {
+                out.push_str(
+                    "  func prepareIbexCarrier() -> AnyObject? {\n\
+    if let rev = LiveDevReloader.attached(to: self)?.currentRevision {\n\
+      guard rev.ibc != nil || hasAppCode else { return nil }\n\
+      return IbexCarrierHost(plan: rev.plan, ibc: rev.ibc ?? Data())\n\
+    }\n\
+    return (try? loadBundledPlan()).flatMap { IbexCarrierHost.loadBundled(plan: $0) }\n\
+  }\n",
                 );
             } else {
                 out.push_str("  func prepareIbexCarrier() -> AnyObject? { (try? loadBundledPlan()).flatMap { IbexCarrierHost.loadBundled(plan: $0) } }\n");
@@ -633,7 +710,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 (self.accessibility, "resetRecycledPresentation(id, view)"),
                 (self.button_hints, "view.accessibilityHint = nil"),
                 (self.access_options, "clearAccessOptions(view)"),
-                (self.swipe_actions, "view.accessibilityCustomActions = nil"),
+                (
+                    self.swipe_actions || self.list_menus,
+                    "view.accessibilityCustomActions = nil",
+                ),
             ]),
         );
         let label = swift(self.typography, "PlainTypographyLabel", "PlatformLabel");

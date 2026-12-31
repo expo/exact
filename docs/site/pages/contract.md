@@ -366,7 +366,7 @@ component App:
 
 ### match
 
-`match` chooses by an enum case, an option, a string or the state of a resource or mutation. As a statement or a view node, each case is a block. As an expression, write its cases in braces (`match s { case Small => "S", ... }`). When a `fn` or one of its `if` branches ends in a `match`, you can also indent the cases under `match s:`.
+`match` chooses by an enum case, an option, a string or the state of a resource or mutation. As a statement or a view node, each case is a block. As an expression, write its cases in braces (`match s { case Small => "S", ... }`). Where the `match` ends the line, as in `derive label = match s:`, you can also indent the cases below it (`Small: "S"`).
 
 ```contract
 enum Size = Small | Medium | Large
@@ -487,6 +487,7 @@ component App:
 
 - `let` names a value. It cannot be assigned again (`type-let-reassign`), and each branch of an `if` has its own `let` names.
 - An action can call another action, as `reset` calls `add`. No action can call itself, directly or through others (`syntax-call-cycle`).
+- An action that calls others holds at most 1,024 statements, with a copy of each action that it calls (`syntax-call-size`). A call to an action of 16 or more statements and parameters that only writes state is not copied and counts as one statement, so 100 cases can each call the same large action. The called action is still copied if it leads a chain of more than eight actions, if one of its parameters or a state can hold a keyboard, mouse, pointer or focus event, if a component used with `key=`, or with a task in a repeated row, calls its own action, or if the app has a synced collection. The compiler reads every copy, so the actions with calls that expand past 1,024 statements can expand to 16,384 together, and each use of a component counts its actions again.
 - `if`, `elif`, `else` and `match` choose which statements run.
 
 ### Keep a setting across launches
@@ -568,13 +569,40 @@ component Yielding(title: string):
 
 `max-content` gives a short title its natural width. The zero minimum lets a long title shrink to fit beside the count. The digits stay together, so the count keeps its full width.
 
+To center a question between unequal groups of buttons, let each outer column grow from the full width of its buttons. Keep the right row in place when Listen disappears. Only the button goes inside the condition.
+
+```contract
+component App:
+  state question = "Which of these did you mean?"
+  state showListen = true
+  view:
+    view width=320 display="grid" grid-template-columns="minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr)" align-items="center" gap=4:
+      row:
+        button "Archive" press=archive
+      text question white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      row justify-content="flex-end" gap=4:
+        if showListen:
+          button "Listen" press=listen
+        button "More" press=more
+  action archive:
+    question = "Archived"
+  action listen:
+    question = "Playing"
+  action more:
+    showListen = !showListen
+```
+
+The two `1fr` columns take equal widths while both groups fit. When one group needs more room, the question shifts toward the smaller group. Only when both groups reach their minimum widths does the middle column shrink.
+
+In a 320-point row where the groups need 60 and 100 points including gaps, a 100-point question starts at 110. A 150-point question starts at 70. A longer question gets up to 160 points before the ellipsis appears.
+
 For a scrolling list above a footer, set `display="grid" grid-template-rows="minmax(0, 1fr) max-content"` on the parent with a fixed height. Put `scroll min-height=0` and the footer directly inside it. The footer takes its natural height and the list gets the rest.
 
 ### Conditions and loops
 
 - `if`, `elif` and `else` show one branch.
 - `for x in xs key=k` repeats its block for each item. The key names each item, so a row keeps its own state when the list changes order. An `empty:` block after the loop shows when the list has no items.
-- `let` in a view names a value for the lines after it in the same block.
+- `let` in a view names a value for the lines after it in the same block. A component there can take it as a prop and read it in its requests, its tasks and the actions that its replies run, as in `let total = price * count` before `Order(total=total)`.
 - `match` shows the block for one case.
 - A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. A component with a `resource` of its own [needs a row instead](#start-a-component-again-for-each-record).
 
@@ -710,6 +738,25 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 - A child can have its own `state`, `derive` and `action`. Under a `for`, each row has its own copy, which stays with the row's key when the list changes order and goes away with the row.
 - To show one card at a time, write `Card(id=selected, title=title) key=selected`. Editing the title keeps the child's state and the deadline of a `mount` task. Changing `selected` starts the whole subtree afresh, even when you return to a previous card. Use a string, finite number or Boolean for the key.
 
+An action can pass a prop to another action in the same component. Each pad reads its own `gain`. Press the first button and its label changes to 6. The second stays at 0 until you press it, then shows 15.
+
+```contract
+component App:
+  view:
+    column:
+      Pad(gain=2, tag="left")
+      Pad(gain=5, tag="right")
+
+component Pad(gain: number, tag: string):
+  state n = 0
+  action move(v0: number):
+    n = v0
+  action run:
+    move(3 * gain)
+  view:
+    button `${n}` press=run testId=tag
+```
+
 ### provide and inject
 
 `provide` makes a value available to every component in the providing component's view, without a prop at each use. A component reads it with `inject` and its type. Repeat a list's maximum there, as in `rows: Row[50]`. With `rows: Row[]` the component's actions read a list without a limit, which [`lower-termination-bound`](../../@main/diag/REFERENCE.md#lower-termination-bound) warns about. The nearest providing component wins.
@@ -757,6 +804,58 @@ component Section(title: string):
       text(title, font-weight=700)
       children
 ```
+
+A layout can also scroll what it shows. Each use has its own rows and its own scroll position:
+
+```contract
+component App:
+  state messages = ["Hello", "Lunch?", "See you at two", "Running late"]
+  view:
+    column(gap=16):
+      Panel(title="Inbox"):
+        for message in messages key=message:
+          text(message, height=44)
+      Panel(title="Sent"):
+        text("On my way", height=44)
+
+component Panel(title: string):
+  slot
+  view:
+    column(gap=8):
+      text(title, font-weight=700)
+      list(height=120):
+        children
+```
+
+A web page holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. In iOS, macOS, Android, Linux and Windows builds, every use of a component that scrolls its `children` is a copy.
+
+### Let a disclosure decide when to show its body
+
+An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
+
+```contract
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    Details():
+      @content:
+        button("Add", press=add)
+        text(`Count ${count}`)
+
+component Details(@content: view):
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      button("Details", press=flip, aria-expanded=open)
+      if open:
+        @content
+```
+
+A wrapper can also put `@content` inside a named fill such as `@body:` on another component. Closing the disclosure removes the body. The count survives because it belongs to the caller.
 
 ### Let a group own the selection
 
@@ -832,7 +931,7 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. In an app without `tab` lines, every other route opens on top of the first route in the table, also when the app starts at its address. [To leave no way back](pitfalls.md#reset-still-shows-back), give the first route a guard. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - Two routes can match one address. The first in the table opens it, so write `newRecipe "/recipes/new"` before `recipe "/recipes/:name"`. See [overlapping routes](../../@main/web/REFERENCE.md#overlapping-routes) for the limits.
-- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`).
+- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`). Any other key, such as the name of a tab, has no effect there or on the root.
 - `when signedIn else redirect login` under a route shows it, and the routes indented under it, [only to signed-in people](sign-in.md#show-screens-only-to-signed-in-people).
 - Tab and a screen reader still reach a screen that you cover, for example with a lock drawn over the `outlet`. An `if` around the `outlet` resets the screens, and an element with `inert` cannot hold it, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
@@ -851,7 +950,7 @@ A router is a value. An action moves to another screen by assigning a new router
 | --- | --- |
 | `push(nav, location)` | Adds a screen unless its URL is already on top. `push(nav, path(...), result=action)` names the action that receives a choice from `back(nav, result=value)`. |
 | `back(nav)` | Removes the top screen if there is a screen below it. `back(nav, result=value)` can also [return a choice](navigation.md#return-a-choice-from-a-sheet) to the screen that opened it. |
-| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. At the root, the location must match the root route. |
+| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, the location must match the root route. |
 | `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. Without tabs, the first of them is the first route in the table. |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
@@ -1254,7 +1353,7 @@ component App:
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
-- On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the activity is signed in. Sign in again when the token expires.
+- On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the person is signed in. If the provider issued a refresh token, Android renews the access token at most once per request: before sending if the token has expired, or after a 401. After a 401 it asks for the picture once more if it gets a new token. Without a refresh token, sign in again when the access token expires or the activity is recreated.
 - On Windows and Linux, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These hosts refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
@@ -1468,7 +1567,7 @@ component App:
 
 When `date` moves to a neighbour, `selected` takes the answer that `near` holds for that day, in the same update. `current(selected)` is true at once. `pending(selected)` is also true, because `selected` still asks, and the new answer replaces the one it took. The day that was selected passes to `near` the same way.
 
-A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. Pass the account as an argument, as here, so that one account never shows the answer of another.
+A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. While a source in `dataActor` still sends values to a resource, no other resource starts from them. Pass the account as an argument, as here, so that one account never shows the answer of another.
 
 ### Load more pages
 
@@ -1602,7 +1701,7 @@ component DishRow(dish: Dish, busy: bool, problem: string, take: action(string))
 The clauses of a mutation go under it in this order: `queue` or `parallel`, `refreshes`, `then` and `on failed(e):`. The first line takes no `:`, and the actions of `on failed(e):` go on the lines below it, indented once more.
 
 - `refreshes items` asks the named resources again after a reply or a failure. It reaches only resources that the same component declares. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
-- `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. An action such as `action act(r: Reply):` receives that reply.
+- `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. A backend's refusal, such as "only the crew may do this", is also such a reply: `on failed` does not run, and no check warns you if no action reads it. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
 - A server that limits the bytes of a text refuses a longer one every time, so "Try again" does not help. `maxlength` counts UTF-16 code units, and one can take 3 bytes in UTF-8. Set `maxlength` to a third of the limit, or count the bytes of the text that you send.
@@ -1956,7 +2055,7 @@ component Note:
 - a narrow window or the person hides the page's pane of a [`split`](navigation.md)
 - another tab is selected
 
-A sheet leaves the page below it on screen, so the value stays true. In a browser, some sheets are drawn as whole pages and cover the page below: one that a person opens at its own address, every declared sheet of an [embedded app](../../@main/web/REFERENCE.md), and a `modal-on-compact` page in an app without a `split`. While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
+A sheet leaves the page below it on screen, so the value stays true. In a browser, some sheets are drawn as whole pages and cover the page below: one that a person opens at its own address and every declared sheet of an [embedded app](../../@main/web/REFERENCE.md). While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
 
 The visit goes on while the page is covered. Its state, scroll position and the tasks and requests without `visitVisible()` continue. When the page is back, an `every` task starts a new interval and does not make up for missed calls. A request asks when the page is first on screen, and asks again each time the page is back.
 
@@ -1969,11 +2068,30 @@ The visit goes on while the page is covered. Its state, scroll position and the 
 
 ### The date
 
-`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. The current time is `epochAtZero + performanceNow()`, also after the device has slept: where `performanceNow()` stood still, `epochAtZero` moves forward when the app is back.
+`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. Any component can declare it. On a route's screen or in a row of a `for`, write it without `when`. The current time is `epochAtZero + performanceNow()`, also after the device has slept: where `performanceNow()` stood still, `epochAtZero` moves forward when the app is back.
 
 `firstDayOfWeek` is the day that starts the person’s week, from 1 for Monday to 7 for Sunday, as in Temporal’s `dayOfWeek`. On iOS, macOS and Windows it follows the region and the person’s own choice in system settings. Android, Linux and the web follow `formatLocale` (7 in `en-US` and 1 in `de-DE`), and a browser that does not report week data gives 7. On Android 14 and later, `formatLocale` includes the person’s own choice.
 
-`formatLocale` is the locale for dates and numbers, such as `en-US`. On iOS, macOS and Android it includes `hc-h23` or `hc-h12` when the person chose 24- or 12-hour time and the locale has the other: `en-US-u-hc-h23` on a phone in the United States that is set to 24-hour time. Linux, Windows, the web and a macOS app with an account [collection](data.md) do not tell this choice.
+On iOS and macOS, an open account [collection](data.md) follows midnight, clock corrections, time zone changes and regional settings. The locale and first weekday change together. On iOS the scene also checks the settings when it becomes active.
+
+To keep a date selected as the week moves, store the date and derive the start of the week. January 5, 1970 was a Monday. Count days from that Monday and wrap the distance back to the first weekday into the range 0 to 6.
+
+```contract
+component App:
+  state selected = "2027-01-03"
+  resource time = exactTime()
+  derive days = calendarDiff("1970-01-05", selected, "days") ?? 0
+  derive back = ((days + 1 - time.firstDayOfWeek) % 7 + 7) % 7
+  derive start = calendarAdd(selected, -back, "days") ?? selected
+  view:
+    column:
+      text start testId="week"
+      text selected testId="selected"
+```
+
+With Sunday first, the week starts on January 3, 2027. Switching to Germany or choosing Monday in the US moves the start to December 28, 2026. Both cases leave January 3 selected.
+
+`formatLocale` is the locale for dates and numbers, such as `en-US`. On iOS, macOS, Android and Linux it includes `hc-h23` or `hc-h12` when the person chose 24- or 12-hour time and the locale has the other: `en-US-u-hc-h23` on a phone in the United States that is set to 24-hour time. On Linux the locale is that of `LC_TIME`, and the choice is GNOME’s time format setting. Windows and the web do not tell this choice.
 
 `direction` is `"rtl"` while the app shows a [strings table](#translated-text) of a language that reads right to left, and `"ltr"` otherwise. Rows and text alignment mirror without it. Read it for what the layout cannot turn, such as an arrow: `text (time.direction == "rtl" ? "←" : "→")`.
 
@@ -2055,13 +2173,13 @@ On iOS and macOS, apps with a [collection](data.md) follow the same list, both b
 
 The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app. An Android build with two or more tables also declares their languages, so Android 13 and later can offer them in the app’s language setting.
 
-Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS and Android, an explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
+Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS, Android and a GNOME desktop, a 12- or 24-hour choice that `exactTime().formatLocale` names still applies after you switch languages. Text saved in a state initializer keeps its original language.
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
-`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS and Android, times also follow the person’s 12- or 24-hour setting.
+`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS, Android and a GNOME desktop, times also follow the person’s 12- or 24-hour setting.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 

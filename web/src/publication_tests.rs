@@ -9,6 +9,22 @@ mod early_media;
 mod files;
 
 #[test]
+fn native_button_style_adds_no_fields_to_live_buttons() {
+    let source = r#"component App:
+  state picked = 0
+  action pick(i: number):
+    picked = i
+  view:
+    main:
+      for i in [0, 1] key=i:
+        button "Pick" press=pick(i) buttonStyle="filled" aria-pressed=(i == picked)
+"#;
+    let plain = source.replace(r#" buttonStyle="filled""#, "");
+    let build = |source| crate::expr_tests::build(source).unwrap();
+    assert_eq!(build(source), build(&plain));
+}
+
+#[test]
 fn appending_tab_keys_does_not_double_a_large_document() {
     let size = 256 * 1024;
     let mut html = vec![b'x'; size];
@@ -25,6 +41,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         grid: false,
         own_grid: false,
         own_groups: false,
+        group_keys: false,
     };
     crate::tab_keys::emit(&mut html, None, script, None);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());

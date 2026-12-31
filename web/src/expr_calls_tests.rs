@@ -82,6 +82,50 @@ fn runner_refusals_are_ordered_standard_calls() {
 }
 
 #[test]
+fn literal_search_still_spends_steps_through_the_first_match() {
+    let source = r#"component App:
+  state rows: number[] = []
+  state found = false
+  action check:
+    rows = rows.concat([1])
+    found = ["a", "金", "金"].includes("金")
+  view:
+    button press=check:
+      text (found ? "Found" : "Check")
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope {
+        turns: true,
+        ..Scope::default()
+    };
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert!(!body.contains("金"), "{body}");
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&plan, false, false)
+        .unwrap();
+    let limit = exact_plan::bytecode::MAX_LIST_STEPS;
+    let script = format!(
+        r#"{helpers}
+function check(n) {{
+  const s0 = Array(n);
+  let found;
+  function write(i, value) {{ if (i === 1) found = value }}
+  {body}
+  return found
+}}
+const assert = require('node:assert/strict');
+assert.equal(check({limit} - 3), true);
+assert.throws(() => check({limit} - 2), /IterationLimit/);
+"#
+    );
+    crate::tests::run_js(&script);
+}
+
+#[test]
 fn seeded_bounded_path_segment_elides_runtime_string_and_segment_checks() {
     let source = include_str!("../tests/workloads/routes.contract");
     let page = crate::expr_tests::build(source).unwrap();
@@ -135,6 +179,8 @@ fn seeded_straight_line_deferred_stores_keep_evaluation_and_write_order() {
 component App
   state count = 0
   state seen = 0
+  state marked = false
+  state tags: string[] = []
   action step
     let next = count + 1
     count = next
@@ -150,16 +196,29 @@ component App
     let next = count + 1
     count = next
     if was == 0
+      marked = true
       count = 2
+      tags = ["a", "b"]
+      tags = ["was", `${was}`]
+    seen = was
     nav = push(nav, path("item", `${next}`))
+  action short
+    let was = count
+    count = was + 1
+    if was == 0
+      marked = true
+    seen = was
+    nav = push(nav, path("item", `${was}`))
   view
     main
       button press=step
         text `${count}:${seen}`
       button press=sameSlot
         text "Same"
+      button press=short
+        text "Short"
       button press=branch
-        text "Branch"
+        text `Branch ${marked}`
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
@@ -173,14 +232,24 @@ component App
         "straight-line actions should emit deferred stores directly without $stores: {straight} / {same_slot}"
     );
     assert!(
-        branch.contains("const $stores=[];"),
-        "a branching action with deferred stores must keep the $stores list: {branch}"
+        branch.contains("$stores.push(2,true)") && !branch.contains("var $s"),
+        "queued writes must carry their inputs directly: {branch}"
+    );
+    let short = crate::expr::lower(&plan, plan.actions[3].body, &scope).unwrap();
+    assert!(
+        short.contains("for(const $store of $stores)$store();")
+            && !short.contains("$stores.push(2,true)"),
+        "a short branch keeps its closures: {short}"
+    );
+    assert!(
+        !branch.contains("=2;") && !branch.contains(r#"=["a","b"];"#),
+        "{branch}"
     );
     let probe = format!(
         r#"
 let s0 = 0, s1 = 0, nav = null;
 const log = [];
-const finite = v => v;
+const finite = v => v, $checkedList = v => v;
 const write = (slot, v) => {{ log.push(['w', slot, v]); if (slot === 0) s0 = v; if (slot === 1) s1 = v; }};
 const routeMove = (op, _live, url) => (log.push(['nav', op, url]), url);
 {straight}
@@ -197,9 +266,19 @@ const expectedSame = [['nav', 'push', '/items/1'], ['w', 0, 1], ['w', 0, 2]];
 if (JSON.stringify(log) !== JSON.stringify(expectedSame))
   throw Error('wrong same-slot write sequence: ' + JSON.stringify(log));
 s0 = 0; s1 = 0; nav = null; log.length = 0;
-{branch}
-if (s0 !== 2 || nav !== '/items/1')
-  throw Error('wrong branching result: ' + JSON.stringify({{ s0, nav, log }}));
+const choose = () => {{ {branch} }};
+choose();
+const chosen = [
+  ['nav', 'push', '/items/1'], ['w', 0, 1], ['w', 2, true], ['w', 0, 2],
+  ['w', 3, ['a','b']], ['w', 3, ['was','0']], ['w', 1, 0]
+];
+if (s0 !== 2 || nav !== '/items/1' || JSON.stringify(log) !== JSON.stringify(chosen))
+  throw Error('wrong branching order: ' + JSON.stringify({{ s0, nav, log }}));
+log.length = 0;
+choose();
+const skipped = [['nav', 'push', '/items/3'], ['w', 0, 3], ['w', 1, 2]];
+if (nav !== '/items/3' || JSON.stringify(log) !== JSON.stringify(skipped))
+  throw Error('wrong skipped branch: ' + JSON.stringify({{ nav, log }}));
 "#
     );
     crate::tests::run_js(&probe);
@@ -519,10 +598,10 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     // "Open" button and root container) while the repeated detail row does reference `items`.
     let routes_src = include_str!("../tests/workloads/routes.contract");
     let routes_page = crate::expr_tests::build(routes_src).unwrap();
-    // The button's function holds its literal caption and takes no environment.
+    // The literal caption does not require an environment lookup.
     let button = |caption: &str| {
         format!(
-            "(_,k){{return {{tag:'button',key:'n3'+k,attrs:{{role:\"button\",type:\"button\",\
+            "(items,k){{return {{tag:'button',key:'n3'+k,attrs:{{role:\"button\",type:\"button\",\
              'data-testid':\"open\",class:'e0'}},children:[{{tag:'div',key:'n4'+k,attrs:{{}},\
              text:\"{caption}\"}}],press:"
         )
@@ -540,8 +619,8 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "joined view function that never references `indices` should omit it"
     );
     assert!(
-        routes_page.contains("const items=env.at("),
-        "joined view function that references `items` must still bind it"
+        routes_page.contains("(items,k){return ") && !routes_page.contains("const items=env.at("),
+        "joined view functions should receive the row on a miss"
     );
     assert!(
         routes_page.contains(&button("Open")),
@@ -567,6 +646,10 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     assert!(
         indexed_page.contains("(items[1]===s0)?[kept("),
         "a short conditional can read the row without calling an arm function"
+    );
+    assert!(
+        !indexed_page.contains(".map((v,i)=>[v,i])") && indexed_page.contains("key(v,site,i)"),
+        "keyed rows receive their position from the list traversal"
     );
     assert!(
         indexed_page.contains(&button("Show items and indices")),
@@ -743,9 +826,15 @@ component Counter:
     let next = n + 1
     n = next
     seen = next + 1
+  action reset:
+    let saved = 999
+    n = 42
+    seen = saved
   view:
-    button press=step:
-      text `${n}:${seen}`
+    column:
+      button press=step:
+        text `${n}:${seen}`
+      button "Reset" press=reset
 "#,
     )
     .unwrap();
@@ -754,11 +843,13 @@ component Counter:
     scope.turns = true;
     scope.instances = true;
     let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    let reset = crate::expr::lower(&plan, plan.actions[1].body, &scope).unwrap();
     crate::tests::run_js(&format!(
         r#"const k = "row", routeLocal = () => ({{value: 4}}), finite = n => n;
 const writes = [], routeWrite = (slot, key, value) => writes.push([slot,key,value]);
 {body}
-if (JSON.stringify(writes) !== '[[0,"row",5],[1,"row",6]]') throw Error(writes);"#
+{reset}
+if (JSON.stringify(writes) !== '[[0,"row",5],[1,"row",6],[0,"row",42],[1,"row",999]]') throw Error(writes);"#
     ));
 }
 
@@ -786,8 +877,14 @@ fn counted_actions_share_one_list_loop_and_keep_their_own_budgets() {
       text `${total}:${kept}:${items.length}`
 "#;
     let page = crate::expr_tests::build(source).unwrap();
-    assert_eq!(page.matches("function $ae(").count(), 1);
-    assert_eq!(page.matches("$ae($step,").count(), 2);
+    assert_eq!(page.matches("function $map(").count(), 1);
+    assert_eq!(page.matches("$map($step,").count(), 4);
+    assert_eq!(page.matches("function $budget(").count(), 1);
+    assert_eq!(page.matches("const $step=$budget(").count(), 2);
+    // An action that nothing on the page runs does not count.
+    let unused = source.replace("      button \"Double\" press=double\n", "");
+    let page = crate::expr_tests::build(&unused).unwrap();
+    assert!(!page.contains("$budget("));
 
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
@@ -820,5 +917,164 @@ s0 = Array(16384).fill(1);
 expect(double, '', [[0, Array(32768).fill(2)]]);
 s0.push(1);
 expect(double, 'IterationLimit', []);"#
+    ));
+}
+
+#[test]
+fn one_counted_action_keeps_its_list_calls_inline() {
+    let source = r#"component App:
+  state items: number[] = [1, 2, 3, 4]
+  state top: number[] = []
+  state found = false
+  action add:
+    let next = items.concat([5]).slice(1)
+    items = next
+    found = next.includes(5)
+  action first:
+    top = items.slice(0, 2).map(x => x + 1)
+  action last:
+    let next = items.slice(2).filter(x => x > 1)
+    top = next
+    found = next.includes(3)
+  view:
+    column:
+      button "Add" press=add
+      button "First" press=first
+      button "Last" press=last
+      text `${items.length}:${top.length}:${found}`
+"#;
+    let page = crate::expr_tests::build(source).unwrap();
+    // Only `add` can lengthen a stored list, so only it counts its steps.
+    assert_eq!(page.matches("const $step=").count(), 1);
+    assert!(!page.contains("$budget"), "one action keeps its counter");
+}
+
+#[test]
+fn checked_reads_follow_the_selected_action_arm() {
+    let compiled = contract::compile(
+        r#"component App:
+  state first = true
+  state code = "A"
+  state result = ""
+  derive label = code + "!"
+  action show:
+    if first
+      if label != ""
+        result = label
+    else
+      result = label
+    result = label
+  view:
+    button press=show:
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"for (const s0 of [false,true]) {{
+  let reads=0;
+  const results=[], d0=()=>++reads===1?"A!":"B!", write=(_,v)=>results.push(v);
+  {body}
+  if (reads!==2 || results.join()!=="A!,B!") throw Error([s0,reads,results]);
+}}"#
+    ));
+}
+
+/// A temporary of a checked read stands only where its own arm or callback has run.
+#[test]
+fn a_checked_read_outside_an_arm_or_a_callback_reads_again() {
+    let compiled = contract::compile(
+        r#"component App:
+  state first = true
+  state code = "A"
+  state result = ""
+  state items: number[] = []
+  state names: string[] = []
+  derive label = code + "!"
+  action join:
+    result = (first ? label : "") + label
+  action list:
+    names = items.map(i => `${i}${label}`)
+    result = label
+  view:
+    column:
+      button press=join:
+        text result
+      button press=list:
+        text `${names.length}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let [join, list] =
+        [0, 1].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, true).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+const run=(s0,s3,action)=>{{
+  let reads=0;
+  const results={{}}, d0=()=>++reads===1?"A!":"B!", write=(slot,v)=>results[slot]=v;
+  action(s0,s3,d0,write);
+  return JSON.stringify(results);
+}};
+const join=(s0,s3,d0,write)=>{{ {join} }}, list=(s0,s3,d0,write)=>{{ {list} }};
+const got=[run(true,[],join),run(false,[],join),run(true,[],list)];
+if (got.join(" ")!=='{{"2":"A!B!"}} {{"2":"A!"}} {{"2":"A!","4":[]}}') throw Error(got.join(" "));"#
+    ));
+}
+
+/// The shared body can change what the derive reads. Up to the call one check serves every read.
+#[test]
+fn a_checked_read_after_a_shared_action_reads_again() {
+    let steps = (1..=15)
+        .map(|i| format!("    let v{i} = v{} + 1\n", i - 1))
+        .collect::<String>();
+    let compiled = contract::compile(&format!(
+        r#"component App:
+  state count = 1
+  state code = "A"
+  state before = ""
+  state after = ""
+  derive label = code + "!"
+  action add(v0: number):
+{steps}    if count > 0:
+      count = v15
+  action both:
+    before = label + label
+    add(1)
+    after = label + label
+  view:
+    column:
+      button press=both:
+        text `${{before}}${{after}}`
+      button press=add(2):
+        text `${{count}}`
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[1].body, &scope).unwrap();
+    assert!(body.contains("_a0("), "{body}");
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, true).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+let reads=0;
+const results={{}}, k=null, d0=()=>++reads===1?"A!":"B!", _a0=()=>{{}}, write=(slot,v)=>results[slot]=v;
+{body}
+const got=JSON.stringify([reads,results]);
+if (got!=='[2,{{"2":"A!A!","3":"B!B!"}}]') throw Error(got);"#
     ));
 }

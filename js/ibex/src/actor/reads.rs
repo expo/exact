@@ -3,6 +3,9 @@
 use super::*;
 use ibex_vm::object::get_prop_result;
 
+/// An iterator that always has another value cannot keep the other calls waiting for ever.
+pub(super) const PULLS_BEFORE_REPLY: usize = 64;
+
 pub enum ActorRead {
     Open,
     Value(Vec<u8>),
@@ -20,6 +23,13 @@ impl IbexActorRuntime {
         std::mem::take(&mut self.reads)
     }
 
+    pub(super) fn awaits_pull(&self) -> bool {
+        self.realm.as_ref().is_some_and(|realm| {
+            let mut readers = realm.pending.iter().filter_map(|call| call.reader.as_ref());
+            readers.any(|reader| !reader.waiting)
+        })
+    }
+
     /// The owner accepted the previous value or revoked the ticket.
     pub fn resume_read(&mut self, ticket: &ActorTicket, cancel: bool) {
         let Some(realm) = &self.realm else { return };
@@ -30,6 +40,7 @@ impl IbexActorRuntime {
             if cancel {
                 self.run_local(Input::Cancel(i));
             } else if !reader.waiting {
+                self.pulls += usize::from(!self.replies.is_empty());
                 self.run_local(Input::Read(i));
             }
         }
@@ -133,7 +144,8 @@ impl Turn<'_> {
             self.vm.roots.handles[slot] = value;
         });
         self.drain(value)?;
-        let bytes = self.encode(slot, source, shape, rows)?;
+        let bytes = self.encode(slot, source, shape, rows);
+        let bytes = self.screened(bytes)?;
         self.vm.roots.handles[slot] = JsValue::UNDEFINED;
         reader.answered = true;
         reader.waiting = false;

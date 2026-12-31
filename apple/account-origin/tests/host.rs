@@ -24,8 +24,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../../tool/src/build/origin_records.rs"]
+mod origin_records;
+#[path = "../../tool/tests/support/own_simulator.rs"]
+mod own_simulator;
 mod protocol;
 mod scenes;
+#[path = "../../tool/src/build/wall_clock.rs"]
+mod wall_clock;
 
 const HARNESS: &str = r#"
 import Foundation
@@ -680,17 +686,27 @@ final class SessionView: UIView {
   init(frame: CGRect, identity: UInt64, openAtCreation: Bool) { super.init(frame: frame) }
   required init?(coder: NSCoder) { nil }
   func resize(_ frame: CGRect) -> Bool { true }
-  func open(_ location: String, launching: Bool = false) {}
-  func take() {}
-  func dispose() {}
+  var restored: NSUserActivity?
+  func open(_ location: String, launching: Bool = false, restoring: NSUserActivity? = nil) {
+    restored = restoring
+  }
+  func exportWindowRestorationActivity() -> NSUserActivity? { nil }
+  var updates = 0
+  func take() { updates += 1 }
+  func refuse(_ why: String) { fatalError(why) }
+  func sessionError() -> String { "clock refused" }
+  func dispose() { session = nil }
 }
-func sceneLocation(_: ScreenController, _ url: String, _: Int) -> String? { url }
+func sceneLocation(_: ScreenController, _ url: String, _ count: Int) -> String? {
+  count > 1 || url.hasPrefix("callback:") ? nil : url
+}
 func applyWindowAccent(_: UIWindow) {}
 class ScreenController: UIViewController {
   var location = "exact3:///"
   var sessions: [SessionView] = []
   func openSessions(in area: CGRect) {}
 }
+func enableListPlacement(_: UnsafeMutableRawPointer) {}
 func attachRangeReader(_ view: SessionView, _ session: UnsafeMutableRawPointer) {}
 func measureText(
   _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
@@ -729,13 +745,17 @@ fn typecheck(links: &str) -> Result<(), String> {
         path
     };
     let read = |file: &str| std::fs::read_to_string(manifest().join("swift").join(file)).unwrap();
-    let header = [
+    let mut header = [
         "include/exact_apple_account_origin.h",
         "include/exact_apple_account_windows.h",
         "../auth/include/exact_apple_auth.h",
     ]
     .map(|file| format!("#include \"{}\"\n", manifest().join(file).display()))
     .concat();
+    let mut records = String::new();
+    if !links.is_empty() {
+        origin_records::bind("exact_account_view_", &mut header, &mut records);
+    }
     let header = write("Bridge.h", &header);
     let scene = include_str!("../../page/AccountPage.swift");
     let sheet = if links.is_empty() {
@@ -744,9 +764,9 @@ fn typecheck(links: &str) -> Result<(), String> {
         read("Browser.swift")
     };
     let hooks = read("Hooks.swift") + &sheet;
-    let registry = format!("import UIKit\n{auth}\n{hooks}{scene}{links}");
+    let registry = format!("import UIKit\n{auth}\n{hooks}{scene}{links}{records}");
     assert_eq!(registry.matches("import UIKit").count(), 1);
-    let sources = [
+    let mut sources = vec![
         write("App.swift", APP),
         write("Links.swift", &registry),
         write("AccountOriginHost.swift", &read("AccountOriginHost.swift")),
@@ -758,6 +778,9 @@ fn typecheck(links: &str) -> Result<(), String> {
         manifest().join("swift/AccountScenes.swift"),
         manifest().join("../auth/swift/AuthHost.swift"),
     ];
+    if !links.is_empty() {
+        sources.push(manifest().join("../restoration/OriginRecord.swift"));
+    }
     let cache = manifest().join("../../target/swift-cache");
     let run = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "swiftc", "-typecheck"])
@@ -786,6 +809,65 @@ fn the_scene_controller_and_hooks_typecheck_for_the_simulator() {
     let origin = delivery().replace("_ startup: NSObject", "_ startup: OriginStartup");
     let refused = typecheck(&origin).unwrap_err();
     assert!(refused.contains("OriginStartup"), "{refused}");
+}
+
+#[test]
+#[ignore = "runs the returning account scene on a simulator"]
+fn a_returning_scene_waits_for_its_account_and_consumes_the_activity_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let links = dir.path().join("Links.swift");
+    let mut swift = APP.to_owned();
+    origin_records::bind("exact_account_view_", &mut String::new(), &mut swift);
+    wall_clock::ios_account(&mut String::new(), &mut swift, true);
+    std::fs::write(&links, swift).unwrap();
+    let source = include_str!("../swift/AccountOriginStartup.swift");
+    let early = source.replace("waitingForLogin(session) ? nil : ", "");
+    assert_ne!(early, source);
+    let programs = [("Restore", source), ("Early", &early)].map(|(name, text)| {
+        let startup = dir.path().join("Startup.swift");
+        std::fs::write(&startup, text).unwrap();
+        let program = dir.path().join(name);
+        swiftc(
+            dir.path(),
+            &[
+                "--sdk",
+                "iphonesimulator",
+                "swiftc",
+                "-parse-as-library",
+                "-target",
+                "arm64-apple-ios16.0-simulator",
+            ],
+            &[
+                links.clone(),
+                startup,
+                manifest().join("tests/scenes/Restore.swift"),
+                manifest().join("swift/AccountOriginHost.swift"),
+                manifest().join("../restoration/OriginRecord.swift"),
+            ],
+            &["-o", program.to_str().unwrap()],
+        );
+        program
+    });
+    let Some(sim) = own_simulator::create(Path::new("xcrun"), "iPhone 18 Pro") else {
+        eprintln!("No iOS runtime. Only compiled the returning scene.");
+        return;
+    };
+    for (program, expected) in programs.iter().zip([0, 3]) {
+        let run = Command::new("xcrun")
+            .args(["simctl", "spawn", &sim.udid])
+            .arg(program)
+            .output()
+            .unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(expected),
+            "{program:?}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        if expected == 0 {
+            assert!(String::from_utf8_lossy(&run.stdout).contains("Account scene restored"));
+        }
+    }
 }
 
 #[test]
@@ -822,4 +904,97 @@ fn password_sheet_clears_both_fields_and_closes_with_the_view() {
         .unwrap();
     assert!(status.success());
     assert!(Command::new(program).status().unwrap().success());
+}
+
+#[cfg(feature = "account-actor")]
+use exact_apple_account_origin::{Answer, Request, SendDone};
+#[cfg(feature = "account-actor")]
+#[path = "../src/route.rs"]
+mod route;
+
+#[cfg(feature = "account-actor")]
+#[test]
+#[ignore = "compiles the Swift relay and receives a TLS handshake on loopback"]
+fn actor_https_connects_to_the_admitted_peer_with_the_original_name() {
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let harness = dir.path().join("Harness.swift");
+    let main = dir.path().join("main.swift");
+    std::fs::write(&harness, HARNESS).unwrap();
+    std::fs::write(
+        &main,
+        r#"
+import Foundation
+@_cdecl("exact_account_origin_proxy")
+func proxy(_ done: UnsafeRawPointer?) -> UInt16 { UInt16(CommandLine.arguments[2])! }
+
+let host = AccountOriginHost(entries: entries, planPath: { "/plan" }, environment: [:],
+  protectedData: Notification.Name("protected"), becameActive: Notification.Name("active"))
+host.begin()
+let result = send("GET", CommandLine.arguments[1], [])
+print(result)
+host.carrier.close()
+let closed = send("GET", CommandLine.arguments[1], [])
+precondition(closed.count == 1 && closed[0].contains("session closed"))
+heard!.release!(heard!.context)
+"#,
+    )
+    .unwrap();
+    let program = dir.path().join("relay");
+    swiftc(
+        dir.path(),
+        &["swiftc"],
+        &[
+            manifest().join("swift/AccountOriginHost.swift"),
+            manifest().join("swift/ActorHTTP.swift"),
+            harness,
+            main,
+        ],
+        &["-o", program.to_str().unwrap()],
+    );
+    let target = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = target.local_addr().unwrap();
+    let request = Request {
+        id: 1,
+        picture: None,
+        peer: Some(peer),
+        method: "GET".into(),
+        url: "https://account.invalid/api/me".into(),
+        headers: vec![],
+        body: vec![],
+    };
+    let (request, done, port) = route::pin(request, Box::new(|_| {})).unwrap();
+    assert_ne!(port, 0);
+    let hello = std::thread::spawn(move || {
+        let (mut socket, _) = target.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut record = [0; 5];
+        socket.read_exact(&mut record)?;
+        assert_eq!(record[0], 22);
+        let mut body = vec![0; u16::from_be_bytes([record[3], record[4]]) as usize];
+        socket.read_exact(&mut body)?;
+        Ok::<_, std::io::Error>(body)
+    });
+    let run = Command::new(program)
+        .arg(request.url)
+        .arg(port.to_string())
+        .output()
+        .unwrap();
+    drop(done);
+    // Release accept if the session never reached the pinned address.
+    drop(TcpStream::connect(peer));
+    let name = b"account.invalid";
+    let body = hello
+        .join()
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{e}: {run:?}"));
+    assert!(
+        run.status.success() && body.windows(name.len()).any(|w| w == name),
+        "{run:?}"
+    );
 }

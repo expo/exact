@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 exact-grants = { path = "../../grants" }
+exact-library-build = { path = "../../app-library/build" }
 exact-js-admit = { path = "../../js/admit" }
 exact-op = { path = "../../cli/op" }
 contract = { path = "../../contract/cli" }

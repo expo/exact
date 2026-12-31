@@ -23,6 +23,7 @@ fn model_material( | 3d/src/model.wgsl 3d/src/model_draw.rs
 fn model_texel( | 3d/src/model_sampling.wgsl
 let mip_s = | 3d/src/models.rs
 fn animated_deform( | 3d/src/animate.wgsl 3d/src/animate_draw.rs
+fn morph_vertex( | 3d/src/morph.wgsl 3d/src/morph_layer.rs
 fn socket_row( | 3d/src/sockets.wgsl 3d/src/socket_draw.rs
 let detail = surface(surface_input | 3d/src/surface.wgsl 3d/src/surface.rs
 struct SurfaceInput { | 3d/src/surface_types.wgsl

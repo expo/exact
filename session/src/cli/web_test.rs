@@ -181,6 +181,7 @@ fn unsupported(source: &str, step: &Step) -> Error {
             | Step::Prefer { .. }
             | Step::AnswerSocket { .. }
             | Step::ExpectSocket { .. }
+            | Step::ExpectSound { .. }
     ) {
         why.push_str(". Run this test with `exact test` without a host, from a file of its own that `exact test web` does not name.");
     }
@@ -1202,16 +1203,13 @@ impl<'a> Action<'a> {
                         .screenshots
                         .get(name)
                         .ok_or_else(|| Incomplete(format!("no screenshot named {name:?}")))?;
-                    if let Some(byte) = saved
-                        .iter()
-                        .zip(pixels)
-                        .position(|(a, b)| a.abs_diff(b) > tolerance)
-                    {
-                        let pixel = byte / 4;
-                        let (x, y) = (pixel % width as usize, pixel / width as usize);
-                        return Err(Failed(format!(
-                            "screenshot {id:?} differs from {name:?} at crop pixel ({x}, {y}) by more than {tolerance}"
-                        )));
+                    if let Some(why) = expect::screenshot(
+                        (id, name, tolerance),
+                        (saved, &pixels),
+                        (width as usize, 4),
+                        (width, height),
+                    ) {
+                        return Err(Failed(why));
                     }
                 } else {
                     remembered.screenshots.insert(name, pixels);
@@ -1275,12 +1273,17 @@ impl Case<'_> {
                     name_source(range, root, app, self.source);
                 }
                 findings.append(&mut found);
-                Err(if platform == "web" {
-                    "the web build refused the app, so no page opened"
+                let name = match platform {
+                    "ios" => "iOS",
+                    "windows" => "Windows",
+                    other => other,
+                };
+                let suffix = if platform == "web" {
+                    ", so no page opened"
                 } else {
-                    "the iOS build refused the app"
-                }
-                .into())
+                    ""
+                };
+                Err(format!("the {name} build refused the app{suffix}"))
             }
         }
     }

@@ -58,7 +58,10 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),
     ("--has-field-sizing", link::plan_uses_growing_textarea),
+    ("--has-file-drops", features::needs_file_drops),
+    ("--has-file-folders", features::folder_input),
     ("--has-file-input", features::needs_file_picker),
+    ("--has-focus-groups", link::plan_uses_focus_groups),
     ("--has-focus-pairs", link::plan_uses_focus_pairs),
     ("--has-focus-stops", features::has_focus_stops),
     ("--has-font-typography", link::plan_uses_android_typography),
@@ -86,7 +89,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-inline-controls", link::plan_uses_inline_controls),
     ("--has-interest", features::interest_hints),
     ("--has-invokers", native_tables::uses_invokers),
-    ("--has-key-routes", features::routes_keys),
+    ("--has-key-routes", link::android_key_routes),
     ("--has-key-shortcuts", features::key_shortcuts),
     ("--has-keyboard-dismissal", features::keyboard_dismissal),
     ("--has-keyframes", link::plan_uses_entry_keyframes),
@@ -98,6 +101,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
     ("--has-list-strip", features::lists::uses_strip),
+    ("--has-list-transitions", |plan| {
+        link::plan_uses_box_lists(plan) && features::presentation::uses_list_transition(plan)
+    }),
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
@@ -131,7 +137,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-point-reads", exact_core_plan::reads_points),
-    ("--has-pointer-events", features::pointer_events),
+    ("--has-pointer-events", link::android_pointer_events),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();
         resources.any(|row| features::reads_pointers(plan, &row))
@@ -187,6 +193,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),
     ("--has-selection-events", features::selection_events),
+    ("--has-set-range-text", link::plan_uses_set_range_text),
     ("--has-set-scheme", link::plan_uses_set_scheme),
     ("--has-share", features::share_required),
     ("--has-shared-elements", features::shared_elements),
@@ -231,13 +238,15 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video-part", |plan| {
         native_tables::video_parts(plan).next().is_some()
     }),
-    ("--has-video-picture", native_tables::drives_picture),
+    ("--has-video-picture", native_tables::android_picture),
     ("--has-video-policy", |plan| {
         plan.bindings
             .iter()
             .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
     }),
     ("--has-video-poster", native_tables::video_poster),
+    ("--has-video-start", native_tables::video_start),
+    ("--has-visibility", link::canvas_visibility),
     ("--has-wakelock", features::wakelock_required),
     ("--has-wall-clock", link::plan_uses_android_wall_clock),
     ("--has-window-requests", features::window_requests_required),

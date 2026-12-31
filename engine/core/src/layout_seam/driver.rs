@@ -321,13 +321,13 @@ pub struct ScrollBounds {
 impl super::LayoutRow {
     pub(super) fn edge_flags(&self, style: &ComputedStyle) -> u8 {
         use crate::style_ir::{StylePropId, StyleValue};
-        let present = matches!(
-            self.interior.as_deref(),
-            Some([super::LayoutInterior::Scroll(_)])
-        );
-        let mut flags = u8::from(present) << 1;
+        let bounds = match self.interior.as_deref() {
+            Some([super::LayoutInterior::Scroll(bounds)]) => Some(*bounds),
+            _ => None,
+        };
+        let mut flags = u8::from(bounds.is_some()) << 1;
         if self.kind.is_scroll() {
-            if style.horizontal_scroll() {
+            if style.report_across(bounds.map_or((0., 0.), ScrollBounds::travel)) {
                 flags |= super::HORIZONTAL_SCROLL;
             }
             if let Some(StyleValue::Keyword(width)) = style.extension(StylePropId::SCROLLBAR_WIDTH)
@@ -411,8 +411,8 @@ pub enum LayoutInterior {
     FieldInsets([i32; 4]),
 }
 
-/// The baseline, 1 point above its box, of a text whose host was not asked for one, and of a box
-/// that takes its baseline from such a text. `LayoutDriver::text_baseline` asks.
+/// The baseline, 1 point above its box, of a box that holds boxes, and of a text whose host was not
+/// asked for one. `LayoutDriver::text_baseline` asks.
 pub const BASELINE_NOT_KNOWN: i32 = -64;
 
 /// One node's settled geometry emitted by `LayoutDriver::flush` when it changed.

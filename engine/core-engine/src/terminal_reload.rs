@@ -144,6 +144,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             &canonical,
             0.,
             split_geom,
+            self.host.facts.as_deref().cloned(),
             carry,
         )?;
         let Some((canonical, entries)) =
@@ -164,6 +165,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
         self.session = Some(session);
+        #[cfg(not(exact_core_no_std))]
+        self.calls.clear_decoder();
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
             self.drag_owner = Some(drag::Owner::default());

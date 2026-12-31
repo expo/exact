@@ -1,6 +1,6 @@
 import UIKit
 
-final class InsetSearchTextField: UISearchTextField, PaddedField {
+class InsetSearchTextField: UISearchTextField, PaddedField {
   var contentInsets = UIEdgeInsets.zero
   private var insetting = false
 

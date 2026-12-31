@@ -94,7 +94,7 @@ For a badge pinned to a picture or two overlapping items that both set the size,
 This reference covers:
 
 - [Height drags and springs](#height-drags-and-springs): resize an element by dragging, and settle it.
-- [Build output](#build-output): deploying, the build report and source maps.
+- [Build output](#build-output): build flags, deploying, the build report and source maps.
 - [Refusals](#refusals): each `web.*` diagnostic and its fix.
 - [Lists and regions](#lists-and-regions): grouped lists, live rows and the script a page ships.
 - [Routes and URLs](#routes-and-urls): escaped and overlapping paths, URL snapshots and history.
@@ -165,6 +165,63 @@ contact takes over the height currently shown. A later write to the bound height
 restarts the settle from the displayed height with zero velocity. [CSS Transitions Level 1](https://www.w3.org/TR/css-transitions-1/), [CSS Easing Level 2](https://www.w3.org/TR/css-easing-2/#the-linear-easing-function), [Web Animations Level 1](https://www.w3.org/TR/web-animations-1/)
 
 ## Build output
+
+### Build flags
+
+Each flag can appear at most once, and option values cannot start with `-`.
+Builds without `--dev` are already release builds, so `--release` is refused.
+
+| Flag | Default / requirement | What it does |
+| --- | --- | --- |
+| `--out <dir>` | Required | Output directory. Must be new or written by an earlier build of the same app. |
+| `--dev` | Off (release by default) | Builds a development site and writes `provenance.json`. |
+| `--json` | Off | Prints the JSON operation envelope and measures each file's exact Brotli size in `result.files`. |
+| `--closure` | Off | With `--json`, adds `result.closure`, which says where the build settled each handler, binding, property, style, resource and slot: `build`, `markup` or `script`. |
+| `--map` | Requires `--json` | Includes private TypeScript source maps in `result.app_source_maps` without changing published files. |
+| `--previous <dir>` | None | Compares against an earlier build from the same app and toolchain revision, records changed inputs, and refuses to drop a URL that `pages=` listed before unless a literal route or a `redirect` covers it (`web.url-continuity`). |
+| `--fragment <id>` | Incompatible with `--embed`, `--agent-manifest`, `--test-hooks` | Emits an HTML fragment for an existing element with `id="<id>"`, omitting the document shell. |
+| `--embed` | Incompatible with `--fragment`, `--agent-manifest`, `--test-hooks` | Emits a self-contained ES module (`index.js` and hashed assets) exporting `mount(host, opts)`. |
+| `--history <document\|memory\|hash>` | `document` standalone; `memory` with `--embed` | Selects the browser history adapter. `memory` and `hash` require `--embed`. |
+| `--element <tag-name>` | Requires `--embed` | Registers a custom element (`customElements.define`) that calls `mount()` on connect and `destroy()` on disconnect. |
+| `--agent-manifest` | Incompatible with `--fragment`, `--embed`, `--test-hooks` | Writes the public web agent manifest to `.well-known/exact-agent.json`. |
+| `--test-hooks` | Requires `--dev`; incompatible with `--fragment`, `--embed`, `--agent-manifest` | Exposes `globalThis.__exactTest` and `globalThis.__exactSourceCall` for browser tests. |
+
+To embed an app as an ES module inside another page, pass `--embed`:
+
+```sh
+exact --static-web build apps/hello --out target/site/embed --embed --history hash --element x-hello
+```
+
+`--embed` writes `index.js` and hashed assets. Its exported `mount(host, opts)`
+returns `{ destroy, navigate, url }`. It accepts these options:
+
+- `initialUrl` is the first URL, `'/'` by default. With `--history hash`, a
+  route already in `location.hash` wins. With `--history document`, the app
+  opens the page's own address and ignores this option.
+- `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
+  the app mounts in the page's own DOM, with styles under `@scope` and a prefix
+  on each ID.
+- `storageKey` separates the saved column widths of a `split` from those of
+  other mounts of the same app.
+- `signal` is an `AbortSignal` that ends the mount.
+
+A click on a link to a path of the app first dispatches `exact-navigate` on
+`host`, with the path in `detail.url`. Call `preventDefault()` on that event to
+handle the link yourself.
+
+`--history` and `--element` change how the module works:
+
+- `--history memory` (the default with `--embed`) keeps an isolated in-memory
+  history stack and never touches `window.history`, `location`, or host
+  scrolling. `--history hash` routes through `location.hash` and allows one
+  active hash mount per window. `--history document` shares `window.history`
+  and `window.navigation`. Standalone builds accept only `document`.
+- `--element <tag-name>` registers a custom element wrapping `mount()`. It
+  reads `initial-url`, `shadow` (`"false"` disables ShadowRoot), and
+  `storage-key` attributes, and exposes `navigate(url)` and `url`. `<tag-name>`
+  must be a valid HTML custom element name: at least three characters, starting
+  with a lowercase ASCII letter, containing `-`, using only lowercase ASCII
+  letters, digits, `-`, `.`, or `_`, and not a reserved SVG or MathML name.
 
 ### Deployment
 
@@ -335,7 +392,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. Resources that refresh or take runtime arguments need a runtime carrier, as do app mutations. |
 | `web.rust-bake-tool` | Build `exact-web-bake` beside `exact` (`cargo build --release -p exact-web-bake`) or point `EXACT_WEB_BAKE` at it. A release installs it as the `web-bake` part when the app selects a Rust source for publication. |
 | `web.rust-bake-protocol` | Check the reported failure in the exchange with `exact-web-bake`, such as a missing or malformed reply. |
-| `web.rust-bake-dispatch` | Declare the data source once with an unconditional `exact_logic_abi::export!` that names the data type's unit constructor. Define the type in the app's Cargo package or a direct path dependency inside the app. The query must match on the source name and return a plan value. A snapshot needs a stateless export in `rust/src/lib.rs` that reads no external input. |
+| `web.rust-bake-dispatch` | Declare the data source once with an unconditional `exact_logic_abi::export!` that names the data type's unit constructor. Define the type in the app's Cargo package or a direct path dependency inside the app. The query must match on the source name and return a plan value. Keep the Rust that it uses in the file that defines the type, because no other file of the crate is compiled. A snapshot needs a stateless export in `rust/src/lib.rs` that reads no external input. |
 | `web.rust-bake-build` | Fix the reported error building the generated Wasm crate. |
 | `web.rust-bake-wasm` | The compiled data module must be valid WebAssembly of at most 16 MiB. |
 | `web.rust-bake-imports` | The compiled data module must import nothing. The message names its imports. |
@@ -351,7 +408,9 @@ no entries. If no modules qualify, the table is empty.
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
 | `web.repeated-sheet` (warning) | The route line already declares this sheet. Remove `navigationPresentation` or `navigationDetent` from the outer element, as the message says. |
-| `web.canvas-keyboard` (warning) | A phone browser opens its keyboard only for a field, so a `canvas` with `inputMode` gets keys from a hardware keyboard alone. Add an `input` for typing on a phone. |
+| `web.canvas-keyboard` (warning) | A phone browser opens its keyboard only for a field, so this `canvas` gets keys from a hardware keyboard alone. Add an `input` for typing on a phone. A canvas under `surfaces` in `app.json` can have `inputmode="text"`, which gives it a [hidden field](../contract/reference/docs/recipes/gpu-module.md#write-japanese-chinese-and-accents). |
+| `web.button-style-ignored` (warning) | A condition chooses a `buttonStyle`, and a browser draws every style as the same plain button. For the web, write the button without `buttonStyle` and set its `background-color` and `color` for each state. See [buttons](../docs/site/pages/controls.md#buttons). |
+| `web.shake-off` (warning) | A game takes a shake, but the app lacks the `device.motion` grant, so the page's `Permissions-Policy` turns motion off. Add `"device.motion purpose.motion"` to `grants` in `app.json`. See [shakes](../game/guide/WEB.md#ask-from-an-app-written-in-contract). |
 | `web.motion-ignored` (warning) | The browser skips an exit when it cannot copy the element faithfully, and moves a `dialog` or a popover immediately. The warning identifies the declaration. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
@@ -428,8 +487,8 @@ would need to follow a changing or percentage bottom inset.
 
 Release includes baked Markdown row data only in documents that can mount the reader, and development ships the plan's reader data once in each document.
 
-Reader documents block workers by default. An app that declares `app-sources`
-can set `web_source_worker` to a module name such as `sqlite.mjs`. The
+Reader documents block workers by default. A live Markdown reader or client
+shell that declares `app-sources` can set `web_source_worker` to a module name such as `sqlite.mjs`. The
 publisher checks that `modules/web` supplies the named file. The recorded
 policy then allows workers from the same origin. If a `local/*` module imports
 [`moduleURL`](../modules/AUTHORING.md#build-a-widget), the policy of every document
@@ -1222,9 +1281,15 @@ Offsets, box dimensions, flex basis, flex factors and scale can also read
 continuous numbers. Each number must be finite. Offsets and scale allow
 negative values. Sizes and flex factors must be nonnegative.
 
+A component that a page calls more than once can also use a numeric prop in
+any other style that takes a number, such as `opacity`, `letter-spacing` or
+`border-top-width`. The page writes the number as it writes the literal, and
+keeps the last valid style at a number that the literal refuses, such as a
+fraction for `z-index`.
+
 A line height must be nonnegative. Use `line-height=n` to multiply the font
-size by `n`, or `` line-height=`${n}px` `` for a length. Write `aspect-ratio=n`
-for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
+size by `n`, or a unit for a length, as in `` line-height=`${n}px` ``. Write
+`aspect-ratio=n` for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
 terms. A transform origin takes one or two signed pixel lengths, as in
 `` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
 be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative. A `line-clamp`
@@ -1238,7 +1303,8 @@ function that returns `` `${round(progress)}%` ``. The page checks the number
 before applying the unit.
 
 In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies a complete
-number before `px` or `%`, or a unitless factor or divisor. For example,
+number before `%` or a length unit such as `px`, `rem` or `vw`, or a unitless
+factor or divisor. For example,
 `` width=`calc(${span} * (100% - ${gap}px) / ${columns})` `` sizes a grid
 item and `` left=`calc(${at}% - 2px)` `` positions a slider thumb.
 

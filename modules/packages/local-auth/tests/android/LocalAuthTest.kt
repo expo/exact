@@ -34,9 +34,14 @@ private class Asking(val android: Activity = Activity()) {
         })
     }
 
-    fun ask(reason: String = "Show your recovery phrase", secret: String? = null) = call("authenticate", Answer().run {
+    fun ask(
+        reason: String = "Show your recovery phrase",
+        secret: String? = null,
+        hold: String? = null,
+    ) = call("authenticate", Answer().run {
         list(listOf(reason), 1) {
-            record(2) {
+            record(3) {
+                option(hold, ::text)
                 text(it)
                 option(secret) { name -> text(name) }
             }
@@ -92,6 +97,10 @@ fun main() {
         check(refused.answer!!.isFailure && refused.android.prompts.isEmpty()) { "accepted a bad reason" }
     }
     // The Android store keeps no name behind a presence policy, so no prompt unlocks one.
+    val held = Asking().ask(hold = "foreground")
+    check(held.answer!!.exceptionOrNull()?.message?.contains("hold") == true && held.android.prompts.isEmpty()) {
+        "expected a hold refusal before the prompt"
+    }
     val kept = Asking().ask(secret = "vault.key")
     check(kept.answer!!.isFailure && kept.android.prompts.isEmpty()) { "unlocked a kept name" }
 

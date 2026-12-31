@@ -172,12 +172,17 @@ pub struct PresenterRefusal {
 pub fn check_android_commands(
     plan: &Plan,
     fields: bool,
+    replacements: bool,
     reveals: bool,
     captures: bool,
 ) -> Result<(), &'static str> {
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
         check = match (name, arity) {
+            ("setRangeText", _) if fields && replacements => Ok(()),
+            ("setRangeText", _) => {
+                Err("setRangeText requires --cfg exact_field_commands --cfg exact_set_range_text")
+            }
             ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange" | "format", _) if fields => Ok(()),
             ("focus" | "selectText" | "blur" | "setSelectionRange" | "format", _) => {
                 Err("Use focus(id), selectText(id), blur(), blur(id), setSelectionRange(id, start, end) or format(id, command) with --cfg exact_field_commands")
@@ -201,7 +206,7 @@ pub fn check_android_commands(
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRefusal> {
     use exact_core_plan::binding_closed_values;
     use exact_core_plan::presentation::{
-        carries, drag, may_have_gesture, scale_origin, slop_edge, transition_text,
+        carries, drag, list_pivot, may_have_gesture, scale_origin, slop_edge, transition_text,
     };
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
@@ -209,7 +214,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
     enum Gap {
         Transition(Property),
+        Visibility(String),
+        VisibilityValue,
         ListTransition,
+        ListExit,
+        ListControl(&'static str),
         OpenTransition,
         OpenAnimation,
         PivotTracks,
@@ -218,7 +227,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         InitialColour,
         Input(String),
         DateStep,
-        MarkdownPills,
+
         Format,
         Frame(String),
         FrameCommand(String),
@@ -257,6 +266,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     if !crate::plan_uses_video(p) && commands(|name, _| name.ends_with("PictureInPicture")) {
         gaps.entry(Gap::Picture).or_default();
     }
+    let mut hides = BTreeSet::new();
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for (i, node) in p.nodes.iter().enumerate() {
         use exact_core_plan::{native_tables::unsupported_field_type, vocab};
@@ -266,13 +276,28 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             let site = AdmissionSite::NodeBinding(NodesId(i as u32), step);
             record(Gap::DateStep, site);
         }
-        if let Some(id) = crate::atoms::markdown_pills(p, &node) {
-            record(
-                Gap::MarkdownPills,
-                AdmissionSite::NodeBinding(NodesId(i as u32), id),
-            );
-        }
         for b in exact_core_plan::node_bindings(p, &node) {
+            if exact_core_plan::visibility::declaration(&b) {
+                let id = NodesId(i as u32);
+                let valid = binding_closed_values(p, &b, |v| {
+                    if matches!(v, exact_plan::Value::Option(None)) {
+                        return Some(());
+                    }
+                    let text = v.as_str()?;
+                    if text.trim().eq_ignore_ascii_case("unset")
+                        || text.trim().eq_ignore_ascii_case("inherit")
+                    {
+                        return Some(());
+                    }
+                    if !exact_core_plan::visibility::word(text)? {
+                        hides.insert(id);
+                    }
+                    Some(())
+                });
+                if valid.is_none() {
+                    record(Gap::VisibilityValue, AdmissionSite::Node(id));
+                }
+            }
             let kind = if field {
                 unsupported_field_type(p, &b)
             } else {
@@ -344,23 +369,166 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         })
         .flat_map(|node| node.bindings.iter())
         .collect();
+    let mut moving = BTreeSet::new();
+    if crate::animates_list(p) {
+        for (i, node) in p.nodes.iter().enumerate() {
+            for (id, b) in node
+                .bindings
+                .iter()
+                .zip(exact_core_plan::node_bindings(p, &node))
+            {
+                let exit = b.is_style(StyleId::ExitAnimation);
+                if !exit && !b.is_style(StyleId::Animation) {
+                    continue;
+                }
+                let mut plays = false;
+                let _ = binding_closed_values(p, &b, |v| {
+                    if let Some(list) = v
+                        .as_str()
+                        .and_then(|s| exact_core_plan::named_animations(p, s.trim()))
+                    {
+                        plays |= list
+                            .0
+                            .iter()
+                            .any(|a| a.keyframes.transforms().next().is_some());
+                    }
+                    Some(())
+                });
+                if plays {
+                    if exit {
+                        record(Gap::ListExit, AdmissionSite::Binding(id));
+                    } else {
+                        moving.insert(NodesId(i as u32));
+                    }
+                }
+            }
+        }
+    }
+    // The list shares rotation's clock. A gesture or a keyframe player owns its own sample.
+    use exact_core_plan::presentation::{transition_properties, LIST_TRANSITION};
+    let mut conflicts = BTreeSet::new();
+    for (i, node) in p.nodes.iter().enumerate() {
+        let bindings = || exact_core_plan::node_bindings(p, &node);
+        if exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+            .is_some_and(|ty| ty.svg_tag().is_some())
+            || !bindings().any(|b| b.is_style(StyleId::Transform))
+        {
+            continue;
+        }
+        let bits = bindings().fold(0, |bits, b| bits | transition_properties(p, &b));
+        if bits & LIST_TRANSITION == 0 {
+            continue;
+        }
+        let animates = bindings().any(|b| {
+            b.is_style(StyleId::Animation)
+                && binding_closed_values(p, &b, |v| {
+                    transition_text(&v)?
+                        .eq_ignore_ascii_case("none")
+                        .then_some(())
+                })
+                .is_none()
+        });
+        if bits & 128 != 0 || animates {
+            conflicts.extend(node.bindings.iter());
+        }
+        moving.insert(NodesId(i as u32));
+    }
+    #[cfg(not(exact_core_product))]
+    if !hides.is_empty() {
+        for child in exact_core_plan::visibility::independent_children(p) {
+            let repair = "Write visibility=\"unset\" on the child and remove its delay, or move a visible or fixed child beside the hidden box.";
+            record(Gap::Visibility(repair.into()), AdmissionSite::Node(child));
+        }
+    }
+    if !moving.is_empty() || !hides.is_empty() {
+        use exact_core_plan::vocab::NodeType;
+        let mut cache = Default::default();
+        let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(p, &mut cache);
+        for (i, node) in p.nodes.iter().enumerate() {
+            let id = NodesId(i as u32);
+            let around = || mounts.ancestors(&node);
+            let inside = |set: &BTreeSet<_>| {
+                set.contains(&id) || !set.is_empty() && around().iter().any(|n| set.contains(n))
+            };
+            let native = match NodeType::from_wire(node.node_type) {
+                Some(NodeType::TextInput) => "input",
+                Some(NodeType::WebView) => "iframe",
+                Some(NodeType::Video) => "video",
+                Some(NodeType::NativeView) => "native view",
+                Some(NodeType::Control) => {
+                    match exact_core_plan::literal_text(p, &node, PropId::Type) {
+                        Some("button" | "progress") => "",
+                        _ => "input",
+                    }
+                }
+                _ => "",
+            };
+            if !native.is_empty() && inside(&moving) {
+                record(Gap::ListControl(native), AdmissionSite::Node(id));
+            }
+            if hides.is_empty() {
+                continue;
+            }
+            let kind = if !native.is_empty() {
+                native
+            } else if node.node_type == NodeType::Canvas as u8 && node.surface.is_some() {
+                "canvas surface"
+            } else if exact_core_plan::node_bindings(p, &node).any(|b| b.is_prop(PropId::Popover)) {
+                "popover"
+            } else if exact_core_plan::literal_text(p, &node, PropId::SemanticTag) == Some("dialog")
+                || exact_core_plan::node_bindings(p, &node).any(|b| {
+                    b.is_prop(PropId::AccessibilityRole)
+                        && binding_closed_values(p, &b, |v| {
+                            (!exact_core_plan::native_tables::is_alertdialog_role(v.as_str()?))
+                                .then_some(())
+                        })
+                        .is_none()
+                })
+            {
+                "dialog"
+            } else if node.node_type == NodeType::Text as u8
+                && hides.contains(&id)
+                && around()
+                    .iter()
+                    .any(|n| p.node(*n).node_type == NodeType::Text as u8)
+            {
+                let repair =
+                    "Set visibility on the whole paragraph, or use an if to remove the text run.";
+                record(Gap::Visibility(repair.into()), AdmissionSite::Node(id));
+                continue;
+            } else {
+                continue;
+            };
+            if inside(&hides) {
+                let repair = format!("Move the {kind} outside the box with visibility, or use an if to remove the {kind}.");
+                record(Gap::Visibility(repair), AdmissionSite::Node(id));
+            }
+        }
+    }
     let listed: BTreeSet<_> = p
         .nodes
         .iter()
-        .filter(|node| {
-            exact_core_plan::vocab::NodeType::from_wire(node.node_type)
-                .is_some_and(|ty| ty.svg_tag().is_none())
-                && exact_core_plan::node_bindings(p, node).any(|b| b.is_style(StyleId::Transform))
+        .enumerate()
+        .filter(|(i, node)| {
+            moving.contains(&NodesId(*i as u32))
+                || exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+                    .is_some_and(|ty| ty.svg_tag().is_none())
+                    && exact_core_plan::node_bindings(p, node)
+                        .any(|b| b.is_style(StyleId::Transform))
         })
-        .flat_map(|node| node.bindings.iter())
+        .flat_map(|(_, node)| node.bindings.iter())
         .collect();
     // A list carries its own pivot. Only a separate scale reserves translation.
     let pivots: BTreeSet<_> = p
         .nodes
         .iter()
         .filter(|node| exact_core_plan::node_bindings(p, node).any(|b| scale_origin(p, node, &b)))
+        .filter(|node| {
+            !list_pivot(p, node)
+                || exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+                    .is_some_and(|ty| ty.svg_tag().is_some())
+        })
         .flat_map(|node| node.bindings.iter())
-        .filter(|id| !listed.contains(id))
         .collect();
     // The canvas receives the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
@@ -407,7 +575,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     .rev()
                     .find(|row| matches!(row.property, All | Transform))
                     .is_some_and(|row| {
-                        row.starts() && (row.property == Transform || listed.contains(&id))
+                        row.starts()
+                            && (row.property == Transform || listed.contains(&id))
+                            && (!carries(p, &b)
+                                || conflicts.contains(&id)
+                                || gestured.contains(&id)
+                                || photos.contains(&id))
                     })
                 {
                     record(Gap::ListTransition, site);
@@ -431,18 +604,43 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     }
     gaps.into_iter().map(|(gap, sites)| {
         let (key, message, repair) = match gap {
+            Gap::VisibilityValue => (
+                "host.android.visibility.value".into(),
+                "Android needs to know the possible values of visibility.".into(),
+                "Write visibility=(open ? \"visible\" : \"hidden\") or a literal visibility keyword.".into(),
+            ),
+            Gap::Visibility(repair) => (
+                "host.android.visibility".into(),
+                "Android hides a canvas box and all its contents together.".into(),
+                repair,
+            ),
+            Gap::Transition(Property::Visibility) => (
+                "host.android.transition.visibility".into(),
+                "Android changes `visibility` immediately.".into(),
+                "If the list uses `all`, replace it with the properties to animate, such as `translate 600ms`. Omit `visibility` or give it `visibility 0s`. To hide a sliding panel later, use `after` in a task that runs while the panel is closing.".into(),
+            ),
             Gap::Transition(property) => {
                 let name = property.name();
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin` on a box without a `transform` list. On such a photo, write the lengths of `translate` in px, not as a percentage."),
+                    format!("If the list uses `all`, replace it with the properties to animate. Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin` on a box without a `transform` list. On such a photo, write the lengths of `translate` in px, not as a percentage."),
                 )
             }
+            Gap::ListExit => (
+                "host.android.exit-animation.transform".into(),
+                "Android cannot play a `transform` list in `-exact-exit-animation`.".into(),
+                "Use `translate`, `rotate` and `scale` for the exit.".into(),
+            ),
+            Gap::ListControl(kind) => (
+                "host.android.animation.transform".into(),
+                format!("Android cannot move this `{kind}` with a moving `transform` list."),
+                "Place the control outside the animated box.".into(),
+            ),
             Gap::ListTransition => (
                 "host.android.transition.transform".into(),
-                "Android cannot transition `transform`.".into(),
-                "Transition `translate`, `rotate` and `scale` by name.".into(),
+                "Android cannot transition `transform` on this box.".into(),
+                "Use `transition=\"transform 300ms ease\"` on a canvas box. Put gestures, keyframes and a separate `rotate` transition on a surrounding box.".into(),
             ),
             Gap::OpenAnimation => (
                 "host.android.animation".into(),
@@ -513,11 +711,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 message,
                 r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, message with `messageOrigins`, and newwindow with a `partition`."#.into(),
             ),
-            Gap::MarkdownPills => (
-                "prop.markup".into(),
-                r#"Android draws the `atoms` of a plain `textarea` and not of one with `markup="markdown"`."#.into(),
-                "Remove `markup` to keep the pills, or remove `atoms` and `atomFaces` to keep the Markdown styles.".into(),
-            ),
             Gap::Format => (
                 "command.format".into(),
                 r#"`format` needs a `textarea markup="markdown"`, and this app has none."#.into(),
@@ -531,7 +724,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             Gap::Decorations(message) => (
                 "prop.decorations".into(),
                 message,
-                "Omit `decorations` to keep the plain field.".into(),
+                "Omit `decorations` to keep the plain text.".into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }

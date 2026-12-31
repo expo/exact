@@ -1,0 +1,294 @@
+//! Local reminders, with a stand-in for the part of Windows that shows them (LLP 1271.008 D14).
+#![cfg(feature = "reminders")]
+mod support;
+use exact_module_schema::local;
+use exact_windows::{Display, Program, Targets};
+use exact_windows_api::{admit, describe, encode, Art};
+use exact_windows_app::{
+    check_linked,
+    modules::{reminders::*, *},
+};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    fs,
+    sync::{mpsc, Arc, Mutex},
+    time::Duration,
+};
+use support::*;
+
+const APP: &str = r#"use scheduleLocal as post, cancelLocal from "PACKAGE"
+routes nav:
+  home "/":
+    note "/notes/:id"
+    inbox "/inbox"
+component App:
+  action remind:
+    post(id="review", title="First", tapUrl="/notes/42")
+  action twice:
+    post(id="review", title="Second", tapUrl="/notes/42")
+    post(id="review", title="Third", body="Due", tapUrl="/notes/43")
+  action plain:
+    post(id="plain", title="Plain")
+  action clear:
+    cancelLocal(id="review")
+  action back:
+    nav = back(nav)
+  view:
+    column:
+      text (top(nav).name == "note" ? `Note ${top(nav).params.id}` : top(nav).name == "inbox" ? "Inbox" : "Start page")
+      button "Remind" id="remind" press=remind
+      button "Twice" id="twice" press=twice
+      button "Plain" id="plain" press=plain
+      button "Clear" id="clear" press=clear
+      button "Back" id="back" press=back
+"#;
+
+/// Holds one toast per tag, as Windows does.
+#[derive(Clone)]
+struct Screen {
+    toasts: Arc<Mutex<BTreeMap<String, (String, Click)>>>,
+    changed: mpsc::Sender<()>,
+}
+
+impl Notifier for Screen {
+    fn show(&mut self, _: &Context, tag: &str, xml: &str, click: Click) -> Result<(), String> {
+        let mut toasts = self.toasts.lock().unwrap();
+        toasts.insert(tag.into(), (xml.into(), click));
+        self.changed.send(()).map_err(|e| e.to_string())
+    }
+
+    fn remove(&mut self, tag: &str) -> Result<(), String> {
+        self.toasts.lock().unwrap().remove(tag);
+        self.changed.send(()).map_err(|e| e.to_string())
+    }
+}
+
+thread_local! {
+    /// The provider of the page that this thread opens next.
+    static NEXT: RefCell<Option<(Vec<u8>, Box<dyn Service>)>> = const { RefCell::new(None) };
+}
+
+fn open(service: Box<dyn Service>, start: &str, source: &str) -> Page {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let package = exact_pkg_notifications::PACKAGE_ID;
+    let manifest = format!(
+        r#"{{"app":{{"id":"org.exact.notes","name":"Notes"}},"start_url":"{start}","packages":["{package}"],"grants":["notifications.deliver"]}}"#
+    );
+    fs::write(root.join("app.json"), manifest).unwrap();
+    fs::write(
+        root.join("app.contract"),
+        source.replace("PACKAGE", package),
+    )
+    .unwrap();
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&root.join("app.contract"), "windows")
+        .unwrap_or_else(|errors| panic!("{}", contract::format_compile_errors(&errors)));
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("the app has no collection")
+    };
+    let mut app = describe(root, false).unwrap();
+    app.providers = Some("this build".into());
+    let runner = admit(&plan, &app).unwrap();
+    let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let id = local::provider_ids(&plan).next().unwrap();
+    let declared = exact_pkg_notifications::schema();
+    let mut schema = local::reminder_provider(&plan, id, declared).unwrap();
+    local::finish_selection(id, &mut schema).unwrap();
+    NEXT.set(Some((serde_json::to_vec(&schema).unwrap(), service)));
+    let packages = || {
+        let (schema, service) = NEXT.take().expect("one provider for each page");
+        Ok(vec![Package::linked(&schema, || service)?])
+    };
+    let linked = check_linked(&bytes, runner, link("this build", packages, |_| None));
+    let (app, plan, page) = linked.unwrap();
+    let program = Program::admit_with(plan, &app.start, &page).unwrap();
+    Page::open(|wake| Display::start(&program, page, SIZE, 96, Targets::default(), wake).unwrap())
+}
+
+struct Reminded {
+    page: Page,
+    screen: Screen,
+    changed: mpsc::Receiver<()>,
+}
+
+impl Reminded {
+    fn open() -> Self {
+        Self::with(APP)
+    }
+
+    fn with(source: &str) -> Self {
+        let (send, changed) = mpsc::channel();
+        let screen = Screen {
+            toasts: Arc::default(),
+            changed: send,
+        };
+        let mut page = open(Box::new(Reminders(screen.clone())), "/", source);
+        page.says("Start page");
+        Self {
+            page,
+            screen,
+            changed,
+        }
+    }
+
+    /// Press a button that posts or cancels one reminder, and read the texts on screen.
+    fn press(&mut self, button: &str) -> Vec<String> {
+        click(&mut self.page.display, button);
+        let limit = Duration::from_secs(20);
+        self.changed.recv_timeout(limit).expect("no call");
+        let toasts = self.screen.toasts.lock().unwrap();
+        toasts.values().map(|(xml, _)| xml.clone()).collect()
+    }
+
+    /// Click a toast on a thread of the system, while the window is hidden.
+    fn click(&mut self, tag: &str) {
+        self.activate(tag, "", "");
+    }
+
+    fn activate(&mut self, tag: &str, argument: &'static str, reply: &'static str) {
+        let toast = self.screen.toasts.lock().unwrap().remove(tag);
+        let (_, click) = toast.unwrap();
+        self.page.display.host.take_window();
+        std::thread::spawn(move || click(argument, reply))
+            .join()
+            .unwrap();
+    }
+}
+
+#[test]
+fn seeded_the_last_post_of_an_id_stays_until_a_cancel() {
+    let mut app = Reminded::open();
+    let shown = app.press("remind");
+    assert!(matches!(&shown[..], [one] if one.contains("<text>First</text>")));
+    // Two posts in one action reach the system once.
+    let shown = app.press("twice");
+    assert!(
+        matches!(&shown[..], [one] if one.contains("<text>Third</text><text>Due</text>")),
+        "{shown:?}"
+    );
+    assert!(app.press("clear").is_empty());
+    assert!(app.changed.try_recv().is_err());
+}
+
+#[test]
+fn seeded_a_click_opens_its_page_once_and_shows_the_window() {
+    let mut app = Reminded::open();
+    app.press("remind");
+    app.press("twice");
+    app.click("review");
+    app.page.says("Note 43");
+    assert_eq!(app.page.display.host.take_window(), Some(true));
+    click(&mut app.page.display, "back");
+    app.page.says("Start page");
+    send(&mut app.page.display, exact_windows::Input::Tick);
+    app.page.says("Start page");
+    assert_eq!(app.page.display.host.take_window(), None);
+}
+
+#[test]
+fn seeded_a_click_without_a_page_only_shows_the_window() {
+    let mut app = Reminded::open();
+    app.press("remind");
+    app.click("review");
+    app.page.says("Note 42");
+    click(&mut app.page.display, "back");
+    app.page.says("Start page");
+    app.press("plain");
+    app.click("plain");
+    app.page.says("Start page");
+    assert_eq!(app.page.display.host.take_window(), Some(true));
+}
+
+const BUTTONS: &str = r#"use scheduleLocal, ReminderAction, notificationclick, NotificationEvent from "PACKAGE"
+routes nav:
+  home "/":
+    note "/notes/:id"
+component App:
+  state heard = "Start page"
+  action receive(e: NotificationEvent):
+    heard = `${e.id}|${e.title}|${e.body}|${e.action}|${e.reply}|${e.data}`
+  action remind:
+    scheduleLocal(id="42", title="Note", body="Due", actions=[ReminderAction(action="read&keep", title="Read & \"keep\"", placeholder=none, textInputButtonTitle=none), ReminderAction(action="reply", title="Reply", placeholder=some("Say <hi>"), textInputButtonTitle=some("Send"))])
+  action route:
+    scheduleLocal(id="42", title="Open", tapUrl="/notes/42")
+  action plain:
+    scheduleLocal(id="42", title="Plain")
+  view:
+    column notificationclick=receive:
+      text heard
+      if top(nav).name == "note":
+        text `Note ${top(nav).params.id}`
+      button "Remind" id="remind" press=remind
+      button "Route" id="route" press=route
+      button "Plain" id="plain" press=plain
+"#;
+
+#[test]
+fn seeded_buttons_and_replies_reach_the_root_but_a_path_skips_it() {
+    let mut app = Reminded::with(BUTTONS);
+    let shown = app.press("remind");
+    let xml = &shown[0];
+    assert!(
+        xml.contains(r#"<action content="Read &amp; &quot;keep&quot;" arguments="0""#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(
+            r#"<input id="reply-1" type="text" title="Reply" placeHolderContent="Say &lt;hi&gt;""#
+        ),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<action content="Send" arguments="reply-1" hint-inputId="reply-1""#),
+        "{xml}"
+    );
+    app.activate("42", "0", "unrelated");
+    app.page.says("42|Note|Due|read&keep||{}");
+    app.press("remind");
+    app.activate("42", "reply-1", "Café");
+    app.page.says("42|Note|Due|reply|Café|{}");
+    app.press("remind");
+    app.activate("42", "reply", "forged");
+    send(&mut app.page.display, exact_windows::Input::Tick);
+    app.page.says("42|Note|Due|reply|Café|{}");
+    assert_eq!(app.page.display.host.take_window(), None);
+    app.press("remind");
+    app.click("42");
+    app.page.says("42|Note|Due|||{}");
+    assert_eq!(app.page.display.host.take_window(), Some(true));
+    app.press("plain");
+    app.click("42");
+    app.page.says("42|Plain||||{}");
+    app.press("route");
+    app.click("42");
+    app.page.says("Note 42");
+    app.page.says("42|Plain||||{}");
+}
+
+/// Answers a post with the click of a toast that an earlier version of the app posted.
+struct Earlier;
+
+impl Service for Earlier {
+    fn invoke(&mut self, context: &Context, name: &str, _: &Fields) -> Result<Json, String> {
+        let page = match name {
+            "cancelLocal" => "/archive/1",
+            _ => "/notes/42",
+        };
+        context.opener()?.open(Some(page.into()));
+        Ok(Json::Null)
+    }
+}
+
+#[test]
+fn seeded_a_click_for_a_removed_page_opens_the_apps_start_url() {
+    let mut page = open(Box::new(Earlier), "/inbox", APP);
+    page.says("Inbox");
+    click(&mut page.display, "remind");
+    page.says("Note 42");
+    page.display.host.take_window();
+    click(&mut page.display, "clear");
+    page.says("Inbox");
+    assert_eq!(page.display.host.take_window(), Some(true));
+}

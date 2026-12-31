@@ -576,7 +576,7 @@ impl MeasuredBlockFrame {
         ];
         let calc = ctx.tree.calc_table();
         basis[1] = self.metrics.cell_basis(parent, child, basis[1], calc);
-        if self.intrinsic() && basis[1].is_none() {
+        if self.intrinsic() && !orthogonal && basis[1].is_none() {
             basis[1] = self.metrics.cell_height(parent, calc);
         }
         if orthogonal {
@@ -588,7 +588,8 @@ impl MeasuredBlockFrame {
                 space.percent_basis = [None; 2];
                 let edges = self.metrics.edges[1];
                 let own = space.border_size(parent, 1, parent.size[1], edges, calc);
-                let own = own.ok().flatten();
+                let cell = || Some(self.metrics.cell_height(parent, calc)? + edges);
+                let own = own.ok().flatten().or_else(cell);
                 let mut room = (writing.mode.is_vertical())
                     .then(|| ctx.tree.page_height(ctx.node))
                     .flatten();
@@ -660,13 +661,15 @@ impl MeasuredBlockFrame {
                 kind: QuestionKind::Measure(space),
             });
         }
-        Self::intrinsic_question(ctx, node, &space, self.height_known(ctx))
+        Self::intrinsic_question(ctx, node, &space, self.height_known(ctx), false)
     }
+    /// `fits`: the answer is for the box's own width and not for that of a box around it.
     fn intrinsic_question(
         ctx: &StepContext<'_>,
         node: NodeKey,
         space: &ConstraintSpace,
         height_known: HeightKnown,
+        fits: bool,
     ) -> FrameStep {
         let mut hints = ctx.tree.hints(node);
         if space.ignore_own_bounds[0] {
@@ -679,6 +682,7 @@ impl MeasuredBlockFrame {
                 percent_basis: space
                     .normalize_for(ctx.tree.deps(node), hints)
                     .percent_basis,
+                fits_nested_table: fits && ctx.tree.style(node).part == Some(BoxPart::NestedTable),
                 ..space.intrinsic_input(ctx.tree.epoch(node), height_known)
             }),
         })
@@ -879,6 +883,7 @@ impl MeasuredBlockFrame {
             && self.space.exclusions.is_none()
             && s.size[0].is_auto()
             && self.space.fixed[0].is_none()
+            && self.metrics.width_without_content().is_some()
             && s.aspect_ratio.is_none()
         {
             let mut max = self.space.clone();

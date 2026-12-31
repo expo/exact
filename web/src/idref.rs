@@ -11,6 +11,29 @@ pub(crate) mod field;
 
 pub(crate) const ALERT_PREFIX: &str = "_exact_alert_";
 
+/// A route can mount a reference absent from the first document.
+pub(crate) fn mounted_rules(plan: &Plan) -> String {
+    use super::Disposition::Attribute;
+    let rules: BTreeMap<_, _> = plan
+        .bindings
+        .unique_iter()
+        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+        .filter_map(|b| PropId::from_wire(b.id))
+        .filter_map(|id| match super::disposition(id) {
+            Attribute(name, Printer::References, _) => {
+                let partial = matches!(
+                    id,
+                    PropId::AccessibilityActions | PropId::AccessibilityDetails
+                );
+                Some((name, if partial { "partial" } else { "all" }))
+            }
+            Attribute(name, Printer::Reference, _) if id != PropId::List => Some((name, "single")),
+            _ => None,
+        })
+        .collect();
+    serde_json::to_string(&rules).unwrap()
+}
+
 pub(crate) fn reserved_alert_id(plan: &Plan, ids: &Scope, arm: Option<ArmsId>, code: Code) -> bool {
     if let Some(name) = crate::plan::literal_string(plan, code) {
         return name.starts_with(ALERT_PREFIX);
@@ -105,6 +128,17 @@ pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
         })
 }
 
+/// Whether a link of the app names this part of a page in an outlet, as `/guide#install` does.
+pub(crate) fn linked_part(plan: &Plan, site: usize) -> bool {
+    use crate::route_scroll::{router_tabs, visits};
+    repeated_id(plan, site).is_some_and(|name| {
+        let mut loops = plan.repeat_regions(plan.node(NodesId(site as u32)).arm);
+        let names = |text: &str| text.strip_suffix(&name).is_some_and(|s| s.ends_with('#'));
+        loops.all(|id| visits(plan, id).is_some() || router_tabs(plan, id))
+            && plan.strings.iter().any(names)
+    })
+}
+
 // Each call replaces 28 bytes. The shared encoder and stack cost about five calls.
 pub(crate) fn shared_suffix(plan: &Plan) -> bool {
     declarations(plan).row_ids >= 5
@@ -177,27 +211,45 @@ fn keyed_template(plan: &Plan, site: usize, id: PropId) -> Option<(String, Strin
     }
     None
 }
-fn possible_id(plan: &crate::plan::Plan, site: usize, name: &str) -> bool {
+enum RowIds {
+    Keyed(String, String),
+    Choices(BTreeSet<String>),
+}
+
+fn row_ids(plan: &Plan, site: usize) -> RowIds {
+    if let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) {
+        return RowIds::Keyed(prefix, suffix);
+    }
+    let mut names = BTreeSet::new();
+    if let Some(binding) = binding(plan, site, PropId::Id) {
+        let result = crate::expr::finite(plan, binding.expr, &id_scope(plan, site), &mut |v| {
+            names.insert(v.text().to_owned());
+            Ok(crate::resource::quote(v.text()))
+        });
+        if result.is_err() {
+            names.clear();
+        }
+    }
+    RowIds::Choices(names)
+}
+
+fn possible_id(plan: &Plan, site: usize, name: &str) -> bool {
     if literal(plan, site, PropId::Id).as_deref() == Some(name) {
         return true;
     }
-    if let Some((prefix, suffix)) = keyed_template(plan, site, PropId::Id) {
-        return name
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix(&suffix))
-            .is_some();
+    // Other references can ask about the same computed ID under different names.
+    let mut rows = declarations(plan).rows.borrow_mut();
+    // A cached derive prints a read where an inline derive printed its body.
+    let key = (site, plan.facts.derive_cache.get());
+    match rows.entry(key).or_insert_with(|| row_ids(plan, site)) {
+        RowIds::Keyed(prefix, suffix) => name
+            .strip_prefix(prefix.as_str())
+            .and_then(|s| s.strip_suffix(suffix.as_str()))
+            .is_some(),
+        RowIds::Choices(names) => names.contains(name),
     }
-    let Some(binding) = binding(plan, site, PropId::Id) else {
-        return false;
-    };
-    let mut found = false;
-    crate::expr::finite(plan, binding.expr, &id_scope(plan, site), &mut |v| {
-        found |= v.text() == name;
-        Ok(crate::resource::quote(v.text()))
-    })
-    .is_ok()
-        && found
 }
+
 fn existing_target(
     plan: &crate::plan::Plan,
     from: Option<usize>,
@@ -320,6 +372,7 @@ fn fixed_row(plan: &Plan, site: usize) -> Option<BTreeSet<String>> {
 
 #[derive(Default)]
 pub(crate) struct Declarations {
+    rows: std::cell::RefCell<BTreeMap<(usize, bool), RowIds>>,
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
     fixed_rows: std::cell::RefCell<BTreeMap<usize, Option<BTreeSet<String>>>>,
     dynamic: Vec<usize>,
@@ -755,6 +808,18 @@ pub(crate) fn copied_dialog(
         })
 }
 
+/// A node of the component copy that wrote the dialog command at `at` in `ops`. That component can
+/// be a parent of the one whose button runs the command.
+pub(crate) fn command_author(
+    plan: &Plan,
+    action: Option<exact_plan::ActionsId>,
+    ops: &[exact_plan::bytecode::Instruction],
+    at: usize,
+) -> Option<usize> {
+    let place = (action?, plan.authored_place(action?, ops[at].pc));
+    component_copies(plan).ok()?.commands.get(&place).copied()
+}
+
 /// The command at `at` in `ops`, for a dialog that shares its id with other copies.
 pub(crate) fn copied_command(
     plan: &Plan,
@@ -775,13 +840,7 @@ pub(crate) fn copied_command(
     let writes = (ops[at..].iter())
         .filter(|i| i.op == Opcode::StoreSlot)
         .map(|i| i.args[0]);
-    // The id belongs to the component that wrote the command, which can be a parent of `source`.
-    let author = action
-        .zip(component_copies(plan).ok())
-        .and_then(|(action, copies)| {
-            let place = plan.authored_place(action, ops[at].pc);
-            copies.commands.get(&(action, place)).copied()
-        });
+    let author = command_author(plan, action, ops, at);
     let copy = copied_dialog(plan, author.or(source), writes, &target)?;
     let key = crate::commands::row_key(source.is_some());
     Some(format!(
@@ -821,6 +880,7 @@ pub(crate) struct DialogTarget {
 pub(crate) fn command_target(
     plan: &Plan,
     source: Option<usize>,
+    author: Option<usize>,
     name: &str,
     tag: &str,
     command: &str,
@@ -830,7 +890,8 @@ pub(crate) fn command_target(
     let non_dialog = || format!("{subject} must name a dialog. Give that id to a dialog.");
     let outside = || {
         format!("{subject} is outside the handler's dialog copy. \
-            Put the button in the dialog's component, row and conditional arm. \
+            Write the action in the dialog's component. \
+            Put the button in the row and the conditional arm that hold the dialog. \
             You can pass the action down to the wrapper as a prop. \
             To resolve references app-wide after the turn commits, set \"web_mounted_references\": true in app.json.")
     };
@@ -854,11 +915,12 @@ pub(crate) fn command_target(
         .constants
         .get(name)
         .map_or(&[][..], Vec::as_slice);
-    let own = |site| {
-        copies
-            .get(site)
-            .is_some_and(|copy| Some(copy) == copies.get(source))
-    };
+    let same = |site, other| copies.get(site).is_some() && copies.get(site) == copies.get(other);
+    // The id means a dialog of the component that wrote the command, and otherwise of the button's.
+    let owner = author
+        .filter(|&author| (sites.iter()).any(|&site| same(site, author) && matches_tag(site)))
+        .unwrap_or(source);
+    let own = |site| same(site, owner);
     if let Ok(site) = existing_target(plan, None, name) {
         if own(site) && matches_tag(site) && arms(plan, site).is_empty() {
             if !sites.is_empty() {
@@ -888,7 +950,8 @@ pub(crate) fn command_target(
                 scoped: false,
             });
         }
-        if dialog_copy(plan, source, site).is_some() {
+        // A button can be deeper than the dialog, as in the rows of a list beside it.
+        if arms(plan, source).starts_with(&arms(plan, site)) {
             if !repeated_site(plan, site) {
                 if sites.iter().filter(|&&site| matches_tag(site)).count() > 1 {
                     return Err(format!("{subject} is shared by more than one dialog copy. Give each copy a distinct id."));
@@ -1091,4 +1154,36 @@ pub(super) fn expression(
         }
     };
     Ok(super::script_attribute(name, &lowered))
+}
+
+#[test]
+fn computed_ids_keep_all_choices_or_none_for_each_derive_mode() {
+    let compiled = contract::compile(
+        r#"component App:
+  state left = false
+  state custom = "other"
+  derive label = left ? "west" : "east"
+  view:
+    column:
+      text "Choice" id=label
+      text "Open" id=(left ? "partial" : custom)
+      for i in range(2) key=i:
+        text "Row" id=`row-${i}-label`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let ids = declarations(&plan);
+    let &[choice, open, row] = ids.dynamic.as_slice() else {
+        panic!("expected three computed IDs")
+    };
+    for cached in [false, true] {
+        plan.facts.derive_cache.set(cached);
+        assert!(possible_id(&plan, choice, "west"));
+        assert!(possible_id(&plan, choice, "east"));
+        assert!(!possible_id(&plan, open, "partial"));
+        assert!(possible_id(&plan, row, "row-0-label"));
+        assert!(!possible_id(&plan, row, "row-0"));
+        assert_eq!(ids.rows.borrow().len(), if cached { 6 } else { 3 });
+    }
 }

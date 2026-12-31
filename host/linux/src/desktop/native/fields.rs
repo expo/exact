@@ -193,7 +193,7 @@ pub(super) struct FieldEdit {
     pub(super) settling: Cell<bool>,
     deferred: Cell<bool>,
     /// Whether the current outermost buffer action has changed the text.
-    action: Cell<Option<bool>>,
+    pub(super) action: Cell<Option<bool>>,
     clear: Rc<PendingClear>,
     /// Whether the text view leaves the primary selection alone.
     #[cfg(feature = "commands")]
@@ -207,6 +207,7 @@ pub(super) struct FieldEdit {
     #[cfg(feature = "commands")]
     pub(super) markdown: Cell<bool>,
     pub(super) selection: Cell<u64>,
+    pub(super) ink: RefCell<ink::Shown>,
 }
 
 impl FieldEdit {
@@ -238,6 +239,7 @@ impl FieldEdit {
             #[cfg(feature = "commands")]
             markdown: Cell::default(),
             selection: Cell::default(),
+            ink: RefCell::default(),
         })
     }
 
@@ -431,13 +433,12 @@ impl Drop for FieldEdit {
 const NODE: &str = "exact-node";
 
 /// Let the window name `widget`'s node when the focus moves.
-pub(super) fn name_node(widget: &Widget, target: Target) {
+pub(in crate::desktop) fn name_node(widget: &Widget, target: Target) {
     // SAFETY: `NODE` holds a `(u32, u32)` written and read only on this GTK thread.
     unsafe { widget.set_data(NODE, (target.node, target.generation)) }
 }
 
 /// The widget of an element, in or below `widget`.
-#[cfg(feature = "commands")]
 pub(in crate::desktop) fn named(widget: &Widget, target: Target) -> Option<Widget> {
     // SAFETY: As in `name_node`. The value is copied before GTK can drop it.
     let node = unsafe { widget.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) };

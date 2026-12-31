@@ -1,6 +1,8 @@
 //! `contract rust` (LLP 1054.000 R4): a struct per shape, its fields in
 //! declaration order, converting to and from the runner's positional record.
 
+use crate::folder::Folder;
+
 const CONTRACT: &str = r#"
 type Author = {
   handle: string,
@@ -59,7 +61,11 @@ fn a_struct_per_shape_in_declaration_order() {
     .map(|f| to.find(f).unwrap())
     .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-    assert!(to.contains("like_count: ContractValue::from_value(&fields[2])?,"));
+    let read = to
+        .find("let field2 = ContractValue::from_value(&fields[2])?;")
+        .unwrap();
+    let build = to.find("Some(Self {").unwrap();
+    assert!(read < build && to[build..].contains("like_count: field2,"));
 }
 
 #[test]
@@ -284,12 +290,7 @@ component App:
         );
         String::from_utf8(out.stdout).unwrap()
     };
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("exact_llp1260_json_{nanos}"));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(dir.join("app.contract"), src).unwrap();
     let rust = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_contract"));
@@ -338,5 +339,4 @@ component App:
         .arg("-o")
         .arg(&bin));
     run(&mut Command::new(&bin));
-    std::fs::remove_dir_all(&dir).unwrap();
 }

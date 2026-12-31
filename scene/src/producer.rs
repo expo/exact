@@ -240,22 +240,22 @@ impl Producer {
         Ok(self.commit_delta(made, Some(next)))
     }
 
-    /// Publish an incremental delta and mutate the acknowledged `Tables` in place without
-    /// cloning the entire `Tables` set (`O(changed)` instead of `O(total)`).
+    /// Validate the delta before moving its rows into the acknowledged tables.
+    /// The installer can reuse the strings borrowed for encoding.
     pub fn publish_delta_in_place<F, U>(
         &mut self,
         roots: &[u32],
         items: &[&Item],
-        rows: &Sides,
+        rows: Sides,
         removals: Vec<Removal>,
         attach_replaces: F,
         update_tables: U,
     ) -> Refused<Option<Revision>>
     where
         F: FnOnce(&Tables, &mut Revision),
-        U: FnOnce(&mut Tables),
+        U: FnOnce(&mut Tables, Sides),
     {
-        let Some(mut made) = self.encode_delta(roots, items, rows, removals)? else {
+        let Some(mut made) = self.encode_delta(roots, items, &rows, removals)? else {
             return Ok(None);
         };
         attach_replaces(
@@ -264,7 +264,7 @@ impl Producer {
         );
         self.walked.apply(&made)?;
         let mut tables = self.take_acknowledged_tables().expect("the checked base");
-        update_tables(&mut tables);
+        update_tables(&mut tables, rows);
         Ok(self.commit_delta(made, Some(tables)))
     }
 
@@ -419,10 +419,10 @@ impl Revision {
         if cfg!(exact_text_root) {
             return Self::compare_label(header, last, tables, cfg!(exact_android_canvas));
         }
-        if last == tables {
-            return Ok(None);
-        }
-        Self::encode_diff(header, last, tables, Some(diff_items_placed(last, tables)))
+        let tree = (last.roots != tables.roots || last.items != tables.items)
+            .then(|| diff_items_placed(last, tables))
+            .transpose()?;
+        Self::encode_diff(header, last, tables, tree)
     }
 
     pub(crate) fn compare_label(
@@ -476,7 +476,7 @@ impl Revision {
                 return Ok(None);
             }
             rev.header.roots = len32(tables.roots.len())?;
-            rev.children.extend_from_slice(&tables.roots);
+            rev.children = tables.roots.clone();
         }
         Ok(Some(rev))
     }
@@ -648,18 +648,23 @@ fn stripped_diff_slices<'a>(old: &'a [u32], new: &'a [u32]) -> (&'a [u32], &'a [
     (&old[..old.len() - suffix], &new[..new.len() - suffix])
 }
 
-/// Compact lookup from node id to slice index during `diff_items`.
-enum OldIndex {
+fn duplicate_node(id: u32) -> String {
+    format!("node {id} has two records in one revision")
+}
+
+/// Compact lookup from node number to walk position.
+enum NodeIndex {
     Dense { base: u32, slots: Vec<u32> },
     Sparse(IdMap<u32, u32>),
 }
 
-impl OldIndex {
+impl NodeIndex {
     const MISSING: u32 = u32::MAX;
 
-    fn build(items: &[Item]) -> Option<(Self, u32, u32)> {
+    fn build(items: &[Item]) -> Refused<(Self, u32, u32)> {
+        len32(items.len())?;
         if items.is_empty() {
-            return Some((Self::Dense { base: 0, slots: Vec::new() }, u32::MAX, 0));
+            return Ok((Self::Dense { base: 0, slots: Vec::new() }, u32::MAX, 0));
         }
         let (mut min_id, mut max_id) = (u32::MAX, 0u32);
         for item in items {
@@ -673,21 +678,21 @@ impl OldIndex {
             for (idx, item) in items.iter().enumerate() {
                 let slot = &mut slots[(item.node.node - min_id) as usize];
                 if *slot != Self::MISSING {
-                    return None;
+                    return Err(duplicate_node(item.node.node));
                 }
                 *slot = idx as u32;
             }
-            return Some((Self::Dense { base: min_id, slots }, min_id, max_id));
+            return Ok((Self::Dense { base: min_id, slots }, min_id, max_id));
         }
         let mut map = IdMap::<u32, u32>::default();
         #[cfg(not(exact_core_no_std))]
         map.reserve(items.len());
         for (idx, item) in items.iter().enumerate() {
             if map.insert(item.node.node, idx as u32).is_some() {
-                return None;
+                return Err(duplicate_node(item.node.node));
             }
         }
-        Some((Self::Sparse(map), min_id, max_id))
+        Ok((Self::Sparse(map), min_id, max_id))
     }
 
     #[inline]
@@ -719,12 +724,10 @@ fn diff_items<'a>(
 
     // The top bit marks a changed child list. Leave the all-ones value for missing nodes.
     if old_mid.len() > INDEX_MASK as usize || new_mid.len() > MISSING as usize {
-        return Ok(diff_items_placed(last, tables));
+        return diff_items_placed(last, tables);
     }
 
-    let Some((old_idx, mut mid_min, mut mid_max)) = OldIndex::build(old_mid) else {
-        return Ok(diff_items_placed(last, tables));
-    };
+    let (old_idx, mut mid_min, mut mid_max) = NodeIndex::build(old_mid)?;
     let mut new_for_old = vec![MISSING; old_mid.len()];
     let mut fresh_idx = IdMap::<u32, ()>::default();
     let mut old_for_new = Vec::with_capacity(new_mid.len());
@@ -733,7 +736,7 @@ fn diff_items<'a>(
         if let Some(oi) = old_idx.get(id) {
             let slot = &mut new_for_old[oi as usize];
             if *slot != MISSING {
-                return Err(format!("node {id} has two records in one revision"));
+                return Err(duplicate_node(id));
             }
             *slot = idx as u32;
             old_for_new.push(oi);
@@ -745,7 +748,7 @@ fn diff_items<'a>(
                 fresh_idx.reserve(new_mid.len().saturating_sub(old_mid.len()).max(64));
             }
             if fresh_idx.insert(id, ()).is_some() {
-                return Err(format!("node {id} has two records in one revision"));
+                return Err(duplicate_node(id));
             }
             old_for_new.push(MISSING);
         }
@@ -804,7 +807,7 @@ fn diff_items<'a>(
         for item in items {
             let id = item.node.node;
             if (mid_min..=mid_max).contains(&id) && (old_idx.get(id).is_some() || !retained(id)) {
-                return Err(format!("node {id} has two records in one revision"));
+                return Err(duplicate_node(id));
             }
             if moved(id) {
                 upserts.push(item);
@@ -828,59 +831,49 @@ fn diff_items<'a>(
     Ok((upserts, removals))
 }
 
-fn diff_items_placed<'a>(last: &Tables, tables: &'a Tables) -> ItemDiff<'a> {
-    let (old, new) = (Placed::of(last), Placed::of(tables));
+fn diff_items_placed<'a>(last: &Tables, tables: &'a Tables) -> Refused<ItemDiff<'a>> {
+    let (old, new) = (Placed::of(last)?, Placed::of(tables)?);
     let removals = last
         .items
         .iter()
         .filter(|i| new.get(i.node.node).is_none_or(|n| n.0.node.generation != i.node.generation))
         .map(|i| Removal { key: i.node.key(), table: Table::Node as u32 })
         .collect();
-    let upserts: Vec<&Item> =
-        tables.items.iter().filter(|i| old.get(i.node.node) != new.get(i.node.node)).collect();
-    (upserts, removals)
+    let upserts = tables
+        .items
+        .iter()
+        .zip(new.parents)
+        .filter_map(|(item, parent)| {
+            (old.get(item.node.node) != Some((item, parent))).then_some(item)
+        })
+        .collect();
+    Ok((upserts, removals))
 }
 
-/// Each node's record and parent, indexed densely when ids stay compact.
-enum Placed<'a> {
-    Dense(Vec<Option<(&'a Item, Option<u32>)>>),
-    Sparse(alloc::collections::BTreeMap<u32, (&'a Item, Option<u32>)>),
+/// Each parent occupies one slot in walk order, even for sparse node numbers.
+struct Placed<'a> {
+    items: &'a [Item],
+    index: NodeIndex,
+    parents: Vec<Option<u32>>,
 }
 
 impl<'a> Placed<'a> {
-    fn of(t: &'a Tables) -> Self {
-        let max_id = t.items.iter().map(|i| i.node.node as usize).max().unwrap_or(0);
-        if max_id <= t.items.len().saturating_mul(4).saturating_add(64) {
-            let mut slots = vec![None; max_id + 1];
-            for item in &t.items {
-                slots[item.node.node as usize] = Some((item, None));
-            }
-            for item in &t.items {
-                for &child in &item.children {
-                    if let Some(Some((_, parent))) = slots.get_mut(child as usize) {
-                        *parent = Some(item.node.node);
-                    }
-                }
-            }
-            return Self::Dense(slots);
-        }
-        let mut placed = exact_sort::small_map(t.items.iter().map(|i| (i.node.node, (i, None))));
+    fn of(t: &'a Tables) -> Refused<Self> {
+        let (index, _, _) = NodeIndex::build(&t.items)?;
+        let mut parents = vec![None; t.items.len()];
         for item in &t.items {
-            for child in &item.children {
-                if let Some((_, parent)) = placed.get_mut(child) {
-                    *parent = Some(item.node.node);
+            for &child in &item.children {
+                if let Some(at) = index.get(child) {
+                    parents[at as usize] = Some(item.node.node);
                 }
             }
         }
-        Self::Sparse(placed)
+        Ok(Self { items: &t.items, index, parents })
     }
 
-    #[inline]
     fn get(&self, id: u32) -> Option<(&'a Item, Option<u32>)> {
-        match self {
-            Self::Dense(slots) => slots.get(id as usize).copied().flatten(),
-            Self::Sparse(map) => map.get(&id).copied(),
-        }
+        let at = self.index.get(id)? as usize;
+        Some((&self.items[at], self.parents[at]))
     }
 }
 

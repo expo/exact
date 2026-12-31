@@ -15,6 +15,32 @@ include!("border_tests.rs");
 include!("literal_tests.rs");
 
 #[test]
+fn individual_text_keywords_agree_with_the_typography_record() {
+    let mut style = ComputedStyle::default();
+    assert_eq!((style.white_space(), style.text_overflow()), (0, 0));
+    for (property, value) in [
+        (StylePropId::TEXT_OVERFLOW, 1),
+        (StylePropId::TEXT_DECORATION, 3),
+        (StylePropId::TEXT_TRANSFORM, 2),
+    ] {
+        style
+            .set_extension(property, StyleValue::Keyword(value))
+            .unwrap();
+    }
+    for (keyword, terminal) in [(0, 0), (1, 3), (2, 1), (3, 4), (4, 2)] {
+        style
+            .set_extension(StylePropId::WHITE_SPACE, StyleValue::Keyword(keyword))
+            .unwrap();
+        let rows = style.typography();
+        assert_eq!(rows.whitespace, keyword as u8);
+        assert_eq!(style.white_space(), terminal);
+        assert_eq!(style.text_overflow(), rows.overflow);
+        assert_eq!(style.text_decoration_line(), 3);
+        assert_eq!(style.text_transform(), rows.text_transform);
+    }
+}
+
+#[test]
 fn a_title_has_its_own_family_only_where_no_other_holds() {
     let title = |inherited| {
         let mut style = ComputedStyle::default();
@@ -488,4 +514,34 @@ fn a_text_limit_leaves_a_menu_its_platform_font() {
     s.turn(|t| t.set_style_value(group, StylePropId::FONT_SIZE, fixed))
         .unwrap();
     assert!(s.computed_style(menu).unwrap().text.font());
+}
+
+#[test]
+fn scaled_font_wire_checks_the_role_and_size() {
+    let size = StylePropId::FONT_SIZE;
+    let font = |points: f32| StyleValue::ScaledFont(0, points.to_bits());
+    let ir = StyleIr::compile(&[rule(size, font(20.5))]).unwrap();
+    assert_eq!(
+        StyleIr::decode(&ir.encode().unwrap()).unwrap().rules,
+        ir.rules
+    );
+    for points in [0., -1., f32::INFINITY, f32::NAN] {
+        assert!(StyleIr::compile(&[rule(size, font(points))]).is_err());
+    }
+    assert!(StyleIr::compile(&[rule(size, StyleValue::ScaledFont(u16::MAX, 1))]).is_err());
+    assert!(StyleIr::compile(&[rule(StylePropId::WIDTH, font(20.))]).is_err());
+}
+
+#[test]
+fn report_axis_ignores_visible_travel_beside_clip() {
+    let mut style = ComputedStyle::default();
+    style.display = Display::Flex;
+    style.flex_direction = FlexDirection::Column;
+    assert!(style.report_across((120., 0.)));
+    style
+        .apply(StylePropId::OVERFLOW_Y, StyleValue::Keyword(4), 16.)
+        .unwrap();
+    for travel in [(120., 0.), (0., 50.), (0., 0.)] {
+        assert!(!style.report_across(travel));
+    }
 }

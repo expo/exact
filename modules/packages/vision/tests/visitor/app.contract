@@ -1,0 +1,58 @@
+use cropImage, detectFaces, DetectedFaces, DetectedFace, VisionBox from "@exact/vision"
+
+fn whole(box: VisionBox, width: number, height: number) -> bool = box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height
+fn level(angle: number) -> bool = angle >= -25 && angle <= 25
+fn openEye(p: number?) -> bool = match p { case some(v) => v >= 0.3, case none => true }
+fn eyesOpen(face: DetectedFace) -> bool = match face.android { case some(a) => openEye(a.leftEyeOpenProbability) && openEye(a.rightEyeOpenProbability), case none => true }
+
+component App:
+  state photo = "app:/data/visitor.jpg"
+  mutation found as shape DetectedFaces
+
+  action scan:
+    send found = detectFaces(image=photo, maxDetectedFaces=1)
+
+  view:
+    column:
+      button "Check photo" press=scan
+      if pending(found):
+        text "Looking for a face…"
+      elif failed(found):
+        text "Could not read this photo."
+      else:
+        match found:
+          some(page):
+            match page.faces.at(0):
+              some(face):
+                if !whole(face.boundingBox, page.width, page.height):
+                  text "Show the whole face."
+                elif !level(face.pose.yaw) || !level(face.pose.pitch):
+                  text "Look straight at the camera."
+                elif !eyesOpen(face):
+                  text "Retake with eyes open."
+                else:
+                  Portrait(src=photo, box=face.boundingBox)
+              none:
+                text "No face found."
+          none:
+            text "Check the visitor photo."
+
+component Portrait(src: string, box: VisionBox):
+  mutation cropped as shape string then upload
+  mutation status as shape number
+
+  action prepare:
+    send cropped = cropImage(image=src, crop=box)
+  action upload:
+    send status = sendPhoto(cropped ?? "")
+
+  view:
+    column:
+      if pending(cropped) || pending(status):
+        text "Sending…"
+      else:
+        button "Send portrait" press=prepare
+        if failed(cropped) || failed(status):
+          text "Could not send the portrait."
+        elif (status ?? 0) > 0:
+          text `HTTP ${status ?? 0}`

@@ -3,7 +3,7 @@
 mod replay;
 #[path = "../examples/frame/setup.rs"]
 mod setup;
-mod support;
+use crate::support;
 
 use exact_game_core::{authoring::describe, data, ViewId};
 use exact_game_plant_life::{tuning::Tuning, Drawn};

@@ -397,6 +397,52 @@ fn an_action_held_outside_a_prop_is_refused_where_it_is_written() {
 }
 
 #[test]
+fn an_optional_module_argument_refuses_an_action_where_it_is_written() {
+    let app = crate::modules::bell_app_with_sound();
+    let refused = |value: &str| {
+        let source = format!(
+            r#"use ring from "@fixture/bell"
+component App:
+  state on = true
+  state tone: string? = none
+  action bump:
+    on = false
+  action notify:
+    ring(tag="door", apple.sound=({value}))
+  view:
+    button "Ring" press=notify
+"#
+        );
+        contract::compile_path(&app.write("app.contract", &source)).unwrap_err()
+    };
+    for value in [
+        "bump",
+        "on ? bump : none",
+        r#"on ? "chime" : bump"#,
+        "tone ?? bump",
+    ] {
+        let e = refused(value);
+        let column =
+            r#"    ring(tag="door", apple.sound=("#.len() + value.find("bump").unwrap() + 1;
+        assert_eq!(e.id, "type-action-held", "{value}: {e}");
+        assert_eq!(
+            (e.span.line, e.span.col),
+            (8, column as u32),
+            "{value}: {e}"
+        );
+        assert!(
+            e.message
+                .starts_with("`bump` is an action, which an optional value cannot hold: "),
+            "{e}"
+        );
+        assert!(e.message.contains("`press=open(item.id)`"), "{e}");
+    }
+    let e = refused(r#"on ? some("chime") : 1"#);
+    assert_eq!(e.id, "type-branches", "{e}");
+    assert!(e.message.contains("`option<string>` and `number`"), "{e}");
+}
+
+#[test]
 fn a_typed_states_initializer_is_refused_as_the_states() {
     let remedy = ": start it from a value of the declared type, or declare the type it holds";
     let shapes = "type Item = {\n  id: string,\n}\n";
@@ -466,7 +512,7 @@ fn a_misspelled_enum_member_is_named_with_the_member_it_meant() {
 
 #[test]
 fn an_absent_callback_does_not_create_a_call_to_a_question_mark() {
-    let app = crate::diagnostics::App::new("missing-callback");
+    let app = crate::diagnostics::App::new();
     for (args, expected) in [
         ("", "syntax-missing-prop"),
         ("callback=42", "type-action-prop-shape"),
@@ -619,7 +665,7 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
 
 #[test]
 fn a_declaration_a_refusal_writes_out_has_a_free_name() {
-    let app = crate::diagnostics::App::new("free-names");
+    let app = crate::diagnostics::App::new();
     app.write("lib.contract", "type Address = { street: string }\n");
     for taken in [
         "type Hit = { a: number }",
@@ -641,7 +687,7 @@ fn a_declaration_a_refusal_writes_out_has_a_free_name() {
 
 #[test]
 fn a_nested_option_is_named_as_its_file_names_it() {
-    let app = crate::diagnostics::App::new("local-names");
+    let app = crate::diagnostics::App::new();
     let lib = "type Address = { street: string }\nenum Kind = Home | Work(floor: number)\n";
     app.write("lib.contract", lib);
     let source = |held: &str| {
@@ -734,7 +780,7 @@ fn a_type_and_an_enum_cannot_share_a_name() {
         ("syntax-duplicate-declaration", 2),
         "{e}"
     );
-    let files = crate::diagnostics::App::new("one-name");
+    let files = crate::diagnostics::App::new();
     files.write("lib.contract", shape);
     for own in [strings, tagged] {
         let source = format!("use Maybe from \"./lib.contract\"\n{own}{app}");

@@ -127,13 +127,18 @@ impl First {
     }
 
     /// Positions agree only between an element and a row of one site. A button can lack its site.
-    pub fn compare(first: &Option<Self>, mut dom: String) -> Result<String, String> {
+    pub fn compare(first: &Option<Self>, mut dom: String, symbols: bool) -> Result<String, String> {
         if !first.as_ref().is_some_and(Self::reopens) {
             return Ok(dom);
         }
+        let compare = choose(
+            symbols,
+            "k=>parseInt(k.slice(k.startsWith('svg:')?5:1)),stays=(n,row)=>n.localName===row.tag&&(!n.dataset.k||site(n.dataset.k)===site(row.key))",
+            "k=>parseInt(k.slice(1)),stays=(n,row)=>n.dataset.k?site(n.dataset.k)===site(row.key):n.localName===row.tag",
+        );
         dom.patch(
             "let coldPatch=false;",
-            "let coldPatch=false,reopened=false;const site=k=>parseInt(k.slice(1)),stays=(n,row)=>n.dataset.k?site(n.dataset.k)===site(row.key):n.localName===row.tag;",
+            &format!("let coldPatch=false,reopened=false;const site={compare};"),
         )?;
         dom.patch(
             "if(k.length===live.length){",
@@ -261,8 +266,13 @@ pub(crate) fn wire_cold_patch(
         route_keys.map_or_else(String::new, |(guard, frame)| format!("{guard}{key}{frame}"));
     // The SVG owns its published paths. They have no child rows to adopt.
     let descend = pick(artwork, "&&!row.attrs?.['data-symbol']");
+    // A highlight needs its DOM range even when the published text is already correct.
+    let paint = pick(
+        out.contains("syncDecorations(node,row)"),
+        "&&!row.decorations",
+    );
     let loop_head_to = format!(
-        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined{descend})patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{{lookup}if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;{key}{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
+        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined{descend})patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}{paint}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{{lookup}if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;{key}{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
     );
     out.patch(&format!("{loop_head_from}{mount}"), &loop_head_to)?;
 

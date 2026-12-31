@@ -49,8 +49,7 @@ pub(crate) fn opened(plan: &Plan) -> &'static str {
 ///
 /// `coveredVisits` counts as `exact_route::covered_visits` does, from what the browser draws. Without
 /// a split, it draws a declared sheet as a whole page if the page below was never shown
-/// (`routeSheet`), what a page asks for replaces the declared presentation, and `modal-on-compact`
-/// is a pushed page.
+/// (`routeSheet`), and what a page asks for replaces the declared presentation.
 ///
 /// `coverVisits` writes the slot before a turn reads a gate. If only the commit tells whether a visit
 /// shows, one that opens counts as covered until then. `coverCheck` starts a turn after a change that
@@ -65,6 +64,7 @@ pub(crate) fn wire(plan: &Plan, js: &mut String) -> Result<(), String> {
         // A marker MUST expand before one that encloses it.
         ("tabs", expanded(plan)),
         ("leaving", plan.facts.leaving.get().any),
+        ("compact", split::compact_sheets(plan)),
         ("sheets", split::declared_sheets(plan)),
         ("split", split),
         ("asks", split::has_route_modal(plan)),

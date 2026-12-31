@@ -83,9 +83,19 @@ impl<
         #[cfg(feature = "sized-buttons")]
         engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
+        #[cfg(feature = "app-code")]
+        if let Some(bytes) = backends
+            .0
+            .dev_nav_dir()
+            .and_then(crate::app_code::read_dev_nav)
+        {
+            let _ = engine.restore_nav_snapshot(&bytes);
+        }
         Ok(Self {
             #[cfg(all(target_os = "linux", feature = "desktop"))]
             media: media_for(engine.plan()),
+            #[cfg(feature = "reminder-clicks")]
+            start: url.into(),
             ..Self::mounted(engine, backends, size)
         })
     }
@@ -153,8 +163,12 @@ impl<
             awaiting_display: false,
             #[cfg(feature = "surfaces")]
             messages: Vec::new(),
+            #[cfg(feature = "surface-snapshots")]
+            captures: Vec::new(),
             presented: None,
             focus: None,
+            #[cfg(feature = "focus-groups")]
+            last_stops: None,
             scroll: HashMap::new(),
             #[cfg(feature = "pointing")]
             across: HashMap::new(),
@@ -175,7 +189,9 @@ impl<
             replacement: None,
             #[cfg(any(feature = "pages", feature = "reader"))]
             asks: Vec::new(),
-            #[cfg(feature = "reader")]
+            #[cfg(feature = "videos")]
+            seeks: Vec::new(),
+            #[cfg(all(feature = "desktop", feature = "web-links"))]
             links: Vec::new(),
             #[cfg(feature = "pages")]
             entry: Default::default(),
@@ -186,6 +202,8 @@ impl<
             unselected: false,
             #[cfg(feature = "kept-window")]
             asked_window: None,
+            #[cfg(feature = "reminder-clicks")]
+            start: "/".into(),
             #[cfg(feature = "full-screen")]
             asked_screen: None,
             stale: true,
@@ -213,6 +231,8 @@ impl<
             #[cfg(feature = "dialogs")]
             dialogs: Default::default(),
             contact: None,
+            #[cfg(feature = "custom-sidebar")]
+            sidebar: None,
         }
     }
 }

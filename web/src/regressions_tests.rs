@@ -797,6 +797,34 @@ component App:
 }
 
 #[test]
+fn only_a_hover_action_that_takes_the_box_ships_its_reader() {
+    for (params, reads) in [
+        ("over: bool", false),
+        ("over: bool, e: PointerEvent", false),
+        ("over: bool, e: HoverEvent", true),
+    ] {
+        let (_temp, request) = fixture(&format!(
+            r#"component App:
+  state w = 0
+  action moved({params}):
+    w = over ? 1 : 0
+  view:
+    column:
+      box hover=moved width=10 height=10
+      text `${{w}}`
+"#
+        ));
+        let site = prepare(&request).unwrap();
+        let shipped = |name: &str| {
+            let mut files = site.files.values();
+            files.any(|file| file.windows(name.len()).any(|w| w == name.as_bytes()))
+        };
+        assert!(shipped("pointerenter"), "{params}");
+        assert_eq!(shipped("getClientRects"), reads, "{params}");
+    }
+}
+
+#[test]
 fn route_depth_reads_the_stack_length() {
     let source = r#"routes nav:
   home "/" render=build

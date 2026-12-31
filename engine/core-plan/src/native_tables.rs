@@ -165,6 +165,17 @@ pub fn plan_uses_return_default(plan: &Plan) -> bool {
     })
 }
 
+pub fn handles_view_event(plan: &Plan, tag: &str, event: &str) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.handlers
+            .iter()
+            .any(|id| plan.view_event_name(plan.handler(id)) == Some(event))
+            && node_bindings(plan, &node).any(|b| {
+                b.is_prop(PropId::NativeViewModuleName) && literal_string(plan, b.expr) == Some(tag)
+            })
+    })
+}
+
 pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     let (body, _) = plan.read_code_at(expr);
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))
@@ -335,9 +346,15 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
-/// Whether a `text` of the plan is a popover, which takes no room on the page.
+/// Whether a write of `popover` moves an element out of the flow of the page: on a `text`, and on
+/// a box whose value is computed. A box with a literal value mounts outside the flow.
 pub fn uses_text_popover(plan: &Plan) -> bool {
-    node_has(plan, NodeType::Text, PropId::Popover)
+    plan.nodes.iter().any(|n| {
+        node_bindings(plan, &n).any(|b| {
+            b.is_prop(PropId::Popover)
+                && (n.node_type == NodeType::Text as u8 || b.direct_text(plan).is_none())
+        })
+    })
 }
 
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
@@ -383,43 +400,6 @@ pub fn uses_invokers(plan: &Plan) -> bool {
             || (cfg!(any(not(exact_core_product), exact_interest))
                 && b.is_prop(PropId::Interestfor))
     })
-}
-
-/// Single source of truth for UIKit popover presentation semantics (`P11`), shared
-/// between `engine/core-engine` (`Sites::dialog_entry` and `Dialogs::publish`) and `apple/tool` (`admit_ios_plan`).
-#[inline]
-pub fn is_alertdialog_role(role: &str) -> bool {
-    role == "alertdialog"
-}
-
-#[inline]
-pub fn is_popover_command(cmd: &str) -> bool {
-    cmd.to_ascii_lowercase().ends_with("-popover")
-}
-
-/// A menu row with this command opens a dialog when it is chosen.
-#[inline]
-pub fn is_show_modal_command(cmd: &str) -> bool {
-    cmd.eq_ignore_ascii_case("show-modal")
-}
-
-#[inline]
-pub fn is_popover_hide_action(action: &str) -> bool {
-    action.eq_ignore_ascii_case("hide")
-}
-
-#[inline]
-pub fn uikit_refuses_popover_root(has_popover: bool, is_alertdialog: bool) -> bool {
-    has_popover && !is_alertdialog
-}
-
-#[inline]
-pub fn uikit_admits_popover_close(
-    has_commandfor: bool,
-    action_is_hide: bool,
-    target_is_alertdialog_popover: bool,
-) -> bool {
-    !has_commandfor && action_is_hide && target_is_alertdialog_popover
 }
 
 #[cfg(any(exact_native, not(exact_core_no_std)))]
@@ -604,6 +584,8 @@ macro_rules! native_readers {
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            pub(crate) sequence_observer: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
@@ -635,6 +617,8 @@ macro_rules! native_readers {
                     preview: false,
                     restart_session: false,
                     record_commands: false,
+                    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+                    sequence_observer: false,
                     unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
@@ -676,7 +660,7 @@ macro_rules! native_readers {
 
 native_readers! {
     features {
-        "desktop-audio" => [desktop_audio, desktop_video, media_time, media_seek, media_volume, media_rate],
+        "desktop-audio" => [desktop_audio, desktop_video, video_parts, media_time, media_seek, media_volume, media_rate],
         "text-export" => [text_export],
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
@@ -686,6 +670,7 @@ native_readers! {
         "pointer-events" => [pointer_events],
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
+        "gtk-video" => [gtk_video],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -761,10 +746,25 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
+    /// A portable command observer that also schedules one sequence's sounds.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const SEQUENCE_OBSERVER: Self = Self::COMMAND_OBSERVER.silent();
+
     /// A resident UIKit session observes commands but cannot replace its listener.
     pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
 
+    /// A resident UIKit session whose page schedules one sequence's sounds.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self {
+        sequence_observer: true,
+        ..Self::UIKIT_OBSERVER
+    };
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if self.sequence_metadata(key) {
+            return true;
+        }
         if self.record_commands
             && (matches!(key, "table.sounds" | "command.sendMIDI")
                 || key
@@ -775,6 +775,10 @@ impl NativeTables {
         }
         match key {
             "handlers.event.paste" => self.unpainted,
+            #[cfg(feature = "gtk-video")]
+            "command.fastSeek" if self.gtk_video => true,
+            #[cfg(feature = "gtk-video")]
+            _ if self.gtk_video && PLAYER_EVENTS.iter().any(|row| row.1 == key) => true,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -826,6 +830,15 @@ impl NativeTables {
         desktop_video: true,
         ..Self::DESKTOP_AUDIO
     };
+
+    /// A video presenter that follows the bounds and repeats selected by the page.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_video_parts(mut self) -> Self {
+        self.desktop_audio = true;
+        self.desktop_video = true;
+        self.video_parts = true;
+        self
+    }
 
     /// The presenter supplies position and duration for the active load.
     #[cfg(feature = "desktop-audio")]
@@ -926,6 +939,13 @@ impl NativeTables {
     #[cfg(feature = "frame-moves")]
     pub const fn with_frame_moves(mut self) -> Self {
         self.frame_moves = true;
+        self
+    }
+
+    /// A GTK presenter that plays bundled videos and reports what their players do.
+    #[cfg(feature = "gtk-video")]
+    pub const fn with_gtk_video(mut self) -> Self {
+        self.gtk_video = true;
         self
     }
 
@@ -1126,14 +1146,18 @@ fn allows_route(
     })
 }
 
-/// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
-/// attributes at each call, so the enclosing arms include the guards at that call.
+/// The routes among `of` whose visits can show this keyed page. The compiler inlines navigation
+/// attributes at each call, so the enclosing arms include the guards at that call. The list is
+/// empty for a page outside a loop over a stack.
 #[cfg(not(exact_core_no_std))]
-fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
-    use exact_plan::{RegionKind, RoutePresentation::*, Stdlib};
+pub fn page_routes<'p>(
+    plan: &'p Plan,
+    node: &NodesRow,
+    of: impl Fn(&&RoutesRow) -> bool,
+) -> Vec<&'p RoutesRow> {
+    use exact_plan::{RegionKind, Stdlib};
     use Opcode::{Call, Field, LoadItem, LoadSlot, Return};
-    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
-    let mut routes: Vec<_> = plan.routes.iter().filter(sheet).collect();
+    let mut routes: Vec<_> = plan.routes.iter().filter(of).collect();
     let around = |arm| {
         core::iter::successors(arm, |&arm| plan.region(plan.arm(arm).region).arm)
             .map(|arm| (arm, plan.region(plan.arm(arm).region)))
@@ -1188,7 +1212,9 @@ pub fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow>
     {
         return Vec::new();
     }
-    let routes = page_routes(plan, node);
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    let routes = page_routes(plan, node, sheet);
     if routes.iter().any(|r| plan.sheet_stops(r).next().is_none()) {
         return Vec::new();
     }
@@ -1314,6 +1340,8 @@ mod media;
 pub use media::*;
 mod panels;
 pub use panels::*;
+mod popovers;
+pub use popovers::*;
 #[cfg(exact_native)]
 mod rows;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]

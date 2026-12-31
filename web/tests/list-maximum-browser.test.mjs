@@ -161,6 +161,35 @@ async function visit(html, run, answer, host = browser) {
   }
 }
 
+test('a cached group before the first counted row updates in development', async () => {
+  const html = publish('group-before-count', `type Page = { items: string[3], token: string? }
+type Group = { cards: number[], stamp: number }
+source read(cursor: string) -> Page:
+  origin serving
+  url "/items?cursor={cursor}"
+component App:
+  resource feed = read(cursor ?? "") pages cursor: string next page => page.token limit 3 as shape Page
+  state stamp = 1
+  derive groups = range(2).map(g => Group(cards=[g], stamp=stamp))
+  action tick:
+    stamp = stamp + 1
+  view:
+    column:
+      button groups.length.toString() press=tick
+      text feed.length.toString()
+      for x in [1,2,3] key=x:
+        let later = [1,2,3].filter(y => y > x + stamp)
+        text later.length.toString() testId="count"
+`, true);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const count = page.getByTestId('count').first();
+    expect(await count.textContent()).toBe('1');
+    await page.getByRole('button').click();
+    expect(await count.textContent()).toBe('0');
+  }, path => path === '/items' ? Response.json({items: [], token: null}) : null);
+});
+
 for (const dev of [false, true]) {
   test(`one publication uses its serving origin for typed reads and writes (dev=${dev})`, async () => {
     const html = publish(`serving-origin-${dev}`, `type Reply = { at: number }
@@ -939,27 +968,21 @@ for (const dev of [false, true]) {
     }, serve);
   });
 
-  test.skipIf(!process.env.EXACT_WEB_BAKE)(`${mode} Rust app data admits only fitting baked lists`, async () => {
-    const fixture = join(root, 'apps/web-fixture/data');
+  test(`${mode} Rust app data admits only fitting baked lists`, async () => {
+    const fixture = join(root, 'apps/web-fixture/data-rust');
     const source = readFileSync(join(fixture, 'app.contract'), 'utf8')
       .replace('as shape number', 'as shape number[2]').replace('${answer}', '${answer.length}');
     const inputs = {
-      'app.json': readFileSync(join(fixture, 'app.rust.json')),
-      'rust/Cargo.toml': readFileSync(join(fixture, 'rust/Cargo.toml'), 'utf8').replaceAll('../../../../', root + '/'),
-      'rust/src/lib.rs': `use exact_data_seam::{DataError, DataSource, Value};
+      'app.json': readFileSync(join(fixture, 'app.json')),
+      'app.rs': `use exact_app::Error;
+exact_app::export!(Rows: countLetters);
+#[derive(Default)]
 struct Rows;
-impl DataSource for Rows {
-    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
-        match source {
-            "countLetters" => {
-                let text = args[0].as_str().ok_or_else(|| DataError::BadArguments("expected text".into()))?;
-                Ok(Value::list(vec![Value::Number(1.0); text.len()]))
-            }
-            other => Err(DataError::UnknownSource(other.into())),
-        }
+impl Rows {
+    async fn count_letters(&self, text: String) -> Result<Vec<f64>, Error> {
+        Ok(vec![1.0; text.len()])
     }
 }
-exact_logic_abi::export!(Rows, Rows);
 `,
     };
     const fits = build(`${mode}-rust-data-fitting`, source.replace('aaaaaabc', 'ab'), dev, inputs);
@@ -971,21 +994,9 @@ exact_logic_abi::export!(Rows, Rows);
     const overlong = build(`${mode}-rust-data-overlong`, source.replace('aaaaaabc', 'abc'), dev, inputs);
     expect(overlong.result.exitCode).toBe(1);
     const { findings } = JSON.parse(overlong.result.stdout);
-    expect(findings.some(({ id, message }) => id === 'web.rust-bake-type'
-      && message.includes('list: list length 3 exceeds the declared maximum 2')), JSON.stringify(findings)).toBe(true);
+    expect(findings.some(({ message }) =>
+      message.includes('list length 3 exceeds the declared maximum 2')), JSON.stringify(findings)).toBe(true);
     expect(existsSync(overlong.out)).toBe(false);
-
-    const pending = source.replace('component App:\n',
-      'component App:\n  state query = "ab"\n  action change:\n    query = "abc"\n')
-      .replace('countLetters("aaaaaabc")', 'countLetters(query)')
-      .replace('    main:\n', '    main:\n      button press=change:\n        text "Change"\n');
-    const called = build(`${mode}-rust-data-called`, pending, dev, inputs);
-    expect(called.result.exitCode).toBe(1);
-    const refusal = JSON.parse(called.result.stdout).findings;
-    expect(refusal.some(({ id, message }) => id === 'web.rust-bake-carrier'
-      && message.includes('list `answer` declares a maximum of 2')
-      && message.includes('no enforcing carrier')), JSON.stringify(refusal)).toBe(true);
-    expect(existsSync(called.out)).toBe(false);
   }, 240000);
   const oversizedReply = (entry, count) => async () => {
     // The release resource-only publication has its own decoder and delivery path.

@@ -28,6 +28,8 @@ impl Viewport {
         // A press stays good while every control is where the person saw it.
         #[cfg(feature = "shell")]
         let stale = message.version < self.placed_since;
+        #[cfg(feature = "motion")]
+        let stale = stale || (self.motion.as_ref()).is_some_and(|m| message.frame < m.known_since);
         #[cfg(not(feature = "shell"))]
         let stale = message.version != current;
         #[cfg(feature = "button-access")]
@@ -89,6 +91,8 @@ impl Viewport {
 impl Targets {
     pub fn capture(&self, input: Input) -> Message {
         Message {
+            #[cfg(all(windows, feature = "surfaces"))]
+            composition: None,
             #[cfg(all(windows, feature = "text-drag"))]
             lift: None,
             #[cfg(feature = "button-access")]
@@ -122,8 +126,14 @@ impl Targets {
             choice: None,
             #[cfg(all(windows, feature = "tray"))]
             status: None,
+            #[cfg(all(windows, feature = "tray"))]
+            popover: None,
+            #[cfg(all(windows, feature = "authored-tests"))]
+            hold: None,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
+            #[cfg(feature = "motion")]
+            frame: self.frame.load(Ordering::Acquire),
         }
     }
 }

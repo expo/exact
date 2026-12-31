@@ -129,10 +129,6 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
         b"targetGone\0" => (CallFailureKind::Unavailable, Some("targetGone")),
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
-        #[cfg(feature = "clipboard-html")]
-        b"INVALID_PNG" | b"PAYLOAD_TOO_LARGE" => {
-            (CallFailureKind::Unavailable, std::str::from_utf8(body).ok())
-        }
         b"PermissionDenied"
         | b"OverflowError"
         | b"Cancelled"
@@ -141,6 +137,12 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
         | b"NonceMismatch"
         | b"InvalidCredential"
         | b"SignInFailed" => (CallFailureKind::Unavailable, std::str::from_utf8(body).ok()),
+        #[cfg(feature = "clipboard-html")]
+        _ => (
+            CallFailureKind::Unavailable,
+            exact_pkg_clipboard::picture_write_error(body),
+        ),
+        #[cfg(not(feature = "clipboard-html"))]
         _ => (CallFailureKind::Unavailable, None),
     };
     Err(CallFailure::with_source_code(
@@ -219,6 +221,22 @@ pub struct Inbox {
 }
 
 impl Pending<Ticket> {
+    pub fn accepts(&self, engine: &CoreEngine, ticket: u64) -> bool {
+        self.live
+            .get(&ticket)
+            .is_some_and(|request| live(engine, &request.capability, request.complete.as_ref()))
+    }
+
+    pub fn issuer<'a>(&self, engine: &'a CoreEngine, ticket: u64) -> Option<&'a str> {
+        engine.issuer(&self.live.get(&ticket)?.capability)
+    }
+
+    #[cfg(not(exact_host_appkit))]
+    pub fn retire(&mut self, engine: &mut CoreEngine, ticket: u64) -> bool {
+        let_or_return!(Some(request) = self.live.remove(&ticket) => false);
+        engine.retire_module_call(&request.capability) == Verdict::Accepted
+    }
+
     pub fn append(&mut self, _inbox: &mut Inbox) {
         #[cfg(feature = "ibex-carrier")]
         self.inbox.append(&mut _inbox.requests);
@@ -408,14 +426,10 @@ pub unsafe extern "C" fn exact_app_modules_take(
 pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -> bool {
     let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => false);
     let_or_return!(Some(pending) = session.modules.as_ref() => false);
-    let_or_return!(Some(request) = pending.live.get(&ticket) => false);
-    session.engine.as_ref().is_some_and(|loaded| {
-        live(
-            &loaded.engine,
-            &request.capability,
-            request.complete.as_ref(),
-        )
-    })
+    session
+        .engine
+        .as_ref()
+        .is_some_and(|loaded| pending.accepts(&loaded.engine, ticket))
 }
 
 /// Whether every Swift call has its answer. A subscription stays open, so it does not count.
@@ -443,9 +457,10 @@ pub unsafe extern "C" fn exact_app_modules_issuer(
     length: &mut usize,
 ) -> *const u8 {
     let name = raw.cast::<Session>().as_ref().and_then(|session| {
-        let request = session.modules.as_ref()?.live.get(&ticket)?;
-        let loaded = session.engine.as_ref()?;
-        loaded.engine.issuer(&request.capability)
+        session
+            .modules
+            .as_ref()?
+            .issuer(&session.engine.as_ref()?.engine, ticket)
     });
     *length = name.map_or(0, str::len);
     name.map_or(std::ptr::null(), str::as_ptr)
@@ -469,10 +484,7 @@ unsafe fn update_modules(
 #[cfg(not(exact_host_appkit))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_app_modules_retire(raw: *mut c_void, ticket: u64) -> bool {
-    update_modules(raw, |pending, engine| {
-        let_or_return!(Some(request) = pending.live.remove(&ticket) => false);
-        engine.retire_module_call(&request.capability) == Verdict::Accepted
-    })
+    update_modules(raw, |pending, engine| pending.retire(engine, ticket))
 }
 
 /// # Safety
@@ -568,6 +580,57 @@ pub unsafe extern "C" fn exact_app_module_emit(
     deliver_module(raw, package, name, body, len, false)
 }
 
+/// # Safety
+/// The caller owns the session and lends a JSON record and two send counts for this turn.
+#[cfg(any(not(exact_core_product), exact_push_wakes))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_push_wake(
+    raw: *mut c_void,
+    body: *const u8,
+    len: usize,
+    before: &mut u64,
+    after: &mut u64,
+) -> bool {
+    let_or_return!(Some(session) = raw.cast::<Session>().as_mut() => false);
+    let settle = session.settler();
+    let_or_return!(Some(loaded) = session.engine.as_mut() => false);
+    *before = loaded.engine.send_count();
+    let result = loaded.engine.module_wake(
+        exact_core_plan::NOTIFICATIONS_PACKAGE,
+        "pushmessage",
+        |plan, ty| event_value(plan, ty, body, len),
+    );
+    *after = loaded.engine.send_count();
+    settle(loaded);
+    result == Verdict::Accepted
+}
+
+/// # Safety
+/// The bounds must come from exact_push_wake on this live session.
+#[cfg(any(not(exact_core_product), exact_push_wakes))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_push_pending(raw: *mut c_void, before: u64, after: u64) -> bool {
+    let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => false);
+    session
+        .engine
+        .as_ref()
+        .is_some_and(|loaded| loaded.engine.sends_pending(before, after))
+}
+
+unsafe fn event_value(
+    plan: &Plan,
+    ty: exact_plan::TypesId,
+    body: *const u8,
+    len: usize,
+) -> Option<Value> {
+    let shape = Shape::from_plan(plan, ty).ok()?;
+    if body.is_null() {
+        return None;
+    }
+    let text = std::str::from_utf8(std::slice::from_raw_parts(body, len)).ok()?;
+    exact_js_value::from_json_text(text, &shape).ok()
+}
+
 unsafe fn deliver_module(
     raw: *mut c_void,
     package: *const std::ffi::c_char,
@@ -586,14 +649,7 @@ unsafe fn deliver_module(
     let result = loaded
         .engine
         .module_delivery(package, name, activation, |plan, ty| {
-            let shape = Shape::from_plan(plan, ty).ok()?;
-            let bytes = if len == 0 {
-                &[]
-            } else {
-                std::slice::from_raw_parts(body, len)
-            };
-            let text = std::str::from_utf8(bytes).ok()?;
-            exact_js_value::from_json_text(text, &shape).ok()
+            event_value(plan, ty, body, len)
         });
     settle(loaded);
     result == Verdict::Accepted

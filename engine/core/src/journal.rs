@@ -783,6 +783,13 @@ impl PreAdmissionReserve {
         });
         Ok(self.stamp)
     }
+    /// Mark a turn that leaves no record, so that its undo log shares no mark with another.
+    pub(crate) fn trial_stamp(&mut self, limits: Limits) -> Result<DedupStamp, CoreFault> {
+        let stamp = self.stamp.0.checked_add(1);
+        let stamp = stamp.filter(|s| *s <= limits.clock_ceiling);
+        self.stamp = DedupStamp(stamp.ok_or(CoreFault::ResourceExhausted)?);
+        Ok(self.stamp)
+    }
     pub(crate) fn next_revision(&self, previous: Revision) -> Result<Revision, CoreFault> {
         previous
             .0

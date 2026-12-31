@@ -117,6 +117,8 @@ pub struct TestDecl {
     pub hosts: Vec<String>,
     /// The steps, in order.
     pub steps: Vec<Step>,
+    /// The `on` blocks that [`Step::select`] left out.
+    pub skipped: Vec<Step>,
     /// Where.
     pub span: Span,
 }
@@ -136,6 +138,40 @@ macro_rules! steps {
 }
 
 impl Step {
+    /// The steps of an `on` block, or this step alone.
+    pub fn flat(&self) -> &[Step] {
+        match self {
+            Self::On { steps, .. } => steps,
+            step => std::slice::from_ref(step),
+        }
+    }
+
+    /// The steps that run on `platform`: none for a block of other platforms.
+    pub fn flat_on(&self, platform: &str) -> &[Step] {
+        match self {
+            Self::On { hosts, .. } if !hosts.iter().any(|h| h == platform) => &[],
+            step => step.flat(),
+        }
+    }
+
+    /// Take the steps of the `on` blocks for `platform` out of their blocks, and return the
+    /// blocks for other platforms, which leave `steps`.
+    pub fn select(steps: &mut Vec<Step>, platform: &str) -> Vec<Step> {
+        let mut skipped = Vec::new();
+        for step in std::mem::take(steps) {
+            match step {
+                Self::On {
+                    hosts, steps: own, ..
+                } if hosts.iter().any(|h| h == platform) => {
+                    steps.extend(own);
+                }
+                Self::On { .. } => skipped.push(step),
+                step => steps.push(step),
+            }
+        }
+        skipped
+    }
+
     /// The hostless step and declared name, safe to show in a refusal.
     pub fn secret_step(&self) -> Option<(&'static str, &str)> {
         match self {
@@ -154,6 +190,8 @@ impl Step {
                 "{host} tests do not support `burst`. To hold replies between inputs, remove any `on` list and run `exact test` without a host."
             )),
             Self::Drag { release: Some(_), .. } => "drag … release",
+            Self::Capture { error, .. } if error.is_empty() => "answer capture",
+            Self::Capture { .. } => "fail capture",
             Self::FailCall { .. } if host != "web" => "fail call",
             _ => self.secret_step()?.0,
         };
@@ -237,6 +275,15 @@ steps! {
 /// One step of a `test`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
+    /// `on macos, ios` and its indented steps, which run on those platforms only.
+    On {
+        /// The platforms, each once.
+        hosts: Vec<String>,
+        /// The steps, none of them another `on`.
+        steps: Vec<Step>,
+        /// The block's opening line.
+        span: Span,
+    },
     /// Inputs committed in order before the test lets replies land.
     Burst {
         /// Plain taps, edits, key presses and events of native views.
@@ -412,6 +459,8 @@ pub enum Step {
         prefix: String,
         /// Optional method restriction.
         method: Option<String>,
+        /// JSON that the request's body must hold.
+        request: Option<String>,
         /// Final HTTP status the data source receives.
         status: u16,
         /// Ordered header fields, including the body's content type.
@@ -433,6 +482,25 @@ pub enum Step {
         kind: Option<FetchFailure>,
         /// How many matching fetches fail; `None`, every one until `pass`.
         times: Option<u32>,
+        /// Where.
+        span: Span,
+    },
+    /// Answer one pending screenshot of a canvas or frame.
+    Capture {
+        /// Element id in the command.
+        id: String,
+        /// Requested file.
+        path: String,
+        /// Origin and extent in layout units.
+        clip: Option<[f64; 4]>,
+        /// Pixel width, zero on failure.
+        width: u32,
+        /// Pixel height, zero on failure.
+        height: u32,
+        /// Exception name, empty on success.
+        error: String,
+        /// Exception message.
+        message: String,
         /// Where.
         span: Span,
     },

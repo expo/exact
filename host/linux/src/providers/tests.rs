@@ -18,6 +18,13 @@ const BUS: &str = r#"<busconfig>
 
 #[cfg(any(feature = "notifications", feature = "nearby"))]
 pub(crate) fn private_session() -> bool {
+    private_log().is_none()
+}
+
+/// Run this test again on a private bus and return what that process logged. In that process,
+/// return nothing.
+#[cfg(any(feature = "notifications", feature = "nearby"))]
+pub(crate) fn private_log() -> Option<String> {
     // The test owns the name of a service. Never request it on the developer's bus.
     if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {
         // Without service folders, the bus cannot start a portal installed on this machine.
@@ -26,21 +33,30 @@ pub(crate) fn private_session() -> bool {
         fs::write(&config, BUS).unwrap();
         // A provider that asks for the system bus gets this one too.
         let run = "DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$@\"";
-        let status = std::process::Command::new("dbus-run-session")
+        let child = std::process::Command::new("dbus-run-session")
             .arg("--config-file")
             .arg(&config)
             .args(["--", "sh", "-c", run, "sh"])
             .arg(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
+            .args([
+                "--include-ignored",
+                "--nocapture",
+                "--exact",
+                std::thread::current().name().unwrap(),
+            ])
             .env("EXACT_PRIVATE_REMINDER_BUS", "1")
             .env("XDG_RUNTIME_DIR", dir.path())
             .env("XDG_DATA_HOME", dir.path())
-            .status()
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
-        assert!(status.success());
-        return false;
+        let output = child.wait_with_output().unwrap();
+        let log = String::from_utf8_lossy(&output.stderr).into_owned();
+        eprint!("{log}");
+        assert!(output.status.success());
+        return Some(log);
     }
-    true
+    None
 }
 
 fn fixture() -> (Plan, ModuleSchema) {
@@ -126,6 +142,7 @@ fn seeded_call_delivers_the_qualified_export_and_its_sorted_record() {
         vec![Package {
             schema,
             open: Box::new(move || Box::new(Meter(root))),
+            library: None,
         }],
         SessionGrants::default(),
         Some(data.path()),
@@ -190,6 +207,7 @@ fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
         let package = Package {
             schema: schema.clone(),
             open: Box::new(|| unreachable!()),
+            library: None,
         };
         let grants = SessionGrants::default();
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
@@ -200,7 +218,7 @@ fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
                 let args = [Value::record(vec![Value::Number(1.), Value::str("late")])];
                 let export = gate.exports.values().next();
                 both.wait();
-                let admitted = gate.admit(export, &args, Answer::to(1, mail.clone()));
+                let admitted = gate.admit(export, &args, Vec::new(), Answer::to(1, mail.clone()));
                 admitted.map(|(_, job)| job.context.cancelled)
             });
             both.wait();
@@ -281,6 +299,52 @@ pub(crate) fn clipboard_app(name: &str) -> (Plan, Vec<u8>, SessionGrants) {
     (plan, bytes, grants)
 }
 
+/// What the build makes of the `app.ts` of `modules/packages/clipboard/tests/picture`. `writePng`
+/// gives its bytes beside the text of the call.
+#[cfg(all(feature = "script", feature = "clipboard-image"))]
+pub(crate) fn picture_module() -> Vec<u8> {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/picture/app.ts");
+    let app = std::fs::read_to_string(app).unwrap();
+    let samples: Vec<_> = app
+        .lines()
+        .filter(|line| line.starts_with("const "))
+        .collect();
+    let bundle = samples.join("\n")
+        + r#"
+const pending = new Map();
+function writePng({ png }) {
+    return new Promise((resolve, reject) => {
+        __exact_turn_host("@open", "");
+        const args = JSON.stringify({ png: __exact_turn_host("@give", png) });
+        pending.set(__exact_turn_host("{scope}/clipboard#writePng", args), [resolve, reject]);
+    });
+}
+export async function copyPicture(sample) {
+    const data = sample === "unreadable" ? unreadable : picture;
+    const png = Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0));
+    if (sample === "invalid") png[0] = 0;
+    try { await writePng({ png }); return "Copied"; }
+    catch (error) { return error.code ?? error.message; }
+}
+export function __exactLocalPump() {
+    const text = __exact_turn_host("poll", "");
+    if (!text) return false;
+    const [, id, kind, body] = /^(\d+):(.)(.*)$/.exec(text);
+    const [resolve, reject] = pending.get(id);
+    if (kind === "+") resolve(JSON.parse(body));
+    else {
+        const [, code, message] = kind === "!" ? /^(\S*) (.*)$/.exec(body) : [, undefined, body];
+        reject(Object.assign(new Error(message), { code }));
+    }
+    return true;
+}
+"#;
+    exact_js_ibex_compile::compile_module("app.ts", &bundle.replace("{scope}", "@exact"))
+        .unwrap()
+        .bytes
+}
+
 /// The schema and the grants of the clipboard calls of the app in `root`.
 #[cfg(feature = "clipboard-read")]
 pub(crate) fn clipboard_provider(root: &Path, plan: &Plan) -> (Vec<u8>, SessionGrants) {
@@ -297,9 +361,10 @@ pub(crate) fn clipboard_provider(root: &Path, plan: &Plan) -> (Vec<u8>, SessionG
 }
 
 #[test]
-fn a_refused_permission_has_the_code_of_the_other_hosts() {
+fn a_refusal_has_the_code_of_the_other_hosts() {
     for (message, code) in [
         ("PermissionDenied: Allow notifications.", "PermissionDenied"),
+        ("INVALID_IMAGE", "INVALID_IMAGE"),
         ("Unavailable: Check the session bus.", "error"),
     ] {
         let mail = Arc::new(Mailbox::default());
@@ -645,6 +710,7 @@ fn seeded_press_reaches_the_editor_and_its_answer_returns_to_contract() {
         vec![Package {
             schema,
             open: Box::new(|| panic!("presentations must not start a worker")),
+            library: None,
         }],
         SessionGrants::default(),
         None,
@@ -737,7 +803,11 @@ impl Driver {
         grants: SessionGrants,
         open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
     ) -> Self {
-        let package = Package { schema, open };
+        let package = Package {
+            schema,
+            open,
+            library: None,
+        };
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
         let source = services.gate.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
@@ -807,6 +877,67 @@ pub(super) fn appears(name: String, cancelled: &dyn Fn() -> bool) -> Result<Stri
         thread::sleep(std::time::Duration::from_millis(10));
     }
     Ok(name)
+}
+
+/// Write a query worker to `file`: a script that gives every call the text `words`.
+#[cfg(all(feature = "queries", feature = "providers"))]
+pub(crate) fn query_worker(file: &Path, words: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let reply = exact_engine_carrier::Answered {
+        key: 77,
+        reply: exact_engine_api::Reply::Called(Ok(Value::str(words).to_bytes())),
+    };
+    let reply = serde_json::to_string(&reply).unwrap();
+    let reply = reply.replace("77", "'\"$key\"'");
+    let script = format!(
+        r#"#!/bin/sh
+while read -r call; do
+    key=${{call#*'"key":'}}
+    key=${{key%%,*}}
+    echo 'exact-carrier {reply}'
+done
+"#
+    );
+    fs::write(file, script).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(all(feature = "queries", feature = "providers"))]
+#[test]
+fn a_module_and_the_query_worker_each_answer_their_own_calls() {
+    use exact_engine_carrier::{Given, Need};
+    struct Token;
+    impl exact_engine_carrier::SourceHost for Token {
+        fn give(&mut self, need: Need) -> Given {
+            assert_eq!(need, Need::Read(vec!["token".into()]));
+            Given::Secrets([("token".into(), "one".into())].into())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.queries");
+    query_worker(&file, "from the worker");
+    // The worker asks for its secret before it answers.
+    let script = fs::read_to_string(&file).unwrap();
+    let asks = r#"    echo "exact-carrier needs [$key,{\"read\":[\"token\"]}]"
+    read -r given
+    echo "$given" > "$0.given"
+    echo '"#;
+    fs::write(&file, script.replace("    echo '", asks)).unwrap();
+    let mut calls = Driver::new();
+    let supervisor = calls
+        .services
+        .run_queries(file.clone(), Box::new(Token))
+        .unwrap();
+    calls.release.send(()).unwrap();
+    calls.send(1, "from the module");
+    assert_eq!(calls.reply(1), Ok(Value::str("from the module")));
+    let answer = Answer::to(2, calls.mail.clone());
+    calls.services.call("note", &[], answer);
+    assert_eq!(calls.reply(2), Ok(Value::str("from the worker")));
+    let given = fs::read_to_string(file.with_extension("queries.given")).unwrap();
+    assert_eq!(given, "given {\"secrets\":{\"token\":\"one\"}}\n");
+    drop(calls);
+    supervisor.join().unwrap();
 }
 
 /// In the program itself, and from the library of a module.
@@ -959,6 +1090,7 @@ component App:
             vec![Package {
                 schema,
                 open: Box::new(|| panic!("view commands do not call a service")),
+                library: None,
             }],
             SessionGrants::default(),
             None,
@@ -1062,6 +1194,7 @@ component App:
     let package = Package {
         schema,
         open: Box::new(|| panic!("view commands do not call a service")),
+        library: None,
     };
     let grants = SessionGrants::default();
     let calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
@@ -1113,46 +1246,87 @@ component App:
 }
 
 #[test]
-fn a_windows_image_copy_reaches_the_package_worker() {
-    struct Copy(mpsc::Sender<String>);
-    impl Service for Copy {
-        fn invoke(&mut self, _: &Context, name: &str, args: &Fields) -> Result<Json, String> {
+fn windows_picture_calls_need_a_press_only_to_read() {
+    struct Pictures;
+    impl Service for Pictures {
+        fn invoke(&mut self, context: &Context, name: &str, args: &Fields) -> Result<Json, String> {
+            if name == "readImage" {
+                assert!(context.call.user_activation && context.call.foreground);
+                return Ok(
+                    serde_json::json!({"path":"app:/tmp/picked/one/image.png", "type":"image/png", "width":2, "height":1}),
+                );
+            }
             assert_eq!(name, "writeImage");
-            self.0
-                .send(args["source"].as_str().unwrap().into())
-                .unwrap();
-            Ok(Json::Null)
+            match args["source"].as_str().unwrap() {
+                "assets/badge.png" => Ok(Json::Null),
+                "app:/data/bad.png" => Err("INVALID_IMAGE".into()),
+                path => panic!("unexpected picture {path}"),
+            }
         }
     }
-    let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&root.join("app.contract"), "windows").unwrap()
-    else {
-        panic!()
+    let start = |fixture: &str, grant: &str| {
+        let root = contract::root::checkout()
+            .join("modules/packages/clipboard/tests")
+            .join(fixture);
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&root.join("app.contract"), "windows")
+                .unwrap()
+        else {
+            panic!()
+        };
+        let id = local::provider_ids(&plan).next().unwrap();
+        let schema =
+            local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
+                .unwrap();
+        let package = Package {
+            schema,
+            open: Box::new(|| Box::new(Pictures)),
+            library: None,
+        };
+        let mut grants = SessionGrants::default();
+        grants.allow_capability(grant);
+        let mut services =
+            Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
+        services.foreground.set(true);
+        let source = services.gate.exports.keys().next().unwrap().clone();
+        let mail = Arc::new(Mailbox::default());
+        let (tx, rx) = mpsc::channel();
+        mail.wake_with(Box::new(move || {
+            let _ = tx.send(());
+        }));
+        move |key, activated, args: &[Value]| {
+            let mut answer = Answer::to(key, mail.clone());
+            answer.activated = activated;
+            services.call(&source, args, answer);
+            rx.recv_timeout(LIMIT).unwrap();
+            let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+                panic!()
+            };
+            result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+        }
     };
-    let id = local::provider_ids(&plan).next().unwrap();
-    let schema =
-        local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
-            .unwrap();
-    let (send, received) = mpsc::channel();
-    let package = Package {
-        schema,
-        open: Box::new(move || Box::new(Copy(send))),
-    };
-    let mut grants = SessionGrants::default();
-    grants.allow_capability("clipboard.write");
-    let mut services =
-        Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
-    services.foreground.set(true);
-    let source = services.gate.exports.keys().next().unwrap().clone();
-    let path = "assets/badge.png";
-    let args = Value::record(vec![Value::str(path)]);
-    services.call(
-        &source,
-        &[args],
-        Answer::to(1, Arc::new(Mailbox::default())),
+    let mut write = start("image", "clipboard.write");
+    let mut copy = |key, path: &str| write(key, false, &[Value::record(vec![Value::str(path)])]);
+    assert_eq!(
+        copy(1, "app:/data/bad.png").unwrap_err().message,
+        "INVALID_IMAGE"
     );
-    assert_eq!(received.recv_timeout(LIMIT).unwrap(), path);
+    assert_eq!(copy(2, "assets/badge.png").unwrap(), Value::Unit);
+
+    let mut paste = start("paste-picture", "clipboard.read");
+    assert!(paste(1, false, &[])
+        .unwrap_err()
+        .message
+        .contains("UserActivationRequired"));
+    assert_eq!(
+        paste(2, true, &[]).unwrap(),
+        Value::record(vec![
+            Value::some(Value::Number(1.)),
+            Value::some(Value::str("app:/tmp/picked/one/image.png")),
+            Value::some(Value::str("image/png")),
+            Value::some(Value::Number(2.)),
+        ])
+    );
 }
 
 #[test]

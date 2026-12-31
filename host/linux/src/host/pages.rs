@@ -188,6 +188,8 @@ impl<
 
     /// The document in an `iframe` has the keyboard, as after a click.
     pub fn enter_page(&mut self, node: u32) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         self.stale |= self.focus != Some(node);
         self.focus = Some(node);
     }

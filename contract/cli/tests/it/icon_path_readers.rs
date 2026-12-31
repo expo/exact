@@ -7,6 +7,7 @@
 //! hand parsing of separators or the even-odd marker. It catches accidental
 //! readers. It cannot detect an indirect call or a file with no source marker.
 
+use crate::folder::Folder;
 use std::path::{Path, PathBuf};
 
 /// The places a reader may be, from the repository's root.
@@ -172,15 +173,6 @@ fn walked(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Removes a test's scratch tree however the test ends, a panic included.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Whether a JavaScript file handles a symbol source.
 fn handles_a_source(text: &str) -> bool {
     [
@@ -293,9 +285,7 @@ fn nothing_reads_an_icons_path_but_exact_kernel_icon() {
 /// a tracked file with the same line still fails.
 #[test]
 fn the_scan_reads_tracked_files_not_build_output() {
-    let tmp = std::env::temp_dir().join(format!("exact-icon-guard-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let _scratch = Scratch(tmp.clone());
+    let tmp = Folder::new();
     let git = |args: &[&str]| {
         let r = std::process::Command::new("git")
             .args(args)
@@ -345,9 +335,7 @@ fn the_scan_reads_tracked_files_not_build_output() {
 /// the guard still runs and still finds a reader.
 #[test]
 fn the_scan_walks_a_tree_that_is_no_checkout() {
-    let tmp = std::env::temp_dir().join(format!("exact-icon-guard-archive-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let _scratch = Scratch(tmp.clone());
+    let tmp = Folder::new();
     let path = tmp.join("host/web/src/reader.js");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(

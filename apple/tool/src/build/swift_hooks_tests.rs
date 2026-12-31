@@ -155,6 +155,16 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     .emit(&mut wired);
     assert!(wired.contains("IbexCarrierHost.loadBundled(plan: $0)"));
     assert!(!wired.contains("DeliveryHost"));
+    assert!(!wired.contains("LiveDevReloader"));
+
+    let mut resident_wired = String::new();
+    SwiftHooks {
+        ibex_carrier: true,
+        resident: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut resident_wired);
+    assert!(resident_wired.contains("LiveDevReloader.attached(to: self)?.currentRevision"));
     assert!(wired.contains("(carrier as? IbexCarrierHost)?.close()"));
     assert!(wired.contains("func installIbexCarrier("));
     assert!(wired.contains("func pumpIbexCarrier("));

@@ -36,6 +36,22 @@ fn selection_commands_on_appkit() {
     }
 }
 
+#[path = "../../../../apple/tool/tests/fields/formats.rs"]
+mod formats;
+
+#[test]
+#[ignore = "formats a Markdown field on both session owners"]
+fn seeded_format_waits_for_a_composition_and_logs_each_refusal() {
+    let fixture = [
+        include_str!("../../../../apple/tool/tests/fields/FormatChecks.swift"),
+        include_str!("FormatsWindow.swift"),
+    ]
+    .concat();
+    for worker in [false, true] {
+        super::exercise_list_fixture(worker, "Formats", &with_list(&formats::app()), &fixture);
+    }
+}
+
 #[test]
 #[ignore = "opens the selection menus of AppKit editors on both session owners"]
 fn app_actions_join_the_appkit_selection_menu() {
@@ -588,4 +604,71 @@ fn hover_reports_the_pointer() {
             include_str!("HoverPointerWindow.swift"),
         );
     }
+}
+
+#[test]
+#[ignore = "drags across native text views in an AppKit window"]
+fn select_across_paragraphs_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "SelectionGroup",
+        r#"component App:
+  state last = "The second paragraph."
+  state visible = true
+  state clicked = false
+  action inspect:
+    preventDefault()
+    clicked = true
+  action hide:
+    visible = false
+  action replace:
+    last = "Updated"
+  view:
+    column padding=24 gap=12 user-select="text":
+      text "The first paragraph." testId="first"
+      text "Excluded" user-select="none"
+      row user-select="text":
+        text "Nested" testId="nested"
+        text "group"
+      text "Independent" user-select="text" testId="own"
+      column:
+        if visible:
+          text last testId="last"
+      button "Replace" testId="replace" press=replace
+      button "Hide" testId="hide" press=hide
+      column user-select="text":
+        text testId="runs":
+          text "One"
+          text "Two" font-weight=700
+        text "[Read a paragraph](https://example.org)" width=84 markup="markdown" data-markdown-links="true" testId="markdown"
+        text "Actions" contextmenu=inspect testId="actions"
+      if clicked:
+        text "Opened" testId="opened" user-select="none"
+"#,
+        include_str!("SelectionGroupWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "edits a kept row in an active AppKit window unless EXACT_MAIL_VISIBLE=0"]
+fn kept_field_holds_its_marked_text() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "KeepMounted",
+            include_str!("keep-mounted.contract"),
+            include_str!("KeepMountedWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "draws a label and a selectable paragraph in an AppKit window"]
+fn text_decorations_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "Highlights",
+        include_str!("highlights.contract"),
+        include_str!("HighlightsWindow.swift"),
+    );
 }

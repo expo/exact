@@ -227,3 +227,27 @@ fn a_match_of_symbols_is_warned_as_one_symbol_is() {
     );
     assert_eq!(warned("other"), [""; 0]);
 }
+
+/// Words that a text or a label shows are no symbols, in the arms of a `match` too. Its subject
+/// is read as other data is.
+#[test]
+fn the_words_of_a_match_that_is_shown_are_not_linted() {
+    let src = r#"enum Kind = One | Two
+fn kindOf(icon: string) -> Kind = icon == "" ? Kind.One : Kind.Two
+component App
+  state kind = Kind.One
+  state on = true
+  state name = some("x")
+  view
+    column
+      text (match kind { case One => "symbol:gear", case Two => "symbol:hart" })
+      text (match name { case some(_) => "symbol:hart", case none => (on ? "symbol:hart" : "b") })
+      text (name ?? "symbol:hart")
+      view role="img" aria-label=(match kind { case One => "symbol:gear", case Two => "symbol:hart" })
+      text (match kindOf("symbol:mark") { case One => "symbol:hart", case Two => "b" })
+"#;
+    let (plan, warnings) = contract::compile_warned(src);
+    plan.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(said(&warnings, "lower-symbol-unknown"), [(13, "mark")]);
+    assert_eq!(said(&warnings, "lower-symbol-alias"), []);
+}

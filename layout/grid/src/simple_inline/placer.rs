@@ -2,6 +2,7 @@
 use super::support::PlacedGridItem;
 use super::MAX_SIMPLE_COLS;
 use crate::placement::{placement, GridPlacement};
+use crate::repeat::has_columns;
 use exact_layout::*;
 
 /// Gives the items of a grid in row flow their cells, while that takes no search for free ones
@@ -38,7 +39,7 @@ pub(super) enum Cell {
 impl Placer {
     pub fn new(grid: &BoxStyle, columns: usize, items: usize, fits_content: bool) -> Self {
         Self {
-            explicit: [&grid.grid.columns, &grid.grid.rows].map(|tracks| tracks.len() as i64),
+            explicit: explicit_tracks(grid, columns).map(|count| count as i64),
             columns: columns as i64,
             items,
             dense: grid.grid_container.auto_flow.packing == GridPacking::Dense,
@@ -133,10 +134,17 @@ fn most_added(items: usize) -> usize {
     4 * items
 }
 
+/// How many tracks the templates of a grid of so many columns have. The one column of a grid without
+/// a template is implicit, and lines count back from it.
+fn explicit_tracks(grid: &BoxStyle, columns: usize) -> [usize; 2] {
+    let columns = if has_columns(grid) { columns } else { 0 };
+    [columns, grid.grid.rows.len()]
+}
+
 /// Whether a grid has no template and at most one size for the tracks that it adds in an axis, so
 /// that these are alike wherever they are.
 fn is_implicit(grid: &BoxStyle) -> bool {
-    grid.grid.columns.is_empty()
+    !has_columns(grid)
         && grid.grid.rows.is_empty()
         && grid
             .grid_container
@@ -156,9 +164,8 @@ pub(super) fn search_cells(
     columns: usize,
     items: &mut [PlacedGridItem],
 ) -> Option<[usize; 2]> {
-    // The one column of a grid without a template is implicit, and lines count back from it.
-    let tracks = &tree.style(grid).grid;
-    let (rows, explicit) = (tracks.rows.len(), [tracks.columns.len(), tracks.rows.len()]);
+    let explicit = explicit_tracks(tree.style(grid), columns);
+    let rows = explicit[1];
     let mut cells = GridPlacement::new(tree, grid, explicit, BoxChildren::measured).ok()?;
     // An item in a far row leaves many to search.
     let mut steps = 256 + 32 * items.len();

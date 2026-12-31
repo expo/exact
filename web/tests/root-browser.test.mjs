@@ -340,7 +340,7 @@ test('repeating timers follow runner deadline order, rekeying and retirement on 
     expect(data.frames.length).toBe(12);await compare();await compare(s=>s,true);
     for(const [name,from,to,detach]of [
       ['interval stays spent','t.repeat?at+t.d:Infinity','Infinity',false],
-      ['wrong tie order','b.at<a.at','b.at<=a.at',false],
+      ['wrong tie order','a.at>b.at','a.at>=b.at',false],
       ['lost phase','at+t.d','at+t.d+1',false],
       ['unmounted interval','||!r.isConnected','',true],
     ]){const seed=s=>s.replace(from,to);expect(seed(data.html),name+' applies').not.toBe(data.html);await expect(compare(seed,detach),name+' is refused').rejects.toThrow();console.info('repeating seed refused: '+name);}
@@ -406,7 +406,7 @@ test('multiple native events keep their separate listeners through repeated rend
       await capture();await tab(0);await capture();await call('Input.insertText',{text:'a'});await capture();await call('Input.insertText',{text:'b'});await capture();await tab(0);await capture();await tab(8);await capture();await call('Input.insertText',{text:'c'});await capture();expect(frame).toBe(7);
     }finally{await browser.cdp.send('Target.closeTarget',{targetId});}}
     expect(data.frames.length).toBe(7);expect(typeof data.routed).toBe('string');await compare();await compare(s=>s,data.routed);
-    for(const[name,mutate]of [['shared handler slot',s=>s.replaceAll('n._events[id]','n._events.first')],['duplicate listeners',s=>s.replace('if((n._eventAttached??=new Set()).has(id))return;','n._eventAttached??=new Set();')]]){const seed=mutate(data.html);expect(seed,name+' applies').not.toBe(data.html);await expect(compare(mutate),name+' is refused').rejects.toThrow();console.info('multiple-event seed refused: '+name);}
+    for(const[name,mutate]of [['shared handler slot',s=>s.replaceAll('n._events[id]','n._events.first')],['duplicate listeners',s=>s.replace('if(seen)return;','')]]){const seed=mutate(data.html);expect(seed,name+' applies').not.toBe(data.html);await expect(compare(mutate),name+' is refused').rejects.toThrow();console.info('multiple-event seed refused: '+name);}
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 

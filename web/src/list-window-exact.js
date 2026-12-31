@@ -22,8 +22,12 @@ function windowScrolls(state,signal){
         state.to=left+(name==='scrollBy'?node.scrollLeft:0)-(state.inset??0);
         windowMarks(state,state.offset);
       }
+      const from=node.scrollLeft;
       /*}else{*//*}snaps*/Element.prototype[name].apply(node,to);
-      /*snaps{*/state.was=undefined;/*}else{*//*}snaps*/state.offset=node.scrollLeft-(state.inset??0);
+      /*snaps{*/// When a turn scrolls twice, WebKit moves by the whole step a frame later, past the page it stopped at. Two writes replace that step.
+      const at=node.scrollLeft;
+      if(at!==from){node.scrollLeft=from;node.scrollLeft=at;}
+      state.was=undefined;/*}else{*//*}snaps*/state.offset=node.scrollLeft-(state.inset??0);
     };
     signal.addEventListener('abort',()=>{delete node[name];});
   }

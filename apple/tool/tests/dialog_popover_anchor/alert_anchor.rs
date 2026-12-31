@@ -214,6 +214,12 @@ extension SessionView {{
             "refuse pixel area",
         ),
         (
+            "presenter",
+            "source?.0 ?? owner ?? page",
+            "source?.0 ?? owner ?? host",
+            "share from the route without an invoker",
+        ),
+        (
             "preview",
             "let picture = shown?.render()",
             "let picture = shown?.anchor.view === host ? nil : shown?.render()",
@@ -221,7 +227,7 @@ extension SessionView {{
         ),
     ] {
         let mut files = [dialogs_path.clone(), share.clone(), template.clone()];
-        let file = if name == "preview" {
+        let file = if matches!(name, "preview" | "presenter") {
             &mut files[1]
         } else {
             &mut files[2]

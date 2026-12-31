@@ -16,15 +16,7 @@ fn paper_of(view: &View<'_>, id: u32, palette: Palette) -> u32 {
 
 /// The text's box inside a field's border and padding. The editor covers it.
 pub fn field_content(view: &View<'_>, id: u32, rect: Rect) -> Rect {
-    match view.companion.insets.get(&id) {
-        Some(&[t, r, b, l]) => Rect::snap(
-            rect.x as f32 + l,
-            rect.y as f32 + t,
-            (rect.w as f32 - l - r).max(0.),
-            (rect.h as f32 - t - b).max(0.),
-        ),
-        None => rect.inset([1, 8, 1, 8]),
-    }
+    face::content(view, id, rect, [1, 8, 1, 8])
 }
 
 /// What a password shows for its text.
@@ -137,7 +129,7 @@ pub(super) fn field<const HARDWARE: bool>(
         break_words: several,
         runs: &[],
     };
-    if !native.label(view, frame, label, batch) {
+    if !native.field_label(view, frame, label, alpha, batch) {
         let grid = native.grid();
         let inside = grid.rect(rect);
         let clip = grid.clip(label.clip);
@@ -145,7 +137,7 @@ pub(super) fn field<const HARDWARE: bool>(
             let width = Some(inside.w.max(0) as u32);
             let mut top = inside.y;
             font::each_line(shown, width, PreWrap, true, &mut |line: &str, _| {
-                frame.text(line, inside.x, top, 1, clip, label.ink);
+                frame.text(&font::hyphenated(line), inside.x, top, 1, clip, label.ink);
                 top += font::LINE as i32;
                 top < inside.y + inside.h
             });

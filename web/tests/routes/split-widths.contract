@@ -13,7 +13,8 @@ component App:
         outlet
 component Home:
   view:
-    text "Home"
+    scroll height=180 overflow="auto" testId="home-scroll":
+      text "Home" height=900 min-height=900
 component Shelf:
   view:
     text "Shelf"

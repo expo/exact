@@ -201,6 +201,8 @@ row_hooks! {
     source_selection: bool = false,
     /// The page can stand in a shadow tree.
     hosted: bool = false,
+    /// The page is a mount, which can put a prefix before each id.
+    embedded: bool = false,
     /// A styled editor has a `select`.
     formats: bool = false,
     /// A `select multiple` has a `change`.

@@ -134,6 +134,17 @@ final class MotionResultsTest {
         trial.quiet();
     }
 
+    private static void reversingTheListFinishesOnlyTheReturn() {
+        var trial = new MotionResultsTest();
+        trial.update(() -> plays("transform skewX(60deg) scale(1, 2)"), 7, CARD);
+        trial.update(() -> plays("transform none"), 8, CARD);
+        same(List.of("7 cancelled at 3"), trial.frame(), "reversed");
+        plays("transform none ended");
+        same(List.of(), trial.frame(), "show the resting list");
+        same(List.of("8 finished at 3"), trial.frame(), "the return finished");
+        trial.quiet();
+    }
+
     private static void waitsForTheWindowToReturn() {
         var trial = new MotionResultsTest();
         trial.update(() -> plays(SLIDE), 7, CARD);
@@ -367,6 +378,7 @@ final class MotionResultsTest {
         refusesTheTicketWithTheScene();
         destroyingThePageStopsTheAnswer();
         answersOnceAfterTheLastTrack();
+        reversingTheListFinishesOnlyTheReturn();
         waitsForTheWindowToReturn();
         answersOnTheNextFrameIfNothingPlays();
         anUpdateThatTakesATrackOverCancels();

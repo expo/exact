@@ -31,6 +31,12 @@ pub(super) fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Opt
     ])
     .then_some(())?;
     let item = scope.item(plan, depth)?;
+    // A presenter stays inert when its tab goes away, but its dialog must close.
+    if split::stacked_sheets(plan) {
+        return Some(format!(
+            "({item}[0]===routeTop()[0]?2:+routeSheetBelow({item}[0]))"
+        ));
+    }
     Some(format!("({item}[0]===routeTop()[0])"))
 }
 
@@ -73,12 +79,18 @@ pub(crate) fn hidden(
         ..Default::default()
     };
     // A detail can be on top while its primary pane still reads live bindings.
-    if !split && split::watched(plan) {
+    // So does the page below a sheet.
+    let watched = split::watched(plan);
+    let shows = |visit: &str| match watched {
+        true => Some(format!("routeSplitVisible({visit})")),
+        false => split::beneath(plan, visit),
+    };
+    if !split && shows("v").is_some() {
         if let Some((_, depth)) = membership.visit {
             let item = scope
                 .item(plan, depth)
                 .ok_or("Split visit is outside its stack")?;
-            shown.push_str(&format!("||routeSplitVisible({item})"));
+            shown.push_str(&format!("||{}", shows(&item).unwrap_or_default()));
         } else if split::pane(plan, id) {
             // A sliced stack can supply a visible pane without a direct visit row.
             let key =
@@ -86,7 +98,8 @@ pub(crate) fn hidden(
                     .ok_or("Split pane needs its navigation key")?;
             let key = crate::expr::lower(plan, key.expr, scope)?;
             let entry = split::visit_by_key(plan, &key, false);
-            shown.push_str(&format!("||(v=>v&&routeSplitVisible(v))({entry})"));
+            let shows = shows("v").unwrap_or_default();
+            shown.push_str(&format!("||(v=>v&&{shows})({entry})"));
         }
     }
     let members = if scoped(plan) && plan.router.is_some() {
@@ -222,9 +235,7 @@ pub(crate) fn hidden(
                 .read_with(plan, scope, flags, &version),
             None => census.view_functions.read(plan, scope, &full),
         };
-        let compute = census
-            .view_functions
-            .callback(plan, scope, &census.css_sheet, &body);
+        let compute = census.view_functions.callback(plan, scope, &body);
         let members = members.map_or_else(
             || "null".into(),
             |body| census.view_functions.read(plan, scope, &body),

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn action_hints_use_authored_scopes_and_preserve_refusal_locations() {
-    let app = App::new("action-hints");
+    let app = App::new();
     let action = "  state count = 0\n  action save\n    count = count + 1\n";
     for (typo, id) in [
         ("svae", "type-unknown-name"),
@@ -79,7 +79,7 @@ fn action_hints_use_authored_scopes_and_preserve_refusal_locations() {
 
 #[test]
 fn forwarded_action_hints_link_the_supplied_argument_through_props_and_providers() {
-    let app = App::new("forwarded-action-hints");
+    let app = App::new();
     let action = "  state count = 0\n  action save\n    count = count + 1\n";
     for (source, typo) in [
         (format!("component App\n{action}  view\n    Row(commit=svae)\ncomponent Row\n  props\n    commit: action\n  view\n    Leaf(submit=commit)\ncomponent Leaf\n  props\n    submit: action\n  view\n    button \"Save\" press=submit\n"), "svae"),

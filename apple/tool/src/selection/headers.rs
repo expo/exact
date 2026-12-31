@@ -11,7 +11,9 @@ use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
-pub(super) use exact_core_plan::native_bars as bars;
+pub(super) fn bars(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
+    exact_core_plan::uikit_bars(plan, mounts, false)
+}
 
 pub fn grouped_labels(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {

@@ -30,6 +30,8 @@ mod edges;
 mod empty_containers;
 #[path = "edited_and_fresh/environments.rs"]
 mod environments;
+#[path = "edited_and_fresh/equal_shares.rs"]
+mod equal_shares;
 #[path = "edited_and_fresh/filled_columns.rs"]
 mod filled_columns;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
@@ -44,6 +46,10 @@ mod grid_tracks;
 mod grids_in_rows;
 #[path = "edited_and_fresh/growing_columns.rs"]
 mod growing_columns;
+#[path = "edited_and_fresh/growing_items.rs"]
+mod growing_items;
+#[path = "edited_and_fresh/handed_up.rs"]
+mod handed_up;
 #[path = "edited_and_fresh/heights_in_grids.rs"]
 mod heights_in_grids;
 #[path = "edited_and_fresh/heights_in_rows.rs"]
@@ -54,20 +60,30 @@ mod held_items;
 mod held_widths;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
+#[path = "edited_and_fresh/kept_rows.rs"]
+mod kept_rows;
 #[path = "edited_and_fresh/least_sizes.rs"]
 mod least_sizes;
 #[path = "edited_and_fresh/left_waiting.rs"]
 mod left_waiting;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
+#[path = "edited_and_fresh/measured_anew.rs"]
+mod measured_anew;
 #[path = "edited_and_fresh/natural_heights.rs"]
 mod natural_heights;
 #[path = "edited_and_fresh/new_heights.rs"]
 mod new_heights;
+#[path = "edited_and_fresh/old_baselines.rs"]
+mod old_baselines;
 #[path = "edited_and_fresh/order.rs"]
 mod order;
+#[path = "edited_and_fresh/own_alignment.rs"]
+mod own_alignment;
 #[path = "edited_and_fresh/percent_of_vertical_text.rs"]
 mod percent_of_vertical_text;
+#[path = "edited_and_fresh/positioned_rows.rs"]
+mod positioned_rows;
 #[path = "edited_and_fresh/random.rs"]
 mod random;
 #[path = "edited_and_fresh/records.rs"]
@@ -80,8 +96,18 @@ mod scene;
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
 mod shown_items;
+#[path = "edited_and_fresh/shown_lines.rs"]
+mod shown_lines;
+#[path = "edited_and_fresh/shrinking_items.rs"]
+mod shrinking_items;
 #[path = "edited_and_fresh/sidebars.rs"]
 mod sidebars;
+#[path = "edited_and_fresh/sticky.rs"]
+mod sticky;
+#[path = "edited_and_fresh/stretched_columns.rs"]
+mod stretched_columns;
+#[path = "edited_and_fresh/stretched_images.rs"]
+mod stretched_images;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]
@@ -381,6 +407,12 @@ fn job_after(
         // The deepest boxes first, so that those above are looked for.
         for (node, id) in placed.into_iter().rev() {
             assert_eq!(job.accepted_fragment(node), Some(id), "{node:?}");
+        }
+        // The baseline of a box that is no text can be of before an edit if nobody reads it.
+        for (node, .., (_, baselines)) in &mut now {
+            if !baseline_is_read(job.tree(), *node) {
+                *baselines = Baselines::default();
+            }
         }
         out.push(now);
     }

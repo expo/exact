@@ -7,7 +7,7 @@ import { implementation as pageBrowser } from '../../modules/packages/in-app-bro
 
 const root = resolve(import.meta.dir, '../..');
 const hoverJs = readFileSync(resolve(root, 'web/src/hover.js'), 'utf8');
-const modulesRs = readFileSync(resolve(root, 'web/src/modules.rs'), 'utf8');
+const modulesRs = readFileSync(resolve(root, 'web/src/modules/runtime.rs'), 'utf8');
 const commands = [...modulesRs.replaceAll(/\\\n\s*/g, '').matchAll(/"(function moduleCommand\([^"]+)"/g)]
   // A page that orders its copies waits for the answer.
   .flatMap(m => ['', 'return '].map(answer => m[1].replace('ANSWER', answer)));
@@ -482,6 +482,7 @@ test('embedded routeArrive detects host top-layer dialog:modal blocking backgrou
       .replaceAll('/*native-pop{*/entry/*}else{*/const entry/*}native-pop*/', 'const entry')
       .replaceAll('/*native-pop{*/entry/*}else{*/entry/*}native-pop*/', 'entry')
       .replaceAll('/*embed{*/r.getRootNode()/*}else{*/document/*}embed*/', 'r.getRootNode()')
+      .replace(/\/\*page-parts\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}page-parts\*\//gs, '$1')
       .replace('/*arrival.cover*/', '')
       .replace('/*arrival.overlay*/', embedModalGuard)
       .replace('/*arrival.pane*/', 'targetPane');

@@ -50,6 +50,46 @@ fn a_package_read_or_stream_belongs_in_a_resource() {
 }
 
 #[test]
+fn typescript_reads_a_stream_of_the_apps_module_on_linux_and_windows() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
+        "packages": ["local/lens"]}));
+    std::fs::create_dir_all(app.0.join("modules/lens/rust")).unwrap();
+    app.write("modules/lens/rust/lib.rs", "");
+    app.write(
+        "modules/lens/module.contract",
+        "type Frame = { pixels: bytes }\nmodule:\n  stream frames: Frame lossless(2)\n  value last: number\n",
+    );
+    for source in [
+        "import { frames } from 'local/lens';\nexport const go = async () => { for await (const _ of frames()) return 1; };\n",
+        "import * as lens from 'local/lens';\nexport const go = async () => { for await (const _ of lens.frames()) return 1; };\n",
+    ] {
+        app.write("app.ts", source);
+        for host in ["linux", "windows"] {
+            assert_eq!(refusal(&app, host), None, "{host}");
+        }
+        for host in ["ios", "macos", "android", "web"] {
+            let error = refusal(&app, host).expect(host);
+            assert!(error.contains("contract-module-kind"), "{error}");
+            assert!(error.contains("`frames`") && error.contains("only on Linux and Windows"), "{error}");
+        }
+    }
+    app.write(
+        "app.ts",
+        "import { last } from 'local/lens';\nexport { last };\n",
+    );
+    let error = refusal(&app, "linux").unwrap();
+    assert!(
+        error.contains("contract-module-kind") && !error.contains("Windows"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_native_host_refuses_the_clipboard_statement_from_typescript() {
     let app = App::new();
     app.write(
@@ -90,8 +130,8 @@ fn a_whole_module_import_is_refused_only_for_a_call_that_it_reads() {
         None
     );
     for body in [
-        "export const go = () => media.stopVideoRecording();",
-        "const { stopVideoRecording: go } = media;\nexport { go };",
+        "export const go = () => media.takeStillPhoto();",
+        "const { takeStillPhoto: go } = media;\nexport { go };",
         "export { media };",
     ] {
         let error = media(body).expect(body);
@@ -99,7 +139,7 @@ fn a_whole_module_import_is_refused_only_for_a_call_that_it_reads() {
             error.contains("contract-module-target-unsupported"),
             "{error}"
         );
-        assert!(error.contains("`video`"), "{error}");
+        assert!(error.contains("`still`"), "{error}");
     }
 }
 
@@ -139,7 +179,7 @@ fn an_apple_host_refuses_a_recording_started_from_typescript() {
 }
 
 #[test]
-fn a_linux_host_refuses_a_reminder_sent_from_typescript() {
+fn linux_and_windows_accept_reminders_but_not_badges_from_typescript() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -150,20 +190,28 @@ fn a_linux_host_refuses_a_reminder_sent_from_typescript() {
     for source in [
         "import { scheduleLocal } from '@exact/notifications';\n",
         "import { cancelLocal } from '@exact/notifications';\n",
-        "import { setAppBadge } from '@exact/notifications';\n",
-        "import { clearAppBadge } from '@exact/notifications';\n",
         "import * as n from '@exact/notifications';\nexport const go = () => n.scheduleLocal({ id: 'a', title: 'b' });\n",
     ] {
         app.write("app.ts", source);
-        let error = refusal(&app, "linux").expect(source);
-        assert!(error.contains("runs only from Contract"), "{error}");
+        for host in ["linux", "windows"] {
+            assert_eq!(refusal(&app, host), None, "{host}: {source}");
+        }
+    }
+    for source in [
+        "import { setAppBadge } from '@exact/notifications';\n",
+        "import { clearAppBadge } from '@exact/notifications';\n",
+    ] {
+        app.write("app.ts", source);
+        for host in ["linux", "windows"] {
+            let error = refusal(&app, host).expect(source);
+            assert!(error.contains("runs only from Contract"), "{error}");
+        }
     }
     app.write(
         "app.ts",
         "import { scheduleLocal } from '@exact/notifications';\n",
     );
     assert_eq!(refusal(&app, "macos"), None);
-    // The refusal is about TypeScript. Contract can still send a reminder.
     app.write("app.ts", "export const count = () => 1;\n");
     app.write(
         "app.contract",

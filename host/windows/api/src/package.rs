@@ -121,6 +121,10 @@ pub struct App {
     /// The app has functions in app.ts.
     #[serde(default)]
     pub script: bool,
+    /// Compiled app code (`app.rs`, `app.c`) packaged beside the executable (LLP 1279).
+    #[cfg(feature = "app-code")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_code: Option<crate::AppCode>,
     /// Their bytecode, once the build has compiled them.
     #[serde(skip)]
     pub module: Vec<u8>,
@@ -172,6 +176,23 @@ impl App {
             return Err("host.windows.pictureCache needs the standard window with declared GET sources. Remove pictureCache for this app.".into());
         }
         Ok(())
+    }
+
+    /// A native module can grant writes outside the app, such as screenshots:/.
+    #[cfg(feature = "preview")]
+    pub fn capture_write(line: &str) -> bool {
+        use exact_grants::{Grant, GrantSet};
+        if line.contains(['\n', '\r']) || line.split_whitespace().next() != Some("fs.write") {
+            return false;
+        }
+        GrantSet::parse(line).is_ok_and(|set| {
+            set.iter().any(|grant| {
+                let Grant::FsWrite(path) = grant else {
+                    return false;
+                };
+                path.components()[0] == "app:"
+            })
+        })
     }
 
     /// Use the same read grants for admission and when the worker opens the file.
@@ -281,6 +302,8 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         dev,
         uniform: json["renderer"] == "uniform",
         script: root.join("app.ts").is_file(),
+        #[cfg(feature = "app-code")]
+        app_code: None,
         module: Vec::new(),
         streams: String::new(),
         #[cfg(feature = "modules")]
@@ -311,6 +334,12 @@ fn device(stem: &str) -> bool {
         || matches!(port, Some("¹" | "²" | "³"))
 }
 
+/// Whether app.ts needs an HTTP client.
+#[cfg(feature = "script")]
+pub fn sends(module: &[u8]) -> bool {
+    exact_js_ibex::fetch_grants(module).is_ok_and(|lines| !lines.is_empty())
+}
+
 /// A download can replace a file below any granted subfolder of app:/data/.
 #[cfg(feature = "script")]
 fn downloads(module: &[u8]) -> bool {
@@ -336,6 +365,10 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
     if app.picture_cache.is_some() {
         return true;
     }
+    #[cfg(feature = "app-code")]
+    if app.app_code.is_some() && app.dev && plan.router.is_some() {
+        return true;
+    }
     #[cfg(feature = "script")]
     if !app.module.is_empty() && downloads(&app.module) {
         return true;
@@ -352,6 +385,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
         || modules
         || plan.root_settings_required()
         || exact_core_plan::show_file_required(plan)
+        || exact_core_plan::uses_canvas_capture(plan)
         || writes(plan)
 }
 
@@ -370,12 +404,14 @@ fn first(refusals: Vec<Refusal>) -> String {
 
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
+    #[cfg(feature = "video")]
+    art.check_video(runner)?;
     if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
         return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
     }
     let encoded = plan.encode();
     let header = Header {
-        protocol: protocol(runner),
+        protocol: crate::package_protocol(runner, exact_core_plan::field_decorations(plan)),
         app: app.clone(),
         plan: encoded.len(),
         module: app.module.len(),
@@ -411,7 +447,8 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         .ok_or("app.exact has no header")?;
     let mut header: Header =
         serde_json::from_slice(&body[..split]).map_err(|e| format!("app.exact: {e}"))?;
-    if header.protocol != protocol(runner) {
+    let decorated = header.protocol != crate::package_protocol(runner, false);
+    if decorated && header.protocol != protocol(runner) {
         return Err("app.exact was built for another version of this program. Build the app again with the installed toolchain.".into());
     }
     let (plan, rest) = body[split + 1..]
@@ -423,8 +460,15 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
     header.app.module = module.into();
     let art = Art::read(header.art, rest).ok_or("app.exact is incomplete. Build the app again.")?;
     let plan = Plan::decode(plan).map_err(|e| format!("app.exact: {e:?}"))?;
+    if exact_core_plan::field_decorations(&plan) != decorated {
+        return Err(
+            "The field decorations disagree with the package protocol. Build the app again.".into(),
+        );
+    }
     if admit(&plan, &header.app).map_err(first)? != runner {
         return Err("app.exact names the wrong program for its plan".into());
     }
+    #[cfg(feature = "video")]
+    art.check_video(runner)?;
     Ok((header.app, plan, art))
 }

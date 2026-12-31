@@ -1,6 +1,7 @@
 //! The captured corpus observations and typed refusals (LLP 1177 §3).
 //! Kept separate from CLI integration tests so the gate can run them alone.
 
+use crate::folder::Folder;
 #[path = "support/core_runner.rs"]
 pub(crate) mod exact_runner;
 
@@ -76,9 +77,13 @@ component App:
         assert!(check(&source).is_empty(), "{source}");
     }
 
-    let blocks = "        view align-items=\"center\":\n          text \"Block\"\n"
-        .repeat(contract_lower::MAX_WARNINGS);
-    let crowded = check(&format!("{reader}{blocks}"));
+    let blocks: String = (0..contract_lower::MAX_WARNINGS)
+        .map(|i| format!("        view class=Look{i}:\n          text \"Block\"\n"))
+        .collect();
+    let looks: String = (0..contract_lower::MAX_WARNINGS)
+        .map(|i| format!("style Look{i}:\n  align-items=\"center\"\n"))
+        .collect();
+    let crowded = check(&format!("{looks}{reader}{blocks}"));
     // The one that did not fit is counted, by its id.
     let (left, crowded) = crowded.split_last().unwrap();
     assert_eq!(left.id, "lower-more-warnings");
@@ -254,6 +259,7 @@ component App:
         admitted,
         [
             ("web", "scheduleLocal"),
+            ("windows", "scheduleLocal"),
             ("macos", "scheduleLocal"),
             ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
@@ -304,6 +310,42 @@ component App:
 }
 
 #[test]
+fn notification_reads_and_requests_require_a_provider_on_the_target() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    for (imports, body, hosts) in [
+        (
+            "notificationStatus, NotificationStatus, requestNotificationPermission",
+            r#"  resource current = notificationStatus() as shape NotificationStatus
+  mutation answer as shape NotificationStatus
+  action ask:
+    send answer = requestNotificationPermission()
+  view:
+    button current.state press=ask"#,
+            &["ios", "macos", "android", "web"][..],
+        ),
+        (
+            "pushSubscription, PushSubscription",
+            r#"  resource current = pushSubscription() as shape PushSubscription?
+  view:
+    text current?.token ?? "none""#,
+            &["ios", "android", "web"][..],
+        ),
+    ] {
+        let source = format!(
+            r#"use {imports} from "@exact/notifications"
+component App:
+{body}
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        for host in ["ios", "macos", "android", "linux", "web", "windows"] {
+            let result = contract::check_plan_target(&plan, host, Some(&map), path);
+            assert_eq!(result.is_ok(), hosts.contains(&host), "{host}: {result:?}");
+        }
+    }
+}
+
+#[test]
 fn routed_reminders_require_a_host_that_delivers_clicks() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     let source = r#"use scheduleLocal as post from "@exact/notifications"
@@ -314,12 +356,29 @@ component App:
     button "Remind" press=remind("/notes/1")
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["ios", "macos", "android", "linux"] {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["windows", "web"] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
+}
+
+#[test]
+fn a_reminder_click_runs_an_action_where_the_host_delivers_it() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use scheduleLocal, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action receive(e: NotificationEvent):
+    heard = e.id
+  action remind:
+    scheduleLocal(id="gate", title="Visitor")
+  view:
+    column notificationclick=receive:
+      text heard
+      button "Remind" press=remind
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
 }
 
@@ -342,17 +401,11 @@ component App:
         for host in ["ios", "macos", "android"] {
             contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
         }
-        for host in ["linux", "web"] {
+        for host in ["linux", "windows", "web"] {
             let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
             let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
             assert!(errors[0].message.starts_with(&expected), "{errors:?}");
         }
-        let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
-        let message = &errors[0].message;
-        assert!(
-            message.contains("windows") && !message.contains("call runs"),
-            "{errors:?}"
-        );
     }
 }
 
@@ -383,8 +436,7 @@ fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
 
 #[test]
 fn apple_share_checks_each_literal_against_the_manifest_read_grants() {
-    let dir = std::env::temp_dir().join(format!("contract-share-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = Folder::new();
     let entry = dir.join("app.contract");
     let source = r##"type Page = { canShareFiles: bool }
 component App:
@@ -457,7 +509,6 @@ component App:
     check(&web, read, "ios").unwrap();
     let errors = check(&sharing, read, "ios").unwrap_err();
     assert_eq!(errors[0].id, "command.showFile");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -27,7 +27,7 @@ mod atoms;
 pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms, plan_uses_markdown_field};
 mod decorations;
-pub use decorations::check_decorations;
+pub use decorations::{check_decorations, check_node_decorations};
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
@@ -41,7 +41,9 @@ use layout::driver;
 pub use layout::layout_link;
 mod lengths;
 mod links;
-pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS};
+pub use links::{
+    android_accounts, apple_columns, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS,
+};
 #[cfg(not(exact_core_product))]
 pub use links::{authored, lenient, VISIBILITY_COLUMNS};
 use links::{
@@ -52,15 +54,15 @@ mod native;
 pub use native::{
     admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_product,
     admit_ios_with_sites, android_presenter_refusals, android_target, app_clipboard_writer,
-    check_android_commands, check_android_source_plan, clipboard_writer, each_uikit_style, emit,
-    emit_android, emit_appkit, emit_appkit_development, emit_apple_product, emit_apple_with_sites,
-    emit_images, emit_images_tier2, emit_module_development, emit_native, emit_native_with_colours,
-    emit_tier2, emit_uikit, emit_uikit_development, enable_plan_updates, length_refusals,
-    linked_styles, paint_refusal, refused_filter, uikit_filter_repair, uikit_paint_repair,
-    unlinked_uikit_paint, AppkitGaps, IosArchive, PaintGap, PresenterRefusal,
-    PresenterRefusal as AndroidPresenterRefusal, ProductGaps, ANDROID_FILTER_REPAIR,
-    ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE, MOTION_REPAIR,
-    MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    app_manifest, check_android_commands, check_android_source_plan, clipboard_writer,
+    each_uikit_style, emit, emit_android, emit_appkit, emit_appkit_development, emit_apple_product,
+    emit_apple_with_sites, emit_images, emit_images_tier2, emit_module_development, emit_native,
+    emit_native_with_colours, emit_tier2, emit_uikit, emit_uikit_development, enable_plan_updates,
+    length_refusals, linked_styles, paint_refusal, reads_update_length, refused_filter,
+    uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps, IosArchive,
+    PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, ProductGaps,
+    ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE,
+    MOTION_REPAIR, MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod open_colours;
@@ -83,7 +85,7 @@ mod terminal;
 pub mod tier2;
 
 pub use development::{
-    apple_development, apple_window, development, dynamic_window, split_readers,
+    apple_development, apple_window, development, drawing_window, dynamic_window, split_readers,
     DATA as DEVELOPMENT_SOURCES,
 };
 pub use fonts::*;
@@ -144,7 +146,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         scalars: plan.counts_scalars(),
         dates: plan.has_date_styles(),
         full_dates: plan.has_full_dates(),
-        file_sizes: prints_file_sizes(plan),
+        file_sizes: formats(plan, false, true).0,
         first_day: exact_origin_state::time::reads_first_day(plan),
         locale_choice: plan.chooses_locale(),
         route_results: plan.has_route_results(),
@@ -161,13 +163,12 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
-        confirm_leave: exact_core_plan::binds_column(
-            plan,
-            exact_core_plan::vocab::PropId::ConfirmLeave as u16,
-        ),
+        confirm_leave: exact_core_plan::confirms_leave(plan),
         visit_visible: plan.covered_slot().is_some(),
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
+        action_calls: calls_actions(plan),
+        bottom_bar: exact_core_plan::has_bottom_bar(plan),
     }
 }
 
@@ -253,41 +254,47 @@ fn selected(enabled: bool, link: &str) -> &str {
     }
 }
 
+/// Whether an action runs another action by its index.
+fn calls_actions(plan: &Plan) -> bool {
+    plan.actions.iter().any(|row| {
+        exact_plan::bytecode::instructions_of(plan.code_at(row.body))
+            .flatten()
+            .any(|op| plan.direct_call(&op).is_some())
+    })
+}
+
 fn authored_swipes(plan: &Plan) -> bool {
     plan.bindings
         .iter()
         .any(|b| exact_core_plan::swipes::authored_swipe_group(plan, &b))
 }
 
-/// Whether any code calls `formatNumber` with `"file"`: its style, no code and a format locale.
-fn prints_file_sizes(p: &Plan) -> bool {
+/// Whether any code prints a file size, and whether any prints a time or a day.
+/// `formatNumber` takes its style three instructions before the call, then a code and a locale.
+/// An answer that is `true` on entry is not looked for.
+fn formats(p: &Plan, mut files: bool, mut times: bool) -> (bool, bool) {
     use exact_plan::{Opcode, Stdlib, StrId};
-    let code = p.code_bytes();
-    let ops: Vec<_> = exact_plan::bytecode::instructions(&code)
-        .flatten()
-        .collect();
-    ops.windows(4).any(|call| {
-        call[3].op == Opcode::Call
-            && call[3].args[0] == Stdlib::FormatNumber as u64
-            && call[0].op == Opcode::Str
-            && p.str(StrId(call[0].args[0] as u32)) == "file"
-    })
+    let mut prior = [None; 3];
+    for op in exact_plan::bytecode::instructions(&p.code_bytes()).flatten() {
+        if op.op == Opcode::Call {
+            let f = op.args[0];
+            times |= f == Stdlib::FormatTime as u64 || f == Stdlib::FormatDay as u64;
+            let file = |id| p.str(id) == "file";
+            files = files || f == Stdlib::FormatNumber as u64 && prior[0].is_some_and(file);
+            if files && times {
+                break;
+            }
+        }
+        prior.rotate_left(1);
+        prior[2] = (op.op == Opcode::Str).then_some(StrId(op.args[0] as u32));
+    }
+    (files, times)
 }
 
 /// Whether the app writes a time in its own language or reads the tag that names its hours.
 pub fn plan_uses_format_hours(p: &Plan) -> bool {
-    use exact_plan::{Opcode, Stdlib};
-    let writes_times = || {
-        exact_plan::bytecode::instructions(&p.code_bytes())
-            .flatten()
-            .any(|op| {
-                op.op == Opcode::Call
-                    && [Stdlib::FormatTime, Stdlib::FormatDay]
-                        .iter()
-                        .any(|f| *f as u64 == op.args[0])
-            })
-    };
-    exact_origin_state::time::reads_format_locale(p) || p.format.is_some() && writes_times()
+    exact_origin_state::time::reads_format_locale(p)
+        || p.format.is_some() && formats(p, true, false).1
 }
 
 // Keep the CSS parser in the generator. A replacement plan must match
@@ -358,8 +365,14 @@ fn link_product<const EMIT: bool>(
     }
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
-    let session =
-        reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
+    let visible = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+    ) && exact_core_plan::visibility::selected(used)
+        && canvas_visibility(p);
+    let session = visible
+        || reach == Reach::Expressions
+        || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
@@ -496,10 +509,15 @@ fn link_product<const EMIT: bool>(
     if any || p.has_full_dates() {
         out.push_str(exact_plan::code_links::FULL_DATES);
     }
-    if any || prints_file_sizes(p) {
+    let (files, times) = if any {
+        (true, true)
+    } else {
+        formats(p, false, false)
+    };
+    if files {
         out.push_str(exact_plan::code_links::FILE_SIZES);
     }
-    if any || plan_uses_format_hours(p) {
+    if any || exact_origin_state::time::reads_format_locale(p) || p.format.is_some() && times {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
     }
     if any || exact_origin_state::time::reads_first_day(p) {
@@ -507,6 +525,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || p.chooses_locale() {
         out.push_str(exact_plan::code_links::LOCALE_CHOICE);
+    }
+    if any || exact_core_plan::has_bottom_bar(p) {
+        out.push_str(exact_plan::code_links::BOTTOM_BAR);
     }
     if any || authored_swipes(p) {
         out.push_str(exact_plan::code_links::SWIPE_GROUPS);
@@ -647,6 +668,7 @@ fn link_product<const EMIT: bool>(
         choices,
         exact_core_plan::needs_offset_bases(used),
         terminal_surface,
+        reach == Reach::Expressions,
         style_links,
         host,
         &mut sites.paint,
@@ -660,6 +682,7 @@ fn link_product<const EMIT: bool>(
     if android && unread_filter {
         return Err(ANDROID_FILTER_REPAIR.into());
     }
+    let motion_permission = has("send.@requestPermission");
     let mut data = "None".to_owned();
     if uses_data {
         let local = p
@@ -675,7 +698,8 @@ fn link_product<const EMIT: bool>(
         } else if !has("opcode.Send") {
             "READS"
         } else {
-            let call_sends = has("send.sources") || has("send.@share") || activity;
+            let call_sends =
+                has("send.sources") || has("send.@share") || motion_permission || activity;
             match (call_sends, has("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
@@ -802,9 +826,16 @@ fn link_product<const EMIT: bool>(
     }
     let placed =
         host == AdmissionHost::AppKit && plan::native_tables::plan_uses_menu_placement(p, "status");
-    if !own.is_empty() || placed {
+    if !own.is_empty() || placed || visible {
         let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
         own = format!("exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }}");
+        if visible {
+            own.push_str(if android {
+                ".with_canvas_visibility()"
+            } else {
+                ".with_apple_visibility()"
+            });
+        }
         own = match placed {
             true => format!("Some(&const {{ {own}.with_status_items() }})"),
             false => format!("Some(&{own})"),
@@ -858,8 +889,8 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || host == AdmissionHost::UIKit
-                && (has("command.openURL.reply") || has("command.canOpenURL"))
+            || motion_permission
+            || apple && (has("command.openURL.reply") || has("command.canOpenURL"))
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
@@ -895,4 +926,17 @@ fn link_product<const EMIT: bool>(
         native::shrink_text(&mut out);
     }
     Ok((out, uses_data, property_mask))
+}
+
+/// Literal measurement boxes already hide through the passive text projection.
+pub fn canvas_visibility(plan: &Plan) -> bool {
+    let mut index = Default::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
+    let leaf = exact_core_plan::leaf_test(plan);
+    let passive = mounts.hidden_content(&leaf);
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        exact_core_plan::node_bindings(plan, &node)
+            .any(|b| exact_core_plan::visibility::declaration(&b))
+            && !passive(exact_plan::NodesId(i as u32))
+    })
 }

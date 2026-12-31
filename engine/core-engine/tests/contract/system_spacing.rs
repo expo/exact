@@ -329,8 +329,7 @@ fn every_edit_spaces_the_column_again() {
     shown.press("enlarge");
     near(shown.apart("image", "title"), 12.535, LARGE_TITLE);
     shown.press("extend");
-    // Text without a text style has no space of its own above it.
-    near(shown.apart("title", "last"), 0., LARGE_TITLE);
+    near(shown.apart("title", "last"), 2., LARGE_TITLE);
 }
 
 #[test]
@@ -351,4 +350,38 @@ fn a_row_stands_its_boxes_eight_points_apart() {
     };
     let [a, b, c] = ["a", "b", "c"].map(|id| x(&mut shown, id));
     assert_eq!([b.0 - a.1, c.0 - b.1], [8., 8.]);
+}
+
+#[test]
+fn unstyled_text_uses_body_spacing_but_keeps_its_fonts_own_line() {
+    for (style, gap, leading) in [
+        ("", 2., 0.),
+        (r#"font="-exact-body""#, 2., HEADLINE),
+        ("font-size=17", 0., 0.),
+        ("line-height=24", 0., 0.),
+        (r#"line-height="normal""#, 0., 0.),
+    ] {
+        let mut shown = Shown::open(&format!(
+            r#"component App:
+  view:
+    column gap="-exact-system":
+      text "Reading" font="-exact-headline" testId="title"
+      text "Chapter one" {style} testId="chapter"
+"#
+        ));
+        near(shown.apart("title", "chapter"), gap, HEADLINE + leading);
+        if style.is_empty() {
+            let larger = Viewport {
+                font: 28.,
+                ..viewport(320.)
+            };
+            assert_eq!(shown.engine.resize(larger), Verdict::Accepted);
+            present(&mut shown.engine, &mut shown.scene);
+            near(
+                shown.apart("title", "chapter"),
+                2. / 3.,
+                (34. - 33.667) / 2.,
+            );
+        }
+    }
 }

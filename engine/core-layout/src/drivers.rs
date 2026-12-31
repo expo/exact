@@ -46,6 +46,39 @@ fn measured<const GRID: bool>(flex: Option<SolverFactory>) -> CoreLayoutDriver {
     CoreLayoutDriver::new(registry::<false, GRID>(flex))
 }
 
+/// Resolve the solver's margins after viewport units, host insets and CSS math have settled.
+pub fn root_margins(
+    driver: &dyn LayoutDriver,
+    id: SlotId,
+    basis: i32,
+) -> Result<[i32; 4], CoreFault> {
+    let driver = driver as &dyn core::any::Any;
+    let layout = driver
+        .downcast_ref::<CoreLayoutDriver>()
+        .ok_or(CoreFault::InvalidPlan)?;
+    let (job, key) = layout.solver_box(id).ok_or(CoreFault::StaleSlot)?;
+    let tree = job.tree();
+    let style = tree.style(key);
+    if style.display == Display::None {
+        return Ok([0; 4]);
+    }
+    let bases = [Some(LayoutUnit::from_raw(basis)); 4];
+    let edges = resolve_lengths(style.margin, bases, tree.calc_table())
+        .map_err(|_| CoreFault::OutOfBounds)?;
+    Ok(edges.map(|side| side.unwrap_or_default().raw()))
+}
+
+/// Refresh native measurements even where the text and its proposed width stayed the same.
+pub fn refresh_fonts(driver: &mut dyn LayoutDriver) -> Result<(), CoreFault> {
+    let driver = driver as &mut dyn core::any::Any;
+    let layout = driver
+        .downcast_mut::<CoreLayoutDriver>()
+        .ok_or(CoreFault::InvalidPlan)?;
+    layout.refresh_text_leaves::<true>();
+    layout.restyle_lines();
+    Ok(())
+}
+
 /// The full solver set as its concrete type for inspecting driver tables.
 pub fn inspectable_driver() -> CoreLayoutDriver {
     measured::<true>(FlexMode::Full.factory(false))

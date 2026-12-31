@@ -1,63 +1,764 @@
-//! Shared Cargo package builder for `app.rs` beside `app.contract` (LLP 1279 D2, D5).
+//! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.cpp`, `app.zig`,
+//! `app.lsr`, `app.blood`, `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
+mod blood;
+mod c;
+pub mod capabilities;
+mod cargo_toml;
+pub mod code_config;
+pub mod codegen;
+pub mod codegen_blood;
+pub mod codegen_c;
+pub mod codegen_cpp;
+pub mod codegen_laser;
+mod codegen_schema_c;
+pub mod codegen_zig;
+mod cpp;
+pub mod desktop;
+pub mod direct;
+mod direct_blood;
+mod direct_c;
+mod direct_cpp;
+mod direct_laser;
+mod direct_zig;
+mod host_test;
+pub mod ir;
+mod kotlin;
+mod laser;
+pub mod rust_naming;
+mod swift;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod typed_blood_tests;
+#[cfg(test)]
+mod typed_c_tests;
+#[cfg(test)]
+mod typed_cpp_tests;
+#[cfg(test)]
+mod typed_laser_tests;
+#[cfg(test)]
+mod typed_tests;
+#[cfg(test)]
+mod typed_zig_tests;
+mod zig;
+
+pub use blood::{blood_types_source, find_blood, REQUIRED_BLOOD_VERSION};
+pub use c::{c_headers, c_types_source};
+pub use capabilities::Host;
+pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
+pub use cpp::{cpp_headers, cpp_types_source};
+pub use desktop::{
+    build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
+};
+pub use host_test::{build_host_libraries, BuiltHostLibrary};
+pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
+pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
+pub use zig::{find_zig, zig_types_source, REQUIRED_ZIG_VERSION};
+
+use oxc_allocator::Allocator;
+use oxc_parser::Parser as OxcParser;
+use oxc_span::SourceType;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::UNIX_EPOCH,
 };
 
 pub const FILE: &str = "app.rs";
 
-/// The file of the app's compiled code, if it has one.
-pub fn file(app: &Path) -> Option<PathBuf> {
-    let file = app.join(FILE);
-    file.is_file().then_some(file)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Language {
+    Rust,
+    C,
+    Cpp,
+    Zig,
+    Laser,
+    Blood,
+    Swift,
+    Kotlin,
 }
 
-/// The sources that `exact_app::export!` in `app.rs` names. The others are `app.ts`'s.
-pub fn sources(app: &Path) -> Result<Vec<String>, String> {
-    let Some(file) = file(app) else {
-        return Ok(Vec::new());
+struct ExportForm {
+    prefix: &'static str,
+    form: &'static str,
+    example: &'static str,
+    after_colon: bool,
+    skip_leading: usize,
+    quoted: bool,
+}
+
+/// Whether a test can use the compiler of `language`. A machine without it says so and skips the
+/// test, unless `EXACT_REQUIRE_ALL_LANGS=1`.
+#[doc(hidden)]
+pub fn test_compiler(language: Language) -> bool {
+    let found = match language {
+        Language::Zig => find_zig(&[]),
+        Language::Laser => find_laser(&[]),
+        Language::Blood => find_blood(&[]),
+        _ => return true,
     };
-    let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    sources_in(&text)
+    let Err(why) = found else { return true };
+    assert!(
+        std::env::var_os("EXACT_REQUIRE_ALL_LANGS").is_none_or(|v| v != "1"),
+        "EXACT_REQUIRE_ALL_LANGS=1: {why}"
+    );
+    eprintln!("skipped: {why}");
+    false
 }
 
-/// The same from the text of an `app.rs`.
-pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
-    const EXPORT: &str = "exact_app::export!(";
-    let mut starts = text.match_indices(EXPORT).map(|(at, _)| at);
-    let names = starts
-        .find(|at| {
-            let line = text[..*at].rfind('\n').map_or(0, |end| end + 1);
-            text[line..*at].trim().is_empty()
-        })
-        .and_then(|at| {
-            let lines = text[at + EXPORT.len()..].lines();
-            let code = lines.map(|line| line.split("//").next().unwrap_or_default());
-            let code = code.collect::<Vec<_>>().join("\n");
-            let (_, names) = code.split_once(");")?.0.rsplit_once(':')?;
-            Some(names.to_owned())
-        })
-        .ok_or("app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
-    let mut sources: Vec<String> = Vec::new();
-    for name in names
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-    {
-        if sources.iter().any(|source| source == name) {
+impl Language {
+    pub const ALL: [Self; 8] = [
+        Self::Rust,
+        Self::C,
+        Self::Cpp,
+        Self::Zig,
+        Self::Laser,
+        Self::Blood,
+        Self::Swift,
+        Self::Kotlin,
+    ];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::C => "c",
+            Self::Cpp => "cpp",
+            Self::Zig => "zig",
+            Self::Laser => "laser",
+            Self::Blood => "blood",
+            Self::Swift => "swift",
+            Self::Kotlin => "kotlin",
+        }
+    }
+
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Self::Rust => "app.rs",
+            Self::C => "app.c",
+            Self::Cpp => "app.cpp",
+            Self::Zig => "app.zig",
+            Self::Laser => "app.lsr",
+            Self::Blood => "app.blood",
+            Self::Swift => "app.swift",
+            Self::Kotlin => "app.kt",
+        }
+    }
+
+    pub const fn entry_symbol(self) -> &'static str {
+        match self {
+            Self::Rust => "exact_library_rust",
+            Self::C => "exact_library_c",
+            Self::Cpp => "exact_library_cpp",
+            Self::Zig => "exact_library_zig",
+            Self::Laser => "exact_library_laser",
+            Self::Blood => "exact_library_blood",
+            Self::Swift => "exact_library_swift",
+            Self::Kotlin => "exact_library_kotlin",
+        }
+    }
+
+    pub const fn supports_direct(self) -> bool {
+        matches!(
+            self,
+            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser | Self::Blood
+        )
+    }
+
+    pub const fn needs_plans(self) -> bool {
+        matches!(
+            self,
+            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser | Self::Blood
+        )
+    }
+
+    pub const fn work_subdir(self) -> &'static str {
+        match self {
+            Self::Rust => "cargo",
+            Self::C => "c",
+            Self::Cpp => "cpp",
+            Self::Zig => "zig",
+            Self::Laser => "laser",
+            Self::Blood => "blood",
+            Self::Swift => "swift",
+            Self::Kotlin => "kotlin",
+        }
+    }
+
+    pub const fn export_hint(self) -> &'static str {
+        match self {
+            Self::Rust => "exact_app::export!",
+            Self::C | Self::Cpp => "EXACT_EXPORT",
+            Self::Zig => "pub const exact_sources",
+            Self::Laser => "const EXACT_SOURCES",
+            Self::Blood => "pub const EXACT_SOURCES",
+            Self::Swift | Self::Kotlin => "exactExport",
+        }
+    }
+
+    const fn export_form(self) -> ExportForm {
+        match self {
+            Self::Rust => ExportForm {
+                prefix: "exact_app::export!(",
+                form: "exact_app::export!",
+                example: "app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);",
+                after_colon: true,
+                skip_leading: 0,
+                quoted: false,
+            },
+            Self::C => ExportForm {
+                prefix: "EXACT_EXPORT(",
+                form: "EXACT_EXPORT",
+                example: "app.c names its sources in a line starting with EXACT_EXPORT(App, notes, addNote); (or EXACT_EXPORT_DIRECT(total); for direct functions).",
+                after_colon: false,
+                skip_leading: 1,
+                quoted: false,
+            },
+            Self::Cpp => ExportForm {
+                prefix: "EXACT_EXPORT(",
+                form: "EXACT_EXPORT",
+                example: "app.cpp names its sources in a line starting with EXACT_EXPORT(App, notes, addNote); (or EXACT_EXPORT_DIRECT(total); for direct functions).",
+                after_colon: false,
+                skip_leading: 1,
+                quoted: false,
+            },
+            Self::Zig => ExportForm {
+                prefix: "pub const exact_sources = .{",
+                form: "pub const exact_sources",
+                example: "app.zig names its sources in a line starting with `pub const exact_sources = .{ \"notes\", \"addNote\" };`.",
+                after_colon: false,
+                skip_leading: 0,
+                quoted: true,
+            },
+            Self::Laser => ExportForm {
+                prefix: "const EXACT_SOURCES =",
+                form: "const EXACT_SOURCES",
+                example: "app.lsr names its sources in a line starting with `const EXACT_SOURCES = \"notes, addNote\"`.",
+                after_colon: false,
+                skip_leading: 0,
+                quoted: true,
+            },
+            Self::Blood => ExportForm {
+                prefix: "pub const EXACT_SOURCES",
+                form: "pub const EXACT_SOURCES",
+                example: "app.blood names its sources in a line starting with `pub const EXACT_SOURCES: str = \"notes, addNote\"`.",
+                after_colon: false,
+                skip_leading: 0,
+                quoted: true,
+            },
+            Self::Swift => ExportForm {
+                prefix: "let exactApp = exactExport(",
+                form: "exactExport",
+                example: "app.swift names its sources in a line `let exactApp = exactExport(Notes.self, \"notes\", \"addNote\")`.",
+                after_colon: false,
+                skip_leading: 1,
+                quoted: true,
+            },
+            Self::Kotlin => ExportForm {
+                prefix: "val exactApp = exactExport(",
+                form: "exactExport",
+                example: "app.kt names its sources in a line `val exactApp = exactExport(::Notes, \"notes\", \"addNote\")`.",
+                after_colon: false,
+                skip_leading: 1,
+                quoted: true,
+            },
+        }
+    }
+
+    /// Refuses a language on a host that does not support it with the sentence from
+    /// `app-library/tables/capabilities.toml` (P15).
+    pub fn check_host(self, host: Host) -> Result<(), String> {
+        capabilities::check_capability("resource", self.id(), host)
+    }
+
+    /// The exported source names declared in the text of this language's app file. The export
+    /// line must start in column 0 and appear exactly once.
+    pub fn sources_in(self, text: &str) -> Result<Vec<String>, String> {
+        if self == Self::Rust {
+            return Ok(direct::parse_export_header(text)?.sources);
+        }
+        if self == Self::C {
+            return Ok(direct_c::parse_c_export_header(text)?.sources);
+        }
+        if self == Self::Cpp {
+            return Ok(direct_cpp::parse_cpp_export_header(text)?.sources);
+        }
+        if self == Self::Zig {
+            return Ok(direct_zig::parse_zig_export_header(text)?.sources);
+        }
+        if self == Self::Laser {
+            return Ok(direct_laser::parse_laser_export_header(text)?.sources);
+        }
+        if self == Self::Blood {
+            return Ok(direct_blood::parse_blood_export_header(text)?.sources);
+        }
+        let form = self.export_form();
+        let file = self.file_name();
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        if self == Self::Kotlin && text.lines().any(|line| line.starts_with("package ")) {
+            return Err("app.kt cannot declare a package; remove the `package` line.".into());
+        }
+
+        let mut start = None;
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            if line.starts_with(form.prefix) {
+                if start.is_some() {
+                    return Err(format!(
+                        "{file} has more than one {} line starting in column 1; keep only one (indent or remove any other, including in comments).",
+                        form.form
+                    ));
+                }
+                start = Some(offset + form.prefix.len());
+            }
+            offset += line.len();
+        }
+        let Some(body_start) = start else {
+            return Err(form.example.into());
+        };
+        let Some(mut items) = scan_call_items(&text[body_start..], form.after_colon) else {
+            return Err(form.example.into());
+        };
+        if items.len() == 1 && items[0].is_empty() {
+            items.clear();
+        } else if items.len() > 1 && items.last().is_some_and(String::is_empty) {
+            items.pop();
+        }
+        if items.iter().any(String::is_empty) {
             return Err(format!(
-                "app.rs names `{name}` twice in exact_app::export!. Name each source once."
+                "{file} has an empty slot in {}. Remove the extra comma.",
+                form.form
             ));
         }
-        sources.push(name.to_owned());
+
+        if !form.after_colon {
+            if items.len() < form.skip_leading
+                || (self == Language::C && items[..4].iter().any(|arg| !is_ident(arg)))
+            {
+                return Err(form.example.into());
+            }
+            items.drain(..form.skip_leading);
+        }
+
+        if items.is_empty() {
+            return Err(format!(
+                "{file} exports no source. Name one in {}, or remove {file}.",
+                form.form
+            ));
+        }
+
+        let mut sources: Vec<String> = Vec::with_capacity(items.len());
+        for item in &items {
+            let name = if form.quoted {
+                let Some(inner) = item.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+                    return Err(format!(
+                        "{file} must name each source in {} as a plain quoted string, not `{item}`.",
+                        form.form
+                    ));
+                };
+                if inner.is_empty() || inner.contains(['\\', '"']) {
+                    return Err(format!(
+                        "{file} has an invalid source name {item} in {}.",
+                        form.form
+                    ));
+                }
+                inner
+            } else {
+                if !is_ident(item) {
+                    return Err(format!(
+                        "{file} has an invalid source name `{item}` in {}.",
+                        form.form
+                    ));
+                }
+                item.as_str()
+            };
+            if sources.iter().any(|existing| existing == name) {
+                return Err(format!(
+                    "{file} names `{name}` twice in {}. Name each source once.",
+                    form.form
+                ));
+            }
+            sources.push(name.to_owned());
+        }
+        Ok(sources)
     }
-    if sources.is_empty() {
-        return Err(
-            "app.rs exports no source. Name one in exact_app::export!, or remove app.rs.".into(),
-        );
+}
+
+/// Scans one export call up to its closing `)`, stripping `//` and `/* ... */` comments and
+/// splitting top-level comma-separated items. When `after_colon` is set (Rust `export!(T: a, b)`),
+/// returns items after the last top-level `:`.
+fn scan_call_items(rest: &str, after_colon: bool) -> Option<Vec<String>> {
+    let bytes = rest.as_bytes();
+    let (mut items, mut cur, mut i, mut depth, mut in_str) =
+        (Vec::new(), String::new(), 0, 1usize, false);
+    let mut saw_colon = !after_colon;
+    while i < bytes.len() {
+        if !in_str && bytes[i] == b'/' && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'/' {
+                i = rest[i + 2..].find('\n').map_or(bytes.len(), |n| i + 2 + n);
+                continue;
+            }
+            if bytes[i + 1] == b'*' {
+                i = i + 2 + rest[i + 2..].find("*/")? + 2;
+                cur.push(' ');
+                continue;
+            }
+        }
+        let ch = rest[i..].chars().next()?;
+        i += ch.len_utf8();
+        if in_str {
+            cur.push(ch);
+            if ch == '\\' && i < bytes.len() {
+                let esc = rest[i..].chars().next()?;
+                cur.push(esc);
+                i += esc.len_utf8();
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    if ch != ')' || !saw_colon {
+                        return None;
+                    }
+                    items.push(cur.trim().to_owned());
+                    return Some(items);
+                }
+            }
+            ':' if after_colon && depth == 1 && bytes.get(i) != Some(&b':') => {
+                if cur.ends_with(':') {
+                    cur.push(':');
+                    continue;
+                }
+                items.clear();
+                cur.clear();
+                saw_colon = true;
+                continue;
+            }
+            ',' if depth == 1 && saw_colon => {
+                items.push(cur.trim().to_owned());
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
     }
-    Ok(sources)
+    None
+}
+
+pub(crate) fn is_ident(arg: &str) -> bool {
+    let mut chars = arg.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Finds every compiled app code file present beside `app.contract` in deterministic order.
+pub fn detect_all(app: &Path) -> Result<Vec<(Language, PathBuf)>, String> {
+    Ok(Language::ALL
+        .into_iter()
+        .map(|lang| (lang, app.join(lang.file_name())))
+        .filter(|(_, path)| path.is_file())
+        .collect())
+}
+
+/// Finds every compiled app code file in `app` and checks that `host` supports each one.
+pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>, String> {
+    let found = detect_all(app)?;
+    for (lang, _) in &found {
+        lang.check_host(host)?;
+    }
+    Ok(found)
+}
+
+/// Any compiled code file present beside `app.contract`.
+pub fn file(app: &Path) -> Option<PathBuf> {
+    Language::ALL
+        .into_iter()
+        .map(|lang| app.join(lang.file_name()))
+        .find(|path| path.is_file())
+}
+
+/// Exported source names grouped by compiled language in `app`.
+pub fn sources_by_language(app: &Path) -> Result<Vec<(Language, Vec<String>)>, String> {
+    let langs = detect_all(app)?;
+    let mut out = Vec::with_capacity(langs.len());
+    for (lang, file) in langs {
+        let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        out.push((lang, lang.sources_in(&text)?));
+    }
+    Ok(out)
+}
+
+/// All sources named across every compiled code file in `app`. The others are `app.ts`'s.
+pub fn sources(app: &Path) -> Result<Vec<String>, String> {
+    let by_lang = sources_by_language(app)?;
+    let mut seen: BTreeMap<String, Language> = BTreeMap::new();
+    let mut all = Vec::new();
+    for (lang, list) in by_lang {
+        for name in list {
+            if let Some(prev) = seen.insert(name.clone(), lang) {
+                return Err(format!(
+                    "{} and {} both answer `{name}`. Remove it from one of them.",
+                    prev.file_name(),
+                    lang.file_name()
+                ));
+            }
+            all.push(name);
+        }
+    }
+    Ok(all)
+}
+
+/// The sources that an `app.rs` text names.
+pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
+    Language::Rust.sources_in(text)
+}
+
+/// Value export names declared by `app.ts`, following relative `export * from '...'` re-exports
+/// inside `app`.
+pub fn ts_exported_names_in(app: &Path) -> Result<BTreeSet<String>, String> {
+    let mut visited = BTreeSet::new();
+    let mut exports = BTreeSet::new();
+    collect_ts_exports(app, &app.join("app.ts"), &mut visited, &mut exports)?;
+    Ok(exports)
+}
+
+/// Whether `app.ts` (or a relative local module it imports) imports `"exact:app"` or
+/// `"exact:table"`. Syntax errors return `Ok(false)` so the TypeScript build reports them.
+pub fn ts_imports_direct(app: &Path) -> Result<bool, String> {
+    let entry = app.join("app.ts");
+    if !entry.is_file() {
+        return Ok(false);
+    }
+    let mut visited = BTreeSet::new();
+    collect_ts_direct_imports(app, &entry, &mut visited)
+}
+
+/// Whether `app` has any compiled file exporting direct functions imported by `app.ts`.
+pub fn uses_direct(app: &Path) -> bool {
+    let Ok(langs) = detect_all(app) else {
+        return false;
+    };
+    langs.iter().any(|(l, _)| l.supports_direct())
+        && ts_imports_direct(app).unwrap_or(false)
+        && direct::inspect(app).is_ok_and(|surface| !surface.functions.is_empty())
+}
+
+pub(crate) fn refuse_non_direct_lang(lang: Language) -> String {
+    capabilities::check_capability("direct", lang.id(), Host::Hostless)
+        .expect_err("non-direct language capability is refused in capabilities.toml")
+}
+
+fn collect_ts_direct_imports(
+    root: &Path,
+    file: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+) -> Result<bool, String> {
+    let key = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    if !visited.insert(key) {
+        return Ok(false);
+    }
+    let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let allocator = Allocator::default();
+    let st = SourceType::from_path(file).unwrap_or_else(|_| SourceType::ts());
+    let parsed = OxcParser::new(&allocator, &source, st).parse();
+    if !parsed.diagnostics.is_empty() {
+        return Ok(false);
+    }
+    let Some(dir) = file.parent() else {
+        return Ok(false);
+    };
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    for spec in parsed.module_record.requested_modules.keys() {
+        let spec = spec.as_str();
+        if matches!(spec, "exact:app" | "exact:table") {
+            return Ok(true);
+        }
+        if !(spec.starts_with("./") || spec.starts_with("../")) {
+            continue;
+        }
+        if let Some(target) = resolve_local_ts(dir, spec) {
+            let canon = target.canonicalize().unwrap_or_else(|_| target.clone());
+            if canon.starts_with(&root_canon) && collect_ts_direct_imports(root, &target, visited)?
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn collect_ts_exports(
+    root: &Path,
+    file: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+    exports: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let key = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    if !visited.insert(key) {
+        return Ok(());
+    }
+    let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let allocator = Allocator::default();
+    let st = SourceType::from_path(file).unwrap_or_else(|_| SourceType::ts());
+    let parsed = OxcParser::new(&allocator, &source, st).parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(format!("{} failed to parse: {error}", file.display()));
+    }
+    for entry in parsed
+        .module_record
+        .local_export_entries
+        .iter()
+        .chain(&parsed.module_record.indirect_export_entries)
+    {
+        if !entry.is_type {
+            if let Some(span) = entry.export_name.span() {
+                exports.insert(
+                    span.source_text(&source)
+                        .trim_matches(['"', '\''])
+                        .to_owned(),
+                );
+            }
+        }
+    }
+    let Some(dir) = file.parent() else {
+        return Ok(());
+    };
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    for star in &parsed.module_record.star_export_entries {
+        let Some(req) = &star.module_request else {
+            continue;
+        };
+        let spec = req.name.as_str();
+        if !(spec.starts_with("./") || spec.starts_with("../")) {
+            continue;
+        }
+        if let Some(target) = resolve_local_ts(dir, spec) {
+            let canon = target.canonicalize().unwrap_or_else(|_| target.clone());
+            if canon.starts_with(&root_canon) {
+                collect_ts_exports(root, &target, visited, exports)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
+    let base = dir.join(spec);
+    if base.is_file() {
+        return Some(base);
+    }
+    for ext in ["ts", "tsx", "mts", "js", "mjs"] {
+        let p = base.with_extension(ext);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for idx in [
+        "index.ts",
+        "index.tsx",
+        "index.mts",
+        "index.js",
+        "index.mjs",
+    ] {
+        let p = base.join(idx);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Shared source-ownership check for all hosts across every compiled file in `app`: refuses
+/// sibling `.swift`/`.kt` files, refuses `exact:app` / `exact:table` imports when no compiled
+/// language present supports direct functions, refuses duplicate source ownership between two
+/// compiled files or between a compiled file and `app.ts`, and validates direct function uniqueness.
+pub fn check_all_sources(
+    app: &Path,
+    plan_sources: &[String],
+) -> Result<Vec<(Language, Vec<String>)>, String> {
+    let langs = detect_all(app)?;
+    if langs.is_empty() {
+        return Ok(Vec::new());
+    }
+    for (lang, _) in &langs {
+        let file = lang.file_name();
+        if matches!(lang, Language::Swift | Language::Kotlin) {
+            let ext = if *lang == Language::Swift {
+                "swift"
+            } else {
+                "kt"
+            };
+            if let Ok(entries) = fs::read_dir(app) {
+                let mut extras: Vec<String> = entries
+                    .flatten()
+                    .filter(|entry| entry.path().is_file())
+                    .filter_map(|entry| {
+                        let name = entry.file_name().to_str()?.to_owned();
+                        (name != file
+                            && Path::new(&name).extension().and_then(|s| s.to_str()) == Some(ext))
+                        .then_some(name)
+                    })
+                    .collect();
+                extras.sort();
+                if let Some(extra) = extras.first() {
+                    return Err(format!(
+                        "Exact compiles only {file} and does not compile {extra}; move its code into {file} or remove {extra}."
+                    ));
+                }
+            }
+        }
+    }
+    if !langs.iter().any(|(l, _)| l.supports_direct()) && ts_imports_direct(app)? {
+        return Err(refuse_non_direct_lang(langs[0].0));
+    }
+
+    let ts_exports = if !plan_sources.is_empty() && app.join("app.ts").is_file() {
+        Some(ts_exported_names_in(app)?)
+    } else {
+        None
+    };
+
+    let mut owned: BTreeMap<String, Language> = BTreeMap::new();
+    let mut by_lang = Vec::with_capacity(langs.len());
+    for (lang, path) in langs {
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let exported = lang.sources_in(&text)?;
+        for name in &exported {
+            if let Some(prev) = owned.insert(name.clone(), lang) {
+                return Err(format!(
+                    "{} and {} both answer `{name}`. Remove it from one of them.",
+                    prev.file_name(),
+                    lang.file_name()
+                ));
+            }
+        }
+        if let Some(ts) = &ts_exports {
+            if let Some(name) = plan_sources
+                .iter()
+                .find(|name| exported.contains(name) && ts.contains(name.as_str()))
+            {
+                return Err(format!(
+                    "{} and app.ts both answer `{name}`. Remove it from one of them.",
+                    lang.file_name()
+                ));
+            }
+        }
+        by_lang.push((lang, exported));
+    }
+    // Validate no duplicate direct function names across compiled files.
+    let _ = direct::inspect(app)?;
+    Ok(by_lang)
 }
 
 /// The grants of an app, one on each line. Its library reads them as it opens, so a wrong one is
@@ -81,31 +782,49 @@ pub fn grants(manifest: &serde_json::Value) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-/// Whether the requests of the code can use plain HTTP to this machine or the local network
-/// (LLP 1133.036 D5).
-pub fn sends_plain_http(manifest: &serde_json::Value) -> Result<bool, String> {
+/// Where the requests of the code can use plain HTTP (LLP 1133.036 D5).
+pub fn plain_http(manifest: &serde_json::Value) -> Result<exact_grants::PlainHttp, String> {
     let grants = grants(manifest)?;
     let fetch = grants
         .lines()
         .filter(|line| capability(line) == "net.fetch");
     let fetch = fetch.collect::<Vec<_>>().join("\n");
-    Ok(exact_grants::GrantSet::parse(&fetch)?.allows_plain_http())
+    Ok(exact_grants::GrantSet::parse(&fetch)?.plain_http())
 }
 
-/// Writes the C file that names the libraries of this app and its grants, which are fixed when the
-/// app is built.
-pub fn write_entry(work: &Path, manifest: &serde_json::Value) -> Result<PathBuf, String> {
+/// Writes the C file that names every compiled library of this app, its grants, and the source
+/// names the build expects the compiled libraries to export.
+pub fn write_entry(
+    work: &Path,
+    manifest: &serde_json::Value,
+    entry_symbols: &[&str],
+    expected_sources: &[String],
+) -> Result<PathBuf, String> {
     let grants = grants(manifest)?;
-    let bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
+    let sources_joined = expected_sources.join("\n");
+    let grant_bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
+    let source_bytes: String = sources_joined
+        .bytes()
+        .map(|byte| format!("{byte},"))
+        .collect();
+    let mut decls = String::new();
+    for sym in entry_symbols {
+        decls.push_str(&format!("const void *{sym}(const void *);\n"));
+    }
+    let list = entry_symbols.join(", ");
     let text = format!(
         "#include <stddef.h>\n#include <stdint.h>\n\
-         typedef const void *(*library)(const void *);\nconst void *exact_library_app(const void *);\n\
-         static const library entries[] = {{exact_library_app}};\n\
-         static const uint8_t grants[] = {{{bytes}0}};\n\
-         static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; }}\n\
-         libraries = {{entries, 1, grants, {}}};\n\
+         typedef const void *(*library)(const void *);\n{decls}\
+         static const library entries[] = {{{list}}};\n\
+         static const uint8_t grants[] = {{{grant_bytes}0}};\n\
+         static const uint8_t sources[] = {{{source_bytes}0}};\n\
+         static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; const uint8_t *sources; size_t sources_length; }}\n\
+         libraries = {{entries, {}, grants, {}, sources, {}}};\n\
+         #ifdef _WIN32\n__declspec(dllexport)\n#endif\n\
          const void *exact_app_libraries(void) {{ return &libraries; }}\n",
-        grants.len()
+        entry_symbols.len(),
+        grants.len(),
+        sources_joined.len(),
     );
     fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     let file = work.join("entry.c");
@@ -126,6 +845,230 @@ pub fn sends(manifest: &serde_json::Value) -> bool {
     })
 }
 
+/// Shared Apple target decomposition for C, Swift, and Apple host linking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppleTarget {
+    pub sdk: &'static str,
+    pub clang_system: &'static str,
+    pub swift_system: &'static str,
+    pub min_env: &'static str,
+    pub default_min: &'static str,
+    pub simulator: &'static str,
+}
+
+pub fn apple_target(target: &str) -> Result<AppleTarget, String> {
+    match target {
+        t if t.ends_with("-darwin") => Ok(AppleTarget {
+            sdk: "macosx",
+            clang_system: "macosx",
+            swift_system: "macos",
+            min_env: "MACOSX_DEPLOYMENT_TARGET",
+            default_min: "14.0",
+            simulator: "",
+        }),
+        t if t.ends_with("-ios-sim") => Ok(AppleTarget {
+            sdk: "iphonesimulator",
+            clang_system: "ios",
+            swift_system: "ios",
+            min_env: "IPHONEOS_DEPLOYMENT_TARGET",
+            default_min: "16.0",
+            simulator: "-simulator",
+        }),
+        t if t.ends_with("-ios") => Ok(AppleTarget {
+            sdk: "iphoneos",
+            clang_system: "ios",
+            swift_system: "ios",
+            min_env: "IPHONEOS_DEPLOYMENT_TARGET",
+            default_min: "16.0",
+            simulator: "",
+        }),
+        t if t.ends_with("-watchos-sim") => Ok(AppleTarget {
+            sdk: "watchsimulator",
+            clang_system: "watchos",
+            swift_system: "watchos",
+            min_env: "WATCHOS_DEPLOYMENT_TARGET",
+            default_min: "26.0",
+            simulator: "-simulator",
+        }),
+        t if t.ends_with("-watchos") => Ok(AppleTarget {
+            sdk: "watchos",
+            clang_system: "watchos",
+            swift_system: "watchos",
+            min_env: "WATCHOS_DEPLOYMENT_TARGET",
+            default_min: "26.0",
+            simulator: "",
+        }),
+        other => Err(format!("compiled app code does not target {other}")),
+    }
+}
+
+pub fn apple_triple(target: &str, system: &str, minimum: &str, simulator: &str) -> String {
+    let arch = target
+        .split('-')
+        .next()
+        .unwrap_or_default()
+        .replace("aarch64", "arm64");
+    format!("{arch}-apple-{system}{minimum}{simulator}")
+}
+
+pub fn xcrun_sdk_path(sdk: &str) -> Result<PathBuf, String> {
+    let output = Command::new("xcrun")
+        .args(["--sdk", sdk, "--show-sdk-path"])
+        .output()
+        .map_err(|e| format!("xcrun --sdk {sdk} --show-sdk-path: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "xcrun --sdk {sdk} --show-sdk-path:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(PathBuf::from(
+        String::from_utf8_lossy(&output.stdout).trim(),
+    ))
+}
+
+/// Computes a 64-bit FNV-1a stamp over string keys, file metadata (`path`, canonical path, size,
+/// mtime — without reading large binaries or spawning subprocesses), and source file bytes.
+pub(crate) fn fingerprint(
+    extra: &[&str],
+    meta_files: &[&Path],
+    content_files: &[PathBuf],
+) -> Result<String, String> {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x100000001b3);
+    };
+    for part in extra {
+        mix(part.as_bytes());
+    }
+    for file in meta_files {
+        mix(file.to_string_lossy().as_bytes());
+        if let Ok(canon) = fs::canonicalize(file) {
+            mix(canon.to_string_lossy().as_bytes());
+        }
+        let meta = fs::metadata(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        mix(&meta.len().to_le_bytes());
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0u128, |d| d.as_nanos());
+        mix(&mtime.to_le_bytes());
+    }
+    for file in content_files {
+        mix(file.to_string_lossy().as_bytes());
+        let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        mix(&bytes);
+    }
+    Ok(format!("{hash:016x}\n"))
+}
+
+/// Exclusive lock on a work folder (`.exact.lock`), serializing concurrent builds in one folder.
+pub struct WorkLock(#[allow(dead_code)] fs::File);
+
+pub fn lock_work(dir: &Path) -> Result<WorkLock, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(".exact.lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    file.lock()
+        .map_err(|e| format!("lock {}: {e}", path.display()))?;
+    Ok(WorkLock(file))
+}
+
+pub(crate) fn env_value<'a>(env: &'a [(&'a str, &'a str)], key: &str) -> Option<&'a str> {
+    env.iter().rev().find_map(|&(k, v)| (k == key).then_some(v))
+}
+
+pub(crate) fn is_system_path(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()) == Some("SDKSettings.json")
+        || ["/Applications/", "/System/", "/usr/", "/Library/"]
+            .iter()
+            .any(|p| path.starts_with(p))
+}
+
+/// Runs `build` and writes `stamp_path` unless `ready` is true and `stamp_path` matches `stamp`.
+pub(crate) fn cached(
+    stamp_path: &Path,
+    stamp: &str,
+    ready: bool,
+    build: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if ready && fs::read_to_string(stamp_path).ok().as_deref() == Some(stamp) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(stamp_path);
+    build()?;
+    fs::write(stamp_path, stamp.as_bytes()).map_err(|e| format!("{}: {e}", stamp_path.display()))
+}
+
+pub(crate) fn collect_ext(dir: &Path, ext: &str) -> Result<Vec<PathBuf>, String> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some(ext))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("no .{ext} sources in {}", dir.display()));
+    }
+    Ok(files)
+}
+
+pub(crate) fn write_depfile<'a>(
+    library: &Path,
+    files: impl IntoIterator<Item = &'a Path>,
+) -> Result<(), String> {
+    let esc = |p: &Path| p.to_string_lossy().replace(' ', "\\ ");
+    let mut line = format!("{}:", esc(library));
+    for path in files {
+        line.push(' ');
+        line.push_str(&esc(path));
+    }
+    line.push('\n');
+    let dep = library.with_extension("d");
+    fs::write(&dep, line.as_bytes()).map_err(|e| format!("{}: {e}", dep.display()))
+}
+
+/// The shared build folder that `exact check` and `exact test` reuse for compiled app code
+/// (LLP 1279 D5, LLP 1279.000 D6).
+pub fn check_work_dir(app: &Path) -> PathBuf {
+    for apps in app.ancestors().filter(|p| p.ends_with("apps")) {
+        let Some(root) = apps.parent() else { continue };
+        if root.join("loop/tables/units.toml").is_file()
+            && root.join("cli/tables/operations.toml").is_file()
+        {
+            if let Ok(rel) = app.strip_prefix(root) {
+                return root.join("target/app-code-check").join(rel);
+            }
+        }
+    }
+    app.join(".exact/app-code-check")
+}
+
+/// The Rust/Clang target triple for the machine running `exact check` or `exact test`.
+pub fn host_target() -> String {
+    format!(
+        "{}-{}",
+        std::env::consts::ARCH,
+        match std::env::consts::OS {
+            "macos" => "apple-darwin",
+            "linux" => "unknown-linux-gnu",
+            "windows" => "pc-windows-msvc",
+            _ => "unknown-unknown",
+        }
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CrateType {
     StaticLib,
@@ -142,6 +1085,7 @@ impl CrateType {
 
     fn artifact(self, target: &str) -> &'static str {
         match self {
+            Self::StaticLib if target.contains("windows-msvc") => "exact_app_code.lib",
             Self::StaticLib => "libexact_app_code.a",
             Self::Cdylib if target.starts_with("wasm32") => "exact_app_code.wasm",
             Self::Cdylib if target.contains("apple") => "libexact_app_code.dylib",
@@ -153,23 +1097,143 @@ impl CrateType {
 
 pub struct Package<'a> {
     pub app: &'a Path,
-    /// Exact checkout (or installed toolchain root) containing `app-library/sdk`.
+    /// Exact checkout (or installed toolchain root) containing `app-library/`.
     pub root: &'a Path,
-    /// Keeps what Cargo wrote for the next build.
+    /// Keeps compiler outputs for the next build.
     pub work: &'a Path,
     pub target: &'a str,
     pub crate_type: CrateType,
     pub env: &'a [(&'a str, &'a str)],
+    /// Whole-Contract and per-host plans for typed `app.rs` (`exact_types`). Required for `app.rs`.
+    pub plans: Option<&'a ContractPlans>,
 }
 
 pub struct Built {
     pub library: PathBuf,
     /// Every file that it was compiled from.
     pub files: Vec<PathBuf>,
+    /// Extra linker flags (e.g. `-framework Accelerate`, `-lm`) requested in `app.json`.
+    pub link_flags: Vec<String>,
+}
+
+struct PreparedRust {
+    manifest: PathBuf,
+    work: PathBuf,
+    app: PathBuf,
+    package: PathBuf,
+    author: cargo_toml::AuthorManifest,
+    extra_files: Vec<PathBuf>,
 }
 
 impl Package<'_> {
+    pub fn build_lang(&self, lang: Language, release: bool) -> Result<Built, String> {
+        let lock = lock_work(self.work)?;
+        self.build_lang_with_lock(lang, release, &lock)
+    }
+
+    pub fn build_lang_with_lock(
+        &self,
+        lang: Language,
+        release: bool,
+        _lock: &WorkLock,
+    ) -> Result<Built, String> {
+        let source = self.app.join(lang.file_name());
+        if !source.is_file() {
+            return Err(format!(
+                "{} is missing in {}",
+                lang.file_name(),
+                self.app.display()
+            ));
+        }
+        match lang {
+            Language::Rust => self.build_rust(release),
+            Language::C => self.build_c(release, &source),
+            Language::Cpp => self.build_cpp(&source, release),
+            Language::Zig => self.build_zig(&source, release),
+            Language::Laser => self.build_laser(&source, release),
+            Language::Blood => self.build_blood(&source, release),
+            Language::Swift => self.build_swift(release, &source),
+            Language::Kotlin => self.build_kotlin(release, &source),
+        }
+    }
+
+    pub fn build_all(&self, release: bool) -> Result<Vec<(Language, Built)>, String> {
+        let lock = lock_work(self.work)?;
+        self.build_all_with_lock(release, &lock)
+    }
+
+    pub fn build_all_with_lock(
+        &self,
+        release: bool,
+        lock: &WorkLock,
+    ) -> Result<Vec<(Language, Built)>, String> {
+        let langs = detect_all(self.app)?;
+        if langs.is_empty() {
+            return Err(format!(
+                "no compiled app code file in {}",
+                self.app.display()
+            ));
+        }
+        let mut out = Vec::with_capacity(langs.len());
+        for (lang, _) in langs {
+            out.push((lang, self.build_lang_with_lock(lang, release, lock)?));
+        }
+        Ok(out)
+    }
+
+    /// Builds the single compiled language in `app` (used by single-language tests and tools).
     pub fn build(&self, release: bool) -> Result<Built, String> {
+        let lock = lock_work(self.work)?;
+        let langs = detect_all(self.app)?;
+        let (lang, _) = langs
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("no compiled app code file in {}", self.app.display()))?;
+        self.build_lang_with_lock(lang, release, &lock)
+    }
+
+    /// Type-checks every compiled language present in `app` (Rust via `cargo check`, C via
+    /// `clang -fsyntax-only` against generated `exact_types.h`).
+    pub fn check_all(&self, release: bool) -> Result<(), String> {
+        let lock = lock_work(self.work)?;
+        self.check_all_with_lock(release, &lock)
+    }
+
+    pub fn check_all_with_lock(&self, release: bool, _lock: &WorkLock) -> Result<(), String> {
+        for (lang, source) in detect_all(self.app)? {
+            match lang {
+                Language::Rust => {
+                    let prep = self.prepare_rust(release)?;
+                    let cargo = self.cargo_command(&prep, "check", release);
+                    let res = run(cargo, "check app.rs");
+                    if res.is_ok() {
+                        prep.author
+                            .sync_lock_after(&prep.app, &prep.package, release)?;
+                    }
+                    res?;
+                }
+                Language::C => {
+                    self.check_c(&source)?;
+                }
+                Language::Cpp => {
+                    self.check_cpp(&source)?;
+                }
+                Language::Zig => {
+                    self.check_zig(&source)?;
+                }
+                Language::Laser => {
+                    self.check_laser(&source)?;
+                }
+                Language::Blood => {
+                    self.check_blood(&source)?;
+                }
+                Language::Swift | Language::Kotlin => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_rust(&self, release: bool) -> Result<PreparedRust, String> {
         // Cargo runs in another folder.
         let absolute = |path: &Path| {
             path.canonicalize()
@@ -178,34 +1242,77 @@ impl Package<'_> {
         fs::create_dir_all(self.work.join("package")).map_err(|e| e.to_string())?;
         let (app, work) = (absolute(self.app)?, absolute(self.work)?);
         let package = work.join("package");
-        let path = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
+        let path_toml = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
         let release_profile = if self.target.starts_with("wasm32") {
             "opt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true"
         } else {
             "opt-level = 3\nlto = true\ncodegen-units = 1"
         };
-        let manifest = format!(
+        let sdk_path = self.root.join("app-library/sdk");
+        let plans = self
+            .plans
+            .ok_or_else(|| "app.rs requires compiled Contract plans for exact_types.".to_owned())?;
+        let rs_text = fs::read_to_string(app.join(FILE))
+            .map_err(|e| format!("{}: {e}", app.join(FILE).display()))?;
+        let decl = direct::parse_export_header(&rs_text)?;
+        let direct_surface = direct::inspect_for_build(&app, &rs_text)?;
+
+        // Generate `package/types` (`exact_types` crate).
+        let types_dir = package.join("types");
+        fs::create_dir_all(types_dir.join("src")).map_err(|e| e.to_string())?;
+        let sdk_toml = path_toml(&sdk_path)?;
+        write_changed(
+            &types_dir.join("Cargo.toml"),
+            &format!(
+                "[package]\nname = \"exact-types\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
+                 [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n"
+            ),
+        )?;
+        let types_src = codegen::render_types_crate(plans, &decl, &direct_surface)?;
+        write_changed(&types_dir.join("src/lib.rs"), &types_src)?;
+
+        // Validate and merge optional `<app>/Cargo.toml` and sync `<app>/Cargo.lock`.
+        let author = cargo_toml::load(&app)?;
+        author.sync_lock_before(&app, &package, release)?;
+        let deps_section = author.render_dependencies(&sdk_path)?;
+
+        let manifest_text = format!(
             "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
              [lib]\npath = {}\ncrate-type = [\"{}\"]\n\n\
-             [dependencies]\nexact-app = {{ path = {} }}\n\n\
+             {deps_section}\n\
              [profile.dev]\ndebug = \"line-tables-only\"\n\n\
              [profile.release]\n{release_profile}\n\n[workspace]\n",
-            path(&app.join(FILE))?,
+            path_toml(&app.join(FILE))?,
             self.crate_type.as_str(),
-            path(&self.root.join("app-library/sdk"))?,
         );
-        let file = package.join("Cargo.toml");
-        write_changed(&file, &manifest)?;
+        let manifest = package.join("Cargo.toml");
+        write_changed(&manifest, &manifest_text)?;
+
+        let extra_files = author.files.clone();
+        Ok(PreparedRust {
+            manifest,
+            work,
+            app,
+            package,
+            author,
+            extra_files,
+        })
+    }
+
+    fn cargo_command(&self, prep: &PreparedRust, subcommand: &str, release: bool) -> Command {
         let mut cargo = Command::new("cargo");
         // The checkout names the compiler.
         cargo
             .current_dir(self.root)
-            .args(["build", "--offline", "--quiet", "--target", self.target])
+            .arg(subcommand)
+            .args((!prep.author.present).then_some("--offline"))
+            .args((prep.author.present && release).then_some("--locked"))
+            .args(["--quiet", "--target", self.target])
             .args(release.then_some("--release"))
             .arg("--manifest-path")
-            .arg(&file)
+            .arg(&prep.manifest)
             .arg("--target-dir")
-            .arg(work.join("cargo"))
+            .arg(prep.work.join("cargo"))
             // Cargo then takes no flag or wrapper from the author's own configuration, such as one
             // that ends the app at a panic.
             .env("CARGO_ENCODED_RUSTFLAGS", "")
@@ -214,28 +1321,80 @@ impl Package<'_> {
         for &(key, value) in self.env {
             cargo.env(key, value);
         }
-        run(cargo, "compile app.rs")?;
-        self.built(release)
+        cargo
     }
 
-    /// What the last build made.
-    pub fn built(&self, release: bool) -> Result<Built, String> {
+    fn build_rust(&self, release: bool) -> Result<Built, String> {
+        let prep = self.prepare_rust(release)?;
+        let cargo = self.cargo_command(&prep, "build", release);
+        run(cargo, "compile app.rs")?;
+        prep.author
+            .sync_lock_after(&prep.app, &prep.package, release)?;
+        let mut extra = prep.extra_files;
+        let author_lock = prep.app.join("Cargo.lock");
+        if author_lock.is_file() && !extra.contains(&author_lock) {
+            extra.push(author_lock);
+        }
+        let extra_list: String = extra
+            .iter()
+            .map(|p| format!("{}\n", p.to_string_lossy()))
+            .collect();
+        write_changed(&prep.package.join("extra-files.txt"), &extra_list)?;
+        let mut built = self.built_in("cargo", release)?;
+        for file in extra {
+            if !built.files.contains(&file) {
+                built.files.push(file);
+            }
+        }
+        Ok(built)
+    }
+
+    /// All files that the last builds across every compiled language in `app` were compiled from.
+    pub fn built_files(&self, release: bool) -> Vec<PathBuf> {
+        let mut all = BTreeSet::new();
+        if let Ok(langs) = detect_all(self.app) {
+            for (lang, _) in langs {
+                if let Ok(built) = self.built_in(lang.work_subdir(), release) {
+                    all.extend(built.files);
+                }
+            }
+        }
+        all.into_iter().collect()
+    }
+
+    pub(crate) fn built_in(&self, dir: &str, release: bool) -> Result<Built, String> {
         let library = self
             .work
-            .join("cargo")
+            .join(dir)
             .join(self.target)
             .join(if release { "release" } else { "debug" })
             .join(self.crate_type.artifact(self.target));
         let record = library.with_extension("d");
         let text = fs::read_to_string(&record).map_err(|e| format!("{}: {e}", record.display()))?;
-        let files = depends(&text);
-        Ok(Built { library, files })
+        let mut files = depends(&text);
+        if dir == "cargo" {
+            if let Ok(extra) = fs::read_to_string(self.work.join("package/extra-files.txt")) {
+                for line in extra.lines().filter(|l| !l.is_empty()) {
+                    let path = PathBuf::from(line);
+                    if !files.contains(&path) {
+                        files.push(path);
+                    }
+                }
+            }
+        }
+        Ok(Built {
+            library,
+            files,
+            link_flags: Vec::new(),
+        })
     }
 }
 
-/// The files in a record that Cargo writes in the form of a Makefile, with `\ ` for a space.
-fn depends(record: &str) -> Vec<PathBuf> {
-    let files = record.split_once(": ").map_or("", |(_, files)| files);
+/// The files in a Makefile dependency record (Cargo `.d`, clang `-MMD`, or swiftc `-emit-dependencies`),
+/// with `\ ` for a space and `\` line continuations.
+pub(crate) fn depends(record: &str) -> Vec<PathBuf> {
+    let joined = record.replace("\\\r\n", " ").replace("\\\n", " ");
+    let files = joined.split_once(": ").map_or("", |(_, files)| files);
     let files = files.lines().next().unwrap_or_default();
     let files = files.replace("\\ ", "\0");
     let files = files.split_whitespace();
@@ -254,108 +1413,43 @@ pub fn run(mut command: Command, what: &str) -> Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    Err(format!("{what}:\n{}", String::from_utf8_lossy(&out.stderr)))
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let detail = match (stderr.trim().is_empty(), stdout.trim().is_empty()) {
+        (false, _) => stderr.into_owned(),
+        (true, false) => stdout.into_owned(),
+        (true, true) => format!("exited with {}", out.status),
+    };
+    Err(format!("{what}:\n{detail}"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const APP: &str = r#"use exact_app::{Answering, App, Table, Value};
-use std::rc::Rc;
-
-struct Notes;
-
-exact_app::export!(Notes: notes, addNote);
-
-impl App for Notes {
-    fn open(_: bool) -> Self {
-        Notes
+/// Whether `app/logic/src/lib.rs` declares only `exact_logic_abi::export_draw!` (Canvas 2D
+/// drawing without legacy `exact_logic_abi::export!` data queries), so it can coexist with
+/// compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`).
+pub fn drawing_only_module(app: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(app.join("logic/src/lib.rs")) else {
+        return false;
+    };
+    let Ok(file) = syn::parse_file(&text) else {
+        return false;
+    };
+    if file.shebang.is_some() || !file.attrs.iter().all(|a| a.path().is_ident("doc")) {
+        return false;
     }
-
-    fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
-        Box::pin(async { Ok(Value::Unit) })
-    }
-}
-"#;
-
-    fn root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .canonicalize()
-            .unwrap()
-    }
-
-    #[test]
-    fn the_export_line_names_the_sources_of_app_rs() {
-        assert_eq!(sources_in(APP).unwrap(), ["notes", "addNote"]);
-        let wrapped = APP.replace("notes, addNote", "\n    notes,\n    addNote,\n");
-        assert_eq!(sources_in(&wrapped).unwrap(), ["notes", "addNote"]);
-        let noted = APP.replace(
-            "notes, addNote",
-            "\n    notes, // first, of two\n    addNote,\n",
-        );
-        assert_eq!(sources_in(&noted).unwrap(), ["notes", "addNote"]);
-        let indented = APP.replace("\nexact_app::export!", "\n    exact_app::export!");
-        assert_eq!(sources_in(&indented).unwrap(), ["notes", "addNote"]);
-        let first = "exact_app::export!(crate::Notes: notes);";
-        assert_eq!(sources_in(first).unwrap(), ["notes"]);
-        let twice = sources_in(&APP.replace("addNote", "notes")).unwrap_err();
-        assert!(twice.contains("`notes` twice"), "{twice}");
-        let commented = APP.replace("\nexact_app::export!", "\n// exact_app::export!");
-        let refusal = sources_in(&commented).unwrap_err();
-        assert!(refusal.contains("exact_app::export!(Notes: notes, addNote);"));
-        let empty = tempfile::tempdir().unwrap();
-        assert!(sources(empty.path()).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_grant_tells_whether_the_code_sends_and_whether_in_plain_text() {
-        let app = |grant: &str| serde_json::json!({"grants": ["fs.read app:/data", grant]});
-        for (grant, sends_any, plain) in [
-            ("net.fetch http://127.0.0.1:4799", true, true),
-            ("  net.fetch\tlocal-network", true, true),
-            ("net.fetch https://notes.example", true, false),
-            ("net.fetch http://notes.example", true, false),
-            ("net.websocket local-network", false, false),
-        ] {
-            assert_eq!(sends(&app(grant)), sends_any, "{grant}");
-            assert_eq!(sends_plain_http(&app(grant)), Ok(plain), "{grant}");
-        }
-        for wrong in ["net.fetch local-network development", "net.fetch nowhere"] {
-            assert!(grants(&app(wrong)).unwrap_err().starts_with("app.json: "));
-        }
-    }
-
-    #[test]
-    fn compiles_app_rs_to_wasm32_cdylib_and_reports_errors() {
-        let app = tempfile::tempdir().unwrap();
-        fs::write(app.path().join(FILE), APP).unwrap();
-        let work = tempfile::tempdir().unwrap();
-        let root = root();
-        let pkg = Package {
-            app: app.path(),
-            root: &root,
-            work: work.path(),
-            target: "wasm32-unknown-unknown",
-            crate_type: CrateType::Cdylib,
-            env: &[],
+    let mut draws = 0usize;
+    for item in file.items {
+        let syn::Item::Macro(m) = item else {
+            return false;
         };
-        let wasm = pkg.build(false).unwrap();
-        assert!(fs::read(&wasm.library).unwrap().starts_with(b"\0asm"));
-        let app_rs = app.path().canonicalize().unwrap().join(FILE);
-        let files = wasm.files.iter().map(|file| file.canonicalize().unwrap());
-        assert!(files.into_iter().any(|file| file == app_rs));
-
-        fs::write(app.path().join(FILE), APP.replace("Value::Unit", "missing")).unwrap();
-        let error = pkg.build(false).err().unwrap();
-        assert!(
-            error.starts_with("compile app.rs:\nerror[E0425]"),
-            "{error}"
-        );
-        assert!(error.contains("app.rs:14:"), "{error}");
+        if !m.attrs.is_empty()
+            || m.ident.is_some()
+            || m.mac.path.segments.len() != 2
+            || m.mac.path.segments[0].ident != "exact_logic_abi"
+            || m.mac.path.segments[1].ident != "export_draw"
+        {
+            return false;
+        }
+        draws += 1;
     }
+    draws == 1
 }

@@ -5,10 +5,10 @@
 use super::{entry::INSTALL, keys, modifiers, Display, Message, Port};
 use crate::{
     field::{Control, Face, FieldHost},
-    forms::{Active, Shown},
+    forms::{append, Active, Commands, Shown, MOST},
     labels, Fonts,
 };
-use display::Rect;
+use display::{EditorCommand, Rect};
 use exact_windows_editor::{
     draft::Draft,
     tsf::{EditTarget, Line, Parked, Typeface},
@@ -32,7 +32,7 @@ use windows::{
 #[derive(Default)]
 pub(crate) struct Pending {
     last: Option<Shown>,
-    next: Option<(Shown, Option<([u32; 2], bool)>)>,
+    next: Option<(Shown, Vec<EditorCommand>)>,
 }
 
 /// Send the editor again. It takes the person's text size when it is placed.
@@ -47,22 +47,32 @@ pub(super) fn publish<C: crate::Sources>(
     display: &mut Display<C>,
 ) -> std::result::Result<(), String> {
     let shown = display.forms();
+    let mut commands = display.field_commands();
     let mut pending = display.view.targets.forms.lock().unwrap();
-    let range = display.host.take_field_range();
-    if range.is_none() && pending.last.as_ref() == Some(&shown) {
+    if commands.is_empty() && pending.last.as_ref() == Some(&shown) {
         return Ok(());
     }
     pending.last = Some(shown.clone());
-    // A newer frame may reach the window before it installs the command.
-    let range = range.or_else(|| {
-        let (old, range) = pending.next.as_ref()?;
-        let a = old.active.as_ref()?;
-        let b = shown.active.as_ref()?;
-        (a.face.field == b.face.field && a.published == b.published).then_some((*range)?)
-    });
-    let notify = pending.next.replace((shown, range)).is_none();
+    // A newer frame may reach the window before it installs the last one's commands.
+    let earlier = pending.next.take();
+    let notify = earlier.is_none();
+    if let Some((old, mut kept)) = earlier {
+        if let Some((a, b)) = old
+            .active
+            .zip(shown.active.as_ref())
+            .filter(|(a, b)| a.face.field == b.face.field)
+        {
+            append(&mut kept, commands, a.published == b.published);
+            commands = kept;
+        }
+    }
+    pending.next = Some((shown, commands));
     drop(pending);
     if notify {
+        #[cfg(feature = "authored-tests")]
+        {
+            display.view.installs += 1;
+        }
         unsafe { PostMessageW(Some(HWND(handle as _)), INSTALL, WPARAM(0), LPARAM(0)) }
             .map_err(|e| e.to_string())?;
     }
@@ -72,17 +82,21 @@ pub(super) fn publish<C: crate::Sources>(
 /// A field the person has edited. A password has no parked document.
 struct Kept {
     draft: Draft,
-    parked: Option<Parked>,
+    parked: Option<Saved>,
     /// Where a field of several lines was scrolled to when it was left.
     top: Option<Top>,
+}
+
+enum Saved {
+    Text(Parked),
+    Password(std::ops::Range<usize>),
 }
 
 struct Open {
     control: Control,
     active: RefCell<Active>,
-    /// The engine's newest answer, until no text service is writing.
-    held: Cell<bool>,
-    range: Cell<Option<([u32; 2], bool)>>,
+    /// What the app asked of the field, until the editor can do it.
+    commands: Commands,
     /// The scroll position that the painter was last given.
     top: Cell<Option<Top>>,
     /// Whether the next report brings the caret into view on the page.
@@ -341,7 +355,7 @@ impl Editor {
                 mounted,
                 mut active,
             },
-            range,
+            mut commands,
         )) = next
         else {
             return Ok(());
@@ -372,9 +386,15 @@ impl Editor {
         let mut renewed = false;
         if !same {
             if let Some(open) = current.take() {
-                renewed = active
-                    .as_ref()
-                    .is_some_and(|a| a.face.field == open.control.id);
+                if let Some(next) = active.as_ref() {
+                    let old = open.active.borrow();
+                    renewed = next.face.field == open.control.id;
+                    if alike(&old.face, &next.face) {
+                        commands = open
+                            .commands
+                            .renew(commands, old.published == next.published);
+                    }
+                }
                 self.close(port, &open)?;
             }
         }
@@ -399,10 +419,10 @@ impl Editor {
         open.control
             .store()
             .set_writing_suggestions(active.writing_suggestions)?;
-        if open.range.get().is_some() && open.active.borrow().published != active.published {
-            open.range.take();
+        if open.active.borrow().published != active.published {
+            open.commands.forget_places();
         }
-        open.held.set(true);
+        open.commands.held.set(true);
         open.active.replace(active);
         if !self.busy.get() {
             self.settle(port, &open)?;
@@ -428,9 +448,8 @@ impl Editor {
             self.click.take();
             open.press(at);
         }
-        if range.is_some() && !open.control.store().is_composing() {
-            open.range.set(range);
-        }
+        open.commands
+            .install(commands, open.control.store().is_composing());
         // An app write is painted by now, and no message to the editor has to follow.
         if !self.busy.get() {
             self.report(port, &open)?;
@@ -453,8 +472,7 @@ impl Editor {
         let open = Rc::new(Open {
             control,
             active: RefCell::new(active),
-            held: Cell::default(),
-            range: Cell::default(),
+            commands: Commands::default(),
             top: Cell::default(),
             follow: Cell::default(),
         });
@@ -474,10 +492,13 @@ impl Editor {
         if face.secure {
             let end = text.encode_utf16().count();
             open.control.rewrite(&text, end)?;
+            if let Some(Saved::Password(range)) = parked {
+                open.control.restore_mask(range)?;
+            }
         } else {
             let parked = match parked {
-                Some(parked) => parked,
-                None => Parked::new(field, &text).map_err(|_| E_INVALIDARG)?,
+                Some(Saved::Text(parked)) => parked,
+                _ => Parked::new(field, &text).map_err(|_| E_INVALIDARG)?,
             };
             open.control.store().resume(parked);
         }
@@ -502,12 +523,14 @@ impl Editor {
         }
         control.finish_input(&Window { port, editor: self })?;
         self.open.take();
-        if !open.active.borrow().face.secure {
-            let parked = control.store().park()?;
-            if let Some(kept) = self.kept.borrow_mut().get_mut(&control.id) {
-                kept.parked = Some(parked);
-                kept.top = Some(open.top.get().unwrap_or_default());
-            }
+        let saved = if open.active.borrow().face.secure {
+            Saved::Password(control.store().selection())
+        } else {
+            Saved::Text(control.store().park()?)
+        };
+        if let Some(kept) = self.kept.borrow_mut().get_mut(&control.id) {
+            kept.parked = Some(saved);
+            kept.top = Some(open.top.get().unwrap_or_default());
         }
         SetWindowLongPtrW(control.hwnd, GWLP_USERDATA, 0);
         DestroyWindow(control.hwnd)
@@ -517,11 +540,11 @@ impl Editor {
     unsafe fn settle(&self, port: &Port, open: &Open) -> Result<()> {
         // The field can have lost its editor while a menu was open over it.
         let live = self.current().is_some_and(|now| std::ptr::eq(&*now, open));
-        if !live || open.control.store().is_composing() {
-            open.range.take();
+        if !live {
             return Ok(());
         }
-        if !open.held.get() {
+        let composing = open.control.store().is_composing();
+        if !open.commands.can_settle(composing) {
             return Ok(());
         }
         let window = Window { port, editor: self };
@@ -529,11 +552,11 @@ impl Editor {
         if !open.control.writable() {
             return Ok(());
         }
-        if !open.held.take() {
+        if !open.commands.held.take() {
             return Ok(());
         }
         let limit = open.active.borrow().face.max_length;
-        let written = match self.kept.borrow_mut().get_mut(&open.control.id) {
+        let mut written = match self.kept.borrow_mut().get_mut(&open.control.id) {
             Some(kept) => {
                 let typed = kept.draft.waits();
                 let limit = limit.map_or(usize::MAX, |n| n as usize);
@@ -543,22 +566,33 @@ impl Editor {
             }
             None => None,
         };
-        if let Some((written, typed)) = written {
+        if let Some((written, typed)) = &mut written {
             open.control.rewrite(&written.text, written.caret)?;
             // The engine shows a written text from its start.
             open.top.take();
             // The report that followed the edit has the old serial. The page stays
             // where it is when the app writes on its own.
-            if typed {
+            if *typed {
                 open.follow.set(true);
             }
             open.control.set_limit(limit);
-            if let Some(sent) = written.sent {
+            if let Some(sent) = written.sent.take() {
                 port.post_field(port.targets.draft(sent))?;
             }
             if written.submit {
                 window.submit(open.control.id, 0, 0)?;
             }
+        }
+        #[cfg(feature = "field-decorations")]
+        {
+            let active = open.active.borrow();
+            let runs = active.decorations.as_deref().unwrap_or_default();
+            let (text, runs) = crate::forms::decorations::replay(
+                &active.published.text,
+                written.as_ref().map(|(w, _)| w.text.as_str()),
+                runs,
+            );
+            open.control.store().decorate(text, runs)?;
         }
         Ok(())
     }
@@ -569,29 +603,44 @@ impl Editor {
         self.report(port, open)
     }
 
+    /// Run the app's commands on the text that the app gave them for.
+    unsafe fn obey(&self, port: &Port, open: &Open) -> Result<()> {
+        // A menu can pump INSTALL while the editor is busy. Wait for
+        // its draft to settle before consuming the matching commands.
+        if !open.commands.ready() {
+            return Ok(());
+        }
+        let current = self
+            .kept
+            .borrow()
+            .get(&open.control.id)
+            .is_some_and(|kept| {
+                !kept.draft.waits() && kept.draft.serial() == open.active.borrow().published.serial
+            });
+        if !current {
+            open.commands.forget_places();
+        }
+        let control = &open.control;
+        if GetFocus() != control.hwnd || !control.writable() {
+            return Ok(());
+        }
+        open.commands.obey(
+            &open.follow,
+            |offsets, backward| control.select_range(offsets, backward),
+            |edit| {
+                // `maxlength` limits the person, not the app.
+                control.set_limit(Some(MOST as u32));
+                let window = Window { port, editor: self };
+                let replaced = control.replace_range(&window, None, edit);
+                control.set_limit(open.active.borrow().face.max_length);
+                replaced
+            },
+        )
+    }
+
     /// Tell the painter where a field of several lines is scrolled to.
     unsafe fn report(&self, port: &Port, open: &Open) -> Result<()> {
-        // A menu can pump INSTALL while the editor is busy. Wait for
-        // its draft to settle before consuming the matching command.
-        if !open.held.get() {
-            if let Some((offsets, backward)) = open.range.get() {
-                let current = self
-                    .kept
-                    .borrow()
-                    .get(&open.control.id)
-                    .is_some_and(|kept| {
-                        !kept.draft.waits()
-                            && kept.draft.serial() == open.active.borrow().published.serial
-                    });
-                if !current {
-                    open.range.take();
-                } else if GetFocus() == open.control.hwnd {
-                    open.range.take();
-                    open.control.select_range(offsets, backward)?;
-                    open.follow.set(true);
-                }
-            }
-        }
+        self.obey(port, open)?;
         if !open.control.multiline {
             return Ok(());
         }
@@ -766,5 +815,48 @@ impl FieldHost for Window<'_> {
 
     unsafe fn install(&self) -> Result<()> {
         self.editor.install(self.port)
+    }
+}
+
+#[cfg(all(test, feature = "authored-tests"))]
+mod tests {
+    struct Page;
+
+    impl crate::Calls for Page {
+        fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: crate::Answer) {
+            ().call(source, args, answer);
+        }
+    }
+
+    impl crate::Sources for Page {
+        const NAMES: &'static [&'static str] = &[];
+        const FORMS: bool = true;
+    }
+
+    /// The page keeps its version, so the driver could copy an editor that is about to leave.
+    #[test]
+    fn a_change_of_focus_counts_the_message_that_moves_the_editor() {
+        let source = r#"component App:
+  state words = ""
+  view:
+    input value=words width=100 height=30 aria-label="Words"
+"#;
+        let plan = contract::compile(source).unwrap();
+        let mut display = crate::Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap();
+        let mut counts = |input| {
+            let message = display.targets().capture(input);
+            display.deliver(message, |frame, _| Ok(frame)).unwrap();
+            // Without a window, Windows posts the message to this thread.
+            super::publish(0, &mut display).unwrap();
+            // The window takes what it was told to show.
+            display.view.targets.forms.lock().unwrap().next.take();
+            let version = &display.view.targets.version;
+            let version = version.load(std::sync::atomic::Ordering::Acquire);
+            (version, display.view.installs)
+        };
+        let (version, installs) = counts(crate::Input::Expose);
+        let tab = || crate::Input::Stroke("Tab", Default::default(), false);
+        assert_eq!(counts(tab()), (version, installs + 1));
+        assert_eq!(counts(crate::Input::Tick), (version, installs + 1));
     }
 }

@@ -19,7 +19,6 @@ pub(super) fn resolve_simulator(
     term: Option<&mut Option<TerminalGuard>>,
 ) -> Result<Option<(HumanSimulator, bool)>, String> {
     let candidates = interactive::list_available().map_err(|e| e.to_string())?;
-    let installed = installed_for_app(app, host, &candidates);
     let remembered = interactive::read_remembered(app);
     let remembered = remembered.as_deref();
     let choices = if force_pick {
@@ -27,6 +26,11 @@ pub(super) fn resolve_simulator(
     } else {
         let env = std::env::var("EXACT_SIM").ok();
         let query = sim_arg.or_else(|| env.as_deref().filter(|s| !s.trim().is_empty()));
+        let installed = if query.is_some_and(|q| !q.trim().is_empty()) {
+            BTreeSet::new()
+        } else {
+            installed_for_app(app, host, &candidates)
+        };
         match interactive::select_simulator(&candidates, query, &installed, remembered) {
             Selection::Chosen { device, .. } => {
                 if let (None, Some(note)) = (query, also_booted(&device, &candidates)) {

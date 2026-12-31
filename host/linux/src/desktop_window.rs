@@ -15,6 +15,8 @@ struct Options {
     drag: drag::Store,
     entry: LaunchUrl,
     system_titlebar: bool,
+    #[cfg(feature = "custom-sidebar")]
+    custom_sidebar: bool,
     skip_theme_row: bool,
     #[cfg(feature = "commands")]
     slider: bool,
@@ -77,6 +79,16 @@ struct Options {
 }
 
 impl Options {
+    /// What every window that gives an `aside` a pane takes from the plan. The window of a
+    /// collection, an account, a drawing, a game or signed updates draws the `aside` in the page.
+    fn of(_plan: &exact_plan::Plan) -> Self {
+        Self {
+            #[cfg(feature = "custom-sidebar")]
+            custom_sidebar: exact_core_link::plan_uses_custom_sidebar(_plan),
+            ..Default::default()
+        }
+    }
+
     fn failure_title(&self) -> &'static str {
         #[cfg(feature = "world-trial")]
         if self.game.is_some() {
@@ -145,7 +157,7 @@ impl Options {
             #[cfg(feature = "commands")]
             commands: (provider.base() == api::Provider::Commands || provider.data_commands())
                 .then(|| commands::Policy::read(plan)),
-            ..Default::default()
+            ..Self::of(plan)
         }
     }
 }

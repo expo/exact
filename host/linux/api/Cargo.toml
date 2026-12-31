@@ -10,17 +10,22 @@ picture-cache = []
 # Reduce a large JPEG while it decodes. Only a program that reads photos links it.
 local-photos = ["dep:jpeg-decoder"]
 commands = []
+# With `commands`, admit `openURL` in an app without an `iframe`.
+web-links = ["exact-core-plan/web-links"]
 # With `commands` or `providers`, admit menus in a window that shows a collection.
 collections = []
 tray = ["exact-core-plan/kept-window"]
 # Admit context menus in a window with Rust queries.
 context-menus = []
-reader = ["exact-core-plan/frame-moves", "exact-core-plan/web-links"]
+reader = ["exact-core-plan/frame-moves", "web-links"]
 event-streams = []
 socket-streams = ["event-streams"]
 surfaces = []
+videos = ["exact-core-plan/gtk-video"]
 # Keep the original pictures below `assets/`, for the calls that hand them to other apps.
 photos = []
+# Admit an app that pastes pictures, and show them.
+pasted = []
 transfers = ["commands", "photos", "dep:exact-grants"]
 activities = ["query-clock", "dep:exact-plan-analysis"]
 activity-queries = ["activities"]
@@ -35,7 +40,12 @@ signed-live = ["facts", "exact-core-plan/gtk-live"]
 queries = ["facts"]
 wall-clock = ["facts", "dep:exact-origin-state"]
 query-clock = ["queries", "wall-clock"]
-script = ["dep:exact-js-ibex"]
+# Admit transitions, animations, transforms and gestures in a window with Rust queries.
+query-motion = ["query-clock"]
+documents = []
+script = ["dep:exact-js-ibex", "documents"]
+app-code = []
+script-app-code = ["script", "app-code", "exact-js-ibex/direct"]
 account = ["dep:exact-auth-oauth", "dep:url"]
 
 [dependencies]
@@ -63,9 +73,11 @@ http = "1"
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
 jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
+zune-core = { version = "0.5", default-features = false }
+zune-jpeg = "0.5.15"
 sha2 = "0.10"
 
 [dev-dependencies]
-exact-linux-api = { path = ".", features = ["local-photos", "photos", "queries"] }
+exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "queries", "videos"] }
 contract = { path = "../../../contract/cli" }
 tempfile = "3"

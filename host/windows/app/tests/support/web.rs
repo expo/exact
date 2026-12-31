@@ -1,4 +1,4 @@
-//! The fixtures `frame`, `talk`, `pages`, `browse` and `mail` in the packaged program, with the WebView2
+//! The fixtures `frame`, `talk`, `pages`, `browse`, `mail` and `chapter` in the packaged program, with the WebView2
 //! of this computer. Its pages ask nothing of the network but of this test.
 use super::*;
 use std::{
@@ -642,6 +642,35 @@ fn seeded_the_app_takes_the_links_of_a_document() -> Result<()> {
         close(window)
     }
     packaged("mail", check)
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_document_with_scripts_reports_only_what_the_person_presses() -> Result<()> {
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let (port, served) = serve();
+        let window = Window::open_with(desktop, program, Some(&[(QUIET.0, &mapped(port))]))?;
+        // The scripts have tried to leave by themselves.
+        window.shows("Said tried");
+        window.shows("Link 0 none");
+        window.press("Turn")?;
+        window.shows("Page two");
+        follow(&window, "Same")?;
+        window.shows("Link 1 https://pages.test/two from about:blank");
+        follow(&window, "Window")?;
+        window.shows("Link 2 https://pages.test/two?window from about:blank");
+        // A form reports nothing. A script can press a link while it answers a press.
+        window.press("Send")?;
+        window.press("Script")?;
+        window.shows("Link 3 https://pages.test/two from about:blank");
+        window.shows("Page two");
+        // This document has no `message` handler.
+        follow(&window, "Endnotes")?;
+        window.shows("Link 4 https://pages.test/two?notes from about:blank");
+        assert_eq!(served.visits.load(Ordering::Relaxed), 0);
+        close(window)
+    }
+    packaged("chapter", check)
 }
 
 /// The window that takes the keys of the document in the `iframe` with this name. The search

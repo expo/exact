@@ -1016,7 +1016,7 @@ fn standalone_action_keeps_the_existing_numeric_argument_script() {
 }
 
 const FOLDED_NEGATIVE: &str = "((s0>=0)?(s0-(-1)):0)";
-const OPERAND_JOIN: &str = "(((s0>9)?(-2):2)+((s0>9)?0:0))";
+const OPERAND_JOIN: &str = "(((s0>9)?(-2):2)+((s0>9),0))";
 const OPTION_CHECK: &str = r#"finite(p0,"p");"#;
 
 #[test]
@@ -1061,8 +1061,8 @@ fn standalone_actions_match_recorded_turns() {
             accepted,
             json!([""]),
             json!(["yes"]),
-            r#"(((s0==="")?"":"")+((s0==="")?"yes":"no"))"#,
-            r#"$concat(((s0==="")?"":""),((s0==="")?"yes":"no"),67108864)"#,
+            r#"(((s0===""),"")+((s0==="")?"yes":"no"))"#,
+            r#"$concat(((s0===""),""),((s0==="")?"yes":"no"))"#,
         ),
         (
             option_argument,
@@ -1077,8 +1077,8 @@ fn standalone_actions_match_recorded_turns() {
             r#"Action(ActionRefusal { action: Some(ActionsId(0)), error: Trap(StringTooLong { pc: 6 }), retry: false, detail: None })"#,
             json!(["false"]),
             json!(["false"]),
-            "var p0=e.target.value;var c6=$concat(p0,p0,67108864);var v0=true;s0=v0;",
-            "var l0=$concat(p0,p0,67108864);write(0,true);",
+            "var p0=e.target.value;var c6=$concat(p0,p0);var v0=true;s0=v0;",
+            "var l0=$concat(p0,p0);write(0,true);",
         ),
         (
             refused_edit,
@@ -1102,7 +1102,7 @@ fn standalone_actions_match_recorded_turns() {
             json!(["0"]),
             json!(["1"]),
             "finite((v0*s1.length),",
-            "derived(0,k,[s0,s1?.length],",
+            "derived('d|0|',[s0,s1?.length],",
         ),
         (
             hidden_handler,

@@ -1,6 +1,7 @@
 //! A session whose sources a library answers, through the calls that the host makes.
 use crate::{mac_calls::*, Session};
-use exact_app::{abi, http, Answering, App, Error, Table, Value};
+use exact_app::__private::{Answer, Answering, App, RawTable as Table, Value};
+use exact_app::{abi, http, Error};
 use std::{
     cell::{Cell, RefCell},
     future::poll_fn,
@@ -18,17 +19,27 @@ struct Probe {
 }
 
 impl App for Probe {
-    fn open(_: bool) -> Self {
-        Self::default()
-    }
-
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
             match (source.as_str(), &args[..]) {
+                ("sumOrders", [Value::Number(min_price)]) => {
+                    let Some(table) = tables.first() else {
+                        return Err(Error::code("E_NO_TABLE", "expected table view"));
+                    };
+                    let total = table
+                        .rows::<OrderRow, _>(|rows| {
+                            rows.iter()
+                                .filter(|row| row.active() && row.price() >= *min_price)
+                                .map(|row| row.price())
+                                .sum::<f64>()
+                        })
+                        .map_err(|_| Error::code("E_TABLE", "invalid order table"))?;
+                    Ok(Answer::Value(Value::Number(total)))
+                }
                 ("count", [_]) => {
                     self.asked.set(self.asked.get() + 1);
-                    Ok(Value::Number(self.asked.get().into()))
+                    Ok(Answer::Value(Value::Number(self.asked.get().into())))
                 }
                 ("held", [gate]) => {
                     let turn = |context: &mut std::task::Context<'_>| {
@@ -39,23 +50,23 @@ impl App for Probe {
                         Poll::Pending
                     };
                     poll_fn(turn).await;
-                    Ok(gate.clone())
+                    Ok(Answer::Value(gate.clone()))
                 }
                 ("release", []) => {
                     self.open.set(true);
                     self.waiting.take().into_iter().for_each(Waker::wake);
-                    Ok(Value::Bool(true))
+                    Ok(Answer::Value(Value::Bool(true)))
                 }
                 ("add", [Value::Text(url)]) => {
-                    match http::post(url.as_str(), "x").send().await?.status {
-                        201 => Ok(Value::Text("added".into())),
+                    match http::post(url.as_str()).body("x").send().await?.status {
+                        201 => Ok(Answer::Value(Value::Text("added".into()))),
                         other => Err(Error::code("E_STATUS", other.to_string())),
                     }
                 }
                 ("boom", []) => panic!("boom"),
                 ("spin", []) => {
                     let _ = exact_app::thread(spin_wait).await;
-                    Ok(Value::Text("done".into()))
+                    Ok(Answer::Value(Value::Text("done".into())))
                 }
                 ("put", [Value::Text(url), Value::Text(name), Value::Text(value)]) => {
                     let reply = http::request("PUT", url.as_str())
@@ -66,15 +77,19 @@ impl App for Probe {
                         .await?;
                     let etag = reply.header("etag").unwrap_or("").to_owned();
                     let body = String::from_utf8_lossy(&reply.body).into_owned();
-                    Ok(Value::Text(format!("{}|{}|{}", reply.status, etag, body)))
+                    Ok(Answer::Value(Value::Text(format!(
+                        "{}|{}|{}",
+                        reply.status, etag, body
+                    ))))
                 }
                 #[cfg(exact_app_http)]
                 ("blocks", [Value::Text(url)]) => {
                     let _ended = network::Ended;
                     network::BLOCKED.see(0);
                     network::MAY_GO_ON.until(0, 1);
-                    let sent = http::post(url.as_str(), "late").send().await;
-                    sent.map(|_| Value::Number(0.))
+                    let sent = http::post(url.as_str()).body("late").send().await;
+                    sent.map(|_| Answer::Value(Value::Number(0.)))
+                        .map_err(Into::into)
                 }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
@@ -82,7 +97,61 @@ impl App for Probe {
     }
 }
 
-exact_app::export!(Probe: count, held, release, add, put, blocks, boom, spin);
+struct OrderRow;
+unsafe impl exact_app::slab::Row for OrderRow {
+    const NAME: &'static str = "Order";
+    // Schema ID for `{ price: number, active: bool, name: string }` (matches exact_slab::GOLDEN_ORDER_SCHEMA_ID).
+    const SCHEMA_ID: u64 = 0xc36e_b1ec_cdd9_b409;
+    const ROW_STRIDE: usize = 24;
+    const HAS_NULL_MASK: bool = false;
+    type Ref<'a> = OrderRowRef<'a>;
+    #[inline]
+    unsafe fn row<'a>(row: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {
+        OrderRowRef { row, pool }
+    }
+    fn to_owned(_: Self::Ref<'_>) -> Self {
+        OrderRow
+    }
+    fn str_bytes(&self) -> usize {
+        0
+    }
+    fn write_row<S: exact_app::slab::RowSink>(&self, _: &mut S) -> Result<(), &'static str> {
+        Ok(())
+    }
+}
+struct OrderRowRef<'a> {
+    row: &'a [u8],
+    pool: &'a [u8],
+}
+impl<'a> OrderRowRef<'a> {
+    fn price(&self) -> f64 {
+        exact_app::slab::read_f64(self.row, 0)
+    }
+    fn active(&self) -> bool {
+        exact_app::slab::read_bool(self.row, 8)
+    }
+    #[allow(dead_code)]
+    fn name(&self) -> &'a str {
+        unsafe { exact_app::slab::read_str(self.row, self.pool, 12) }
+    }
+}
+
+extern "C" fn exact_library_app(_: *const abi::Platform) -> *const abi::Library {
+    Box::leak(Box::new(exact_app::__private::library::<Probe>(
+        exact_app::__private::exports(&[
+            "count",
+            "held",
+            "release",
+            "add",
+            "put",
+            "blocks",
+            "boom",
+            "spin",
+            "sumOrders",
+        ]),
+        &[],
+    )))
+}
 
 pub struct Seen(Mutex<[usize; 2]>, Condvar);
 
@@ -137,6 +206,10 @@ impl Window {
     }
 
     fn start(source: &str, grants: &str, pass_plan: bool) -> Self {
+        Self::start_with_entry(source, grants, pass_plan, exact_library_app)
+    }
+
+    fn start_with_entry(source: &str, grants: &str, pass_plan: bool, entry: abi::Entry) -> Self {
         let plan = contract::compile(source).unwrap().encode();
         let measure = Box::new(crate::tests::Measured);
         let session = Session::boot::<true>(&plan, 1, 180., 200., 17., measure).unwrap();
@@ -161,8 +234,8 @@ impl Window {
                 release,
             );
             assert!(!worker.is_null());
-            let entries: &'static [_] = &[exact_library_app as abi::Entry];
-            let app = library::AppLibraries::linked(entries, grants);
+            let entries = [entry];
+            let app = library::AppLibraries::linked(Box::leak(Box::new(entries)), grants);
             assert!(exact_app_libraries_install(worker, &app));
             worker
         };
@@ -208,6 +281,107 @@ impl Drop for Window {
 const NUMBER: fn(f64) -> exact_plan::Value = exact_plan::Value::Number;
 
 #[test]
+fn contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view() {
+    let app = r#"type Order = { price: number, active: bool, name: string }
+
+component App:
+  state items: Order[] = [
+    Order(price=5, active=true, name="a"),
+    Order(price=15, active=true, name="b"),
+    Order(price=25, active=false, name="c"),
+    Order(price=30, active=true, name="d"),
+  ]
+  resource total = sumOrders(items, 10) as shape number
+  view:
+    text `${total}`
+"#;
+    let mut window = Window::open(app);
+    window.until("total", &NUMBER(45.));
+    // Queries.swift starts the worker without plan bytes; pump populates layouts from the session.
+    let mut no_plan = Window::start(app, "", false);
+    no_plan.until("total", &NUMBER(45.));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view() {
+    use std::ffi::CString;
+    use std::path::Path;
+
+    let dir = std::env::temp_dir().join(format!("exact-app-c-table-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = r#"type Order = { price: number, quantity: number, active: bool, name: string }
+
+component App:
+  state items: Order[] = [
+    Order(price=12.5, quantity=2, active=true, name="coffee"),
+    Order(price=4.0, quantity=5, active=true, name="tea"),
+    Order(price=30.0, quantity=1, active=false, name="kettle"),
+    Order(price=18.0, quantity=3, active=true, name="beans"),
+  ]
+  resource total = sumOrders(items, 10) as shape number
+  view:
+    text `${total}`
+"#;
+    std::fs::write(dir.join("app.contract"), app).unwrap();
+    let c_src = r#"#include "exact_types.h"
+
+typedef struct { int unused; } OrdersApp;
+
+static void sumOrders(OrdersApp *app, exact_call *call, OrderTable orders, double min_price) {
+    (void)app;
+    OrderRows rows;
+    if (!OrderTable_open(orders, &rows)) {
+        exact_fail(call, "E_TABLE", "bad orders table");
+        return;
+    }
+    double total = 0.0;
+    for (size_t i = 0; i < OrderRows_len(rows); i++) {
+        OrderRow row = OrderRows_get(rows, i);
+        if (OrderRow_active(row) && OrderRow_price(row) >= min_price) {
+            total += OrderRow_price(row) * OrderRow_quantity(row);
+        }
+    }
+    exact_answer_sumOrders(call, total);
+}
+
+EXACT_EXPORT(OrdersApp, sumOrders);
+"#;
+    std::fs::write(dir.join("app.c"), c_src).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let compiled = contract::compile(app).unwrap();
+    let plans = contract::app_code_plans(&dir, Some(&compiled), None).unwrap();
+    let work = dir.join("work");
+    let target = exact_library_build::host_target();
+    let built = exact_library_build::Package {
+        app: &dir,
+        root,
+        work: &work,
+        target: &target,
+        crate_type: exact_library_build::CrateType::Cdylib,
+        env: &[],
+        plans: Some(&plans),
+    }
+    .build_lang(exact_library_build::Language::C, false)
+    .unwrap();
+
+    let dylib_c = CString::new(built.library.to_string_lossy().as_ref()).unwrap();
+    let sym_c = CString::new("exact_library_c").unwrap();
+    let entry: abi::Entry = unsafe {
+        let handle = libc::dlopen(dylib_c.as_ptr(), libc::RTLD_NOW);
+        assert!(!handle.is_null(), "dlopen app.c dylib failed");
+        let sym = libc::dlsym(handle, sym_c.as_ptr());
+        assert!(!sym.is_null(), "dlsym exact_library_c failed");
+        std::mem::transmute(sym)
+    };
+
+    let mut window = Window::start_with_entry(app, "", true, entry);
+    window.until("total", &NUMBER(79.));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_source_that_waits_holds_no_other_source() {
     let mut window = Window::open(
         r#"component App:
@@ -227,10 +401,16 @@ fn a_source_that_waits_holds_no_other_source() {
     assert_ne!(window.value("first"), Some(NUMBER(1.)));
     // SAFETY: the test owns the worker.
     assert!(!unsafe { exact_mac_calls_idle(window.worker) });
+    let binding = b"save\0dirty\0saved\0writeNote";
+    let begin =
+        |worker| unsafe { exact_mac_calls_begin_save(worker, binding.as_ptr(), binding.len()) };
+    assert!(!begin(window.worker));
     crate::tests::pressed(&mut window.session, "go");
     window.until("first", &NUMBER(1.));
     // SAFETY: as above.
     assert!(unsafe { exact_mac_calls_idle(window.worker) });
+    assert!(begin(window.worker));
+    assert!(!unsafe { exact_mac_calls_end_save(window.worker) });
 }
 
 #[test]
@@ -288,10 +468,11 @@ fn closing_a_session_while_a_library_works_neither_hangs_nor_crashes() {
 
 #[cfg(exact_app_http)]
 mod network {
-    //! The sender of these tests answers without connecting, so the relay is never used.
+    //! Mock pooled hooks for testing `mac_calls::library` integration end to end without sockets.
     use super::*;
-
-    type Event = unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool;
+    use crate::library_http::{Complete, Release};
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
 
     const ADD: &str = r#"component App:
   state shown = true
@@ -304,31 +485,86 @@ mod network {
       text added
 "#;
 
+    struct MockPool {
+        ctx: *mut c_void,
+        complete: Complete,
+        release: Release,
+        live: Mutex<BTreeMap<u64, bool>>,
+    }
+
+    unsafe impl Send for MockPool {}
+    unsafe impl Sync for MockPool {}
+
+    unsafe extern "C" fn open_pool(
+        ctx: *mut c_void,
+        complete: Complete,
+        release: Release,
+    ) -> *mut c_void {
+        Box::into_raw(Box::new(MockPool {
+            ctx,
+            complete,
+            release,
+            live: Mutex::default(),
+        }))
+        .cast()
+    }
+
+    unsafe extern "C" fn close_pool(pool: *mut c_void) {
+        if !pool.is_null() {
+            let pool = Box::from_raw(pool.cast::<MockPool>());
+            (pool.release)(pool.ctx);
+        }
+    }
+
+    unsafe extern "C" fn close_pool_cancelling(pool: *mut c_void) {
+        if !pool.is_null() {
+            let pool = Box::from_raw(pool.cast::<MockPool>());
+            let count = pool.live.lock().unwrap().len();
+            for _ in 0..count {
+                SEEN.see(1);
+            }
+            (pool.release)(pool.ctx);
+        }
+    }
+
     unsafe extern "C" fn answer(
+        pool: *mut c_void,
+        id: u64,
         _: *const u8,
         _: usize,
         body: *const u8,
         length: usize,
-        out: *const c_void,
-        event: Event,
-    ) -> *mut c_void {
+        _: u8,
+        _: u64,
+    ) {
         assert_eq!(std::slice::from_raw_parts(body, length), b"x");
-        let out = out as usize;
+        let pool = &*pool.cast::<MockPool>();
+        let ctx = pool.ctx as usize;
+        let complete = pool.complete;
         std::thread::spawn(move || {
-            let out = out as *const c_void;
-            event(out, 0, 201, std::ptr::null(), 0) && event(out, 2, 0, std::ptr::null(), 0)
+            complete(
+                ctx as *mut c_void,
+                id,
+                true,
+                201,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                0,
+            );
         });
-        std::ptr::null_mut()
     }
 
-    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
+    unsafe extern "C" fn noop_cancel(_: *mut c_void, _: u64) {}
 
     #[test]
     fn a_source_sends_a_write_and_waits_for_the_reply() {
         let grants = "net.listen.loopback\nnet.fetch\thttp://127.0.0.1:9";
         let mut window = Window::granted(ADD, grants);
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe { exact_http_sender_install(window.worker, answer, control) });
+        assert!(unsafe {
+            exact_library_http_install(window.worker, open_pool, answer, noop_cancel, close_pool)
+        });
         window.until("added", &exact_plan::Value::str("added"));
     }
 
@@ -348,27 +584,25 @@ mod network {
     }
 
     unsafe extern "C" fn never(
+        pool: *mut c_void,
+        id: u64,
         _: *const u8,
         _: usize,
         _: *const u8,
         _: usize,
-        out: *const c_void,
-        event: Event,
-    ) -> *mut c_void {
-        Box::into_raw(Box::new((out, event))).cast()
+        _: u8,
+        _: u64,
+    ) {
+        let pool = &*pool.cast::<MockPool>();
+        pool.live.lock().unwrap().insert(id, true);
+        SEEN.see(0);
     }
 
-    /// As the host's sender does, it reports the end of a cancelled request.
-    unsafe fn end(task: *mut c_void, resume: bool) {
-        if !resume {
-            let (out, event) = *Box::from_raw(task.cast::<(*const c_void, Event)>());
-            event(out, 3, 0, std::ptr::null(), 0);
+    unsafe extern "C" fn cancel(pool: *mut c_void, id: u64) {
+        let pool = &*pool.cast::<MockPool>();
+        if pool.live.lock().unwrap().remove(&id).is_some() {
+            SEEN.see(1);
         }
-    }
-
-    unsafe extern "C" fn cancel(task: *mut c_void, resume: bool) {
-        end(task, resume);
-        SEEN.see(usize::from(!resume));
     }
 
     #[test]
@@ -377,7 +611,15 @@ mod network {
         let mut windows = [Window::granted(ADD, grants), Window::granted(ADD, grants)];
         for window in &mut windows {
             // SAFETY: the callbacks live as long as the process.
-            assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
+            assert!(unsafe {
+                exact_library_http_install(
+                    window.worker,
+                    open_pool,
+                    never,
+                    cancel,
+                    close_pool_cancelling,
+                )
+            });
             window.pump();
         }
         SEEN.until(0, 2);
@@ -398,7 +640,15 @@ mod network {
         );
         let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe { exact_http_sender_install(window.worker, never, cancel) });
+        assert!(unsafe {
+            exact_library_http_install(
+                window.worker,
+                open_pool,
+                never,
+                cancel,
+                close_pool_cancelling,
+            )
+        });
         window.pump();
         SEEN.until(0, 3);
         crate::tests::pressed(&mut window.session, "hide");
@@ -420,16 +670,181 @@ mod network {
 "#;
         let mut window = Window::granted(app, "net.fetch https://example.com");
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe { exact_http_sender_install(window.worker, answer, control) });
+        assert!(unsafe {
+            exact_library_http_install(window.worker, open_pool, answer, noop_cancel, close_pool)
+        });
         window.until("code", &exact_plan::Value::str("E_NETWORK"));
+    }
+
+    /// As `SEEN`, for the account-change test.
+    static ACCOUNT_SEEN: Seen = Seen::NONE;
+
+    unsafe extern "C" fn account_never(
+        pool: *mut c_void,
+        id: u64,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: u8,
+        _: u64,
+    ) {
+        let pool = &*pool.cast::<MockPool>();
+        pool.live.lock().unwrap().insert(id, true);
+        ACCOUNT_SEEN.see(0);
+    }
+
+    unsafe extern "C" fn account_cancel(pool: *mut c_void, id: u64) {
+        let pool = &*pool.cast::<MockPool>();
+        if pool.live.lock().unwrap().remove(&id).is_some() {
+            ACCOUNT_SEEN.see(1);
+        }
+    }
+
+    unsafe extern "C" fn account_close_pool(pool: *mut c_void) {
+        if !pool.is_null() {
+            let pool = Box::from_raw(pool.cast::<MockPool>());
+            let count = pool.live.lock().unwrap().len();
+            for _ in 0..count {
+                ACCOUNT_SEEN.see(1);
+            }
+            (pool.release)(pool.ctx);
+        }
+    }
+
+    #[test]
+    fn an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request() {
+        let app = r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when run != 99 else redirect login
+  login "/login"
+component App:
+  state run = 1
+  state ask = false
+  resource seen = count(run) as shape number
+  resource added = add("http://127.0.0.1:9/notes") when ask as shape string
+  action start:
+    ask = true
+  action again:
+    run = run + 1
+  view:
+    column:
+      button "Start" press=start testId="start"
+      button "Again" press=again testId="again"
+      text `${seen} ${added}`
+"#;
+        let plan = contract::compile(app).unwrap();
+        let encoded = plan.encode();
+        let shared = exact_core_engine::ExactApp::new(&plan);
+        let mut engine = crate::core_engine(
+            &encoded,
+            1,
+            Box::new(crate::tests::Measured),
+            crate::DEFAULT_VIEWPORT,
+        )
+        .unwrap();
+        engine.attach_app(shared.clone(), false, || {});
+        let session = Session::prepared::<true>(engine).unwrap();
+        let mut sibling_engine = crate::core_engine(
+            &encoded,
+            2,
+            Box::new(crate::tests::Measured),
+            crate::DEFAULT_VIEWPORT,
+        )
+        .unwrap();
+        sibling_engine.attach_app(shared.clone(), true, || {});
+        let mut sibling = Session::prepared::<true>(sibling_engine).unwrap();
+
+        let (send, wakes) = channel::<()>();
+        let context = Box::into_raw(Box::new(send)).cast();
+        let worker = unsafe {
+            let worker = exact_mac_calls_start(
+                encoded.as_ptr(),
+                encoded.len(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                context,
+                notify,
+                release,
+            );
+            assert!(!worker.is_null());
+            let entries = [exact_library_app as abi::Entry];
+            let libs = library::AppLibraries::linked(
+                Box::leak(Box::new(entries)),
+                "net.fetch http://127.0.0.1:9",
+            );
+            assert!(exact_app_libraries_install(worker, &libs));
+            assert!(exact_library_http_install(
+                worker,
+                open_pool,
+                account_never,
+                account_cancel,
+                account_close_pool,
+            ));
+            worker
+        };
+        let mut window = Window {
+            session,
+            worker,
+            wakes,
+        };
+        window.until("seen", &NUMBER(1.));
+        crate::tests::pressed(&mut window.session, "again");
+        window.until("seen", &NUMBER(2.));
+
+        // Start an HTTP call that waits in flight, then fence the account from the sibling.
+        crate::tests::pressed(&mut window.session, "start");
+        window.pump();
+        ACCOUNT_SEEN.until(0, 1);
+
+        assert_eq!(
+            sibling.engine().unwrap().engine.reset("/"),
+            exact_engine_api::Verdict::Accepted
+        );
+        assert_eq!(shared.auth_epoch(), 1);
+        window.pump();
+        ACCOUNT_SEEN.until(1, 1);
+
+        // The library closed and reopened fresh: `count` starts from 1 again, not 3.
+        window.until("seen", &NUMBER(1.));
     }
 
     /// As `SEEN`, for the test that runs beside.
     static PANIC_SEEN: Seen = Seen::NONE;
 
-    unsafe extern "C" fn cancel_after_panic(task: *mut c_void, resume: bool) {
-        end(task, resume);
-        PANIC_SEEN.see(usize::from(!resume));
+    unsafe extern "C" fn never_panic(
+        pool: *mut c_void,
+        id: u64,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: u8,
+        _: u64,
+    ) {
+        let pool = &*pool.cast::<MockPool>();
+        pool.live.lock().unwrap().insert(id, true);
+        PANIC_SEEN.see(0);
+    }
+
+    unsafe extern "C" fn cancel_after_panic(pool: *mut c_void, id: u64) {
+        let pool = &*pool.cast::<MockPool>();
+        if pool.live.lock().unwrap().remove(&id).is_some() {
+            PANIC_SEEN.see(1);
+        }
+    }
+
+    unsafe extern "C" fn close_pool_panic(pool: *mut c_void) {
+        if !pool.is_null() {
+            let pool = Box::from_raw(pool.cast::<MockPool>());
+            let count = pool.live.lock().unwrap().len();
+            for _ in 0..count {
+                PANIC_SEEN.see(1);
+            }
+            (pool.release)(pool.ctx);
+        }
     }
 
     #[test]
@@ -453,7 +868,15 @@ mod network {
 "#;
         let mut window = Window::granted(app, "net.fetch http://127.0.0.1:9");
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe { exact_http_sender_install(window.worker, never, cancel_after_panic) });
+        assert!(unsafe {
+            exact_library_http_install(
+                window.worker,
+                open_pool,
+                never_panic,
+                cancel_after_panic,
+                close_pool_panic,
+            )
+        });
         window.pump();
         PANIC_SEEN.until(0, 1);
         crate::tests::pressed(&mut window.session, "crash");
@@ -465,34 +888,69 @@ mod network {
         assert_eq!(PANIC_SEEN.0.lock().unwrap()[0], 1);
     }
 
+    fn decode_head(bytes: &[u8]) -> (String, String, Vec<(String, String)>) {
+        let mut at = 0usize;
+        let read_str = |at: &mut usize| {
+            let n = u32::from_le_bytes(bytes[*at..*at + 4].try_into().unwrap()) as usize;
+            *at += 4;
+            let s = std::str::from_utf8(&bytes[*at..*at + n])
+                .unwrap()
+                .to_owned();
+            *at += n;
+            s
+        };
+        let url = read_str(&mut at);
+        let method = read_str(&mut at);
+        let count = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        at += 4;
+        let mut headers = Vec::with_capacity(count);
+        for _ in 0..count {
+            headers.push((read_str(&mut at), read_str(&mut at)));
+        }
+        (url, method, headers)
+    }
+
+    fn encode_headers(pairs: &[(String, String)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
+        for (k, v) in pairs {
+            out.extend_from_slice(&(k.len() as u32).to_le_bytes());
+            out.extend_from_slice(k.as_bytes());
+            out.extend_from_slice(&(v.len() as u32).to_le_bytes());
+            out.extend_from_slice(v.as_bytes());
+        }
+        out
+    }
+
     unsafe extern "C" fn loopback_http(
+        pool: *mut c_void,
+        id: u64,
         head: *const u8,
         head_len: usize,
         body: *const u8,
         body_len: usize,
-        out: *const c_void,
-        event: Event,
-    ) -> *mut c_void {
+        _: u8,
+        _: u64,
+    ) {
         use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpStream;
-        let head = std::str::from_utf8(std::slice::from_raw_parts(head, head_len))
-            .unwrap()
-            .to_owned();
+        let (url, method, headers) = decode_head(std::slice::from_raw_parts(head, head_len));
         let body = if body.is_null() || body_len == 0 {
             Vec::new()
         } else {
             std::slice::from_raw_parts(body, body_len).to_vec()
         };
-        let out = out as usize;
+        let pool = &*pool.cast::<MockPool>();
+        let ctx = pool.ctx as usize;
+        let complete = pool.complete;
         std::thread::spawn(move || {
-            let lines: Vec<&str> = head.split('\n').collect();
-            let rest = lines[0].strip_prefix("http://").unwrap();
+            let rest = url.strip_prefix("http://").unwrap();
             let (addr, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
             let path = if path.is_empty() { "/" } else { path };
             let mut stream = TcpStream::connect(addr).unwrap();
-            let mut req = format!("{} {path} HTTP/1.1\r\n", lines[1]);
-            for pair in lines[3..].chunks_exact(2) {
-                req.push_str(&format!("{}: {}\r\n", pair[0], pair[1]));
+            let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\n");
+            for (name, value) in &headers {
+                req.push_str(&format!("{name}: {value}\r\n"));
             }
             req.push_str(&format!(
                 "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -510,7 +968,7 @@ mod network {
                 .unwrap()
                 .parse()
                 .unwrap();
-            let mut reply_headers = String::new();
+            let mut pairs = Vec::new();
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
@@ -519,25 +977,23 @@ mod network {
                     break;
                 }
                 if let Some((name, value)) = line.split_once(':') {
-                    if !reply_headers.is_empty() {
-                        reply_headers.push('\n');
-                    }
-                    reply_headers.push_str(name.trim());
-                    reply_headers.push('\n');
-                    reply_headers.push_str(value.trim());
+                    pairs.push((name.trim().to_owned(), value.trim().to_owned()));
                 }
             }
+            let encoded = encode_headers(&pairs);
             let mut reply_body = Vec::new();
             reader.read_to_end(&mut reply_body).unwrap();
-            let out = out as *const c_void;
-            if event(out, 0, status, reply_headers.as_ptr(), reply_headers.len())
-                && (reply_body.is_empty()
-                    || event(out, 1, 0, reply_body.as_ptr(), reply_body.len()))
-            {
-                event(out, 2, 0, std::ptr::null(), 0);
-            }
+            complete(
+                ctx as *mut c_void,
+                id,
+                true,
+                status,
+                encoded.as_ptr(),
+                encoded.len(),
+                reply_body.as_ptr(),
+                reply_body.len(),
+            );
         });
-        std::ptr::null_mut()
     }
 
     #[test]
@@ -598,7 +1054,15 @@ mod network {
         let grants = format!("net.fetch http://127.0.0.1:{port}");
         let mut window = Window::granted(&app, &grants);
         // SAFETY: the callbacks live as long as the process.
-        assert!(unsafe { exact_http_sender_install(window.worker, loopback_http, control) });
+        assert!(unsafe {
+            exact_library_http_install(
+                window.worker,
+                open_pool,
+                loopback_http,
+                noop_cancel,
+                close_pool,
+            )
+        });
         window.until("saved", &exact_plan::Value::str("200|\"rev-7\"|saved"));
         server.join().unwrap();
     }
@@ -606,16 +1070,27 @@ mod network {
     static REFUSED_HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     unsafe extern "C" fn count_hits(
+        pool: *mut c_void,
+        id: u64,
         _: *const u8,
         _: usize,
         _: *const u8,
         _: usize,
-        out: *const c_void,
-        event: Event,
-    ) -> *mut c_void {
+        _: u8,
+        _: u64,
+    ) {
         REFUSED_HITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        event(out, 3, 0, b"unexpected".as_ptr(), 10);
-        std::ptr::null_mut()
+        let pool = &*pool.cast::<MockPool>();
+        (pool.complete)(
+            pool.ctx,
+            id,
+            false,
+            0,
+            std::ptr::null(),
+            0,
+            b"unexpected".as_ptr(),
+            10,
+        );
     }
 
     #[test]
@@ -639,7 +1114,15 @@ mod network {
             );
             let mut window = Window::granted(&app, "net.fetch http://127.0.0.1:9");
             // SAFETY: the callbacks live as long as the process.
-            assert!(unsafe { exact_http_sender_install(window.worker, count_hits, control) });
+            assert!(unsafe {
+                exact_library_http_install(
+                    window.worker,
+                    open_pool,
+                    count_hits,
+                    noop_cancel,
+                    close_pool,
+                )
+            });
             loop {
                 window.pump();
                 if let Some(text) = window

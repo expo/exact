@@ -26,9 +26,54 @@ The first run can take several minutes to prepare the Simulator host. The termin
 
 To open one named example on the prebuilt Simulator host, run `exact dev ios --preview "Long title"`. Use the exact name of a `preview` in `app.contract` or one of its imports. Omitted callbacks do nothing. A save that needs a new view tree reopens the selected preview automatically. If an edit breaks the sample or renames it, the last working sample stays open until the selected name builds again.
 
-The sample uses the Simulator’s size, appearance and text settings. Run `contract previews app.contract --verify --json` to check the declared settings. The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
+For example, this app has a row and a preview of it with a longer title.
 
-Previews that need a separate native link, such as a local Swift provider or `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout. Swift provider setup is unsupported.
+```contract
+component App:
+  view:
+    Row(title="Lunch")
+
+component Row(title: string):
+  view:
+    column padding=16:
+      text title
+
+preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
+  Row(title="Long title")
+```
+
+The outline marks a 320 × 400 point viewport. Change `width` to `600` and save. If the example is wider than the screen, Exact lays it out at 600 points and scales it down to fit. Edit `scheme` or `text-scale` to see the same row change in place. A scale of 1.5 sets the root font to 24 points. Omit an option to follow the Simulator. The settings apply only to the preview window.
+
+Use `reduced-motion=true` to test a reduced motion media query.
+
+To compare a row one millisecond before its deadline and at the deadline, run `exact dev ios --preview "Before"` and then `exact dev ios --preview "Due"` with this app.
+
+```contract
+type Clock = { epochAtZero: number }
+
+component ReviewRow:
+  resource clock = exactTime() as shape Clock
+  view:
+    text (clock.epochAtZero + performanceNow() >= 1800000000000 ? "Due" : "Later")
+
+component App:
+  view:
+    ReviewRow()
+
+preview "Before"(now=1799999999999):
+  ReviewRow()
+
+preview "Due"(now=1800000000000):
+  ReviewRow()
+```
+
+The first preview stays on “Later” and the second stays on “Due” across layout edits. `now` fixes the date in Unix milliseconds. Timers, animations and `performanceNow()` keep running. Changing `now` reopens the sample. Omit it to use the live clock.
+
+Read `clock.epochAtZero + performanceNow()` together for the date. In a fixed preview, `epochAtZero` moves backward as elapsed time increases. Using it alone near midnight can show the previous day.
+
+The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
+
+To call a Swift provider, [seed a Swift preview](#seed-a-swift-preview). A preview that needs a standalone build, such as one with `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout.
 
 In a single-window Contract app on the prebuilt Simulator host without a canvas or `app.ts`, save a change to `text "Hello world"` or to the words a condition displays. In this example, change `review` to `rating` in both branches, save, then tap One.
 
@@ -45,15 +90,17 @@ component Reviews:
 
 The label changes from “2 reviews” to “2 ratings” when you save. Tapping One shows “1 rating.” Your selected tab, scroll position and field contents stay in the running session.
 
-Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. Live saves work only in the Simulator. On a physical iPhone, build and install the app again. `--lan` shares the web preview.
+Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. After each such save, press `r` to relaunch or run `exact dev ios` again. Without a terminal, as in a script or an agent’s background job, `exact dev ios` opens the app again by itself, on the page that was open. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. For saves on a development iPhone, use [the device build](#build-the-app). `--lan` shares the web preview.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
 For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHORING.md) or a [standard package](../../../@main/modules/PACKAGES.md), keep `exact dev ios` running. Changing a Contract label, an event handler or `app.ts` reuses the linked executable. Changing the Swift source links a new one.
 
-If you built the CLI from an Exact checkout, the first run also builds the module SDK from that checkout, which takes several minutes and needs Git. It compiles the app’s own Swift and `app.ts` first, so a mistake there ends the run before that work. Later runs reuse the module SDK until Exact’s source files, its revision, Xcode, Rust, the CLI or a build environment variable changes. Your app’s files and uncommitted changes in `docs` or `llp` leave it as it is. Exact keeps one module SDK per checkout, in the folder `.cache/exact3/ios-development/modules` of your home folder, until the checkout is gone.
+If you built the CLI from an Exact checkout, the first run also builds the module SDK from that checkout, which takes several minutes and needs Git. It compiles the app’s own Swift and `app.ts` first, so a mistake there ends the run before that work. Later runs reuse the module SDK until Exact’s source files, its revision, Xcode, Rust, the CLI or a build environment variable changes. Your app’s files and uncommitted changes in `docs` or `llp` leave it as it is. Exact keeps one module SDK per checkout, in the folder `.cache/exact3/ios-development/modules` of your home folder, until the checkout is gone. All checkouts share the development hosts in `.cache/exact3/ios-development`. When Exact builds a new one, it removes those that no run has used for 14 days.
 
 While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to build and open the web app and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
+
+When the terminal says that `exact show ios` reads this app, commands you run from a second terminal in the same folder can [read the app you have open](../testing.md#look-inside-the-app-you-have-open). Press `a` in the `exact dev` terminal to let commands press, type, scroll and go back in it too, and press `a` again to stop them. These commands are refused in an app that uses a Swift or Rust provider, including one from a standard package, and in an app that Exact [links whole](#link-the-whole-app-from-a-checkout).
 
 `exact dev ios` uses the iPhone Simulator that is booted, or starts one if none is. If several are booted, it uses the only one that has the app, or else the saved one. If neither decides, it shows a list to pick from in a terminal; elsewhere it stops before it builds anything and lists the Simulators. Name one with `--sim <udid|name>`, which is also saved.
 
@@ -72,10 +119,157 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - [`notificationclick`](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap), which runs an action when a person taps a reminder that has no `tapUrl`.
 - `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app that uses no Swift or Rust provider. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
-- `wakelock`, `scroll-start="end"` or [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
+- `wakelock`, [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
 - An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
+
+To balance a short heading, build the app with `exact build ios --sdk simulator`. Leave out `color` to use the system label colour in light and dark mode.
+
+```contract
+component App:
+  view:
+    text "Choose a time for your next visit" text-wrap-style="balance" width="12rem"
+```
+
+### Seed a Swift preview
+
+For a preview that calls a Swift provider, give it a setup function. Each launcher installs a separate copy on the Simulator.
+
+For example, add `"packages": ["local/words"]` to `app.json`. Use the same provider to read and archive words in both previews.
+
+```contract modules/words/module.contract
+module:
+  read read() -> string
+  async archive() -> bool
+```
+
+```contract app.contract
+use { read, archive } from "local/words"
+
+component App:
+  view:
+    Words()
+
+component Words:
+  resource value = read() as shape string
+  mutation saved as shape bool then reload
+  action archiveFirst:
+    send saved = archive()
+  action reload:
+    refresh value
+  view:
+    column padding=24 gap=12:
+      text value
+      button "Archive first word" press=archiveFirst
+
+preview "Three words"(setup="words/threeWords:memory", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+  Words()
+
+preview "Empty"(setup="words/empty:memory"):
+  Words()
+```
+
+To seed an in-memory SQLite database, add `:memory` to the setup name. Exact compiles just the selected fixture with the Swift provider. It opens a private SQLite connection and passes it to the function before creating any provider. The provider can borrow that same connection from `context.previewDatabase` for reads and writes. Exact closes it when the preview ends.
+
+Put each function in its own file under the module's `previews/` folder. They can call code in the provider's Swift module, such as a shared migration.
+
+Save a change to `width`, `height`, `scheme`, `text-scale` or `reduced-motion` to update the open preview without running setup again. Leave only `setup="words/threeWords:memory"` to return to the Simulator’s display settings.
+
+```swift modules/words/previews/threeWords.swift
+import SQLite3
+
+func threeWords(_ db: OpaquePointer) throws {
+  try execute(db, "CREATE TABLE words(word TEXT)")
+  try execute(db, "INSERT INTO words VALUES ('one'), ('two'), ('three')")
+}
+```
+
+```swift modules/words/previews/empty.swift
+import SQLite3
+
+func empty(_ db: OpaquePointer) throws {
+  try execute(db, "CREATE TABLE words(word TEXT)")
+}
+```
+
+Use the preview connection before opening the installed database. Only the selected provider gets a connection. In an ordinary app, including a release build, `previewDatabase` is `nil` and Exact leaves out both fixtures.
+
+```swift modules/words/ios/Words.swift
+import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+import SQLite3
+
+func execute(_ db: OpaquePointer, _ sql: String) throws {
+  guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+    throw NSError(domain: "Words", code: Int(sqlite3_errcode(db)),
+                  userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(db))])
+  }
+}
+
+final class WordsModule: ExactModule {
+  private var installed: OpaquePointer?
+
+  private func database() throws -> OpaquePointer {
+    if let db = context.previewDatabase ?? installed { return db }
+    let path = URL.documentsDirectory.appendingPathComponent("words.sqlite").path
+    var handle: OpaquePointer?
+    guard sqlite3_open(path, &handle) == SQLITE_OK, let db = handle else {
+      sqlite3_close(handle)
+      throw CocoaError(.fileReadUnknown)
+    }
+    do {
+      try execute(db, "CREATE TABLE IF NOT EXISTS words(word TEXT)")
+      installed = db
+      return db
+    } catch {
+      sqlite3_close(db)
+      throw error
+    }
+  }
+
+  override func destroy() {
+    sqlite3_close(installed)
+    installed = nil
+  }
+
+  func read(context: CallContext, args: LocalWords_ReadArgs) async throws -> String {
+    let db = try database()
+    var statement: OpaquePointer?
+    let query = "SELECT word FROM words ORDER BY rowid"
+    guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    defer { sqlite3_finalize(statement) }
+    var words = [String]()
+    while true {
+      switch sqlite3_step(statement) {
+      case SQLITE_ROW:
+        words.append(String(cString: sqlite3_column_text(statement, 0)))
+      case SQLITE_DONE:
+        return "\(words.count) words  \(words.joined(separator: ", "))"
+      default:
+        throw CocoaError(.fileReadUnknown)
+      }
+    }
+  }
+
+  func archive(context: CallContext, args: LocalWords_ArchiveArgs) async throws -> Bool {
+    let db = try database()
+    try execute(db, "DELETE FROM words WHERE rowid = (SELECT min(rowid) FROM words)")
+    return sqlite3_changes(db) == 1
+  }
+}
+```
+
+Run `exact dev ios --preview "Three words"` and `exact dev ios --preview "Empty"` in separate terminals on the same Simulator. For [macOS](macos.md#run-the-app), put the same provider in `modules/words/macos/Words.swift` and use `exact dev macos` with the same preview names.
+
+Press **Archive first word** in the first preview and save a layout edit. The list still shows “2 words  two, three”. When a save restarts the app, Exact transfers the committed contents of SQLite's `main` database in memory. On the Simulator, the first edit that needs a replacement links a second copy so the current preview can stay open until setup succeeds. Later layout edits reuse the two executables. Finish transactions before saving. Temporary tables and connection settings belong to the old connection. Keep the database under 64 MiB.
+
+Press `r` in the first terminal to rerun setup and bring back all three words. The other preview stays empty. If setup throws, the terminal reports the error and its Contract location. A failed reset leaves the previous preview running. Quit with `q` to discard that preview.
+
+For a [file-backed fixture](macos.md#run-the-app), omit `:memory` and have the function take a folder URL instead. Exact runs it in a separate process. Open the files in `context.developmentDataDirectory` from the provider.
 
 ### Link the whole app from a checkout
 
@@ -87,7 +281,7 @@ Install the CLI from an Exact checkout, and `exact dev ios` runs an app that nee
 
 For a GPU canvas declared in `surfaces`, iOS shows the view behind transparent pixels, as on macOS. Pass `[0.0; 4]` as the clear color to `gpu.pass` to show the page wherever you leave the canvas empty. Use premultiplied colors for translucent pixels. A clear color with alpha `1.0` covers the page.
 
-For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. To try the optimized build in the Simulator, run `exact build ios --sdk simulator --release` from an Exact checkout.
+For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. The Simulator runs only development builds, so measure drawing speed on a device with `exact build ios --sdk device --release`.
 
 Exact links at every build for other apps with a canvas and for apps with a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
 
@@ -266,7 +460,18 @@ This writes the stamped device bundle and `<AppName>.ipa` to `.exact/build/ios/d
 
 An app that links local Swift or Rust modules or registers a custom URL scheme needs Apple's SDK for each build. Build it on a Mac with Xcode, which can be a hosted one. When the plan reports `module_link` as `true`, Linux refuses the build with `build.host-unavailable`.
 
-To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Physical iPhone verification is pending. Keep `--unsigned` for an external signer.
+To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Keep `--unsigned` for an external signer.
+
+To send saves to a development iPhone, pair it with Xcode, enable Developer Mode and put the Mac and the unlocked phone on the same network. From `apps/hello`, set the variables below to your phone's UDID, certificate fingerprint, profile path and the bundle ID covered by that profile. Run this on the Mac.
+
+```sh
+exact dev ios --phone --device "$UDID" --sign-identity "$FINGERPRINT" \
+  --provisioning-profile "$PROFILE" --bundle-id "$BUNDLE_ID"
+```
+
+Allow Local Network access on the phone. When the terminal reports that the app has paired, change `Hello world` in `app.contract` and save. In `apps/product-tabs`, open Reviews and change `210` to `211` in the review label. The phone connects back to the Mac and retries if disconnected. If the Mac has several networks, set `EXACT_IOS_DEV_ADDRESS` to its IPv4 address on the phone's network before starting.
+
+Use a single-window Contract app that runs on the prebuilt device host. The same text edits work as in the Simulator. For a change that needs a rebuild, press `r` to install a fresh build or restart the command. The other keys of `exact dev` do nothing here, except `?` and `q`. Only `--phone` includes the save connection. We have tested it on loopback in the Simulator. Verification on a signed iPhone is pending.
 
 The device and Simulator templates support HTTP data sources, links, menus, dialogs, native tab bars, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK can run `app.ts` alone or alongside a module. It also supports a local Swift module’s `launch()` callback, custom URL schemes and Simulator associated domains. Older packs may lack these features.
 
@@ -277,17 +482,18 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - At least one entry in [`widgets`](../../../@main/contract/reference/APP-JSON.md#iphone-widgets) or [`live_activities`](../../../@main/modules/BUILTINS.md#show-a-live-activity).
 - A Swift module or package provider alongside `surfaces` or `worlds`.
 - A [`host.ios.widgetBundle`](../../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
+- [`host.ios.extensions`](../../../@main/contract/reference/APP-JSON.md#compiled-ios-extensions), such as a keyboard.
 - [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-ios), [`watch`](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) or [`controls`](../../../@main/contract/reference/APP-JSON.md#recording-control-on-ios).
 - [`dataActor`](../typescript.md#share-typescript-state-across-calls) with at least one source.
 - [`frame_health`](../../../@main/contract/reference/APP-JSON.md#count-late-ui-updates-on-ios) with `mode` set to `"core"`.
 - The [`app.launch`](../../../@main/modules/AUTHORING.md#run-a-module-at-launch-on-ios) grant together with `background_tasks`.
 - The [`app.spotlight`](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) grant.
 
-On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` and sign the app separately. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
+On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` for external signing. Unless the app embeds a watch app, you can also [sign the build locally](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone). Pass `--provisioning-profile` once for the app and once for each extension. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
 
-For other apps, the default is a device. If the prebuilt host and the module SDK both lack a feature the app uses, such as `audio` or [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), the checkout can still link the app from source. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. Leave out `--host-pack` and `--profile app-drop`. When sounds are the only reason to link from source, `exact build ios` stops with `build.signing-unavailable` and `exact build ios --unsigned` stops with `build.stamp-refused`.
+For other apps, the default is a device. If the prebuilt host and the module SDK both lack a feature the app uses, such as `audio` or [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), the checkout can still link the app from source. Use `exact build ios --sdk simulator` or either device command above. Leave out `--host-pack` and `--profile app-drop`. The fallback link keeps the device default. Use `exact build ios --unsigned` for external signing or `exact build ios --sign-identity ID --provisioning-profile FILE` to sign locally on macOS.
 
-With a host pack or `--profile app-drop`, `audio`, an `app.ts` without the module SDK, Swift files outside a module, collections, canvas worlds, `surfaces`, `wakelock` or `delivery.json` can still require a native build. `exact check ios` accepts what an app linked whole can do. To learn early what a host pack cannot hold, name the pack: `exact check ios --host-pack ../ios-host-device`. When stamping is refused, `exact build ios` stops with `build.stamp-refused`, names the blockers and gives the command that links the app whole from the clone. For a device that command is [`mobile_worker.py ios-payload`](../../../@main/toolchain/guides/store.md#prepare-on-a-mac), which writes an unsigned `.ipa` for a signer such as AppDrop. For an app with its own module, `exact check ios` warns when `exact dev ios` cannot run it, names the reasons and gives the command that [links the whole app](#link-the-whole-app-from-a-checkout).
+With a host pack or `--profile app-drop`, `audio`, an `app.ts` without the module SDK, Swift files outside a module, collections, canvas worlds, `surfaces`, `wakelock` or `delivery.json` can still require a native build. `exact check ios` accepts what an app linked whole can do. To learn early what a host pack cannot hold, name the pack: `exact check ios --host-pack ../ios-host-device`. When stamping is refused, `exact build ios` stops with `build.stamp-refused`, names the blockers and gives the command that links the app whole. For the Simulator that is `exact build ios --sdk simulator` without a host pack, with a CLI built from the clone. For a device it is [`mobile_worker.py ios-payload`](../../../@main/toolchain/guides/store.md#prepare-on-a-mac), which writes an unsigned `.ipa` for a signer such as AppDrop. For an app with its own module, `exact check ios` warns when `exact dev ios` cannot run it, names the reasons and gives the command that [links the whole app](#link-the-whole-app-from-a-checkout).
 
 In `exact dev ios` and stamped apps, a [split](../navigation.md#show-a-list-beside-its-detail) shows both panes on a wide iPad. When the window narrows below `minWidth`, the open message stays on screen and `splitCollapsed` becomes true. With an installed toolchain, `exact dev ios` reinstalls and relaunches a split app when a save changes the app. If an older pack lacks the split presenter, run `exact update` in the app directory or rebuild the pack from a checkout with the command above for your target.
 
@@ -354,7 +560,7 @@ component App:
     button "Open the plan" press=open
 ```
 
-`exact check ios` refuses `showFile` in an app with a collection, a Canvas drawer, `surfaces` or `worlds`. Offer a web link there.
+`exact check ios` refuses `showFile` in an app with a collection, a Canvas drawer or `worlds`. Offer a web link there.
 
 If Swift keeps the files, or the app has to know when the preview closes, use a module of your app. Take `app.json`, `module.contract`, `app.contract` and `Documents.swift` from [Preview a document on macOS](macos.md#preview-a-document) and add this provider. Tap a row to select it, then press **Preview**. The reply `true` comes when the person closes the preview, and an ID without a file sets `failed(opened)`.
 

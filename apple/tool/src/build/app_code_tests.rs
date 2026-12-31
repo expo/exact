@@ -1,84 +1,213 @@
 use super::*;
 use exact_library_build::FILE;
 
-const APP: &str = r#"use exact_app::{Answering, App, Table, Value};
-use std::rc::Rc;
+const APP: &str = r#"use exact_app::Error;
 
+#[derive(Default)]
 struct Notes;
 
 exact_app::export!(Notes: notes, addNote);
 
-impl App for Notes {
-    fn open(_: bool) -> Self {
-        Notes
+impl Notes {
+    async fn notes(&self) -> Result<String, Error> {
+        Ok(String::new())
     }
 
-    fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
-        Box::pin(async { Ok(Value::Unit) })
+    async fn add_note(&self) -> Result<String, Error> {
+        Ok(String::new())
     }
 }
 "#;
 
+const APP_CONTRACT: &str = "component App:\n  resource a = notes() as shape string\n  resource b = addNote() as shape string\n  view:\n    text a\n";
+
+const APP_C: &str = r#"#include "exact_types.h"
+
+typedef struct { int unused; } Notes;
+
+static void notes(Notes *app, exact_call *call) {
+    (void)app;
+    exact_answer_notes(call, exact_str_lit(""));
+}
+
+static void addNote(Notes *app, exact_call *call) {
+    (void)app;
+    exact_answer_addNote(call, exact_str_lit(""));
+}
+
+EXACT_EXPORT(Notes, notes, addNote);
+"#;
+
+#[cfg(target_os = "macos")]
+const APP_SWIFT: &str = r#"import ExactApp
+
+final class Notes: App {
+  init(afterFailure: Bool) {}
+
+  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+    .text("hello")
+  }
+}
+
+let exactApp = exactExport(Notes.self, "notes", "addNote")
+"#;
+
 fn app(text: &str) -> tempfile::TempDir {
     let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.contract"), APP_CONTRACT).unwrap();
     fs::write(app.path().join(FILE), text).unwrap();
     app
 }
 
-/// Links the objects of a release into a C program, which calls the library as Exact does.
+fn notes_plan() -> exact_plan::Plan {
+    contract::compile(APP_CONTRACT).unwrap()
+}
+
+/// Shared C host harness: links the release `entry.o` + isolated `AppCode.o`, checks `count`,
+/// `version`, `grants`, `sources`, actually calls `open` + `close`, checks exported symbols with
+/// `nm`, and verifies a signed dev dylib when requested.
+#[cfg(target_os = "macos")]
+fn verify_macos_release_and_dev(
+    file: &str,
+    body: &str,
+    minimum: &str,
+    manifest: &serde_json::Value,
+    expected_grants: &str,
+    expected_nm: &[&str],
+    swift_runtime: bool,
+    rust_iconv: bool,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+    fs::write(dir.path().join(file), body).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
+    let build = Build {
+        app: dir.path(),
+        manifest,
+        work: work.path().to_owned(),
+        target,
+        minimum,
+        plan: None,
+    };
+    let objs = build.objects(true).unwrap();
+    let (entry, object) = (&objs[0], &objs[1]);
+    let host = work.path().join("host.c");
+    let abi_include = root().join("app-library/abi/include");
+    let text = r#"#include <stdio.h>
+#include <stdint.h>
+#include "exact_library.h"
+struct libraries {
+  const exact_library *(*const *entries)(const exact_platform *);
+  size_t count;
+  const char *grants;
+  size_t length;
+  const char *sources;
+  size_t sources_length;
+};
+const struct libraries *exact_app_libraries(void);
+static void noop_wake(void *c, uint64_t o) { (void)c; (void)o; }
+int main(void) {
+  const struct libraries *app = exact_app_libraries();
+  exact_platform p = {0};
+  const exact_library *lib = app->entries[0](&p);
+  exact_host h = {1, NULL, noop_wake};
+  void *inst = lib->open(&h);
+  if (!inst) return 2;
+  lib->close(inst);
+  printf("%zu %u %.*s|%.*s", app->count, lib->version, (int)app->length, app->grants, (int)app->sources_length, app->sources);
+}
+"#;
+    fs::write(&host, text).unwrap();
+    let mut link = build.clang().unwrap();
+    link.arg("-I")
+        .arg(&abi_include)
+        .args([&host, &entry, &object]);
+    if rust_iconv {
+        link.arg("-liconv");
+    }
+    if swift_runtime {
+        let sdk = xcrun_sdk_path("macosx").unwrap();
+        link.arg("-L").arg(sdk.join("usr/lib/swift")).args([
+            "-L",
+            "/usr/lib/swift",
+            "-Wl,-rpath,/usr/lib/swift",
+        ]);
+    }
+    link.arg("-o").arg(work.path().join("host"));
+    run(link, "link").unwrap();
+    assert_eq!(
+        crate::run(&work.path().join("host").display().to_string(), &[]).unwrap(),
+        format!("1 1 {expected_grants}|notes\naddNote")
+    );
+    let names = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &object.display().to_string()]),
+    )
+    .unwrap();
+    let mut names: Vec<_> = names.lines().collect();
+    names.sort_unstable();
+    assert_eq!(names, expected_nm);
+
+    let bundle = work.path().join("Dev.app");
+    let files = build.bundle(&bundle).unwrap();
+    let src = dir.path().canonicalize().unwrap().join(file);
+    assert!(
+        files
+            .iter()
+            .filter_map(|p| p.canonicalize().ok())
+            .any(|p| p == src),
+        "{file}: {files:?}"
+    );
+    let library = bundle.join(BUNDLED).display().to_string();
+    crate::run("codesign", &strings(&["--verify", "--strict", &library])).unwrap();
+}
+
 #[cfg(target_os = "macos")]
 #[test]
-fn a_release_links_app_rs_with_its_grants_and_hides_its_other_names() {
-    let app = app(APP);
-    let work = tempfile::tempdir().unwrap();
+fn releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly() {
     let manifest = serde_json::json!({"grants": ["net.fetch https://notes.example", "x \"y\""]});
     assert!(sends(
         &serde_json::json!({"grants": ["net.fetch\thttps://x"]})
     ));
     assert!(sends(&manifest) && !sends(&serde_json::json!({"grants": ["x"]})));
-    let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
-    let build = Build {
-        app: app.path(),
-        manifest: &manifest,
-        work: work.path().to_owned(),
-        target,
-        minimum: "14.0",
-    };
-    let [entry, object] = build.objects(true).unwrap();
-    let host = work.path().join("host.c");
-    let text = r#"#include <stdio.h>
-#include <stdint.h>
-struct libraries { const uint32_t *(*const *entries)(const void *); size_t count; const char *grants; size_t length; };
-const struct libraries *exact_app_libraries(void);
-int main(void) {
-  const struct libraries *app = exact_app_libraries();
-  printf("%zu %u %.*s", app->count, *app->entries[0](&(void *[2]){0}), (int)app->length, app->grants);
-}
-"#;
-    fs::write(&host, text).unwrap();
-    let mut link = build.clang().unwrap();
-    link.args([&host, &entry, &object])
-        .args(["-liconv", "-o"])
-        .arg(work.path().join("host"));
-    run(link, "link").unwrap();
-    let host = work.path().join("host").display().to_string();
-    assert_eq!(
-        crate::run(&host, &[]).unwrap(),
-        "1 1 net.fetch https://notes.example\nx \"y\""
+
+    verify_macos_release_and_dev(
+        FILE,
+        APP,
+        "14.0",
+        &manifest,
+        "net.fetch https://notes.example\nx \"y\"",
+        &["_exact_library_rust", "_rust_eh_personality"],
+        false,
+        true,
     );
-    let names = crate::run(
-        "xcrun",
-        &strings(&["nm", "-gUj", &object.display().to_string()]),
+    let http_manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    verify_macos_release_and_dev(
+        "app.c",
+        APP_C,
+        "15.0",
+        &http_manifest,
+        "net.fetch http://127.0.0.1:4799",
+        &["_exact_library_c"],
+        false,
+        false,
     );
-    let names = names.unwrap();
-    let mut names: Vec<_> = names.lines().collect();
-    names.sort_unstable();
-    assert_eq!(names, ["_exact_library_app", "_rust_eh_personality"]);
+    verify_macos_release_and_dev(
+        "app.swift",
+        APP_SWIFT,
+        "15.0",
+        &http_manifest,
+        "net.fetch http://127.0.0.1:4799",
+        &["_exact_library_swift"],
+        true,
+        false,
+    );
 }
 
 #[test]
 fn an_error_in_app_rs_is_the_compilers_own() {
-    let app = app(&APP.replace("Value::Unit", "missing"));
+    let app = app(&APP.replace("String::new()", "missing"));
     let work = tempfile::tempdir().unwrap();
     let build = Build {
         app: app.path(),
@@ -86,30 +215,36 @@ fn an_error_in_app_rs_is_the_compilers_own() {
         work: work.path().to_owned(),
         target: &format!("{}-apple-darwin", std::env::consts::ARCH),
         minimum: "14.0",
+        plan: None,
     };
-    let error = build.cargo(false).err().unwrap();
+    let lock = exact_library_build::lock_work(&build.work).unwrap();
+    let error = build
+        .compile_all(&[Language::Rust], false, &lock)
+        .err()
+        .unwrap();
     assert!(
         error.starts_with("compile app.rs:\nerror[E0425]"),
         "{error}"
     );
-    assert!(error.contains("app.rs:14:"), "{error}");
+    assert!(error.contains("app.rs:10:"), "{error}");
 }
 
 #[test]
-fn check_ios_refuses_unsupported_combinations() {
+fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
     let dir = app(APP);
+    let plan = notes_plan();
     let plain = contract::Manifest::default();
     assert_eq!(
-        check_ios(dir.path(), &plain, false, false).unwrap(),
+        check_ios(dir.path(), &plan, &plain, false, false).unwrap(),
         ["notes", "addNote"]
     );
     assert_eq!(
-        check_ios(dir.path(), &plain, true, false).unwrap_err(),
-        NO_COLLECTIONS
+        check_ios(dir.path(), &plan, &plain, true, false).unwrap_err(),
+        no_collections("app.rs")
     );
     assert_eq!(
-        check_ios(dir.path(), &plain, false, true).unwrap_err(),
-        NO_CANVAS
+        check_ios(dir.path(), &plan, &plain, false, true).unwrap_err(),
+        no_canvas("app.rs")
     );
 
     let with_manifest = |mut json: serde_json::Value| {
@@ -120,16 +255,43 @@ fn check_ios_refuses_unsupported_combinations() {
     assert_eq!(
         check_ios(
             dir.path(),
+            &plan,
             &with_manifest(serde_json::json!({"rust": {"module": {"package": "data"}}})),
             false,
             false
         )
         .unwrap_err(),
-        NO_QUERIES
+        no_queries("app.rs")
     );
+    // A drawing-only logic crate (`export_draw!` without `export!`) coexists with compiled app code.
+    fs::create_dir_all(dir.path().join("logic/src")).unwrap();
+    fs::write(
+        dir.path().join("logic/src/lib.rs"),
+        "exact_logic_abi::export_draw!(caltrain_data::Caltrain);\n",
+    )
+    .unwrap();
+    let drawing_manifest =
+        with_manifest(serde_json::json!({"rust": {"module": {"package": "data"}}}));
+    assert_eq!(
+        check_ios(dir.path(), &plan, &drawing_manifest, false, true).unwrap(),
+        ["notes", "addNote"]
+    );
+    // Adding `export!` alongside `export_draw!` is still refused.
+    fs::write(
+        dir.path().join("logic/src/lib.rs"),
+        "exact_logic_abi::export!(caltrain_data::Caltrain, caltrain_data::Caltrain);\n\
+         exact_logic_abi::export_draw!(caltrain_data::Caltrain);\n",
+    )
+    .unwrap();
+    assert_eq!(
+        check_ios(dir.path(), &plan, &drawing_manifest, false, true).unwrap_err(),
+        no_queries("app.rs")
+    );
+    fs::remove_dir_all(dir.path().join("logic")).unwrap();
     assert_eq!(
         check_ios(
             dir.path(),
+            &plan,
             &with_manifest(
                 serde_json::json!({"dataActor": {"scope": "session-reset", "sources": ["notes"]}})
             ),
@@ -137,21 +299,23 @@ fn check_ios_refuses_unsupported_combinations() {
             false
         )
         .unwrap_err(),
-        NO_DATA_ACTOR
+        no_data_actor("app.rs")
     );
     assert_eq!(
         check_ios(
             dir.path(),
+            &plan,
             &with_manifest(serde_json::json!({"worlds": {"world": "game"}})),
             false,
             false
         )
         .unwrap_err(),
-        NO_CANVAS
+        no_canvas("app.rs")
     );
     assert_eq!(
         check_ios(
             dir.path(),
+            &plan,
             &with_manifest(serde_json::json!({
                 "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "sync"}]
             })),
@@ -159,14 +323,96 @@ fn check_ios_refuses_unsupported_combinations() {
             false
         )
         .unwrap_err(),
-        NO_BACKGROUND_TASKS
+        no_background_tasks("app.rs")
     );
 
     fs::write(dir.path().join("delivery.json"), "{}").unwrap();
     assert_eq!(
-        check_ios(dir.path(), &plain, false, false).unwrap_err(),
-        NO_DELIVERY
+        check_ios(dir.path(), &plan, &plain, false, false).unwrap_err(),
+        no_delivery("app.rs")
     );
+    fs::remove_file(dir.path().join("delivery.json")).unwrap();
+
+    // Extra source exported for another host or preview is allowed, and `uses_any` tells whether
+    // this plan needs the compiled file.
+    let small_plan = contract::compile(
+        "component App:\n  resource a = notes() as shape string\n  view:\n    text a\n",
+    )
+    .unwrap();
+    assert_eq!(
+        check_ios(dir.path(), &small_plan, &plain, false, false).unwrap(),
+        ["notes", "addNote"]
+    );
+    assert!(uses_any(dir.path(), &small_plan));
+    let unused_plan = contract::compile(
+        "component App:\n  resource a = other() as shape string\n  view:\n    text a\n",
+    )
+    .unwrap();
+    assert!(!uses_any(dir.path(), &unused_plan));
+
+    // Overlap with app.ts is refused.
+    fs::write(
+        dir.path().join("app.ts"),
+        "export function notes() { return 'ts'; }\n",
+    )
+    .unwrap();
+    let overlap = check_ios(dir.path(), &plan, &plain, false, false).unwrap_err();
+    assert!(
+        overlap.contains("notes") && overlap.contains("both"),
+        "{overlap}"
+    );
+    fs::remove_file(dir.path().join("app.ts")).unwrap();
+
+    // Refusals for app.c name `app.c`, not `app.rs`.
+    fs::remove_file(dir.path().join(FILE)).unwrap();
+    fs::write(dir.path().join("app.c"), APP_C).unwrap();
+    assert_eq!(
+        check_ios(dir.path(), &plan, &plain, true, false).unwrap_err(),
+        no_collections("app.c")
+    );
+
+    // Direct-only app.rs and unused-source + direct app.rs stay linked when app.ts imports
+    // exact:app; app.c and app.swift beside exact:app or exact:table are refused naming the file.
+    fs::remove_file(dir.path().join("app.c")).unwrap();
+    for header in [
+        "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
+        "exact_app::export!(Notes: desktopOnly; best);\nfn best() -> f64 { 1.0 }\n",
+    ] {
+        fs::write(dir.path().join(FILE), header).unwrap();
+        fs::write(
+            dir.path().join("app.ts"),
+            "export function other() { return 'ts'; }\n",
+        )
+        .unwrap();
+        assert!(!uses_any(dir.path(), &unused_plan));
+        fs::write(
+            dir.path().join("app.ts"),
+            "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",
+        )
+        .unwrap();
+        assert!(uses_any(dir.path(), &unused_plan));
+    }
+    fs::remove_file(dir.path().join(FILE)).unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.x","name":"X"},"host":{"ios":{"minimumOS":"18.0"}}}"#,
+    )
+    .unwrap();
+    let ios18 = contract::Manifest::read(dir.path()).unwrap();
+    fs::write(dir.path().join("app.c"), APP_C).unwrap();
+    check_ios(dir.path(), &unused_plan, &ios18, false, false).unwrap();
+    fs::remove_file(dir.path().join("app.c")).unwrap();
+    fs::write(
+        dir.path().join("app.swift"),
+        "let exactApp = exactExport(Notes.self, \"notes\")\n",
+    )
+    .unwrap();
+    let err = check_ios(dir.path(), &unused_plan, &ios18, false, false).unwrap_err();
+    assert!(
+        err.contains("app.swift") && err.contains("exact:app"),
+        "{err}"
+    );
+    fs::remove_file(dir.path().join("app.swift")).unwrap();
 }
 
 #[cfg(target_os = "macos")]
@@ -182,6 +428,7 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
         work: work.path().join("sim"),
         target: "aarch64-apple-ios-sim",
         minimum: "16.0",
+        plan: None,
     };
     let first = work.path().join("First.app");
     let second = work.path().join("Second.app");
@@ -209,9 +456,11 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
         work: work.path().join("device"),
         target: "aarch64-apple-ios",
         minimum: "16.0",
+        plan: None,
     };
     for release in [false, true] {
-        let [entry, object] = device_build.objects(release).unwrap();
+        let objs = device_build.objects(release).unwrap();
+        let (entry, object) = (&objs[0], &objs[1]);
         assert!(entry.is_file());
         let names = crate::run(
             "xcrun",
@@ -220,7 +469,7 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
         .unwrap();
         let mut names: Vec<_> = names.lines().collect();
         names.sort_unstable();
-        assert_eq!(names, ["_exact_library_app", "_rust_eh_personality"]);
+        assert_eq!(names, ["_exact_library_rust", "_rust_eh_personality"]);
     }
 }
 
@@ -228,8 +477,8 @@ fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
 #[test]
 fn a_development_library_is_signed_and_names_what_it_was_compiled_from() {
     let app = app(&APP.replace(
-        "use std::rc::Rc;",
-        "use std::rc::Rc;\n#[path = \"shared part.rs\"]\nmod shared;",
+        "use exact_app::Error;",
+        "use exact_app::Error;\n#[path = \"shared part.rs\"]\nmod shared;",
     ));
     let app = app.path().canonicalize().unwrap();
     fs::write(app.join("shared part.rs"), "").unwrap();
@@ -240,10 +489,461 @@ fn a_development_library_is_signed_and_names_what_it_was_compiled_from() {
         work: work.path().to_owned(),
         target: &format!("{}-apple-darwin", std::env::consts::ARCH),
         minimum: "14.0",
+        plan: None,
     };
     let bundle = work.path().join("A.app");
     let files = build.bundle(&bundle).unwrap();
     assert!(files.contains(&app.join("shared part.rs")), "{files:?}");
     let library = bundle.join(BUNDLED).display().to_string();
     crate::run("codesign", &strings(&["--verify", "--strict", &library])).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks() {
+    let plan = notes_plan();
+    let c_manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:9"]});
+    let swift_manifest = serde_json::json!({
+        "grants": ["net.fetch http://127.0.0.1:9"],
+        "host": {"ios": {"minimumOS": "18.0"}}
+    });
+    for (file, body, minimum, manifest, expected_sym) in [
+        ("app.c", APP_C, "16.0", &c_manifest, "_exact_library_c"),
+        (
+            "app.swift",
+            APP_SWIFT,
+            "18.0",
+            &swift_manifest,
+            "_exact_library_swift",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+        fs::write(dir.path().join(file), body).unwrap();
+        if file == "app.swift" {
+            let default_err = check_ios(
+                dir.path(),
+                &plan,
+                &contract::Manifest::default(),
+                false,
+                false,
+            )
+            .unwrap_err();
+            assert!(
+                default_err.contains("host.ios.minimumOS") && default_err.contains("18.0"),
+                "{default_err}"
+            );
+            fs::write(
+                dir.path().join("app.json"),
+                r#"{"app":{"id":"dev.exact.sw","name":"Sw"},"host":{"ios":{"minimumOS":"17.0"}}}"#,
+            )
+            .unwrap();
+            let ios17 = contract::Manifest::read(dir.path()).unwrap();
+            let err17 = check_ios(dir.path(), &plan, &ios17, false, false).unwrap_err();
+            assert!(
+                err17.contains("host.ios.minimumOS") && err17.contains("18.0"),
+                "{err17}"
+            );
+            fs::write(
+                dir.path().join("app.json"),
+                r#"{"app":{"id":"dev.exact.sw","name":"Sw"},"host":{"ios":{"minimumOS":"18.0"}}}"#,
+            )
+            .unwrap();
+        }
+        let parsed = if file == "app.swift" {
+            contract::Manifest::read(dir.path()).unwrap()
+        } else {
+            contract::Manifest::default()
+        };
+        assert_eq!(
+            check_ios(dir.path(), &plan, &parsed, false, false).unwrap(),
+            ["notes", "addNote"]
+        );
+
+        let work = tempfile::tempdir().unwrap();
+        let sim_build = Build {
+            app: dir.path(),
+            manifest,
+            work: work.path().join("sim"),
+            target: "aarch64-apple-ios-sim",
+            minimum,
+            plan: None,
+        };
+        let bundle = work.path().join("Sim.app");
+        let files = sim_build.bundle(&bundle).unwrap();
+        let canonical = dir.path().canonicalize().unwrap().join(file);
+        assert!(
+            files
+                .iter()
+                .filter_map(|p| p.canonicalize().ok())
+                .any(|p| p == canonical),
+            "{file}: {files:?}"
+        );
+        let dylib = bundle.join(IOS_BUNDLED);
+        assert!(dylib.is_file(), "{file}: missing dylib");
+        let exported = crate::run(
+            "xcrun",
+            &strings(&["nm", "-gUj", &dylib.display().to_string()]),
+        )
+        .unwrap();
+        assert_eq!(
+            exported.lines().collect::<Vec<_>>(),
+            ["_exact_app_libraries"],
+            "{file}"
+        );
+
+        let device_build = Build {
+            app: dir.path(),
+            manifest,
+            work: work.path().join("device"),
+            target: "aarch64-apple-ios",
+            minimum,
+            plan: None,
+        };
+        let objs = device_build.objects(true).unwrap();
+        let (entry, object) = (&objs[0], &objs[1]);
+        assert!(entry.is_file(), "{file}: missing entry");
+        let names = crate::run(
+            "xcrun",
+            &strings(&["nm", "-gUj", &object.display().to_string()]),
+        )
+        .unwrap();
+        assert_eq!(names.lines().collect::<Vec<_>>(), [expected_sym], "{file}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn resident_preflight_and_check_enforce_app_swift_minimum_os_and_stamp_plist() {
+    use crate::build::resident::{InteractiveHost, Resident};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        "component App:\n  resource greeting = notes() as shape string\n  resource extra = addNote() as shape string\n  view:\n    text greeting\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("app.swift"), APP_SWIFT).unwrap();
+
+    // Resident::check and Resident::preflight refuse app.swift without host.ios.minimumOS >= 18.0.
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"}}"#,
+    )
+    .unwrap();
+    let check_err = Resident::check("test-swift", dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        check_err.contains("host.ios.minimumOS") && check_err.contains("18.0"),
+        "Resident::check should refuse app.swift below iOS 18.0: {check_err}"
+    );
+    let preflight_err = Resident::preflight_interactive("test-swift", dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        preflight_err.contains("host.ios.minimumOS") && preflight_err.contains("18.0"),
+        "Resident::preflight should refuse app.swift below iOS 18.0: {preflight_err}"
+    );
+
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"},"host":{"ios":{"minimumOS":"18.0"}}}"#,
+    )
+    .unwrap();
+    Resident::check("test-swift", dir.path()).unwrap();
+    let preview = Resident::preflight_interactive("test-swift", dir.path()).unwrap();
+    assert!(
+        matches!(preview.host, InteractiveHost::Resident),
+        "expected Resident host for app.swift, got {:?}",
+        preview.host
+    );
+    let manifest = contract::Manifest::read(dir.path()).unwrap();
+    assert_eq!(
+        exact_apple_stamp::plist::minimum_os(
+            &manifest,
+            Some(exact_apple_stamp::plist::LINKED_MINIMUM),
+        )
+        .unwrap(),
+        "18.0"
+    );
+
+    // A second `.swift` file directly beside `app.swift` is refused with one sentence.
+    fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
+    let err = Resident::preflight_interactive("test-swift", dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("app.swift") && err.contains("Helper.swift"),
+        "expected refusal naming app.swift and Helper.swift, got: {err}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mixed_rust_and_c_link_and_bundle_on_macos_and_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::Error;
+#[derive(Default)]
+struct RustPart;
+exact_app::export!(RustPart: notes);
+impl RustPart {
+    async fn notes(&self) -> Result<String, Error> { Ok("from-rust".into()) }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.c"),
+        r#"#include "exact_types.h"
+typedef struct { int unused; } CPart;
+static void addNote(CPart *app, exact_call *call) {
+    (void)app;
+    exact_answer_addNote(call, exact_str_lit("from-c"));
+}
+EXACT_EXPORT(CPart, addNote);
+"#,
+    )
+    .unwrap();
+
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    let work = tempfile::tempdir().unwrap();
+    let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let mac = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("mac"),
+        target: &mac_target,
+        minimum: "14.0",
+        plan: None,
+    };
+    let objs = mac.objects(true).unwrap();
+    assert_eq!(objs.len(), 3, "entry.o + rust.o + c.o: {objs:?}");
+    let dylib = mac.compile_bundle().unwrap();
+    let exported = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &dylib.library.display().to_string()]),
+    )
+    .unwrap();
+    assert_eq!(
+        exported.lines().collect::<Vec<_>>(),
+        ["_exact_app_libraries"]
+    );
+
+    let ios = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("ios"),
+        target: "aarch64-apple-ios-sim",
+        minimum: "16.0",
+        plan: None,
+    };
+    let ios_bundle = ios.compile_bundle().unwrap();
+    assert!(ios_bundle.library.is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_cpp_links_and_bundles_on_macos_and_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+    fs::write(
+        dir.path().join("app.cpp"),
+        r#"#include "exact_types.hpp"
+struct CppApp {
+    exact::Task<std::string> notes() { co_return std::string("from-cpp"); }
+    exact::Task<std::string> addNote() { co_return std::string("added-cpp"); }
+};
+EXACT_EXPORT(CppApp, notes, addNote);
+"#,
+    )
+    .unwrap();
+
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    let work = tempfile::tempdir().unwrap();
+    let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let mac = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("mac"),
+        target: &mac_target,
+        minimum: "14.0",
+        plan: None,
+    };
+    let (objs, flags) = mac.objects_with_flags(true).unwrap();
+    assert_eq!(objs.len(), 2, "entry.o + cpp.o: {objs:?}");
+    assert!(
+        flags.iter().any(|f| f == "-lc++"),
+        "missing -lc++: {flags:?}"
+    );
+    let dylib = mac.compile_bundle().unwrap();
+    let exported = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &dylib.library.display().to_string()]),
+    )
+    .unwrap();
+    assert_eq!(
+        exported.lines().collect::<Vec<_>>(),
+        ["_exact_app_libraries"]
+    );
+
+    let ios = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("ios"),
+        target: "aarch64-apple-ios-sim",
+        minimum: "16.0",
+        plan: None,
+    };
+    let ios_bundle = ios.compile_bundle().unwrap();
+    assert!(ios_bundle.library.is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_zig_links_and_bundles_on_macos_and_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+    fs::write(
+        dir.path().join("app.zig"),
+        r#"const exact = @import("exact_app");
+pub const exact_sources = .{ "notes", "addNote" };
+pub const App = struct {
+    pub fn notes(_: *App, call: *exact.Call) void { call.answer("from-zig"); }
+    pub fn addNote(_: *App, call: *exact.Call) void { call.answer("added-zig"); }
+};
+"#,
+    )
+    .unwrap();
+
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    let work = tempfile::tempdir().unwrap();
+    let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let mac = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("mac"),
+        target: &mac_target,
+        minimum: "14.0",
+        plan: None,
+    };
+    let (objs, _flags) = mac.objects_with_flags(true).unwrap();
+    assert_eq!(objs.len(), 2, "entry.o + zig.o: {objs:?}");
+    let dylib = mac.compile_bundle().unwrap();
+    let exported = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &dylib.library.display().to_string()]),
+    )
+    .unwrap();
+    assert_eq!(
+        exported.lines().collect::<Vec<_>>(),
+        ["_exact_app_libraries"]
+    );
+
+    let ios = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("ios"),
+        target: "aarch64-apple-ios-sim",
+        minimum: "16.0",
+        plan: None,
+    };
+    let ios_bundle = ios.compile_bundle().unwrap();
+    assert!(ios_bundle.library.is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_laser_links_and_bundles_on_macos_and_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+    fs::write(
+        dir.path().join("app.lsr"),
+        "use exact_app\nuse exact_types\n\nconst EXACT_SOURCES = \"notes, addNote\"\n\nrecord App:\n\t_unused: u32\n\nfn notes(edit app: App, call: u64):\n\tanswer_notes(call, \"from-laser\")\n\nfn addNote(edit app: App, call: u64):\n\tanswer_addNote(call, \"added-laser\")\n",
+    )
+    .unwrap();
+
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    let work = tempfile::tempdir().unwrap();
+    let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let mac = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("mac"),
+        target: &mac_target,
+        minimum: "14.0",
+        plan: None,
+    };
+    let (objs, _flags) = mac.objects_with_flags(true).unwrap();
+    assert_eq!(objs.len(), 2, "entry.o + laser.o: {objs:?}");
+    let dylib = mac.compile_bundle().unwrap();
+    let exported = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &dylib.library.display().to_string()]),
+    )
+    .unwrap();
+    assert_eq!(
+        exported.lines().collect::<Vec<_>>(),
+        ["_exact_app_libraries"]
+    );
+
+    let ios = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("ios"),
+        target: "aarch64-apple-ios-sim",
+        minimum: "16.0",
+        plan: None,
+    };
+    let ios_bundle = ios.compile_bundle().unwrap();
+    assert!(ios_bundle.library.is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_blood_links_and_bundles_on_macos_and_ios() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
+    fs::write(
+        dir.path().join("app.blood"),
+        "namespace app\n\npub const EXACT_SOURCES: str = \"notes, addNote\"\n\npub struct App { pub unused: u32 }\n\npub fn app_init() -> App { App { unused: 0 } }\n\npub fn notes(mut app: App, call: exact.Call) needs { exact.Host } {\n    exact_types.answer_notes(call, \"from-blood\")\n}\n\npub fn addNote(mut app: App, call: exact.Call) needs { exact.Host } {\n    exact_types.answer_addNote(call, \"added-blood\")\n}\n",
+    )
+    .unwrap();
+
+    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
+    let work = tempfile::tempdir().unwrap();
+    let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
+    let mac = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("mac"),
+        target: &mac_target,
+        minimum: "14.0",
+        plan: None,
+    };
+    let (objs, _flags) = mac.objects_with_flags(true).unwrap();
+    assert_eq!(objs.len(), 2, "entry.o + blood.o: {objs:?}");
+    let dylib = mac.compile_bundle().unwrap();
+    let exported = crate::run(
+        "xcrun",
+        &strings(&["nm", "-gUj", &dylib.library.display().to_string()]),
+    )
+    .unwrap();
+    assert_eq!(
+        exported.lines().collect::<Vec<_>>(),
+        ["_exact_app_libraries"]
+    );
+
+    let ios = Build {
+        app: dir.path(),
+        manifest: &manifest,
+        work: work.path().join("ios"),
+        target: "aarch64-apple-ios-sim",
+        minimum: "16.0",
+        plan: None,
+    };
+    let ios_bundle = ios.compile_bundle().unwrap();
+    assert!(ios_bundle.library.is_file());
 }

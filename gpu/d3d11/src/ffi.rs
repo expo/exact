@@ -20,6 +20,11 @@ use windows::{
 pub(crate) use windows::core::Error;
 pub(crate) type Result<T> = windows::core::Result<T>;
 
+/// How many buffers a surface has, and how many frames of it may wait to be shown.
+const BUFFERS: u32 = 2;
+const LATENCY: u32 = 1;
+const FLAGS: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+
 pub(crate) fn failure(what: &str, error: &Error) -> String {
     format!("Direct3D 11 {what}: {error}")
 }
@@ -309,23 +314,6 @@ impl Context {
         device.clone()
     }
 
-    /// Writes one pixel of a texture of 8-bit channels.
-    pub fn set_pixel(&self, into: &ID3D11Texture2D, [left, top]: [u32; 2], pixel: [u8; 4]) {
-        let part = D3D11_BOX {
-            left,
-            top,
-            front: 0,
-            right: left + 1,
-            bottom: top + 1,
-            back: 1,
-        };
-        // SAFETY: The texture is live, and the runtime copies the four bytes before the call returns.
-        unsafe {
-            self.context
-                .UpdateSubresource(into, 0, Some(&part), pixel.as_ptr().cast(), 4, 0)
-        };
-    }
-
     /// Starts to draw into a texture of this size.
     pub fn begin(
         &self,
@@ -502,6 +490,35 @@ impl Context {
         }
         Ok(out)
     }
+
+    /// A surface of the flip model for a visual, which its owner waits for before each frame.
+    pub fn swapchain(&self, [width, height]: [u32; 2]) -> Result<Swapchain> {
+        let desc = DXGI_SWAP_CHAIN_DESC1 {
+            Width: width,
+            Height: height,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: BUFFERS,
+            Scaling: DXGI_SCALING_STRETCH,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+            Flags: FLAGS.0 as u32,
+            ..Default::default()
+        };
+        // SAFETY: The description is complete, and the factory is that of the device.
+        unsafe {
+            let factory: IDXGIFactory2 = self.dxgi.GetAdapter()?.GetParent()?;
+            let chain = factory.CreateSwapChainForComposition(&self.device, &desc, None)?;
+            let chain: IDXGISwapChain2 = chain.cast()?;
+            chain.SetMaximumFrameLatency(LATENCY)?;
+            let ready = chain.GetFrameLatencyWaitableObject();
+            Ok(Swapchain { chain, ready })
+        }
+    }
 }
 
 impl Drop for Context {
@@ -509,6 +526,54 @@ impl Drop for Context {
         // SAFETY: The event is this context's, and nothing waits for it any longer.
         unsafe {
             let _ = CloseHandle(self.event);
+        }
+    }
+}
+
+pub(crate) struct Swapchain {
+    chain: IDXGISwapChain2,
+    ready: HANDLE,
+}
+
+impl Swapchain {
+    pub fn content(&self) -> IDXGISwapChain1 {
+        let chain: &IDXGISwapChain1 = &self.chain;
+        chain.clone()
+    }
+
+    /// Waits at most `ms` until the surface takes another frame.
+    pub fn takes(&self, ms: u32) -> bool {
+        // SAFETY: The handle is the surface's.
+        unsafe { WaitForSingleObject(self.ready, ms) == WAIT_OBJECT_0 }
+    }
+
+    /// The buffer that every frame is drawn into. The system changes the memory behind it.
+    pub fn buffer(&self) -> Result<ID3D11Texture2D> {
+        // SAFETY: A query of the live surface.
+        unsafe { self.chain.GetBuffer(0) }
+    }
+
+    pub fn present(&self, drawn: &ID3D11Texture2D) -> Result<()> {
+        assert!(
+            self.buffer()? == *drawn,
+            "a frame of the surface's own texture"
+        );
+        // SAFETY: A call on the live surface.
+        unsafe { self.chain.Present(1, DXGI_PRESENT(0)) }.ok()
+    }
+
+    pub fn resize(&self, [width, height]: [u32; 2]) -> Result<()> {
+        let format = DXGI_FORMAT_UNKNOWN;
+        // SAFETY: A call on the live surface, which fails while something else has its buffer.
+        unsafe { self.chain.ResizeBuffers(0, width, height, format, FLAGS) }
+    }
+}
+
+impl Drop for Swapchain {
+    fn drop(&mut self) {
+        // SAFETY: The surface gave the handle, and nothing waits for it any longer.
+        unsafe {
+            let _ = CloseHandle(self.ready);
         }
     }
 }

@@ -158,7 +158,7 @@ final class MacDialogOpening {
 final class MacDialogHost {
   weak var host: SessionView?
   let transitions = MacSheetTransitions()
-  private let background: Bool
+  let background: Bool
 
   init(background: Bool = ProcessInfo.processInfo.arguments.contains("--exact-background")) {
     self.background = background
@@ -186,10 +186,6 @@ final class MacDialogHost {
   }
   var openDialogIds: Set<UInt32> {
     surfaceCount == 0 ? [] : Set(openSheets.keys).union(openAlerts.keys).union(openPopovers.keys)
-  }
-  /// What the sheet in front holds. In the background a card over the page stands for the sheet.
-  var frontSheet: NSView? {
-    stack.last { openSheets[$0.node] != nil }.flatMap { host?.views[$0.node]?.superview }
   }
   func isOpenDialog(_ id: UInt32) -> Bool {
     openSheets[id] != nil || openAlerts[id] != nil || openPopovers[id] != nil
@@ -276,7 +272,7 @@ final class MacDialogHost {
       let id = command.target
       let action = command.action == 6 ? (isOpenDialog(id) ? UInt32(5) : 4) : command.action
       if action == 4 || action == 5 {
-        guard snapshot.node(id)?.generation == command.generation,
+        guard openSheets[id] == nil, snapshot.node(id)?.generation == command.generation,
           let row: ExactSceneDialog = snapshot.row(id, .dialog), row.kind == 3, row.commanded != 0
         else { continue }
       }
@@ -469,15 +465,19 @@ final class MacDialogHost {
     if let owner = partOwner {
       let popover =
         (opening?.kind ?? (snapshot.row(owner, .dialog) as ExactSceneDialog?)?.kind) == 3
-      if popover && inv?.command == 1 {
+      if popover && inv?.command == 1 && inv?.target != owner {
         // The popover closes before its button's dialog opens. An `NSMenu` is not on the stack.
         if isOpenDialog(owner) { runCommand(5, owner, buttonId, explicit: false) }
       } else {
         // Taking the action can close and reopen this dialog.
         guard let opening, stack.contains(where: { $0 === opening }) else { return true }
-        // A sheet button can edit the open dialog. Only an explicit command closes it.
-        if opening.kind != 1 {
-          runCommand(opening.kind == 3 ? 5 : 2, owner, buttonId, explicit: false)
+        // Ordinary panel buttons can edit the contents without dismissing them.
+        if opening.kind == 0 || opening.kind == 2 {
+          runCommand(2, owner, buttonId, explicit: false)
+          return true
+        }
+        if opening.kind == 3 && snapshot.role(owner) == .menu && inv == nil {
+          runCommand(5, owner, buttonId, explicit: false)
           return true
         }
       }
@@ -487,6 +487,7 @@ final class MacDialogHost {
       let targetGeneration, current.node(tgt)?.generation == targetGeneration
     else { return true }
     // Resolve toggle-popover against the stack left by the action.
+    if handlePageMenu(host, current, buttonId, tgt, cmd) { return true }
     if cmd == 6 { cmd = isOpenDialog(tgt) ? 5 : 4 }
     runCommand(cmd, tgt, buttonId, explicit: false)
     return true
@@ -495,6 +496,10 @@ final class MacDialogHost {
   private func runCommand(_ cmd: UInt32, _ id: UInt32, _ source: UInt32?, explicit: Bool) {
     guard let host else { return }
     switch cmd {
+    case 2...3 where openPopovers[id] != nil:
+      return
+    case 5 where openSheets[id] != nil:
+      return
     case 1, 4:  // show-modal / show-popover
       finishPendingHide(id)
       showDialog(id, invoker: source, explicit: explicit, modal: cmd == 1)
@@ -788,6 +793,10 @@ final class MacDialogHost {
       let target = snapshot.dialogTarget(dialogId), isOpenDialog(dialogId)
     else { return false }
     if let spec = snapshotDialogSpec(snapshot, dialogId), spec.closedBy == 0 { return false }
+    if openPopovers[dialogId] != nil {
+      dismissDialog(dialogId, notifyClose: false)
+      return true
+    }
     requestSeq += 1
     let reqId = requestSeq
     // Native event wire: request-close = 2.
@@ -853,12 +862,12 @@ final class MacDialogHost {
       updateModalPanel(host, snapshot, dialogId, false)
     }
     reportPresentedStack()
-    if notifyClose { notify(dialogId, .close, "") }
+    if notifyClose && popover == nil { notify(dialogId, .close, "") }
   }
 
   // A single turn can close and reopen the same mount. Preserve its first
   // old state and final new state, including a round trip (LLP 1021).
-  private func notifyToggle(_ opening: MacDialogOpening, open: Bool) {
+  func notifyToggle(_ opening: MacDialogOpening, open: Bool) {
     guard macosHasToggleEvents else { return }
     let next = open ? "open" : "closed"
     if toggles.isEmpty {

@@ -572,6 +572,75 @@ fn a_refused_request_excuses_no_call_that_waited_for_another() {
 }
 
 #[test]
+fn an_answer_that_waits_for_an_iterator_keeps_its_own_cause() {
+    let app = r#"component App:
+  state channel = ""
+  resource feed = watch(channel) when channel != "" as shape string else empty()
+  mutation saved as shape string
+  mutation other as shape string
+  action refuse:
+    send saved = save("/save")
+    channel = "a"
+  action fault:
+    send saved = save("/save")
+    send other = broken()
+    channel = "a"
+  view:
+    column:
+      text feed testId="feed"
+      button("Refuse", press=refuse, testId="refuse")
+      button("Fault", press=fault, testId="fault")
+      if failed(saved):
+        text "Not saved" testId="failed"
+      if failed(other):
+        text "Broken" testId="broken"
+"#;
+    let source = r#"import { fetch } from "exact:http";
+function watch(channel) {
+  let n = 0;
+  return { next: () => ++n > 3 ? new Promise(() => {}) : { value: channel + n } };
+}
+async function save(path) {
+  const { status } = await fetch("https://api.example.test" + path, {});
+  if (status !== 200) throw new Error("not saved");
+  return "saved";
+}
+async function broken() { throw new Error("a fault of the app"); }
+export { watch, save, broken };
+"#;
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["watch","save","broken"]}}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", source),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "a refusal":
+  answer fetch "https://api.example.test/save" with 500 "no"
+  tap "refuse"
+  expect state feed == "a3"
+  expect tree has "failed"
+  expect no failures
+test "a fault beside a refusal":
+  answer fetch "https://api.example.test/save" with 500 "no"
+  tap "fault"
+  expect tree has "failed"
+  expect tree has "broken"
+  expect no failures
+"#,
+        ),
+    ]);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+    let [failure] = rows[1].2.as_slice() else {
+        panic!("{rows:?}");
+    };
+    assert!(failure.contains("a fault of the app"), "{failure}");
+}
+
+#[test]
 fn local_dates_follow_each_tests_zone_in_functions_and_actors() {
     let build = crate::cli::AppBuilder {
         typescript: |input| {
@@ -630,7 +699,7 @@ test "Pacific":
 }
 
 /// `script` after the names that the build binds in an actor's bundle.
-fn with_globals(script: &str) -> String {
+pub(super) fn with_globals(script: &str) -> String {
     const NAMES: &str = include_str!("../../../js/ts-build/src/exact-actor.mjs");
     let (names, _) = NAMES.rsplit_once("export {").unwrap();
     format!(
@@ -1193,7 +1262,7 @@ component App:
 }
 
 #[test]
-fn a_reset_fails_actor_pages_and_members_without_replaying_them() {
+fn a_reset_fails_actor_pages_and_asks_for_members_again() {
     let script = with_globals(
         r#"
 async function batch(cursor) {
@@ -1237,14 +1306,14 @@ component App:
         ("grants.txt", "net.fetch https://api.example.test"),
         (
             "app.test.contract",
-            r#"test "one answer per page or member":
+            r#"test "waiting for a page and for members":
   clock +5
   expect text "page" == "0/true/false"
   expect text "parts" == ",/true/false"
   tap "reset"
   clock +10
   expect text "page" == "0/false/true"
-  expect text "parts" == ",/false/true"
+  expect text "parts" == "a,b/false/false"
 "#,
         ),
     ]);

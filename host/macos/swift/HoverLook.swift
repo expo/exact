@@ -7,8 +7,9 @@
 }
 
 @MainActor func hoverPress(_ host: SessionView, _ id: UInt32, _ flags: UInt32) {
-  if host.hoverPath.contains(where: { $0.node == id }) {
-    drawHover(host, id, true, flags)
+  let over = macLookPath(host).contains { $0.node == id }
+  if over || hasKeyboardLook(host.views[id]) {
+    drawHover(host, id, over, flags)
   }
 }
 
@@ -16,13 +17,14 @@
   _ host: SessionView, _ id: UInt32, _ inside: Bool, _ pressed: UInt32
 ) {
   guard let view = host.views[id], let layer = view.layer else { return }
-  let row: ExactSceneHoverFeedback? = host.snapshot.flatMap { scene in
+  var row: ExactSceneHoverFeedback? = host.snapshot.flatMap { scene in
     guard inside, let node = scene.node(id), node.flags & SceneFlag.disabled == 0,
       !scene.inert(id), let row = hoverLook(scene, id), row.up == 0
     else { return nil }
     return row
   }
   turnMacUniform(host, over: id, row != nil, (row?.flags ?? 0) & 2 != 0)
+  applyFocusLook(host, view, &row)
   let ground = macosIsUniform ? nil : row
   let colour = ground.map { packedCGColor(macViewIsDark(view) ? $0.bg_dark : $0.bg_light) }
   let box = view as? SceneBoxView
@@ -35,7 +37,9 @@
 
 @MainActor func refreshHoverLook(_ host: SessionView) {
   guard let scene = host.snapshot else { return }
-  for target in host.hoverPath {
+  let path = macLookPath(host)
+  refreshFocusLooks(host, path)
+  for target in path {
     let id = target.node
     drawHover(host, id, scene.node(id)?.generation == target.generation)
   }
@@ -75,3 +79,6 @@ func hasHoverLook(_ scene: Snapshot, _ node: ExactSceneNode) -> Bool {
 }
 
 @MainActor private func heldPress<T>(_: T, _: Bool, _: Snapshot) -> ExactScenePressFeedback? { nil }
+
+@MainActor private func applyFocusLook<T>(_: T, _: NSView, _: inout ExactSceneHoverFeedback?) {}
+@MainActor private func refreshFocusLooks<T>(_: T, _: [ExactSceneTarget]) {}

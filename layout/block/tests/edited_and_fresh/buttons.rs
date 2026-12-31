@@ -65,10 +65,14 @@ fn a_button_becomes_a_link_and_a_button_again() {
 
 #[test]
 fn a_button_follows_the_box_around_it() {
+    let stretch = GridAlignment::Standard(AlignSelf::Stretch);
+    let mut stretching = style(Display::Block);
+    stretching.grid_container.justify_items = stretch;
     let around = [
         flex(FlexDirection::Column),
         style(Display::Block),
         flex(FlexDirection::Row),
+        stretching,
         grid(Display::Grid, 2),
         style(Display::Block),
         sized(px(30.), LengthValue::Auto),
@@ -80,12 +84,17 @@ fn a_button_follows_the_box_around_it() {
         out.position = Position::Absolute;
         let mut float = button(display);
         float.float = FloatSide::Left;
+        let mut full = button(display);
+        full.grid_item.justify_self = stretch;
         let edits = (around.iter())
             .flat_map(|style| {
                 let undone = vec![Edit::Text(5, 5), Edit::Style(2, padded(3.))];
                 [Edit::Style(2, style.clone()), Edit::Undone(undone)]
             })
-            .chain([out, float, button(display)].map(|style| Edit::Style(3, style)))
+            .chain(
+                [out, full.clone(), float, full, button(display)]
+                    .map(|style| Edit::Style(3, style)),
+            )
             .collect::<Vec<_>>();
         assert_fresh(page(display), &edits);
         assert_kept(&page(display), &edits);

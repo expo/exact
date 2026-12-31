@@ -260,6 +260,7 @@ async function leafAcceptance(seed=s=>s){
   expect(await e('document.body.viewportDoor.verdict')).toBe('Accepted');
   expect(await e(`document.querySelector('[data-testid=label]').textContent`)).toBe('After');
   expect(await e(`Array.from(document.querySelectorAll('[data-testid=retained]'),n=>n.textContent)`)).toEqual(Array(size).fill('After'));
+  expect(await e(`[...document.querySelectorAll('[data-testid=retained]')].some(n=>n._door)`)).toBe(false);
   expect(await e(`foreign.isConnected&&foreign.compareDocumentPosition(firstRow)===Node.DOCUMENT_POSITION_FOLLOWING&&firstRow===document.querySelector('[data-testid=retained]')`)).toBe(true);
   const before=await e('({...primitiveWork})'),scans=await e('document.body.turnWork?.domScans');
   await send('Emulation.setDeviceMetricsOverride',{width:480,height:600,deviceScaleFactor:1,mobile:false});await frames(e);
@@ -326,7 +327,7 @@ test('paint, reveal, fallback, print and guard-removal seeds fail their unchange
 const primitiveProbe=`globalThis.primitiveWork={turns:0,bindings:0,rows:0,samples:0,writes:0};for(const [proto,name]of [[CharacterData.prototype,'data'],[Node.prototype,'textContent']]){const descriptor=Object.getOwnPropertyDescriptor(proto,name);Object.defineProperty(proto,name,{...descriptor,set(value){if(this.isConnected&&document.body?.contains(this))primitiveWork.writes++;return descriptor.set.call(this,value);}});}for(const [proto,name]of [[Element.prototype,'setAttribute'],[Node.prototype,'insertBefore'],[Element.prototype,'remove'],[CharacterData.prototype,'remove']]){const original=proto[name];proto[name]=function(...args){if(this.isConnected&&document.body?.contains(this))primitiveWork.writes++;return original.apply(this,args);};}`;
 function countPrimitives(s){
  s=once(s,'function turn(body){','function turn(body){primitiveWork.turns++;');
- s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){const uncounted=compute;compute=(...args)=>{if(id.startsWith("binding:"))primitiveWork.bindings++;return uncounted(...args);};');
+ s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){const uncounted=compute;compute=(...args)=>{if(typeof id==="number")primitiveWork.bindings++;return uncounted(...args);};');
  const row=s.includes('rows.flatMap(v=>{')?'rows.flatMap(v=>{':'for(let i=0;i<rows.length;i++){';
  s=once(s,row,row+'primitiveWork.rows++;');
  return once(s,'function platformRead(row){','function platformRead(row){primitiveWork.samples++;');
@@ -445,7 +446,7 @@ async function rowAdoptionAcceptance(seed=s=>s,focus=false,nested=false,foreignT
  try {for(const size of [8,64])for(const suffix of ['', '-dev'])await page('adopt-'+(nested?'nested-':'')+size+suffix,480,async e=>{
   expect(await e('viewportErrors')).toEqual([]);
   expect(await e(`originalRow===${original}`)).toBe(true);
-  expect(await e('originalRow.value')).toBe('Draft before activation');
+  expect(await e('[originalRow.value,originalRow.selectionStart,originalRow.selectionEnd]')).toEqual(['Draft before activation',5,5]);
   expect(await e('adoptionWork.created')).toBe(0);
   if(focus){expect(await e('adoptionWork.moves')).toBe(0);expect(await e('document.activeElement===originalRow')).toBe(true);expect(await e('hostAside.isConnected')).toBe(true);}
  },seed,{inject:`globalThis.adoptionWork={created:0,moves:0};const create=document.createElement.bind(document);document.createElement=(tag,...args)=>{if(tag==='input')adoptionWork.created++;return create(tag,...args);};const insert=Node.prototype.insertBefore;Node.prototype.insertBefore=function(node,before){if(node.isConnected&&node.nodeType===1){adoptionWork.moves++;(adoptionWork.moved??=[]).push(node.tagName+':'+node.dataset.k);}return insert.call(this,node,before);};`,beforeActivate:async(e,send)=>{
@@ -453,6 +454,7 @@ async function rowAdoptionAcceptance(seed=s=>s,focus=false,nested=false,foreignT
   await e(`globalThis.originalRow=${original};originalRow.focus();`);
   expect(await e('document.activeElement===originalRow')).toBe(true);
   await send('Input.insertText',{text:'Draft before activation'});
+  await e('originalRow.setSelectionRange(5,5)');
   if(focus)await e(`globalThis.hostAside=document.createElement(${JSON.stringify(foreignTag)});hostAside.textContent='Host';originalRow.before(hostAside);adoptionWork.created=0;`);
  }});}finally{streaming=false;}
 }
@@ -460,11 +462,41 @@ test('streamed list adoption keeps the original drafted input and creates zero r
 test('returning before adoption fails the same node and row count acceptance',async()=>{
  await refuses(rowAdoptionAcceptance,s=>once(s,'function adopt(parent,rows){','function adopt(parent,rows){return;'));
 },60000);
+test('a reordered viewport row keeps the early draft and caret in the focused input', async () => {
+ const rows = "document.querySelectorAll('[data-testid=adopt-row]')";
+ streaming = true;
+ try {
+  for (const host of [false,true]) for (const name of ['adopt-move','adopt-move-dev']) {
+   await page(name,480,async e => {
+    const check = async index => {
+     expect(await e(`[
+       ${rows}[${index}]===firstRow, hostInput.isConnected, hostInput.hasAttribute('data-k'),
+       document.activeElement===draft, draft.value, draft.selectionStart, draft.selectionEnd
+     ]`)).toEqual([true,true,false,true,'Early draft',3,3]);
+    };
+    await check(0);
+    await e("document.querySelector('[data-testid=move]').click()");
+    await fixtureReady({evaluate:e},name,`${rows}[2]===firstRow`);
+    await check(2);
+    expect(await e('viewportErrors')).toEqual([]);
+   },s=>s,{beforeActivate:async(e,send)=>{
+    await fixtureReady({evaluate:e},name,`${rows}.length===3`);
+    await e(`globalThis.firstRow=${rows}[0];
+      globalThis.hostInput=document.createElement('input');
+      firstRow.after(hostInput);
+      globalThis.draft=${host?'hostInput':'firstRow'};
+      draft.focus();`);
+    await send('Input.insertText',{text:'Early draft'});
+    await e('draft.setSelectionRange(3,3)');
+   }});
+  }
+ } finally {streaming=false;}
+},60000);
 test('initial ranges move zero rows and keep focus and unkeyed host children',async()=>{await rowAdoptionAcceptance(s=>s,true);},60000);
 test('moving adopted rows or collecting unkeyed children fails the same focus acceptance',async()=>{
  for(const seed of [
   s=>once(s,"parent.insertBefore(end,last?last.nextSibling:cursor);","parent.insertBefore(end,first||cursor);"),
-  s=>once(s,"if(!node.dataset.k)continue;",""),
+  s=>once(s,"if(key)old.set(","old.set("),
  ])await refuses(s=>rowAdoptionAcceptance(s,true),seed);
 },60000);
 

@@ -164,8 +164,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let session = self.session.as_mut().expect("displayed document");
             for c in session.drain_commands() {
                 match c.0.as_str() {
-                    "haptic" => prior.push(c),
-                    _ => allowed = false,
+                    "preventDefault" => allowed = false,
+                    _ => prior.push(c),
                 }
             }
             if !prior.is_empty() {

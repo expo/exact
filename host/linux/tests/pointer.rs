@@ -172,6 +172,15 @@ fn seeded_a_held_button_needs_the_same_id_until_release() {
     host.pointer_up(x, y).unwrap();
     host.frame().unwrap();
     assert_eq!(text(&host, "count"), "2");
+
+    host.touch_down(1, x, y);
+    for key in ["ArrowDown", "ArrowUp"] {
+        host.stroke(key, Default::default(), false).unwrap();
+        host.frame().unwrap();
+    }
+    host.touch_up(1).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "count"), "2");
 }
 
 #[test]
@@ -337,6 +346,19 @@ fn a_tap_that_drifts_inside_the_slop_still_presses_at_its_lift() {
         ("under;", "under")
     );
     assert!(!ringed(&host, "under"));
+}
+
+#[test]
+fn a_tap_cannot_press_a_button_that_scrolled_away() {
+    let mut host = boot();
+    let (x, y) = centre(&host, "row1");
+    host.touch_down(1, x, y);
+    host.wheel(x, y, 80.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(nested(&host), (0., 80.));
+    host.touch_up(1).unwrap();
+    assert_eq!(text(&host, "log"), "");
+    assert_eq!(host.focus(), None);
 }
 
 #[test]
@@ -1176,6 +1198,56 @@ fn windows_parent_can_cancel_a_popover_button_without_a_handler() {
             (Some(calls), visible)
         );
     }
+}
+
+#[test]
+fn windows_a_dialog_with_the_menu_role_opens_as_a_menu_and_as_a_modal() {
+    let mut host = windows_host(
+        r#"component App:
+  state picks = 0
+  action pick:
+    picks = picks + 1
+  action review:
+    showModal("menu")
+  view:
+    column:
+      button "Open" popovertarget="menu" testId="open"
+      button "Review" press=review testId="review"
+      text `Picked ${picks}` testId="picks"
+      dialog id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" testId="choice" height=44 press=pick popovertarget="menu" popovertargetaction="hide"
+        button "Toggle" role="menuitem" testId="toggle" height=44 popovertarget="menu"
+        button "Done" role="menuitem" testId="done" height=44 commandfor="menu" command="close"
+"#,
+    );
+    let [open, choice] = ["open", "choice"].map(|id| host.find(id).unwrap());
+    // Whether a press reaches the page and the choice.
+    let shown = |host: &Host| {
+        let controls = &host.presented().unwrap().controls;
+        [open, choice].map(|node| controls.iter().any(|c| c.node == node))
+    };
+    assert_eq!(shown(&host), [true, false]);
+    click_on(&mut host, "open");
+    assert_eq!(shown(&host), [true, true]);
+    click_on(&mut host, "done");
+    assert_eq!(shown(&host), [true, true]);
+    click_on(&mut host, "choice");
+    assert_eq!(text(&host, "picks"), "Picked 1");
+    assert_eq!(shown(&host), [true, false]);
+    click_on(&mut host, "review");
+    assert_eq!(shown(&host), [false, true]);
+    // A popover command leaves an open modal dialog.
+    click_on(&mut host, "choice");
+    assert_eq!(shown(&host), [false, true]);
+    assert_eq!(text(&host, "picks"), "Picked 2");
+    assert!(!host.stale());
+    host.press(host.find("toggle").unwrap()).unwrap();
+    assert!(
+        !host.stale(),
+        "a popover command on a modal changed the frame"
+    );
+    click_on(&mut host, "done");
+    assert_eq!(shown(&host), [true, false]);
 }
 
 #[test]

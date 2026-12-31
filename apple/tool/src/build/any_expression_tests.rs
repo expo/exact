@@ -66,9 +66,83 @@ fn seeded_the_setting_links_every_reader_that_an_expression_needs() {
         assert!(any.contains(marker), "{marker}");
         assert!(!own.contains(marker), "{marker}");
     }
-    // The style parser stays out of a release.
+    assert!(any.contains("update_lengths::parse"));
+    assert!(!own.contains("update_lengths::parse"));
+    // The full style parser stays out of a release.
     assert!(any.contains("lower: exact_core_eval::lower"));
     assert!(!any.contains("exact_core_link::"));
+}
+
+#[test]
+fn the_length_reader_trims_only_css_whitespace() {
+    let plan = app("count == 1");
+    let padding = plan
+        .bindings
+        .iter()
+        .find(|b| b.written && b.kind == exact_plan::BindingKind::Style)
+        .unwrap();
+    let accepts = |s: &str| {
+        exact_core_plan::update_lengths::parse(&plan, &padding, &exact_plan::Value::from(s))
+            .is_some()
+    };
+    assert!(accepts(
+        "\t\ncalc(\u{c}env( safe-area-inset-top\r) + 8px ) "
+    ));
+    for s in [
+        "\u{b}1px",
+        "env(safe-area-inset-top\u{b})",
+        "calc(\u{b}50% + 8px)",
+        "calc(50% + 8px\u{b} )",
+        "2rem\u{a0}",
+    ] {
+        assert!(!accepts(s), "{s:?}");
+    }
+}
+
+#[test]
+fn the_length_reader_matches_the_linker_for_each_edge_and_leaves_other_math_closed() {
+    let (_, record) = release(&app("count == 1"), true);
+    for (property, value, covered) in [
+        ("top", "env(safe-area-inset-top)", true),
+        ("padding-right", "env(safe-area-inset-right)", true),
+        (
+            "margin-bottom",
+            "calc(8px + env(safe-area-inset-bottom))",
+            true,
+        ),
+        ("left", "calc(env(safe-area-inset-left) - 1px)", true),
+        ("width", "calc(50% - 5px)", true),
+        ("max-height", "1.5rem", true),
+        ("padding-top", "2em", true),
+        ("margin-left", "-10%", true),
+        ("width", "calc(-50% - 10px)", true),
+        ("padding-top", "calc(-50% + 8px)", true),
+        ("padding-top", "calc(0% - 10px)", true),
+        ("padding-top", "calc(50% + 0px)", true),
+        ("padding-top", "calc(50% - 0px)", true),
+        ("padding-top", "calc(50% + -5px)", true),
+        ("padding-top", "calc(env(safe-area-inset-top) + 0px)", false),
+        ("top", "calc(0px + env(safe-area-inset-top))", false),
+        ("height", "calc(25vh + 8px)", false),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column {property}=\"{value}\":\n      text \"Today\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let row = plan
+            .bindings
+            .iter()
+            .find(|b| b.kind == exact_plan::BindingKind::Style && b.written)
+            .unwrap();
+        let literal = exact_core_plan::literal_value(&plan, &row).unwrap();
+        let read = exact_core_plan::update_lengths::parse(&plan, &row, &literal);
+        assert_eq!(read.is_some(), covered, "{source} {read:?}");
+        let mut missing = Vec::new();
+        record
+            .each_missing_style(&plan, |name, _| missing.push(name))
+            .unwrap();
+        assert_eq!(missing.is_empty(), covered, "{source} {missing:?}");
+    }
 }
 
 #[test]
@@ -90,7 +164,7 @@ fn a_record_leaves_out_instructions_whose_table_the_build_cannot_read() {
     let names = |plan| Reach::instructions(plan);
     let plain = names(&app("count == 1"));
     assert!(plain.is_sorted());
-    let absent = ["opcode.CallActionProp", "opcode.HasMoreResource"];
+    let absent = ["opcode.HasMoreResource"];
     for name in absent {
         assert!(!plain.contains(&name.to_owned()), "{name}");
     }
@@ -110,6 +184,22 @@ fn a_record_leaves_out_instructions_whose_table_the_build_cannot_read() {
         .map(|f| f.name())
         .collect();
     assert_eq!(calls, ["map", "filter", "querySelectorAll", "sharedFiles"]);
+}
+
+/// An update can share an action body where the build's plan has none.
+#[test]
+fn an_update_can_call_an_action_that_the_build_does_not_share() {
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let app = |steps: &str| {
+        contract::compile(&format!(
+            "component App:\n  state count = 1\n  action add:\n{steps}    count = count + 1\n  action more:\n    add()\n  view:\n    button \"More\" press=more\n"
+        ))
+        .unwrap()
+    };
+    let (links, record) = release(&app(""), true);
+    // The core that checks the kinds of an update also runs a direct call.
+    assert!(links.contains(exact_plan::code_links::KINDS));
+    assert_eq!(missing(&record, &app(&steps)), 0);
 }
 
 #[test]

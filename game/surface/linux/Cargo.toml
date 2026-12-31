@@ -10,7 +10,7 @@ exact-game-host.workspace = true
 exact-game-surface = { path = ".." }
 exact-gpu-device.workspace = true
 exact-gpu-manifest.workspace = true
-exact-gpu-surface = { path = "../../../gpu/surface" }
+exact-gpu-surface = { path = "../../../gpu/surface", features = ["text-cursor"] }
 exact-gpu-vulkan = { path = "../../../gpu/vulkan", features = ["readback-reuse"] }
 
 [target.'cfg(windows)'.dependencies]

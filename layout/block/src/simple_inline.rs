@@ -20,11 +20,11 @@ pub(super) fn zero_gutter_overflow(s: &BoxStyle) -> bool {
 }
 
 #[inline]
-fn reusable_child_style_ok(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
-    matches!(cs.position, Position::Static | Position::Relative)
+fn reusable_child_style_ok(cs: &BoxStyle, info: &NodeInfo<'_>, cold: &ColdContext<'_>) -> bool {
+    in_flow(cs)
         && plain_placement(cs)
         && cs.block.is_none()
-        && !info.has_text
+        && !cold.declines_text(info)
         && info.deps.nan_lengths == 0
         && matches!(
             cs.display,
@@ -60,7 +60,7 @@ fn simple_child<'a>(
     cold: &mut ColdContext<'_>,
 ) -> Option<Source<'a>> {
     let cs = info.style;
-    if !reusable_child_style_ok(cs, info)
+    if !reusable_child_style_ok(cs, info, cold)
         || cs.has_intrinsic_bounds(0)
         || cs.size[0].is_intrinsic_keyword() && (info.children.is_empty() || !cs.fits_content())
     {
@@ -173,15 +173,17 @@ fn try_answer_cold_block_inner(
     // A parent has asked `simple_child` of its child, and depends on what it depends on.
     let simple = || is_simple_block(tree, node, info);
     debug_assert!(depth == 0 || simple());
-    // A patched port can resume its own rows even when the parent kept an older placement.
-    if depth == 0 && !simple() || s.is_scroll_container() && cold.has_patched(node) {
+    // A patched port can resume the rows it saved even when the parent kept an older placement.
+    if depth == 0 && !simple()
+        || s.is_scroll_container() && cold.has_rows(node) && cold.has_patched(node)
+    {
         return None;
     }
     if s.is_scroll_container() && cold.keeps_rows(tree, (node, info), sp) {
         cold.mark_transient_decline();
         return None;
     }
-    let shrink_to_fit = s.position == Position::Static
+    let shrink_to_fit = in_flow(s)
         && sp.fixed[0].is_none()
         && sp.available[0] == Available::MaxContent
         && s.size[0].is_auto()
@@ -260,10 +262,10 @@ fn try_answer_cold_block_inner(
         kids.iter().filter(shown).count()
     };
     let (my_serial, keeps_run) = cold.start_run(ctx, (node, info), sp, &shown);
-    let mut can_bookmark = kids.len() > 1
-        && rec_obs
+    // A scrollport's only child can be the column holding all its rows.
+    let mut can_bookmark = rec_obs
         && !shrink_to_fit
-        && (super::resume::container(&metrics, s, sp, separate)
+        && (kids.len() > 1 && super::resume::container(&metrics, s, sp, separate)
             || super::resume::scroll_container(tree, node, &metrics, s, sp));
 
     let mut leading = sp.margin_strut;
@@ -305,7 +307,9 @@ fn try_answer_cold_block_inner(
     // The childless boxes in a row not found laid out. After two the caches are not asked for
     // the next: a width the box had before finds them all but the edited ones.
     let mut missed = 0u32;
-    let mut static_tops = Vec::new();
+    let contains = || s.contains_positioned(Position::Absolute);
+    // The absolute boxes to place in this box, or to leave to one around it.
+    let mut absolute = Vec::new();
 
     for &ch in kids {
         let cinfo = &tree.node_info(ch);
@@ -316,11 +320,15 @@ fn try_answer_cold_block_inner(
             continue;
         }
         if cs.position == Position::Absolute {
-            if cs.hypothetical_inline || s.position == Position::Static {
+            if cs.hypothetical_inline || abs::is_aligned(cs, contains()) {
                 return refuse(&placed, visible_kids, tree, cold);
             }
             let strut = if adjoins { Z } else { sum(pending) };
-            static_tops.push(cursor.saturate_to_unit() + strut);
+            absolute.push(OutOfFlow {
+                node: ch,
+                static_position: point(metrics.start.x, cursor.saturate_to_unit() + strut),
+                ..Default::default()
+            });
             can_bookmark = false;
             continue;
         }
@@ -380,12 +388,12 @@ fn try_answer_cold_block_inner(
             _ if chain.is_some() => chain.flatten(),
             Ok((id, _))
                 if prev.is_none() && simple_child(tree, ch, cinfo, cold).is_none()
-                    || !reusable_child_style_ok(cs, cinfo) =>
+                    || !reusable_child_style_ok(cs, cinfo, cold) =>
             {
                 ctx.arena.release(id);
                 None
             }
-            Ok((id, _)) => ctx.arena.read_child(id, cs).map(|child| (id, 0, child)),
+            Ok((id, _)) => (ctx.arena.read_open_child(id, cs)).map(|child| (id, 0, child)),
             Err(earlier) => match simple_child(tree, ch, cinfo, cold) {
                 Some(source) => {
                     let child = (ch, cinfo, source);
@@ -452,6 +460,11 @@ fn try_answer_cold_block_inner(
             offset,
         };
         place_child(ctx.arena, &mut placed, patching_list, child_idx, item);
+        if child.hands_up {
+            if (ctx.arena.take_handed_up(tree, item, &mut absolute)).is_none() {
+                return refuse(&placed, visible_kids, tree, cold);
+            }
+        }
         if let Some(port) = scroll_port {
             content.include_reachable(child.overflow, offset, port, [false, false]);
             let mut flow_m = m;
@@ -501,7 +514,12 @@ fn try_answer_cold_block_inner(
         }
     }
 
-    let total_kids = visible_kids + static_tops.len();
+    let contained = if !absolute.is_empty() && contains() {
+        absolute.len()
+    } else {
+        0
+    };
+    let total_kids = visible_kids + contained;
     let mut end_cursor = cursor;
     if (separate || metrics.measures_end_margin()) && !adjoins {
         end_cursor = end_cursor.add_unit(sum(pending));
@@ -530,19 +548,18 @@ fn try_answer_cold_block_inner(
             content.shift_block(shift);
             baselines.first = baselines.first.map(|y| y + shift);
             baselines.last = baselines.last.map(|y| y + shift);
-            for top in &mut static_tops {
-                *top = *top + shift;
+            for entry in &mut absolute {
+                entry.static_position.y = entry.static_position.y + shift;
             }
         }
     }
-    if !static_tops.is_empty() {
+    if contained != 0 {
         let abs_port = s.is_scroll_container().then(|| s.scrollport(size));
         let done = abs::place_simple_abs_children(
             (node, sp, s),
             size,
-            kids,
+            core::mem::take(&mut absolute),
             visible_kids,
-            (metrics.start.x, &static_tops),
             (my_serial, keeps_run),
             patching_list,
             &mut placed,
@@ -556,6 +573,11 @@ fn try_answer_cold_block_inner(
         if done.is_none() {
             return refuse(&placed, visible_kids, tree, cold);
         }
+    } else if !absolute.is_empty() && (tree.parent(node).is_none() || sp.layout_root) {
+        return refuse(&placed, visible_kids, tree, cold);
+    }
+    if patching_list && placed.len() > total_kids {
+        placed = placed.prefix(ctx.arena, total_kids);
     }
     let collapsing = !separate && !has_content && metrics.empty();
     let end_strut = if collapsing {
@@ -590,9 +612,15 @@ fn try_answer_cold_block_inner(
         bfc_block_offset: Some(sp.bfc_offset.map_or(resolved_leading, |p| p.y)),
         self_collapsing: collapsing,
         end_margin_strut: end_strut,
+        out_of_flow: absolute.into(),
         proof: metrics.block_proof(height),
         provisional: ctx.provisional,
-        ..Default::default()
+        // Without a default to drop.
+        index: 0,
+        key: Default::default(),
+        lines: None,
+        exclusions_out: None,
+        break_token: None,
     };
     let id = ctx.arena.insert_box(key, sp, info, frag);
     if rec_obs {
@@ -660,7 +688,7 @@ fn recorded_widths(
                 cold.leaf_memos,
             )?;
             (cm.used(0, lmin), cm.used(0, lmax))
-        } else if !cinfo.children.is_empty() || cs.display != Display::Block {
+        } else if !cinfo.children.is_empty() || cinfo.has_text || cs.display != Display::Block {
             let input = IntrinsicInput {
                 max_content_only: true,
                 ..intrinsic_sp.intrinsic_input(cinfo.epoch, HeightKnown::First)
@@ -778,7 +806,8 @@ fn refuse(
     None
 }
 
-/// Puts `item` at `slot`: over the previous list's entry when patching it, or else last.
+/// Puts `item` at `slot`: over the previous list's entry when patching one that is as long, or else
+/// last, in a chunk that the previous list does not share.
 #[inline]
 fn place_child(
     arena: &FragmentArena,
@@ -788,6 +817,11 @@ fn place_child(
     item: PlacedChild,
 ) {
     if !patching {
+        list.push_retained(arena, item);
+        return;
+    }
+    if slot >= list.len() {
+        *list = list.prefix(arena, list.len());
         list.push_retained(arena, item);
         return;
     }
@@ -808,7 +842,7 @@ fn solve_simple_child(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<(FragmentId, u64, ChildSummary)> {
-    if cinfo.children.is_empty() {
+    if cinfo.children.is_empty() && !cinfo.has_text {
         let solved = solve_childless((ch, cinfo, source), child_space, ctx, cold);
         if solved.is_some() {
             return solved;
@@ -838,7 +872,8 @@ fn solve_container(
 ) -> Option<(FragmentId, u64, ChildSummary)> {
     let (ch, cinfo) = child;
     let solved = match cinfo.style.display {
-        _ if cinfo.children.is_empty() => None,
+        // A text can hold boxes, which only its lines place.
+        _ if cinfo.children.is_empty() || cinfo.has_text => None,
         Display::Block
             if depth + 1 < cold.depth()
                 && !cold.is_declined(ch, || child_space.fixed[1].is_some()) =>
@@ -871,7 +906,7 @@ fn solve_container(
         _ => None,
     };
     let (cid, run) = cold.or_general(child, child_space, solved, depth, budget)?;
-    Some((cid, run, ctx.arena.read_child(cid, cinfo.style)?))
+    Some((cid, run, ctx.arena.read_open_child(cid, cinfo.style)?))
 }
 
 /// Sizes and publishes a leaf or an empty box, and returns its run.
@@ -947,5 +982,6 @@ fn solve_childless(
             child.proof,
         )
     };
+    cold.show_lines(ctx, (ch, cinfo), id, &mut child.overflow);
     Some((id, cold.alloc_serial(), child))
 }

@@ -42,6 +42,26 @@ fn content_as_tall_as_its_stretched_row_takes_from_the_other_rows() {
     assert_fresh(root, &[Edit::Style(4, sized(LengthValue::Auto, px(21.)))]);
 }
 
+/// Two sections that open and close: the row of the open one is `1fr`, the other's `0fr`. With the
+/// first closed the grid is 80 high, and with the second closed 40.
+#[test]
+fn rows_that_change_between_a_factor_of_0_and_1_size_the_grid_again() {
+    let rows = |factors: [f32; 2]| {
+        let mut s = style(Display::Grid);
+        s.grid.rows = factors.map(GridTrackSize::Fr).into();
+        s
+    };
+    let (first, second) = (rows([1., 0.]), rows([0., 1.]));
+    for (from, to) in [(&first, &second), (&second, &first)] {
+        let grid = root(from.clone(), &[40., 0.]);
+        let page = node(style(Display::Block), vec![grid]);
+        assert_fresh(
+            page,
+            &[Edit::Style(1, to.clone()), Edit::Style(1, from.clone())],
+        );
+    }
+}
+
 /// The new content is as wide as its column was, which had grown to that by its share. The columns
 /// are 120 and 200, then 160 each, as in Chromium and Firefox.
 #[test]

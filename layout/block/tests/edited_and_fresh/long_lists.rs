@@ -224,6 +224,59 @@ fn an_item_that_moves_above_a_long_list_overflows_it() {
     );
 }
 
+/// Two items of a long column change in one turn, and one grows by what the other shrinks. The
+/// column keeps its height, and an item between them still moves out of it with its content.
+#[test]
+fn an_item_moves_out_of_a_long_column_whose_height_stays() {
+    let of = |height| sized(LengthValue::Auto, px(height));
+    let row = |height| node(style(Display::Block), vec![node(of(height), vec![])]);
+    let around = |below| {
+        let content = node(of(0.), vec![node(of(below), vec![])]);
+        node(style(Display::Block), vec![node(of(20.), vec![]), content])
+    };
+    let mut raised = row(20.);
+    raised.0.margin[0] = px(-15.);
+    let small = || (0..16).map(|_| row(1.));
+    let start = |items: Vec<Node>| items.into_iter().chain(small()).collect();
+    let end = |items: Vec<Node>| small().chain(items).collect();
+    // The box with a height in each of the two items, and the first height before and after.
+    let cases: [(&str, Vec<Node>, [usize; 2], [f32; 2]); 3] = [
+        (
+            "below, an item that stays",
+            end(vec![row(20.), around(30.), row(40.)]),
+            [35, 41],
+            [20., 60.],
+        ),
+        (
+            "below, the item that grows",
+            end(vec![around(30.), row(40.)]),
+            [35, 39],
+            [20., 60.],
+        ),
+        (
+            "above, an item that stays",
+            start(vec![row(20.), raised, row(40.)]),
+            [3, 7],
+            [20., 5.],
+        ),
+    ];
+    for (name, items, [first, second], [from, to]) in cases {
+        let turn = |change| {
+            Edit::AtOnce(vec![
+                Edit::Style(first, of(from + change)),
+                Edit::Style(second, of(40. - change)),
+            ])
+        };
+        println!("{name}");
+        let list = node(flex(FlexDirection::Column), items);
+        // The first turn records the layout that the second one can keep.
+        assert_fresh(
+            node(style(Display::Block), vec![list]),
+            &[turn(1.), turn(to - from)],
+        );
+    }
+}
+
 /// A box that holds this many words, one on a line where it is 40 wide, and `below` them.
 fn words(s: BoxStyle, words: i32, below: Vec<Node>) -> Node {
     let first = text(style(Display::Block), words);
@@ -818,10 +871,10 @@ fn an_edit_shrinks_an_item_that_a_long_word_held_wider_than_its_line() {
     assert_fresh(block(vec![node(narrow, items)]), &edits);
 }
 
-/// A resize asks a block in a row for its content width, which reads all the boxes in it. The next
-/// resizes do not, until an edit in the block.
+/// The first layout asks a block in a row for its content width, which reads all the boxes in it.
+/// The resizes do not, also after an edit in the block.
 #[test]
-fn resizes_ask_a_block_in_a_row_for_its_width_once() {
+fn a_resize_does_not_ask_a_block_in_a_row_for_its_width() {
     let words = |n| text(style(Display::Block), n);
     let page = |width| BoxStyle {
         size: [px(width), LengthValue::Auto],
@@ -842,8 +895,40 @@ fn resizes_ask_a_block_in_a_row_for_its_width_once() {
         work
     };
     let (few, many) = (work(5), work(15));
-    for first in [1, 4] {
-        let [asks, keeps] = [first, first + 1].map(|n| many[n] - few[n]);
+    let asks = many[0] - few[0];
+    for resize in [1, 2, 4, 5] {
+        let keeps = many[resize] - few[resize];
         assert!(keeps * 4 < asks * 3, "{few:?} {many:?}");
     }
+}
+
+/// The titles of the lists in a scroll container have a negative margin, which keeps the general
+/// solver from going on behind an edited row. The fast path then lays out the rows, though an
+/// earlier edit ended in the container.
+#[test]
+fn edits_show_in_a_scroll_container_whose_rows_overlap() {
+    let mut port = sized(LengthValue::Percent(1.), LengthValue::Percent(1.));
+    port.overflow = [Overflow::Auto; 2];
+    port.position = Position::Absolute;
+    let title = || {
+        let mut title = flex(FlexDirection::Row);
+        title.margin = [px(32.), px(0.), px(-24.), px(0.)];
+        node(title, vec![text(style(Display::Block), 1)])
+    };
+    let list = || {
+        let mut list = padded(4.);
+        list.margin = [px(32.), px(0.), px(32.), px(0.)];
+        let held = node(
+            sized(px(40.), px(10.)),
+            vec![text(style(Display::Block), 1)],
+        );
+        node(list, vec![text(style(Display::Block), 2), held])
+    };
+    let rows = (0..8).flat_map(|_| [title(), list()]).collect();
+    let page = node(sized(px(100.), px(200.)), vec![node(port, rows)]);
+    // The third list begins at 16. Its last box keeps its size, whatever is in it.
+    let turn = |held, words| [Edit::Text(19, held), Edit::Text(17, words)];
+    let edits = [turn(3, 20), turn(2, 2), turn(5, 20), turn(1, 2)].concat();
+    assert_fresh(page.clone(), &edits);
+    assert_kept(&page, &edits);
 }

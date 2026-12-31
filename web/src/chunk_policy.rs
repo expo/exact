@@ -110,7 +110,8 @@ impl HeadSources {
         Ok(())
     }
 
-    /// Pictures of sources have `blob:` addresses. A policy without `img-src` already takes them.
+    /// Pictures of sources and pasted pictures have `blob:` addresses. A policy without `img-src`
+    /// already takes them.
     pub fn pictures(&mut self) {
         if let Some(values) = self.0.get_mut("img-src") {
             values.push("blob:".into());
@@ -181,7 +182,8 @@ pub(crate) fn reader_policies(
     };
     let mut workers = plan.facts.modules.workers;
     workers.own |= worker.is_some();
-    let rows = policies(documents, files, map, false, true, workers, head)?;
+    let wasm = plan.facts.links_wasm() || plan.facts.replies.reads();
+    let rows = policies(documents, files, map, false, wasm, workers, head)?;
     Ok((rows, worker))
 }
 

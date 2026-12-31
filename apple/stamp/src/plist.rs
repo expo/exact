@@ -134,6 +134,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "Frameworks",
     "assets",
     "haptics",
+    "preview.now",
+    "preview.json",
     "hello.plan",
     "hello.sites",
     "hello.selections",
@@ -147,6 +149,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "fixtures.json",
     "canvas-drawers.json",
     "ExactModules.json",
+    "ExactPhone.json",
     "app.ibc",
     "delivery.json",
     "delivery-assets.json",
@@ -158,7 +161,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "SC_Info",
 ];
 
-fn apfs_fold(s: &str) -> String {
+/// Compare bundle paths under canonical decomposition and case folding.
+pub fn apfs_fold(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
@@ -286,6 +290,7 @@ pub struct PlistOptions {
     pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
+    pub allows_arbitrary_loads_in_web_content: bool,
     pub local_network_usage: Option<String>,
     pub high_refresh: bool,
     pub game_mode: bool,
@@ -339,6 +344,37 @@ fn invalid_manifest(message: impl Into<String>) -> StampError {
 }
 
 impl PlistOptions {
+    pub fn for_host(
+        root: &std::path::Path,
+        manifest: &contract::Manifest,
+        plan: &Plan,
+        overrides: BundleOverrides<'_>,
+        executable: &str,
+        sdk: Option<SdkMetadata>,
+    ) -> Result<Self, StampError> {
+        let mut opts = options_from_manifest(manifest, overrides, executable, sdk)?
+            .with_handoff(manifest, plan.publishes_handoff())?
+            .with_languages(root, manifest)?
+            .with_accent(plan);
+        opts.multiple_scenes = supports_multiple_scenes(plan);
+        opts.app_fonts = collect_bundled_fonts(root, plan);
+        // A prebuilt host opens the location it reads. An app without routes has only the root.
+        opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
+        Ok(opts)
+    }
+
+    pub fn with_accent(mut self, plan: &Plan) -> Self {
+        self.app_accent = exact_core_link::app_accent(plan);
+        self.accent_follows_dial = exact_core_link::accent_follows_dial(plan);
+        self
+    }
+
+    pub fn with_module_link(mut self, manifest: &contract::Manifest) -> Self {
+        self.executable_name = sanitize_bundle_stem(&manifest.name);
+        self.url_schemes.clear();
+        self.with_url_schemes(manifest)
+    }
+
     pub fn with_handoff(
         mut self,
         manifest: &contract::Manifest,
@@ -385,6 +421,9 @@ impl PlistOptions {
             .as_bool()
             .unwrap_or(self.local_network_usage.is_some());
         self.allows_arbitrary_loads = ats["allowsArbitraryLoads"].as_bool().unwrap_or(false);
+        self.allows_arbitrary_loads_in_web_content = ats["allowsArbitraryLoadsInWebContent"]
+            .as_bool()
+            .unwrap_or(false);
         self.with_app_preferences(manifest)
             .with_url_schemes(manifest)
             .with_open_url_schemes(manifest)
@@ -537,17 +576,23 @@ impl XmlPlist {
 }
 
 /// Write the exceptions of `appTransportSecurity`, if the app sets any.
-pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) {
-    // The system ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
-    let key = match (arbitrary, local) {
-        (true, _) => "NSAllowsArbitraryLoads",
-        (_, true) => "NSAllowsLocalNetworking",
-        _ => return,
-    };
-    let _ = write!(
-        xml,
-        "<key>NSAppTransportSecurity</key><dict><key>{key}</key><true/></dict>"
-    );
+pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool, web: bool) {
+    if !(local || arbitrary || web) {
+        return;
+    }
+    xml.push_str("<key>NSAppTransportSecurity</key><dict>");
+    // Apple ignores NSAllowsArbitraryLoads if either narrower key is present.
+    if arbitrary {
+        xml.push_str("<key>NSAllowsArbitraryLoads</key><true/>");
+    } else {
+        if local {
+            xml.push_str("<key>NSAllowsLocalNetworking</key><true/>");
+        }
+        if web {
+            xml.push_str("<key>NSAllowsArbitraryLoadsInWebContent</key><true/>");
+        }
+    }
+    xml.push_str("</dict>");
 }
 
 /// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
@@ -712,6 +757,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         &mut w.0,
         opts.allows_local_networking,
         opts.allows_arbitrary_loads,
+        opts.allows_arbitrary_loads_in_web_content,
     );
     let local_network = "NSLocalNetworkUsageDescription";
     // A module's own purpose replaces the one for the app's requests.
@@ -795,6 +841,10 @@ fn keychain_groups(
 }
 
 impl Entitlements {
+    pub fn bundle_id(&self) -> &str {
+        self.application_identifier.trim_start_matches(APP_PREFIX)
+    }
+
     pub fn new(
         manifest: &contract::Manifest,
         identifier: &str,
@@ -843,9 +893,17 @@ impl Entitlements {
     /// The share extension uses the app group for text delivery.
     pub fn share_extension(&self, manifest: &contract::Manifest) -> Self {
         let widgets = self.widgets_group(manifest);
-        let groups = self.application_groups.iter();
-        let groups = groups.filter(|group| Some(*group) != widgets.as_ref());
-        self.extension(manifest, "share", groups.cloned().collect())
+        let id = self.bundle_id();
+        let share = share_group(id);
+        let bundle = format!("{id}.share");
+        let declared = declared_app_groups(manifest, Some(&bundle), true)
+            .filter(|group| *group != share && Some(*group) != widgets.as_deref());
+        let own = self
+            .application_groups
+            .contains(&share)
+            .then_some(share.clone());
+        let groups = own.into_iter().chain(declared.map(str::to_owned));
+        self.extension(manifest, "share", groups.collect())
     }
 
     fn widgets_group(&self, manifest: &contract::Manifest) -> Option<String> {
@@ -856,9 +914,39 @@ impl Entitlements {
     pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
         let own = self.widgets_group(manifest);
         let shared = |group: &&str| own.as_deref() == Some(*group);
-        let declared = declared_app_groups(manifest).filter(|group| !shared(group));
+        let id = self.bundle_id();
+        let bundle = format!("{id}.widgets");
+        let declared =
+            declared_app_groups(manifest, Some(&bundle), true).filter(|group| !shared(group));
         let groups = own.iter().cloned().chain(declared.map(str::to_owned));
         self.extension(manifest, "widgets", groups.collect())
+    }
+
+    pub fn compiled_extension(
+        &self,
+        manifest: &contract::Manifest,
+        id: &str,
+        sdk: SdkTarget,
+    ) -> Self {
+        let mut extension = Self::new(
+            &Default::default(),
+            id,
+            sdk,
+            self.get_task_allow,
+            false,
+            false,
+        );
+        extension.application_groups = declared_app_groups(manifest, Some(id), false)
+            .map(str::to_owned)
+            .collect();
+        extension
+    }
+
+    pub fn alarm_extension(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "widgets", Vec::new())
+        }
     }
 
     /// The watch app keeps its state in its own container.
@@ -866,6 +954,17 @@ impl Entitlements {
         Self {
             keychain_access_groups: Vec::new(),
             ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
+        }
+    }
+
+    /// The widgets in the watch app, which saves no values for them.
+    pub fn watch_widget_extension(&self, manifest: &contract::Manifest) -> Self {
+        let watch = self.watch_app(manifest);
+        let bundle = format!("{}.widgets", watch.bundle_id());
+        let groups = declared_app_groups(manifest, Some(&bundle), false).map(str::to_owned);
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..watch.extension(manifest, "widgets", groups.collect())
         }
     }
 
@@ -1076,10 +1175,11 @@ pub(crate) fn render_host_privacy_manifest(
             .or_default()
             .insert("C617.1".into());
     }
-    if grants
-        .iter()
-        .any(|g| g.starts_with("secret.") || g.starts_with("auth."))
-    {
+    if grants.iter().any(|g| {
+        g.starts_with("secret.")
+            || g.starts_with("auth.")
+            || *g == exact_module_schema::local::ALARMS
+    }) {
         merged
             .entry("NSPrivacyAccessedAPICategoryUserDefaults".into())
             .or_default()

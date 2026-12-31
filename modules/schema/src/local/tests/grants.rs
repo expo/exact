@@ -2,6 +2,64 @@
 
 use super::*;
 
+#[test]
+fn alarm_countdowns_require_the_apps_grant_and_a_user_gesture() {
+    let app = App::new();
+    let id = "local/alarms";
+    app.file("app.json", r#"{"packages":["local/alarms"]}"#);
+    for (path, source) in install::files("alarms").unwrap() {
+        app.file(&format!("modules/alarms/{path}"), &source);
+    }
+    let schema = load(&app.0, id, Target::Ios).unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+    assert!(!alarm_countdown(&app.0, builder.plan()).unwrap());
+    let ty = builder.primitive(exact_plan::TypeKind::String);
+    let source = builder.source("alarmReport", &[], ty);
+    builder.module(
+        source,
+        ("alarms", id),
+        "alarmReport",
+        false,
+        true,
+        "",
+        "",
+        "",
+    );
+    assert_eq!(schema.streams[0].name, "alarmReport");
+    assert_eq!(schema.operations.len(), 5);
+    for op in &schema.operations {
+        let gesture = matches!(
+            op.name.as_str(),
+            "requestAlarmPermission" | "scheduleAlarm" | "resumeAlarm"
+        );
+        assert_eq!(op.requires_user_activation, gesture);
+        assert_eq!(op.requires_foreground, gesture);
+    }
+    assert!(load(&app.0, id, Target::Macos).is_err());
+    let mut doc = serde_json::json!({"packages":[id],"grants":["device.midi"]});
+    let release = |doc: &Value| {
+        app.file("app.json", &doc.to_string());
+        release_for(&app.0, Target::Ios, "practice", &[id])
+    };
+    assert!(release(&doc).unwrap_err().contains("device.alarms"));
+    doc["grants"] = serde_json::json!(["device.alarms"]);
+    let key = "NSAlarmKitUsageDescription";
+    for blank in [Value::Null, "  ".into()] {
+        doc["apple"]["permissions"][key] = blank;
+        assert!(release(&doc).unwrap_err().contains(key));
+        assert!(alarm_countdown(&app.0, builder.plan())
+            .unwrap_err()
+            .contains(key));
+    }
+    doc["apple"]["permissions"][key] = "Ring when practice ends.".into();
+    let first = release(&doc).unwrap();
+    assert!(alarm_countdown(&app.0, builder.plan()).unwrap());
+    doc["apple"]["permissions"]["NSCameraUsageDescription"] = "Unrelated.".into();
+    assert_eq!(release(&doc).unwrap(), first);
+    doc["apple"]["permissions"][key] = "Ring after a break.".into();
+    assert_ne!(release(&doc).unwrap(), first);
+}
+
 const RECORDING: &str = "geolocation.background-updates";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 const BOTH: &str = "geolocation\n  requires geolocation.background-updates";
@@ -897,6 +955,14 @@ fn remote_notification_is_fixed_in_the_signed_app() {
         .contains("remote-notification"));
     assert_ne!(plain.delivery_capabilities(), sync.delivery_capabilities());
     sync.check(&plain).unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(exact_plan::Plan::default());
+    let body = builder.code(exact_plan::asm::Asm::new());
+    let action = builder.action("receive", &[], &[], body);
+    builder.module_event(("", NOTIFICATIONS), PUSH_MESSAGE, action, "wake", 1, 25_000);
+    let wake = inspect(&app.0, builder.plan(), Target::Ios).unwrap();
+    assert!(sync.check(&wake).unwrap_err().contains(PUSH_MESSAGE));
+    assert_ne!(sync.delivery_capabilities(), wake.delivery_capabilities());
+    wake.check(&sync).unwrap();
 }
 
 #[test]
@@ -940,4 +1006,106 @@ fn live_watch_pulse_needs_its_own_companion_even_without_grants() {
     watch["sync"] = serde_json::json!({"state":["saved"]});
     assert!(record(watch).unwrap_err().contains("watch.sync"));
     assert!(record(Value::Null).unwrap_err().contains("watch.source"));
+}
+
+#[test]
+fn face_tracking_requires_an_ios_camera_purpose() {
+    let app = App::new();
+    let id = "local/face-tracking";
+    for (path, source) in install::files("face-tracking").unwrap() {
+        app.file(&format!("modules/face-tracking/{path}"), &source);
+    }
+    let mut doc = serde_json::json!({"packages":[id],"grants":[]});
+    let record = || release_for(&app.0, Target::Ios, "avatar", &[id]);
+    app.file("app.json", &doc.to_string());
+    let error = record().unwrap_err();
+    assert!(error.contains("Add media.camera to app.json"), "{error}");
+    doc["grants"] = serde_json::json!(["media.camera"]);
+    app.file("app.json", &doc.to_string());
+    assert!(record().unwrap_err().contains("NSCameraUsageDescription"));
+    doc["apple"] =
+        serde_json::json!({"permissions":{"NSCameraUsageDescription":"Animate your avatar."}});
+    app.file("app.json", &doc.to_string());
+    record().unwrap();
+    let schema = load(&app.0, id, Target::Ios).unwrap();
+    let start = &schema.operations[0];
+    assert!(start.requires_user_activation && start.requires_foreground);
+    for target in [
+        Target::Macos,
+        Target::Android,
+        Target::Web,
+        Target::Linux,
+        Target::Windows,
+        Target::Tvos,
+    ] {
+        let error = load(&app.0, id, target).unwrap_err();
+        assert!(error.contains("startFaceTracking"), "{target:?}: {error}");
+    }
+}
+
+#[test]
+fn sharing_a_group_keeps_the_app_receipt_and_the_other_grants_private() {
+    let app = App::new();
+    let id = "org.example.editor";
+    let provider = "local/scanner";
+    let widget = "org.example.editor.widgets";
+    let group = "group:group.example.editor/";
+    app.file(
+        "modules/scanner/module.contract",
+        &format!("module:\n  requires {group}\n  requires device.midi\n  async save() -> bool\n"),
+    );
+    let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+    let ty = builder.primitive(exact_plan::TypeKind::Bool);
+    let source = builder.source("save", &[], ty);
+    builder.module(
+        source,
+        ("scanner", provider),
+        "save",
+        true,
+        false,
+        "",
+        "",
+        "",
+    );
+    let mut bundles = IosBundles {
+        app_id: id.into(),
+        extensions: BTreeSet::from([widget.into()]),
+        requirements: vec![],
+    };
+    let mut prior = None;
+    for extensions in [vec![], vec![widget]] {
+        let doc = serde_json::json!({
+            "app":{"id":id}, "packages":[provider], "grants":[group, "device.midi"],
+            "host":{"ios":{"appGroups":[{
+                "id":"group.example.editor","module":provider,"extensions":extensions
+            }]}}
+        });
+        app.file("app.json", &doc.to_string());
+        let receipt = release_with_bundles(
+            &app.0,
+            builder.plan(),
+            Target::Ios,
+            vec![],
+            Some(&mut bundles),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(receipt.surface.artifact_id, id);
+        assert_eq!(receipt.grants.len(), 2);
+        assert_eq!(
+            receipt,
+            release_for(&app.0, Target::Ios, id, &[provider]).unwrap()
+        );
+        assert_eq!(&receipt, prior.get_or_insert_with(|| receipt.clone()));
+        let row = bundles
+            .requirements
+            .iter()
+            .find(|r| r.artifact_id == widget)
+            .unwrap();
+        let only_group = extensions
+            .iter()
+            .map(|_| GrantSpec::Capability { name: group.into() })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(row.grants, only_group);
+    }
 }

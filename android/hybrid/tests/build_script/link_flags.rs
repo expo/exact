@@ -98,6 +98,16 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "0",
             "--cfg exact_app_download --cfg exact_app_http --cfg exact_local_calls",
         ),
+        // `app.ts` calls a function of app.rs directly; without `app.ts` nothing does.
+        (
+            "ts rust direct",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_direct --cfg exact_app_library",
+        ),
+        ("rust direct", "0", "0", "0", "0", "--cfg exact_app_library"),
     ] {
         let has = |part| if code.contains(part) { "1" } else { "0" };
         let output = std::process::Command::new("/bin/sh")
@@ -107,6 +117,7 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
                 ("has_ibc", has("ts")),
                 ("has_app_code", has("rust")),
                 ("app_code_dev", has("dev")),
+                ("has_app_direct", has("direct")),
                 ("has_app_http", http),
                 ("has_app_upload", upload),
                 ("has_app_download", download),

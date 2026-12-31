@@ -3,10 +3,12 @@
 use super::*;
 use crate::test_driver::{self, messages, CompileMode, SuitePlan, TestResult};
 use crate::Carrying;
-use contract_syntax::TestDecl;
+use contract::PortCompiled;
+use contract_syntax::{Step, TestDecl};
 use std::collections::{BTreeMap, BTreeSet};
 
 const ENDING: &str = ".test.contract";
+const COLLECTION: &str = "a collection belongs to an app. Test this file through the app's tests";
 
 /// The files to run, each once. A folder stands for every test file below it, in name
 /// order, and is refused if it has none.
@@ -73,10 +75,15 @@ struct TestFile {
 impl TestFile {
     // The file is read and classified before any app is looked for, so a
     // named file that is missing, does not parse or has a root that takes
-    // props is refused for itself, app or none. A file that declares a
-    // component is run standalone: its first component is the root, and
-    // the session compiles the file itself.
-    fn read(request: &Request, name: PathBuf) -> Result<Self, Diagnostic> {
+    // props is refused for itself, app or none. `app.contract` stands for
+    // its app. Any other file that declares a component is run standalone:
+    // its first component is the root, and the session compiles the file
+    // itself.
+    fn read(
+        request: &Request,
+        name: PathBuf,
+        platform: Option<&'static str>,
+    ) -> Result<Self, Diagnostic> {
         let path = request.cwd.join(&name);
         let text = std::fs::read_to_string(&path).map_err(|e| refused(&name, &e.to_string()));
         let component = match &text {
@@ -86,7 +93,8 @@ impl TestFile {
             })?,
             Err(why) if request.target.is_some() => return Err(why.clone()),
             Err(_) => None,
-        };
+        }
+        .filter(|_| path.file_name() != Some("app.contract".as_ref()));
         let fixtures = path.parent().unwrap_or(&request.cwd).to_owned();
         let holds_app = |folder: &&Path| folder.join("app.contract").is_file();
         let app = match &component {
@@ -103,10 +111,15 @@ impl TestFile {
             })?,
         };
         let text = text?;
-        let tests = contract::app_tests(&text, &test_driver::entry(&app))
+        let runs_as = CompileMode::authored(platform.or(request.host)).runs_as();
+        let tests = contract::app_tests(&text, &test_driver::entry(&app), runs_as)
             .map_err(|why| refused(&name, &why.to_string()))?;
         if tests.is_empty() {
             return Err(refused(&name, "declare at least one test"));
+        }
+        let collects = |file: contract_syntax::File| !file.collections().is_empty();
+        if component.is_some() && contract_syntax::parse(&text).is_ok_and(collects) {
+            return Err(refused(&name, COLLECTION));
         }
         Ok(Self {
             name,
@@ -171,6 +184,10 @@ impl Builds {
                 Err(error) => {
                     findings.push(compile_finding(cwd, &file.app, error));
                     None
+                }
+                // A component that this file uses has the collection.
+                Ok(PortCompiled::Collection(_)) if file.component.is_some() => {
+                    return Err(refused(&file.name, COLLECTION));
                 }
                 Ok(compiled) => {
                     admitted = file.admit(mode, Some(test_driver::test_plan(&compiled)));
@@ -265,6 +282,7 @@ fn hosted(
         let cases: Vec<_> = cases.collect();
         let rows: Vec<_> = match driver {
             Driver::Web(publish) => web_test::run(publish, &file.app, &cases, findings).collect(),
+            Driver::Windows(publish) => windows_test::run(publish, &file.app, &cases, findings),
             Driver::Ios(launch) => ios_test::run(launch, &file.app, &cases, findings),
         };
         let mut results = rows.into_iter();
@@ -363,7 +381,7 @@ fn run_on(
     platform: Option<&'static str>,
 ) -> (Vec<Value>, String, Vec<Diagnostic>) {
     let read = |(name, listed): (PathBuf, Result<(), Diagnostic>)| {
-        let file = listed.and_then(|()| TestFile::read(request, name.clone()));
+        let file = listed.and_then(|()| TestFile::read(request, name.clone(), platform));
         (name, file)
     };
     let files: Vec<_> = named(request).into_iter().map(read).collect();
@@ -546,6 +564,19 @@ fn report(
             "file": name, "name": test.name, "failures": failures, "injected": hits,
             "carrier_asks": result.carrier_asks, "inputs": inputs, "checkpoint": result.checkpoint,
         });
+        let mut skipped = Vec::new();
+        for block in &test.skipped {
+            if let Step::On { hosts, steps, .. } = block {
+                skipped.extend(
+                    steps
+                        .iter()
+                        .map(|s| json!({"line": s.span().line, "on": hosts})),
+                );
+            }
+        }
+        if !skipped.is_empty() {
+            row["skipped"] = json!(skipped);
+        }
         if !result.held_sends.is_empty() {
             row["held_sends"] = json!(result.held_sends);
         }
@@ -610,10 +641,44 @@ mod tests {
     }
 
     #[test]
+    fn windows_rejects_an_unsupported_step_before_publishing_the_app() {
+        let suite = r#"test "tree"
+  tap "meter"
+  expect tree has "meter"
+"#;
+        let dir = folder(&[("app.contract", APP), ("app.test.contract", suite)]);
+        let mut command = request(dir.path(), &[]);
+        command.host = Some("windows");
+        let result = windows_test(&command, |_, _| panic!("published an unsupported case"));
+        assert_eq!(places(&result), [("app.test.contract", 3)]);
+        assert!(result.result["tests"][0]["unknown"].is_string());
+    }
+
+    /// The host that a command names chooses the steps, as `--target` does.
+    #[test]
+    fn a_named_host_runs_the_steps_of_its_own_blocks() {
+        let suite = "on ios\n  size 390x844\ntest \"greets\"\n  on windows\n    tap \"title\"\n  \
+            on web\n    back\n  expect text \"title\" == \"Hello\"\n";
+        let dir = folder(&[("app.contract", APP), ("app.test.contract", suite)]);
+        for (host, lines) in [
+            (None, [7, 8]),
+            (Some("web"), [7, 8]),
+            (Some("ios"), [2, 8]),
+            (Some("windows"), [5, 8]),
+        ] {
+            let mut command = request(dir.path(), &[]);
+            command.host = host;
+            let file = TestFile::read(&command, "app.test.contract".into(), None).unwrap();
+            let ran = file.tests[0].steps.iter().map(|step| step.span().line);
+            assert_eq!(ran.collect::<Vec<_>>(), lines, "{host:?}");
+        }
+    }
+
+    #[test]
     fn live_failures_show_the_inputs_once_without_a_checkpoint() {
         let dir = folder(&[("app.contract", APP), ("app.test.contract", GOOD)]);
         let request = request(dir.path(), &[]);
-        let file = TestFile::read(&request, "app.test.contract".into()).unwrap();
+        let file = TestFile::read(&request, "app.test.contract".into(), None).unwrap();
         let mut result = TestResult::default();
         let at = file.tests[0].span;
         result.failures.push((at, "title differs".into()));
@@ -705,7 +770,7 @@ mod tests {
         };
         let request = request(dir.path(), &[]);
         let built = ["a.test.contract", "tests/b.test.contract"].map(|name| {
-            let file = TestFile::read(&request, name.into()).unwrap();
+            let file = TestFile::read(&request, name.into(), None).unwrap();
             let build = builds.of(dir.path(), &file, &mut vec![]).unwrap().unwrap();
             std::ptr::from_ref(build)
         });
@@ -736,7 +801,6 @@ mod tests {
     fn the_files_of_an_app_that_cannot_start_print_its_reasons_once() {
         let build = AppBuilder {
             typescript: |_| Err("first reason\nsecond reason".into()),
-            rust: |_, _| Ok(None),
             web: |_, _, _| false,
         };
         let app = "component App\n  resource said = words() as shape string\n  view\n    text said testId=\"title\"\n";

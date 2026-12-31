@@ -74,8 +74,9 @@ pub enum ContentHeight {
     #[default]
     Unread,
     /// It measured the child with an unconstrained block axis, for a child without its own size.
-    /// The recorded layout also answers that for a leaf. For a box with children the pass notes
-    /// the layout that does (`ColdContext::note_measured`).
+    /// The recorded layout also answers that for a leaf that a host measures. For a box with
+    /// children the pass notes the layout that does (`ColdContext::note_measured`), and a text in
+    /// lines has it in its cache.
     Asked,
     /// As `Asked`, and the pass kept another layout of a box without children for that answer
     /// (`ColdContext::keep_layout`).
@@ -103,6 +104,9 @@ pub struct ColdObs {
     pub ineligible: bool,
     /// How the parent read the height of the child's content.
     pub content_height: ContentHeight,
+    /// Whether the parent measured the content before it had a height, so that a percentage of
+    /// that height counted as `auto`.
+    pub content_before_height: bool,
     /// Intrinsic widths used to size the child along the main axis of a row
     /// or the cross axis of a column.
     pub intrinsic_sizes: Option<MinMaxSizes>,
@@ -110,13 +114,19 @@ pub struct ColdObs {
     /// lower bound for min-content that a max-content-only question answers.
     pub max_content_only: bool,
     /// The parent read only that the widths allow the one it gave the child: `intrinsic_sizes`
-    /// has the most the minimum and the least the maximum can be for that.
+    /// has the most the minimum and the least the maximum can be for that. For an `ineligible`
+    /// record of a flex container, see `left_to_edit`.
     pub allows: bool,
     /// Set for a record that holds its fragment while a resize waits to be recorded.
     pub held: bool,
 }
 
 impl ColdObs {
+    /// Whether the record lacks something only because a resize left that to the run of an edit.
+    pub(crate) fn left_to_edit(&self) -> bool {
+        self.ineligible && self.allows && self.parent_solver == Solver::Flex
+    }
+
     /// Takes the record, and leaves one in its place that names no run and holds nothing.
     pub(crate) fn take_written(&mut self) -> Self {
         let rec = *self;
@@ -430,6 +440,14 @@ impl<'a> ColdContext<'a> {
         self.general.is_some() && !self.general_held
     }
 
+    /// Whether `child` holds a text that no host measures, which only the general solver breaks
+    /// into lines, and this run cannot ask it. Without the job's own shaper that solver waits for
+    /// lines, which a run on the fast paths does not.
+    #[inline(always)]
+    pub fn declines_text(&self, child: &NodeInfo<'_>) -> bool {
+        child.has_text && !(self.asks_generally() && self.state.shaper.is_some())
+    }
+
     /// `solved`, or the general solver's layout of a child that this run's solvers decline,
     /// `used` levels below the start of the run.
     #[inline]
@@ -714,6 +732,12 @@ impl<'a> ColdContext<'a> {
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
+    /// Whether the rows of `node` are saved, for the general solver to go on from.
+    #[inline]
+    pub fn has_rows(&self, node: NodeKey) -> bool {
+        self.state.bookmarks.get(&node).is_some()
+    }
+
     /// Whether the general solver places the rows of a long scrolled list as they are.
     pub fn keeps_rows(
         &self,
@@ -788,7 +812,6 @@ impl<'a> ColdContext<'a> {
     }
 
     /// Roll back recorded cold observations to `mark` after a solver declines.
-    #[inline]
     pub fn truncate_obs(&mut self, mark: (usize, usize, usize, usize)) {
         if let Some(s) = self.obs_mut() {
             s.records.truncate(mark.0);
@@ -840,6 +863,11 @@ impl<'a> ColdContext<'a> {
     /// Record one child answer observed during a `TX` cold-inline pass.
     #[inline]
     pub fn record_obs(&mut self, obs: ColdObs) {
+        debug_assert!(
+            !obs.left_to_edit() || self.resizes(),
+            "only a resize leaves a record to an edit: {:?}",
+            obs.child
+        );
         if let Some(s) = self.obs_mut() {
             s.records.push(obs);
         }
@@ -881,7 +909,6 @@ impl<'a> ColdContext<'a> {
     /// The serial of the run that made `node`'s `prev`, or `None` when no observation of
     /// that run is applied, or a later run has replaced them: `prev` can be an older answer
     /// that a parent found again.
-    #[inline]
     pub fn prev_serial(&self, node: NodeKey) -> Option<u64> {
         let root = node == self.root;
         if self.records_anew() || root && self.measures {
@@ -934,6 +961,30 @@ impl<'a> ColdContext<'a> {
                     || asked(|q, _| matches!(q, ObservedEntry::Box(CacheKind::Measure, ..))))
                 && widths()
         })
+    }
+
+    /// Whether the record of `node`, changed in `epoch`, shows that its least content width was under
+    /// `width` in the last layout of its parent. With and without a height it can have two. A width
+    /// asked in `epoch` has replaced those. One from a turn in between is as wide: another width
+    /// would have laid out the parent. A limit is from a layout of the parent.
+    pub fn was_narrower(&self, node: NodeKey, epoch: Epoch, width: LayoutUnit) -> bool {
+        let Some(observed) = self.state.written(node) else {
+            return false;
+        };
+        let mut shown = false;
+        for question in observed.questions.iter() {
+            let (a, replaces) = match question {
+                ObservedEntry::Intrinsic(_, a) => (a, a.input().epoch == epoch),
+                ObservedEntry::Allows(_, a) => (a, false),
+                ObservedEntry::Box(..) => continue,
+            };
+            let least = !a.input().max_content_only;
+            if replaces || least && a.sizes.min_content >= width {
+                return false;
+            }
+            shown |= least;
+        }
+        shown
     }
 
     /// Whether the record of `node` shows that its parent read the height of its content.
@@ -1050,7 +1101,7 @@ impl<'a> ColdContext<'a> {
     /// per-job override.
     #[inline(always)]
     pub fn has_builtin_leaf(&self) -> bool {
-        self.registry.is_default() && self.registry.has_leaf_factory()
+        self.registry.is_default(self.state) && self.registry.has_leaf_factory()
     }
 
     /// Ask `solver` to answer `kind` synchronously via its cold inline fast path,
@@ -1113,7 +1164,7 @@ fn can_memo_decline(kind: &QuestionKind) -> bool {
 
 #[inline(always)]
 fn check_builtin(registry: &SolverRegistry, state: &mut JobState, solver: Solver) -> bool {
-    if !registry.is_default() {
+    if !registry.is_default(state) {
         return false;
     }
     let Some(slot) = Work::pool_slot(solver) else {
@@ -1158,8 +1209,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                         && !self.state.deferred.edits.alternate()
                         && work.stack.is_empty()
                         && self.tree.parent(q.node).is_some();
-                    !(edited || self.state.patched_live.contains_key(&q.node))
-                        || !self.leaves_gaps(q.node)
+                    !(edited && self.state.txn.over_gap == Some(q.node))
+                        && (!(edited || self.state.patched_live.contains_key(&q.node))
+                            || !self.leaves_gaps(q.node))
                 }
                 _ => false,
             };
@@ -1369,7 +1421,8 @@ impl<T: LayoutTree> Asking<'_, T> {
         kind: QuestionKind,
         budget: &mut Budget,
     ) -> Option<Result<(), LayoutRefusal>> {
-        if !self.registry.is_default() || budget.remaining <= 1 {
+        if !self.registry.is_default(self.state) || budget.remaining <= 1 {
+            self.state.any_general = true;
             return None;
         }
         let top = w.stack.last()?;

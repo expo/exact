@@ -92,6 +92,47 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
     }, [], files, engine);
 }
 
+const referring = `component App:
+  state said = ""
+  action say(what: string):
+    said = what
+  action open:
+    showModal("panel")
+  view:
+    column:
+      text said testId="said"
+      button "Open" press=open
+      dialog id="panel" aria-labelledby="first-name":
+        Title(name="first")
+        Title(name="second")
+        column id="menu" popover="auto":
+          text "Menu"
+        Item(label="Save", press=say("save"))
+        Item(label="Apply", press=say("apply"))
+        Item(label="More", menu="menu", press=say("more"))
+component Title(name: string):
+  view:
+    column:
+      text name id=\`\${name}-name\`
+component Item(label: string, menu: string = "", press: action()):
+  view:
+    column:
+      button press=press popovertarget=menu appearance="none":
+        text label
+`;
+// The calls that name no menu share a body, and so do the titles, whose ids the dialog reads.
+published('a dialog finds the ids in the bodies that its calls share', 'referring', referring, '/', async page => {
+  await press(page, 'Open');
+  await page.getByRole('dialog', {name: 'first', exact: true}).waitFor();
+  const targets = () => page.locator('dialog button').evaluateAll(all => all.map(b => b.popoverTargetElement?.id));
+  expect(await targets()).toEqual([undefined, undefined, 'menu']);
+  for (const name of ['Save', 'Apply', 'More']) {
+    await press(page, name);
+    expect(await text(page, 'said')).toBe(name.toLowerCase());
+    expect(await page.locator('[popover]:popover-open').count()).toBe(name === 'More' ? 1 : 0);
+  }
+}, [], {'app.json': JSON.stringify({...hello, web_mounted_references: true})});
+
 const opens = (action, body) => `component App:
   action ${action}:
     showModal("panel")
@@ -119,22 +160,25 @@ const selects = `component App:
 `;
 
 // Opens a page whose `#a` and `#b` each hold the app, and gives the second one to `check`.
-async function mounted({site}, {shadow, fragment}, check) {
-  const html = fragment ? readFileSync(join(site, 'index.html'), 'utf8') : '';
-  const body = fragment ? `<div id="a"></div><div id="b"><div id="part"><template shadowrootmode="open">${html}</template></div></div>`
+// With `alone` the app is the page.
+async function mounted({site}, {shadow, fragment, alone}, check) {
+  const html = fragment || alone ? readFileSync(join(site, 'index.html'), 'utf8') : '';
+  const body = alone ? html : fragment ? `<div id="a"></div><div id="b"><div id="part"><template shadowrootmode="open">${html}</template></div></div>`
     : `<div id="a"></div><div id="b"></div><script type="module">
       import {mount} from '/index.js';
       for (const host of [a, b]) mount(host, {shadow: ${shadow}});
     </script>`;
-  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
-    new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
-      : new Response('<!doctype html>' + body, {headers: {'content-type': 'text/html'}})});
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
+    const {pathname} = new URL(request.url);
+    return pathname === '/' ? new Response('<!doctype html>' + body, {headers: {'content-type': 'text/html'}})
+      : new Response(Bun.file(join(site, pathname)));
+  }});
   const page = await newPage(), errors = [];
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error.message));
   try {
     await page.goto(server.url.href);
-    await check(page.locator('#b'), page);
+    await check(page.locator(alone ? 'body' : '#b'), page);
     expect(errors).toEqual([]);
   } finally {
     await page.context().close();
@@ -190,5 +234,133 @@ for (const [name, flags, mode] of [
     await said('Readable');
     await second.getByLabel('Field').press('Enter');
     await page.waitForFunction(() => document.activeElement === document.body);
+  });
+}, 120000);
+
+const reads = `component App:
+  state said = ""
+  state items = ["a", "b", "c"]
+  action focused(e: FocusEvent):
+    said = \`focus \${e.target} from \${e.relatedTarget ?? "none"}\`
+  action typed(key: string, e: KeyboardEvent):
+    said = \`key \${e.target}\`
+  action pressed(e: MouseEvent):
+    said = \`press \${e.target}\`
+  action down(e: PointerEvent):
+    said = \`down \${e.target}\`
+  action find:
+    said = \`found \${querySelectorAll("[data-kind~=\\"field\\"]").join(",")}\`
+  action settled(e: SnapEvent):
+    said = \`snap \${e.snapTargetInline?.id ?? "none"}\`
+  action shaped(bw: number, bh: number, pw: number, ph: number):
+    items = items
+  action released(x: number, y: number, scale: number, vx: number, vy: number, vscale: number):
+    said = \`photo \${x > 0 ? "moved" : "still"}\`
+  action drop(item: string, before: string?, e: ReorderEvent):
+    said = \`\${item} before \${before ?? "end"} in \${e.from} and \${e.to}\`
+  view:
+    column:
+      text said testId="said"
+      column focusin=focused:
+        input id="field" aria-label="Field" value="" keydown=typed data-kind="field"
+        input id="other" aria-label="Other" value=""
+      button "Press" id="press" press=pressed
+      box id="pad" aria-label="Pad" role="group" width=40 height=20 pointerdown=down
+      button "Find" press=find
+      for name in ["x", "y"] key=name:
+        column:
+          button name id="row" press=pressed
+          box id="spot" aria-label=\`Spot \${name}\` role="group" width=40 height=20 pointerdown=down
+      scroll testId="shelf" width=200 height=40 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled:
+        row:
+          box id="one" width=200 height=30 flex-shrink=0 scroll-snap-align="start"
+          box id="two" width=200 height=30 flex-shrink=0 scroll-snap-align="start"
+      column overflow="hidden" width=100 height=60:
+        column id="photo" width="100%" height="100%" translate="0px 0px" scale=1:
+          column transformDragFor="photo" transformgeometry=shaped transformrelease=released testId="handle" width="100%" height="100%":
+            text "Photo"
+      list id="order" virtualized=true reorderdrop=drop height=120:
+        for i in items key=i:
+          row height=40:
+            box reorderFor="order" width=40 height=40 touch-action="none" aria-label=i
+            text i
+`;
+for (const [name, flags, mode] of [
+  ['an embed in a shadow root', ['--embed'], {shadow: true}],
+  ['an embed without one', ['--embed'], {shadow: false}],
+  ['a page of its own', [], {alone: true}],
+]) test(`an app reads the ids that it wrote in ${name}`, async () => {
+  place('reads', files);
+  await mounted(publish('reads', reads, ...flags), mode, async (second, page) => {
+    const said = second.getByTestId('said'), heard = [];
+    // Keeps what the app says next.
+    const hear = async act => {
+      const before = await said.textContent();
+      await act();
+      await said.filter({hasNotText: before || /^$/}).waitFor();
+      heard.push(await said.textContent());
+    };
+    await hear(() => second.getByLabel('Other').focus());
+    await hear(() => second.getByLabel('Field').focus());
+    await hear(() => page.keyboard.press('a'));
+    await hear(() => second.getByRole('button', {name: 'Press'}).click());
+    await hear(() => second.getByLabel('Pad').click());
+    await hear(() => second.getByRole('button', {name: 'Find'}).click());
+    await hear(() => second.getByRole('button', {name: 'y'}).click());
+    await hear(() => second.getByLabel('Spot y').click());
+    await hear(() => second.getByTestId('shelf').evaluate(node => node.scrollTo(200, 0)));
+    await second.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+    await second.getByTestId('handle').hover();
+    const from = await second.getByTestId('handle').boundingBox();
+    await page.mouse.down();
+    await page.mouse.move(from.x + 80, from.y + 30, {steps: 6});
+    await hear(() => page.mouse.up());
+    await second.getByLabel('c', {exact: true}).hover();
+    const to = await second.getByLabel('a', {exact: true}).boundingBox();
+    await page.mouse.down();
+    await page.mouse.move(to.x + 4, to.y + 2, {steps: 12});
+    await hear(() => page.mouse.up());
+    expect(heard).toEqual(['focus other from none', 'focus field from other', 'key field', 'press press',
+      'down pad', 'found field', 'press row', 'down spot', 'snap two', 'photo moved', 'c before a in order and order']);
+  });
+}, 120000);
+
+// A click in the reader gives a caret, and a drag gives a range. The preview reports each selection.
+const sources = `component App:
+  state said = ""
+  state draft = "plain words"
+  action pick(s: Selection):
+    said = \`\${s.start}/\${s.end} \${s.text}\`
+  action change:
+    draft = "other source"
+  view:
+    column user-select="text":
+      text said testId="said" height=20
+      button "Change" press=change
+      text "some words" testId="reader" align-self="flex-start" selectionchange=pick data-markdown-source-selection="true"
+      column data-markdown-source=draft selectionchange=pick:
+        text "plain words" testId="preview"
+`;
+for (const [name, flags, mode] of [
+  ['an embed in a shadow root', ['--embed'], {shadow: true}],
+  ['an embed without one', ['--embed'], {shadow: false}],
+  ['a fragment in a shadow root', ['--fragment', 'part'], {fragment: true}],
+]) test(`source selections work in ${name}`, async () => {
+  place('sources', {'app.json': JSON.stringify({...hello, data: ['markdown-source', 'markdown-source-selection']})});
+  await mounted(publish('sources', sources, ...flags), mode, async (second, page) => {
+    const said = value => second.getByTestId('said').getByText(value, {exact: true}).waitFor();
+    const box = await second.getByTestId('reader').boundingBox(), y = box.y + box.height / 2;
+    await page.mouse.click(box.x + box.width - 1, y);
+    await said('10/10');
+    await page.mouse.move(box.x + 1, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 1, y, {steps: 5});
+    await page.mouse.up();
+    await said('0/10 some words');
+    await second.getByTestId('preview').dblclick({position: {x: 5, y: 8}});
+    await said('0/5 plain');
+    // A new source ends the selection, also when the text on the page stays.
+    await second.getByRole('button', {name: 'Change'}).evaluate(button => button.click());
+    await said('0/0');
   });
 }, 120000);

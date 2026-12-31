@@ -7,6 +7,7 @@
 //! must agree on. Where exact2 drew a flat colour, one that fills a region of its image,
 //! this host draws that colour. Where exact2 blended an edge, this host draws one of the
 //! flat colours beside it.
+use exact_linux::frame::{Clip, SQUARE};
 use exact_linux::{Frame, Host};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -163,6 +164,35 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
             assert!(render(word, space, policy) == wrapped, "{policy}, {space}");
         }
     }
+}
+
+#[test]
+fn seeded_a_soft_hyphen_shows_only_where_it_breaks_a_word() {
+    use exact_linux::font::width;
+    let page = |text: String| {
+        let source =
+            format!("component App:\n  view:\n    column:\n      {text}      text \"Next\"\n");
+        painted(&source, (160, 96))
+    };
+    let label = |text: &str, styles: &str| page(format!("text \"{text}\" {styles}\n"));
+    let whole = label("extraordinary", "");
+    let broken = label("extra-\\nordinary", "white-space=\"pre-wrap\"");
+    assert!(whole != broken);
+    let narrow = format!("width={}", width("ordinary"));
+    let wide = format!("width={}", width("extraordinary"));
+    assert!(label("extra\u{ad}ordinary", &wide) == whole);
+    assert!(label("extra\u{ad}ordinary", &narrow) == broken);
+    let none = format!("{narrow} hyphens=\"none\"");
+    assert!(label("extra\u{ad}ordinary", &none) == whole);
+    // The hyphen has the ink of the run that it ends.
+    let runs = |first: &str, second: &str, styles: &str| {
+        page(format!(
+            "text {styles}:\n        text \"{first}\" color=\"#ff0000\"\n        text \"{second}\"\n"
+        ))
+    };
+    let broken = runs("extra-\\n", "ordinary", "white-space=\"pre-wrap\"");
+    assert!(runs("extra\u{ad}", "ordinary", &narrow) == broken);
+    assert!(runs("extra\u{ad}", "ordinary", &wide) == runs("extra", "ordinary", ""));
 }
 
 #[test]
@@ -525,6 +555,7 @@ fn partially_clipped_lines_keep_their_visible_glyphs() {
                 frame
             };
             let full = draw(whole);
+            assert!(draw(Clip::to(blank.bounds().inset([-20; 4]))) == full);
             let clipped = draw(inner);
             for y in 0..66 {
                 for x in 0..116 {
@@ -555,7 +586,14 @@ fn seeded_opaque_text_agrees_with_individual_clipped_dots() {
     for round in [None, Some((area, [(14, 14); 4]))] {
         let clip = Clip { rect: area, round };
         // At -16 the G is hidden, but the last column of the e reaches the clip.
-        for (x, y) in [(3, 1), (4, 11), (-5, -4), (60, 3), (-16, 1)] {
+        for (x, y, scale) in [
+            (3, 1, 1),
+            (4, 11, 1),
+            (-5, -4, 1),
+            (60, 3, 1),
+            (-16, 1, 1),
+            (-5, -4, 2),
+        ] {
             for ink in [0x445566ff, 0x12345680] {
                 let mut expected = Frame::new(147, 32, 0xbaf011ff);
                 let mut actual = expected.clone();
@@ -566,21 +604,21 @@ fn seeded_opaque_text_agrees_with_individual_clipped_dots() {
                         for dx in 0..16 {
                             if bits & (0x8000 >> dx) != 0 {
                                 let dot = Rect {
-                                    x: pen + dx,
-                                    y: y + dy as i32,
-                                    w: 1,
-                                    h: 1,
+                                    x: pen + dx * scale,
+                                    y: y + dy as i32 * scale,
+                                    w: scale,
+                                    h: scale,
                                 };
                                 expected.fill(dot, SQUARE, clip, ink);
                             }
                         }
                     }
-                    pen += advance as i32;
+                    pen += advance as i32 * scale;
                 }
-                actual.text(text, x, y, 1, clip, ink);
+                actual.text(text, x, y, scale as u32, clip, ink);
                 assert!(
                     actual == expected,
-                    "glyph mismatch at ({x}, {y}), {ink:x}, {round:?}"
+                    "glyph mismatch at ({x}, {y}) scale {scale}, {ink:x}, {round:?}"
                 );
             }
         }
@@ -832,6 +870,47 @@ fn seeded_sparse_fills_follow_their_nodes_across_a_rank_change() {
 }
 
 #[test]
+fn seeded_long_walk_keeps_the_last_fill_and_every_target() {
+    let page = r##"component App:
+  state batch = 0
+  action replace:
+    batch = batch + 257
+  view:
+    column width=32 height=40:
+      button "New" testId="new" press=replace width=32 height=8
+      scroll width=32 height=32 testId="page":
+        for n in [ROWS] key=(batch + n):
+          view width=8 height=2 tabindex=0 testId=`row-${n}` background-color=(n == 256 ? "#102030" : "#aabbcc")
+"##;
+    let rows = (0..257)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let plan = contract::compile(&page.replace("ROWS", &rows)).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (32, 40)).unwrap();
+    for batch in 0..3 {
+        if batch > 0 {
+            host.press(host.find("new").unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+        let last = host.find("row-256").unwrap();
+        for offset in [0, 482] {
+            let scroll = [(host.find("page").unwrap(), offset as f32)].into();
+            let mut view = host.view();
+            view.scroll = &scroll;
+            let painted = exact_linux::paint::paint(&view);
+            assert_eq!(painted.controls.len(), 258);
+            let target = painted.controls.last().unwrap();
+            assert_eq!((target.node, target.rect.y), (last, 520 - offset));
+            assert_eq!(
+                painted.frame.pixel(4, 39),
+                Some(if offset == 0 { 0xffaabbcc } else { 0xff102030 })
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_pixel_snap_preserves_half_steps_and_saturates() {
     use exact_linux::Rect;
 
@@ -873,5 +952,420 @@ fn seeded_pixel_snap_preserves_half_steps_and_saturates() {
         check(value, -value, 0.5, 1.0);
         check(-value, value, value + value, -value);
         check(0.0, 0.0, value, -value);
+    }
+}
+
+#[test]
+fn custom_sidebar_clears_mica_resizes_and_unmounts_cleanly() {
+    let plan = contract::compile(
+        r##"component App:
+  state show = true
+  action toggle:
+    show = !show
+  view:
+    row width="100%" height="100%":
+      if show:
+        aside toolbarPlacement="sidebar" aria-label="Sidebar" width=180:
+          column width=40 height=20 background-color="#ff0000" testId="swatch"
+      column flex=1 height="100%" background-color="#112233" testId="body":
+        button press=toggle width=40 height=20 testId="toggle":
+          text "T"
+"##,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (500, 200)).unwrap();
+    assert!(host.has_custom_sidebar());
+
+    // Windows mode (`separated: false`): sidebar at [0..160) cleared to transparent alpha,
+    // 1px divider at x=159, main content shifted to [160..500).
+    host.set_custom_sidebar(Some(exact_linux::paint::SidebarHost {
+        width: 160,
+        height: 0,
+        separated: false,
+    }))
+    .unwrap();
+    let frame = host.frame().unwrap().clone();
+    assert_eq!(
+        frame.pixel(10, 10),
+        Some(0xffff_0000),
+        "sidebar swatch at y=0"
+    );
+    assert_eq!(
+        frame.pixel(10, 150),
+        Some(0x0000_0000),
+        "empty sidebar cleared for Mica"
+    );
+    assert_eq!(
+        frame.pixel(159, 100),
+        Some(0xffe0_e0e0),
+        "1px sidebar divider"
+    );
+    assert_eq!(
+        frame.pixel(165, 100),
+        Some(0xff11_2233),
+        "main content starts after divider"
+    );
+    assert_eq!(
+        frame.pixel(495, 100),
+        Some(0xff11_2233),
+        "main content fills right edge"
+    );
+
+    // Resizing sidebar moves divider and keeps sidebar swatch at y=0 (no phantom top inset).
+    host.set_custom_sidebar(Some(exact_linux::paint::SidebarHost {
+        width: 220,
+        height: 0,
+        separated: false,
+    }))
+    .unwrap();
+    let frame = host.frame().unwrap().clone();
+    assert_eq!(
+        frame.pixel(10, 10),
+        Some(0xffff_0000),
+        "swatch stays at y=0 after resize"
+    );
+    assert_eq!(
+        frame.pixel(200, 150),
+        Some(0x0000_0000),
+        "widened sidebar cleared for Mica"
+    );
+    assert_eq!(
+        frame.pixel(219, 100),
+        Some(0xffe0_e0e0),
+        "divider moved to new width"
+    );
+    assert_eq!(
+        frame.pixel(225, 100),
+        Some(0xff11_2233),
+        "main content starts after resized divider"
+    );
+    assert_eq!(
+        frame.pixel(495, 100),
+        Some(0xff11_2233),
+        "main content still fills right edge"
+    );
+
+    // Unmounting `aside` via app state restores full viewport width on the very next frame.
+    host.press(host.find("toggle").unwrap()).unwrap();
+    let frame = host.frame().unwrap().clone();
+    assert!(!host.has_custom_sidebar());
+    assert_eq!(
+        frame.pixel(10, 150),
+        Some(0xff11_2233),
+        "main content fills left edge when hidden"
+    );
+    assert_eq!(
+        frame.pixel(495, 100),
+        Some(0xff11_2233),
+        "main content fills right edge when hidden"
+    );
+
+    // Remounting `aside` restores the sidebar pane and Mica clear on the very next frame.
+    host.press(host.find("toggle").unwrap()).unwrap();
+    let frame = host.frame().unwrap().clone();
+    assert!(host.has_custom_sidebar());
+    assert_eq!(
+        frame.pixel(10, 10),
+        Some(0xffff_0000),
+        "swatch returns after remount"
+    );
+    assert_eq!(
+        frame.pixel(200, 150),
+        Some(0x0000_0000),
+        "Mica clear returns after remount"
+    );
+    assert_eq!(
+        frame.pixel(495, 100),
+        Some(0xff11_2233),
+        "main content fills right edge after remount"
+    );
+
+    host.set_custom_sidebar(Some(exact_linux::paint::SidebarHost::default()))
+        .unwrap();
+    let frame = host.frame().unwrap();
+    assert_eq!(frame.pixel(10, 10), Some(0xffff_0000), "inline swatch");
+    assert_eq!(frame.pixel(180, 150), Some(0xff11_2233), "beside the aside");
+
+    // GTK paints the page alone, starting at its own left edge.
+    host.set_custom_sidebar(Some(exact_linux::paint::SidebarHost {
+        width: 200,
+        height: 200,
+        separated: true,
+    }))
+    .unwrap();
+    let frame = host.frame().unwrap().clone();
+    assert!(host.has_custom_sidebar());
+    assert_eq!(
+        frame.pixel(10, 10),
+        Some(0xffff_ffff),
+        "separated mode leaves main button at (10, 10) instead of painting sidebar swatch over it"
+    );
+    assert_eq!(
+        frame.pixel(250, 100),
+        Some(0xff11_2233),
+        "separated mode keeps full main canvas"
+    );
+    assert_eq!(frame.width, 300);
+
+    #[derive(Default)]
+    struct Panes {
+        sidebar: bool,
+        nodes: Vec<u32>,
+    }
+    impl exact_linux::paint::Native for Panes {
+        fn separates_sidebar(&self) -> bool {
+            true
+        }
+        fn set_sidebar(&mut self, active: bool) {
+            self.sidebar = active;
+        }
+        fn delegate(&mut self, node: u32, _: exact_scene::Kind, _: exact_linux::Rect) -> bool {
+            if self.sidebar {
+                self.nodes.push(node);
+            }
+            self.sidebar
+        }
+    }
+    let mut panes = Panes::default();
+    let painted = exact_linux::paint::paint_native(&host.view(), Default::default(), &mut panes);
+    assert!(!panes.sidebar);
+    assert!(panes.nodes.contains(&host.find("swatch").unwrap()));
+    assert!(!panes.nodes.contains(&host.find("toggle").unwrap()));
+    assert_eq!(painted.frame.pixel(10, 10), frame.pixel(10, 10));
+}
+
+#[test]
+fn custom_sidebar_display_none_keeps_body_full_width() {
+    let plan = contract::compile(
+        r##"component App:
+  state show = false
+  action toggle:
+    show = !show
+  view:
+    row width="100%" height="100%":
+      aside toolbarPlacement="sidebar" appearance="none" width=0
+      column display=(show ? "flex" : "none"):
+        aside toolbarPlacement="sidebar" aria-label="Sidebar" width=160:
+          column width=40 height=20 background-color="#ff0000" testId="swatch"
+      column flex=1 height="100%" background-color="#112233" testId="body":
+        button press=toggle width=40 height=20 testId="toggle":
+          text "T"
+"##,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (500, 200)).unwrap();
+    host.set_custom_sidebar(Some(exact_linux::paint::SidebarHost {
+        width: 160,
+        height: 0,
+        separated: false,
+    }))
+    .unwrap();
+    assert!(!host.has_custom_sidebar());
+    let frame = host.frame().unwrap().clone();
+    assert_eq!(
+        frame.pixel(10, 150),
+        Some(0xff11_2233),
+        "display=none aside must not clear the left pane to transparent"
+    );
+
+    // Showing the aside activates the sidebar pane and Mica clear.
+    host.press(host.find("toggle").unwrap()).unwrap();
+    assert!(host.has_custom_sidebar());
+    let frame = host.frame().unwrap().clone();
+    assert_eq!(frame.pixel(10, 10), Some(0xffff_0000));
+    assert_eq!(frame.pixel(10, 150), Some(0x0000_0000));
+    assert_eq!(frame.pixel(159, 100), Some(0xffe0_e0e0));
+
+    // Hiding the parent restores the full body width.
+    host.press(host.find("toggle").unwrap()).unwrap();
+    assert!(!host.has_custom_sidebar());
+    let frame = host.frame().unwrap().clone();
+    assert_eq!(frame.pixel(10, 150), Some(0xff11_2233));
+}
+
+#[test]
+fn custom_sidebar_projects_first_visible_aside_and_leaves_second_inline() {
+    let plan = contract::compile(
+        r##"component App:
+  state showFirst = true
+  state hit = ""
+  action toggle:
+    showFirst = !showFirst
+  action hitFirst:
+    hit = "first"
+  action hitSecond:
+    hit = "second"
+  view:
+    row width="100%" height="100%":
+      aside toolbarPlacement="sidebar" aria-label="First" width=100 height=100 background-color="#ff0000" display=(showFirst ? "flex" : "none"):
+        button press=hitFirst width=40 height=20 testId="first-btn":
+          text "1"
+      aside toolbarPlacement="sidebar" aria-label="Second" width=100 height=100 background-color="#00ff00":
+        button press=hitSecond width=40 height=20 testId="second-btn":
+          text "2"
+      column flex=1 height="100%" background-color="#112233" testId="body":
+        button press=toggle width=40 height=20 testId="toggle":
+          text "T"
+        text hit testId="hit"
+"##,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (500, 200)).unwrap();
+    host.set_custom_sidebar(Some(exact_linux::paint::SidebarHost {
+        width: 160,
+        height: 0,
+        separated: false,
+    }))
+    .unwrap();
+    assert!(host.has_custom_sidebar());
+    let frame = host.frame().unwrap().clone();
+    assert_eq!(
+        frame.pixel(50, 60),
+        Some(0xffff_0000),
+        "first visible aside renders in the sidebar pane on row 60"
+    );
+    assert_eq!(
+        frame.pixel(210, 60),
+        Some(0xff00_ff00),
+        "second aside stays inline in the main frame on row 60"
+    );
+    assert_eq!(
+        frame.pixel(300, 60),
+        Some(0xff11_2233),
+        "body renders beside the inline second aside"
+    );
+
+    // Pointer clicks hit the projected first aside at sidebar coords and the inline second aside
+    // at main-frame coords.
+    host.pointer_down(20.0, 10.0).unwrap();
+    host.pointer_up(20.0, 10.0).unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.text("hit").as_deref(), Some("first"));
+    host.pointer_down(180.0, 10.0).unwrap();
+    host.pointer_up(180.0, 10.0).unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.text("hit").as_deref(), Some("second"));
+
+    // Hiding the first aside promotes the second aside to become the single sidebar owner.
+    host.press(host.find("toggle").unwrap()).unwrap();
+    assert!(host.has_custom_sidebar());
+    let frame = host.frame().unwrap().clone();
+    assert_eq!(
+        frame.pixel(50, 60),
+        Some(0xff00_ff00),
+        "second aside becomes the sidebar owner when first is display=none"
+    );
+    assert_eq!(
+        frame.pixel(210, 60),
+        Some(0xff11_2233),
+        "main body fills the content pane once second aside moves to sidebar"
+    );
+}
+
+#[test]
+fn custom_sidebar_breakpoint_uses_the_window_width() {
+    let plan = contract::compile(
+        r#"type Size = { width: number }
+component App:
+  resource size = exactViewport() as shape Size
+  view:
+    row width="100%" height="100%":
+      if size.width >= 700:
+        aside toolbarPlacement="sidebar":
+          text "Filters"
+      column flex=1 height="100%" testId="page"
+"#,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (860, 200)).unwrap();
+    assert!(host.has_custom_sidebar());
+    host.set_custom_sidebar(Some(exact_linux::paint::SidebarHost {
+        width: 220,
+        height: 0,
+        separated: false,
+    }))
+    .unwrap();
+    for width in [860, 699, 700, 860] {
+        host.resize((width, width / 2)).unwrap();
+        let open = width >= 700;
+        for _ in 0..2 {
+            host.frame().unwrap();
+            assert_eq!(host.has_custom_sidebar(), open, "{width}");
+            let page = host.find("page").unwrap();
+            assert_eq!(
+                host.view().snapshot.item(page).unwrap().node.width,
+                (width - if open { 220 } else { 0 }) as f32
+            );
+        }
+    }
+}
+
+#[test]
+fn custom_sidebar_follows_the_visible_screen_on_push_and_pop() {
+    let plan = contract::compile(
+        r##"routes nav:
+  home "/" Home:
+    item "/item" Item
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home:
+  action open:
+    nav = push(nav, "/item")
+  view:
+    row:
+      aside toolbarPlacement="sidebar":
+        column width=40 height=40 background-color="#ff0000"
+      button "Open" press=open testId="open"
+component Item:
+  action close:
+    nav = back(nav)
+  view:
+    row:
+      aside toolbarPlacement="sidebar":
+        column width=40 height=40 background-color="#00ff00"
+      button "Back" press=close testId="close"
+"##,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (860, 200)).unwrap();
+    host.set_custom_sidebar(Some(exact_linux::paint::SidebarHost {
+        width: 220,
+        height: 0,
+        separated: false,
+    }))
+    .unwrap();
+    assert_eq!(host.frame().unwrap().pixel(10, 10), Some(0xffff0000));
+    host.press(host.find("open").unwrap()).unwrap();
+    assert_eq!(host.frame().unwrap().pixel(10, 10), Some(0xff00ff00));
+    host.press(host.find("close").unwrap()).unwrap();
+    assert_eq!(host.frame().unwrap().pixel(10, 10), Some(0xffff0000));
+}
+
+#[test]
+fn a_translucent_fill_rounds_every_channel_to_the_nearest_byte() {
+    let mut frame = Frame::new(256, 1, 0xffff_ffff);
+    let row = frame.bounds();
+    // The channels of one pixel differ, so a carry from one into the next shows.
+    let under = |x: u32| [x, 255 - x, x ^ 0x55, x ^ 0xaa];
+    let word = |channels: [u32; 4]| channels.into_iter().fold(0, |word, c| word << 8 | c);
+    for alpha in 1..255 {
+        for over in (0..=255).step_by(15) {
+            let ink = [over, 255 - over, over ^ 0x33];
+            for (x, pixel) in (0..).zip(&mut frame.pixels) {
+                *pixel = word(under(x));
+            }
+            let rgba = word([ink[0], ink[1], ink[2], alpha]);
+            frame.fill(row, SQUARE, Clip::to(row), rgba);
+            for (x, &pixel) in (0..).zip(&frame.pixels) {
+                let below = under(x);
+                let above = [255, ink[0], ink[1], ink[2]];
+                let mixed = std::array::from_fn(|i| {
+                    (above[i] * alpha + below[i] * (255 - alpha) + 127) / 255
+                });
+                assert_eq!(pixel, word(mixed), "{rgba:08x} over {:08x}", word(below));
+            }
+        }
     }
 }

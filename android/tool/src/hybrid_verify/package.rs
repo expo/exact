@@ -321,9 +321,12 @@ fn link(
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('"', "&quot;");
-    let mut xml = hybrid_manifest(expected.min_sdk)
-        .replace("EXACT_PACKAGE", &expected.package)
-        .replace("EXACT_APP_NAME", &label);
+    let mut xml = hybrid_manifest(
+        expected.min_sdk,
+        contract::Manifest::android_target(&manifest.json)?,
+    )
+    .replace("EXACT_PACKAGE", &expected.package)
+    .replace("EXACT_APP_NAME", &label);
     if rtl_locale(plan) {
         xml = with_rtl(&xml);
     }

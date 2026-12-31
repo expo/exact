@@ -443,7 +443,9 @@ pub(super) fn sync_parts(
         );
     }
     if let Some(extras) = extras {
-        extras.sync(&mut state, changes, out);
+        if let (Some(update), Some(layers)) = (extras.sync(&mut state, changes, out), layers) {
+            update(layers, out);
+        }
     }
     #[cfg(debug_assertions)]
     if state.fault(Fault2d::FullResort) && changes.changed_poses().next().is_some() {

@@ -226,10 +226,11 @@ component App:
     first.act_by_name("first", &[]).unwrap();
     let saved = first.export_nav_snapshot().unwrap();
 
-    // A process counts its epochs from zero. The page is refused, and the values still wait.
+    // The page returns before the host names the account.
     let later = ExactApp::new(contract::compile(&source).unwrap());
     let mut again = open(&later);
-    assert!(again.restore_nav_snapshot(&saved).is_err());
+    again.restore_nav_snapshot(&saved).unwrap();
+    assert_eq!(selection(&again), Value::str(""));
     let turn = again.next_turn_index();
     again.set_window_account("");
     assert_eq!(again.next_turn_index(), turn, "nobody was signed in before");
@@ -247,7 +248,7 @@ component App:
     for sibling in [false, true] {
         let later = ExactApp::new(contract::compile(&source).unwrap());
         let mut reset = open(&later);
-        assert!(reset.restore_nav_snapshot(&saved).is_err());
+        reset.restore_nav_snapshot(&saved).unwrap();
         if sibling {
             later.broadcast_fence(2, "/".into());
             assert!(reset.sync_auth_fence());
@@ -257,6 +258,13 @@ component App:
         reset.set_window_account("ann");
         assert_eq!(selection(&reset), Value::str(""), "sibling: {sibling}");
     }
+
+    let mut mixed = saved.clone();
+    mixed[b"EXWS1 ".len()] = b'0';
+    let mut refused = open(&later);
+    assert!(refused.restore_nav_snapshot(&mixed).is_err());
+    refused.set_window_account("ann");
+    assert_eq!(selection(&refused), Value::str(""));
 
     // A record without its page is refused before any value waits.
     let mut paged = open(&later);
@@ -491,4 +499,49 @@ component App:
     round_trip(&mut window, false);
     again.act_by_name("choose", &[]).unwrap();
     round_trip(&mut again, true);
+}
+
+#[test]
+fn a_new_app_restores_the_page_and_values_saved_after_sign_out() {
+    let source = LIBRARY
+        .replace(
+            "home \"/\" Home",
+            "home \"/\" Home:\n    when signedIn else redirect library",
+        )
+        .replace(
+            "component App:",
+            r#"component App:
+  state signedIn = true
+  action leave:
+    signedIn = false
+    nav = reset(nav, "/library")"#,
+        );
+    let open = || {
+        let app = ExactApp::new(contract::compile(&source).unwrap());
+        let mut window = CoreEngine::new(app.plan(), 1, host(600.)).unwrap();
+        window.attach_app(app, true, || {});
+        window.open("/").unwrap();
+        window
+    };
+    let mut old = open();
+    old.act_by_name("leave", &[]).unwrap();
+    assert_eq!(old.seen_auth_epoch(), 1);
+    old.act_by_name("first", &[]).unwrap();
+    let saved = old.export_nav_snapshot().unwrap();
+    let mut again = open();
+    let mut mixed = saved.clone();
+    mixed[b"EXWS1 ".len()] = b'0';
+    assert!(again.restore_nav_snapshot(&mixed).is_err());
+    assert_eq!(again.url(), "/");
+    let page = saved.splitn(2, |b| *b == 0).nth(1).unwrap();
+    let mut visits = open();
+    visits.restore_nav_snapshot(page).unwrap();
+    assert_eq!(visits.url(), "/library");
+    again.restore_nav_snapshot(&saved).unwrap();
+    assert_eq!(again.seen_auth_epoch(), 0);
+    assert_eq!(again.url(), "/library");
+    assert_eq!(
+        again.slot_by_name("selection"),
+        Some(&exact_plan::Value::str("A"))
+    );
 }

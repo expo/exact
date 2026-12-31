@@ -505,7 +505,7 @@ pub(crate) struct LiveRows {
     pub exits: bool,
     pub symbols: bool,
     pub artwork: bool,
-    pub file_mask: bool,
+    pub file_mask: Option<super::props::artwork::Retry>,
     pub kept: bool,
     pub lines: bool,
 }
@@ -537,10 +537,25 @@ impl LiveRows {
             exits: self.exits && other.exits,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
-            file_mask: self.file_mask && other.file_mask,
+            file_mask: self.file_mask.min(other.file_mask),
             kept: false,
             lines: self.lines && other.lines,
         }
+    }
+
+    /// Add what the rows of another part of the view need.
+    pub fn include(&mut self, other: Self) {
+        self.image |= other.image;
+        self.media |= other.media;
+        self.needs_href |= other.needs_href;
+        self.shortcuts |= other.shortcuts;
+        self.motion |= other.motion;
+        self.exits |= other.exits;
+        self.symbols |= other.symbols;
+        self.artwork |= other.artwork;
+        self.file_mask = self.file_mask.max(other.file_mask);
+        self.kept |= other.kept;
+        self.lines |= other.lines;
     }
 
     fn has_image(self) -> bool {
@@ -553,6 +568,10 @@ impl LiveRows {
 
     pub fn helpers(self, plan: &crate::plan::Plan, shared: Self, defer_art: bool) -> String {
         let mut helpers = String::new();
+        // A session keeps one parsed copy of each drawing that it painted.
+        if self.has_artwork() && !shared.has_artwork() {
+            helpers.push_str(include_str!("paint-symbol.js"));
+        }
         if defer_art && self.has_artwork() {
             helpers.push_str(super::props::artwork::METHODS);
         }
@@ -609,7 +628,9 @@ pub(crate) fn insert_helpers(html: &mut String, helpers: &str) -> Result<(), Str
     Ok(())
 }
 
-const ART: &str = "else if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}";
+// A missing live symbol owns an empty drawing. Its paths are outside the list's row map.
+const ART: &str =
+    "else if(row.attrs['data-symbol']!=null)$paintSymbol(node,row.attrs['data-symbol']);";
 const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
 
 // Reserve the branch before focus guards and ranges rewrite child traversal.
@@ -689,7 +710,10 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                 || !exact_plan::bytecode::instructions(plan.code(b.expr))
                     .all(|i| i.is_ok_and(|i| matches!(i.op, Opcode::Bool | Opcode::Return)))
         }
-        _ => false,
+        Some(_) => plan
+            .code(b.expr)
+            .ends_with(&[Opcode::None as u8, Opcode::Return as u8]),
+        None => false,
     };
     let mut presence = crate::routes::split::bound(plan);
     let mut muted = false;

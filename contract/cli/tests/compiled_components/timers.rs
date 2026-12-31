@@ -710,3 +710,99 @@ component Alert(id: string, note: action(string)):
     let remedy = "declare a `state` in `Alert`";
     assert!(refused.message.contains(remedy), "{refused}");
 }
+
+#[test]
+fn shared_gate_conjunct_stays_lazy_across_rekey_and_cancellation() {
+    let src = r#"component App:
+  state p1 = false
+  state p2 = false
+  state route = "details"
+  state tab = "overview"
+  state n = -1
+  state k = 1
+  state a_hits = 0
+  state b_hits = 0
+  action arm_a:
+    p1 = true
+    n = 2
+  action cancel_a:
+    p1 = false
+    n = -1
+  action rekey_a:
+    k = k + 1
+  action arm_b:
+    p2 = true
+    n = 2
+  action on_a:
+    a_hits = a_hits + 1
+  action on_b:
+    b_hits = b_hits + 1
+  task t1 when p1 && (range(n).length > 0 && route == "details" || route == "edit" || route == "review" || route == "settings" || tab == "overview") key=k:
+    after(100, on_a)
+  task t2 when p2 && (range(n).length > 0 && route == "details" || route == "edit" || route == "review" || route == "settings" || tab == "overview") && b_hits == 0:
+    after(200, on_b)
+  view:
+    column:
+      button "ArmA" press=arm_a testId="arm-a"
+      button "CancelA" press=cancel_a testId="cancel-a"
+      button "RekeyA" press=rekey_a testId="rekey-a"
+      button "ArmB" press=arm_b testId="arm-b"
+      text `${a_hits}:${b_hits}` testId="out"
+"#;
+    let plan = contract::compile(src).unwrap();
+    plan.validate().unwrap();
+    // Swapping two alternatives keeps their byte lengths but prevents sharing.
+    let separate = src.replacen(
+        r#"route == "edit" || route == "review""#,
+        r#"route == "review" || route == "edit""#,
+        1,
+    );
+    let unshared = contract::compile(&separate).unwrap();
+    assert!(plan.encode().len() < unshared.encode().len());
+    assert!(plan
+        .derives
+        .iter()
+        .any(|d| plan.str(d.name).starts_with("@gate:")));
+    let mut r = boot(plan).unwrap();
+    assert_eq!(r.timer_due_ms(), None);
+    let click = |r: &mut Runner<StubData>, id: &str| {
+        let node = find_by_test_id(r, id).unwrap();
+        r.dispatch(node, Event::Press).unwrap();
+    };
+    click(&mut r, "arm-a");
+    assert_eq!(r.timer_due_ms(), Some(100.));
+    r.advance(50.).unwrap();
+    click(&mut r, "rekey-a");
+    assert_eq!(r.timer_due_ms(), Some(150.));
+    r.advance(100.).unwrap();
+    click(&mut r, "cancel-a");
+    assert_eq!(r.timer_due_ms(), None);
+    assert_eq!(texts(&r, ["out"])[0].as_deref(), Some("0:0"));
+    click(&mut r, "arm-b");
+    assert_eq!(r.timer_due_ms(), Some(300.));
+    r.advance(300.).unwrap();
+    assert_eq!(texts(&r, ["out"])[0].as_deref(), Some("0:1"));
+}
+
+#[test]
+fn identical_timer_gates_already_share_one_body() {
+    let plan = contract::compile(
+        r#"component App:
+  state on = false
+  state n = 1
+  action stop:
+    on = false
+  task first when on && (n == 1 || n == 2 || n == 3 || n == 4):
+    after(100, stop)
+  task second when on && (n == 1 || n == 2 || n == 3 || n == 4):
+    after(200, stop)
+  view:
+    text "Timers"
+"#,
+    )
+    .unwrap();
+    assert!(!plan
+        .derives
+        .iter()
+        .any(|d| plan.str(d.name).starts_with("@gate:")));
+}

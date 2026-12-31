@@ -21,6 +21,7 @@ fn candidates() -> Vec<StyleValue> {
         V::HeadingWeight,
         V::Hairline,
         V::CappedFont(0, 12f32.to_bits()),
+        V::ScaledFont(0, 20f32.to_bits()),
         V::Em(0.875f32.to_bits()),
         V::Points(12.123f32.to_bits()),
         // A declared track template, which the driver resolves by its ID, and a count.
@@ -42,7 +43,7 @@ fn candidates() -> Vec<StyleValue> {
 /// box's one declaration, changes what the layout driver is handed. A property with
 /// no such value is not listed: no restyle of it reaches layout.
 pub fn layout_values() -> Vec<(StylePropId, StyleValue)> {
-    let column = named::FontColumn::default().with_named(Some(named::NAMED_STYLES));
+    let column = named::FontColumn::default().with_named(Some(named::SCALED_STYLES));
     let plain = StyleSite::default();
     let state = SelectorState::default();
     let inline = InlineStyle::default();

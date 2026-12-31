@@ -76,7 +76,7 @@ fn bordered(width: f32) -> Paint {
 }
 
 fn one(drawing: Drawing, scheme: Scheme) -> Quad {
-    match lower(
+    let page = lower(
         &[drawing],
         &[],
         &Pictures::default(),
@@ -84,10 +84,9 @@ fn one(drawing: Drawing, scheme: Scheme) -> Quad {
         scheme,
         2.,
     )
-    .unwrap()
-    .items[..]
-    {
-        [Item::Quad(quad)] => quad,
+    .unwrap();
+    match page.items[..] {
+        [Item::Quad(index)] => page.quads[index as usize],
         ref items => panic!("not one box: {items:?}"),
     }
 }
@@ -214,6 +213,7 @@ fn a_line_through_text_spans_it_on_whole_pixels_over_its_letters() {
         let [.., Item::Glyph(_), Item::Quad(line)] = page.items[..] else {
             panic!("no line last: {:?}", page.items)
         };
+        let line = page.quads[line as usize];
         let [left, top, right, bottom] = line.outer.edges;
         assert_eq!(
             (left, right),
@@ -223,6 +223,15 @@ fn a_line_through_text_spans_it_on_whole_pixels_over_its_letters() {
         let middle = 50. * scale - (top + bottom) / 2.;
         assert!((middle - size * scale * 0.323).abs() <= 0.75, "{middle}");
     }
+}
+
+#[test]
+fn an_item_is_small_for_pages_of_glyphs() {
+    assert!(
+        size_of::<Item>() <= 40,
+        "Item is {} bytes",
+        size_of::<Item>()
+    );
 }
 
 #[test]
@@ -389,8 +398,12 @@ impl Host {
 
     /// Shows `count` boxes and draws them.
     fn boxes(&mut self, count: usize) -> Frame {
-        let item = Item::Quad(one(boxed(filled()), Scheme::Light));
-        self.show(&page(vec![item; count]), 0)
+        let quad = one(boxed(filled()), Scheme::Light);
+        let mut built = page(vec![]);
+        for _ in 0..count {
+            built.push_quad(quad);
+        }
+        self.show(&built, 0)
     }
 
     fn show(&mut self, page: &Page, scrolled: i32) -> Frame {
@@ -429,9 +442,7 @@ fn page(items: Vec<Item>) -> Page {
         items,
         groups,
         fades,
-        apart: vec![],
-        lacks: vec![],
-        changes: vec![],
+        ..Page::default()
     }
 }
 
@@ -601,7 +612,8 @@ fn a_box_that_covers_the_screen_becomes_the_clear_colour() {
     ] {
         let mut host = Host::new();
         let page = Page {
-            items: [small, cover, small].map(Item::Quad).to_vec(),
+            items: [0, 1, 2].map(Item::Quad).to_vec(),
+            quads: vec![small, cover, small],
             ..list(2)
         };
         let frame = host.show(&page, scrolled);
@@ -814,7 +826,8 @@ fn masks_on_the_atlas_never_overlap() {
             ..FontStyle::default()
         };
         let items = text("The quick brown fox, jumps: (over) @ the lazy dog!", &style);
-        for key in items.iter().filter_map(MaskKey::of) {
+        let dummy = page(vec![]);
+        for key in items.iter().filter_map(|item| MaskKey::of(&dummy, item)) {
             assert!(atlas.hold(key, &mut vec![]).is_some());
         }
     }
@@ -934,7 +947,7 @@ fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
             .items
             .iter()
             .map_while(|item| match item {
-                Item::Quad(line) => Some(line.outer.edges),
+                Item::Quad(line) => Some(page.quads[*line as usize].outer.edges),
                 _ => None,
             })
             // Where two gaps almost meet, rounding decides whether a pixel is left.

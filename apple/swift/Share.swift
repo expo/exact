@@ -79,6 +79,7 @@ extension AppleShareDecoder {
 
 @MainActor private func shareLayer<T>(_: T, _: UInt32) -> CALayer? { nil }
 @MainActor private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
+@MainActor private func presentedRouteView(_: some UIView) -> UIView? { nil }
 
 @MainActor private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 
@@ -157,7 +158,11 @@ extension AppleShareDecoder.Request {
   @MainActor func activity(in host: SessionView, ticket: UInt64? = nil) -> (
     UIViewController, UIActivityViewController
   )? {
-    guard let window = host.window, !window.isHidden, var items = initialItems() else { return nil }
+    // A fullscreen route can leave the session view outside the window.
+    let page = host.window == nil ? presentedRouteView(host) : host
+    guard let page, let window = page.window, !window.isHidden,
+      var items = initialItems()
+    else { return nil }
     func mounted(_ id: UInt32) -> UIView? { host.mountedPictureView(id, in: window) }
     var owner = origin.flatMap(mounted)
     var source = owner.flatMap { visible($0, in: window) == nil ? nil : ($0, nil as CGRect?) }
@@ -166,6 +171,8 @@ extension AppleShareDecoder.Request {
       guard let image = SharePictureSource(host, id, window) else { return nil }
       images.append(image)
       let (view, box) = image.anchor
+      // An offscreen report can use the detached session view as its anchor.
+      guard view.window === window else { continue }
       if owner == nil { owner = view }
       if source == nil, let shown = visible(view, box, in: window) {
         source = (view, box == nil ? nil : shown)
@@ -174,7 +181,7 @@ extension AppleShareDecoder.Request {
     let shown = preview.node.flatMap { SharePictureSource(host, $0, window) }
     guard preview.node == nil || shown != nil else { return nil }
     let bar = origin.flatMap { host.sharingBarItem($0, in: window) }
-    var responder: UIResponder? = source?.0 ?? owner ?? host
+    var responder: UIResponder? = source?.0 ?? owner ?? page
     while let next = responder, !(next is UIViewController) { responder = next.next }
     guard let presenter = bar?.0 ?? (responder as? UIViewController),
       let container = presenter.viewIfLoaded, container.window === window,
