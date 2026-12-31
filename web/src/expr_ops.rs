@@ -290,19 +290,16 @@ pub(super) fn lower_ops(
                         callback = format!("(({names})=>{callback})()");
                     }
                     let call = format!("{call}{callback})");
-                    let result = if simple {
-                        call
-                    } else {
-                        // An effectful callback runs once even if its result is discarded.
-                        let result = format!("callback{}", i.pc);
-                        statements.push_str(&format!("var {result}={call};"));
-                        result
-                    };
-                    stack.push(Entry {
+                    let mut result = Entry {
                         style_type,
                         empty,
-                        ..entry(result, false)
-                    });
+                        ..entry(call, false)
+                    };
+                    if !simple {
+                        // Run the callback even when its result is discarded.
+                        checked(&mut result, &mut statements);
+                    }
+                    stack.push(result);
                 } else {
                     return Ok(());
                 }

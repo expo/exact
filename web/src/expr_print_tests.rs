@@ -259,6 +259,8 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
   state name = "item"
   state first = true
   state names: string[] = []
+  action tag:
+    names = first ? names.map(w => w + "!") : names.map(w => w + "?")
   action choose:
     name = (names.at(0) ?? (name + "!")).trim()
   action pick:
@@ -274,8 +276,9 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
     let plan = Plan::new(&compiled);
     let mut scope = Scope::default();
     scope.turns = true;
-    let [choose, pick] =
-        [0, 1].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    let [tag, choose, pick] =
+        [0, 1, 2].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    assert!(tag.contains("?s2.map("), "{tag}");
     assert!(choose.contains("??$concat("), "{choose}");
     assert_eq!(pick.matches("var ").count(), 1, "{pick}");
     crate::tests::run_js(&format!(
@@ -283,12 +286,16 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
     const s0 = " item", trace = [];
     const $concat = (a,b) => {{ trace.push(b); return a+b; }};
     const write = (id, value) => trace.push(value);
-    const s2 = s1 ? [""] : [];
+    let s2 = s1 ? [""] : [];
     {choose}
     if (JSON.stringify(trace) !== JSON.stringify(s1 ? [""] : ["!", "item!"])) throw Error(trace);
     trace.length = 0;
     {pick}
     if (trace.join() !== (s1 ? "!, item!" : "?,item?")) throw Error(trace);
+    trace.length = 0;
+    s2 = ["a", "b"];
+    {tag}
+    if (trace.join() !== (s1 ? "!,!,a!,b!" : "?,?,a?,b?")) throw Error(trace);
 }}"#
     ));
 }
