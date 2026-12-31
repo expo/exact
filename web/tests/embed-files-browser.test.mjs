@@ -94,8 +94,15 @@ ${more}`,
 });
 const FITTED = `      text "iiii" font-size=20 font-family="Brand, sans-serif" width=40 text-fit="shrink 25%" testId="fitted"
 `;
+const PULLED = `      column timeline-scope="--pull":
+        box gesture="swipe(right)" width=80 height=20 -exact-drag-timeline="--pull x"
+        text "Pulled" animation="fade 1s linear both" animation-timeline="--pull" animation-range="0px 64px" testId="pulled"
+`;
 // Each app fades to an opacity of its own and has a menu under a button of its own.
-const named = (label, opacity, colour) => `keyframes fade
+// With `pulls`, a drag moves an animation, and that gives each animation of the app another form.
+const named = (label, opacity, colour, pulls) => `type Device = { pointer: string }
+
+keyframes fade
   from opacity=${opacity}
   to opacity=${opacity}
 
@@ -107,7 +114,10 @@ style Row:
   :hover:
     color="${colour}"
 
+decoration mention color="#ff00ff" background-color="#ff00ff"
+
 component App:
+  resource device = exactViewport() as shape Device
   state fades = false
   state said = "nothing"
   action start:
@@ -121,6 +131,8 @@ component App:
     column:
       text "Fixed" class=Row animation="fade 100s linear both" testId="fixed"
       text "Chosen" animation=(fades ? "fade 100s linear both" : "none") testId="chosen"
+      text "Pointed" animation=(device.pointer == "fine" ? "fade 100s linear both" : "none") testId="pointed"
+${pulls ? PULLED : ''}      text "MMMMMM" font-size=30 width=120 testId="marked" decorations=TextDecorations(value="MMMMMM", spans=[TextDecorationSpan(name="mention", start=0, end=6)])
       text "${label}" id="name"
       input id="field" value="" aria-labelledby="name" testId="field"
       button "Start" press=start
@@ -140,12 +152,22 @@ const fits = `component App:
       row width=50 height=20 testId="narrow":
         text "Narrow"
 `;
+// Without state an app has no route session, and listens to its address itself.
+const addressed = `routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  view:
+    column:
+      text (top(nav).name == "detail" ? "Detail page" : "Home page")
+`;
 const MONO = 'fonts/exchequer-mono/ExchequerMono-Regular.ttf';
 // The second folder has every character that HTML or CSS could read as its own.
 const FIRST = '/apps/files/v1/', SECOND = "/apps/it's (v2)&copy/";
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
 // Two versions of one app, and another app.
-const versions = [['one', 'First', 0.2, 'red'], ['two', 'Second', 0.9, 'blue'], ['other', 'Third', 0.5, 'lime']];
+const versions = [['one', 'First', 0.2, 'red'], ['two', 'Second', 0.9, 'blue'], ['other', 'Third', 0.5, 'lime', true]];
 let root, browser, sites, brands, names;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'exact-embed-files-'));
@@ -155,18 +177,19 @@ beforeAll(async () => {
     [FIRST]: publish('square', brand('red', 'layout/corpus/data/flow-square.ttf')),
     [SECOND]: publish('mono', brand('blue', MONO, FITTED)),
   };
-  const app = (name, id, contract) => publish(name, {'app.json': JSON.stringify({app: {name, id: `org.example.${id}`}}), 'app.contract': contract});
+  const app = (name, id, contract, ...flags) => publish(name, {'app.json': JSON.stringify({app: {name, id: `org.example.${id}`}}), 'app.contract': contract}, flags);
   names = {'/fits/': app('fits', 'fits', fits)};
+  for (const history of ['hash', 'document']) names[`/${history}/`] = app(history, history, addressed, '--history', history);
   for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
 }, 120_000);
 /** Builds the embedded app `name` from its files, and returns the folder of its output. */
-function publish(name, sources) {
+function publish(name, sources, flags = []) {
   const app = join(root, name), site = join(root, name + '-site');
   for (const [file, bytes] of Object.entries(sources)) {
     mkdirSync(dirname(join(app, file)), {recursive: true});
     writeFileSync(join(app, file), bytes);
   }
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed']);
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed', ...flags]);
   if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
   return site;
 }
@@ -189,27 +212,29 @@ function serve(folders, asked) {
   }});
 }
 
+/** The colour of `item` 20 pixels from its left and its top. */
+async function pixel(page, item) {
+  const shot = (await item.screenshot()).toString('base64');
+  return page.evaluate(async shot => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + shot;
+    await image.decode();
+    const canvas = new OffscreenCanvas(1, 1).getContext('2d');
+    canvas.drawImage(image, -20, -20);
+    return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
+  }, shot);
+}
+
 async function open(server) {
   const page = await browser.newPage(), errors = [];
   page.setDefaultTimeout(10_000);
   page.on('pageerror', error => errors.push(error.message));
   await page.route('https://photos.example/**', route => route.fulfill({contentType: 'image/svg+xml', body: square('lime')}));
   await page.goto(server.url.href + 'shop/item');
-  const colour = async item => {
-    const shot = (await item.screenshot()).toString('base64');
-    return page.evaluate(async shot => {
-      const image = new Image();
-      image.src = 'data:image/png;base64,' + shot;
-      await image.decode();
-      const canvas = new OffscreenCanvas(1, 1).getContext('2d');
-      canvas.drawImage(image, -20, -20);
-      return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
-    }, shot);
-  };
   /** Waits until the middle of `item` has the colour. */
   const shows = async (item, wanted) => {
     let seen;
-    await until(async () => (seen = await colour(item)) === wanted, 'colour').catch(() => {});
+    await until(async () => (seen = await pixel(page, item)) === wanted, 'colour').catch(() => {});
     expect(seen).toBe(wanted);
   };
   return {page, errors, shows};
@@ -435,6 +460,8 @@ test('an app from a script without an address keeps the root of the page', async
 /** Runs `use` in a page beside the apps of `names`. */
 async function beside(use) {
   const store = serve(names, []), opened = await open(store);
+  // No app needs a scroll: WebKit would place a popover by the page as it was before one.
+  await opened.page.setViewportSize({width: 1280, height: 1000});
   try {
     await use(opened.page);
     expect(opened.errors).toEqual([]);
@@ -448,12 +475,14 @@ const style = (item, name) => item.evaluate((node, name) => node.ownerDocument.d
 const box = item => item.evaluate(node => node.getBoundingClientRect().toJSON());
 
 /** Uses each part of an app that the page finds by a name. */
-async function works(place, [, label, opacity, colour]) {
+async function works(place, [, label, opacity, colour, pulls]) {
   const at = id => place.getByTestId(id), faded = async id => Number(await style(at(id), 'opacity'));
-  expect(await faded('fixed')).toBeCloseTo(opacity);
+  for (const id of ['fixed', 'pointed', ...(pulls ? ['pulled'] : [])]) expect([id, (await faded(id)).toFixed(2)]).toEqual([id, opacity.toFixed(2)]);
   await place.getByRole('button', {name: 'Start'}).click();
   await until(async () => await faded('chosen') < 1, 'the chosen animation');
   expect(await faded('chosen')).toBeCloseTo(opacity);
+  // Firefox paints no highlight of an embedded app, in a frame or not.
+  if (engine !== 'firefox') expect(await pixel(place.page(), at('marked'))).toBe('255,0,255');
   await at('fixed').hover();
   const inks = {red: 'rgb(255, 0, 0)', blue: 'rgb(0, 0, 255)', lime: 'rgb(0, 255, 0)'};
   expect(await style(at('fixed'), 'color')).toBe(inks[colour]);
@@ -516,4 +545,19 @@ test.each(mounts)('an app stands in a frame: %o', ({inside, shadow}) => beside(a
     const tree = host.getRootNode();
     return [...(tree.head ?? tree).children].filter(node => node.matches('style[data-exact-scope]')).length;
   }))).toEqual(inside ? [1, 1] : [2, 2]);
+}), 60_000);
+
+// The address is that of the page, and so are its events.
+test.each(['hash', 'document'])('an app in a frame follows the %s of its page', history => beside(async page => {
+  if (history === 'document') await page.evaluate(() => window.history.replaceState(null, '', '/'));
+  await page.evaluate(async name => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    frame.width = frame.height = 400;
+    (await import(`/${name}/index.js`)).mount(frame.contentDocument.body).navigate('/detail');
+  }, history);
+  const frame = page.frameLocator('iframe');
+  await frame.getByText('Detail page').waitFor();
+  expect(page.url()).toEndWith(history === 'hash' ? '/shop/item#/detail' : '/detail');
+  await page.evaluate(() => window.history.back());
+  await frame.getByText('Home page').waitFor();
 }), 60_000);

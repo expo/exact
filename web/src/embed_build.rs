@@ -594,6 +594,7 @@ function __faces(doc,signal){{\n\
         "HTMLAnchorElement",
         "HTMLDialogElement",
         "HTMLFormElement",
+        "Highlight",
         "Node",
         "SVGElement",
     ] {
@@ -605,6 +606,17 @@ function __faces(doc,signal){{\n\
             classes.push_str(&format!(",{name}=window.{name}"));
         }
     }
+    if sanitized_body.contains("CSS.highlights") {
+        classes.push_str(",CSS=window.CSS");
+    }
+    // The address is that of the page that imports the module, and so are its events.
+    let target = crate::control_emission::choose(
+        ["'popstate'", "'hashchange'"]
+            .iter()
+            .any(|event| sanitized_body.contains(event)),
+        "/^(pop|hash)/.test(t)?globalThis:window",
+        "window",
+    );
     // The names of anchors are those of the whole tree, so the mount is a scope as a row is one.
     let anchors = crate::control_emission::pick(
         crate::css_sheet::named_positions(plan),
@@ -690,7 +702,7 @@ export function mount(host,opts={{}}){{\n\
   const __sig=s=>{{if(!s)return routeEmbedAc.signal;if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.any==='function')return AbortSignal.any([routeEmbedAc.signal,s]);const ac=new AbortController(),end=e=>ac.abort(e?.target?.reason);if(routeEmbedAc.signal.aborted||s.aborted)ac.abort(routeEmbedAc.signal.aborted?routeEmbedAc.signal.reason:s.reason);else{{routeEmbedAc.signal.addEventListener('abort',end,{{once:true,signal:ac.signal}});s.addEventListener('abort',end,{{once:true,signal:ac.signal}});}}return ac.signal;}};\n\
   const __on=(t,ev,fn,opt)=>t?.addEventListener?.(ev,fn,typeof opt==='object'&&opt?{{...opt,signal:__sig(opt.signal)}}:{{capture:!!opt,signal:routeEmbedAc.signal}});\n\
   // What the app ends when its page closes, it ends when its mount does.\n\
-  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on(window,t,fn,opt);}};\n\
+  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on({target},t,fn,opt);}};\n\
   const setTimeout=(fn,ms,...a)=>{{const id=globalThis.setTimeout(()=>{{__timers.delete(id);fn(...a);}},ms);__timers.add(id);return id;}};\n\
   const setInterval=(fn,ms,...a)=>{{const id=globalThis.setInterval(fn,ms,...a);__timers.add(id);return id;}};\n\
   const clearTimeout=id=>{{__timers.delete(id);globalThis.clearTimeout(id);}};\n\

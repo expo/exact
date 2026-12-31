@@ -268,7 +268,8 @@ itself cannot use the app's font as `Brand`. The name of an installed font, such
 
 `host` can also stand in a frame of the page that has the same origin, such as
 `frame.contentDocument.body`. The app then uses the styles, fonts, focus and window
-size of that frame. Mount it after the frame has loaded, and do not move it to
+size of that frame. With `hash` or `document` history it follows the address of the
+page, not of the frame. Mount it after the frame has loaded, and do not move it to
 another document.
 
 If the page has a `Content-Security-Policy`, it has to admit the app. For the
