@@ -247,3 +247,19 @@ mod tests {
         }
     }
 }
+
+pub(crate) fn uses_locale(view: &ibex_bc::ModuleView<'_>) -> bool {
+    let mut intl = false;
+    let mut locale = false;
+    for i in 0..view.header.num_strings {
+        match view.string_entry(i).map(|s| s.raw) {
+            Some(b"Intl") => intl = true,
+            Some(b"Locale") => locale = true,
+            _ => {}
+        }
+        if intl && locale {
+            return true;
+        }
+    }
+    false
+}

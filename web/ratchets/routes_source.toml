@@ -98,5 +98,6 @@
 # Back focuses the opener before the browser confirms it, and an open dialog keeps focus (+41 lines).
 # Back keeps the keyboard, the lower sheets and untouched panes as they were (+27 lines).
 # Shared lists and searches choose between more forms of an expression (+12 lines).
+# A link whose address is refused leaves its row without a link (+37 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6020
+lines = 6090

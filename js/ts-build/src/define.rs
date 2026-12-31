@@ -7,12 +7,19 @@ use std::path::{Path, PathBuf};
 /// Explicit public configuration embedded in the bundle. Never supply secrets.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct PublicEnv {
+    pub(crate) system_locale: bool,
     process: BTreeMap<String, String>,
     settings: BTreeMap<String, Option<String>>,
     contract_reads: BTreeSet<String>,
 }
 
 impl PublicEnv {
+    /// Build for a carrier that can resolve likely subtags with system data.
+    pub fn with_system_locale(mut self) -> Self {
+        self.system_locale = true;
+        self
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

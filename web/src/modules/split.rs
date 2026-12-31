@@ -222,9 +222,9 @@ pub(super) fn publish(
     app: &Path,
     graph: &Value,
     files: &BTreeMap<String, String>,
-    finish: impl Fn(&mut BTreeMap<String, String>) -> Result<(), String>,
+    finish: impl Fn(&mut BTreeMap<String, String>) -> Result<(), Refused>,
     assets: &mut BTreeMap<String, Vec<u8>>,
-) -> Result<Batches, String> {
+) -> Result<Batches, Refused> {
     let links = &links(files).ok_or("missing provider file")?;
     let mut opening = Vec::new();
     collect(links, ENTRY, &mut opening);

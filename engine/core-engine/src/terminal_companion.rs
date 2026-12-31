@@ -1301,6 +1301,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Pointerup => meta.pointer.up = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointercancel => meta.pointer.cancel = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pan => {
+                                use exact_core_plan::presentation::pan_off;
+                                meta.pointer.pan = !meta.dataset.as_deref().is_some_and(pan_off);
+                            }
                             #[cfg(feature = "contact-input")]
                             EventKind::Selectionchange => meta.hears_selection = true,
                             #[cfg(feature = "shortcut-menu")]
@@ -1318,11 +1323,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     #[cfg(feature = "pointer-events")]
                     if meta.pointer.any() {
-                        meta.pointer.keeps_touch = declaration.bindings.iter().any(|id| {
+                        let action = declaration.bindings.iter().find_map(|id| {
                             let b = self.plan.binding(id);
                             b.is_style(exact_schema::StyleId::TouchAction)
-                                && b.direct_text(&self.plan) == Some("none")
+                                .then(|| b.direct_text(&self.plan))?
                         });
+                        let open = action.and_then(exact_core_plan::presentation::open_pans);
+                        meta.pointer.keeps_touch = action == Some("none");
+                        meta.pointer.scrolls = open.unwrap_or_default() as u8;
                     }
                 }
             }

@@ -262,6 +262,9 @@ pub const NO_DIGEST: &str = "\n// Ibex prelude without digest\n";
 /// An ordinary fixed module uses only the raw IBC reader.
 pub const NO_STATELESS_PROFILE: &str = "\n// Ibex raw IBC only\n";
 
+/// A fixed program without Intl.Locale omits the system language binding.
+pub const NO_LOCALE: &str = "\n// Ibex prelude without Intl.Locale\n";
+
 /// A fixed program can omit `String.prototype.normalize` and its Unicode tables.
 /// A replaceable program keeps them.
 pub const NO_NORMALIZE: &str = "\n// Ibex prelude without normalize\n";

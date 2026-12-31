@@ -145,6 +145,14 @@ impl Refused {
         }
     }
 
+    /// Changes what an author reads about the app. A fault of the tools stays as it is.
+    pub(crate) fn app(self, text: impl FnOnce(String) -> String) -> Self {
+        match self {
+            Self::App(why) => Self::App(text(why)),
+            tools => tools,
+        }
+    }
+
     pub(crate) fn report(self, app: impl FnOnce(String) -> Box<Diagnostic>) -> Box<Diagnostic> {
         match self {
             Self::App(why) => app(why),

@@ -27,7 +27,7 @@ fn measured(port: u16) -> build::Product {
             ),
             ("  action home:\n", &look),
             (
-                "      if !signedIn && !pending(signInAttempt):\n",
+                "      if !signedIn && !failed(account)",
                 r#"      text `Long ${long}`
       text `Short ${short}`
       text `End ${end}`
