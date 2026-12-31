@@ -21,6 +21,7 @@ extension NSControl {
 @MainActor private func forgetKeyboardLook<T>(_: T) {}
 @MainActor private func resetHoverPaint<T>(_: T) {}
 @MainActor private func moveHoverFill<T>(_: T, _: CALayer?, _: CALayer?) {}
+private func clearMacSidebarLink<T>(_: T) {}
 private func clearMacMeter<T>(_: T) {}
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 private func boxEdgeFace(_ view: some NSView) -> NSView { view }
@@ -181,6 +182,7 @@ class SceneBoxView: SceneLayerNode {
   func resetForRecycle(newId: UInt32) {
     forgetKeyboardLook(self)
     resetHoverPaint(self)
+    clearMacSidebarLink(self)
     clearMacCollection()
     applyBoxEdges(self, 0)
     // The old view's resize rule must not move or stretch the next row.

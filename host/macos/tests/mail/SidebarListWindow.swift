@@ -37,10 +37,10 @@ extension ExactMacAppDelegate {
       return page == "\(deck)" && plates.count == 1 && plates[0].superview === row(deck).superview
         && plates[0].frame == row(deck).frame && row(deck).isAccessibilitySelected()
     }
-    func linked(_ view: NSView, to other: NSView?) -> Bool {
+    func linked(_ view: NSAccessibilityProtocol, to other: AnyObject?) -> Bool {
       let links = view.accessibilityLinkedUIElements() ?? []
       guard let other else { return links.isEmpty }
-      return links.count == 1 && links.first as? NSView === other
+      return links.count == 1 && links.first as AnyObject? === other
     }
     func checkLinks(_ deck: Int) {
       let cards = view("cards")!
@@ -219,6 +219,16 @@ extension ExactMacAppDelegate {
     check(row(2).isAccessibilitySelected(), "a push changed the selected deck")
     check(linked(row(2), to: view("return")), "push left the covered page linked")
     check(linked(view("return")!, to: row(2)), "Back misses row")
+    let back = view("return") as! SceneControlView
+    let notes = (view("notes") as! SceneTextField).cell!
+    press("lock")
+    until("Back disabled") { back.isDisabled }
+    check(linked(row(2), to: notes) && linked(notes, to: row(2)), "Notes field link")
+    check(linked(back, to: nil), "disabled Back kept its link")
+    press("lock")
+    until("Back enabled") { !back.isDisabled }
+    check(linked(row(2), to: back) && linked(back, to: row(2)), "Back link after enabling")
+    check(linked(notes, to: nil), "Notes kept its link")
     press("return")
     until("back to the deck") { view("return") == nil && selects(2) }
 
@@ -427,9 +437,11 @@ extension ExactMacAppDelegate {
     down()
     press("compose")
     until("the sheet") { view("done") != nil }
+    check(linked(row(23), to: nil) && linked(view("cards")!, to: nil), "link under sheet")
     check(selects(23) && clip.bounds.minY == offset, "the list under the sheet")
     press("done")
     until("the sheet closes") { view("done") == nil && host.routeSheets.front == nil }
+    checkLinks(23)
     check(selects(23) && clip.bounds.minY == offset, "the list after the sheet")
     check(window.firstResponder === list.flippedDoc, "the list lost the keys after the sheet")
     if !host.isWindowKey { window.becomeKey() }
@@ -463,6 +475,8 @@ extension ExactMacAppDelegate {
     check(!row(23).isAccessibilitySelected(), "selection in an inactive tab")
     check(
       effects(host, .sidebar).map { $0.frame.width }.sorted() == [210, 220], "the two sidebars")
+    let folder = view("folder")!
+    check(linked(folder, to: items) && linked(items, to: folder), "nested sidebar link")
     check(window.makeFirstResponder(items.flippedDoc), "focus the middle sidebar")
     down()
     until("third column") { view("selected") != nil }
@@ -476,9 +490,15 @@ extension ExactMacAppDelegate {
     until("library restored") { selects(23) }
     check(item.appearance?.name == .aqua && item.isAccessibilitySelected(), "reused row changed")
 
+    let recycled = view("cards") as! SceneControlView
+    checkLinks(23)
+    recycled.resetForRecycle(newId: 0)
+    check(linked(recycled, to: nil) && linked(row(23), to: nil), "recycled detail retained link")
+    recycled.setAccessibilityLinkedUIElements([list])
     host.teardownForTermination()
     check(effects(host, .sidebar).isEmpty && effects(host, .selection).isEmpty, "retired list")
     check(!row(23).isAccessibilitySelected(), "retired selection")
+    check(linked(recycled, to: list), "retired column cleared a reused control")
     host.needsLayout = false
     defaults.set(1, forKey: keyName)
     var woke: Bool?

@@ -152,12 +152,13 @@ extension UserDefaults {
       trackingChanged || revision.header.whole != 0 || revision.header.tables & tables != 0
       || !revision.route_sources.isEmpty || !revision.removals.isEmpty
     trackingChanged = false
+    var pending: [MacSidebarColumn] = []
     for list in lists.union(columns.keys) {
       guard changed || touches(scene, list, touched) else {
         if let column = columns[list], let detail = column.visibleDetail,
           touches(scene, detail, touched)
         {
-          column.linkDetail(host, scene)
+          pending.append(column)
         }
         continue
       }
@@ -180,8 +181,10 @@ extension UserDefaults {
       column.visibleDetail = visible
       column.display(
         host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry), resized: resized)
-      column.linkDetail(host, scene)
+      pending.append(column)
     }
+    // The next column may itself be a sidebar. Its rows must share one key view first.
+    for column in pending { column.linkDetail(host, scene) }
     guard let edges else { return }
     let full = columns.values.contains { $0.inWindow }
     if edges.full.isActive != full {
@@ -222,6 +225,14 @@ extension UserDefaults {
   }
 }
 
+@MainActor func clearMacSidebarLink(_ box: SceneBoxView) {
+  guard let peer = box.accessibilityLinkedUIElements()?.first as? NSAccessibilityProtocol else {
+    return
+  }
+  peer.setAccessibilityLinkedUIElements(nil)
+  box.setAccessibilityLinkedUIElements(nil)
+}
+
 @MainActor final class MacSidebarColumn {
   private(set) var rows: [UInt32] = []
   private var selected: UInt32?
@@ -241,8 +252,13 @@ extension UserDefaults {
   }
 
   fileprivate var visibleDetail: UInt32?
-  private weak var linkedRow: NSView?
-  private weak var linkedControl: NSView?
+
+  private func element(_ view: NSView) -> NSAccessibilityProtocol? {
+    // Lists take keys on the document, but expose the scroll view to accessibility.
+    let target = (view as? FlippedDocumentView)?.scrollOwner ?? view
+    let element: NSAccessibilityProtocol = (target as? NSControl)?.cell ?? target
+    return element.isAccessibilityElement() ? element : nil
+  }
 
   fileprivate func linkDetail(_ host: SessionView, _ scene: Snapshot) {
     guard let row = plate.row, let window = row.window, row.isAccessibilityElement(),
@@ -252,12 +268,9 @@ extension UserDefaults {
     var stack = [detail]
     while let id = stack.popLast() {
       guard !scene.isAccessibilityHidden(id) else { continue }
-      if let control = host.keyView(id, in: scene, owner: window), control.isAccessibilityElement()
-      {
-        guard linkedRow !== row || linkedControl !== control else { return }
-        unlink()
-        linkedRow = row
-        linkedControl = control
+      if let key = host.keyView(id, in: scene, owner: window), let control = element(key) {
+        guard row.accessibilityLinkedUIElements()?.first as AnyObject? !== control else { return }
+        clearMacSidebarLink(row)
         row.setAccessibilityLinkedUIElements([control])
         control.setAccessibilityLinkedUIElements([row])
         return
@@ -268,14 +281,10 @@ extension UserDefaults {
   }
 
   private func unlink() {
-    linkedRow?.setAccessibilityLinkedUIElements(nil)
-    linkedControl?.setAccessibilityLinkedUIElements(nil)
-    linkedRow = nil
-    linkedControl = nil
+    if let row = plate.row { clearMacSidebarLink(row) }
   }
 
   fileprivate func clear() {
-    unlink()
     backing?.removeFromSuperview()
     mark(nil, nil)
   }
@@ -336,7 +345,10 @@ extension UserDefaults {
   }
 
   private func mark(_ row: SceneControlView?, _ scroll: SceneScrollView?) {
-    if let old = plate.row, old !== row { old.setAccessibilitySelected(false) }
+    if let old = plate.row, old !== row {
+      clearMacSidebarLink(old)
+      old.setAccessibilitySelected(false)
+    }
     guard let row, let card = row.superview else {
       plate.clear()
       plate.removeFromSuperview()
