@@ -3,10 +3,11 @@ use super::*;
 #[test]
 fn a_list_tracks_the_result_of_a_mode_test() {
     let raw = contract::compile(
-        r#"type Settings = { mode: string, stamp: number }
+        r#"type Settings = { mode: string, stamp: number, note: string? }
 component App:
   state mode = "small"
-  state settings = Settings(mode="small", stamp=0)
+  state settings = Settings(mode="small", stamp=0, note=none)
+  state tag: string? = none
   derive detail = mode == "detail"
   derive plain = mode != "detail"
   derive large = mode == "large"
@@ -22,9 +23,15 @@ component App:
   derive names = [label, "large"].includes(mode)
   derive phrase = "detail".includes(mode)
   derive many = ["a","b","c","d","e"].includes(mode)
+  derive blank = tag == none
+  derive tagged = tag != none
+  derive name = tag ?? ""
+  derive noted = settings.note != none
+  derive message = settings.note ?? ""
   action show:
     mode = "detail"
-    settings = Settings(mode="detail", stamp=1)
+    settings = Settings(mode="detail", stamp=1, note=some("Note"))
+    tag = some("Tag")
   view:
     column:
       button "Show" press=show
@@ -58,6 +65,11 @@ component App:
     assert_eq!(read(&[7, 10]), ["s0"]);
     assert_eq!(read(&[9, 5]), ["s1?.[0]"]);
     assert_eq!(read(&[7, 11]), read(&[7]));
+    assert_eq!(read(&[15, 16]), ["s2===null"]);
+    assert_eq!(read(&[15, 17]), ["s2"]);
+    assert_eq!(read(&[18]), ["s1?.[2]===null"]);
+    assert_eq!(read(&[18, 19]), ["s1?.[2]"]);
+    assert_eq!(read(&[18, 6]), ["s1"]);
     for direct in [12, 13, 14] {
         assert_eq!(read(&[direct]), ["s0"]);
     }

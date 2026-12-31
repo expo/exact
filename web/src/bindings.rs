@@ -577,7 +577,7 @@ fn mode_test(
     };
     let next = ops.peek()?;
     // Reading a numeric field can check finiteness, so retain its value.
-    if next.op == Str || (!field && next.op == Number) {
+    if matches!(next.op, Str | Opcode::None) || (!field && next.op == Number) {
         return comparison_key(plan, ops.next()?, ops.peek()?.op).map(ModeTest::Comparison);
     }
     if next.op != Call
@@ -617,6 +617,7 @@ fn comparison_key(
             let text = plan.str(exact_plan::StrId(literal.args[0] as u32));
             Some(format!("==={}", crate::resource::quote(text)))
         }
+        (Opcode::None, Eq | Ne) => Some("===null".into()),
         (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
             let operator = js_binary_operator(op).unwrap_or("===");
             Some(format!("{operator}{}", js_number_literal(literal.number)?))
