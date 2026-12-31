@@ -52,7 +52,13 @@ extension SessionView {
       else { return }
       let text = input.textInputIsSecure ? "" : input.textInputText
       let name = host.selectionName(input)
-      let record = "\(range.location) \(NSMaxRange(range)) none change\(name)\n\(text)"
+      let mode =
+        (input as? UITextView).map { view in
+          range.length == 0
+            ? (view.textLayoutManager?.textSelections.first?.affinity == .upstream
+              ? "upstream" : "downstream") : "none"
+        } ?? "none"
+      let record = "\(range.location) \(NSMaxRange(range)) \(mode) change\(name)\n\(text)"
       host.nativeInput(
         target, .selectionchange, request: nextSelectionReport(host, revision), value: record)
     }

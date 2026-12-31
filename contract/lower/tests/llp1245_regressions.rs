@@ -1309,6 +1309,7 @@ fn a_selection_names_an_action_that_takes_its_outcome_and_range() {
         );
     }
     for args in [
+        r#", affinity="upstream""#,
         r#", then="picked""#,
         r#", then=picked, "backward""#,
         ", done=picked",

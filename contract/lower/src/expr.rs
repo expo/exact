@@ -43,7 +43,11 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     };
     if name == "setSelectionRange" {
         let positional = |a: &&Expr| !matches!(a, Expr::NamedArg(..));
-        return args.iter().filter(positional).map(Some).collect();
+        let mut values: Vec<_> = args.iter().filter(positional).map(Some).collect();
+        if let Some(side) = named("affinity") {
+            values.extend([None, Some(side)]);
+        }
+        return values;
     }
     if let ("motion", [id, Expr::NamedArg(then, ..)]) = (name, args) {
         if then == "then" {

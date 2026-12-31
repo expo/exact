@@ -672,3 +672,63 @@ fn text_decorations_on_appkit() {
         include_str!("HighlightsWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "checks the caret at a soft wrap in an AppKit window"]
+fn caret_affinity_on_appkit() {
+    let app = r#"component App:
+  state side = ""
+  state draft = "alpha beta gamma delta"
+  action moved(e: InputEvent):
+    side = `${e.selectionStart}:${e.selectionEnd}:${e.selectionAffinity}`
+  action place(where: string):
+    focus("note")
+    setSelectionRange("note", 6, 6, affinity=where)
+  view:
+    column:
+      textarea id="note" testId="note" aria-label="Note" bind=draft selectionchange=moved font-size=20 width=90 height=160
+      button "Up" testId="upstream" press=place("upstream")
+      button "Down" testId="downstream" press=place("downstream")
+      text side testId="side"
+"#;
+    let window = r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    let host = sessionView!
+    func id(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
+    func until(_ ready: () -> Bool) {
+      let limit = Date().addingTimeInterval(8)
+      while !ready() {
+        precondition(Date() < limit, "missing caret report")
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+      }
+    }
+    until { id("note") != nil }
+    window!.layoutIfNeeded()
+    let area = (host.views[id("note")!] as! SceneTextAreaScroll).textArea
+    func place(_ side: String) -> NSRect {
+      precondition(host.performAccessiblePress(id(side)!))
+      until { host.snapshot?.text(id("side")!) == "6:6:\(side)" }
+      precondition(area.selectedRange() == NSRange(location: 6, length: 0))
+      // firstRect(forCharacterRange:) always measures the downstream position.
+      let layout = area.textLayoutManager!
+      let selection = layout.textSelections.first!
+      var caret = NSRect.null
+      layout.enumerateTextSegments(
+        in: selection.textRanges.first!, type: .selection,
+        options: selection.affinity == .upstream ? [.upstreamAffinity] : []
+      ) { _, rect, _, _ in
+        caret = rect
+        return false
+      }
+      return caret
+    }
+    let upper = place("upstream")
+    let lower = place("downstream")
+    precondition(upper.minY < lower.minY && upper.minX > lower.minX, "\(upper) \(lower)")
+  }
+}"#;
+    for worker in [false, true] {
+        super::exercise_list_fixture(worker, "Affinity", &with_list(app), window);
+    }
+}

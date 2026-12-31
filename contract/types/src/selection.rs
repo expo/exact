@@ -61,6 +61,23 @@ pub(super) fn selection_range_args(
         }
         _ => args,
     };
+    let args = match args {
+        [positional @ .., Expr::NamedArg(name, side, at)] if name == "affinity" => {
+            if positional.len() != 3
+                || matches!(positional, [_, Expr::Number(a, _), Expr::Number(b, _)] if a != b)
+                || matches!(side.as_ref(), Expr::Str(s, _) if !matches!(s.as_str(), "upstream" | "downstream"))
+                || !infer(side, scope, shapes)?.is_string()
+            {
+                return err(
+                    ID,
+                    r#"Use `affinity="upstream"` or `affinity="downstream"` with equal offsets and no direction. Omit affinity for automatic placement."#,
+                    *at,
+                );
+            }
+            positional
+        }
+        _ => args,
+    };
     if args.iter().any(|a| matches!(a, Expr::NamedArg(..))) {
         return usage();
     }
@@ -374,6 +391,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("data".into(), Ty::Option(Box::new(Ty::String))),
             ("cancelable".into(), Ty::Bool),
             ("isComposing".into(), Ty::Bool),
+            ("selectionAffinity".into(), Ty::String),
         ],
     );
     // Reuse the package record when imported. A reader alone needs no clipboard grant.

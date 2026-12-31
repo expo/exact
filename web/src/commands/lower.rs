@@ -7,6 +7,9 @@ pub(crate) fn lower(
     handler: Option<&HandlerSite>,
     callback: bool,
 ) -> Result<String, String> {
+    if name == "setSelectionRange" && args.len() == 5 {
+        return Err("Remove `affinity` from `setSelectionRange`. Only iOS and macOS can choose a line at a soft wrap.".into());
+    }
     if name == "setScheme" {
         let [value] = args else {
             return Err("setScheme needs light, dark or system".into());
