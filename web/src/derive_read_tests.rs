@@ -548,3 +548,38 @@ check(['P','\u05d0le',false],32,true,false);
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn rows_compare_a_short_tag_without_a_cache_entry() {
+    let long = "x".repeat(33);
+    let compiled = contract::compile(&format!(
+        r#"type Product = {{ code: string, count: number }}
+component App:
+  state products = [Product(code="Sale", count=2)]
+  view:
+    column:
+      for p in products key=p.code:
+        let standard = p.code != "Sale" && p.count > 1
+        let long = p.code == "{long}"
+        let pair = p.code == (p.count > 1 ? p.code : "Sale")
+        text `${{standard}} ${{long}} ${{pair}}`
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        define(&plan, id).unwrap();
+    }
+    assert!(emit_definitions(&plan).contains("derived('d|1|"));
+    crate::tests::run_js(&format!(
+        r#"{}{}
+if(d0('p',[['Sale',2]])||!d0('p',[['New',2]])||d0('p',[['New',1]]))throw Error('wrong tag');
+if(deriveCache.size)throw Error('cached a short comparison');
+if(!d2('p',[['New',2]])||d2('p',[['New',1]])||deriveCache.size!==1)throw Error('unbounded text');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

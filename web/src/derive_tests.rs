@@ -180,13 +180,15 @@ fn only_arguments_independent_of_the_row_share_a_cache_entry() {
 component App:
   resource labels = read(part) for part in ["a", "b"] key=part as shape string
   state prefix = "new"
+  state fresh = "new"
+  state one = "a"
   action change:
     prefix = "used"
   view:
     column:
       button("Change", press=change)
       for item in ["a", "b"] key=item:
-        Entry(title=(prefix=="new" ? "n" : "u"), code=(item=="a" ? "1" : "2"), busy=(pending(labels) && prefix == "used"))
+        Entry(title=(prefix==fresh ? "n" : "u"), code=(item==one ? "1" : "2"), busy=(pending(labels) && prefix == "used"))
 component Entry(title: string, code: string, busy: bool):
   view:
     Label(title=title, code=code, busy=busy)
@@ -206,6 +208,7 @@ component Label(title: string, code: string, busy: bool):
     let script = format!(
         r#"{}{}
 let s0="new";
+const s1="new",s2="a";
 const resources=[{{pending:true}}];
 function read(k){{const items=[k];return {title}+{code};}}
 if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');

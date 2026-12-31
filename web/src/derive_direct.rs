@@ -32,8 +32,8 @@ pub(super) fn status_test(plan: &Plan, body: Code) -> bool {
 }
 
 // A short scalar expression can cost less than comparing its enclosing list.
-// An ordering can read two long strings unless one operand is numeric. A prefix
-// or suffix test reads no more characters than its literal has.
+// An ordering can read two long strings unless one operand is numeric. A prefix,
+// suffix or equality test reads no more characters than its literal has.
 pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     use Opcode::*;
     let mut numeric = false;
@@ -50,7 +50,8 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
         let cheap = match i.op {
             LoadSlot | LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal
             | LoadLocal | DropLocal | Jump | JumpIfFalse | Return => true,
-            Eq | Ne | Lt | Gt | Le | Ge => numeric,
+            Eq | Ne => numeric || short_text,
+            Lt | Gt | Le | Ge => numeric,
             Call => {
                 short_text
                     && matches!(
