@@ -1461,7 +1461,11 @@ extension ChromeBarItemsMain {
       entry.performWithSender(nil, target: nil)
       saved = button
     }
+    snap.store.texts[table | 42] = "9:Unarchive10:archivebox7:Restore"
+    session.applyNavigationChrome(changed: true, coverage: [40])
     let outgoing = page.toolbarItems?.first
+    saved = outgoing?.customView as? UIButton
+    check(saved?.accessibilityLabel == "Restore", "stale bottom label")
     session.controllers[2] = UIViewController()
     session.applyNavigationChrome(changed: true, coverage: [], nodesRemoved: true)
     check(outgoing?.customView === saved, "readout cleanup stripped the outgoing action")
@@ -1470,5 +1474,8 @@ extension ChromeBarItemsMain {
     check(
       session.pressed.count == count + 2 && session.pressed.last?.0 == 42,
       "disabled or retired action fired, or the enabled press was lost")
+    let cache = ChromeBarCache.ensure(on: session)
+    cache.prune(liveControllers: [:], in: snap, on: session)
+    check(!cache.releasedReadouts.contains(42), "bottom action released as a readout")
   }
 }

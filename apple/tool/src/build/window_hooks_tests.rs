@@ -229,7 +229,7 @@ component App:
 }
 
 #[test]
-fn bar_prominence_links_only_for_header_actions_that_can_request_it() {
+fn header_prominence_links_only_for_actions_that_can_request_it() {
     let src = r#"
 routes nav:
   home "/"

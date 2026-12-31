@@ -206,6 +206,31 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "missing bottom action with a visible verb",
         ),
         (
+            "defer { refreshBottomAction(self, previous) }",
+            "",
+            "stale bottom tint",
+        ),
+        (
+            "item.menuRepresentation = action",
+            "",
+            "the bottom action lost its overflow entry",
+        ),
+        (
+            "guard customView != nil, !isBottomAction(self) else",
+            "guard customView != nil else",
+            "readout cleanup stripped the outgoing action",
+        ),
+        (
+            "if trackReadouts, item.customView != nil, !isBottomAction(item) {",
+            "if trackReadouts, item.customView != nil {",
+            "bottom action released as a readout",
+        ),
+        (
+            "if item.style != previous, let title",
+            "if item.style == previous, let title",
+            "stale bottom prominence",
+        ),
+        (
             "barButton.isEnabled, projectedBarItems[id]",
             "projectedBarItems[id]",
             "disabled or retired action fired",

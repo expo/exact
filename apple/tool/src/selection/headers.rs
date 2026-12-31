@@ -120,7 +120,14 @@ pub(crate) fn bottom_action_title(plan: &Plan) -> bool {
     let images: BTreeSet<_> = plan
         .nodes
         .iter()
-        .filter(|n| n.node_type == NodeType::Image as u8)
+        .filter(|n| {
+            n.node_type == NodeType::Image as u8
+                && last_prop(plan, n, PropId::ImageSource).is_some_and(|b| {
+                    exact_core_plan::any_word(plan, &b, |src| {
+                        src.starts_with("symbol:") && !src.starts_with(exact_schema::BUTTON_SPINNER)
+                    })
+                })
+        })
         .flat_map(owners)
         .collect();
     !images.is_empty()
