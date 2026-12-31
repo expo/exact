@@ -271,6 +271,7 @@ pub(crate) fn binding_inputs(
 ) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
     let mut records = BTreeMap::new();
+    let mut fields = BTreeMap::new();
     let root = InputBody::new(plan, code);
     let can_forward =
         scope.flat && !scope.root_text && scope.uses_route_frames(plan) && !plan.facts.development;
@@ -329,6 +330,20 @@ pub(crate) fn binding_inputs(
                         continue;
                     }
                     if (expand || !eager_input(plan, id)) && !pending_group(plan, id) {
+                        if projection.suffix.starts_with("?.[") && projection.row_index.is_none() {
+                            if let Some(source) = checks(plan, id)
+                                .forwarded
+                                .get_or_init(|| scalar::forwarded_resource(plan, id))
+                            {
+                                // Two different paths keep one input for the record.
+                                let path = format!("{source}{}", projection.suffix);
+                                let field = fields.entry(source).or_insert_with(|| path.clone());
+                                if *field != path {
+                                    *field = source.clone();
+                                }
+                                continue;
+                            }
+                        }
                         // Each derive has one declaring arm, so every path to it
                         // from this caller uses the same offset.
                         if !seen.insert(id) {
@@ -371,6 +386,7 @@ pub(crate) fn binding_inputs(
             inputs.insert(value);
         }
     }
+    inputs.extend(fields.into_values());
     // A direct reader outside a cached derive needs the whole frame.
     if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
@@ -430,6 +446,7 @@ pub(crate) struct BodyChecks {
     read: std::cell::OnceCell<bool>,
     candidate: std::cell::OnceCell<bool>,
     inputs: std::cell::OnceCell<InputBody>,
+    forwarded: std::cell::OnceCell<Option<String>>,
     pending_group: std::cell::OnceCell<bool>,
 }
 

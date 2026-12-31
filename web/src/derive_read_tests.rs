@@ -925,3 +925,41 @@ component App:
     assert_eq!(deps(0), ["s0?.[0]", "s0?.[1]"]);
     assert_eq!(deps(1), ["s0"]);
 }
+
+#[test]
+fn conditional_field_inputs_follow_the_selected_resource() {
+    let source = r#"type Catalog = { prices: number[], name: string, code: string }
+type Bundle = { catalog: Catalog }
+component App:
+  state visible = true
+  resource current = readCurrent() as shape Catalog
+  resource saved = readSaved() as shape Bundle
+  derive choice = SELECT ? current : saved.catalog
+  derive label = visible ? choice.name : OTHERWISE
+  view:
+    text label
+"#;
+    for (test, otherwise, expected) in [
+        ("true", "\"\"", vec!["resources[0].value?.[1]", "s0"]),
+        ("false", "\"\"", vec!["resources[1].value?.[0]?.[1]", "s0"]),
+        ("true", "choice.code", vec!["resources[0].value", "s0"]),
+        (
+            "false",
+            "choice.code",
+            vec!["resources[1].value?.[0]", "s0"],
+        ),
+        (
+            "visible",
+            "\"\"",
+            vec!["resources[0].value", "resources[1].value?.[0]", "s0"],
+        ),
+    ] {
+        let source = source
+            .replace("SELECT", test)
+            .replace("OTHERWISE", otherwise);
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let keys = inputs(&plan, plan.derives[1].body, &Scope::default()).unwrap();
+        assert_eq!(keys, expected);
+    }
+}
