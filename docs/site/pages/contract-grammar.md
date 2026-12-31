@@ -2604,7 +2604,7 @@ Three records have more fields. An app that reads none of them sends no more tha
 | Field | On | Meaning | Hosts |
 | --- | --- | --- | --- |
 | `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS and Linux, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux |
-| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android the press names the hit element and later events name the element holding the pointer. On iOS a finger keeps the press point while Apple Pencil and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux |
+| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android and iOS a finger keeps the press point while a pen and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. Only the nearest `press` action runs, so for a press it is true only if other code in the web page prevented the click. | Web, macOS, iOS, Android, Linux |
 | `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, macOS, iOS, Android, Linux |
 | `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. Android reports a finger’s minor and major contact diameters in dp as width and height. A pen or a missing measurement gives 1. On iOS both dimensions are twice the radius UIKit reports for the touch, or 1 if it supplies no size. On Linux it is always 1 by 1, because GTK does not report the size of a finger or a pen. | Web, macOS, iOS, Android, Linux |
@@ -2631,8 +2631,9 @@ On Android, a mouse or a hovering pen sends `"mouse"` or `"pen"` on entry and ex
 A finger on the screen does not hover. For a word inside a paragraph, put
 the handler on the outer `text`.
 
-On Android, pressing the handle gives `handle` and zero movement. Dragging
-it gives `card` and the change in position. On Android and the web, a
+On Android and the web, pressing the handle gives `handle` and zero movement.
+Once the pointer moves more than four pixels from the press, the card
+captures the drag. Starting with the next event, `target` is `card`. A
 `PointerEvent` can also tell whether Scroll Lock is on.
 
 ```contract

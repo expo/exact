@@ -382,10 +382,35 @@ fn contact_facts_reach_the_card_and_hover_names_the_card_itself() {
         ),
         (
             MOVE,
-            "13,8,13,8,0.5,1,400|5,7,3,-2",
-            "card 5 7 3 -2 false true true",
+            "13,8,13,8,0.5,1,400|5,7,3,-2@10,10",
+            "handle 5 7 3 -2 false true true",
         ),
-        (UP, "13,8,13,8,0,0,16", "card 1 1 0 0 false false false"),
+        (
+            MOVE,
+            "90,8,90,8,0.5,1,16|1,1,77,0@10,10",
+            "handle 1 1 77 0 false false false",
+        ),
+        (
+            UP,
+            "90,8,90,8,0,0,16!@10,10",
+            "card 1 1 0 0 false false false",
+        ),
+        (
+            DOWN,
+            "10,10,10,10,0.5,1,0",
+            "handle 1 1 0 0 false false false",
+        ),
+        (
+            MOVE,
+            "14,10,14,10,0.5,1,0|1,1,4,0",
+            "handle 1 1 4 0 false false false",
+        ),
+        (
+            MOVE,
+            "15,10,15,10,0.5,1,0|1,1,1,0",
+            "handle 1 1 1 0 false false false",
+        ),
+        (UP, "15,10,15,10,0,0,0!", "card 1 1 0 0 false false false"),
         (
             NativeEvent::Contextmenu,
             "10,10,10,10,0,0,464|6,9,0,0",

@@ -209,8 +209,19 @@ internal fun testPointerInput(create: (SceneState, (Int) -> Unit, PointerReport)
     expect(
         "contact in dp and lock changes",
         "$TALK $DOWN 20.0,20.0,40.0,130.0,0.5,1,80|6.0,9.0,0.0,0.0",
-        "$TALK $MOVE 23.0,18.0,43.0,128.0,0.5,1,400|5.0,7.0,3.0,-2.0",
-        "$TALK $CANCEL 23.0,18.0,43.0,128.0,0,0,400|5.0,7.0,0.0,0.0",
+        "$TALK $MOVE 23.0,18.0,43.0,128.0,0.5,1,400|5.0,7.0,3.0,-2.0@20.0,20.0",
+        "$TALK $CANCEL 23.0,18.0,43.0,128.0,0,0,400|5.0,7.0,0.0,0.0@20.0,20.0",
+    )
+    touch(MotionEvent.ACTION_DOWN, 40, 130, button = MotionEvent.BUTTON_PRIMARY)
+    touch(MotionEvent.ACTION_MOVE, 44, 130, button = MotionEvent.BUTTON_PRIMARY)
+    touch(MotionEvent.ACTION_MOVE, 45, 130, button = MotionEvent.BUTTON_PRIMARY)
+    touch(MotionEvent.ACTION_UP, 45, 130, button = MotionEvent.BUTTON_PRIMARY)
+    expect(
+        "a mouse captures on the event after crossing four dp",
+        "$TALK $DOWN 20.0,20.0,40.0,130.0,0.5,1,0",
+        "$TALK $MOVE 24.0,20.0,44.0,130.0,0.5,1,0|1.0,1.0,4.0,0.0",
+        "$TALK $MOVE 25.0,20.0,45.0,130.0,0.5,1,0|1.0,1.0,1.0,0.0",
+        "$TALK $UP 25.0,20.0,45.0,130.0,0,0,0!", "press $TALK",
     )
     holds(held)
     fingers(held)
@@ -226,19 +237,19 @@ private fun PointerRig.holds(held: String) {
     move(41, 130)
     up(42, 131)
     expect(
-        "hold and release, and one report for a place", held, "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16|1.0,1.0,1.0,0.0",
-        "$TALK $UP 22.0,21.0,42.0,131.0,0,0,16|1.0,1.0,1.0,1.0", "press $TALK",
+        "hold and release, and one report for a place", held, "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16|1.0,1.0,1.0,0.0@20.0,20.0",
+        "$TALK $UP 22.0,21.0,42.0,131.0,0,0,16|1.0,1.0,1.0,1.0@20.0,20.0", "press $TALK",
     )
     down(40, 130)
     move(300, 130)
     up(300, 130)
-    val along = "$TALK $MOVE 280.0,20.0,300.0,130.0,0.5,1,16|1.0,1.0,260.0,0.0"
-    expect("the page takes a sideways finger too", held, along, "$TALK $CANCEL 280.0,20.0,300.0,130.0,0,0,16")
+    val along = "$TALK $MOVE 280.0,20.0,300.0,130.0,0.5,1,16|1.0,1.0,260.0,0.0@20.0,20.0"
+    expect("the page takes a sideways finger too", held, along, "$TALK $CANCEL 280.0,20.0,300.0,130.0,0,0,16!@20.0,20.0")
     scene.nodes.getValue(TALK).motion = CanvasMotion(0, 0, 3, 0f, 0f, 1f, null)
     down(40, 130)
     move(300, 130)
     up(300, 130)
-    expect("touch-action=\"pan-y\"", held, along, "$TALK $UP 280.0,20.0,300.0,130.0,0,0,16")
+    expect("touch-action=\"pan-y\"", held, along, "$TALK $UP 280.0,20.0,300.0,130.0,0,0,16!@20.0,20.0")
 
     down(40, 130)
     move(40, 100)
@@ -246,7 +257,7 @@ private fun PointerRig.holds(held: String) {
     move(40, 90)
     up(40, 90)
     expect(
-        "hold and scroll", held, "$TALK $MOVE 20.0,-10.0,40.0,100.0,0.5,1,16|1.0,1.0,0.0,-30.0", "$TALK $CANCEL 20.0,-10.0,40.0,100.0,0,0,16",
+        "hold and scroll", held, "$TALK $MOVE 20.0,-10.0,40.0,100.0,0.5,1,16|1.0,1.0,0.0,-30.0@20.0,20.0", "$TALK $CANCEL 20.0,-10.0,40.0,100.0,0,0,16!@20.0,20.0",
     )
     scene.nodes.getValue(PAGE).scrollY = 0f
 
@@ -256,7 +267,7 @@ private fun PointerRig.holds(held: String) {
     down(40, 130)
     move(300, 130)
     up(300, 130)
-    expect("a pan around it", held, along, "$CARD $PAN 260.0,0.0", "$TALK $UP 280.0,20.0,300.0,130.0,0,0,16")
+    expect("a pan around it", held, along, "$CARD $PAN 260.0,0.0", "$TALK $UP 280.0,20.0,300.0,130.0,0,0,16!@20.0,20.0")
     show()
 }
 
@@ -301,7 +312,7 @@ private fun PointerRig.interruptions(held: String, taken: String) {
     interrupt("an element that leaves", held) { update(card = false) }
     show()
     interrupt("an update that changes nothing", held, "$TALK $UP 20.0,20.0,40.0,130.0,0,0,16", "press $TALK") { update() }
-    val moved = "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16|1.0,1.0,1.0,0.0"
+    val moved = "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16|1.0,1.0,1.0,0.0@20.0,20.0"
     interrupt("a move after a whole scene", held, moved, "$TALK $UP 20.0,20.0,40.0,130.0,0,0,16|1.0,1.0,-1.0,0.0", "press $TALK") {
         update()
         move(41, 130)
@@ -337,14 +348,14 @@ private fun PointerRig.targets() {
     down(330, 130)
     move(332, 130)
     up(332, 130)
-    expect("a disabled element passes it on, and nothing hears the moves", "$CARD $DOWN 330.0,30.0,330.0,130.0,0.5,1,16", "$CARD $UP 332.0,30.0,332.0,130.0,0,0,16")
+    expect("a disabled element passes it on, and nothing hears the moves", "$CARD $DOWN 330.0,30.0,330.0,130.0,0.5,1,16", "$CARD $UP 332.0,30.0,332.0,130.0,0,0,16@330.0,30.0")
 
     down(40, 330)
     move(40, 230)
     up(40, 230)
     expect(
-        "touch-action=\"none\"", "$PAD $DOWN 20.0,30.0,40.0,330.0,0.5,1,16", "$PAD $MOVE 20.0,-70.0,40.0,230.0,0.5,1,16|1.0,1.0,0.0,-100.0",
-        "$PAD $UP 20.0,-70.0,40.0,230.0,0,0,16",
+        "touch-action=\"none\"", "$PAD $DOWN 20.0,30.0,40.0,330.0,0.5,1,16", "$PAD $MOVE 20.0,-70.0,40.0,230.0,0.5,1,16|1.0,1.0,0.0,-100.0@20.0,30.0",
+        "$PAD $UP 20.0,-70.0,40.0,230.0,0,0,16!@20.0,30.0",
     )
     requireHybridEquals(0f, scrolled, "the page stays")
 
@@ -353,7 +364,7 @@ private fun PointerRig.targets() {
     up(82, 424)
     expect(
         "a slider", "$LEVEL $DOWN 22.0,24.0,42.0,424.0,0.5,1,16", "$LEVEL $INPUT 6.0",
-        "$LEVEL $UP 62.0,24.0,82.0,424.0,0,0,16", "$LEVEL $CHANGE 6.0",
+        "$LEVEL $UP 62.0,24.0,82.0,424.0,0,0,16@22.0,24.0", "$LEVEL $CHANGE 6.0",
     )
 }
 

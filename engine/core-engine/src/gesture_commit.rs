@@ -136,6 +136,7 @@ struct PointerFacts {
     moved: [f64; 2],
     size: [f64; 2],
     scroll_lock: bool,
+    crossed: bool,
     flags: u8,
 }
 
@@ -202,7 +203,23 @@ fn parse_commit(
             let mut moved = [0.; 2];
             let mut size = [1.; 2];
             let mut value = value;
+            let mut origin = None;
+            let mut crossed = false;
             if ANDROID_FACTS && !hover {
+                if matches!(kind, PointerMove | PointerUp | PointerCancel) {
+                    if let Some((sample, point)) = value.split_once('@') {
+                        let point: [f64; 2] = parse_n(point, 2)?.try_into().ok()?;
+                        if !point.into_iter().all(pixel) {
+                            return None;
+                        }
+                        origin = Some(point);
+                        value = sample;
+                    }
+                    if let Some(sample) = value.strip_suffix('!') {
+                        crossed = true;
+                        value = sample;
+                    }
+                }
                 if let Some((sample, contact)) = value.split_once('|') {
                     let [width, height, dx, dy] = parse_n(contact, 4)?.try_into().ok()?;
                     if ![width, height, dx, dy].into_iter().all(pixel)
@@ -316,6 +333,9 @@ fn parse_commit(
             let scroll_lock = flags >= 256.;
             let flags = flags as u16 as u8;
             let device = (flags >> 4) & 3;
+            if origin.is_some() && device != 1 {
+                return None;
+            }
             let pointer = *["mouse", "touch", "pen"].get(usize::from(device))?;
             let button = match (kind, buttons) {
                 (HoverEnter | HoverLeave, mask) if device != 1 && mask == mask as u16 as f64 => {
@@ -359,9 +379,8 @@ fn parse_commit(
                 None
             });
             let facts = PointerFacts {
-                hit: (holder.is_none()
-                    && (!ANDROID_FACTS || matches!(kind, PointerDown | Contextmenu)))
-                .then_some([x, y]),
+                hit: (holder.is_none() && !android_hover).then_some(origin.unwrap_or([x, y])),
+                crossed,
                 holder,
                 moved,
                 size,
@@ -680,7 +699,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             let session = self.session.as_ref().expect("mounted target");
             let node = facts.holder.unwrap_or(target.node);
-            let inner = || Self::event_target(&self.view, session, node, facts.hit);
+            let inner = || {
+                // Only a down, move and end together capture a drag.
+                #[cfg(all(exact_native, exact_android_canvas, exact_event_facts))]
+                if facts.crossed
+                    && self
+                        .view
+                        .scene
+                        .snapshot()
+                        .row::<exact_scene::PointerTarget>(node)
+                        .is_some_and(|(row, _)| row.down & row.motion & row.up != 0)
+                {
+                    return Self::event_target(&self.view, session, node, None);
+                }
+                Self::event_target(&self.view, session, node, facts.hit)
+            };
             return self
                 .plan
                 .optional_fields("PointerEvent")
