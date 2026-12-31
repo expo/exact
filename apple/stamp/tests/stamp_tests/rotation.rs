@@ -120,3 +120,18 @@ fn seeded_svg_root_refuses_an_axis_from_another_rotation() {
         [(0, "rotate"), (0, "rotate_axis")]
     );
 }
+
+#[test]
+fn uikit_refuses_immediate_visibility_even_beside_a_slide() {
+    for list in ["visibility 0s", "translate 600ms, visibility 0s"] {
+        let plan = contract::compile(&format!(
+            "component Drawer:\n  view:\n    column transition=\"{list}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            exact_apple_stamp::classify::uikit_style_refusals(&plan),
+            [(0, "transition")],
+            "{list}"
+        );
+    }
+}

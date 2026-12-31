@@ -245,6 +245,30 @@ fn a_list_of_each_style_is_accepted() {
     }
 }
 
+/// `listStyle="none"` lowers to `appearance: none`.
+#[test]
+fn a_list_can_leave_its_rows_to_the_author() {
+    for list in [
+        "list listStyle=\"none\" gap=8 height=90",
+        "list listStyle=\"none\" virtualized=true estimated-item-height=20 height=90",
+        "list listStyle=\"none\" virtualized=true display=\"flex\" estimated-item-width=20 height=90",
+    ] {
+        let rows = "for i in range(9) key=i:\n          text `${i}` width=20 height=20";
+        let page = view(&format!("{list}:\n        {rows}"));
+        assert_eq!(refused(&page), "", "{list}");
+        assert_eq!(
+            admit(&page, &App::default()).unwrap(),
+            Runner::Plain,
+            "{list}"
+        );
+    }
+    for other in ["column appearance=\"none\"", "row appearance=\"none\""] {
+        let refusals = admit(&view(other), &App::default()).unwrap_err();
+        assert!(refusals[0].message.contains("does not draw `appearance`"));
+        assert_eq!(refusals[0].sites.len(), 1, "{other}");
+    }
+}
+
 #[test]
 fn only_a_slider_takes_suggestions() {
     let input = |attributes: &str| {
@@ -763,11 +787,21 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     ] {
         assert_eq!(runner(call), Runner::Standard, "{call}");
     }
-    let row = using("scrollIntoView(\"rows\", 4, block=\"nearest\")");
-    assert_eq!(
-        row,
-        "Windows does not run `scrollIntoView` with these arguments yet."
-    );
+    // Only the standard program looks up a row by its key.
+    for (call, runner) in [
+        ("scrollIntoView(\"rows\")", Runner::Plain),
+        ("scrollIntoView(\"rows\", 4)", Runner::Standard),
+    ] {
+        let page = format!("component App:\n  action go:\n    {call}\n  view:\n    column:\n      button press=go:\n        text \"Go\"\n      list virtualized=true id=\"rows\" height=80:\n        for i in range(9) key=i:\n          text `${{i}}` height=20\n");
+        let page = plan(&page);
+        assert_eq!(admit(&page, &App::default()).unwrap(), runner, "{call}");
+    }
+    for call in [
+        "scrollIntoView(\"rows\", 4)",
+        "scrollIntoView(\"rows\", 4, block=\"nearest\", offset=8)",
+    ] {
+        assert_eq!(using(call), "", "{call}");
+    }
     let then = "scrollIntoView(\"a\", then=seen)\n  action seen(result: string):\n    focus(\"a\")";
     assert_eq!(
         using(then),

@@ -150,11 +150,14 @@ pub(super) fn command(
         if let ("share", Some(picture)) = (command, picture) {
             return Err(crate::outbound::picture_refusal(&picture));
         }
+        let author = crate::commands::dialog_command(plan, &ops[at])
+            .then(|| crate::projection::props::idref::command_author(plan, scope.action, ops, at));
         statements.push_str(&crate::commands::lower(
             plan,
             command,
             &args,
             scope.command_site.as_ref(),
+            author.flatten(),
             scope.callback_event,
         )?);
     }

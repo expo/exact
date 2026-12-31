@@ -281,6 +281,9 @@ const POINTER: &[EventKind] = &[
     EventKind::Pointercancel,
 ];
 
+/// The `scrollIntoView` that names a row by its key.
+const KEYED: (&str, u64) = ("scrollIntoView", 7);
+
 const COMMANDS: &[(&str, u64)] = &[
     ("focus", 0),
     ("focus", 1),
@@ -292,6 +295,7 @@ const COMMANDS: &[(&str, u64)] = &[
     ("preventDefault", 0),
     ("stopPropagation", 0),
     ("scrollIntoView", 4),
+    KEYED,
     ("scrollBy", 2),
     ("scrollBy", 3),
     ("showModal", 1),
@@ -360,6 +364,7 @@ const STANDARD: &[&str] = &[
     "a folder in a file input",
     "menus of buttons in the page",
     "appearance none on a radiogroup",
+    "appearance none on a list",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -702,12 +707,14 @@ impl Report<'_> {
             {
                 continue;
             }
-            // Contract marks the group when a radio paints itself. Windows already
-            // draws the buttons separately.
+            // Contract marks the group when a radio paints itself, and a list with
+            // `listStyle="none"`. Windows draws nothing of its own for either.
             if binding.is_style(StyleId::Appearance)
-                && kind == NodeType::View
                 && binding.direct_text(self.plan) == Some("none")
-                && literal(self.plan, node, PropId::AccessibilityRole) == Some("radiogroup")
+                && (kind == NodeType::List
+                    || kind == NodeType::View
+                        && literal(self.plan, node, PropId::AccessibilityRole)
+                            == Some("radiogroup"))
             {
                 continue;
             }
@@ -1119,7 +1126,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     | "setScheme",
                 _
             ) | ("close" | "focus", 0)
-        );
+        ) || (name, arity) == KEYED;
         if name == "hideWindow" && !app.window.keep_running && !status {
             report.refuse(
                 "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),

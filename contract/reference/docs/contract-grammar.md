@@ -574,8 +574,7 @@ plan; a host carries none.
   `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS, Android and a GNOME desktop the tag has it
   when the person's setting differs from the hours of the locale: `en-US-u-hc-h23` on a
   phone in the United States that is set to 24-hour time. That choice still applies after
-  `setLocale` switches languages. Other Linux desktops, Windows and the web leave it out,
-  and so does a macOS app with an account collection and no strings tables.
+  `setLocale` switches languages. Other Linux desktops, Windows and the web leave it out.
   The viewer's region does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
