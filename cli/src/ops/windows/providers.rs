@@ -97,9 +97,8 @@ pub(super) fn stage(
     let modules = api::needs_modules(plan);
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
-    if uniform {
-        drawn(plan)?;
-    } else if !custom_sidebar
+    if !uniform
+        && !custom_sidebar
         && !testing
         && !modules
         && plan.surfaces.is_empty()
@@ -343,14 +342,6 @@ fn queries(
         .map_err(|why| format!("Windows cannot answer {names}. {why}"))?;
     selected.grants = grants;
     Ok(Some(selected))
-}
-
-/// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
-fn drawn(plan: &Plan) -> Result<(), String> {
-    match plan.surfaces.is_empty() {
-        true => Ok(()),
-        false => Err("The uniform renderer does not draw a canvas on Windows yet. Remove it, or remove `renderer` from app.json.".into()),
-    }
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.

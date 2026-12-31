@@ -895,7 +895,6 @@ fn draw(
         heading: _,
         colour,
         roles: _,
-        inks: own,
         figure,
         drawn_by_role,
         unread,
@@ -994,7 +993,7 @@ fn draw(
             false => Ok(()),
         };
     };
-    let colour = colour.map_or(INK, |colour| [colour.light, colour.dark]);
+    let colour = colour.unwrap_or(INK);
     let corner = [rectangle.0, rectangle.1];
     let inks = |letters: Range<usize>| {
         for look in looks() {
@@ -1004,6 +1003,7 @@ fn draw(
             }
         }
     };
+    let own = decor.as_deref().map_or(&[][..], |decor| &decor.inks);
     // A link has a number that the scene does not.
     let own = |run: &ExglRun| {
         let at = run.glyphs.first().map_or(0, |glyph| glyph.source_start);

@@ -45,7 +45,10 @@ pub use display::app_code::ScriptWithAppCode;
 pub use display::app_code::{self, AppCode};
 #[cfg(feature = "script-http")]
 pub use display::{app_files::AppFiles, worker::Requests};
-use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
+use exact_core_plan::{
+    app_source_names, native_tables::NativeTables, vocab::NodeType, Admitted, IntoPlan, Links,
+    StyleColumn,
+};
 #[cfg(all(windows, feature = "screen-capture"))]
 pub use exact_pkg_screen_capture as screen_capture;
 use exact_plan::Plan;
@@ -330,14 +333,19 @@ const LINKS: Links = Links {
     ..exact_core_link::dynamic(StyleColumn::Neutral)
 };
 
+const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTables {
+    tables
+        .with_windows_display(forms::<C>())
+        .with_uniform_renderer(cfg!(feature = "uniform"))
+}
+
 #[cfg(any(
     feature = "range-text",
     all(feature = "text-export", not(feature = "outside")),
     feature = "before-unload"
 ))]
-const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeTables {
-    let tables =
-        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(forms::<C>());
+const fn display_tables<C: Sources>() -> NativeTables {
+    let tables = window_tables::<C>(NativeTables::DYNAMIC);
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -346,14 +354,10 @@ const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeT
 }
 
 #[cfg(feature = "player")]
-use exact_core_plan::native_tables::NativeTables;
-
-#[cfg(feature = "player")]
 const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
-    let tables = tables
-        .with_windows_display(forms::<C>())
+    let tables = window_tables::<C>(tables)
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
@@ -573,7 +577,7 @@ impl Program {
             || !C::NAMES.is_empty()
             || !offline;
         let mut links = Links {
-            native: Some(&const { LINKS.native.unwrap().with_windows_display(forms::<C>()) }),
+            native: Some(&const { window_tables::<C>(*LINKS.native.unwrap()) }),
             ..LINKS
         };
         if needs_wake {
@@ -581,9 +585,7 @@ impl Program {
             let window = {
                 const DESKTOP: Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
                 Links {
-                    native: Some(
-                        &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
-                    ),
+                    native: Some(&const { window_tables::<C>(*DESKTOP.native.unwrap()) }),
                     #[cfg(feature = "pointers")]
                     columns: Some(&const { cursor_columns(DESKTOP) }),
                     ..DESKTOP

@@ -61,8 +61,7 @@ impl Client {
     /// The script that loads `app.ts` and keeps the instance (`app-client.js`).
     pub(super) fn runtime(&self, plan: &Plan, trusted: bool, loader: &str, load: &str) -> String {
         let source = select_template(include_str!("app-client.js"), "trusted", trusted);
-        // The blocks of the first two are inside the others.
-        let source = select_template(&source, "blur", plan.facts.blur_redirects());
+        // The blocks of the first are inside the others.
         let source = select_template(&source, "restart", restarts(plan));
         let source = select_template(&source, "guards", !plan.route_guards.is_empty());
         let source = select_template(&source, "reset", resets(plan));
@@ -96,14 +95,12 @@ pub(crate) fn restarts(plan: &Plan) -> bool {
     })
 }
 
-/// Makes the end of the client part of the turn that resets the router.
+/// Makes the end of the client part of the turn that resets the router (`reset-rows.js`).
 pub(super) fn wire(plan: &Plan, runtime: &mut String) -> Result<(), String> {
     if plan.facts.app_module.client.is_none() || !resets(plan) {
         return Ok(());
     }
-    runtime.after("function release(){", "$clientTurn();")?;
-    runtime.after("function snapshot(){return {", "client:$clientReset,")?;
-    runtime.after("function putBack(saved){", "$clientReset=saved.client;")
+    runtime.after("function release(){", "$clientTurn();")
 }
 
 fn sockets(lines: &[String]) -> Result<Vec<String>, String> {

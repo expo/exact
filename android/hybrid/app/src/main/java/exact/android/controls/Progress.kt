@@ -17,13 +17,16 @@ internal fun SceneState.trackRing(node: SceneNode, mounted: Boolean) {
 internal fun SceneState.prepareRings(width: Float, height: Float, root: Int, enabled: Boolean): Boolean {
     if (!enabled || rings.isEmpty()) return false
     var active = false
-    for (node in rings) {
-        if (ringVisible(node, width, height, root)) {
-            markEnclosingRowDirty(node.id)
-            active = true
-        }
+    forEachRing(width, height, root) {
+        markEnclosingRowDirty(it.id)
+        active = true
     }
     return active
+}
+
+/** The rings that show. */
+internal inline fun SceneState.forEachRing(width: Float, height: Float, root: Int, visit: (SceneNode) -> Unit) {
+    for (node in rings) if (ringVisible(node, width, height, root)) visit(node)
 }
 
 internal fun Canvas.drawProgress(

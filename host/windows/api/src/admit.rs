@@ -1374,8 +1374,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
     const NATIVE: exact_core_plan::native_tables::NativeTables =
         DESKTOP.native.unwrap().with_windows_display(true);
+    let native = match app.uniform {
+        true => &const { NATIVE.with_uniform_renderer(true) },
+        false => &const { NATIVE },
+    };
     let links = exact_core_plan::Links {
-        native: Some(&const { NATIVE }),
+        native: Some(native),
         columns: Some(
             &const {
                 exact_core_plan::ColumnLink {

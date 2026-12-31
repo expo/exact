@@ -102,12 +102,12 @@ pub fn title_editor(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a header reserves commands for the trailing edge or overflow.
+/// Whether a header requests a navigation style or a command placement.
 pub fn bar_placement(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         matches!(
             literal_text(plan, &node, crate::vocab::PropId::ToolbarPlacement),
-            Some("pinned-trailing" | "overflow")
+            Some("pinned-trailing" | "overflow" | "center" | "editor" | "browser")
         )
     })
 }

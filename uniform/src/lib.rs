@@ -13,6 +13,7 @@ mod bytes;
 mod colours;
 mod copy;
 mod cover;
+mod forced;
 mod gradient;
 mod letter;
 mod lines;
