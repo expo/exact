@@ -8,6 +8,8 @@ use crate::no_std_prelude::*;
 use exact_layout::*;
 
 const BASELINE_SCAN: usize = 16;
+/// In a scroll container. Where it finds none, all rows are laid out.
+const SCROLL_BASELINE_SCAN: usize = 1024;
 
 #[inline]
 fn plain_flow(s: &BoxStyle, space: &ConstraintSpace) -> bool {
@@ -60,7 +62,6 @@ pub(crate) fn scroll_container(
             space.fixed,
             [Some((_, Definite(true))), Some((_, Definite(true)))]
         )
-        && tree.children(node).len() <= CHUNK_SIZE * 64
         // The parent has fixed the port's height. Check descendants at each row.
         && (!tree.deps(node).reads_basis(1, false)
             || s.only_height_reads_block_basis(tree.calc_table()))
@@ -90,6 +91,15 @@ pub(crate) fn independent_height(
         && s.leaf_sizing == LeafSizing::Intrinsic
         && !tree.has_measured_leaf(node)
         && !tree.children(node).is_empty()
+}
+
+/// Whether nothing but its content and limits in px gives a button its width.
+fn button_width_ok(s: &BoxStyle) -> bool {
+    s.aspect_ratio.is_none()
+        && !s.has_intrinsic_bounds(0)
+        && !s.uses_intrinsic_keyword(0)
+        && !s.uses_stretch(0)
+        && !s.uses_stretch(1)
 }
 
 #[inline]
@@ -146,7 +156,7 @@ pub(crate) fn child_fits(f: &ChildSummary, m: LayoutSides, x: U, inner_w: U, lef
 pub(crate) enum ResumeStep {
     Continue,
     Ask(Question),
-    Done(ChildList, U, Baselines),
+    Done(ChildList, U, Baselines, Option<ScrollContent>),
     Abort,
     Error(UnitDiagnostic),
 }
@@ -160,7 +170,12 @@ pub(crate) trait Resuming {
         metrics: &Metrics,
         space: &ConstraintSpace,
     ) -> ResumeStep;
-    fn receive(&mut self, ctx: &StepContext<'_>, metrics: &Metrics, id: FragmentId) -> ResumeStep;
+    fn receive(
+        &mut self,
+        ctx: &StepContext<'_>,
+        metrics: &Metrics,
+        answer: FrameAnswer,
+    ) -> ResumeStep;
 }
 
 pub(crate) struct Resume {
@@ -172,6 +187,10 @@ pub(crate) struct Resume {
     pending: MarginStrut,
     /// State saved for the child currently being asked.
     asking: Option<AskingChild>,
+    /// Of a scroll container: what its rows extend it to, and whether they read percentage heights
+    /// as in quirks mode.
+    scroll: Option<ScrollContent>,
+    quirks: bool,
 }
 
 struct AskingChild {
@@ -180,6 +199,7 @@ struct AskingChild {
     strut: MarginStrut,
     bfc: bool,
     base: U,
+    space: ConstraintSpace,
 }
 
 fn has_edge_baselines(
@@ -230,6 +250,18 @@ pub(crate) fn compute_baselines(
     children: &[NodeKey],
     list: &ChildList,
 ) -> Option<Baselines> {
+    baselines_within(BASELINE_SCAN, arena, tree, children, list)
+}
+
+/// The baselines of the first and the last child with one, among this many at each end: `None`
+/// where a longer list has none there.
+fn baselines_within(
+    scan: usize,
+    arena: &FragmentArena,
+    tree: &dyn LayoutTree,
+    children: &[NodeKey],
+    list: &ChildList,
+) -> Option<Baselines> {
     let len = children.len();
     if list.len() != len {
         return None;
@@ -240,11 +272,7 @@ pub(crate) fn compute_baselines(
     }
     // Vertical text gives a horizontal block no baseline.
     let vertical = |i: usize| tree.style(children[i]).writing.mode.is_vertical();
-    let front_end = if len <= BASELINE_SCAN * 2 {
-        len
-    } else {
-        BASELINE_SCAN
-    };
+    let front_end = if len <= scan * 2 { len } else { scan };
     for i in 0..front_end {
         let p = list.get(i)?;
         let first = arena.with(p.fragment, |f| f.baselines.first);
@@ -253,14 +281,10 @@ pub(crate) fn compute_baselines(
             break;
         }
     }
-    if bl.first.is_none() && len > BASELINE_SCAN * 2 {
+    if bl.first.is_none() && len > scan * 2 {
         return None;
     }
-    let back_start = if len <= BASELINE_SCAN * 2 {
-        0
-    } else {
-        len - BASELINE_SCAN
-    };
+    let back_start = if len <= scan * 2 { 0 } else { len - scan };
     for i in (back_start..len).rev() {
         let p = list.get(i)?;
         let disp = tree.style(children[i]).display;
@@ -270,15 +294,21 @@ pub(crate) fn compute_baselines(
             break;
         }
     }
-    if bl.last.is_none() && len > BASELINE_SCAN * 2 {
+    if bl.last.is_none() && len > scan * 2 {
         return None;
     }
     Some(bl)
 }
 
-/// The margins of a child that `resume` can place: static, with none below zero.
-pub(crate) fn flow_margins(style: &BoxStyle, inner_w: U, calc: &CalcTable) -> Option<LayoutSides> {
-    if !child_style_ok(style) {
+/// The margins of a child that `resume` can place, in a scroll container or not: with none below
+/// zero.
+pub(crate) fn flow_margins(
+    style: &BoxStyle,
+    inner_w: U,
+    calc: &CalcTable,
+    scroll: bool,
+) -> Option<LayoutSides> {
+    if !reusable_row(style, scroll) {
         return None;
     }
     let m = block_margins(style, Some(inner_w), calc).ok()?;
@@ -292,8 +322,9 @@ pub(crate) fn flow_after(
     style: &BoxStyle,
     inner_w: U,
     calc: &CalcTable,
+    scroll: bool,
 ) -> Option<(LayoutSum, MarginStrut)> {
-    let m = flow_margins(style, inner_w, calc)?;
+    let m = flow_margins(style, inner_w, calc, scroll)?;
     let (height, end, self_collapsing) = arena.with(placed.fragment, |f| {
         (f.size.height, f.end_margin_strut, f.self_collapsing)
     });
@@ -302,30 +333,34 @@ pub(crate) fn flow_after(
 }
 
 impl Resume {
-    pub fn new(ctx: ChildResume<'_>, space: &ConstraintSpace) -> Option<Self> {
+    pub fn new(ctx: ChildResume<'_>, space: &ConstraintSpace, quirks: bool) -> Option<Self> {
         let parent = ctx.tree.style(ctx.node);
         let calc = ctx.tree.calc_table();
         let metrics = Metrics::new(parent, space, calc).ok()?;
         let sep = ctx.tree.parent(ctx.node).is_none()
             || space.new_formatting_context
             || super::separate(parent);
-        if !container(&metrics, parent, space, sep) {
-            return None;
-        }
+        let scroll = match ctx.scroll {
+            None if container(&metrics, parent, space, sep) => None,
+            Some(_) if scroll_container(ctx.tree, ctx.node, &metrics, parent, space) => ctx.scroll,
+            _ => return None,
+        };
         let list = ctx.children;
         let children = ctx.tree.children(ctx.node);
         if ctx.first > list.len() || children.is_empty() {
             return None;
         }
         let same_len = children.len() == list.len();
-        if same_len && !has_edge_baselines(ctx.arena, ctx.tree, children, &list) {
+        if same_len && scroll.is_none() && !has_edge_baselines(ctx.arena, ctx.tree, children, &list)
+        {
             return None;
         }
         let end = if same_len { ctx.end } else { children.len() };
         let inner_w = metrics.inner(0)?;
         let (cursor, pending) = if let Some(prev_i) = ctx.first.checked_sub(1) {
             let prev_style = ctx.tree.style(*children.get(prev_i)?);
-            flow_after(ctx.arena, list.get(prev_i)?, prev_style, inner_w, calc)?
+            let prev = list.get(prev_i)?;
+            flow_after(ctx.arena, prev, prev_style, inner_w, calc, scroll.is_some())?
         } else {
             (
                 LayoutSum::ZERO.add_unit(metrics.start.y),
@@ -340,6 +375,8 @@ impl Resume {
             cursor,
             pending,
             asking: None,
+            scroll,
+            quirks,
         })
     }
 
@@ -351,18 +388,34 @@ impl Resume {
         };
         let last_style = ctx.tree.style(children[len - 1]);
         let calc = ctx.tree.calc_table();
+        let scrolls = self.scroll.is_some();
         let Some((cursor, pending)) = metrics
             .inner(0)
-            .and_then(|inner_w| flow_after(ctx.arena, last, last_style, inner_w, calc))
+            .and_then(|inner_w| flow_after(ctx.arena, last, last_style, inner_w, calc, scrolls))
         else {
             return ResumeStep::Abort;
         };
         let end_cur = cursor.add_unit(sum(pending));
         let height = metrics.used(1, end_cur.sub_unit(metrics.start.y).saturate_to_unit());
-        let Some(baselines) = compute_baselines(ctx.arena, ctx.tree, children, &self.list) else {
+        let scan = if scrolls {
+            SCROLL_BASELINE_SCAN
+        } else {
+            BASELINE_SCAN
+        };
+        let baselines = baselines_within(scan, ctx.arena, ctx.tree, children, &self.list);
+        let Some(baselines) = baselines else {
             return ResumeStep::Abort;
         };
-        ResumeStep::Done(core::mem::take(&mut self.list), height, baselines)
+        if let Some(content) = &mut self.scroll {
+            // No row reaches below the last one, unless their offsets saturate.
+            let end = end_cur.add_unit(metrics.padding.bottom);
+            if end.saturate_to_unit() == U::MAX {
+                return ResumeStep::Abort;
+            }
+            content.include_block_flow_end(end);
+        }
+        let list = core::mem::take(&mut self.list);
+        ResumeStep::Done(list, height, baselines, self.scroll)
     }
 
     fn place_and_advance(
@@ -401,6 +454,10 @@ impl Resume {
             fragment: id,
             offset: point(x, offset_y),
         };
+        if let Some(content) = &mut self.scroll {
+            let size = ctx.arena.with(id, |f| f.size);
+            content.include_flow(placed.offset, size, m, metrics.padding, [false; 2]);
+        }
         if self.index < self.list.len() {
             self.list.replace(ctx.arena, self.index, placed);
         } else {
@@ -427,7 +484,8 @@ impl Resuming for Resume {
         }
         let key = children[self.index];
         let cs = ctx.tree.style(key);
-        if !child_style_ok(cs) {
+        let scrolls = self.scroll.is_some();
+        if !reusable_row(cs, scrolls) {
             return ResumeStep::Abort;
         }
         let Some(inner_w) = metrics.inner(0) else {
@@ -489,6 +547,8 @@ impl Resuming for Resume {
                 return ResumeStep::Continue;
             }
             // Margin strut changed into a non-BFC tail child: re-layout this tail child.
+        } else if scrolls && !independent_height(ctx.tree, key, cs, self.quirks) {
+            return ResumeStep::Abort;
         } else if self.index < self.end {
             // Inside edited range: reuse previous child if its observed inputs still stand.
             if let Some(fragment) = ctx.previous_child(key) {
@@ -506,13 +566,18 @@ impl Resuming for Resume {
             }
         }
 
-        if super::button_fits(cs) {
+        let fits = super::button_fits(cs);
+        if fits && !button_width_ok(cs) {
             return ResumeStep::Abort;
         }
         let avail_w = (inner_w - m.left - m.right).max(Z);
+        let inner_h = metrics.child_block_basis(space);
         let child_space = ConstraintSpace {
-            available: [Available::Definite(avail_w), Available::MaxContent],
-            percent_basis: [Some(inner_w), None],
+            available: [
+                Available::Definite(avail_w),
+                inner_h.map_or(Available::MaxContent, Available::Definite),
+            ],
+            percent_basis: [Some(inner_w), inner_h],
             new_formatting_context: bfc,
             margin_strut: if bfc { MarginStrut::default() } else { strut },
             writing: Writing::default(),
@@ -525,19 +590,49 @@ impl Resuming for Resume {
             strut,
             bfc,
             base,
+            space: child_space,
         });
-        ResumeStep::Ask(Question {
-            node: key,
-            solver: super::solver(cs),
-            kind: QuestionKind::Layout(child_space),
+        ResumeStep::Ask(if fits {
+            let known = HeightKnown::First;
+            super::MeasuredBlockFrame::width_question(ctx, key, &child_space, known, true)
+        } else {
+            Question {
+                node: key,
+                solver: super::solver(cs),
+                kind: QuestionKind::Layout(child_space),
+            }
         })
     }
 
-    fn receive(&mut self, ctx: &StepContext<'_>, metrics: &Metrics, id: FragmentId) -> ResumeStep {
-        let Some(ask) = self.asking.take() else {
+    fn receive(
+        &mut self,
+        ctx: &StepContext<'_>,
+        metrics: &Metrics,
+        answer: FrameAnswer,
+    ) -> ResumeStep {
+        let Some(mut ask) = self.asking.take() else {
             return ResumeStep::Abort;
         };
         let cs = ctx.tree.style(ask.node);
+        let id = match answer {
+            FrameAnswer::Layout(id) => id,
+            FrameAnswer::Intrinsic(sizes) => {
+                let own = match Metrics::new(cs, &ask.space, ctx.tree.calc_table()) {
+                    Ok(own) => own,
+                    Err(e) => return ResumeStep::Error(e),
+                };
+                let width = own.clamp(0, sizes.fit(ask.space.available[0]));
+                ask.space.fixed[0] = Some((width, Definite(true)));
+                ask.space.available[0] = Available::Definite(width);
+                let question = Question {
+                    node: ask.node,
+                    solver: super::solver(cs),
+                    kind: QuestionKind::Layout(ask.space),
+                };
+                self.asking = Some(ask);
+                return ResumeStep::Ask(question);
+            }
+        };
         if !self.place_and_advance(ctx, metrics, cs, id, ask.m, ask.strut, ask.bfc, ask.base) {
             return ResumeStep::Abort;
         }
@@ -566,7 +661,7 @@ impl super::MeasuredBlockFrame {
         }
         let resumed = saved
             .placements()
-            .and_then(|ctx| Resume::new(ctx, &self.space));
+            .and_then(|ctx| Resume::new(ctx, &self.space, self.quirks_percentage_heights));
         if let Some(resume) = resumed {
             self.extras().resume = Some(Box::new(resume));
             true
@@ -580,11 +675,8 @@ impl super::MeasuredBlockFrame {
     pub(crate) fn step_resume(&mut self, ctx: &StepContext<'_>, answering: bool) -> FrameStep {
         let mut resume = self.extras().resume.take().unwrap();
         let step = if answering {
-            let FrameAnswer::Layout(id) = ctx.child.unwrap().expect("resumed block child answer")
-            else {
-                unreachable!()
-            };
-            resume.receive(ctx, &self.metrics, id)
+            let answer = ctx.child.unwrap().expect("resumed block child answer");
+            resume.receive(ctx, &self.metrics, answer)
         } else {
             resume.step(ctx, &self.metrics, &self.space)
         };
@@ -599,7 +691,8 @@ impl super::MeasuredBlockFrame {
                 self.phase = super::Phase::ResumeAnswer;
                 FrameStep::Ask(q)
             }
-            ResumeStep::Done(children, height, baselines) => {
+            ResumeStep::Done(children, height, baselines, scroll) => {
+                self.extras().scroll_content = scroll;
                 self.children = children;
                 self.height = height;
                 self.baselines = baselines;

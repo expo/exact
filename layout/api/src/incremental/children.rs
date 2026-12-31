@@ -59,6 +59,9 @@ impl<M: Marks + ?Sized> Marked<M> {
 /// chunk of the list, which may be the write that copies it, counting as five.
 const OVERLAYS: usize = 256;
 
+/// How many rows a scroll container of another height keeps, at a unit for each chunk of them.
+const RESIZED_ROWS: usize = CHUNK_SIZE * 64;
+
 /// The placements a kept layout saved, as they are read: its fragment's list, with the
 /// current layout of each retained overlay before `next` in its place.
 struct Saved {
@@ -254,6 +257,8 @@ pub struct ChildResume<'a> {
     /// The unchanged prefix, and the end of the edited range in the new list.
     pub first: usize,
     pub end: usize,
+    /// Of a scroll container, what its rows extended it to, but for the end of the flow.
+    pub scroll: Option<ScrollContent>,
 }
 
 /// A completed child layout can be kept when its solver proved independence.
@@ -364,6 +369,7 @@ impl crate::job::JobState {
             || replacement.is_some_and(|(live, _)| *live != mark.fragment)
             || mark.first != usize::MAX
             || !mark.overlays.is_empty()
+            || tree.children(node).len() > RESIZED_ROWS
         {
             return None;
         }
@@ -401,6 +407,48 @@ impl crate::job::JobState {
         };
         let next = space.normalize_for(info.deps, info.hints);
         self.rows_at(tree, mark, node, &next).is_some()
+    }
+
+    /// Whether the general solver answers `space` for a scroll container with the rows it saved
+    /// and those that an edit changed since.
+    pub(crate) fn keeps_other_rows(
+        &self,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> bool {
+        let mark = self.bookmarks.get(&node);
+        mark.filter(|mark| mark.scroll.is_some())
+            .is_some_and(|mark| {
+                let next = space.normalize_for(info.deps, info.hints);
+                self.was_edited(mark, node, |last| self.arena.space(last) == next)
+            })
+    }
+
+    /// What the rows of a scroll container extended it to, for those to replace that changed.
+    /// `None` where its padding changed too, which moves every row, or where a row reaches past the
+    /// scrollport sideways.
+    fn other_rows(&self, mark: &Bookmark) -> Option<ScrollContent> {
+        let rows = mark.scroll.as_deref()?;
+        let edge = self.arena.with(mark.fragment, |f| {
+            (rows.epoch == f.key.1).then(|| f.size.width - f.border.right)
+        })?;
+        rows.content.without_end(edge)
+    }
+
+    /// Whether `mark` is of the accepted layout of `node`, made in the same space, and an edit
+    /// changed children of it since. The others can stay.
+    fn was_edited(
+        &self,
+        mark: &Bookmark,
+        node: NodeKey,
+        same_space: impl FnOnce(SpaceId) -> bool,
+    ) -> bool {
+        mark.first != usize::MAX
+            && self.written(node).is_some_and(|obs| {
+                obs.accepted() == Some(mark.fragment) && obs.run_serial == mark.serial
+            })
+            && same_space(self.arena.with(mark.fragment, |f| f.key.0))
+            && (mark.scroll.is_none() || self.other_rows(mark).is_some())
     }
 
     /// Whether `node` is asked again at the width that it saved its rows at.
@@ -475,21 +523,14 @@ impl SavedChildren<'_> {
             children: core::mem::take(&mut saved.children),
             first: saved.first,
             end: saved.end,
+            scroll: self.state.other_rows(self.mark),
         })
     }
 
     fn begin(&self) -> Option<Box<Saved>> {
         let mark = self.mark;
-        if mark.scroll.is_some() {
-            return None;
-        }
         let arena = &self.state.arena;
-        let obs = self.state.caches.observation(&self.node)?;
-        if obs.accepted() != Some(mark.fragment)
-            || obs.run_serial != mark.serial
-            || arena.with(mark.fragment, |f| f.key.0) != self.space
-            || mark.first == usize::MAX
-        {
+        if !(self.state).was_edited(mark, self.node, |last| last == self.space) {
             return None;
         }
         let len = self.tree.children(self.node).len();
@@ -541,6 +582,13 @@ impl SavedChildren<'_> {
             let placed = *old_children.get(i)?;
             let key = children[i];
             if state.arena.with(placed.fragment, |f| f.node) != key {
+                return None;
+            }
+            // The edit inside can have made the row follow the height of the scroll container.
+            if self.mark.scroll.is_some()
+                && (self.tree.hints(key).unproven_natural_height != 0
+                    || self.tree.deps(key).reads_basis(1, false))
+            {
                 return None;
             }
             let recorded = (state.caches.observation(&key))
@@ -616,10 +664,11 @@ impl crate::job::JobState {
                 });
                 // Old child questions can carry the previous available height.
                 // A later edit must re-enter the resized port before isolation.
-                if resumed.is_some_and(|mark| mark.scroll.is_some()) {
+                let resized = |mark: &Bookmark| mark.scroll.is_some() && mark.first == usize::MAX;
+                if resumed.is_some_and(resized) {
                     frame.joins = None;
                 }
-                let serial = resumed.filter(|m| m.scroll.is_none()).map(|m| m.serial);
+                let serial = resumed.filter(|m| !resized(m)).map(|m| m.serial);
                 if work.resuming.get_mut().is_some() {
                     return;
                 }
