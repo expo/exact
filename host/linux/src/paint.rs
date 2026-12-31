@@ -277,6 +277,20 @@ struct RowRun {
 }
 
 impl Painted {
+    #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
+    fn cover_native(&mut self, drawn: Rect) {
+        #[cfg(feature = "native-fields")]
+        if let Some(covers) = &mut self.covers {
+            covers.add(drawn);
+        }
+        #[cfg(feature = "pages")]
+        pages::cover(&mut self.pages, drawn);
+        #[cfg(feature = "desktop-video")]
+        if let Some(video) = &mut self.video {
+            video.cover(drawn);
+        }
+    }
+
     /// Opposite turns can have the same bounds and different hit areas.
     #[cfg(feature = "poses")]
     pub fn same_target_poses(&self, other: &Self, hears: impl Fn(u32) -> bool) -> bool {
@@ -915,17 +929,7 @@ fn node<'scene, const HARDWARE: bool>(
                 shows(&paint)
             }))
     {
-        let drawn = rect.intersect(from.clip.rect);
-        #[cfg(feature = "native-fields")]
-        if let Some(covers) = &mut out.covers {
-            covers.add(drawn);
-        }
-        #[cfg(feature = "pages")]
-        pages::cover(&mut out.pages, drawn);
-        #[cfg(feature = "desktop-video")]
-        if let Some(video) = &mut out.video {
-            video.cover(drawn);
-        }
+        out.cover_native(rect.intersect(from.clip.rect));
     }
     #[cfg(feature = "desktop-video")]
     if kind == Kind::Video && source.is_some() && alpha != 0 {
@@ -1013,6 +1017,8 @@ fn node<'scene, const HARDWARE: bool>(
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
     if out.rows.is_none()
         && (flags & reachable != 0
+            // The empty parts of a panel shield the page below it.
+            || (menu && view.companion.panel(id).is_some())
             || text_action(kind, meta)
             || (cfg!(feature = "app-surfaces") && kind == Kind::Canvas))
         && !navigation.inert(snapshot, view.companion, id)

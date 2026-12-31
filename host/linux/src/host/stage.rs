@@ -52,32 +52,61 @@ impl<
         };
         let (first, values) = line.take();
         for (sequence, value) in (first..).zip(values) {
-            let shown = value.and_then(|value| {
-                match self
-                    .engine
-                    .publish_module_value(&capability, sequence, value)
-                {
-                    Verdict::Accepted => Ok(()),
-                    verdict => Err(format!("the page refused a value: {verdict:?}")),
-                }
-            });
-            if let Err(message) = shown {
-                self.calls.cancel(call);
-                self.asked.remove(&call);
-                let failure =
-                    exact_engine_api::CallFailure::new(CallFailureKind::Unavailable, message);
-                self.engine
-                    .deliver(&capability, Reply::Called(Err(failure)));
+            if !self.show_value(call, &capability, sequence, value) {
                 return;
             }
-            self.drain_input();
-            // A task that follows the value is due now. Run it before the next value.
-            let due = self.engine.armed_deadline();
-            if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
-                self.engine.post_deadline(arm, arm.time.now_ms);
-            }
-            self.obey();
         }
+    }
+
+    /// Show a value of a function of app.ts, and ask for the next one.
+    #[cfg(all(feature = "services", feature = "script-worker"))]
+    pub(super) fn show_read(&mut self, call: u64, read: crate::answer::Read) {
+        let Some(capability) = self.asked.get(&call).cloned() else {
+            return;
+        };
+        if read.sequence == 1 {
+            // The page refuses the value of a reader that it could not open.
+            let _ = self.engine.open_actor_read(&capability);
+        }
+        let value = exact_plan::Value::from_bytes(&read.value).map_err(|e| e.to_string());
+        if self.show_value(call, &capability, read.sequence, value) {
+            (read.next)();
+        }
+    }
+
+    /// Whether the page took the value. If not, the call has failed.
+    #[cfg(feature = "services")]
+    fn show_value(
+        &mut self,
+        call: u64,
+        capability: &exact_core_engine::Capability,
+        sequence: u64,
+        value: Result<exact_plan::Value, String>,
+    ) -> bool {
+        let shown = value.and_then(|value| {
+            match self
+                .engine
+                .publish_module_value(capability, sequence, value)
+            {
+                Verdict::Accepted => Ok(()),
+                verdict => Err(format!("the page refused a value: {verdict:?}")),
+            }
+        });
+        if let Err(message) = shown {
+            self.calls.cancel(call);
+            self.asked.remove(&call);
+            let failure = exact_engine_api::CallFailure::new(CallFailureKind::Unavailable, message);
+            self.engine.deliver(capability, Reply::Called(Err(failure)));
+            return false;
+        }
+        self.drain_input();
+        // A task that follows the value is due now. Run it before the next value.
+        let due = self.engine.armed_deadline();
+        if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
+            self.engine.post_deadline(arm, arm.time.now_ms);
+        }
+        self.obey();
+        true
     }
 
     /// Do what the actions of the last turn ask of the host. The next revision that is applied
@@ -1168,7 +1197,7 @@ impl<
         View {
             snapshot: &self.snapshot,
             companion: &self.companion,
-            menus: Some(&self.menus).filter(|_| !self.leaves_menus()),
+            menus: Some(&self.menus),
             scroll: &self.scroll,
             #[cfg(feature = "pointing")]
             across: Some(&self.across),

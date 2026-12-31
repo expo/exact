@@ -52,6 +52,7 @@ pub use linux::{linux_access, LinuxAccess};
 mod parse;
 mod release;
 pub mod rust;
+pub mod variant;
 #[cfg(test)]
 use release::release_for;
 pub use release::{

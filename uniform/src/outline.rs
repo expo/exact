@@ -2,7 +2,7 @@
 //!
 //! Curves and arcs become straight parts no farther than [`NEAR`] from them, by arithmetic and
 //! square roots alone, because sines differ between machines.
-use exact_uniform_text::{GlyphKey, Line, Mask, Point, Rule, fill};
+use exact_uniform_text::{GlyphKey, Line, Mask, Point, Rule, bounds, crossing, fill};
 use exact_vector::record::{Cap, Geometry, Join, Seg, Shape};
 use std::{
     hash::{Hash, Hasher},
@@ -11,6 +11,9 @@ use std::{
 
 /// How far a straight part may be from its curve, in device pixels.
 const NEAR: f64 = 1. / 256.;
+
+/// The widest and tallest mask, in device pixels: a texture of the atlas.
+const LONGEST: i32 = 4096;
 
 /// Maps x and y to `[a * x + c * y + e, b * x + d * y + f]`.
 pub(crate) type Matrix = [f64; 6];
@@ -32,6 +35,8 @@ pub struct Outline {
 enum Drawn {
     Fill(Rule),
     Stroke(Pen),
+    /// A glyph of a bundled font, which has no segments here.
+    Glyph(GlyphKey),
 }
 
 /// A stroke's properties (SVG 2 §13.5), in the shape's units.
@@ -81,6 +86,46 @@ impl Outline {
         }
     }
 
+    /// A glyph of a bundled font that is too large for [`Item::Glyph`](crate::Item).
+    pub(crate) fn glyph(key: &GlyphKey) -> Self {
+        Self {
+            drawn: Drawn::Glyph(*key),
+            ..Self::letter(Arc::new([]), key)
+        }
+    }
+
+    /// It, or parts that together cover the same, each no larger than a mask can be.
+    pub(crate) fn pieces(self) -> Vec<Self> {
+        let is_large = |[left, top, right, bottom]: [i32; 4]| {
+            right.saturating_sub(left).max(bottom.saturating_sub(top)) > LONGEST
+        };
+        if !is_large(self.within) {
+            return vec![self];
+        }
+        let edges = bounds(&self.lines().0).map(|edge| edge as i32);
+        let within = std::array::from_fn(|i| match i {
+            0 | 1 => edges[i].max(self.within[i]),
+            _ => edges[i].min(self.within[i]),
+        });
+        if !is_large(within) {
+            return vec![self];
+        }
+        let [left, top, right, bottom] = within;
+        let from = |start: i32, end: i32| (start..end).step_by(LONGEST as usize);
+        let corners = from(top, bottom).flat_map(|y| from(left, right).map(move |x| [x, y]));
+        let piece = |[x, y]: [i32; 2]| {
+            let within = [x, y, (x + LONGEST).min(right), (y + LONGEST).min(bottom)];
+            let mut bits = self.bits.clone();
+            bits.extend(within.map(|edge| edge as u64));
+            Self {
+                within,
+                bits,
+                ..self.clone()
+            }
+        };
+        corners.map(piece).collect()
+    }
+
     fn new(geometry: &Geometry, matrix: Matrix, within: [i32; 4], drawn: Drawn) -> Self {
         let mut new = Self {
             segments: geometry.segments().into(),
@@ -101,6 +146,7 @@ impl Outline {
             out.extend(parts.iter().map(|part| u64::from(part.to_bits())));
         };
         match &self.drawn {
+            Drawn::Glyph(_) => {}
             Drawn::Fill(rule) => push(u64::from(*rule == Rule::EvenOdd), &[]),
             Drawn::Stroke(pen) => {
                 push(2 + pen.cap as u64 * 3 + pen.join as u64, &[pen.width]);
@@ -121,6 +167,17 @@ impl Outline {
 
     /// The outline's coverage, or `None` when it covers nothing.
     pub fn rasterize(&self) -> Option<Mask> {
+        let (lines, rule) = self.lines();
+        fill(&lines, rule, self.within.map(f64::from))
+    }
+
+    /// The leftmost and rightmost place that it reaches between two heights.
+    pub(crate) fn crossing(&self, heights: [f64; 2]) -> Option<[f64; 2]> {
+        crossing(&self.lines().0, heights)
+    }
+
+    /// Straight parts around what it covers, in device pixels, and the rule by which they do.
+    fn lines(&self) -> (Vec<Line>, Rule) {
         let [a, b, c, d, e, f] = self.matrix;
         let map = |[x, y]: Point| [a * x + c * y + e, b * x + d * y + f];
         // No part of the plane is stretched more than this.
@@ -138,6 +195,10 @@ impl Outline {
             );
         };
         let rule = match &self.drawn {
+            Drawn::Glyph(key) => {
+                lines = exact_uniform_text::lines(key).unwrap_or_default();
+                Rule::NonZero
+            }
             Drawn::Fill(rule) => {
                 for contour in &contours {
                     let points: Vec<Point> =
@@ -159,7 +220,7 @@ impl Outline {
                 Rule::NonZero
             }
         };
-        fill(&lines, rule, self.within.map(f64::from))
+        (lines, rule)
     }
 }
 
