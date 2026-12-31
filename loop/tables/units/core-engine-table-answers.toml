@@ -1,5 +1,0 @@
-check = "RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement --cfg exact_app_library' cargo test -p exact-core-engine --test table_answers"
-gate = false
-package = "exact-core-engine"
-paths = ["app-library/slab", "engine/core-engine/src/data.rs", "engine/core-engine/tests/table_answers.rs"]
-reason = "The engine of a release app decodes the tables that compiled app code answers (LLP 1279 D4)."

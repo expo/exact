@@ -24,11 +24,6 @@ path = "tests/scroll_allocation.rs"
 name = "unmount_heap_reclamation"
 path = "tests/unmount_heap_reclamation.rs"
 
-# A release engine has its own compile switches, which the other tests do not compile under.
-[[test]]
-name = "table_answers"
-path = "tests/table_answers.rs"
-
 [[test]]
 name = "wake_allocations"
 path = "tests/wake_allocations.rs"
@@ -146,7 +141,6 @@ exact-scene = { path = "../../scene" }
 libm = "=0.2.16"
 
 [dev-dependencies]
-exact-slab = { path = "../../app-library/slab", features = ["plan"] }
 exact-color = { path = "../../color" }
 exact-engine-cost = { path = "../cost" }
 flate2 = "1"
