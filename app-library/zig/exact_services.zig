@@ -751,7 +751,7 @@ pub const background = struct {
 
     pub const TaskSpec = struct {
         kind: []const u8 = "refresh",
-        handler: []const u8,
+        handler: []const u8 = "",
         earliest_ms: ?f64 = null,
         requires_network: bool = false,
         requires_charging: bool = false,

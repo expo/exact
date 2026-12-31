@@ -168,6 +168,11 @@ public:
         return http::detail_net::find_header(st_->headers, name);
     }
 
+    std::optional<ClosedInfo> closed_info() const noexcept {
+        if (!st_ || !st_->closed) return std::nullopt;
+        return st_->closed_info;
+    }
+
     void drop_now() noexcept {
         if (!st_) return;
         auto *st = std::exchange(st_, nullptr);

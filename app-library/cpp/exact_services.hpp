@@ -538,6 +538,14 @@ inline Task<void> write_with(
     (void)co_await detail_sec::send_op(EXACT_SECRET_WRITE, std::string(key), value, &opts);
 }
 
+inline Task<void> write_with(std::string_view key, std::string_view value, const Options &opts) {
+    std::vector<uint8_t> bytes(
+        reinterpret_cast<const uint8_t *>(value.data()),
+        reinterpret_cast<const uint8_t *>(value.data()) + value.size());
+    (void)co_await detail_sec::send_op(
+        EXACT_SECRET_WRITE, std::string(key), std::move(bytes), &opts);
+}
+
 inline Task<void> write(std::string_view key, const std::vector<uint8_t> &value) {
     (void)co_await detail_sec::send_op(EXACT_SECRET_WRITE, std::string(key), value, nullptr);
 }
@@ -548,6 +556,10 @@ inline Task<void> write(std::string_view key, std::string_view value) {
         reinterpret_cast<const uint8_t *>(value.data()) + value.size());
     (void)co_await detail_sec::send_op(
         EXACT_SECRET_WRITE, std::string(key), std::move(bytes), nullptr);
+}
+
+inline Task<void> del_with(std::string_view key, const Options &opts) {
+    (void)co_await detail_sec::send_op(EXACT_SECRET_DELETE, std::string(key), std::nullopt, &opts);
 }
 
 inline Task<void> del(std::string_view key) {
