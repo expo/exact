@@ -6,7 +6,9 @@ use crate::{
     rules::{LINE_THROUGH, Place, UNDERLINE, rules},
     wash::wash,
 };
-use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, Form, LineInk, POSED};
+use exact_painted::{
+    APART, Clip, Clipper, Drawing, Faded, Figure, Form, LineInk, POSED, SYMBOL, VectorPart,
+};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
@@ -440,9 +442,6 @@ impl Placed {
 
 /// The tallest font whose glyphs are kept from page to page, in device pixels.
 const TALLEST: f32 = 512.;
-
-/// `ImageSource`'s kind for a symbol.
-const SYMBOL: u32 = 2;
 
 /// The widest and tallest raster of a picture, in device pixels. A larger one has several. A tinted one's
 /// sides are in one number of 24 bits.
@@ -896,7 +895,6 @@ fn draw(
         heading: _,
         colour,
         roles: _,
-        inks: own,
         figure,
         drawn_by_role,
         unread,
@@ -941,7 +939,22 @@ fn draw(
     }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
+        let at = out.items.len();
         match &**figure {
+            // A symbol has the colour of a text. The host shows one that it gives no drawing of.
+            Figure::Picture(picture) if picture.kind == SYMBOL => {
+                if let Some(drawing) = vectors.named(&picture.source) {
+                    let current = picture
+                        .tint
+                        .map_or([0; 3], |[light, dark]| [1, light, dark]);
+                    let part = [VectorPart {
+                        current,
+                        ..VectorPart::default()
+                    }];
+                    let of = (*node, &part[..]);
+                    crate::vector::vector(of, shape, drawing, manner, group, (out, fades))?;
+                }
+            }
             Figure::Picture(picture) => {
                 if pictures.find(&picture.source).is_none() {
                     lacks.push(Lack {
@@ -950,21 +963,25 @@ fn draw(
                         group: group as usize,
                     });
                 }
-                let at = out.items.len();
                 for image in images(picture, shape, pictures, group, scheme, scale)? {
                     out.push_image(image);
                 }
-                for look in looks() {
-                    if let Other::Tint(colours) = look.other {
-                        let colour = colours[scheme as usize].to_be_bytes();
-                        changes.push(look.changes(To::Colour(at..out.items.len(), colour)));
-                    }
-                }
             }
             Figure::Vector(vector) => {
-                let vector = (*node, vector);
-                crate::vector::vector(vector, shape, vectors, manner, group, (out, fades))?;
+                let (drawing, parts) = (vectors.element(vector.site)?, &vector.parts[..]);
+                let of = (*node, parts);
+                crate::vector::vector(of, shape, drawing, manner, group, (out, fades))?;
             }
+        }
+        let symbol = matches!(&**figure, Figure::Picture(picture) if picture.kind == SYMBOL);
+        for look in looks() {
+            let colours = match look.other {
+                Other::Tint(colours) => colours,
+                Other::Ink(colours) if symbol => colours,
+                _ => continue,
+            };
+            let colour = colours[scheme as usize].to_be_bytes();
+            changes.push(look.changes(To::Colour(at..out.items.len(), colour)));
         }
     }
     // A paragraph of several runs has lines and no text of its own. A text without lines and without
@@ -976,7 +993,7 @@ fn draw(
             false => Ok(()),
         };
     };
-    let colour = colour.map_or(INK, |colour| [colour.light, colour.dark]);
+    let colour = colour.unwrap_or(INK);
     let corner = [rectangle.0, rectangle.1];
     let inks = |letters: Range<usize>| {
         for look in looks() {
@@ -986,6 +1003,7 @@ fn draw(
             }
         }
     };
+    let own = decor.as_deref().map_or(&[][..], |decor| &decor.inks);
     // A link has a number that the scene does not.
     let own = |run: &ExglRun| {
         let at = run.glyphs.first().map_or(0, |glyph| glyph.source_start);
@@ -1100,9 +1118,6 @@ fn images(
     scheme: Scheme,
     scale: f32,
 ) -> Result<Vec<Image>, &'static str> {
-    if picture.kind == SYMBOL {
-        return Err("a symbol");
-    }
     if picture.extend != 0 {
         return Err("a picture that extends beyond its box");
     }

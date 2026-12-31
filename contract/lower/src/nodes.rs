@@ -298,14 +298,12 @@ impl Lowerer<'_> {
             grouped::native_rows(&mut sheet, margins);
         }
         let undrawn;
-        let mut carried = Vec::new();
+        let (mut carried, mut drawn_children) = (Vec::new(), None);
         let attrs = if drawn {
             let said: Vec<_> = class.iter().chain(attrs).collect();
-            carried = crate::drawn::caption(&said, *span);
-            sheet.splice(
-                0..0,
-                crate::drawn::button(&said, self.row_depth == 1, *span),
-            );
+            let look = self.drawn_button(&said, children, *span)?;
+            (carried, drawn_children) = (look.caption, look.children);
+            sheet.splice(0..0, look.rows);
             let face = |a: &Attr| crate::drawn::FACE.contains(&&*a.name);
             expanded
                 .iter_mut()
@@ -313,6 +311,13 @@ impl Lowerer<'_> {
             undrawn = attrs.iter().filter(|a| !face(a)).cloned().collect();
             &undrawn
         } else {
+            if self.cx.drawn_controls {
+                let said: Vec<_> = class.iter().chain(attrs).collect();
+                if let Some(track) = self.track(tag, &said, children, *span)? {
+                    sheet.splice(0..0, track);
+                    carried.push(crate::drawn::in_track(*span));
+                }
+            }
             attrs
         };
         // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
@@ -514,7 +519,7 @@ impl Lowerer<'_> {
         };
         let t = kind.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         crate::roles::check_widgets(tag, &t, expanded)?;
-        let face = self.control_children(tag, control, children, *span)?;
+        let face = drawn_children.or(self.control_children(tag, control, children, *span)?);
         let face = if let Some(a) = expanded.iter().find(|a| a.name == menu_rows::INDICATOR) {
             self.menu_indicator(
                 a,

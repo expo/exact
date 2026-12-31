@@ -580,6 +580,10 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
                 exact_android_share_pictures,
                 target_os = "ios"
             ))),
+            // Apple hosts set this field themselves. The build selects both on Android.
+            "canShareFiles" if cfg!(all(exact_android_share, exact_share_files)) => {
+                Value::Bool(true)
+            }
             #[cfg(exact_video_picture)]
             "pictureInPictureEnabled" => Value::Bool(facts.floats_video),
             #[cfg(any(not(exact_core_product), exact_scene_capture))]

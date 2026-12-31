@@ -3,7 +3,7 @@
 use exact_painted::{Drawing, Figure};
 #[cfg(exact_scene_admission)]
 use exact_scene::ColourScope;
-use exact_scene::{Snapshot, TextColour};
+use exact_scene::Snapshot;
 use std::cell::Cell;
 
 /// What of a node a colour is for. The high contrast of a system replaces all of them but the last.
@@ -116,7 +116,10 @@ impl Colours<'_> {
     /// The drawing with the app's own colours alone, if it has others.
     pub(crate) fn shown(&self, drawing: &Drawing) -> Result<Option<Drawing>, &'static str> {
         let roles = drawing.roles;
-        let inks = &drawing.inks;
+        let inks = drawing
+            .decor
+            .as_deref()
+            .map_or(&[][..], |decor| &decor.inks);
         if !self.all && roles == Default::default() && inks.iter().all(|ink| ink.role == 0) {
             return Ok(None);
         }
@@ -135,6 +138,9 @@ impl Colours<'_> {
             for (edge, role) in edges.into_iter().zip(roles.borders) {
                 put(edge, |own| pair(Use::Edge, role, own))?;
             }
+        }
+        for ink in drawing.decor.iter_mut().flat_map(|decor| &mut decor.inks) {
+            ink.colour = self.pair(ink.node, Use::Ink, ink.role.into(), ink.colour)?;
         }
         if let Some(decor) = drawing.decor.as_mut().filter(|_| self.all) {
             for shadow in &mut decor.shadows {
@@ -155,12 +161,8 @@ impl Colours<'_> {
             }
         }
         if drawing.glyphs.is_some() {
-            let own = drawing.colour.map(|ink| [ink.light, ink.dark]);
-            let [light, dark] = pair(Use::Ink, roles.text, own.unwrap_or(crate::lower::INK))?;
-            drawing.colour = Some(TextColour::new(node, light, dark));
-        }
-        for ink in &mut drawing.inks {
-            ink.colour = self.pair(ink.node, Use::Ink, ink.role.into(), ink.colour)?;
+            let own = drawing.colour.unwrap_or(crate::lower::INK);
+            drawing.colour = Some(pair(Use::Ink, roles.text, own)?);
         }
         if let Some(Figure::Picture(picture)) = drawing.figure.as_deref_mut()
             && let Some(tint) = &mut picture.tint

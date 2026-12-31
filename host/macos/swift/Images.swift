@@ -1277,7 +1277,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
 
   func applyImageLayer() {
-    if macosIsUniform { return givePicture() }
+    // A symbol is AppKit's own drawing.
+    if macosIsUniform && kind != 2 { return givePicture() }
     let preview = standIn(self)
     let currentImage = self.currentImage ?? preview?.0
     let natural = preview?.1 ?? self.natural

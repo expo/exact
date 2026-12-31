@@ -1224,13 +1224,13 @@ fn documents_open_text_in_place_on_both_apple_hosts() {
     .unwrap();
     compile_app(app);
     let source = include_str!(
-        "../../../../../modules/schema/src/local/install/documents/TextDocuments.swift"
+        "../../../../../modules/schema/src/local/install/documents/AppleDocuments.swift"
     );
     let provider = source
         .replace("import ExactAppModules", "")
         .replace("import ExactModules", "");
     run_provider(
-        include_str!("../../../tests/TextDocumentsTest.swift"),
+        include_str!("../../../tests/AppleDocumentsTest.swift"),
         &provider,
     );
 }

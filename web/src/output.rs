@@ -305,7 +305,10 @@ pub(crate) fn document_sheet(css: &str) -> String {
 }
 
 /// Keep the script in place so it can still read its parent through document.currentScript.
-pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])> {
+pub(crate) fn session_asset<'a>(
+    activation: &'a str,
+    app: Option<&str>,
+) -> Option<(String, String, &'a [u8])> {
     let script = activation
         .strip_prefix("<script>")?
         .strip_suffix("</script>")?;
@@ -315,7 +318,10 @@ pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])>
     let digest = Sha256::digest(script.as_bytes());
     let file = format!("assets/session.{}.js", &format!("{digest:x}")[..12]);
     let integrity = STANDARD.encode(digest);
-    let tag = format!(r#"<script src="/{file}" integrity="sha256-{integrity}"></script>"#);
+    let entry = app
+        .map(|path| format!(r#" data-exact-module="/{}""#, escape(path)))
+        .unwrap_or_default();
+    let tag = format!(r#"<script src="/{file}" integrity="sha256-{integrity}"{entry}></script>"#);
     Some((file, tag, script.as_bytes()))
 }
 
@@ -323,13 +329,14 @@ pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])>
 pub(crate) fn cache_session(
     files: &mut BTreeMap<String, Vec<u8>>,
     activations: &BTreeMap<String, std::ops::Range<usize>>,
+    app: Option<&str>,
 ) {
     for (document, range) in activations {
         let html = files
             .get_mut(document)
             .expect("a published document exists");
         let activation = std::str::from_utf8(&html[range.clone()]).expect("generated script");
-        let Some((file, tag, script)) = session_asset(activation) else {
+        let Some((file, tag, script)) = session_asset(activation, app) else {
             continue;
         };
         let bytes = script.to_vec();

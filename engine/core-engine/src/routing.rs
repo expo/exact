@@ -10,7 +10,9 @@ enum RouteChange {
     ReplaceCovered,
     #[cfg(exact_confirm_leave)]
     Confirmed,
-    Reset,
+    Reset {
+        fenced: bool,
+    },
     #[cfg(not(exact_core_no_std))]
     Restore,
 }
@@ -667,7 +669,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 exact_route::reset(&routes.table, router, &routes.resolve_redirect(location)).0
             },
             &mut writes,
-            RouteChange::Reset,
+            RouteChange::Reset { fenced: !broadcast },
         );
         if verdict == Verdict::Accepted
             && self.session.as_mut().unwrap().take_did_reset()
@@ -1089,7 +1091,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let result = match change {
             #[cfg(exact_confirm_leave)]
             RouteChange::Confirmed => session.set_route(value, sample),
-            RouteChange::Reset => session.reset_route(value, sample),
+            RouteChange::Reset { fenced } => session.reset_route(value, sample, fenced),
             #[cfg(exact_confirm_leave)]
             RouteChange::Move | RouteChange::ReplaceCovered => session.move_route(value, sample),
             #[cfg(not(exact_core_no_std))]
