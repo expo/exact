@@ -175,7 +175,7 @@ pub(crate) fn render_entry_aln(ir: &AppIr, hooks: &AlienHooks, is_wasm: bool) ->
 
     // Direct function wrappers.
     for (fi, f) in ir.direct_functions.iter().enumerate() {
-        emit_alien_direct_fn(&mut out, fi, f, hooks);
+        emit_alien_direct_fn(&mut out, fi, f, hooks, is_wasm);
     }
 
     if is_wasm {
@@ -259,7 +259,13 @@ pub(crate) fn render_entry_aln(ir: &AppIr, hooks: &AlienHooks, is_wasm: bool) ->
     out
 }
 
-fn emit_alien_direct_fn(out: &mut String, fi: usize, f: &DirectFnIr, hooks: &AlienHooks) {
+fn emit_alien_direct_fn(
+    out: &mut String,
+    fi: usize,
+    f: &DirectFnIr,
+    hooks: &AlienHooks,
+    is_wasm: bool,
+) {
     let user_fn = resolve_alien_fn_name(&f.name, hooks);
     let _ = writeln!(
         out,
@@ -311,15 +317,22 @@ fn emit_alien_direct_fn(out: &mut String, fi: usize, f: &DirectFnIr, hooks: &Ali
             } => {
                 let has_null = if *has_null_mask { "t" } else { "nil" };
                 if *owned {
+                    let ctor_fn = if is_wasm {
+                        "slab-table-from-direct"
+                    } else {
+                        "slab-table-from-preowned"
+                    };
                     let _ = writeln!(
                         out,
-                        "{ind}(let (({pv} (slab-table-from-direct (ffi-read-u64 __args {off}) (plat-read-ptr __args (+ {off} 8)) (plat-read-usize __args (+ {off} 8 (plat-ptr-size))) {schema_id} {stride} {has_null})))\n\
+                        "{ind}(let (({pv} ({ctor_fn} (ffi-read-u64 __args {off}) (plat-read-ptr __args (+ {off} 8)) (plat-read-usize __args (+ {off} 8 (plat-ptr-size))) {schema_id} {stride} {has_null})))\n\
                          {ind}  (if (null {pv})\n\
                          {ind}    -3"
                     );
                     ind.push_str("    ");
                     call_args.push(format!("(make-{record}Table {pv})"));
-                    owned_tbl_vars.push(pv);
+                    if is_wasm {
+                        owned_tbl_vars.push(pv);
+                    }
                     closes += 2;
                 } else {
                     let _ = writeln!(
@@ -478,16 +491,83 @@ pub(crate) fn render_bridge_c(ir: &AppIr) -> String {
 
     for f in &ir.direct_functions {
         let n = &f.name;
+        let owned_indices: Vec<usize> = f
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| match p {
+                DirectParamIr::Table { owned: true, .. } => Some(i),
+                _ => None,
+            })
+            .collect();
+        let returns_table = matches!(f.ret, DirectReturnIr::Table { .. });
         let _ = writeln!(
             out,
-            "extern int32_t exact_alien_direct_{n}(const exact_direct_arg *args, void *out);\n\
-             static int32_t exact_alien_fn_{n}_(const exact_direct_arg *args, void *out) {{\n\
-             \x20   if (exact_alien_alien_lib_init() != 0) return EXACT_ALIEN_ERR_PANIC;\n\
-             \x20   int32_t rc = exact_alien_direct_{n}(args, out);\n\
-             \x20   if (rc == 0 && exact_alien_alien_last_error() != NULL) return EXACT_ALIEN_ERR_PANIC;\n\
-             \x20   return rc;\n\
-             }}\n"
+            "extern int32_t exact_alien_direct_{n}(const exact_direct_arg *args, void *out);"
         );
+        if owned_indices.is_empty() {
+            let _ = writeln!(
+                out,
+                "static int32_t exact_alien_fn_{n}_(const exact_direct_arg *args, void *out) {{\n\
+                 \x20   if (exact_alien_alien_lib_init() != 0) return EXACT_ALIEN_ERR_PANIC;\n\
+                 \x20   int32_t rc = exact_alien_direct_{n}(args, out);\n\
+                 \x20   if (rc == 0 && exact_alien_alien_last_error() != NULL) return EXACT_ALIEN_ERR_PANIC;\n\
+                 \x20   return rc;\n\
+                 }}\n"
+            );
+        } else {
+            let argc = f.params.len();
+            let ownc = owned_indices.len();
+            let _ = writeln!(
+                out,
+                "static int32_t exact_alien_fn_{n}_(const exact_direct_arg *args, void *out) {{\n\
+                 \x20   if (exact_alien_alien_lib_init() != 0) return EXACT_ALIEN_ERR_PANIC;\n\
+                 \x20   exact_direct_arg local_args[{argc}];\n\
+                 \x20   memcpy(local_args, args, sizeof(local_args));\n\
+                 \x20   uint64_t owned[{ownc}] = {{0}};"
+            );
+            for (k, &pi) in owned_indices.iter().enumerate() {
+                let _ = writeln!(
+                    out,
+                    "    if (exact_alien_prepare_owned_view_(&args[{pi}].view, &local_args[{pi}].view, &owned[{k}]) != 0) {{\n\
+                     \x20       for (size_t j = 0; j < {k}u; j++) exact_alien_slab_release(owned[j]);\n\
+                     \x20       return EXACT_ALIEN_ERR_PANIC;\n\
+                     \x20   }}"
+                );
+            }
+            let _ = writeln!(
+                out,
+                "    int32_t rc = exact_alien_direct_{n}(local_args, out);\n\
+                 \x20   bool ok = (rc == 0 && exact_alien_alien_last_error() == NULL);"
+            );
+            if returns_table {
+                let _ = writeln!(
+                    out,
+                    "    uint64_t ret_h = ok ? ((const exact_view *)out)->handle : 0u;\n\
+                     \x20   bool transferred = false;\n\
+                     \x20   for (size_t j = 0; j < {ownc}u; j++) {{\n\
+                     \x20       if (owned[j] != 0u) {{\n\
+                     \x20           if (!transferred && owned[j] == ret_h) {{\n\
+                     \x20               transferred = true;\n\
+                     \x20           }} else {{\n\
+                     \x20               exact_alien_slab_release(owned[j]);\n\
+                     \x20           }}\n\
+                     \x20       }}\n\
+                     \x20   }}"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "    for (size_t j = 0; j < {ownc}u; j++) exact_alien_slab_release(owned[j]);"
+                );
+            }
+            let _ = writeln!(
+                out,
+                "    if (!ok) return rc != 0 ? rc : EXACT_ALIEN_ERR_PANIC;\n\
+                 \x20   return 0;\n\
+                 }}\n"
+            );
+        }
     }
 
     out.push_str("static const uint8_t exact_alien_exports_bytes_[] = {");

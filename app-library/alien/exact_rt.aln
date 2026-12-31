@@ -143,7 +143,7 @@
     (transfer-subs (map i64 bool))
     (watches (map i64 bool))
     (watch-waiters (map i64 bool))
-    (keep-waiters (map int bool)))
+    (keep-waiters (map i64 int)))
 
   (struct CallInfo
     (id i64)
@@ -472,13 +472,13 @@
     (let ((sc (map-get (Rt-scopes rt) sid)))
       (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-watch-waiters sc (map-del (Scope-watch-waiters sc) wid)))))))
 
-  (def scope-add-keep-waiter ((rt Rt) (sid i64) (eh int)) -> Rt
+  (def scope-add-keep-waiter ((rt Rt) (sid i64) (wid i64) (eh int)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-keep-waiters sc (map-put (Scope-keep-waiters sc) eh t)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-keep-waiters sc (map-put (Scope-keep-waiters sc) wid eh)))))))
 
-  (def scope-del-keep-waiter ((rt Rt) (sid i64) (eh int)) -> Rt
+  (def scope-del-keep-waiter ((rt Rt) (sid i64) (wid i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-keep-waiters sc (map-del (Scope-keep-waiters sc) eh)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-keep-waiters sc (map-del (Scope-keep-waiters sc) wid)))))))
 
   ;; --- Normal scope completion: promote surviving long-lived resources to `target-parent` ---
   (def- promote-streams ((rt Rt) (ks (list i64)) (dst i64)) -> Rt
@@ -698,9 +698,9 @@
              (sb2 (pv-w-num sb1 0.0))
              (sb3 (pv-w-num sb2 (f64 req-id)))
              (sb4 (pv-w-num sb3 (f64 (FILE_WATCH_STOP))))
-             (sb5 (pv-w-str sb4 (number-to-string wid)))
+             (sb5 (pv-w-str sb4 ""))
              (sb6 (pv-w-none sb5))
-             (sb7 (pv-w-unit sb6)))
+             (sb7 (pv-w-num sb6 (f64 wid))))
         (cancel-watches (push-simple-work rt2 (strbuf-to-str sb7)) (cdr ids)))))
 
   (def- clear-watch-waiters ((rt Rt) (sid i64) (ids (list i64))) -> Rt
@@ -718,15 +718,16 @@
                           rt))))))
         (clear-watch-waiters rt1 sid (cdr ids)))))
 
-  (def- cancel-keep-waiters ((rt Rt) (sid i64) (ehs (list int))) -> Rt
-    (if (null ehs)
+  (def- cancel-keep-waiters ((rt Rt) (kw-map (map i64 int)) (wids (list i64))) -> Rt
+    (if (null wids)
       rt
-      (let* ((eh (car ehs))
-             (m (map-get (Rt-keep-waiters rt) eh))
+      (let* ((wid (car wids))
+             (eh (map-get kw-map wid))
+             (m (if (null eh) nil (map-get (Rt-keep-waiters rt) eh)))
              (rt1 (if (null m)
                     rt
-                    (Rt-with-keep-waiters rt (map-put (Rt-keep-waiters rt) eh (map-del m sid))))))
-        (cancel-keep-waiters rt1 sid (cdr ehs)))))
+                    (Rt-with-keep-waiters rt (map-put (Rt-keep-waiters rt) eh (map-del m wid))))))
+        (cancel-keep-waiters rt1 kw-map (cdr wids)))))
 
   (def- cancel-one-scope ((rt Rt) (sc Scope)) -> Rt
     (let* ((sid (Scope-id sc))
@@ -745,7 +746,7 @@
            (rt13 (cancel-transfer-subs rt12 (map-keys (Scope-transfer-subs sc))))
            (rt14 (cancel-watches rt13 (map-keys (Scope-watches sc))))
            (rt15 (clear-watch-waiters rt14 sid (map-keys (Scope-watch-waiters sc))))
-           (rt16 (cancel-keep-waiters rt15 sid (map-keys (Scope-keep-waiters sc)))))
+           (rt16 (cancel-keep-waiters rt15 (Scope-keep-waiters sc) (map-keys (Scope-keep-waiters sc)))))
       (Rt-with-scopes rt16 (map-del (Rt-scopes rt16) sid))))
 
   (def- push-children-unexpanded ((ks (list i64)) (stk (list any))) -> (list any)

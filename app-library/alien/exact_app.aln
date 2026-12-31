@@ -82,7 +82,7 @@
     secret-call secret-read secret-write secret-delete
     file-call file-dirs file-asset file-private-read file-private-write
     file-private-remove file-private-list
-    file-watch-start file-watch-next file-watch-stop
+    file-watch-start file-watch-start-recursive file-watch-next file-watch-stop
     bg-call bg-availability bg-register bg-request bg-unregister
     ;; Macros & stack-safe string/number/list helpers
     task-do str-trim str-lower str-repeat f64-int-str f64<= f64>=
@@ -502,7 +502,9 @@
   (def file-private-write ((path str) (data str)) -> Task (TaskFile (FILE_PRIVATE_WRITE) path data t (pv/PvUnit)))
   (def file-private-remove ((path str)) -> Task (TaskFile (FILE_PRIVATE_REMOVE) path "" nil (pv/PvUnit)))
   (def file-private-list ((path str)) -> Task (TaskFile (FILE_PRIVATE_LIST) path "" nil (pv/PvUnit)))
-  (def file-watch-start ((path str)) -> Task (TaskFile (FILE_WATCH_START) path "" nil (pv/PvUnit)))
+  (def file-watch-start ((path str)) -> Task (TaskFile (FILE_WATCH_START) path "" nil (pv/PvBool nil)))
+  (def file-watch-start-recursive ((path str) (recursive bool)) -> Task
+    (TaskFile (FILE_WATCH_START) path "" nil (pv/PvBool recursive)))
   (def file-watch-next ((watch-id i64)) -> Task (TaskFileWatchNext watch-id))
   (def file-watch-stop ((watch-id i64)) -> Task (TaskFileWatchStop watch-id))
 

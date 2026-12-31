@@ -68,9 +68,11 @@ extern int32_t exact_alien_entry_turn(void *app, const void *events, void *work)
 extern void exact_alien_entry_release(void *app);
 extern void exact_alien_entry_close(void *app);
 
+#define EXACT_ALIEN_SLAB_MAGIC_ 0x4541534Cu
+
 typedef struct {
     exact_alien_atomic_u32_ refcount;
-    uint32_t reserved;
+    uint32_t magic;
     uint64_t byte_len;
     /* Followed immediately by 8-byte-aligned IBSL v1 payload bytes. */
 } exact_alien_slab_hdr_;
@@ -84,7 +86,7 @@ EXACT_ALIEN_HIDDEN_ uint64_t exact_alien_slab_alloc(uint64_t byte_len) {
         (exact_alien_slab_hdr_ *)calloc(1u, sizeof(exact_alien_slab_hdr_) + sz);
     if (!h) return 0u;
     exact_alien_rc_init_(&h->refcount, 1u);
-    h->reserved = 0u;
+    h->magic = EXACT_ALIEN_SLAB_MAGIC_;
     h->byte_len = byte_len;
     return (uint64_t)(uintptr_t)h;
 }
@@ -112,8 +114,39 @@ EXACT_ALIEN_HIDDEN_ void exact_alien_slab_release(uint64_t handle) {
     if (handle == 0u) return;
     exact_alien_slab_hdr_ *h = (exact_alien_slab_hdr_ *)(uintptr_t)handle;
     if (exact_alien_rc_dec_(&h->refcount) == 1u) {
+        h->magic = 0u;
         free(h);
     }
+}
+
+/* Prepares an owned direct-function table argument in C so its refcount is always released
+ * by the C wrapper even if the Alien direct function traps before returning. */
+static inline int32_t exact_alien_prepare_owned_view_(
+    const exact_view *in_v, exact_view *out_v, uint64_t *owned_h
+) {
+    *out_v = *in_v;
+    *owned_h = 0u;
+    if (!in_v->bytes.data || in_v->bytes.length < 64u) {
+        return 0;
+    }
+    if (in_v->handle != 0u
+        && (uintptr_t)in_v->handle + sizeof(exact_alien_slab_hdr_) == (uintptr_t)in_v->bytes.data) {
+        exact_alien_slab_hdr_ *h = (exact_alien_slab_hdr_ *)(uintptr_t)in_v->handle;
+        if (h->magic == EXACT_ALIEN_SLAB_MAGIC_ && h->byte_len == in_v->bytes.length) {
+            exact_alien_slab_retain(in_v->handle);
+            *owned_h = in_v->handle;
+            return 0;
+        }
+    }
+    uint64_t sh = exact_alien_slab_alloc((uint64_t)in_v->bytes.length);
+    if (sh == 0u) return EXACT_ALIEN_ERR_PANIC;
+    void *dst = exact_alien_slab_ptr(sh);
+    memcpy(dst, in_v->bytes.data, in_v->bytes.length);
+    out_v->handle = sh;
+    out_v->bytes.data = (const uint8_t *)dst;
+    out_v->bytes.length = in_v->bytes.length;
+    *owned_h = sh;
+    return 0;
 }
 
 EXACT_ALIEN_HIDDEN_ uint32_t exact_alien_slab_refcount(uint64_t handle) {

@@ -34,11 +34,14 @@
                           StreamSt-with-queued-chunks StreamSt-with-failed
                           WsSt make-WsSt WsSt-owner-scope WsSt-open-w WsSt-recv-w WsSt-close-w
                           WsSt-send-ws WsSt-next-seq WsSt-queued-msgs WsSt-closed
+                          WsSt-in-flight-credits WsSt-fast-streak WsSt-last-msg-turn WsSt-last-pop-turn
                           WsSt-with-open-w WsSt-with-recv-w WsSt-with-close-w WsSt-with-send-ws
                           WsSt-with-next-seq WsSt-with-queued-msgs WsSt-with-closed
+                          WsSt-with-in-flight-credits WsSt-with-fast-streak
+                          WsSt-with-last-msg-turn WsSt-with-last-pop-turn
                           TransferWaiter make-TransferWaiter TransferWaiter-tid TransferWaiter-waiter
                           SubSt make-SubSt SubSt-owner-scope SubSt-waiter SubSt-queue SubSt-with-waiter SubSt-with-queue
-                          Rt-http-waiters Rt-http-progress Rt-streams Rt-svc-waiters Rt-ws-map
+                          Rt-turn-seq Rt-http-waiters Rt-http-progress Rt-streams Rt-svc-waiters Rt-ws-map
                           Rt-transfer-waiters Rt-transfer-subs
                           Rt-with-http-waiters Rt-with-http-progress Rt-with-streams
                           Rt-with-svc-waiters Rt-with-ws-map Rt-with-transfer-waiters
@@ -319,11 +322,12 @@
   (def handle-http-progress ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !dyn
     (let* ((rr (pv-r-num buf pos))
            (req-id (f64->int (car rr)))
-           (ru (pv-r-bool buf (cdr rr)))
-           (rd (pv-r-num buf (cdr ru)))
+           (rdir (pv-r-num buf (cdr rr)))
+           (is-upload (= (f64->int (car rdir)) 0))
+           (rd (pv-r-num buf (cdr rdir)))
            (ropt (pv-r-opt buf (cdr rd)))
            (rtot (if (car ropt) (pv-r-num buf (cdr ropt)) (cons 0.0 (cdr ropt))))
-           (prog (make-HttpProgress (car ru) (f64->int (car rd)) (car ropt) (f64->int (car rtot))))
+           (prog (make-HttpProgress is-upload (f64->int (car rd)) (car ropt) (f64->int (car rtot))))
            (st (map-get (Rt-streams rt) req-id)))
       (if (and (not (null st)) (not (null (StreamSt-on-progress st))))
         (let* ((cb (StreamSt-on-progress st))
@@ -489,25 +493,77 @@
                (rt2 (scope-add-ws-sender rt1 scope-id sid seq)))
           (push-work rt2 wr)))))
 
+  (def- ws-target-credits ((streak i64) (for-pop bool)) -> i64
+    (if for-pop
+      (if (<= streak 1)
+        1
+        (let* ((sh (- streak 1))
+               (c (fxshl 1 (if (> sh 5) 5 sh))))
+          (if (> c 32) 32 c)))
+      (if (<= streak 0)
+        1
+        (let ((c (fxshl 1 (if (> streak 5) 5 streak))))
+          (if (> c 32) 32 c)))))
+
+  (def- emit-ws-read ((rt Rt) (sid i64) (credits i64)) -> Rt
+    (if (<= credits 0)
+      rt
+      (let ((sb (pv-w-num (pv-w-num (pv-w-num (pv-w-list (strbuf-new 32) 3)
+                                              (f64 (WORK_WS_READ)))
+                                    (f64 sid))
+                          (f64 credits))))
+        (push-simple-work rt (strbuf-to-str sb)))))
+
   (def start-ws-recv ((rt Rt) (scope-id i64) (sid i64) (ks (list Cont))) -> Rt
     (let ((ws (map-get (Rt-ws-map rt) sid))
-          (w (make-Waiter scope-id ks)))
+          (w (make-Waiter scope-id ks))
+          (now-turn (Rt-turn-seq rt)))
       (if (null ws)
         (resume-ok rt w (Err (make-WsClose 1006 "socket closed" nil)))
         (let ((q (WsSt-queued-msgs ws)))
           (if (not (null q))
             (let* ((item (car q))
-                   (ws2 (WsSt-with-queued-msgs ws (cdr q)))
-                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2))))
-              (resume-ok rt1 w (Ok item)))
+                   (rest (cdr q))
+                   (streak (if (= now-turn (WsSt-last-msg-turn ws))
+                             (let ((s (+ (WsSt-fast-streak ws) 1))) (if (> s 16) 16 s))
+                             0))
+                   (target (ws-target-credits streak t))
+                   (in-fl (WsSt-in-flight-credits ws))
+                   (have (+ (len rest) in-fl))
+                   (want (if (and (null (WsSt-closed ws)) (> target 1) (< have (/ target 2)))
+                           (- target have)
+                           0))
+                   (ws2 (WsSt-with-last-pop-turn
+                          (WsSt-with-fast-streak
+                            (WsSt-with-in-flight-credits
+                              (WsSt-with-queued-msgs ws rest)
+                              (+ in-fl want))
+                            streak)
+                          now-turn))
+                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+                   (rt2 (emit-ws-read rt1 sid want)))
+              (resume-ok rt2 w (Ok item)))
             (let ((cl (WsSt-closed ws)))
               (if (not (null cl))
                 (resume-ok (drop-ws rt sid ws) w (Err cl))
-                (let* ((ws2 (WsSt-with-recv-w ws w))
+                (let* ((streak (if (= now-turn (WsSt-last-pop-turn ws))
+                                 (WsSt-fast-streak ws)
+                                 0))
+                       (in-fl (WsSt-in-flight-credits ws))
+                       (target (ws-target-credits streak nil))
+                       (want (if (= in-fl 0)
+                               target
+                               (if (and (> target 1) (< in-fl (/ target 2)))
+                                 (- target in-fl)
+                                 0)))
+                       (ws2 (WsSt-with-fast-streak
+                              (WsSt-with-in-flight-credits
+                                (WsSt-with-recv-w ws w)
+                                (+ in-fl want))
+                              streak))
                        (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
-                       (rt2 (scope-add-ws-recver rt1 scope-id sid))
-                       (sb (pv-w-num (pv-w-num (pv-w-num (pv-w-list (strbuf-new 32) 3) (f64 (WORK_WS_READ))) (f64 sid)) 1.0)))
-                  (push-simple-work rt2 (strbuf-to-str sb))))))))))
+                       (rt2 (scope-add-ws-recver rt1 scope-id sid)))
+                  (emit-ws-read rt2 sid want)))))))))
 
   (def start-ws-close ((rt Rt) (scope-id i64) (sid i64) (code i64) (reason str) (ks (list Cont))) -> Rt
     (let ((ws (map-get (Rt-ws-map rt) sid))
@@ -554,13 +610,30 @@
         (cons rt (cdr rpl))
         (let* ((data (if (car ropt) (view-bytes-str rt (f64->int (car rpl))) ""))
                (msg (make-WsMsg (f64->int (car rmk)) data (car ropt)))
+               (now-turn (Rt-turn-seq rt))
+               (in-fl0 (- (WsSt-in-flight-credits ws) 1))
+               (in-fl (if (< in-fl0 0) 0 in-fl0))
                (rw (WsSt-recv-w ws)))
           (if (not (null rw))
-            (let* ((ws2 (WsSt-with-recv-w ws nil))
+            (let* ((streak0 (+ (WsSt-fast-streak ws) 1))
+                   (streak (if (> streak0 16) 16 streak0))
+                   (ws2 (WsSt-with-last-pop-turn
+                          (WsSt-with-last-msg-turn
+                            (WsSt-with-fast-streak
+                              (WsSt-with-in-flight-credits
+                                (WsSt-with-recv-w ws nil)
+                                in-fl)
+                              streak)
+                            now-turn)
+                          now-turn))
                    (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
                    (rt2 (scope-del-ws-recver rt1 (Waiter-scope-id rw) sid)))
               (cons (resume-ok rt2 rw (Ok msg)) (cdr rpl)))
-            (let ((ws2 (WsSt-with-queued-msgs ws (pv-list-append (WsSt-queued-msgs ws) (list msg)))))
+            (let ((ws2 (WsSt-with-last-msg-turn
+                         (WsSt-with-in-flight-credits
+                           (WsSt-with-queued-msgs ws (pv-list-append (WsSt-queued-msgs ws) (list msg)))
+                           in-fl)
+                         now-turn)))
               (cons (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)) (cdr rpl))))))))
 
   (def handle-ws-sent ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)

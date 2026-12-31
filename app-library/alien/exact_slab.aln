@@ -9,7 +9,7 @@
           Rows-row-count Rows-rows-off Rows-pool-off Rows-pool-len
           SlabBuilder
           slab-utf8-valid? slab-utf8-ascii? slab-ptr-utf8-valid?
-          slab-open-ptr slab-table-from-view slab-table-from-direct
+          slab-open-ptr slab-table-from-view slab-table-from-direct slab-table-from-preowned
           slab-table-open slab-table-retain slab-table-release slab-table-len
           slab-rows-len slab-rows-is-null slab-rows-f64 slab-rows-bool slab-rows-str
           slab-builder-new slab-builder-push-row-start slab-builder-set-null
@@ -233,6 +233,17 @@
                 (make-Table 1 sh 0 dst byte-len schema-id stride has-null
                             (Rows-row-count r) (Rows-rows-off r)
                             (Rows-pool-off r) (Rows-pool-len r)))))))))
+
+  ;; Wraps an owned Alien slab already prepared and retained by the native C direct-call wrapper.
+  (def slab-table-from-preowned ((handle int) (ptr int) (byte-len int) (schema-id int) (stride i64) (has-null bool)) -> (? Table) !ffi
+    (if (= handle 0)
+      nil
+      (let ((r (slab-open-ptr ptr byte-len schema-id stride has-null)))
+        (if (null r)
+          nil
+          (make-Table 1 handle 0 ptr byte-len schema-id stride has-null
+                      (Rows-row-count r) (Rows-rows-off r)
+                      (Rows-pool-off r) (Rows-pool-len r))))))
 
   (def slab-table-open ((tbl Table)) -> Rows
     (make-Rows (Table-ptr tbl) (Table-len tbl) (Table-stride tbl) (Table-has-null tbl)

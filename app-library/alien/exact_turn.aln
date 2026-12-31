@@ -13,12 +13,13 @@
   (import exact_plat :only (plat-is-wasm plat-ptr-size plat-view-size
                             plat-read-usize plat-write-usize plat-read-ptr plat-write-ptr
                             plat-buf-alloc plat-buf-free plat-slab-release))
-  (import exact_pv :only (pv-w-num pv-w-list pv-r-num pv-r-bool pv-r-str pv-r-list pv-r-skip
+  (import exact_pv :only (pv-w-num pv-w-str pv-w-list pv-r-num pv-r-bool pv-r-str pv-r-list pv-r-skip
                           pv-list-rev pv-list-append))
   (import exact_slab :only (slab-ptr-utf8-valid?))
   (import exact_rt :as rt)
   (import exact_rt :only (WorkRec make-WorkRec WorkRec-prefix WorkRec-suffix WorkRec-view-kind
                           WorkRec-view-str WorkRec-slab-h WorkRec-slab-ptr WorkRec-slab-len
+                          WorkRec-call-id WorkRec-source
                           KCall RunTask
                           CallInfo make-CallInfo CallInfo-scope-id CallInfo-temp-slabs
                           Rt Rt-user-app Rt-dispatch-fn Rt-turn-seq Rt-calls Rt-turn-views
@@ -30,13 +31,14 @@
                           r-int-list-loop free-buf-list free-slab-list))
   (import exact_net :only (handle-http-reply handle-http-reply-failed
                            handle-http-head handle-http-chunk handle-http-body-want
-                           handle-http-failed handle-http-file-done
+                           handle-http-failed handle-http-file-done handle-http-progress
                            handle-transfer-event
                            handle-ws-opened handle-ws-message handle-ws-sent
                            handle-ws-closed handle-ws-failed))
   (import exact_svc :only (handle-kept handle-timer-fired handle-clock
                            handle-life handle-life-task-result
-                           handle-svc-view-result handle-svc-val-result))
+                           handle-svc-view-result handle-svc-val-result
+                           handle-file-changed))
   (import exact_step :only (drain-runq))
 
   ;; Re-export `InView` and its accessors for `exact_entry.aln`.
@@ -146,6 +148,10 @@
        (let ((r (handle-svc-view-result rt buf pos)))
          (cons (drain-runq (car r)) (cdr r))))
 
+      ((and (= kind (EVENT_FILE_CHANGED)) (= fields 4))
+       (let ((r (handle-file-changed rt buf pos)))
+         (cons (drain-runq (car r)) (cdr r))))
+
       ((and (or (= kind (EVENT_BG_RESULT)) (= kind (EVENT_TRANSFER_RESULT))) (= fields 6))
        (let ((r (handle-svc-val-result rt buf pos)))
          (cons (drain-runq (car r)) (cdr r))))
@@ -172,6 +178,10 @@
 
       ((and (= kind (EVENT_TRANSFER_EVENT)) (= fields 9))
        (let ((r (handle-transfer-event rt buf pos)))
+         (cons (drain-runq (car r)) (cdr r))))
+
+      ((and (= kind (EVENT_HTTP_PROGRESS)) (= fields 5))
+       (let ((r (handle-http-progress rt buf pos)))
          (cons (drain-runq (car r)) (cdr r))))
 
       ((and (= kind (EVENT_WS_OPENED)) (= fields 4))
@@ -217,28 +227,45 @@
       acc
       (count-views (cdr ws) (+ acc (if (= (WorkRec-view-kind (car ws)) 0) 0 1)))))
 
-  (def- emit-work-items ((ws (list WorkRec)) (sb strbuf) (vptr int) (vidx i64) (bufs (list any)) (slabs (list int))) -> any !ffi
+  (def- push-oom-fail ((sb strbuf) (call-id i64) (src str)) -> strbuf
+    (let* ((label (if (> (len src) 0) src (cat "call " (number-to-string call-id))))
+           (sb1 (pv-w-list sb 4))
+           (sb2 (pv-w-num sb1 (f64 (WORK_FAIL))))
+           (sb3 (pv-w-num sb2 (f64 call-id)))
+           (sb4 (pv-w-str sb3 "E_OOM")))
+      (pv-w-str sb4 (cat "allocation failed in " label))))
+
+  ;; Returns (list body-str emitted-count vidx bufs slabs oom-call-ids)
+  (def- emit-work-items ((ws (list WorkRec)) (sb strbuf) (vptr int) (emitted i64) (vidx i64)
+                         (bufs (list any)) (slabs (list int)) (oom-calls (list i64))) -> any !ffi
     (if (null ws)
-      (list (strbuf-to-str sb) bufs slabs)
+      (list (strbuf-to-str sb) emitted vidx bufs slabs oom-calls)
       (let* ((w (car ws))
-             (vk (WorkRec-view-kind w))
-             (sb1 (strbuf-push-str! sb (WorkRec-prefix w))))
+             (vk (WorkRec-view-kind w)))
         (cond
           ((= vk 0)
-           (emit-work-items (cdr ws) (strbuf-push-str! sb1 (WorkRec-suffix w)) vptr vidx bufs slabs))
+           (let ((sb1 (strbuf-push-str! (strbuf-push-str! sb (WorkRec-prefix w)) (WorkRec-suffix w))))
+             (emit-work-items (cdr ws) sb1 vptr (+ emitted 1) vidx bufs slabs oom-calls)))
           ((= vk 1)
            (let* ((s (WorkRec-view-str w))
                   (slen (len s))
-                  (p (if (> slen 0) (plat-buf-alloc slen) 0))
-                  (voff (* vidx (plat-view-size))))
-             (if (> slen 0) (ffi-write-bytes p slen s) nil)
-             (ffi-write-u64 vptr voff 0)
-             (plat-write-ptr vptr (+ voff 8) p)
-             (plat-write-usize vptr (+ voff 8 (plat-ptr-size)) slen)
-             (let* ((sb2 (pv-w-num sb1 (f64 vidx)))
-                    (sb3 (strbuf-push-str! sb2 (WorkRec-suffix w)))
-                    (bufs2 (if (> slen 0) (cons (cons p slen) bufs) bufs)))
-               (emit-work-items (cdr ws) sb3 vptr (+ vidx 1) bufs2 slabs))))
+                  (p (if (> slen 0) (plat-buf-alloc slen) 0)))
+             (if (and (> slen 0) (= p 0))
+               (let ((cid (WorkRec-call-id w)))
+                 (if (not (= cid 0))
+                   (emit-work-items (cdr ws) (push-oom-fail sb cid (WorkRec-source w))
+                                    vptr (+ emitted 1) vidx bufs slabs (cons cid oom-calls))
+                   (emit-work-items (cdr ws) sb vptr emitted vidx bufs slabs oom-calls)))
+               (let ((voff (* vidx (plat-view-size))))
+                 (if (> slen 0) (ffi-write-bytes p slen s) nil)
+                 (ffi-write-u64 vptr voff 0)
+                 (plat-write-ptr vptr (+ voff 8) p)
+                 (plat-write-usize vptr (+ voff 8 (plat-ptr-size)) slen)
+                 (let* ((sb1 (strbuf-push-str! sb (WorkRec-prefix w)))
+                        (sb2 (pv-w-num sb1 (f64 vidx)))
+                        (sb3 (strbuf-push-str! sb2 (WorkRec-suffix w)))
+                        (bufs2 (if (> slen 0) (cons (cons p slen) bufs) bufs)))
+                   (emit-work-items (cdr ws) sb3 vptr (+ emitted 1) (+ vidx 1) bufs2 slabs oom-calls))))))
           (t
            (let* ((sh (WorkRec-slab-h w))
                   (sp (WorkRec-slab-ptr w))
@@ -249,11 +276,41 @@
              (ffi-write-u64 vptr voff out-h)
              (plat-write-ptr vptr (+ voff 8) sp)
              (plat-write-usize vptr (+ voff 8 (plat-ptr-size)) sl)
-             (let* ((sb2 (pv-w-num sb1 (f64 vidx)))
+             (let* ((sb1 (strbuf-push-str! sb (WorkRec-prefix w)))
+                    (sb2 (pv-w-num sb1 (f64 vidx)))
                     (sb3 (strbuf-push-str! sb2 (WorkRec-suffix w))))
-               (emit-work-items (cdr ws) sb3 vptr (+ vidx 1) bufs slabs2))))))))
+               (emit-work-items (cdr ws) sb3 vptr (+ emitted 1) (+ vidx 1) bufs slabs2 oom-calls))))))))
 
-  (def- write-work-batch ((rt Rt) (work-ptr int)) -> Rt !ffi
+  (def- emit-oom-fallback ((ws (list WorkRec)) (sb strbuf) (emitted i64) (oom-calls (list i64))) -> any
+    (if (null ws)
+      (list (strbuf-to-str sb) emitted oom-calls)
+      (let* ((w (car ws))
+             (cid (WorkRec-call-id w)))
+        (if (not (= cid 0))
+          (emit-oom-fallback (cdr ws) (push-oom-fail sb cid (WorkRec-source w)) (+ emitted 1) (cons cid oom-calls))
+          (emit-oom-fallback (cdr ws) sb emitted oom-calls)))))
+
+  (def- cancel-oom-calls ((rt Rt) (cids (list i64))) -> Rt !ffi
+    (if (null cids)
+      rt
+      (let* ((cid (car cids))
+             (ci (map-get (Rt-calls rt) cid)))
+        (if (null ci)
+          (cancel-oom-calls rt (cdr cids))
+          (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
+                 (rt1 (Rt-with-calls rt (map-del (Rt-calls rt) cid)))
+                 (rt2 (scope-cancel rt1 (CallInfo-scope-id ci))))
+            (cancel-oom-calls rt2 (cdr cids)))))))
+
+  (def- zero-work-batch ((work-ptr int)) -> i64 !ffi
+    (plat-write-ptr work-ptr 0 0)
+    (plat-write-usize work-ptr (plat-ptr-size) 0)
+    (plat-write-ptr work-ptr (* 2 (plat-ptr-size)) 0)
+    (plat-write-usize work-ptr (* 3 (plat-ptr-size)) 0)
+    0)
+
+  ;; Returns `(cons Rt rc)` where `rc` is 0 on success or -1 on unrecoverable OOM.
+  (def- write-work-batch ((rt Rt) (work-ptr int)) -> (pair Rt i64) !ffi
     (let* ((all-work (pv-list-append (Rt-spilled rt) (pv-list-rev (Rt-work rt))))
            (limit (if (plat-is-wasm) (- (WASM_LIMIT_RECORDS) 1) 1000000000))
            (sp (split-list all-work limit nil))
@@ -262,35 +319,69 @@
            (batch-ws (if (not (null tail))
                        (pv-list-append head (list (make-WorkRec (strbuf-to-str (pv-w-num (pv-w-list (strbuf-new 16) 1) (f64 (WORK_AGAIN)))) "" 0 "" 0 0 0 0 "")))
                        head))
-           (rec-count (len batch-ws))
-           (view-count (count-views batch-ws 0))
-           (vsz (plat-view-size))
-           (vbytes (* view-count vsz))
-           (vptr (if (> view-count 0) (plat-buf-alloc vbytes) 0))
-           (init-bufs (if (> view-count 0) (list (cons vptr vbytes)) nil)))
+           (rec-count (len batch-ws)))
       (if (= rec-count 0)
         (progn
-          (plat-write-ptr work-ptr 0 0)
-          (plat-write-usize work-ptr (plat-ptr-size) 0)
-          (plat-write-ptr work-ptr (* 2 (plat-ptr-size)) 0)
-          (plat-write-usize work-ptr (* 3 (plat-ptr-size)) 0)
-          (Rt-with-work (Rt-with-spilled rt nil) nil))
-        (let* ((sb0 (pv-w-list (strbuf-new 256) rec-count))
-               (em (emit-work-items batch-ws sb0 vptr 0 init-bufs nil))
-               (rec-str (car em))
-               (bufs1 (car (cdr em)))
-               (slabs1 (car (cdr (cdr em))))
-               (rlen (len rec-str))
-               (rptr (plat-buf-alloc rlen)))
-          (ffi-write-bytes rptr rlen rec-str)
-          (plat-write-ptr work-ptr 0 rptr)
-          (plat-write-usize work-ptr (plat-ptr-size) rlen)
-          (plat-write-ptr work-ptr (* 2 (plat-ptr-size)) vptr)
-          (plat-write-usize work-ptr (* 3 (plat-ptr-size)) view-count)
-          (let* ((rt1 (Rt-with-work rt nil))
-                 (rt2 (Rt-with-spilled rt1 tail))
-                 (rt3 (Rt-with-work-bufs rt2 (cons (cons rptr rlen) bufs1))))
-            (Rt-with-work-slabs rt3 slabs1))))))
+          (zero-work-batch work-ptr)
+          (cons (Rt-with-work (Rt-with-spilled rt nil) nil) 0))
+        (let* ((view-count (count-views batch-ws 0))
+               (vsz (plat-view-size))
+               (vbytes (* view-count vsz))
+               (vptr (if (> view-count 0) (plat-buf-alloc vbytes) 0)))
+          (if (and (> view-count 0) (= vptr 0))
+            ;; View array allocation failed: emit viewless E_OOM failures naming each call.
+            (let* ((fb (emit-oom-fallback batch-ws (strbuf-new 128) 0 nil))
+                   (fbody (car fb))
+                   (fcnt (car (cdr fb)))
+                   (foom (car (cdr (cdr fb))))
+                   (rt-c (cancel-oom-calls (Rt-with-work (Rt-with-spilled rt tail) nil) foom)))
+              (if (= fcnt 0)
+                (progn (zero-work-batch work-ptr) (cons rt-c -1))
+                (let* ((hdr (strbuf-to-str (pv-w-list (strbuf-new 8) fcnt)))
+                       (rec-str (cat hdr fbody))
+                       (rlen (len rec-str))
+                       (rptr (plat-buf-alloc rlen)))
+                  (if (= rptr 0)
+                    (progn (zero-work-batch work-ptr) (cons rt-c -1))
+                    (progn
+                      (ffi-write-bytes rptr rlen rec-str)
+                      (plat-write-ptr work-ptr 0 rptr)
+                      (plat-write-usize work-ptr (plat-ptr-size) rlen)
+                      (plat-write-ptr work-ptr (* 2 (plat-ptr-size)) 0)
+                      (plat-write-usize work-ptr (* 3 (plat-ptr-size)) 0)
+                      (cons (Rt-with-work-slabs (Rt-with-work-bufs rt-c (list (cons rptr rlen))) nil) 0))))))
+            (let* ((init-bufs (if (> view-count 0) (list (cons vptr vbytes)) nil))
+                   (em (emit-work-items batch-ws (strbuf-new 256) vptr 0 0 init-bufs nil nil))
+                   (body-str (car em))
+                   (emitted (car (cdr em)))
+                   (vused (car (cdr (cdr em))))
+                   (bufs1 (car (cdr (cdr (cdr em)))))
+                   (slabs1 (car (cdr (cdr (cdr (cdr em))))))
+                   (oom-cids (car (cdr (cdr (cdr (cdr (cdr em)))))))
+                   (rt-base (cancel-oom-calls (Rt-with-work (Rt-with-spilled rt tail) nil) oom-cids)))
+              (if (= emitted 0)
+                (progn
+                  (free-buf-list bufs1)
+                  (free-slab-list slabs1)
+                  (zero-work-batch work-ptr)
+                  (cons rt-base 0))
+                (let* ((hdr (strbuf-to-str (pv-w-list (strbuf-new 8) emitted)))
+                       (rec-str (cat hdr body-str))
+                       (rlen (len rec-str))
+                       (rptr (plat-buf-alloc rlen)))
+                  (if (= rptr 0)
+                    (progn
+                      (free-buf-list bufs1)
+                      (free-slab-list slabs1)
+                      (zero-work-batch work-ptr)
+                      (cons rt-base -1))
+                    (progn
+                      (ffi-write-bytes rptr rlen rec-str)
+                      (plat-write-ptr work-ptr 0 rptr)
+                      (plat-write-usize work-ptr (plat-ptr-size) rlen)
+                      (plat-write-ptr work-ptr (* 2 (plat-ptr-size)) (if (> vused 0) vptr 0))
+                      (plat-write-usize work-ptr (* 3 (plat-ptr-size)) vused)
+                      (cons (Rt-with-work-slabs (Rt-with-work-bufs rt-base (cons (cons rptr rlen) bufs1)) slabs1) 0)))))))))))
 
   ;; --- Free any lingering call temp-slabs on close ---
   (def- free-call-slabs ((calls (map i64 CallInfo)) (ids (list i64))) -> i64 !ffi
@@ -332,9 +423,9 @@
                         (if (and (pairp rl) (eq (car rl) 'err))
                           (error (cat "bad events batch: " (cdr rl)))
                           (process-events-loop rt1 ebuf (cdr rl) (car rl))))))
-               (rt3 (write-work-batch (Rt-with-turn-views rt2 (make-map)) work-ptr)))
-          (rt-save app-box rt3)
-          0))))
+               (wb (write-work-batch (Rt-with-turn-views rt2 (make-map)) work-ptr)))
+          (rt-save app-box (car wb))
+          (cdr wb)))))
 
   (def rt-release ((app-box int)) -> i64 !ffi
     (let ((rt (rt-load app-box)))

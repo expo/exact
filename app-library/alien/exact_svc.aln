@@ -23,10 +23,12 @@
                           SubSt-with-waiter SubSt-with-queue
                           WatchSt make-WatchSt WatchSt-owner-scope WatchSt-waiter WatchSt-queue
                           WatchSt-with-waiter WatchSt-with-queue
+                          KeepWaiter make-KeepWaiter KeepWaiter-waiter KeepWaiter-tbl
                           Rt-timers Rt-svc-waiters Rt-life-waiters Rt-life-subs Rt-watches
-                          Rt-kept-exact
+                          Rt-kept-exact Rt-keep-waiters
                           Rt-with-clock Rt-with-life-state Rt-with-timers Rt-with-svc-waiters
-                          Rt-with-life-waiters Rt-with-life-subs Rt-with-watches Rt-with-kept-exact
+                          Rt-with-life-waiters Rt-with-life-subs Rt-with-watches
+                          Rt-with-kept-exact Rt-with-keep-waiters
                           alloc-id call-source-name push-work push-simple-work
                           resume-ok resume-err scope-alive? rt-scope-call-id
                           scope-add-timer scope-del-timer scope-add-svc scope-del-svc
@@ -34,9 +36,10 @@
                           scope-add-life-sub scope-del-life-sub
                           scope-add-watch scope-del-watch
                           scope-add-watch-waiter scope-del-watch-waiter
+                          scope-add-keep-waiter scope-del-keep-waiter
                           r-int-list-loop view-bytes-str))
 
-  ;; --- Keeping & releasing tables across turns ---
+  ;; --- Keeping & releasing tables across turns (awaits host EXACT_KEPT confirmation) ---
   (def keep-table-step ((rt Rt) (scope-id i64) (tbl Table) (ks (list Cont))) -> Rt !ffi
     (let ((w (make-Waiter scope-id ks))
           (k (Table-kind tbl)))
@@ -54,14 +57,23 @@
                                          (Table-has-null tbl) (Table-row-count tbl)
                                          (Table-rows-off tbl) (Table-pool-off tbl)
                                          (Table-pool-len tbl))))
-              (if (not (= sh 0)) (plat-slab-retain sh) nil)
-              (if (null cur)
-                (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_KEEP))) (f64 eh)))
-                       (rt1 (push-simple-work (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh 1))
-                                              (strbuf-to-str sb))))
-                  (resume-ok rt1 w kept-tbl))
-                (resume-ok (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh (+ cur 1)))
-                           w kept-tbl))))))))
+              (if (not (null cur))
+                (progn
+                  (if (not (= sh 0)) (plat-slab-retain sh) nil)
+                  (resume-ok (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh (+ cur 1)))
+                             w kept-tbl))
+                (let* ((pr (alloc-id rt))
+                       (wid (car pr))
+                       (rt0 (cdr pr))
+                       (prev (map-get (Rt-keep-waiters rt0) eh))
+                       (m0 (if (null prev) (make-map) prev))
+                       (m1 (map-put m0 wid (make-KeepWaiter w kept-tbl)))
+                       (rt1 (Rt-with-keep-waiters rt0 (map-put (Rt-keep-waiters rt0) eh m1)))
+                       (rt2 (scope-add-keep-waiter rt1 scope-id wid eh)))
+                  (if (null prev)
+                    (let ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_KEEP))) (f64 eh))))
+                      (push-simple-work rt2 (strbuf-to-str sb)))
+                    rt2)))))))))
 
   (def release-table-step ((rt Rt) (scope-id i64) (tbl Table) (ks (list Cont))) -> Rt !ffi
     (let ((w (make-Waiter scope-id ks))
@@ -75,18 +87,69 @@
                 (sh (Table-slab-h tbl))
                 (cur (map-get (Rt-kept-exact rt) eh)))
            (if (not (= sh 0)) (plat-slab-release sh) nil)
-           (if (or (null cur) (<= cur 1))
-             (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_RELEASE))) (f64 eh)))
-                    (rt1 (push-simple-work (Rt-with-kept-exact rt (map-del (Rt-kept-exact rt) eh))
-                                           (strbuf-to-str sb))))
-               (resume-ok rt1 w nil))
-             (resume-ok (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh (- cur 1))) w nil))))
+           (if (null cur)
+             ;; Host refused keep or already released: never emit EXACT_RELEASE.
+             (resume-ok rt w nil)
+             (if (<= cur 1)
+               (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_RELEASE))) (f64 eh)))
+                      (rt1 (push-simple-work (Rt-with-kept-exact rt (map-del (Rt-kept-exact rt) eh))
+                                             (strbuf-to-str sb))))
+                 (resume-ok rt1 w nil))
+               (resume-ok (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh (- cur 1))) w nil)))))
         (t (resume-ok rt w nil)))))
 
-  (def handle-kept ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+  (def- resolve-kept-ok ((rt Rt) (m (map i64 KeepWaiter)) (wids (list i64)) (live i64)) -> (pair Rt i64) !ffi
+    (if (null wids)
+      (cons rt live)
+      (let* ((wid (car wids))
+             (kw (map-get m wid)))
+        (if (null kw)
+          (resolve-kept-ok rt m (cdr wids) live)
+          (let* ((w (KeepWaiter-waiter kw))
+                 (tbl (KeepWaiter-tbl kw))
+                 (sid (Waiter-scope-id w))
+                 (rt1 (scope-del-keep-waiter rt sid wid)))
+            (if (scope-alive? rt1 sid)
+              (let ((sh (Table-slab-h tbl)))
+                (if (not (= sh 0)) (plat-slab-retain sh) nil)
+                (resolve-kept-ok (resume-ok rt1 w tbl) m (cdr wids) (+ live 1)))
+              (resolve-kept-ok rt1 m (cdr wids) live)))))))
+
+  (def- resolve-kept-err ((rt Rt) (m (map i64 KeepWaiter)) (wids (list i64))) -> Rt
+    (if (null wids)
+      rt
+      (let* ((wid (car wids))
+             (kw (map-get m wid)))
+        (if (null kw)
+          (resolve-kept-err rt m (cdr wids))
+          (let* ((w (KeepWaiter-waiter kw))
+                 (rt1 (scope-del-keep-waiter rt (Waiter-scope-id w) wid)))
+            (resolve-kept-err (resume-err rt1 w "E_TOO_LARGE" "table keep refused by host") m (cdr wids)))))))
+
+  (def handle-kept ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
     (let* ((rh (pv-r-num buf pos))
-           (rb (pv-r-bool buf (cdr rh))))
-      (cons rt (cdr rb))))
+           (eh (f64->int (car rh)))
+           (rb (pv-r-bool buf (cdr rh)))
+           (ok (car rb))
+           (m (map-get (Rt-keep-waiters rt) eh))
+           (rt0 (Rt-with-keep-waiters rt (map-del (Rt-keep-waiters rt) eh))))
+      (if ok
+        (if (null m)
+          (cons rt0 (cdr rb))
+          (let* ((res (resolve-kept-ok rt0 m (map-keys m) 0))
+                 (rt1 (car res))
+                 (live (cdr res)))
+            (if (= live 0)
+              ;; All awaiting scopes cancelled before EXACT_KEPT arrived: release handle at host.
+              (let ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_RELEASE))) (f64 eh))))
+                (cons (push-simple-work rt1 (strbuf-to-str sb)) (cdr rb)))
+              (let* ((prev (map-get (Rt-kept-exact rt1) eh))
+                     (cnt (+ (if (null prev) 0 prev) live)))
+                (cons (Rt-with-kept-exact rt1 (map-put (Rt-kept-exact rt1) eh cnt)) (cdr rb))))))
+        ;; Host rejected keep (e.g. WebAssembly 256 MiB cap): clear kept-exact so RELEASE is never emitted.
+        (let* ((rt1 (Rt-with-kept-exact rt0 (map-del (Rt-kept-exact rt0) eh)))
+               (rt2 (if (null m) rt1 (resolve-kept-err rt1 m (map-keys m)))))
+          (cons rt2 (cdr rb))))))
 
   ;; --- Timers & Clock ---
   (def start-sleep ((rt Rt) (scope-id i64) (ms i64) (ks (list Cont))) -> Rt
@@ -339,9 +402,9 @@
            (sb2 (pv-w-num sb1 (f64 call-id)))
            (sb3 (pv-w-num sb2 (f64 req-id)))
            (sb4 (pv-w-num sb3 (f64 (FILE_WATCH_STOP))))
-           (sb5 (pv-w-str sb4 (number-to-string watch-id)))
+           (sb5 (pv-w-str sb4 ""))
            (sb6 (pv-w-none sb5))
-           (sb7 (pv-w-unit sb6))
+           (sb7 (pv-w-num sb6 (f64 watch-id)))
            (rt4 (push-simple-work rt3 (strbuf-to-str sb7))))
       (resume-ok rt4 (make-Waiter scope-id ks) nil)))
 
