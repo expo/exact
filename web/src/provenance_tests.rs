@@ -395,7 +395,7 @@ component App:
     let result = build(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-    assert!(html.contains("winner:(($range("), "{html}");
+    assert!(html.contains("winner:($range(s0).some("), "{html}");
     assert!(html.contains("const $range="), "{html}");
 }
 
@@ -424,7 +424,7 @@ component App:
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     let selection = html.split("'data-selection':").nth(1).unwrap();
     let (selection, binding) = selection.split_once("}})").unwrap();
-    assert!(selection.contains(".filter("), "{selection}");
+    assert!(selection.contains("[1,2,3].some("), "{selection}");
     assert!(!selection.contains("$each("), "{selection}");
     assert!(binding.contains("$each("), "{html}");
 }

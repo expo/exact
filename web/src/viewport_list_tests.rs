@@ -476,3 +476,34 @@ component App:
     plan.facts.flat_view.set(true);
     assert!(!enabled(&plan));
 }
+
+#[test]
+fn nested_lists_compare_their_own_counters() {
+    let page = crate::expr_tests::build(
+        r#"type Window = { width: number }
+component App:
+  state shown = true
+  resource vp = exactViewport() as shape Window
+  view:
+    column:
+      text `${vp.width} ${shown}`
+      for n in range(48) key=n:
+        Counter(start=n)
+
+component Counter(start: number):
+  state count = start
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      for part in ["a", "b"] key=part:
+        text `${part} ${count}`
+"#,
+    )
+    .unwrap();
+    assert!(page.contains("viewportList(0,k,[$bv[1],items]"));
+    assert!(page.contains("viewportList(1,k,[(routeLocal(1,k).value),items]"));
+    // The inner list already checks the count for both labels.
+    assert!(!page.contains("kept('n5',"));
+}

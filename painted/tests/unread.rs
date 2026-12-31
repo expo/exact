@@ -2,7 +2,7 @@
 mod support;
 #[cfg(exact_vectors)]
 use exact_painted::Figure;
-use exact_painted::{read, read_part, Drawing, Part, Read, APART};
+use exact_painted::{read, read_part, Cast, Drawing, Part, Read, APART, POSED};
 
 fn unread(element: &str) -> Vec<&'static str> {
     let page = support::source(&format!(
@@ -86,6 +86,73 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("Three"), [0.; 0]);
 }
 
+/// The shadow of a text is beside its box's own, and that of a box's content is with all that is in it.
+#[cfg(exact_native)]
+#[test]
+fn a_drawing_holds_the_shadows_of_its_text_and_of_what_is_around_it() {
+    use exact_scene::shadow::{encode_base64_wire, ShadowLayer};
+    use exact_scene::{BoxShadow, Producer};
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      column opacity=0.5:\n        row testId=\"row\":\n          text \"In\" testId=\"in\"\n      text \"Out\"\n",
+    );
+    let layer = |offset_x, offset_y, blur, colour| ShadowLayer {
+        offset_x,
+        offset_y,
+        blur,
+        light_rgba: colour,
+        dark_rgba: colour,
+        ..ShadowLayer::default()
+    };
+    let glyph = ShadowLayer {
+        drop: true,
+        glyph: true,
+        ..layer(1., 0., 3., 0x0000_ffff)
+    };
+    let drop = ShadowLayer {
+        drop: true,
+        ..layer(0., 2., 4., 0xff00_00ff)
+    };
+    let around = layer(0., 1., 6., 0x00ff_00ff);
+    let mut tables = page.snapshot().tables();
+    for (name, layers) in [("in", vec![glyph]), ("row", vec![around, drop])] {
+        let node = page.find(name);
+        let row = BoxShadow {
+            node,
+            ..BoxShadow::default()
+        };
+        let wire = encode_base64_wire(&layers).unwrap();
+        tables.sides.shadows.insert(node.into(), (row, wire));
+    }
+    let mut scene = exact_scene::Snapshot::default();
+    let whole = Producer::new(1, 1).unwrap().walked(tables);
+    scene.apply(&whole.unwrap().unwrap()).unwrap();
+    let read = read(&scene).unwrap();
+    assert!(read.display.iter().all(|it| it.unread.is_none()));
+    let of = |text: &str| {
+        let mut drawings = read.display.iter();
+        drawings
+            .position(|d| d.text.as_deref() == Some(text))
+            .unwrap()
+    };
+    let (text, row) = (&read.display[of("In")], &read.display[of("In") - 1]);
+    let cast = |offset, deviation, colour| Cast {
+        offset,
+        deviation,
+        colours: [colour; 2],
+    };
+    let decor = text.decor.as_deref().unwrap();
+    assert_eq!(decor.text, Some(cast([1., 0.], 3., 0x0000_ffff)));
+    let box_shadows = &row.decor.as_deref().unwrap().shadows;
+    assert_eq!(box_shadows.len(), 1);
+    for drawing in [text, row] {
+        let faded = drawing.faded.as_deref().unwrap();
+        assert_eq!((faded.node, faded.opacity), (row.node, 1.));
+        assert_eq!(faded.casts, [cast([0., 2.], 4., 0xff00_00ff)]);
+        assert_eq!(faded.around.as_deref().unwrap().opacity, 0.5);
+    }
+    assert_eq!(read.display[of("Out")].faded, None);
+}
+
 /// An alert that a button opens. `style` can give the page an order of its own to paint in.
 #[cfg(exact_native)]
 #[test]
@@ -145,6 +212,43 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     assert!(text.faded.is_none() && text.within.is_none());
 }
 
+/// The page around a turned box shows it, so it clips and fades it, and the box's own page does neither.
+#[test]
+fn a_turned_box_stands_in_its_place_with_its_opacity() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text \"Under\"\n      column overflow=\"hidden\" height=20:\n        column:\n          text \"In\"\n      text \"Over\"\n",
+    );
+    let s = page.snapshot();
+    let whole = read(s).unwrap();
+    let of = |drawing: &&Drawing| drawing.text.as_deref() == Some("In");
+    let top = s.parent(whole.display.iter().find(of).unwrap().node);
+    let top = top.unwrap();
+    let (posed, faded) = ([top], [(top, 0.5)]);
+    let around = Part {
+        posed: &posed,
+        faded: &faded,
+        ..Part::default()
+    };
+    let shown = read_part(s, around).unwrap();
+    let stands = shown
+        .display
+        .iter()
+        .filter_map(|d| d.unread.or(d.text.as_deref()));
+    assert_eq!(stands.collect::<Vec<_>>(), ["Under", POSED, "Over"]);
+    let stands = shown.display.iter().find(|d| d.unread == Some(POSED));
+    let stands = stands.unwrap();
+    assert_eq!((stands.node, stands.within), (top, s.parent(top)));
+    assert_eq!(stands.faded.as_ref().map(|faded| faded.opacity), Some(0.5));
+    let own = Part {
+        top: Some(top),
+        ..around
+    };
+    let own = read_part(s, own).unwrap();
+    let text = own.display.iter().find(of).unwrap();
+    assert!(text.faded.is_none() && text.within.is_none());
+    assert!(own.display.iter().all(|d| d.unread.is_none()));
+}
+
 /// A host that paints its own controls has a scene without opacities.
 #[test]
 fn a_host_can_say_how_faint_a_node_is() {
@@ -200,6 +304,40 @@ fn the_view_of_a_part_moves_and_fades_it() {
         .display
         .iter()
         .all(|d| d.unread.is_none() && d.faded.is_none()));
+}
+
+/// The words of a run are in the glyph lines of its paragraph, whatever is behind them.
+#[cfg(exact_tier2_text)]
+#[test]
+fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
+    use exact_scene::exgl::{encode_base64, encode_v3, ExglDocument};
+    use exact_scene::{GlyphLines, Producer};
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text testId=\"whole\":\n        text \"Some \"\n        text \"marked\" background-color=\"#ffd60a\" testId=\"run\"\n        text \" words\"\n      text \"After\"\n",
+    );
+    let (whole, run) = (page.find("whole"), page.find("run"));
+    let mut tables = page.snapshot().tables();
+    let lines = encode_base64(&encode_v3(&ExglDocument {
+        source_text: "Some marked words".into(),
+        ..ExglDocument::default()
+    }));
+    let row = GlyphLines::new(whole, 0);
+    tables.sides.glyph_lines.insert(whole.into(), (row, lines));
+    let mut scene = exact_scene::Snapshot::default();
+    let all = Producer::new(1, 1).unwrap().walked(tables);
+    scene.apply(&all.unwrap().unwrap()).unwrap();
+    let read = read(&scene).unwrap();
+    let named = read.display.iter().filter(|d| d.unread.is_some());
+    let named: Vec<_> = named.map(|d| (d.node, d.unread.unwrap())).collect();
+    assert_eq!(named, [(run, exact_painted::RUN)]);
+    assert!(read.owned.contains(&(run, whole)));
+    let texts = read.display.iter().filter_map(|d| d.glyphs.as_deref());
+    let texts: Vec<_> = texts.map(|lines| lines.source_text.as_str()).collect();
+    assert_eq!(texts, ["Some marked words"]);
+    assert!(read
+        .display
+        .iter()
+        .any(|d| d.text.as_deref() == Some("After")));
 }
 
 #[test]

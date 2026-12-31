@@ -29,8 +29,19 @@ const SLOTS: [Property; 5] = [
     Property::BackgroundColor,
 ];
 
+/// What a box shows in place of what the scene says while it, or an element around it, is in a state
+/// such as `:hover`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stated {
+    pub opacity: Option<f32>,
+    pub background: Option<u32>,
+    pub scale: Option<[f32; 2]>,
+}
+
 pub struct Motion {
     engine: Engine,
+    /// By node. [`Self::follow`] plays the way there and back.
+    pub stated: HashMap<u32, Stated>,
     /// The transitions of each declaration that has some. `None` follows the state.
     declared: HashMap<u32, Option<Transitions>>,
     /// The declarations with a `transform` list, which can have no value at times.
@@ -93,7 +104,10 @@ impl Motion {
         plan: &Plan,
         check: impl Fn(&Transitions) -> Result<(), String>,
     ) -> Result<Option<Self>, String> {
-        let moving = |b: exact_plan::BindingsRow| b.style_id().is_some_and(moves);
+        let moving = |b: exact_plan::BindingsRow| {
+            b.style_id()
+                .is_some_and(|style| moves(style) || style == StyleId::PressScale)
+        };
         #[cfg(feature = "motion-ends")]
         let awaited = exact_core_plan::uses_motion_results(plan);
         #[cfg(not(feature = "motion-ends"))]
@@ -135,6 +149,7 @@ impl Motion {
         }
         Ok(Some(Self {
             engine: Engine::new(),
+            stated: HashMap::new(),
             declared,
             listed,
             turns,
@@ -267,13 +282,21 @@ impl Motion {
             let Some((declaration, paint)) = host.engine.painted_motion(id, size) else {
                 continue;
             };
+            let transitions = self.declared.get(&declaration);
+            let stated = self.stated.get(&id).copied();
+            let paint = match paint {
+                Some(paint) => paint,
+                // It has nothing of its own, but a state can give it something.
+                None if transitions.is_some() || stated.is_some() => Default::default(),
+                None => continue,
+            };
+            let stated = stated.unwrap_or_default();
             let [px, percent] =
                 [paint.translate, paint.translate_percent].map(Option::unwrap_or_default);
-            let scale = paint.scale.unwrap_or([1.; 2]);
+            let scale = stated.scale.or(paint.scale).unwrap_or([1.; 2]);
             let turn = paint.rotation.map(|r| r.transform());
             let degrees = turn.and_then(planar_degrees).unwrap_or_default();
             let [entering, _] = paint.animations;
-            let transitions = self.declared.get(&declaration);
             let written = (!self.turns.is_empty() && !entering.is_empty())
                 .then(|| host.engine.painted_style(id, StyleId::Animation))
                 .flatten();
@@ -319,10 +342,11 @@ impl Motion {
             (self.engine.set_animations(key, &animations)).map_err(refused)?;
             let [width, height] = size.map(f64::from);
             self.engine.set_translate_box(key, Some((width, height)));
-            let opacity = host.companion.node(id).map_or(1., |meta| meta.opacity);
+            let own = || host.companion.node(id).map_or(1., |meta| meta.opacity);
+            let opacity = stated.opacity.unwrap_or_else(own);
             let fill = palette.box_paint(&host.snapshot, id);
             let fill = fill.map_or(0, |paint| paint.background_light);
-            let [r, g, b, a] = fill.to_be_bytes();
+            let [r, g, b, a] = stated.background.unwrap_or(fill).to_be_bytes();
             let [x, y, z, w] = [px[0], px[1], percent[0], percent[1]].map(f64::from);
             for (property, value) in [
                 (Property::Opacity, Value::scalar(opacity.into())),
@@ -395,7 +419,7 @@ impl Motion {
                 dx,
                 dy,
                 pose: whole.is_none().then(pose),
-                background: (shown != fill).then_some(shown),
+                background: (shown != fill || stated.background.is_some()).then_some(shown),
                 opacity: Some(sample(Property::Opacity).x as f32),
             };
             effects.insert(id, effect);
@@ -428,3 +452,7 @@ impl Motion {
         tracks(&self.engine, key, &SLOTS, self.lists.get(&key))
     }
 }
+
+#[cfg(test)]
+#[path = "motion/stated_tests.rs"]
+mod stated_tests;
