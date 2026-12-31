@@ -842,7 +842,7 @@ fn a_keyboard_press_keeps_the_target_at_the_parent() {
         r#"component App:
   state log = ""
   action parent(e: MouseEvent):
-    log = `${e.target}:${e.detail}:${e.pointerType}`
+    log = `${e.target}:${e.detail}:${e.pointerType}:${e.isTrusted}`
   view:
     column:
       button press=parent id="outer" aria-label="Parent":
@@ -850,9 +850,14 @@ fn a_keyboard_press_keeps_the_target_at_the_parent() {
       text log testId="log"
 "#,
     );
+    support::click(&mut display, "plain");
+    assert_eq!(
+        display.host.text("log").as_deref(),
+        Some("inner:1:mouse:true")
+    );
     display.host.set_focus(display.host.find("plain"));
     send(&mut display, [Stroke("Enter", NONE, false)]);
-    assert_eq!(display.host.text("log").as_deref(), Some("inner:0:"));
+    assert_eq!(display.host.text("log").as_deref(), Some("inner:0::true"));
 }
 
 #[test]
@@ -901,14 +906,16 @@ fn locks_follow_each_message_without_changing_the_shortcut() {
   action key(k: string, e: KeyboardEvent):
     log = `${log}key ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")};`
   action over(inside: bool, e: PointerEvent):
-    log = `${log}hover ${e.target} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")};`
+    log = `${log}hover ${e.target} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")};`
   action down(e: PointerEvent):
-    log = `${log}down ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")};`
+    log = `${log}down ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")};`
+  action up(e: PointerEvent):
+    log = `${log}up ${e.getModifierState("ScrollLock")};`
   action click(e: MouseEvent):
     log = `${log}press ${e.pointerType} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")};`
   view:
     column keydown=key:
-      button "Go" id="go" aria-keyshortcuts="K" width=100 height=60 hover=over pointerdown=down press=click
+      button "Go" id="go" aria-keyshortcuts="K" width=100 height=60 hover=over pointerdown=down pointerup=up press=click
       text log testId="log"
 "#,
     );
@@ -917,20 +924,26 @@ fn locks_follow_each_message_without_changing_the_shortcut() {
         ..NONE
     };
     let num = Held {
-        locks: exact_core_plan::NUM_LOCK,
+        locks: exact_core_plan::NUM_LOCK | exact_core_plan::POINTER_SCROLL_LOCK,
         ..NONE
     };
     send(
         &mut display,
         [
             Typed('x', num, false),
-            MouseMove(20, 20, caps, Button::Up),
-            MouseDown(20, 20, num),
-            MouseUp(20, 20, caps),
+            MouseMove(20, 20, num, Button::Up),
+            MouseDown(20, 20, caps),
+            MouseUp(20, 20, num),
             Typed('k', caps, false),
         ],
     );
-    assert_eq!(display.host.text("log").unwrap(), "key false true;hover go true false;down false true;press mouse true false;press  false false;");
+    assert_eq!(
+        display.host.text("log").unwrap(),
+        concat!(
+            "key false true;hover go false true true;down true false false;",
+            "up true;press mouse false true;press  false false;"
+        )
+    );
 }
 
 #[test]
