@@ -28,7 +28,7 @@ pub(crate) use emit::{
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 #[path = "derive_direct.rs"]
 mod direct;
-use direct::{item_or_fallback, row_field, row_scalar, status_test};
+use direct::{item_or_fallback, optional_field, row_field, row_scalar, status_test};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -924,7 +924,8 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             );
-        let field = joined && release_scalar && row_field(plan, d.body);
+        let field =
+            joined && release_scalar && (row_field(plan, d.body) || optional_field(plan, d.body));
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;

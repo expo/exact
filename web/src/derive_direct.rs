@@ -151,6 +151,30 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
     })
 }
 
+// Matching an optional record reads it once from its own cache. One arm is a
+// field of it and the other a literal, so neither adds an input.
+pub(super) fn optional_field(plan: &Plan, body: Code) -> bool {
+    use Opcode::*;
+    let ops: Vec<_> = instructions(plan.code(body))
+        .map(|i| i.unwrap().op)
+        .collect();
+    // `item?.field ?? literal` wraps the field and unwraps it again.
+    let through = [
+        Some, DropLocal, Jump, Pop, None, JumpIfNone, Unwrap, BindLocal, LoadLocal,
+    ];
+    let Option::Some(rest) =
+        ops.strip_prefix(&[LoadDerive, JumpIfNone, Unwrap, BindLocal, LoadLocal, Field])
+    else {
+        return false;
+    };
+    plan.facts.derive_cache.get()
+        && matches!(
+            rest.strip_prefix(&through).unwrap_or(rest),
+            [DropLocal, Jump, Pop, Str | Number | Bool, Return]
+        )
+        && !effects(plan, body).instance
+}
+
 // A single source checks its own inputs. A projection or comparison
 // with a bounded literal can read that source without a second cache.
 pub(super) fn row_field(plan: &Plan, body: Code) -> bool {

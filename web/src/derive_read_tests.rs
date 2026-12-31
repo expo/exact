@@ -1116,3 +1116,53 @@ if(cacheEqual(before,read()))throw Error('missed x');
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn optional_row_labels_share_the_record_cache() {
+    let source = r#"type Entry = { id: number, label: string, tags: string[] }
+component App:
+  state entries = [Entry(id=1, label="One", tags=[])]
+  view:
+    column:
+      for n in [1, 2] key=n:
+        let chosen = entries.find(x => x.id == n)
+        let title = match chosen { case some(x) => x.label, case none => "Empty" }
+        let short = chosen?.label ?? "Empty"
+        let id = chosen?.id ?? 0
+        let next = chosen?.label ?? `Row ${n}`
+        text `${title} ${short} ${id} ${next}`
+"#;
+    let compiled = contract::compile(source).unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.derive_cache.set(true);
+        plan.facts.joined.set(true).unwrap();
+        for id in 1..5 {
+            define(&plan, id).unwrap();
+        }
+        let labels = if development { 3 } else { 0 };
+        crate::tests::run_js(&format!(
+            r#"import assert from 'node:assert/strict';
+{}{}
+const $work = {{derives: {{}}}};
+let s0 = [[1, "One", []]];
+const read = (key, n) => [d1, d2, d3].map(f => f(key, [n]));
+assert.deepEqual([read('a', 1), read('b', 2)], [["One", "One", 1], ["Empty", "Empty", 0]]);
+s0 = [[2, "", []]];
+assert.deepEqual([read('a', 1), read('b', 2)], [["Empty", "Empty", 0], ["", "", 2]]);
+s0 = [];
+assert.deepEqual(read('b', 2), ["Empty", "Empty", 0]);
+assert.equal(deriveCache.size, 2 + 2 * {labels});
+// A fallback that reads the row keeps its own entry.
+assert.equal(d4('a', [1]), "Row 1");
+assert.equal(deriveCache.size, 3 + 2 * {labels});
+s0 = [[1, "One", []], [1, "Two", []]];
+s0[0][0] = NaN;
+assert.deepEqual(read('a', 1), ["Two", "Two", 1]);
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+        ));
+    }
+}
