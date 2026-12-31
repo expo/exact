@@ -4,6 +4,9 @@ use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "binding-comparisons.rs"]
+mod comparisons;
+use comparisons::{mode_test, ModeTest};
 #[path = "binding-constants.rs"]
 mod constants;
 pub(crate) use constants::{
@@ -19,6 +22,9 @@ pub(crate) use lengths::{
 mod members;
 #[path = "binding-missing.rs"]
 pub(crate) mod missing;
+#[path = "binding-records.rs"]
+mod records;
+use records::{Derived, Fields};
 #[path = "binding-stops.rs"]
 pub(crate) mod stops;
 #[path = "binding-styles.rs"]
@@ -415,13 +421,14 @@ pub(crate) fn subtree_inputs(
 enum Version<'a> {
     Full,
     Text,
+    Visit { text: bool },
     Membership(&'a [String]),
     Resource,
 }
 
 impl Version<'_> {
     fn is_view(self) -> bool {
-        matches!(self, Self::Full | Self::Text)
+        matches!(self, Self::Full | Self::Text | Self::Visit { .. })
     }
 }
 
@@ -430,37 +437,45 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// A leading == or != changes exactly when the row gains or loses selection. The rest of
-// the expression can depend on other inputs, including the selection itself.
+// A row can track the result of a selection or progress comparison.
+// The guard and the rest of the expression can have other dependencies.
 fn row_choice(
     plan: &Plan,
     scope: &Scope,
-    derive: &exact_plan::DerivesRow,
+    (arm, body): (Option<ArmsId>, Code),
     kind: Version,
-) -> Option<(String, String, Code)> {
-    use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadIndex, LoadItem, LoadSlot, Ne};
-    if !kind.is_view()
-        || plan.facts.development
-        || !scope.flat
-        || scope.root_text
-        || scope.component_def.is_some()
-    {
+    inline: bool,
+    mut enqueue: impl FnMut(Code),
+) -> Option<(String, String)> {
+    use exact_plan::Opcode::{
+        Eq, Field, Ge, Gt, JumpIfFalse, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
+    };
+    if !projects_rows(plan, scope, kind) {
         return None;
     }
-    let arm = derive.owner?;
-    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body))
+    let arm = arm?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(body))
         .map(Result::unwrap)
         .peekable();
-    let selection = ops.next_if(|i| {
-        i.op == LoadSlot || i.op == LoadDerive && plan.derives[i.args[0] as usize].owner.is_none()
-    });
-    let mut item = ops.next()?;
+    let mut first = ops.next()?;
+    let guard = ops.next_if(|i| matches!(first.op, LoadSlot | LoadDerive) && i.op == JumpIfFalse);
+    if guard.is_some() {
+        first = ops.next()?;
+    }
+    let selection = (first.op == LoadSlot
+        || first.op == LoadDerive && plan.derives[first.args[0] as usize].owner.is_none())
+    .then_some(first);
+    let mut item = if selection.is_some() {
+        ops.next()?
+    } else {
+        first
+    };
     let mut fields = Vec::new();
     // A name for a field of this same row leaves the item's depth unchanged.
     if item.op == LoadDerive {
         let source = &plan.derives[item.args[0] as usize];
         let [row, field] = crate::plan::pair(plan, source.body)?;
-        if source.owner != derive.owner || row.op != LoadItem || field.op != Field {
+        if source.owner != Some(arm) || row.op != LoadItem || field.op != Field {
             return None;
         }
         item = row;
@@ -471,15 +486,18 @@ fn row_choice(
             while let Some(field) = ops.next_if(|i| i.op == Field) {
                 fields.push(field.args[0]);
             }
-            if fields.is_empty() {
-                return None;
-            }
         }
         LoadIndex => {}
         _ => return None,
     }
     let read = selection.or_else(|| ops.next())?;
-    if !matches!(ops.next()?.op, Eq | Ne) {
+    let call = ops.next()?;
+    let test = call.op;
+    let ordered = matches!(test, Lt | Le | Gt | Ge);
+    let includes = test == Opcode::Call
+        && call.args[0] == exact_plan::Stdlib::Includes as u64
+        && selection.is_some();
+    if !matches!(test, Eq | Ne) && (inline || !ordered && !includes) {
         return None;
     }
     let owner = scope.owner(plan, Some(arm)).ok()?;
@@ -496,7 +514,7 @@ fn row_choice(
                 if !scope.instances
                     || scope.visit.is_some()
                     || !plan.instance_value(id)
-                    || u64::from(plan.frame_cut(derive.owner, slot.owner)?) <= item.args[0]
+                    || u64::from(plan.frame_cut(Some(arm), slot.owner)?) <= item.args[0]
                 {
                     return None;
                 }
@@ -510,11 +528,17 @@ fn row_choice(
         ),
         _ => return None,
     };
-    if !matches!(
-        plan.type_(ty).kind,
-        exact_plan::TypeKind::String | exact_plan::TypeKind::Number
-    ) {
-        return None;
+    let mut ty = plan.type_(ty);
+    if includes {
+        if ty.kind != exact_plan::TypeKind::List {
+            return None;
+        }
+        ty = plan.type_(ty.elem?);
+    }
+    match ty.kind {
+        exact_plan::TypeKind::Number => {}
+        exact_plan::TypeKind::String if !ordered => {}
+        _ => return None,
     }
     let row = if item.op == LoadIndex {
         owner.index(plan, item.args[0])?
@@ -526,85 +550,68 @@ fn row_choice(
         }
         value
     };
-    let consumed = ops.next()?.pc as u32;
-    Some((
-        row,
-        value,
-        Code {
-            offset: derive.body.offset + consumed,
-            len: derive.body.len - consumed,
-        },
-    ))
-}
-
-#[derive(PartialEq)]
-enum ModeTest {
-    Comparison(String),
-    Position(Vec<exact_plan::StrId>),
-}
-
-// A leading list of literals cannot take its items from another branch.
-// For both includes and indexOf keep the first match, so a hit at a
-// different position still checks the new amount of list work.
-fn mode_test(
-    plan: &Plan,
-    field: bool,
-    before: &[u8],
-    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
-) -> Option<ModeTest> {
-    use exact_plan::{
-        Opcode::{Call, List, Number, Str},
-        Stdlib, StrId,
+    let input = match exact_plan::bytecode::js_binary_operator(test) {
+        Some(operator) if selection.is_some() => format!("{value}{operator}{row}"),
+        Some(operator) => format!("{row}{operator}{value}"),
+        // A longer list stays an input, so that a check of one row is never a long search.
+        None if includes => {
+            let key = |list: &str| format!("{list}.length>32?{list}:{list}.includes({row})");
+            if read.op == LoadSlot && !plan.instance_value(id) {
+                key(&value)
+            } else {
+                format!("(a=>{})({value})", key("a"))
+            }
+        }
+        // Equality and inequality in either order change together.
+        None => format!("{row}==={value}"),
     };
-    let next = ops.peek()?;
-    // Reading a numeric field can check finiteness, so retain its value.
-    if matches!(next.op, Str | Opcode::None) || (!field && next.op == Number) {
-        return comparison_key(plan, ops.next()?, ops.peek()?.op).map(ModeTest::Comparison);
-    }
-    if next.op != Call
-        || !matches!(
-            Stdlib::from_wire(next.args[0] as u8),
-            Some(Stdlib::Includes | Stdlib::IndexOf)
-        )
-    {
-        return None;
-    }
-    let mut items = exact_plan::bytecode::instructions(before)
-        .map(Result::unwrap)
-        .peekable();
-    let mut words = Vec::new();
-    while let Some(word) = items.next_if(|i| i.op == Str) {
-        if words.len() == 4 {
+    let consumed = ops.next()?.pc as u32;
+    if let Some(jump) = guard {
+        if jump.args[0] < u64::from(consumed) {
             return None;
         }
-        words.push(StrId(word.args[0] as u32));
+        enqueue(Code {
+            len: first.pc as u32,
+            ..body
+        });
     }
-    let list = items.next()?;
-    (list.op == List && list.args[0] as usize == words.len() && items.next().is_none())
-        .then_some(ModeTest::Position(words))
+    enqueue(Code {
+        offset: body.offset + consumed,
+        len: body.len - consumed,
+    });
+    Some((input, value))
 }
 
-// Equality and inequality change together. Keep the direction and boundary
-// of an ordered comparison so distinct tests fall back to the input.
-fn comparison_key(
+fn projects_rows(plan: &Plan, scope: &Scope, kind: Version) -> bool {
+    kind.is_view()
+        && !plan.facts.development
+        && scope.flat
+        && !scope.root_text
+        && scope.component_def.is_none()
+}
+
+// A row that reads a root list near its own position compares just that entry.
+fn row_entry(
     plan: &Plan,
-    literal: exact_plan::bytecode::Instruction,
-    op: Opcode,
+    scope: &Scope,
+    arm: Option<ArmsId>,
+    kind: Version,
+    read: &[u8],
 ) -> Option<String> {
-    use exact_plan::bytecode::{js_binary_operator, js_number_literal};
-    use Opcode::{Eq, Ge, Gt, Le, Lt, Ne, Number, Str};
-    match (literal.op, op) {
-        (Opcode::None, Eq | Ne) => Some("===null".into()),
-        (Str, Eq | Ne) => {
-            let text = plan.str(exact_plan::StrId(literal.args[0] as u32));
-            Some(format!("==={}", crate::resource::quote(text)))
-        }
-        (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
-            let operator = js_binary_operator(op).unwrap_or("===");
-            Some(format!("{operator}{}", js_number_literal(literal.number)?))
-        }
-        _ => None,
+    if !projects_rows(plan, scope, kind) {
+        return None;
     }
+    let mut read = exact_plan::bytecode::instructions(read).map(Result::unwrap);
+    let index = read.next().filter(|i| i.op == Opcode::LoadIndex)?;
+    let offset = crate::derive::row_offset(&mut read)?;
+    let owner = scope.owner(plan, Some(arm?)).ok()?;
+    if plan.region(owner.frame_region(index.args[0])?).kind != exact_plan::RegionKind::Each {
+        return None;
+    }
+    Some(crate::derive::row_lookup(
+        &owner.index(plan, index.args[0])?,
+        offset,
+    ))
 }
 
 pub(crate) fn instance_version(index: usize) -> String {
@@ -625,16 +632,23 @@ fn version_inputs(
     }
     let mut router = navigation && plan.router.is_some();
     let mut counts = BTreeMap::new();
-    // One exact count anywhere in the view needs the full length.
-    let mut record_count = |value, presence| *counts.entry(value).or_insert(true) &= presence;
+    // Different comparisons on the same list need the full length.
+    let mut record_count = |value, count| {
+        let prior = counts.entry(value).or_insert(count);
+        if *prior != count {
+            *prior = crate::derive::Count::Length;
+        }
+    };
     let mut slots = BTreeMap::new();
     let mut comparisons = BTreeMap::new();
     let mut choices = Vec::new();
-    let mut pending = codes;
-    let mut derives = BTreeMap::new();
+    let mut lookups = Vec::new();
+    // Rows at different depths can share one body, where its index names a different row for each.
+    let mut pending: Vec<_> = codes.into_iter().map(|code| (code, None)).collect();
+    let mut derives = BTreeMap::<u32, Option<Derived>>::new();
     let mut seen = BTreeSet::new();
-    while let Some(code) = pending.pop() {
-        if !seen.insert((code.offset, code.len)) {
+    while let Some((code, arm)) = pending.pop() {
+        if !seen.insert((code.offset, code.len, arm)) {
             continue;
         }
         let bytes = plan.code(code);
@@ -653,43 +667,66 @@ fn version_inputs(
                 && !callback
                 && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive)
             {
-                crate::derive::count_input(&mut ops)
+                crate::derive::count_input(plan, &i, &mut ops)
             } else {
                 None
             };
             if i.op == Opcode::LoadDerive {
-                if let Some(presence) = count.filter(|_| crate::derive::validates(plan, id)) {
-                    record_count(crate::derive::call(plan, id, scope)?, presence);
+                if let Some(count) = count.filter(|_| crate::derive::validates(plan, id)) {
+                    record_count(crate::derive::call(plan, id, scope)?, count);
                     continue;
                 }
                 let field = ops
-                    .peek()
-                    .filter(|next| next.op == Opcode::Field)
+                    .next_if(|next| next.op == Opcode::Field)
                     .map(|next| next.args[0]);
-                if let Some((_, prior)) = derives.get_mut(&id) {
-                    if *prior != field {
-                        *prior = None;
-                    }
-                    continue;
-                }
-                let body = plan.derives[id as usize].body;
-                let effects = crate::derive::effects(plan, body);
-                let input = if !crate::derive::validates(plan, id) {
-                    if let Some((field, selection, rest)) =
-                        row_choice(plan, scope, &plan.derives[id as usize], kind)
-                    {
-                        choices.push((field, selection));
-                        pending.push(rest);
-                    } else if effects.nonliteral {
-                        pending.push(body);
-                    }
-                    None
-                } else if kind != Version::Resource || effects.resource {
-                    Some(crate::derive::call(plan, id, scope)?)
+                let test = if !callback
+                    && field.is_some()
+                    && matches!(kind, Version::Full | Version::Text)
+                {
+                    records::compared_text(&mut ops)
                 } else {
                     None
                 };
-                derives.insert(id, (input, field));
+                if let Some(prior) = derives.get_mut(&id) {
+                    if let Some(record) = prior {
+                        if record.test != test {
+                            record.test = None;
+                        }
+                        let derive = &plan.derives[id as usize];
+                        // Resource readers can share a single check with the enclosing row.
+                        let multiple = kind == Version::Full && !record.resource;
+                        record
+                            .fields
+                            .read(plan, derive.ty, field, multiple, &mut ops);
+                    }
+                    continue;
+                }
+                let row = &plan.derives[id as usize];
+                let effects = crate::derive::effects(plan, row.body);
+                let input = if !crate::derive::validates(plan, id)
+                    && !crate::derive::pending_group(plan, id)
+                {
+                    if let Some(choice) =
+                        row_choice(plan, scope, (row.owner, row.body), kind, false, |code| {
+                            pending.push((code, row.owner))
+                        })
+                    {
+                        choices.push(choice);
+                    } else if effects.nonliteral {
+                        pending.push((row.body, row.owner));
+                    }
+                    None
+                } else if kind != Version::Resource || effects.resource {
+                    Some(Derived {
+                        call: crate::derive::call(plan, id, scope)?,
+                        fields: Fields::new(field, &mut ops),
+                        test,
+                        resource: effects.resource,
+                    })
+                } else {
+                    None
+                };
+                derives.insert(id, input);
                 continue;
             }
             // A new request can keep the previous answer. Only the value or
@@ -713,39 +750,50 @@ fn version_inputs(
                         .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
                         instance_version(index)
-                    } else if let Some(presence) =
+                    } else if let Some(count) =
                         count.filter(|_| plan.slots[id as usize].owner.is_none())
                     {
-                        record_count(format!("s{index}"), presence);
+                        record_count(format!("s{index}"), count);
                         continue;
                     } else {
-                        // Avoid watching unrelated fields. For wide or complete
-                        // projections a single record keeps the key compact.
                         let slot = &plan.slots[id as usize];
                         let root = slot.owner.is_none();
+                        if root && !callback && count.is_none() {
+                            if let Some(lookup) = ops.peek().and_then(|next| {
+                                row_entry(plan, scope, arm, kind, &bytes[next.pc..])
+                            }) {
+                                ops.find(|i| i.op == Opcode::Call);
+                                lookups.push((format!("s{index}"), lookup));
+                                continue;
+                            }
+                        }
                         let field = ops.next_if(|i| root && i.op == Opcode::Field);
                         if root && !callback && count.is_none() {
                             if let Some(test) =
                                 mode_test(plan, field.is_some(), &bytes[..i.pc], &mut ops)
                             {
                                 let key = (index, field.map(|i| i.args[0]));
-                                if comparisons.get(&key).is_none_or(|prior| *prior == test) {
-                                    comparisons.insert(key, test);
+                                let tests: &mut Vec<_> = comparisons.entry(key).or_default();
+                                if tests.contains(&test) {
+                                    continue;
+                                }
+                                // Typed text passes many values that match none of a few
+                                // labels. Several bounds of a number cost more than the number.
+                                if tests.is_empty()
+                                    || tests.len() < 3 && test.is_text() && tests[0].is_text()
+                                {
+                                    tests.push(test);
                                     continue;
                                 }
                             }
                         }
-                        let entry = slots.entry(index).or_insert_with(|| Some(BTreeSet::new()));
-                        if let (Some(fields), Some(read)) = (&mut *entry, field) {
-                            fields.insert(read.args[0]);
-                            if fields.len() == 1
-                                || fields.len() <= 3
-                                    && fields.len() < plan.type_(slot.ty).fields.len as usize
-                            {
-                                continue;
-                            }
-                        }
-                        *entry = None;
+                        let key = field.map(|read| read.args[0]);
+                        slots
+                            .entry(index)
+                            .and_modify(|fields: &mut Fields| {
+                                fields.read(plan, slot.ty, key, true, &mut ops)
+                            })
+                            .or_insert_with(|| Fields::new(key, &mut ops));
                         continue;
                     }
                 }
@@ -791,41 +839,13 @@ fn version_inputs(
         Some(key) => format!("{value}?.[{key}]"),
         None => value,
     }));
-    if kind == Version::Resource {
-        for (input, _) in derives.values().filter(|(_, field)| field.is_some()) {
-            values.extend(input.iter().cloned());
-        }
+    for (index, fields) in slots {
+        fields.project(format!("s{index}"), scope, kind, false, &mut values);
     }
-    let records = slots
-        .into_iter()
-        .map(|(index, fields)| (format!("s{index}"), fields))
-        .chain(derives.into_values().filter_map(|(input, field)| {
-            let input = input?;
-            // A visit can read another field of the same derived record.
-            let fields = field.map(|key| BTreeSet::from([key]));
-            Some((input, fields))
-        }));
-    for (slot, fields) in records {
-        if let Some(fields) = fields {
-            let narrow = fields.iter().map(|key| format!("{slot}?.[{key}]"));
-            // Keep the covered inputs a suffix of the visible ones. A text
-            // leaf can share its parent's cache if the projections match.
-            let project = match kind {
-                Version::Membership(view) => !view.contains(&slot),
-                Version::Text => scope
-                    .enclosing_kept
-                    .as_deref()
-                    .is_some_and(|parent| narrow.clone().all(|field| parent.contains(&field))),
-                Version::Full | Version::Resource => true,
-            };
-            if project {
-                values.extend(narrow);
-                continue;
-            }
-        }
-        values.insert(slot);
+    for record in derives.into_values().flatten() {
+        record.project(plan, scope, kind, &mut values);
     }
-    for ((index, field), test) in comparisons {
+    for ((index, field), tests) in comparisons {
         let slot = format!("s{index}");
         let input = field.map_or_else(|| slot.clone(), |k| format!("{slot}?.[{k}]"));
         if values.contains(&slot) || values.contains(&input) {
@@ -837,28 +857,33 @@ fn version_inputs(
             values.insert(input);
         } else {
             let quoted = |id| crate::resource::quote(plan.str(id));
-            values.insert(match test {
+            values.extend(tests.into_iter().map(|test| match test {
                 ModeTest::Comparison(test) => format!("{input}{test}"),
                 ModeTest::Position(words) => {
                     let list = crate::resource::comma(words.into_iter().map(quoted));
                     format!("[{list}].indexOf({input})")
                 }
-            });
+            }));
         }
     }
     // A full text or list read covers its count. Membership reuses that
     // input to stay a suffix of the visible view.
-    for (value, presence) in counts {
+    for (value, count) in counts {
         if matches!(kind, Version::Membership(view) if view.contains(&value)) {
             values.insert(value);
         } else if !values.contains(&value) {
-            values.insert(format!("{value}{}", crate::derive::count_field(presence)));
+            values.insert(format!("{value}{}", count.field()));
+        }
+    }
+    for (list, lookup) in lookups {
+        if !values.contains(&list) {
+            values.insert(format!("{list}{lookup}"));
         }
     }
     // A direct read anywhere in the subtree already invalidates the row on every move.
-    for (field, selection) in choices {
+    for (test, selection) in choices {
         if !values.contains(&selection) {
-            values.insert(format!("{field}==={selection}"));
+            values.insert(test);
         }
     }
     if !scope.flat && kind != Version::Resource {
@@ -879,80 +904,19 @@ fn version_inputs(
     Ok(VersionInputs { values, router })
 }
 
-fn visit_inputs(
-    plan: &Plan,
-    node: NodesId,
-    scope: &Scope,
-    all: Vec<Code>,
-) -> Result<VersionInputs, String> {
-    let version = if plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8 {
-        Version::Text
-    } else {
-        Version::Full
-    };
-    if plan.resources.is_empty() {
-        return version_inputs(plan, all, scope, version, false);
-    }
-    // A text leaf with a single platform binding can compare its fields on the row itself.
-    if let [code] = all.as_slice() {
-        if plan.facts.release_single_session
-            && plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8
-            && crate::resource::sources::subscription_only(plan)
-            && crate::derive::effects(plan, *code).resource
-        {
-            return Ok(VersionInputs {
-                values: crate::derive::inputs(plan, *code, scope)?,
-                router: None,
-            });
-        }
-    }
-    let Some((visit, depth)) = members::visit(plan, &plan.node(node), scope) else {
-        return version_inputs(plan, all, scope, version, false);
-    };
-    let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
-    let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
-    let mut deps = version_inputs(plan, all, scope, version, false)?;
-    if resources.is_empty() {
-        return Ok(deps);
-    }
-    let mut excluded = BTreeMap::<String, Vec<String>>::new();
-    for (name, codes) in members::visit_codes(plan, node, visit) {
-        let active = version_inputs(plan, codes, scope, Version::Resource, false)?.values;
-        for input in &resources {
-            if active.binary_search(input).is_err() {
-                excluded
-                    .entry(input.clone())
-                    .or_default()
-                    .push(crate::resource::quote(name));
-            }
-        }
-    }
-    for dep in &mut deps.values {
-        // A count or an empty test follows the reply of its list.
-        let list = [true, false]
-            .into_iter()
-            .find_map(|presence| dep.strip_suffix(crate::derive::count_field(presence)));
-        if let Some(names) = excluded.get(list.unwrap_or(dep)) {
-            // Replace can change the name while keeping the visit's key.
-            let guard = names
-                .iter()
-                .map(|name| format!("{item}[1]==={name}"))
-                .collect::<Vec<_>>()
-                .join("||");
-            *dep = format!("{guard}?undefined:{dep}");
-            plan.facts.visit_resource_inputs.set(true);
-        }
-    }
-    Ok(deps)
-}
 fn node_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
-    let bindings = plan.node(site).bindings;
-    bindings
-        .iter()
-        .map(|id| plan.binding(id))
+    binding_inputs(plan, site).chain(other_inputs(plan, site))
+}
+
+fn binding_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
+    crate::plan::bindings(plan, &plan.node(site))
         .filter(|b| !crate::mode::pin(b) && !crate::projection::props::inert_binding(b))
         .map(|b| b.expr)
-        .chain(crate::mode::inputs(plan, site))
+}
+
+fn other_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
+    crate::mode::inputs(plan, site)
+        .into_iter()
         .chain(crate::projection::props::artwork::role_inputs(plan, site))
         .chain(crate::drawing::codes(plan, &plan.node(site)))
         .chain(crate::resource::pane_inputs(plan, site.0 as usize))
@@ -982,10 +946,36 @@ enum Reads<'a> {
 }
 
 #[derive(Default)]
-struct Subtree {
+struct Subtree<'a> {
+    row: Option<(&'a Scope, ArmsId)>,
+    choices: BTreeSet<(String, String)>,
     codes: Vec<Code>,
     navigation: bool,
     entered: BTreeSet<u32>,
+}
+
+impl Subtree<'_> {
+    // A nested arm has an item and an index of its own.
+    fn read(&mut self, plan: &Plan, arm: Option<ArmsId>, code: Code) {
+        let row = self.row.filter(|&(_, row)| Some(row) == arm);
+        if let Some(choice) = row.and_then(|(scope, _)| {
+            row_choice(plan, scope, (arm, code), Version::Full, true, |part| {
+                self.codes.push(part)
+            })
+        }) {
+            self.choices.insert(choice);
+        } else {
+            self.codes.push(code);
+        }
+    }
+
+    fn node(&mut self, plan: &Plan, site: NodesId) {
+        let arm = plan.node(site).arm;
+        for code in binding_inputs(plan, site) {
+            self.read(plan, arm, code);
+        }
+        self.codes.extend(other_inputs(plan, site));
+    }
 }
 
 impl Reads<'_> {
@@ -1010,15 +1000,13 @@ impl Reads<'_> {
         use exact_kernel_style::PropId;
         let view = matches!(self, Self::View(_));
         // A cold document has no slots for arguments used only on another route.
-        if !crate::regions::included(plan, parent, arm)
-            || !view && arm.is_some_and(|id| dead_length_arms(plan).contains(&id))
-        {
+        if !crate::regions::included(plan, parent, arm) {
             return;
         }
         for (id, node) in plan.nodes_at(parent, arm) {
             let site = NodesId(id as u32);
             if view {
-                inputs.codes.extend(node_inputs(plan, site));
+                inputs.node(plan, site);
                 inputs.navigation |=
                     crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
             }
@@ -1026,7 +1014,8 @@ impl Reads<'_> {
         }
         for (_, region) in plan.regions_at(parent, arm) {
             if view {
-                inputs.codes.extend([region.subject, region.key]);
+                inputs.read(plan, arm, region.subject);
+                inputs.codes.push(region.key);
             }
             for arm in region.arms.iter() {
                 if !matches!(self, Self::View(selected) if !selected(arm)) {
@@ -1123,31 +1112,44 @@ pub(crate) struct RowInputs {
 }
 
 pub(crate) fn row_plan(plan: &Plan, id: usize, scope: &Scope) -> Result<RowInputs, String> {
-    let node = plan.node(NodesId(id as u32));
-    let (mut all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
-    all.extend(node_inputs(plan, NodesId(id as u32)));
+    let site = NodesId(id as u32);
+    let node = plan.node(site);
     // Selection reads option values and implicit labels as well as its own model.
-    let own = crate::plan::bindings(plan, &node)
-        .map(|b| b.expr)
-        .collect::<Vec<_>>();
+    let own: Vec<_> = crate::plan::bindings(plan, &node).map(|b| b.expr).collect();
     let select =
         crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "select");
-    let fast = crate::leaf_updates::indices(plan, if select { &all } else { &own });
+    // Routed pages share their selection inputs across rows and visits.
+    let mut inputs = Subtree {
+        row: node
+            .arm
+            .filter(|_| !select && plan.router.is_none())
+            .map(|arm| (scope, arm)),
+        ..Subtree::default()
+    };
+    Reads::View(&|_| true).visit(plan, Some(site), node.arm, &mut inputs);
+    inputs.node(plan, site);
+    let fast = crate::leaf_updates::indices(plan, if select { &inputs.codes } else { &own });
     let VersionInputs {
         values: mut deps,
         router,
-    } = visit_inputs(plan, NodesId(id as u32), scope, all)?;
+    } = members::visit_inputs(plan, site, scope, inputs.codes)?;
+    for (choice, selection) in inputs.choices {
+        // Another read of the selection already renews every row.
+        if !deps.contains(&selection) && !deps.contains(&choice) {
+            deps.push(choice);
+        }
+    }
     for slot in &fast {
         deps.push(format!("s{slot}"));
     }
     argument_inputs(plan, id, &mut deps);
     if plan.router.is_some()
-        && (navigation
+        && (inputs.navigation
             || crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::NavigationKey)
                 .is_some())
     {
-        let visibility = (!navigation)
-            .then(|| visit_visibility(plan, NodesId(id as u32), scope))
+        let visibility = (!inputs.navigation)
+            .then(|| visit_visibility(plan, site, scope))
             .flatten();
         let visibility = match (visibility, router) {
             (Some(_), Some(index)) => deps.remove(index),

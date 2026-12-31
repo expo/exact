@@ -790,22 +790,16 @@ component App:
             assert!(expected.remove(stop));
             assert_eq!(lookup(stop), None);
         }
-        if !matches!(
-            host,
-            AdmissionHost::AppKit
-                | AdmissionHost::UIKit
-                | AdmissionHost::Gtk
-                | AdmissionHost::AndroidCanvas
-        ) {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
+            assert!(expected.insert("prop.decorations".into()));
+        } else {
             assert!(expected.remove("style.caret_color"));
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
         }
-        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
-            assert!(expected.insert("prop.decorations".into()));
-        }
-        if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
+        let mobile = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit);
+        if mobile {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
@@ -817,12 +811,11 @@ component App:
         let offset = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Portable);
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
-        assert_eq!(lookup("style.max_text_size").is_some(), apple);
-        assert!(apple || expected.remove("style.max_text_size"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), host == AdmissionHost::UIKit);
-        assert!(host == AdmissionHost::UIKit || expected.remove(start));
+        assert_eq!(lookup(start).is_some(), mobile);
+        assert!(mobile || expected.remove(start));
         for key in [
+            "style.max_text_size",
             "style.content_transition",
             "style.font_variant_caps",
             "style.symbol_variant",
@@ -1409,51 +1402,6 @@ component App:
     let expected = DYNAMIC.admit(wide.plan()).err().unwrap();
     assert!(expected.contains("resource_pages"), "{expected}");
     assert_eq!(Product::new(wide, DYNAMIC).err(), Some(expected));
-}
-
-#[test]
-fn a_percent_knee_is_found_without_a_handler_and_in_text_that_the_app_puts_together() {
-    for (gesture, found) in [
-        (r#""swipe(both, knee=25%, commit=200)""#, true),
-        (
-            r#""tap(taps=2); swipe(left, resistance=0.4, knee = 25%)""#,
-            true,
-        ),
-        (r#"(n > 1 ? "swipe(both, knee=25%)" : "swipe(both)")"#, true),
-        ("`swipe(both, knee=${n}%)`", true),
-        (r#""swipe(both, knee=64)""#, false),
-        (r#""pan""#, false),
-    ] {
-        let source = format!(
-            "component App:\n  state n = 0\n  action more:\n    n = n + 1\n  view:\n    column width=\"50%\" gesture={gesture}:\n      button \"25% off, knee\" press=more\n"
-        );
-        let plan = contract::compile(&source).unwrap();
-        let found_there = crate::presentation::percent_knees(&plan);
-        assert_eq!(found_there, found, "{gesture}");
-    }
-}
-
-#[test]
-fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
-    use crate::presentation::appkit_clauses;
-    assert_eq!(appkit_clauses("long-press"), (false, false, true));
-    assert_eq!(
-        appkit_clauses("long-press(duration=0.2); pan; sequence(0, 1)"),
-        (false, true, true)
-    );
-    for (spec, swipe, pan) in [
-        ("swipe(both, knee=64)", true, false),
-        ("tap(taps=2); swipe(left); exclusive(0, 1)", true, false),
-        ("tap(taps=2);swipe(left)", true, false),
-        ("tap(taps=2), swipe(left)", true, false),
-        ("tap(taps=2), pan(x)", false, true),
-        ("swipe(right); pan(y)", true, true),
-        ("pan", false, true),
-        ("detents(translate, 0, 300)", false, false),
-        ("", false, false),
-    ] {
-        assert_eq!(appkit_clauses(spec), (swipe, pan, false), "{spec}");
-    }
 }
 
 #[test]

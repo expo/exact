@@ -10,6 +10,8 @@ mod captions;
 mod composition;
 #[path = "count.rs"]
 mod count;
+#[path = "cuts.rs"]
+mod cuts;
 #[path = "dialogs.rs"]
 mod dialogs;
 #[cfg(feature = "commands")]

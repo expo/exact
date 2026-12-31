@@ -211,6 +211,7 @@ class UISceneSession {{
 }}
 class SceneDelegate {{}}
 func appSceneDelegate(_ type: AnyClass) -> AnyClass {{ type }}
+@MainActor func prepareRenderer(_: UIApplication) {{}}
 {hooks}
 @MainActor class AppDelegate {{
 {method}
@@ -629,12 +630,6 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn speech_stop_waits_for_the_last_words() {
-    run_installed("speech", include_str!("../../../tests/SpeechTest.swift"));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
 fn a_cancelled_dictionary_check_does_not_search() {
     let source = include_str!("../../../../../modules/packages/dictionary/swift/Dictionary.swift");
     // The test's own `DCSCopyTextDefinition` takes the place of the system's.
@@ -1028,73 +1023,8 @@ component App:
 mod window_scene;
 
 #[cfg(target_os = "macos")]
-#[test]
-fn system_audio_records_two_channels_and_refuses_invalid_processes() {
-    run_installed(
-        "system-audio",
-        include_str!("../../../tests/SystemAudioTest.swift"),
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn system_audio_builds_without_microphone_access() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    for (file, content) in local::install::files("system-audio").unwrap() {
-        let path = app.join("modules/system-audio").join(file);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
-    }
-    let entry = app.join("app.contract");
-    fs::write(
-        &entry,
-        r#"use openProcessAudio, readProcessAudio, ProcessAudioRead, closeProcessAudio, startProcessRecording, stopProcessRecording from "local/system-audio"
-
-component App:
-  mutation started as shape bool
-  mutation recording as shape bool
-  mutation opened as shape bool
-  mutation level as shape ProcessAudioRead
-  mutation closed as shape bool
-  action monitor:
-    send opened = openProcessAudio(pid=123)
-  action sample:
-    send level = readProcessAudio()
-  action release:
-    send closed = closeProcessAudio()
-  action start:
-    send started = startProcessRecording(pid=123)
-  action stop:
-    send recording = stopProcessRecording()
-  view:
-    column:
-      button "Monitor" press=monitor
-      button "Read" press=sample
-      button "Close" press=release
-      button "Record" press=start
-      button "Stop" press=stop
-"#,
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{
-        "app":{"id":"dev.exact.meeting","name":"Meeting"},
-        "packages":["local/system-audio"],
-        "grants":["device.system-audio-recording"],
-        "apple":{"permissions":{"NSAudioCaptureUsageDescription":"Record the meeting."}}
-    }"#,
-    )
-    .unwrap();
-    let selected = packages_for(app, "macos");
-    assert_eq!(selected.purposes.len(), 1);
-    assert_eq!(
-        selected.purposes["NSAudioCaptureUsageDescription"],
-        "Record the meeting."
-    );
-    compile("macos", &selected);
-}
+#[path = "process_audio_tests.rs"]
+mod process_audio;
 
 #[cfg(target_os = "macos")]
 #[test]

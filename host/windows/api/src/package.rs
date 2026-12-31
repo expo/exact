@@ -1,6 +1,6 @@
 //! `app.exact`: a SHA-256 of the rest, one line of JSON, the plan, its functions, then
 //! its pictures and drawings (LLP 1271.000 D2).
-use crate::{admit, art, protocol, Art, Refusal};
+use crate::{admit, art, Art, Refusal};
 use exact_core_plan::native_tables::plan_uses_menu_placement;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
@@ -388,16 +388,27 @@ fn first(refusals: Vec<Refusal>) -> String {
     )
 }
 
+fn event_facts(plan: &Plan) -> bool {
+    plan.reads_event_facts()
+        || plan
+            .optional_fields("PointerEvent")
+            .any(|field| field != "isPrimary")
+}
+
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
     #[cfg(feature = "video")]
-    art.check_video(runner)?;
+    art.check_video(plan)?;
     if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
         return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
     }
     let encoded = plan.encode();
     let header = Header {
-        protocol: crate::package_protocol(runner, exact_core_plan::field_decorations(plan)),
+        protocol: crate::package_protocol(
+            runner,
+            exact_core_plan::field_decorations(plan),
+            event_facts(plan),
+        ),
         app: app.clone(),
         plan: encoded.len(),
         module: app.module.len(),
@@ -433,8 +444,12 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         .ok_or("app.exact has no header")?;
     let mut header: Header =
         serde_json::from_slice(&body[..split]).map_err(|e| format!("app.exact: {e}"))?;
-    let decorated = header.protocol != crate::package_protocol(runner, false);
-    if decorated && header.protocol != protocol(runner) {
+    let events = header.protocol.ends_with(crate::EVENT_FACTS);
+    let decorated = header.protocol != crate::package_protocol(runner, false, events);
+    if decorated
+        && (runner == crate::Runner::Plain
+            || header.protocol != crate::package_protocol(runner, true, events))
+    {
         return Err("app.exact was built for another version of this program. Build the app again with the installed toolchain.".into());
     }
     let (plan, rest) = body[split + 1..]
@@ -446,6 +461,11 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
     header.app.module = module.into();
     let art = Art::read(header.art, rest).ok_or("app.exact is incomplete. Build the app again.")?;
     let plan = Plan::decode(plan).map_err(|e| format!("app.exact: {e:?}"))?;
+    if event_facts(&plan) != events {
+        return Err(
+            "The event fields disagree with the package protocol. Build the app again.".into(),
+        );
+    }
     if exact_core_plan::field_decorations(&plan) != decorated {
         return Err(
             "The field decorations disagree with the package protocol. Build the app again.".into(),
@@ -455,6 +475,6 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         return Err("app.exact names the wrong program for its plan".into());
     }
     #[cfg(feature = "video")]
-    art.check_video(runner)?;
+    art.check_video(&plan)?;
     Ok((header.app, plan, art))
 }

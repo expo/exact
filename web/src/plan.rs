@@ -381,6 +381,7 @@ pub(crate) struct Facts {
     pub(crate) cache_journal: Cell<bool>,
     pub(crate) binding_only: Cell<bool>,
     pub(crate) member_collection: Cell<bool>,
+    pub(crate) local_rows: RefCell<BTreeMap<usize, usize>>,
     pub(crate) member_version: Cell<bool>,
     pub(crate) visit_resource_inputs: Cell<bool>,
     pub(crate) binding_instances: OnceCell<bool>,
@@ -395,7 +396,7 @@ pub(crate) struct Facts {
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, crate::derive::DeriveEntry>>,
-    pub(crate) shared_derives: RefCell<HashMap<(Code, TypesId, bool), u32>>,
+    pub(crate) shared_derives: RefCell<HashMap<crate::derive::Reader, u32>>,
     /// The place among the page's functions of each `fn` body it prints once and calls.
     pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
     /// The constant lists that a page prints once and names, each at its place.

@@ -3,7 +3,7 @@ use super::{
     CHUNK, Chunk, Cover, DRAWN, Drawn, Mark, NO_MASK, PICTURE, PLACES, STRIDE, Shows, clipping,
 };
 use crate::{
-    Corners, Group, Item, Page, Quad, Shape,
+    Corners, Group, Image, Item, Page, Quad, Shade, Shape,
     atlas::{Atlas, Held, MaskKey, Place},
     border::Part,
     lower::UNCLIPPED,
@@ -110,7 +110,11 @@ impl<'a> Instances<'a> {
                     made.border(*index, atlas, masks)?;
                     None
                 }
-                _ => None,
+                (None, Item::Shade(index)) => {
+                    made.shade(&page.shades[*index as usize], atlas, masks)?;
+                    None
+                }
+                (None, _) => None,
             };
             made.item(item, held);
             while made.ends(nth + 1) {
@@ -232,21 +236,7 @@ impl<'a> Instances<'a> {
                 }
                 return self.add(quad, NO_MASK, name, Shows::None);
             }
-            Item::Image(index) => {
-                let image = &self.page.images[*index as usize];
-                // A box that is posed, and not near the screen.
-                if image.shape.is_empty() {
-                    return;
-                }
-                let shows = Shows::Picture(image.key);
-                // The mask is all of its texture.
-                let mask = match image.tint {
-                    Some([.., 0]) => return,
-                    Some(_) => 0,
-                    None => PICTURE,
-                };
-                return self.add(image.quad(), mask, Quick::of(image.key), shows);
-            }
+            Item::Image(index) => return self.image(&self.page.images[*index as usize]),
             // Most items are letters. This call of its own is compiled for a box without corners.
             Item::Glyph(it) => {
                 let quad = masked(it.origin, it.group, it.colour, place());
@@ -255,9 +245,42 @@ impl<'a> Instances<'a> {
             Item::Outlined(it) => masked(it.origin, it.group, it.colour, place()),
             Item::Gradient(index) => self.page.gradients[*index as usize].quad(),
             Item::Shadow(index) => self.page.shadows[*index as usize].quad(),
-            Item::Border(_) => return,
+            Item::Border(_) | Item::Shade(_) => return,
         };
         self.add(quad, mask, name, Shows::Atlas(place().texture));
+    }
+
+    /// An instance for each of its masks and pictures. None when `atlas` is full.
+    fn shade(
+        &mut self,
+        shade: &Shade,
+        atlas: &mut Atlas,
+        masks: &mut Vec<(Place, Mask)>,
+    ) -> Option<()> {
+        for (key, origin) in &shade.masks {
+            let Held { place, name } = atlas.hold(key.clone(), masks)?;
+            if let Some(place) = place {
+                let quad = masked(*origin, shade.group, shade.colour, place);
+                self.add(quad, place.word(), name, Shows::Atlas(place.texture));
+            }
+        }
+        shade.images.iter().for_each(|image| self.image(image));
+        Some(())
+    }
+
+    fn image(&mut self, image: &Image) {
+        // A box that is posed, and not near the screen.
+        if image.shape.is_empty() {
+            return;
+        }
+        // The mask is all of its texture.
+        let mask = match image.tint {
+            Some([.., 0]) => return,
+            Some(_) => 0,
+            None => PICTURE,
+        };
+        let shows = Shows::Picture(image.key);
+        self.add(image.quad(), mask, Quick::of(image.key), shows);
     }
 
     /// `name` is that of the mask, the picture or the fade that the quad shows.

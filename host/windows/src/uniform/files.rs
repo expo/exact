@@ -148,10 +148,12 @@ fn saved_decoder_replaces_the_uniform_raster_on_growth() {
     let mut reader = Reader::new(Default::default(), |_| None);
     let known = Known {
         layers: &[],
+        moving: &[],
         links: &[],
         faded: &[],
         looks: &[],
-        role: &|_| None,
+        lines: &[],
+        colours: Default::default(),
         posed: &[],
     };
     let mut scene = exact_scene::Snapshot::default();

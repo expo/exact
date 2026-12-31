@@ -7,12 +7,14 @@ mod turned;
 use crate::artwork::Artwork;
 mod files;
 use crate::Host;
+#[cfg(feature = "motion")]
+use display::host::motion::Stated;
 use display::{
     paint::{Label, Palette, View},
     Calls, Frame, Rect,
 };
 use exact_scene::{exgl, flag, GlyphLines, Kind};
-use exact_uniform_windows::{self as uniform, Look, State};
+use exact_uniform_windows::{self as uniform, Colours, Look, Other, State, Use};
 pub(crate) use files::{File, Files};
 pub(crate) use present::Presenter;
 use sheets::Sheets;
@@ -36,13 +38,13 @@ const PAGE: u32 = u32::MAX;
 #[derive(PartialEq)]
 struct Made {
     revision: u64,
-    dark: bool,
+    palette: Palette,
     scale: f32,
     parts: Vec<u32>,
     links: Vec<Links>,
     /// The boxes that are turned, and what motion shows of which nodes, both in order.
     turned: Vec<u32>,
-    played: Vec<(u32, std::mem::Discriminant<uniform::Other>)>,
+    played: Vec<(u32, std::mem::Discriminant<Other>)>,
 }
 
 /// A text with links: its node, the bytes of those in its words, and whether it is shown dark.
@@ -110,9 +112,25 @@ impl Uniform {
         self.symbols = symbols.map(|row| row.node).collect();
         self.links.clear();
         self.sheets.begin();
+        self.look(host);
+    }
+
+    /// Read what the states change of the page.
+    fn look<C: Calls>(&mut self, host: &Host<C>) {
         self.looks = looks(host, host.palette());
         let states = self.looks.iter();
         self.states = states.map(|look| (look.state, look.element)).collect();
+    }
+
+    /// What the states of elements make of each box now.
+    #[cfg(feature = "motion")]
+    pub fn stated<C: Calls>(&mut self, host: &Host<C>) -> HashMap<u32, Stated> {
+        if host.stale() {
+            self.look(host);
+        }
+        turned::stated(&self.looks, &self.now(host), |node| {
+            host.palette_at(node).dark
+        })
     }
 
     /// Whether the page shows a node otherwise under the pointer.
@@ -227,19 +245,21 @@ impl Uniform {
         };
         let boxes = sheets.iter().flat_map(|sheet| &sheet.boxes);
         let tops: HashSet<u32> = boxes.clone().map(|(node, _)| *node).collect();
-        let now = changes.find(host, opacity, &self.turned, self.scale, &tops);
+        let before = &self.turned;
+        let now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
         let before = std::mem::replace(&mut self.turned, now);
         let mut turned: Vec<u32> = self.turned.poses.keys().copied().collect();
         turned.sort_unstable();
         let played = self.turned.played.iter();
         let made = Made {
             revision: scene.header.revision,
-            dark: palette.dark,
+            palette,
             scale: self.scale,
             parts: boxes.map(|(node, _)| *node).collect(),
             links: std::mem::take(&mut self.links),
             turned,
             played: played
+                .filter(|look| !self.looks.iter().any(|other| other.alike(look)))
                 .map(|look| (look.node, std::mem::discriminant(&look.other)))
                 .collect(),
         };
@@ -262,11 +282,16 @@ impl Uniform {
         looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
             layers: &layers,
+            moving: &[],
             links: &made.links,
             faded: &faded,
             looks: &looks,
+            lines: &[],
             posed: &made.turned,
-            role: &roles(palette),
+            colours: Colours {
+                of: &colours(host, palette),
+                all: varies(host, palette),
+            },
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
@@ -352,29 +377,49 @@ impl Uniform {
     }
 }
 
-/// The light and the dark form of a colour of the platform's, which this palette has for one of them.
-fn roles(palette: Palette) -> impl Fn(u32) -> Option<[u32; 2]> + Copy {
-    move |role| {
+/// Each node's colours, as the host has them for what it paints itself.
+fn colours<C: Calls>(
+    host: &Host<C>,
+    palette: Palette,
+) -> impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + '_ {
+    let palettes = palette.each(host.snapshot(), host.companion());
+    move |node, of, role, own| {
+        let palette = palettes(node);
         let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
+        let colour = match of {
+            Use::Ground => palette.shade(role, own, |c| c.window),
+            Use::Edge => palette.shade(role, own, |c| c.text),
+            Use::Ink | Use::Tint => palette.words(role, own),
+            Use::Line if palette.contrast().is_some() => return None,
+            Use::Line | Use::Own => palette.role(role).unwrap_or_else(|| palette.pick(own)),
+        };
+        Some([colour; 2])
     }
+}
+
+/// Whether a part of the page has other colours than its scheme says.
+fn varies<C: Calls>(host: &Host<C>, palette: Palette) -> bool {
+    host.companion().has_colour_scopes() || palette.contrast().is_some()
 }
 
 /// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
 fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     let scene = host.snapshot();
-    let role = roles(palette);
-    let mut looks = uniform::hovered(scene, role);
+    let colours = Colours {
+        of: &colours(host, palette),
+        all: varies(host, palette),
+    };
+    let mut looks = uniform::hovered(scene, colours);
     for (node, meta) in &host.companion().nodes {
         if let Some(held) = meta.held.as_deref() {
             for (state, row) in [(State::Keyed, held.focus), (State::Held, held.press)] {
-                looks.extend(Look::of(scene, state, *node, &row, role));
+                looks.extend(Look::of(scene, state, *node, &row, colours));
             }
         }
     }
     if palette.contrast().is_some() {
         // The system's colours replace the app's in each state too.
-        looks.retain(|look| look.fades().is_some());
+        looks.retain(|look| matches!(look.other, Other::Opacity(_) | Other::Scale(_)));
     }
     looks.sort_by_key(|look| look.node);
     looks

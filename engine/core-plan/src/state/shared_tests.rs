@@ -120,6 +120,35 @@ fn a_child_record_is_built_once_per_turn() {
     }
 }
 
+/// Each level reads the two below it, so without sharing the bodies multiply with every level.
+#[test]
+fn conditionals_that_read_two_earlier_ones_run_once_each() {
+    let mut derives = "  derive d0 = on ? n : 0\n  derive d1 = on ? n + 1 : 0\n".to_owned();
+    for i in 2..12 {
+        derives += &format!("  derive d{i} = on ? d{} + d{} : 0 - n\n", i - 1, i - 2);
+    }
+    let source = child(
+        &format!("component Child(n: number, on: bool):\n{derives}  view:\n    column:\n      for i in range(3) key=i:\n        text `${{d11 + i}}` testId=`t${{i}}`\n"),
+        "      if n > 0:\n        Child(n=n, on=on)",
+    );
+    for tier in TIERS {
+        let mut pair = Pair::new(&source, tier);
+        // d11 is 144 n + 89 while `on` holds.
+        assert_eq!(pair.text("t2"), "523");
+        let [shared, plain] = pair.action("more");
+        assert!(
+            shared <= 16 && plain >= shared * 8,
+            "{tier:?}: {shared} of {plain}"
+        );
+        assert_eq!(pair.text("t2"), "667");
+        pair.action("flip");
+        assert_eq!(pair.text("t2"), "-2");
+        pair.action("more");
+        pair.action("flip");
+        assert_eq!(pair.text("t2"), "811");
+    }
+}
+
 #[test]
 fn a_hundred_readers_share_a_computed_prop() {
     for tier in TIERS {

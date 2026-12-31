@@ -1,4 +1,9 @@
-use crate::{Bytes, Corners, Group, Image, Item, Letter, LetterKey, Page, Shape};
+use crate::{
+    Bytes, Corners, Group, Image, Item, Letter, LetterKey, Outline, Page, Shape,
+    blur::{blur, reach},
+    lower,
+    shade::{Cast, part_of_255},
+};
 #[cfg(target_arch = "x86_64")]
 use fearless_simd::{Level, Simd};
 use std::{borrow::Cow, collections::HashMap, ops::Range};
@@ -189,6 +194,16 @@ pub struct Enlarged {
 }
 
 impl Enlarged {
+    /// For a picture that has the box's first pixel, and then one of so many on each axis, or one for all.
+    pub(crate) fn every(every: [u32; 2], size: [u32; 2]) -> Self {
+        let one = 1 << PLACE;
+        Self {
+            from: [one; 2],
+            step: every.map(|every| one.checked_div(every).unwrap_or(0)),
+            size,
+        }
+    }
+
     /// For a pixel of the box on one axis: the two of the picture, and the part of the second in 2048.
     pub fn at(&self, axis: usize, pixel: u32) -> ([u32; 2], u32) {
         let place = self.from[axis] + pixel * self.step[axis];
@@ -222,6 +237,203 @@ pub struct RasterKey {
     whole: [u32; 4],
     /// Whether the raster is only how clear the picture is.
     mask: bool,
+    soft: Soft,
+}
+
+/// What a raster has beside the pixels of its picture: a colour under it, round corners that cut both, and
+/// then a blur, which fades out beyond them. All of it is zero for a picture as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct Soft {
+    /// The bits of the blur's deviation, in pixels of the raster.
+    deviation: u32,
+    /// The radii of the box's corners in x and in y, in eighths of a pixel of the raster.
+    corners: [[u16; 4]; 2],
+    /// Red, green, blue and alpha, not premultiplied.
+    under: [u8; 4],
+    /// Whether there is only a blur, and it ends where the picture does: beyond its edges it has the pixels
+    /// that are there again.
+    ends: bool,
+}
+
+/// A blur with twice this deviation or more, in device pixels, is made of larger pixels, at least so many to a
+/// deviation. The shader enlarges them, and no channel is a step from what it is without that.
+const FINE: f64 = 4.;
+/// The mean square of how far resampling to larger pixels and enlarging them move what they show, in
+/// squares of such a pixel.
+const MOVED: f64 = 1. / 3.;
+
+/// A picture before its blur.
+struct Sharp {
+    shape: Shape,
+    /// The whole picture's edges from the first pixel that the box touches.
+    whole: [f32; 4],
+    deviation: f64,
+}
+
+impl Image {
+    /// This and `next` as one, if both are parts of one picture in one box (see [`RasterKey::pieces`]). It is
+    /// as large as both, which can be too large to draw.
+    pub(crate) fn with(&self, next: &Self) -> Option<Self> {
+        // A part says where the whole picture is from its own first pixel.
+        let whole = |image: &Self| -> [f32; 4] {
+            let whole = image.key.whole.map(f32::from_bits);
+            std::array::from_fn(|i| image.shape.edges[i % 2].floor() + whole[i])
+        };
+        let near = whole(self).into_iter().zip(whole(next));
+        let is_part = self.key.picture == next.key.picture
+            && (self.group, self.tint) == (next.group, next.tint)
+            && self.enlarged.or(next.enlarged).is_none()
+            && near.clone().all(|(a, b)| (a - b).abs() < 0.01);
+        let (a, b) = (&self.shape, &next.shape);
+        let larger = |a: [f32; 4], b: [f32; 4]| std::array::from_fn(|i| a[i].max(b[i]));
+        is_part.then(|| Self {
+            shape: Shape {
+                edges: std::array::from_fn(|i| match i {
+                    0 | 1 => a.edges[i].min(b.edges[i]),
+                    _ => a.edges[i].max(b.edges[i]),
+                }),
+                corners: Corners {
+                    x: larger(a.corners.x, b.corners.x),
+                    y: larger(a.corners.y, b.corners.y),
+                },
+            },
+            ..*self
+        })
+    }
+
+    /// Its shadow, for a picture that is drawn with this opacity. None when that is too large for a mask.
+    pub(crate) fn cast(&self, cast: Cast, opacity: u8) -> Option<Self> {
+        let [red, green, blue, alpha] = cast.colour;
+        let own = self.tint.map_or(255, |tint| tint[3]);
+        let part = |all: u8, part: u8| part_of_255(u32::from(all) * u32::from(part));
+        let tint = Some([red, green, blue, part(part(alpha, own), opacity)]);
+        let of = Self { tint, ..*self };
+        let mut shadow = of.blurred(cast.deviation, Some(self.key.soft.under))?;
+        for (i, edge) in shadow.shape.edges.iter_mut().enumerate() {
+            *edge += cast.offset[i % 2] as f32;
+        }
+        Some(shadow)
+    }
+
+    /// The picture over a box of its shape in this colour, blurred, or without a colour the picture alone, with
+    /// a blur that ends where it does. None when it is too large for a texture.
+    pub(crate) fn blurred(&self, deviation: f64, under: Option<[u8; 4]>) -> Option<Self> {
+        let sharp = self.sharp();
+        let deviation = (deviation * deviation + sharp.deviation * sharp.deviation).sqrt();
+        // What is there again beyond an edge is a whole pixel, so those are to be smaller. The shader does not
+        // enlarge a mask.
+        let fine = if under.is_some() { FINE } else { 2. * FINE };
+        let cell = match self.tint {
+            None => (deviation / fine).floor().max(1.) as u32,
+            Some(_) => 1,
+        };
+        let moved = if cell > 1 { MOVED } else { 0. };
+        let deviation = deviation / f64::from(cell);
+        let deviation = (deviation * deviation - moved).sqrt() as f32;
+        let far = under.map_or(0, |_| reach(deviation.into()));
+
+        let small = |edges: [f32; 4]| edges.map(|edge| edge / cell as f32);
+        let start = [0, 1].map(|axis| sharp.shape.edges[axis].floor());
+        let shape = small(std::array::from_fn(|i| sharp.shape.edges[i] - start[i % 2]));
+        let size = [2, 3].map(|i| shape[i].ceil() as u32 + 2 * far);
+        if size.iter().any(|side| *side > lower::WIDEST) {
+            return None;
+        }
+        let eighths = |radii| small(radii).map(|radius| (radius * 8.) as u16);
+        let Corners { x, y } = match under {
+            Some(_) => sharp.shape.corners,
+            None => Corners::default(),
+        };
+        let from = start.map(|start| start - (far * cell) as f32);
+        let one = 1 << PLACE;
+        Some(Self {
+            key: RasterKey {
+                size,
+                shape: shape.map(f32::to_bits),
+                whole: small(sharp.whole).map(f32::to_bits),
+                mask: self.tint.is_some(),
+                soft: Soft {
+                    deviation: deviation.to_bits(),
+                    corners: [x, y].map(eighths),
+                    under: under.unwrap_or_default(),
+                    ends: under.is_none(),
+                },
+                ..self.key
+            },
+            enlarged: (cell > 1).then_some(Enlarged {
+                from: [(one / cell + one) / 2; 2],
+                step: [one / cell; 2],
+                size,
+            }),
+            shape: match under {
+                Some(_) => Shape {
+                    edges: std::array::from_fn(|i| match i {
+                        0 | 1 => from[i],
+                        _ => from[i - 2] + (size[i - 2] * cell) as f32,
+                    }),
+                    corners: Corners::default(),
+                },
+                None => sharp.shape,
+            },
+            ..*self
+        })
+    }
+
+    fn sharp(&self) -> Sharp {
+        let RasterKey {
+            shape, whole, soft, ..
+        } = self.key;
+        let one = f64::from(1 << PLACE);
+        if soft == Soft::default() {
+            let whole = match self.enlarged {
+                None => whole.map(f32::from_bits),
+                Some(Enlarged { from, step, size }) => std::array::from_fn(|i| {
+                    let [from, step] = [from[i % 2], step[i % 2]].map(f64::from);
+                    let start = 0.5 - (from - one / 2.) / step;
+                    let side = f64::from(size[i % 2]) * one / step;
+                    if i < 2 {
+                        start as f32
+                    } else {
+                        (start + side) as f32
+                    }
+                }),
+            };
+            return Sharp {
+                shape: self.shape,
+                whole,
+                deviation: 0.,
+            };
+        }
+        let cell = self.enlarged.map_or(1, |it| (1 << PLACE) / it.step[0]);
+        let large = |edges: [f32; 4]| edges.map(|edge| edge * cell as f32);
+        let deviation = f64::from(f32::from_bits(soft.deviation));
+        let far = (reach(deviation) * cell) as f32;
+        let edges = large(shape.map(f32::from_bits));
+        let [x, y] = soft
+            .corners
+            .map(|radii| radii.map(|radius| f32::from(radius) / 8.));
+        let moved = if cell > 1 { MOVED } else { 0. };
+        let whole = large(whole.map(f32::from_bits));
+        if soft.ends {
+            // Its edges are as they were.
+            return Sharp {
+                shape: self.shape,
+                whole,
+                deviation: 0.,
+            };
+        }
+        Sharp {
+            shape: Shape {
+                edges: std::array::from_fn(|i| self.shape.edges[i % 2] + far + edges[i]),
+                corners: Corners {
+                    x: large(x),
+                    y: large(y),
+                },
+            },
+            whole,
+            deviation: (deviation * deviation + moved).sqrt() * f64::from(cell),
+        }
+    }
 }
 
 impl RasterKey {
@@ -234,6 +446,19 @@ impl RasterKey {
             shape: edges,
             whole: edges,
             mask: false,
+            soft: Soft::default(),
+        }
+    }
+
+    /// Of a picture that the renderer makes by itself, by the name of what it looks like.
+    pub(crate) fn wash(name: [u32; 4], size: [u32; 2]) -> Self {
+        Self {
+            picture: u32::MAX,
+            size,
+            shape: name,
+            whole: [0; 4],
+            mask: false,
+            soft: Soft::default(),
         }
     }
 
@@ -298,6 +523,7 @@ impl RasterKey {
             shape: edges.map(f32::to_bits),
             whole: whole.map(f32::to_bits),
             mask: false,
+            soft: Soft::default(),
         }
     }
 
@@ -361,6 +587,7 @@ impl RasterKey {
             shape: edges,
             whole: edges,
             mask: false,
+            soft: Soft::default(),
         };
         let one = f64::from(1 << PLACE);
         let step = [0, 1].map(|axis| {
@@ -398,6 +625,9 @@ impl RasterKey {
             let pixels = pixels.as_chunks::<4>().0.iter();
             return pixels.map(|pixel| 255 - pixel[3]).collect();
         }
+        if self.soft != Soft::default() {
+            return self.soften(picture);
+        }
         if self.is_as_it_is(picture) {
             return picture.pixels.clone();
         }
@@ -414,6 +644,69 @@ impl RasterKey {
         }
     }
 
+    /// The raster of a [`Soft`] key.
+    fn soften(&self, picture: &Picture) -> Bytes {
+        let Soft {
+            deviation,
+            corners,
+            under,
+            ends,
+        } = self.soft;
+        let deviation = f64::from(f32::from_bits(deviation));
+        let far = reach(deviation) as usize;
+        let near = |channel: u16| ((channel + 128) >> 8) as u8;
+        if ends {
+            let soft = Soft::default();
+            let pixels = Self { soft, ..*self }.resample(picture);
+            let [columns, rows] = self.size.map(|side| side as usize);
+            let width = columns + 2 * far;
+            let last = |at: usize, side: usize| at.saturating_sub(far).min(side - 1);
+            let wider = (0..width * (rows + 2 * far)).map(|at| {
+                let at = last(at / width, rows) * columns + last(at % width, columns);
+                std::array::from_fn(|i| u16::from(pixels[at * 4 + i]) << 8)
+            });
+            let mut wider: Vec<[u16; 4]> = wider.collect();
+            blur(&mut wider, width, deviation);
+            let rows = wider.chunks(width).skip(far).take(rows);
+            let own = rows.flat_map(|row| &row[far..far + columns]);
+            return own.flatten().map(|channel| near(*channel)).collect();
+        }
+        let [width, height] = self.size.map(|side| side as usize);
+        let sharp = Self {
+            size: self.size.map(|side| side - 2 * far as u32),
+            soft: Soft::default(),
+            ..*self
+        };
+        let pixels = sharp.resample(picture);
+        let [x, y] = corners.map(|radii| radii.map(|radius| f32::from(radius) / 8.));
+        let shape = Shape {
+            edges: self.shape.map(f32::from_bits),
+            corners: Corners { x, y },
+        };
+        let (outline, _) = Outline::of_box(&shape, &Shape::default());
+        let cover = outline.rasterize().unwrap_or_default();
+        let [red, green, blue, alpha] = under.map(u32::from);
+        let under = [red * alpha, green * alpha, blue * alpha, 255 * alpha].map(part_of_255);
+        let mut soft = vec![[0u16; 4]; width * height];
+        let row = sharp.size[0] as usize;
+        let covers = cover.coverage.chunks(cover.width.max(1) as usize);
+        for (y, covers) in (cover.top as usize..).zip(covers) {
+            for (x, cover) in (cover.left as usize..).zip(covers) {
+                let pixel = &pixels[(y * row + x) * 4..][..4];
+                let clear = u32::from(255 - pixel[3]);
+                let to = &mut soft[(y + far) * width + x + far];
+                for ((to, over), under) in to.iter_mut().zip(pixel).zip(under) {
+                    let both = u32::from(*over) + u32::from(part_of_255(u32::from(under) * clear));
+                    *to = ((both.min(255) * u32::from(*cover) * 256 + 127) / 255) as u16;
+                }
+            }
+        }
+        if far > 0 {
+            blur(&mut soft, width, deviation);
+        }
+        soft.into_iter().flatten().map(near).collect()
+    }
+
     /// Whether the raster has the pixels of the picture.
     fn is_as_it_is(&self, picture: &Picture) -> bool {
         let [width, height] = self.size.map(|side| (side as f32).to_bits());
@@ -428,6 +721,14 @@ impl RasterKey {
     pub fn resample_into(&self, picture: &Picture, out: &mut [u8], pitch: usize) -> bool {
         let area = picture.size.map(|side| side as usize);
         assert_eq!(picture.pixels.len(), area[0] * area[1] * 4);
+        if self.soft != Soft::default() {
+            let row = self.size[0] as usize * 4;
+            let soft = self.soften(picture);
+            for (to, from) in out.chunks_mut(pitch).zip(soft.chunks(row)) {
+                to[..row].copy_from_slice(from);
+            }
+            return false;
+        }
         if self.is_as_it_is(picture) {
             let row = area[0] * 4;
             for (to, from) in out.chunks_mut(pitch).zip(picture.pixels.chunks(row)) {

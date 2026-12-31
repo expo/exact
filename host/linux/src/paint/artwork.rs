@@ -74,7 +74,7 @@ pub(super) fn draw(
         };
         art(subject, parts[0].current);
     } else if let Some(meta) = view.companion.node(id) {
-        if let Some(source) = &meta.image_source {
+        if let Some(source) = still(view.companion, &id, meta) {
             let place = Place {
                 size: (rect.w, rect.h),
                 fit: meta.object_fit,

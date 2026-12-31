@@ -264,8 +264,8 @@ impl Report<'_> {
                 let message = format!("Windows does not draw `{name}` on this element.");
                 return self.refuse(message, Some(site));
             }
-            // Each button of a uniform app has one (LLP 1172.023.007 D7). It is not drawn yet.
-            None if self.uniform && style == StyleId::PressBackgroundColor => (),
+            // The uniform renderer draws each state (LLP 1172.023.007 D20).
+            None if self.uniform && PRESSED.contains(&style) => (),
             None if !ANY.contains(&style) => {
                 if matches!(
                     style,
@@ -428,6 +428,14 @@ const PLAYED: &[Property] = &[
     Property::BackgroundColor,
 ];
 
+/// What `:active` gives an element.
+const PRESSED: &[StyleId] = &[
+    StyleId::PressBackgroundColor,
+    StyleId::PressOpacity,
+    StyleId::PressOpacityTo,
+    StyleId::PressScale,
+];
+
 /// Why a window would not play a transition.
 fn transition(list: &str, on: NodeType, changes: impl Fn(StyleId) -> bool) -> Option<String> {
     let Ok(list) = Transitions::parse(list) else {
@@ -490,10 +498,10 @@ pub(super) fn fades_card(plan: &Plan, dialog: &NodesRow) -> bool {
     plays && !(!colors.is_empty() && colors.iter().all(shown))
 }
 
-/// Whether the keyframes of an element can move it, turn it or change its size.
+/// Whether the keyframes of an element, or a press on it, can move it, turn it or change its size.
 pub(super) fn moves(plan: &Plan, node: &NodesRow) -> bool {
     use Property::{Rotate, Scale, Translate};
-    let mut found = false;
+    let mut found = node_bindings(plan, node).any(|b| b.is_style(StyleId::PressScale));
     for b in node_bindings(plan, node).filter(|b| b.is_style(StyleId::Animation)) {
         binding_closed_values(plan, &b, |value| {
             let list = named_animations(plan, transition_text(&value)?)?;

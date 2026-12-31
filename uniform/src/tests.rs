@@ -6,6 +6,8 @@ mod gradients;
 mod parts;
 #[path = "picture_tests.rs"]
 pub(crate) mod pictures;
+#[path = "shade_tests.rs"]
+mod shades;
 #[path = "shadow_tests.rs"]
 mod shadows;
 #[path = "tiles_tests.rs"]
@@ -45,6 +47,8 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         font: None,
         heading: None,
         colour: None,
+        roles: Default::default(),
+        inks: vec![],
         figure: None,
         drawn_by_role: None,
         unread: None,
@@ -282,6 +286,20 @@ fn borders_wider_than_the_box_leave_no_hole() {
     assert_eq!(hole.edges[3] - hole.edges[1], 0.);
 }
 
+/// It has none on the page while a navigation bar shows it.
+#[test]
+fn a_text_without_lines_is_refused_only_where_it_has_a_place() {
+    let refused = |size| {
+        let mut title = boxed(Paint::default());
+        title.text = Some("Title".into());
+        (title.rectangle.2, title.rectangle.3) = size;
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        lower(&[title], &[], &pictures, &vectors, Scheme::Light, 1.).is_err()
+    };
+    assert!(refused((40., 20.)));
+    assert!(!refused((0., 0.)));
+}
+
 #[test]
 fn seeded_undrawn_parts_are_refused_by_name() {
     let refused = |change: &dyn Fn(&mut Drawing), part: &str| {
@@ -462,6 +480,47 @@ fn list(count: usize) -> Page {
         1.,
     )
     .unwrap()
+}
+
+#[test]
+fn what_cuts_a_round_box_itself_has_square_corners() {
+    let round = Paint {
+        top_left_x: 8.,
+        top_left_y: 8.,
+        ..filled()
+    };
+    let page = |within| {
+        let inner = Drawing {
+            node: 6,
+            within: Some(5),
+            ..boxed(filled())
+        };
+        let around = Drawing {
+            node: 5,
+            within,
+            ..boxed(round)
+        };
+        let clipper = Clipper {
+            node: 5,
+            within: None,
+            clip: (2.4, 2.4, 20., 20.),
+            content: None,
+        };
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        lower(
+            &[around, inner],
+            &[clipper],
+            &pictures,
+            &vectors,
+            Scheme::Light,
+            1.,
+        )
+        .unwrap()
+    };
+    assert_ne!(page(None).groups[1].corners, Corners::default());
+    let cut = page(Some(5));
+    assert_eq!(cut.groups[1].corners, Corners::default());
+    assert_eq!(cut.groups[1].clip, [2., 2., 22., 22.]);
 }
 
 fn count(frame: &Frame, what: impl Fn(&Command) -> bool) -> usize {
@@ -1076,6 +1135,7 @@ pub(crate) fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Opti
     Some(Arc::new(Faded {
         node,
         opacity,
+        casts: vec![],
         within: None,
         around,
     }))
@@ -1109,11 +1169,6 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         }),
         ..boxed(filled())
     };
-    let shadow = Drawing {
-        node: 9,
-        unread: Some(exact_painted::SHADOW),
-        ..boxed(filled())
-    };
     // Its background is drawn before the text is refused.
     let unshaped = Drawing {
         node: 10,
@@ -1125,7 +1180,7 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         })
     };
     let (page, refused) = lower_rest(
-        &[boxed(filled()), control, shadow, unshaped],
+        &[boxed(filled()), control, unshaped],
         &[],
         &Pictures::default(),
         &Vectors::default(),
@@ -1134,10 +1189,11 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
             scale: 1.,
             by: [0.; 2],
             looks: &[],
-            role: &|_| None,
+            lines: &[],
+            colours: Colours::default(),
         },
     );
-    assert_eq!((page.items.len(), page.fades.len()), (2, 0));
+    assert_eq!((page.items.len(), page.fades.len()), (1, 0));
     assert!(matches!(&refused[..], [why] if why.starts_with("node 10:")));
 }
 

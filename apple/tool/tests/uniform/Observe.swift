@@ -71,6 +71,25 @@ final class UniformTests: XCTestCase {
     XCTAssertEqual(try colour(at: edge, of: XCUIScreen.main.screenshot().image), "a52a2a")
   }
 
+  /// A link has CSS's colour for one, a menu when it is held, and opens the browser.
+  func follows() throws {
+    let link = app.links["the lake"]
+    XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)
+    let screen = XCUIScreen.main.screenshot().image
+    let down = stride(from: link.frame.minY, to: link.frame.maxY, by: 1 / screen.scale)
+    let shown = try down.map { try colour(at: CGPoint(x: link.frame.midX, y: $0), of: screen) }
+    XCTAssertTrue(shown.contains("0000ee"), "\(shown)")
+    link.press(forDuration: 1.5)
+    XCTAssertTrue(app.buttons["Copy Link"].waitForExistence(timeout: 10), app.debugDescription)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.95)).tap()
+    XCTAssertTrue(app.buttons["Copy Link"].waitForNonExistence(timeout: 10))
+    link.tap()
+    let browser = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 20))
+    app.activate()
+    try expect("Purple", "800080", "after the browser")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
@@ -84,16 +103,25 @@ final class UniformTests: XCTestCase {
     try expect("Green", "00ff00", "after a scroll")
     try expect("Yellow", "ffff00", "after a scroll")
     try holds()
+    try follows()
     app.buttons["ask-button"].tap()
     try expect("Cyan", "00ffff", "in the dialog")
     app.buttons["done"].tap()
     XCTAssertTrue(app.buttons["open"].waitForExistence(timeout: 10))
     app.buttons["open"].tap()
     try expect("Grey", "808080", "on a pushed page")
+    try expect("Dark", "008080", "in a part of the other scheme")
     try expect("Tinted", "008000", "in a picture")
+    try expect("Cast", "ff8000", "in the shadow of a picture")
+    try expect("Soft", "ff00ff", "in a blurred picture")
     try expect("Purple", "800080", "over a pushed page")
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")
+    app.buttons["titled"].tap()
+    XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
+    try expect("Under", "ff0000", "under a navigation bar")
+    app.buttons["untitle"].tap()
+    try expect("Green", "00ff00", "after a page with a bar")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
     // The memory is given back after a second.

@@ -50,8 +50,8 @@ function refreshFocusRecords(records){
     if(record.type==='attributes'){
       refreshFocusTarget(record.target);
     }else{
-      for(const node of record.removedNodes)if(node.nodeType===1)refreshFocusTree(node);
-      for(const node of record.addedNodes)if(node.nodeType===1)refreshFocusTree(node);
+      for(const node of record.removedNodes)if('tagName' in node)refreshFocusTree(node);
+      for(const node of record.addedNodes)if('tagName' in node)refreshFocusTree(node);
     }
   }
 }

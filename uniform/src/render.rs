@@ -1,6 +1,6 @@
 use crate::{
     Bytes, Corners, Gradient, Group, Image, Item, Page, Quad, QuickMap, QuickSet, RasterKey,
-    Shadow, Shape,
+    Shadow, Shape, Wash,
     atlas::{Atlas, Place},
     lower::{Placed, placed},
     parts::{Cross, Edges, Making, Needs, Part, meet, parts_of, splits_pixels},
@@ -305,6 +305,8 @@ pub struct Renderer {
     /// shows it to the first room share one handle.
     textures: Vec<(u32, u32)>,
     pictures: QuickMap<RasterKey, Kept>,
+    /// The pictures of the page that it makes by itself.
+    washes: QuickMap<RasterKey, Wash>,
     /// How many times [`Self::forget`] was called.
     forgets: u64,
     next_texture: u32,
@@ -368,7 +370,7 @@ pub(crate) fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
 }
 
 /// Whether a group cuts something with these edges.
-fn cuts(Group { clip, corners, .. }: &Group, edges: [f32; 4]) -> bool {
+pub(crate) fn cuts(Group { clip, corners, .. }: &Group, edges: [f32; 4]) -> bool {
     let out = |i: usize, by: f32| match i {
         0 | 1 => edges[i] < clip[i] + by,
         _ => edges[i] > clip[i] - by,
@@ -434,6 +436,7 @@ impl Renderer {
             atlas: Atlas::new(SIDES[0]),
             textures: vec![],
             pictures: QuickMap::default(),
+            washes: QuickMap::default(),
             forgets: 0,
             next_texture: first_handle,
             drawing: 0,
@@ -481,9 +484,7 @@ impl Renderer {
         placed: &[Placed],
     ) -> Vec<(usize, [f32; 4], bool)> {
         let shown = self.chunks.iter().enumerate().filter_map(|(at, chunk)| {
-            let has = chunk
-                .picture()
-                .is_none_or(|key| self.pictures.contains_key(&key));
+            let has = chunk.picture().is_none_or(|key| self.has(&key));
             Some((at, chunk.shown(screen, placed)?, has))
         });
         shown.collect()
@@ -499,6 +500,8 @@ impl Renderer {
         self.fades.clear();
         self.instances = None;
         self.groups.clone_from(&page.groups);
+        let washes = page.washes.iter().map(|wash| (wash.key, wash.clone()));
+        self.washes = washes.collect();
         let made = self.instances(page)?;
         if made.rooms.iter().any(|room| room.places() > PLACES) {
             return Err("more rounded boxes in each other cut one thing than the uniform renderer has room for; fix: take rounded corners from some of them".into());
@@ -525,7 +528,7 @@ impl Renderer {
             .chunks
             .iter()
             .filter_map(|chunk| Some((chunk.away(screen, placed), chunk.picture()?)))
-            .filter(|(away, key)| *away <= WANTED && !self.pictures.contains_key(key))
+            .filter(|(away, key)| *away <= WANTED && !self.has(key))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut seen = QuickSet::default();
@@ -549,6 +552,7 @@ impl Renderer {
         let near = near.filter_map(Chunk::picture).collect();
         let mut frame = self.begin();
         self.forget(&mut frame, &near, 0);
+        self.make_shown(screen, &placed);
         self.upload(&mut frame);
         let [red, green, blue] = background;
         let pass = self.pass(

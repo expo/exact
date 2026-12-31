@@ -180,7 +180,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
-| `face-tracking` | Standalone iOS | `media.camera` | `NSCameraUsageDescription` |
+| `face-tracking` | Standalone iOS, Android | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
@@ -194,7 +194,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, macOS, Android, web | `device.midi` | None |
-| [`process`](#run-a-command-line-tool) | macOS, Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`process`](#run-a-command-line-tool) | macOS, Linux, Windows | `process.run` and the programs, as in `process.run git node` | None |
 | [`reading-editor`](#put-readings-above-a-sentence) | Standalone iOS and macOS | None | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
@@ -207,6 +207,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
+| `process-speech` | macOS 14.2+ | `device.system-audio-recording`, `speech.recognize` | `NSAudioCaptureUsageDescription`, `NSSpeechRecognitionUsageDescription` |
 | `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
 | [`watch-pulse`](#show-apple-watch-heart-rate-on-iphone) | Standalone iOS | None | None |
 | [`watch-workout`](#show-apple-watch-heart-rate-on-iphone) | watchOS 26+ | `device.health-read`, `device.workout-processing` | `NSHealthShareUsageDescription` |
@@ -218,8 +219,8 @@ Import the members you use, for example
 Start permission requests from a button press. Show a fallback when the
 call fails or the user declines.
 
-- Run `exact module install face-tracking` to animate one avatar on iOS.
-  Add `media.camera` to `grants`. Set `apple.permissions.NSCameraUsageDescription`
+- Run `exact module install face-tracking` to animate one avatar on iOS or Android.
+  Add `media.camera` to `grants`. On iOS, set `apple.permissions.NSCameraUsageDescription`
   to a sentence such as “Use your expressions to animate your avatar on this device.”
   Explain how you use face data in your privacy policy. The installed provider
   keeps only the latest sample in memory. The generated `PrivacyInfo.xcprivacy`
@@ -228,7 +229,9 @@ call fails or the user declines.
 - Import `use { startFaceTracking, stopFaceTracking } from "local/face-tracking"`.
   Release any camera preview first. From a button action, use
   `send started = startFaceTracking()` with `mutation started as shape bool`.
-  Starts that overlap a permission request wait for the same result.
+  On Android, disable Start until the call finishes. The host rejects a
+  second presentation while the first is pending. On iOS, starts that
+  overlap a permission request share its result.
   Starting again during capture returns true. Offer manual controls on
   unsupported devices or after denial.
   Call `stopFaceTracking()` when leaving the avatar.
@@ -253,11 +256,29 @@ call fails or the user declines.
   head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
   and right eye rotations relative to the head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
-- For an Android app that already supplies camera frames, use the
-  [Kotlin avatar example](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md) on your camera
-  worker. It fills the same buffer from unmirrored images. The head turns
-  relative to the camera. The eyes stay at identity and tongue weight stays
-  zero. The installed `face-tracking` provider still requires iOS.
+- On Android, approve `android.permission.CAMERA` in `android.permissions`.
+  The installer supplies the Kotlin files and locked Gradle project.
+  Follow the [model and manifest steps](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#bundle-the-model)
+  to add `assets/face.task`, merge the manifest and approve the native library.
+  Warm the cache in `modules/face-tracking/android/SDK` with
+  `gradle assemble dependencies --configuration runtimeClasspath`.
+  Only apps using the tracker need MediaPipe Tasks Vision 0.10.29.
+  Before compression the model takes 3,758,596 bytes and the arm64 library
+  takes 10,422,848 bytes, plus JVM classes and dependencies. Include the
+  Apache 2.0 license and applicable notices.
+- In `modules/face-tracking/android/Provider.kt`, connect `receive` to
+  your renderer. For example, with a renderer that copies into a game queue,
+  use this body on the camera worker.
+
+  ```kotlin
+  if (values == null) renderer.reset() else renderer.update(seconds, values)
+  ```
+
+  Copy the 64 floats before returning. Jaw opening is at 24. The head turns
+  relative to the camera. Eye rotations stay at identity and tongue weight
+  stays zero. The provider opens the front camera, drops stale frames and
+  releases it when the activity stops. Start again from a press on return.
+  If your app already owns the camera, [feed the adapter directly](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#feed-the-renderer).
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
@@ -315,7 +336,50 @@ call fails or the user declines.
   A cleanup error after a successful save says the file was saved and gives
   the Core Audio error code. Closing the session discards any unsaved take.
   For a separate microphone recording, use `@exact/media` with its own grant.
-  Speech recognition still uses the microphone.
+- To caption a call on macOS 14.2 or later, run `exact module install process-speech`.
+  Select `local/process-speech` in place of `local/system-audio`. Import the
+  recording and meter calls above from `local/process-speech` too so all
+  three consumers share one tap. Grant `device.system-audio-recording` and
+  `speech.recognize`. Set `NSAudioCaptureUsageDescription` and
+  `NSSpeechRecognitionUsageDescription` in `apple.permissions`. Playback
+  alone needs no microphone access.
+
+  In the [meeting example](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/meeting.contract),
+  replace 123 with the PID that plays the call. **Caption** calls
+  `startProcessListening(pid=123, locale="en-US")`. The recognizer runs
+  on the Mac. Subscribe to `processTranscript()` for the latest `text`,
+  `source` (`"process"`), `pid` and `state`. Replace the displayed text
+  on each update because the recognizer revises earlier words.
+  **Finish** calls `stopProcessListening()` and waits up to five seconds
+  for the final words. If the recognizer times out, you get the latest
+  text. Save the result before starting another take.
+
+  The state goes from `idle` through `starting` to `listening`. **Caption**
+  can fail if the language is unavailable or access is denied. Check Speech
+  Recognition and System Audio Recording in System Settings. If the tap
+  fails to open while **Finish** is waiting, both calls report the error.
+  Pressing **Finish** again returns the transcript with state `failed`.
+
+  If recognition fails while listening, **Finish** returns the words heard
+  so far with state `failed`. An error after **Finish** ends the take with
+  the latest words and state `finished`. If releasing the tap fails, **Finish**
+  reports the cleanup error once. Press it again to get the transcript.
+
+  The call can also end with `process-exited` or `output-changed`. After a
+  default output change, finish any recording and close the meter before
+  starting on the new output. A recognizer can finish on its own. Start
+  again for the next utterance.
+
+  Keep the main thread responsive. Captions buffer up to 96,000 mono
+  samples (two seconds at 48 kHz). To avoid blocking audio capture, the
+  tap skips a buffer for speech if the queue is busy or lacks room for it.
+
+  For [both speakers](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/both.contract),
+  also install `speech` as below. **Caption me** calls `startListening`
+  and requests microphone access. On macOS, `microphoneTranscript()` gives
+  the latest `text` with `source` set to `"microphone"`. The two buttons
+  work independently. Ending the call captions leaves the microphone running.
+  On other hosts use `stopListening()` for the microphone text.
 - Run `exact module install speech` to hear one short command. Add
   `speech.recognize` and `media.microphone` to `grants`. On Android approve
   `android.permission.RECORD_AUDIO` in `android.permissions`. On Apple
@@ -723,11 +787,10 @@ either way. Retry a slow read. You can reuse the shift for later cues
 while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
 
-On iOS and the web, `start + shift` is also the start of the take for
-[keyframes](../docs/site/pages/motion.md#start-with-a-sound). A note whose
+On iOS, Android and the web, `start + shift` is also the start of the take for
+[keyframes](https://exact.expo.dev/docs/learn/motion#start-with-a-sound). A note whose
 animation reaches the playhead after one second takes
-`-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
-and macOS refuse it.
+`-exact-animation-start-time=(start + shift + beatMs - 1000)`. macOS refuses it.
 
 ### Read notes from a MIDI keyboard
 
@@ -1497,7 +1560,7 @@ sensor readings on a physical pair with HealthKit in the watch profile.
 
 ## Run a command-line tool
 
-Run `exact module install process` for a Mac or Linux app. In the `grants` of
+Run `exact module install process` for a Mac, Linux or Windows app. In the `grants` of
 `app.json`, name the programs that the app may start, as in
 `"process.run git node"`. A name there matches the same name in a call, and an
 absolute path matches that path. Spaces separate the names, so a path with a
@@ -1544,7 +1607,7 @@ component App:
 ```
 
 `run` answers once, when the program has ended. `start` streams the lines while
-the program goes on. Both can run alongside other commands on macOS and Linux.
+the program goes on. Both can run alongside other commands.
 
 | Argument | Value |
 | --- | --- |
@@ -1552,9 +1615,19 @@ the program goes on. Both can run alongside other commands on macOS and Linux.
 | `args` | A list of texts. The program gets each one as it is. |
 | `cwd` | The absolute path of the folder to run in. Without it, the program runs in the home folder. |
 | `env` | `"minimal"` or `"login"`. Without it, `"minimal"`. |
+| `timeoutMs` | Optional time limit in whole milliseconds from 1 to 4294967295. At the limit the module ends the command. `run` fails with `Timeout` and `start` ends with a `"timeout"` event instead of `"exit"`. |
 | `input` | For `start` alone: a name of your choice for the program's standard input, so that the page can write to it. Without it, the input is empty. |
 
-`"minimal"` passes on `HOME`, `USER`, `LANG` and `TMPDIR`, with the system's own
+On Windows use an absolute folder such as `"C:/work/site"` in the example.
+Use `env="login"` on both calls to find Git and Node on the app’s inherited
+`PATH`. This passes the app’s environment without starting a shell. The
+default passes only `SystemRoot`, `USERPROFILE`, `USERNAME`, `TEMP` and `TMP`,
+with System32 and the Windows folder on `PATH`. Use an executable name
+such as `node` or `node.exe`, spelled the same way in the grant. The module
+refuses `.cmd` and `.bat` files. To run a script, name its interpreter and
+pass the script in `args`.
+
+On macOS and Linux, `"minimal"` passes on `HOME`, `USER`, `LANG` and `TMPDIR`, with the system's own
 folders in `PATH`. A tool that the person installed under the home folder is
 often not on that `PATH`. `"login"` asks the person's `$SHELL` for its
 environment, once in each session. The module's other calls wait for that answer.
@@ -1569,16 +1642,21 @@ environment.
 | `start`: `text` | The line without its end. A line of more than 64 KiB arrives in parts. |
 | `start`: `number` | 1 for the first value, then 2 and so on. Two equal lines differ in it, so use it as a `key`. |
 
+Invalid UTF-8 in either output becomes U+FFFD.
 A program that a signal ended has the exit code 128 plus the number of the
 signal. When the page takes lines more slowly than the program writes them, the
 program waits.
 
-The program and everything that it started get `SIGTERM` when its resource
+On Windows the module creates no console window. Each command has its own
+job. Closing the resource, cancelling the call or exiting the app ends the
+whole job. When the command exits, the job ends its remaining children.
+
+On macOS and Linux the program and everything that it started get `SIGTERM` when its resource
 closes, its call is cancelled or the app ends, even in a crash. After two
 seconds, those that still run get `SIGKILL`. A program that moved to a process
 group of its own goes on.
 
-For `local/process`, `exact check macos` and `exact check linux` refuse a
+For `local/process`, `exact check macos`, `exact check linux` and `exact check windows` refuse a
 `command` in quotes that the grant does not name. A computed name outside
 the grant fails when the call runs. Granting a program that runs others, such
 as `sh`, `env` or `node`, grants those too.
@@ -1630,7 +1708,7 @@ when the page sends the next one.
 The program has no terminal, and some programs then hold their output back until
 they end. On macOS, use direct distribution. With `--profile app-store`,
 both `exact check macos` and `exact build macos` refuse `process.run`
-because the sandbox restricts child programs. Other hosts refuse
+because the sandbox restricts child programs. Mobile hosts and the web refuse
 the module by name.
 
 ## Highlight the spoken text
@@ -3484,7 +3562,7 @@ import against its own `packages` list in `app.json` and its own
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a shared Swift package under `apple/SDK/<Product>/Package.swift` or a platform-specific one under `ios/SDK/` or `macos/SDK/`. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. A view gets its props as strings and sends a record as a `JSONObject`: [Build a widget](#build-a-widget) shows both. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot use custom protocol handlers. It can have [live Rust queries](https://exact.expo.dev/docs/learn/rust-data) if it has no `app.ts`, collection or reminders, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
-| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. Windows refuses published values, views and `present` operations except for the installed `global-pointer` module’s `startListening()`, which requires a user action and opens no window. The app can also have an `app.ts` that [calls the module](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise), unless it imports `exact:http`. |
+| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write`, [`process.run`](#run-a-command-line-tool) and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. Windows refuses published values, views and `present` operations except for the installed `global-pointer` module’s `startListening()`, which requires a user action and opens no window. The app can also have an `app.ts` that [calls the module](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise), unless it imports `exact:http`. |
 
 An app that declares `surfaces` or `worlds` in `app.json` can use Swift modules
 on iOS and macOS. Build from an Exact checkout. On iOS, `exact dev ios` and

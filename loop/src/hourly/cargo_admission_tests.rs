@@ -150,6 +150,22 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
+            &["apple-tool-phone-check"],
+            r#"cargo build --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-phone-check-release/app-code/17.0/cargo""#,
+            0,
+        ),
+        (
+            &["apple-tool-phone-check"],
+            r#"cargo build --help --target-dir "$fixture/products/simulator-phone-check-release/app-code/17.0/cargo""#,
+            125,
+        ),
+        (
+            &["android-hybrid-phone-check"],
+            r#"test "$EXACT_HOURLY_DEVICE_RECIPE" = 1 &&
+cargo build --help --target-dir "$PWD/target/android/app-code-arm64/cargo""#,
+            0,
+        ),
+        (
             &["apple-tool-scene-admission"],
             r#"cargo test --help --config "build.rustflags=['--cfg','exact_scene_admission']""#,
             0,
@@ -167,7 +183,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
                 "apple-tool-canvas-registry-links", "apple-tool-delivery-simulator",
                 "apple-tool-modal-dialog-animations-ignored", "apple-tool-native-bar-ignored",
                 "apple-tool-text-styles-ignored", "apple-tool-core-products", "apple-tool-painted-back",
-                "apple-tool-paste-ignored",
+                "apple-tool-paste-ignored", "apple-tool-host-apps",
             ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
@@ -176,6 +192,8 @@ mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
 RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
   --target-dir "$directory" --config toolchain/device/release.toml \
   --config "env.EXACT_CORE_LINKS.value=\"$product/core-links.rs\"" --config env.EXACT_CORE_LINKS.force=true \
+  --config 'env.EXACT_EVENT_STREAMS.value="event record - - 3600000 0 1"' --config env.EXACT_EVENT_STREAMS.force=true \
+  --config 'env.EXACT_DATA_ACTOR.value="feed"' --config env.EXACT_DATA_ACTOR.force=true \
   --config "build.rustflags=['--cfg','exact_core_product']" \
   --config "build.build-dir=\"$directory/inputs-$digest\"" --config "build.rustc-wrapper=\"$snapshot\"""#,
             0,
@@ -246,6 +264,11 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         (
             &["apple-tool-publish-device"],
             r#"cargo build --help --config env.EXACT_ANDROID_PLAN.force=true"#,
+            125,
+        ),
+        (
+            &["apple-tool-publish-device"],
+            r#"cargo build --help --config env.EXACT_EVENT_STREAMS.force=true"#,
             125,
         ),
         (
@@ -403,6 +426,21 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         (
             &["session-verify-ignored"],
             r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/$other/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
+            125,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/caltrain/cargo",
+            0,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/cargo",
+            125,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/caltrain/other",
             125,
         ),
         (
