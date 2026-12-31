@@ -46,21 +46,21 @@ impl Projection {
     }
 
     fn push(&mut self, notice: Notice) {
-        match &notice {
-            Notice::Start {
-                id, stamp, stream, ..
-            } => {
-                self.live.insert(*id, (stamp.clone(), *stream));
-            }
-            Notice::Cancel(id) => {
-                self.live.remove(id);
-                // An unclaimed request never escapes after its owner has retired.
-                if let Some(index) = self.notices.iter().position(
-                    |entry| matches!(entry, Notice::Start { id: queued, .. } if queued == id),
-                ) {
-                    self.notices.remove(index);
-                    return;
-                }
+        if let Notice::Start {
+            id, stamp, stream, ..
+        } = &notice
+        {
+            self.live.insert(*id, (stamp.clone(), *stream));
+        } else if let Notice::Cancel(id) = &notice {
+            self.live.remove(id);
+            // An unclaimed request never escapes after its owner has retired.
+            if let Some(index) = self
+                .notices
+                .iter()
+                .position(|entry| matches!(entry, Notice::Start { id: queued, .. } if queued == id))
+            {
+                self.notices.remove(index);
+                return;
             }
         }
         self.notices.push(notice);

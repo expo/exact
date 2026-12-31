@@ -235,6 +235,17 @@ pub struct LocalCall {
     late: std::collections::VecDeque<(u64, Result<Vec<u8>, CallFailure>)>,
 }
 
+/// Installing the adapter is the only reference to generator cleanup. Hosts that never
+/// call `with_local_streams` leave that code out of the binary.
+#[derive(Clone, Copy)]
+pub(super) struct Streams(fn(&mut Invocation) -> Result<(), RuntimeFault>);
+
+impl Streams {
+    pub(super) fn new() -> Self {
+        Self(Invocation::close_reader)
+    }
+}
+
 struct Invocation {
     engine: IbexEngine,
     host: Rc<RefCell<Host>>,
@@ -243,14 +254,18 @@ struct Invocation {
     result: Option<Shape>,
     exports: usize,
     promise: usize,
-    /// Whether an async iterator answers with each of its values.
-    streams: bool,
+    streams: Option<Streams>,
     reader: Option<values::Reader>,
     shell_pool: Weak<RefCell<Option<Vm>>>,
 }
 
 impl Drop for Invocation {
     fn drop(&mut self) {
+        if let Some(Streams(close)) = self.streams {
+            if self.reader.is_some() && !self.engine.is_retired() {
+                let _ = close(self);
+            }
+        }
         if self.engine.is_retired() || !self.engine.last_used_template() {
             return;
         }
@@ -397,7 +412,8 @@ impl LocalCall {
                 .to_call_failure(&state.source)),
         };
         self.reply = Some(Reply::Called(result));
-        if state.streams {
+        if state.streams.is_some() {
+            state.reader = None;
             self.left = std::mem::take(&mut state.host.borrow_mut().requests);
         }
         self.running = None;
@@ -459,7 +475,7 @@ impl Host {
             Some(cached) => cached.clone(),
             None => {
                 let built = Rc::new(
-                    Host::build_allowed(&carrier.plan, carrier.streams)
+                    Host::build_allowed(&carrier.plan, carrier.streams.is_some())
                         .map_err(|detail| RuntimeFault::BadArguments { detail })?,
                 );
                 let _ = carrier.local_allowed.set(built.clone());
@@ -1230,6 +1246,38 @@ mod tests {
             !carrier.release_idle_vm(),
             "a call returned its VM to a different engine"
         );
+    }
+
+    #[test]
+    fn retiring_a_reader_runs_finally_once_at_await_and_yield() {
+        let carrier = open(
+            r#"
+            let reject;
+            export async function* run(id) {
+                try {
+                    if (id) yield id;
+                    __exact_turn_host("local/probe#wait", "{}");
+                    await new Promise((_, no) => { reject = no; });
+                } finally {
+                    console.log("finally", id);
+                }
+            }
+            export function __exactLocalPump() {
+                const reply = __exact_turn_host("poll", "");
+                if (reply) reject(Error(reply));
+                return !!reply;
+            }
+        "#,
+        )
+        .with_local_streams();
+        for id in [0., 1.] {
+            let mut call = start(&carrier, id);
+            assert_eq!(call.take_requests().len(), usize::from(id == 0.));
+            assert_eq!(call.take_value().is_some(), id == 1.);
+            let host = call.running.as_ref().unwrap().engine.host_state.clone();
+            drop(call);
+            assert_eq!(host.borrow().console_lines, [format!("[log] finally {id}")]);
+        }
     }
 
     /// An iterator gives one value for each pull, and a reply that comes in between waits.
