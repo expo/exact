@@ -618,23 +618,24 @@ pub(crate) fn arguments(
 }
 
 pub(crate) fn event_field(kind: EventKind) -> String {
-    attached_field(admit_for(kind, true).expect("admission checked the event row"))
-}
-
-/// The field of a handler on this element, which can decide how the event is heard.
-pub(crate) fn node_field(plan: &Plan, id: NodesId, kind: EventKind) -> String {
     let row = admit_for(kind, true).expect("admission checked the event row");
-    attached_field(on_node(plan, id, kind, row).unwrap_or(row))
+    format!(",event:{}", event_descriptor(row))
 }
 
-fn attached_field(row: Lowered) -> String {
+/// The element can change how the event is heard.
+pub(crate) fn node_event(plan: &Plan, id: NodesId, kind: EventKind) -> String {
+    let row = admit_for(kind, true).expect("admission checked the event row");
+    event_descriptor(on_node(plan, id, kind, row).unwrap_or(row))
+}
+
+fn event_descriptor(row: Lowered) -> String {
     // An ordinary listener needs only its DOM name. A capture of the same event
     // keeps its own entry in the element's handler table.
     let event = match row.attachment {
         Attachment::Listener => serde_json::json!([row.dom]),
         mode => serde_json::json!([row.dom, format!("{mode:?}")]),
     };
-    format!(",event:{event}")
+    event.to_string()
 }
 #[path = "drops.rs"]
 pub(crate) mod drops;
