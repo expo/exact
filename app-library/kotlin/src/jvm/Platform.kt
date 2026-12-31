@@ -5,7 +5,63 @@ import java.lang.ref.PhantomReference
 import java.lang.ref.ReferenceQueue
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.coroutines.coroutineContext
+
+/**
+ * Borrowed host handles lent only for the synchronous duration of [Platform.mainThread].
+ * Do not store or retain any handle past the closure returning.
+ */
+class PlatformHandles internal constructor(
+    val kind: PlatformKind,
+    val rawApplication: Any?,
+    val rawActivity: Any?,
+    val classLoader: ClassLoader?,
+) {
+    /** Android `android.app.Application` instance (null on non-Android hosts). */
+    val application: android.app.Application?
+        get() = rawApplication as? android.app.Application
+
+    /** Current Android `android.app.Activity` instance (null when headless or non-Android). */
+    val activity: android.app.Activity?
+        get() = rawActivity as? android.app.Activity
+}
+
+/** Runs native platform closures on the host's main/UI thread (LLP 1279 step 5c). */
+object Platform {
+    /**
+     * Runs [body] on the host's main thread, lending [PlatformHandles] for its duration, and
+     * returns its result.
+     */
+    suspend fun <R> mainThread(body: (PlatformHandles) -> R): R {
+        val ctx = coroutineContext[CallContext]
+            ?: throw ExactError("E_THREAD", "Platform.mainThread must run inside a source call")
+        val resultRef = AtomicReference<Result<R>?>(null)
+        ctx.runtime.platformMain(ctx.callId) { kindCode, appObj, actObj, loaderObj ->
+            val handles = PlatformHandles(
+                kind = PlatformKind.fromWire(kindCode),
+                rawApplication = appObj,
+                rawActivity = actObj,
+                classLoader = loaderObj as? ClassLoader,
+            )
+            val outcome = try {
+                Result.success(body(handles))
+            } catch (t: Throwable) {
+                Result.failure(
+                    when (t) {
+                        is ExactError -> t
+                        else -> ExactError("E_PANIC", t.message ?: t.javaClass.simpleName)
+                    }
+                )
+            }
+            resultRef.set(outcome)
+        }
+        val outcome = resultRef.get()
+            ?: throw ExactError("E_CANCELLED", "mainThread closure did not complete")
+        return outcome.getOrThrow()
+    }
+}
 
 /** Direct read-only little-endian ByteBuffer viewing Exact's memory in place. */
 typealias RawBytes = ByteBuffer
@@ -669,7 +725,8 @@ internal class JniSession internal constructor(private val session: OpenSession)
         buf.putInt(outViews.size)
         for (v in outViews) {
             buf.putInt(v.bytes.size)
-            buf.putInt(if (v.ownedTable) 1 else 0)
+            val flags = (if (v.ownedTable) 1 else 0) or (if (v.mainClosure) 2 else 0)
+            buf.putInt(flags)
         }
         if (rec.size > 0) buf.put(rec.data, 0, rec.size)
         for (v in outViews) {
@@ -688,6 +745,21 @@ internal class JniSession internal constructor(private val session: OpenSession)
 
     private fun close() {
         session.close()
+    }
+
+    private fun invokeMainClosure(
+        closureId: Long,
+        platformKind: Int,
+        application: Any?,
+        activity: Any?,
+        classLoader: Any?,
+    ) {
+        val fn = session.runtime.takeMainClosure(closureId) ?: return
+        fn(platformKind, application, activity, classLoader)
+    }
+
+    private fun dropMainClosure(closureId: Long) {
+        session.runtime.takeMainClosure(closureId)
     }
 
     companion object {

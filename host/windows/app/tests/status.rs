@@ -264,6 +264,35 @@ fn a_choice_for_a_picker_that_cannot_open_leaves_the_window_away() {
     assert_eq!(display.host.take_opened(), None);
 }
 
+/// The menu no longer has the row once its action has run.
+#[test]
+fn a_choice_that_removes_its_own_row_brings_the_window_to_its_picker() {
+    let mut display = open(
+        r#"component App:
+  state asked = false
+  action choose:
+    asked = true
+    showPicker("docs")
+  view:
+    column:
+      button -exact-menu="status" popovertarget="tools" aria-label="Tools":
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        if !asked:
+          button "Add a file" press=choose popovertarget="tools" popovertargetaction="hide"
+        button "Add another" press=choose popovertarget="tools" popovertargetaction="hide"
+      input id="docs" type="file" display="none" aria-label="Document"
+"#,
+    );
+    for rows in [2, 1] {
+        assert_eq!(display.host.statuses()[0].menu.len(), rows);
+        display.host.take_window();
+        pick(&mut display, 0, Some(0));
+        assert_eq!(display.host.take_window(), Some(true), "{rows} rows");
+        assert!(display.host.take_file().is_some(), "{rows} rows");
+    }
+}
+
 /// The list opens at the box that the returned window has painted.
 #[test]
 fn a_choice_opens_a_list_that_it_mounts_in_a_minimized_window() {
@@ -326,8 +355,10 @@ fn a_choice_raises_the_window_exactly_for_a_picker_that_opens() {
                 }
                 display.host.take_window();
                 pick(&mut display, 0, Some(0));
+                // A file dialog needs no control in the page.
+                let unseen = around.starts_with("visibility") && field.contains("file");
                 // A list behind a dialog has no place in the window.
-                let opens = opens && !(asks && !option.is_empty());
+                let opens = (opens || unseen) && !(asks && !option.is_empty());
                 let case = format!("{field} {around} {own}, behind a dialog: {asks}");
                 let raised = display.host.take_window();
                 assert_eq!(raised, opens.then_some(true), "{case}");

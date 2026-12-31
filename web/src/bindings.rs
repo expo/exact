@@ -2,7 +2,7 @@
 use crate::control_emission::{choose, optional, pick, select, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan, projection::props};
-use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
+use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode, RegionsId};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-comparisons.rs"]
 mod comparisons;
@@ -1230,24 +1230,29 @@ pub(crate) fn field_runtime(plan: &Plan, scopes: bool) -> String {
     )
 }
 
-// Only nested lists need to keep sibling groups. Each ordinary local
-// belongs to a prefix of its reader's key. Framed components, visit inputs
-// and account resets have separate owners.
-fn row_edits(plan: &Plan) -> bool {
-    plan.facts.release_single_session
-        && plan.facts.flat_view.get()
-        && plan.component_def_frames.is_empty()
+/// The lists whose rows can keep their place while another row's state changes. Each
+/// ordinary local belongs to a prefix of its reader's key. Framed components, visit
+/// inputs and account resets have separate owners.
+pub(crate) fn stateful_lists<'a>(plan: &'a Plan) -> impl Iterator<Item = RegionsId> + 'a {
+    let ordinary = plan.component_def_frames.is_empty()
         && plan.visit_inputs.is_empty()
-        && !crate::admission::auth::declared(plan)
-        && plan.slots.iter().any(|slot| {
-            plan.repeat_regions(slot.owner)
-                .filter(|&id| {
-                    !crate::route_scroll::router_tabs(plan, id)
-                        && crate::route_scroll::visits(plan, id).is_none()
-                })
-                .nth(1)
-                .is_some()
+        && !crate::admission::auth::declared(plan);
+    plan.slots
+        .iter()
+        .filter(move |_| ordinary)
+        .flat_map(|slot| plan.repeat_regions(slot.owner))
+        .filter(|&id| {
+            !crate::route_scroll::router_tabs(plan, id)
+                && crate::route_scroll::visits(plan, id).is_none()
         })
+}
+
+fn row_edits(plan: &Plan) -> bool {
+    let facts = &plan.facts;
+    // Emitting the view finds the covered panes. A small page with them has no room for the check.
+    facts.flat_view.get()
+        && (facts.open_row_edits.get() && !facts.covered_regions.get()
+            || facts.release_single_session && stateful_lists(plan).next().is_some())
 }
 
 /// Retained replies often differ late in the same list. A hint only
@@ -1257,7 +1262,6 @@ fn hints_differences(plan: &Plan) -> bool {
     crate::viewport_list::enabled(plan)
         && plan.facts.flat_view.get()
         && plan.facts.keeps_records.get()
-        && !row_edits(plan)
         && records::indexed_reply(plan)
 }
 
@@ -1438,11 +1442,7 @@ pub(crate) fn scope_runtime(plan: &Plan, instances: &str, slots: Option<usize>) 
     );
     match slots {
         Some(slots) => {
-            let write = choose(
-                row_edits(plan),
-                "$bv[slot]=new RowEdit($bv[slot],slot,key);",
-                "$bv[slot]++;",
-            );
+            let write = choose(row_edits(plan), "editRow(slot,key);", "$bv[slot]++;");
             let instances = instances.replace("/*local.write*/", write);
             format!("{scopes}let $bv=Array({slots}).fill(0);{instances}")
         }

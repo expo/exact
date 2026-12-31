@@ -340,8 +340,10 @@ fn emit(
             }
         }
         Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion))?,
-        Expr::Ternary(c, a, b, _) => {
-            compile_ternary(l, asm, e, c, a, b, ValueScope(scope, locals, motion))?
+        Expr::Ternary(_, a, _, _) => {
+            let paths = (matches!(a.as_ref(), Expr::Call(name, ..) if name == "path")
+                && !l.fns.contains_key("path")).then(|| l.path_choice(e, scope));
+            compile_ternary(l, asm, e, paths.as_ref(), ValueScope(scope, locals, motion))?
         }
         Expr::ParseId {
             entity,
@@ -772,7 +774,8 @@ fn compile_call(
         return Ok(Ty::Bool);
     }
     if name == "path" && !l.fns.contains_key(name) {
-        return l.compile_path(asm, args, span, scope, locals);
+        let path = l.path_parts(args, span, scope)?;
+        return l.emit_path(asm, &path, scope, locals, span);
     }
     if contract_types::strings::is_text_call(name, span, scope, &l.types.shapes) {
         return l.text_call(asm, args, span, scope, locals);
@@ -1161,11 +1164,15 @@ fn compile_ternary(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
     e: &Expr,
-    c: &Expr,
-    a: &Expr,
-    b: &Expr,
+    paths: Option<&crate::routes::PathChoice<'_>>,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    let Expr::Ternary(c, a, b, _) = e else {
+        unreachable!()
+    };
+    if let Some(choice) = paths.filter(|p| p.starts_at(c)) {
+        return l.emit_path(asm, choice, scope, locals, e.span());
+    }
     compile(l, asm, c, scope, locals)?;
     let key = e as *const Expr;
     let is_outer = !l.fn_budget.ternary_types.contains_key(&key);
@@ -1200,7 +1207,14 @@ fn compile_ternary(
     }
     asm.jump(end);
     asm.place(otherwise);
-    let tb_res = compile_value(l, asm, b, scope, locals, motion);
+    let tb_res = if paths.is_some() && matches!(b.as_ref(), Expr::Ternary(..)) {
+        prepare_value(l, asm, b, scope).and_then(|ty| match ty {
+            Some(ty) => Ok(ty),
+            None => compile_ternary(l, asm, b, paths, ValueScope(scope, locals, motion)),
+        })
+    } else {
+        compile_value(l, asm, b, scope, locals, motion)
+    };
     let tb = match tb_res {
         Ok(tb) => tb,
         Err(err) => {

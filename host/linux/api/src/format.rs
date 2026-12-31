@@ -169,6 +169,16 @@ pub(super) fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
 }
 
 pub(super) fn validate_header<const MOTION: bool, const DATA: bool>(
+    header: Header,
+    p: &Plan,
+) -> Result<App, String> {
+    if header.app.updated_ranges {
+        return Err("incompatible Linux application".into());
+    }
+    validate_update::<MOTION, DATA>(header, p)
+}
+
+pub(super) fn validate_update<const MOTION: bool, const DATA: bool>(
     mut header: Header,
     p: &Plan,
 ) -> Result<App, String> {

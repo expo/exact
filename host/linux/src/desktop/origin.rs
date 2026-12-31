@@ -754,7 +754,7 @@ impl Display {
         };
         let (placed, hidden) = page.place(commands);
         self.nav.hidden.extend(hidden);
-        self.placed = Some(placed);
+        self.placed.get_or_insert_default().follow(placed);
     }
 
     fn obey(
@@ -784,7 +784,7 @@ impl Display {
                         continue;
                     }
                     #[cfg(feature = "tray")]
-                    if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
+                    if self.placed.as_ref().is_some_and(|p| p.pressed(_opener)) {
                         let (scene, companion) = (&self.scene, &self.companion);
                         if self.nav.covered(scene, id)
                             || self.nav.inert(scene, companion, id)
@@ -1131,8 +1131,8 @@ impl Display {
             }
             #[cfg(feature = "tray")]
             Action::Status(_, node, generation) => {
-                let mut rows = self.placed.iter().flat_map(|placed| placed.icons());
-                if !rows.any(|row| row.takes(node, generation)) {
+                let placed = self.placed.as_mut();
+                if !placed.is_some_and(|placed| placed.press(node, generation)) {
                     return Ok(());
                 }
                 return self.shown(engine, generation, Event::Press { node });

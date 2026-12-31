@@ -7,6 +7,7 @@ import exact.android.images.readPicture
 internal fun ExactActivity.wakeSession(h: Long): Boolean {
     val answered = APP_HTTP && wakeAppHttp(h, nowMs())
     val coded = APP_CODE && wakeAppCode(h, nowMs())
+    if (APP_CODE) appCodeStreams?.scheduleIfPending(h)
     return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered || coded
 }
 

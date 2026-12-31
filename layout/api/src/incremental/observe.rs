@@ -902,6 +902,13 @@ impl crate::job::JobState {
 
     #[inline(never)]
     fn renew_or_forget(&mut self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        // A newer record of a forgotten box can wait, and the check in `observation` would stop at that.
+        // The answer is the same below: since the cache was emptied, it has had only new ones.
+        if cfg!(debug_assertions)
+            && (self.caches.last_observation(&node)).is_some_and(|o| o.held == Held::Forgotten)
+        {
+            return false;
+        }
         let renewed = self.renew_within(tree, node, &mut { RENEWED_CHILDREN });
         if !renewed && self.caches.observation(&node).unwrap().held == Held::Below {
             self.save_observed_for_txn(node);

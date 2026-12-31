@@ -292,6 +292,36 @@ fn android_visibility_allows_fields_when_the_parent_cannot_hide() {
     }
 }
 
+/// On iOS, macOS and Android, `display="none"` hides an input that `showPicker` opens. A `visibility`
+/// is refused by name.
+#[test]
+fn a_file_input_is_hidden_by_display_and_not_by_visibility() {
+    for (style, admitted) in [
+        (r#"display="none""#, true),
+        (r#"visibility="hidden""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action choose:
+    showPicker("docs")
+  view:
+    column:
+      button "Import" press=choose
+      input type="file" id="docs" {style} aria-label="Documents"
+"#
+        ))
+        .unwrap();
+        let android = crate::android_presenter_refusals(&plan)
+            .any(|r| r.key == "host.android.visibility" && r.repair.contains("input"));
+        assert_eq!(android, !admitted, "{style}");
+        for emit in [crate::emit_uikit, crate::emit_appkit] {
+            let refusal = emit(&plan, false, false, true, false).err();
+            assert_eq!(refusal.is_none(), admitted, "{style}: {refusal:?}");
+            assert!(refusal.is_none_or(|e| e.contains("value.style.visibility")));
+        }
+    }
+}
+
 #[test]
 fn android_visibility_checks_the_values_written_to_state() {
     let plan = contract::compile(

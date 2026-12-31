@@ -5,7 +5,7 @@ use exact_scene::Snapshot;
 use exact_scene::{NativeDecision, Observed};
 #[cfg(all(exact_native, exact_access_focus))]
 mod access_focus;
-mod delivery;
+pub(crate) mod delivery;
 pub(crate) mod fields;
 #[cfg(any(
     all(exact_native, exact_android_frames),
