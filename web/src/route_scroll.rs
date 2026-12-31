@@ -575,8 +575,8 @@ pub(crate) fn scroll_session(
         r#"function routeCapture(/*startup{*/event/*}else{*//*capture-event{*/event/*}else{*//*}capture-event*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*/||/*native-pop{*/pending&&event||!pending&&/*}else{*//*}native-pop*/routeAddress()!==routeTop()[2])return;
 "#,
         pick(slide, "if(slideUpdate?.arrival)return;"),
-        // A dialog outside the visit can be gone when the person comes back.
-        "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=/*page-dialog{*/routeDialog()?[]:/*}else{*//*}page-dialog*/routePath(node);",
+        // An overlay above the visit can be gone when the person comes back.
+        "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=/*page-overlay{*/inPanel()?[]:/*}else{*//*}page-overlay*/routePath(node);",
         // The browser omits symbol keys when it copies a visit into history.
         "/*native-pop{*/if(pending)return pending.opener=focus.length&&{focus};/*}else{*//*}native-pop*/",
         pick(!places || native, "if(focus.length){"),
@@ -584,9 +584,9 @@ pub(crate) fn scroll_session(
         pick(places && native, "}"),
         &capture,
         r#"}
-/*page-dialog{*/const routeDialog=()=>r.querySelector(':is(dialog,[role$=dialog]):focus-within:not([/*frame*/],[/*frame*/] *)');
-/*}else{*//*}page-dialog*//*headings{*//*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*//*}else{*//*}headings*/
-function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||{};/*}else{*//*}native-pop*//*page-dialog{*/if(routeDialog())return;/*}else{*//*}page-dialog*//*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.tabIndex=-1;}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/}
+/*page-overlay{*/const inPanel=()=>r.querySelector(':is(dialog,[role$=dialog]/*page-popover{*/,:popover-open /*popover-widgets{*/:is(button,a,[data-exact-press])/*}else{*/button/*}popover-widgets*/:focus/*}else{*//*}page-popover*/):focus-within:not([/*frame*/],[/*frame*/] *)');
+/*}else{*//*}page-overlay*//*headings{*//*frame-walk{*/function routeHeading(s){return [...r.querySelectorAll(s+/*headings*/)].find(routeVisible);}/*}else{*//*}frame-walk*//*}else{*//*}headings*/
+function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||{};/*}else{*//*}native-pop*//*page-overlay{*/if(inPanel())return;/*}else{*//*}page-overlay*//*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.tabIndex=-1;}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/}
 /*inline-focus{*//*}else{*/function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}route-scroll*//*}else{*//*}continuation*//*native-pop{*/request/*}else{*//*}native-pop*/){/*native-pop{*/if(!request)/*}else{*//*}native-pop*/routeRefocus(/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/());"#,
         pick(direct, "if(r.isConnected&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,
