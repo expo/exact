@@ -23,7 +23,7 @@ pub(crate) fn menu_placement(
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. On iOS use `shortcut only` for a page shortcut. A link takes only `icon`",
             attr.span,
         )
     };
@@ -40,7 +40,9 @@ pub(crate) fn menu_placement(
     if !(link || tag == "button") || rest.is_empty() {
         return invalid();
     }
-    if !link && (rest == "status" || contract_syntax::selection_menu(value)) {
+    if !link
+        && (rest == "status" || value == "shortcut only" || contract_syntax::selection_menu(value))
+    {
         return Ok(attr.clone());
     }
     let mut destination = None;
@@ -647,9 +649,8 @@ pub(crate) fn implied_closedby(
     Some(attrs)
 }
 
-/// With `only` the menu item takes the button's place, and the page draws none (LLP 1253.001 D1).
-/// A menu of the bar does so on the Mac alone. In the menu of selected text, `display` shows and
-/// hides the item: without `only` a button that `display` hides is not in that menu.
+/// With `only` the command takes the button's place (LLP 1253.001 D1).
+/// For a selection action, `display` then controls membership in the menu.
 pub(crate) fn menu_only(
     lowerer: &Lowerer,
     tag: &str,
@@ -659,9 +660,35 @@ pub(crate) fn menu_only(
 ) -> Result<Option<Vec<Attr>>, LowerError> {
     let host = lowerer.cx.shortcut_platform;
     let placement = literal(attrs, "-exact-menu").filter(|_| tag == "button");
+    if placement == Some("shortcut only") {
+        let fix = if !matches!(host, None | Some("ios")) {
+            Some("requires iOS. Remove the placement and keep the visible button here.")
+        } else if !has(attrs, "press")
+            || !has(attrs, "aria-keyshortcuts")
+            || literal(attrs, "aria-keyshortcuts").is_some_and(|keys| keys.trim().is_empty())
+        {
+            Some("needs press= and at least one chord in aria-keyshortcuts on the same button.")
+        } else if ["command", "commandfor", "popovertarget", "toolbarPlacement"]
+            .iter()
+            .any(|name| has(attrs, name))
+        {
+            Some("takes a press action alone. Put command, commandfor, popovertarget or toolbarPlacement on a separate button.")
+        } else if has(attrs, "display") {
+            Some("has no box. Remove display and use disabled to suspend the shortcut.")
+        } else {
+            None
+        };
+        if let Some(fix) = fix {
+            return err(
+                "lower-menu-placement",
+                format!(r#"`-exact-menu="shortcut only"` {fix}"#),
+                span,
+            );
+        }
+    }
     let Some(placement) = placement.filter(|placement| {
-        let (_, words) = contract_syntax::menu_words(placement);
-        words.contains(&"only") && (words.contains(&"selection") || host == Some("macos"))
+        matches!(*placement, "selection only" | "shortcut only")
+            || host == Some("macos") && contract_syntax::menu_words(placement).1.contains(&"only")
     }) else {
         return Ok(None);
     };

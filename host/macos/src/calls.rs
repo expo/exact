@@ -587,7 +587,7 @@ void exact_mac_calls_close(void *);
     (host.callsStorage as? MacCalls)?.pump(host)
   }
 }
-"#] else "func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
+"#] else "@MainActor func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
     }
 }
 

@@ -603,7 +603,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     Ok(())
                 };
-                if let Some(id) = self.scrollend_target(node, generation, true) {
+                // A host with `scroll-rests` sends `scrollend` itself, once its movement rests.
+                let rests = cfg!(feature = "scroll-rests") && !command && !self.authored_test();
+                let target = self.scrollend_target(node, generation, true);
+                if let Some(id) = target.filter(|_| !rests) {
                     let verdict = self.deliver_action(id, Scrollend, None, writes);
                     settle(self, verdict, writes)?;
                 }

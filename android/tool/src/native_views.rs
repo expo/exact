@@ -356,6 +356,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let web = protocol::web_links(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
+    contract::native::android_share_target(plan, &config)?;
     let (car, messaging) = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
@@ -530,10 +531,12 @@ pub(crate) fn stage_or_check_with_cleartext(
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
+    let share_target = contract::native::android_share_target(plan, &config)?;
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
         || !icons.is_empty()
         || activities
+        || share_target.is_some()
         || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
@@ -1097,6 +1100,10 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     if sharing::used(plan) || shown.is_some() {
         write(dir, "LentFiles.kt", sharing::LENT_FILES)?;
+    }
+    if let Some(route) = share_target {
+        libraries.declare(sharing::target(route));
+        write(dir, "ShareTarget.kt", sharing::TARGET)?;
     }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;

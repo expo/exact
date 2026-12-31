@@ -114,7 +114,8 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     assert_eq!(scene.row::<exact_scene::Text>(file).unwrap().1, "image/*");
     let flags = |id| scene.row::<exact_scene::FormControl>(id).unwrap().0.flags;
     assert_eq!(flags(find("plain")), 32);
-    assert_eq!(flags(file), 32 | 64 | 256);
+    let photos = if cfg!(exact_host_appkit) { 0 } else { 1024 };
+    assert_eq!(flags(file), 32 | 64 | 256 | photos);
     let folder = find("folder");
     assert_eq!((flags(folder), flags(find("photo"))), (256 | 512, 1024));
     let target = Target::new(scene.header.revision, file, node.generation);

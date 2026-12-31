@@ -1082,6 +1082,53 @@ precondition(measure(-1) == nil)
     assert!(Command::new(bin).status().unwrap().success());
 }
 
+/// Layout measures collapsed text, so a title that keeps a second space is too wide for its button.
+#[test]
+fn a_button_title_collapses_the_spaces_that_layout_collapses() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("main.swift");
+    let bin = tmp.path().join("caption");
+    let modes = [
+        (exact_schema::WhiteSpace::Normal, "‹ Back"),
+        (exact_schema::WhiteSpace::Nowrap, "‹ Back"),
+        (exact_schema::WhiteSpace::PreWrap, "‹  Back"),
+        (exact_schema::WhiteSpace::Pre, "‹  Back"),
+    ]
+    .map(|(mode, title)| format!("({}, \"{title}\")", mode as u32))
+    .join(", ");
+    fs::write(
+        &main,
+        format!(
+            r#"
+enum SceneTable {{ case textstyle, textcolour }}
+struct ExactSceneTextStyle {{ let whitespace: UInt32 }}
+func titleWhiteSpace(_ style: ExactSceneTextStyle) -> UInt32 {{ style.whitespace }}
+struct ExactSceneTextColour {{}}
+struct Snapshot {{
+  let mode: UInt32
+  func text(_ id: UInt32) -> String {{ [" ‹  Back ", " ", "\tnow\n"][Int(id)] }}
+  func row<T>(_: UInt32, _: SceneTable) -> T? {{ ExactSceneTextStyle(whitespace: mode) as? T }}
+}}
+for (mode, title) in [{modes}] as [(UInt32, String)] {{
+  let caption = Snapshot(mode: mode).buttonCaption([1, 0, 2])
+  precondition(caption.title == title + " now" && caption.first == 0, "\(mode): \(caption)")
+}}
+"#
+        ),
+    )
+    .unwrap();
+    assert!(Command::new("xcrun")
+        .arg("swiftc")
+        .arg(repo_root().join("apple/swift/ButtonCaption.swift"))
+        .arg(main)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(bin).status().unwrap().success());
+}
+
 #[test]
 #[ignore = "runs SwiftUI sizing proposals on an iOS simulator"]
 fn title_surface_measures_before_placement() {

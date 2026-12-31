@@ -95,6 +95,10 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     return true
   }
 
+  static func isLoopback(_ url: URL) -> Bool {
+    url.host == "127.0.0.1" || url.host == "::1"
+  }
+
   static func validateOriginURL(_ url: URL) throws {
     guard let scheme = url.scheme, let host = url.host, !host.isEmpty else {
       throw Self.err("invalid delivery origin URL")
@@ -105,7 +109,7 @@ private final class BoundedDeliveryFetcher: NSObject, URLSessionDataDelegate, @u
     if asciiEquals(scheme, "https") {
       return
     }
-    if asciiEquals(scheme, "http") && (host == "127.0.0.1" || host == "::1") {
+    if asciiEquals(scheme, "http") && isLoopback(url) {
       return
     }
     throw Self.err("delivery URL must use HTTPS (or literal loopback HTTP for local testing)")
@@ -281,7 +285,7 @@ public final class DeliveryHost: @unchecked Sendable {
   /// This host's own crash-marker handle; it never refers to `raw`, so a fault path writes it
   /// without the queue, and it is released only when the host is deinitialized.
   private let marker: UnsafeMutableRawPointer?
-  /// The configured update origin, checked once after first pixel.
+  /// The configured update origin, first checked after first pixel.
   public let origin: URL?
   enum CheckStatus: Sendable { case idle, checking, current, selected, failed }
   #if EXACT_UPDATE_REFUSALS
@@ -301,6 +305,9 @@ public final class DeliveryHost: @unchecked Sendable {
   private var planFiles: (sequence: UInt64, files: [String: Data]) = (0, [:])
   private var originDirectories = [URL]()
   private var firstPixelRequested = false
+  #if os(macOS)
+    private var schedule: MacDeliverySchedule?
+  #endif
   private var healthTimer: DispatchWorkItem?
   public var onError: ((Error) -> Void)?
   /// Called on the transfer queue with each background update check's result.
@@ -840,7 +847,7 @@ public final class DeliveryHost: @unchecked Sendable {
     queue.async { [weak self] in self?.beginCheck() }
   }
 
-  // The first pixel and manual requests share this latch on the delivery queue.
+  // Scheduled and manual requests share this latch on the delivery queue.
   private func beginCheck() {
     guard firstPixelRequested, status != .checking, let h = raw, let origin else { return }
     status = .checking
@@ -864,10 +871,8 @@ public final class DeliveryHost: @unchecked Sendable {
     }
   }
 
-  /// Marks first pixel once, schedules the 30-second stability mark, and starts one
-  /// background update check from the configured origin. Later calls return at once while
-  /// a request is in flight or after first pixel has been recorded; a transient failure
-  /// clears the latch so a subsequent call retries cleanly.
+  /// First pixel starts the 30-second stability timer and update checks once per launch.
+  /// A failed first-pixel mark leaves the next call free to retry.
   public func notifyFirstPixelAndScheduleHealth() {
     let nowMs = DispatchTime.now().uptimeNanoseconds / 1_000_000
     queue.async { [weak self] in
@@ -887,7 +892,15 @@ public final class DeliveryHost: @unchecked Sendable {
       }
       self.healthTimer = work
       self.queue.asyncAfter(deadline: .now() + Self.stabilityDelaySeconds, execute: work)
-      self.beginCheck()
+      #if os(macOS)
+        if let origin = self.origin {
+          self.schedule = MacDeliverySchedule(queue: self.queue, origin: origin) { [weak self] in
+            self?.beginCheck()
+          }
+        }
+      #else
+        self.beginCheck()
+      #endif
     }
   }
 
@@ -896,6 +909,9 @@ public final class DeliveryHost: @unchecked Sendable {
     queue.sync {
       healthTimer?.cancel()
       healthTimer = nil
+      #if os(macOS)
+        schedule = nil
+      #endif
       guard let h = raw else { return }
       raw = nil
       exact_delivery_close(h)
@@ -1053,3 +1069,68 @@ public final class DeliveryHost: @unchecked Sendable {
     NSError(domain: "ExactDelivery", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
   }
 }
+
+#if os(macOS)
+  import AppKit
+  import Network
+
+  // All events enter the launch's delivery queue. A blocked schedule has no timer deadline.
+  private final class MacDeliverySchedule: @unchecked Sendable {
+    private let path = NWPathMonitor()
+    private let timer: DispatchSourceTimer
+    private let check: @Sendable () -> Void
+    private var online = false
+    private var lowPower = false
+    private var wake: NSObjectProtocol?
+    private var power: NSObjectProtocol?
+
+    init(queue: DispatchQueue, origin: URL, check: @escaping @Sendable () -> Void) {
+      self.check = check
+      timer = DispatchSource.makeTimerSource(queue: queue)
+      timer.setEventHandler { [weak self] in self?.tick() }
+      timer.activate()
+      wake = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
+      ) { [weak self] _ in
+        queue.async { [weak self] in self?.tick() }
+      }
+      power = NotificationCenter.default.addObserver(
+        forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: nil
+      ) { [weak self] _ in
+        queue.async { [weak self] in self?.tick(powerNotification: true) }
+      }
+      if BoundedDeliveryFetcher.isLoopback(origin) {
+        online = true
+        tick()
+        return
+      }
+      path.pathUpdateHandler = { [weak self] path in
+        guard let self else { return }
+        let available = path.status == .satisfied
+        guard self.online != available else { return }
+        self.online = available
+        self.tick()
+      }
+      path.start(queue: queue)
+    }
+
+    private func tick(powerNotification: Bool = false) {
+      let limited = ProcessInfo.processInfo.isLowPowerModeEnabled
+      if powerNotification && limited == lowPower { return }
+      lowPower = limited
+      guard online, !lowPower else {
+        timer.schedule(deadline: .distantFuture)
+        return
+      }
+      timer.schedule(deadline: .now() + .seconds(Int.random(in: 810...990)))
+      check()
+    }
+
+    deinit {
+      path.cancel()
+      timer.cancel()
+      if let wake { NSWorkspace.shared.notificationCenter.removeObserver(wake) }
+      if let power { NotificationCenter.default.removeObserver(power) }
+    }
+  }
+#endif

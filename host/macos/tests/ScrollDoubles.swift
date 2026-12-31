@@ -230,7 +230,7 @@ extension MacWheelState {
 }
 
 enum ScrollPositionWrites {
-  @MainActor static func move(_ scroll: SceneScrollView, _ axes: UInt32) {
+  @MainActor static func move(_ scroll: SceneScrollView, _ axes: UInt32, smooth: Bool) {
     scroll.host?.changes.append(Double(axes))
     scroll.moveClip(to: CGPoint(x: 0, y: 500))
   }

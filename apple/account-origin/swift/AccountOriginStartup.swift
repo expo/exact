@@ -93,6 +93,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     _ session: UnsafeMutableRawPointer?, at url: String = "exact3:///",
     pictures: ((AnyObject) -> Void)? = nil
   ) {
+    if mounted != nil { mountCallReader(self, nil) }
     remount { session.flatMap { self.shown($0, pictures: pictures) } }
     mountCallReader(self, mounted)
     guard let mounted, let session else { return }

@@ -329,6 +329,48 @@ fn a_page_with_a_declined_box_settles_for_its_first_resize() {
     assert_kept(&declining(), &edits);
 }
 
+/// A fast run in an edit leaves a box to the general solver, which reads the box's record. A newer
+/// one of the resize before waits, and has to be written first.
+#[test]
+fn a_box_handed_over_in_an_edit_has_its_waiting_record() {
+    let words = |n| text(style(Display::Block), n);
+    let mut full = style(Display::Block);
+    full.size[1] = LengthValue::Percent(1.);
+    let mut filled = flex(FlexDirection::Column);
+    filled.flex_grow = 1.;
+    let filled = node(
+        filled,
+        vec![node(
+            flex(FlexDirection::Column),
+            vec![text(full, 3), words(5)],
+        )],
+    );
+    let mut grown = flex(FlexDirection::Row);
+    (grown.flex_grow, grown.max_size[0]) = (1., px(120.));
+    let mut high = flex(FlexDirection::Column);
+    high.size[1] = px(200.);
+    let grown = node(grown, vec![words(2), filled]);
+    let high = node(high, vec![words(2), block(vec![words(12)]), grown]);
+    let window = |w| BoxStyle {
+        size: [px(w), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let width = |w| Edit::Style(0, window(w));
+    let edits = [
+        width(500.),
+        width(260.),
+        Edit::Text(2, 1),
+        width(500.),
+        Edit::Text(6, 5),
+    ];
+    let lines = (0..8).map(|_| block((0..9).map(|n| words(1 + n % 5)).collect()));
+    let page = node(window(260.), vec![high, block(lines.collect())]);
+    let waiting = waiting_in(&page, &edits);
+    // The last edit records only a part.
+    assert!(waiting[3] > waiting[4] && waiting[4] > 0, "{waiting:?}");
+    assert_fresh(page, &edits);
+}
+
 /// Another root is laid out for the first time, settles and is edited, while records of the first
 /// one wait. The fast path declines a box in it, so parts of it settle in frames.
 #[test]
@@ -820,4 +862,27 @@ fn a_measure_from_before_a_resize_is_renewed_by_an_edit_below_it() {
         ..style(Display::Block)
     };
     assert_fresh(node(window, vec![panel, list]), &edits);
+}
+
+/// A resize lays out a box again whose earlier answers it cannot renew, as too many children are in
+/// it. An edit beside the box asks for it while that record waits, and then lays it out anew.
+#[test]
+fn a_box_is_asked_again_while_the_record_of_its_new_layout_waits() {
+    let words = |n| text(style(Display::Block), n);
+    let mut clip = sized(px(50.), px(30.));
+    clip.overflow = [Overflow::Hidden; 2];
+    let mut inside = vec![node(clip, vec![words(3)]), words(4)];
+    inside.extend((0..RENEWED_CHILDREN).map(|_| node(sized(px(2.), px(1.)), vec![])));
+    let mut beside = block(vec![block(vec![block(inside), words(6)]), words(2)]);
+    beside.0.flex_grow = 1.;
+    beside.0.flex_basis = px(0.).into();
+    beside.0.min_size[0] = px(0.);
+    let mut page = page();
+    page.2.push(row(vec![words(3), beside]));
+    let first = line(ROWS) + 3;
+    let edits = [Edit::Text(first + 5, 9), width(280.), Edit::Text(first, 5)];
+    let waiting = waiting_in(&page, &edits);
+    // The last edit records only a part.
+    assert!(waiting[1] > waiting[2] && waiting[2] > 0, "{waiting:?}");
+    assert_fresh(page, &edits);
 }
