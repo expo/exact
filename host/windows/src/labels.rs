@@ -428,12 +428,13 @@ impl Labels {
     ) -> Result<Option<Ink>> {
         let clip = self.grid.clip(label.clip).within(frame.bounds());
         #[cfg(feature = "field-decorations")]
-        let field_runs = self
-            .fields
-            .get(&label.id)
-            .and_then(|paint| paint.runs.as_deref());
-        #[cfg(feature = "field-decorations")]
-        let decorated = field_runs.is_some_and(|runs| !runs.is_empty());
+        let decorated = self.fields.get(&label.id).is_some_and(|paint| {
+            #[cfg(feature = "field-markdown")]
+            if paint.markdown.is_some() {
+                return true;
+            }
+            paint.runs.as_ref().is_some_and(|runs| !runs.is_empty())
+        });
         #[cfg(not(feature = "field-decorations"))]
         let decorated = false;
         let blank =
@@ -461,6 +462,12 @@ impl Labels {
         let height = lead
             .and_then(|p| p.line_height)
             .filter(|&h| h > 0. || body && h < 0.);
+        #[cfg(all(feature = "forms", feature = "field-markdown"))]
+        let height = if label.field(view) && meta.is_some_and(|m| m.markup_markdown) {
+            crate::forms::line_height(height, face.size, true)
+        } else {
+            height
+        };
         // Only a field of several lines keeps its spaces and still wraps.
         #[cfg(feature = "forms")]
         let (label, scrolled) = match label.field(view) && label.white_space == WhiteSpace::PreWrap
@@ -520,8 +527,11 @@ impl Labels {
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
         #[cfg(feature = "field-decorations")]
-        let decorations = field_runs.and_then(|runs| {
+        let decorations = self.fields.get_mut(&label.id).and_then(|paint| {
             let start = scrolled.as_ref().map_or(0, |part| part.start);
+            #[cfg(feature = "field-markdown")]
+            paint.prepare_markdown(start, label.text);
+            let runs = paint.runs.as_deref()?;
             let disabled = snapshot
                 .item(id)
                 .is_some_and(|item| item.node.flags & flag::DISABLED != 0);
@@ -606,7 +616,7 @@ impl Labels {
             let cacheable = cacheable && wire.is_none();
             #[cfg(feature = "field-decorations")]
             for run in decorations.iter().flatten() {
-                run.apply_style(&layout)?;
+                run.apply_style(&self.measure.factory, &layout)?;
             }
             // Drawing effects hold brushes owned by a single render target.
             let cacheable = cacheable && inks.is_empty();
@@ -645,9 +655,9 @@ impl Labels {
         let above = 0.;
         let rect = self.grid.rect(rect);
         #[cfg(feature = "field-decorations")]
-        if let Some(runs) = decorations {
+        if let Some(runs) = &decorations {
             let mut hits = vec![DWRITE_HIT_TEST_METRICS::default(); 4];
-            for run in &runs {
+            for run in runs {
                 let Some(style) = &run.source else { continue };
                 if style.background as u8 == 0 {
                     continue;
@@ -696,7 +706,15 @@ impl Labels {
             let mut edges = layout.GetOverhangMetrics()?;
             // DirectWrite excludes decorations from glyph ink. Include the text
             // bounds before scaling so the raster margin stays in device pixels.
-            if face.decoration != 0 || label.runs.iter().any(|run| run.decoration != 0) {
+            let decorated =
+                face.decoration != 0 || label.runs.iter().any(|run| run.decoration != 0);
+            #[cfg(feature = "field-decorations")]
+            let decorated = decorated
+                || decorations
+                    .iter()
+                    .flatten()
+                    .any(|run| run.needs_text_bounds());
+            if decorated {
                 let mut text = DWRITE_TEXT_METRICS::default();
                 layout.GetMetrics(&mut text)?;
                 edges.top = edges.top.max(-text.top);
@@ -1150,6 +1168,13 @@ impl Native for Labels {
     fn lift(&mut self, frame: &mut Frame, boxes: &[(u32, (f32, f32))]) {
         if let Some(uniform) = &mut self.uniform {
             uniform.lift(frame, boxes);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.shows(id, kind, seen, hides);
         }
     }
 

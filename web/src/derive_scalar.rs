@@ -51,10 +51,20 @@ pub(crate) fn pending_group(plan: &Plan, id: u32) -> bool {
                     }
                 })
     }
-    if plan.facts.development || plan.facts.test_hooks || plan.mutations.len() < 2 {
+    if plan.facts.development
+        || plan.facts.test_hooks
+        || plan.mutations.len() + plan.resources.len() < 2
+    {
         return false;
     }
     *checks(plan, id).pending_group.get_or_init(|| {
+        let d = &plan.derives[id as usize];
+        if settled_root(plan, id as usize)
+            && plan.type_(d.ty).kind == TypeKind::Bool
+            && status_test(plan, d.body, true)
+        {
+            return true;
+        }
         let mut reads = 0;
         // Count each occurrence, including repeated references to a shared child.
         flags(plan, id, &mut 128, &mut reads) && reads >= 2

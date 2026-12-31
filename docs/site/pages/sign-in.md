@@ -77,13 +77,57 @@ component Note(id: string):
 - A link or a [tap on a push](../../@main/modules/PACKAGES.md#register-for-push) that arrives while nobody is signed in also reaches `next`. A `go` works before any `outlet` is drawn. A sign-in that ends in `reset(nav, "/")` loses the address.
 - A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
 - If a mutation of the root can be under way at the sign-out, set it to `none` in the same action. Otherwise [its answer arrives later](#drop-the-answer-to-a-write-at-sign-out), and `then` can put the last person's data back.
-- Give every resource of the root that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Signing out then removes its answer at once. Without the `when`, the next person sees the last one's answer until a new one arrives. `exact check` names such resources (`lower-signed-out-answer`).
-- An action that switches from one person to another, with no moment signed out between them, shows the first one's answer until the new one arrives. If the request has the token or ID as an argument, `current(orders)` is false meanwhile.
+- `reset` also sets every resource of the root back to its `else` value and asks again. The answers that the last person had loaded are gone at once, also when one person signs in directly after the other. `current(orders)` is false until the new answer arrives. If the mutation that signs out still runs at the `reset`, the server can answer the new request as for the last person, and that answer stays on the screen. To prevent this, call `reset` in the `then` action of that mutation. Going to another screen or asking with another search keeps the last answer on the screen.
+- Give a resource that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Otherwise the sign-out sends a request without a person.
 - Call `reset` only for a sign-in and a sign-out. [To move between screens](contract.md#move-between-screens), use `select`, `open` or `go`.
 - For a code that several people share, such as a class code, write `input type="password" autocomplete="off"`. The field hides the code, and iOS does not offer to save it. After a sign-in with a password field that has no `autocomplete`, or has `current-password` or `new-password`, iOS shows its "Save Password?" sheet over the app. Use `one-time-code`, which has no sheet either, for a code that the person receives in a message. A browser can still [offer to save](https://developer.mozilla.org/docs/Web/Security/Practical_implementation_guides/Turning_off_form_autocompletion) what is typed in a password field. If the code need not be hidden, use `type="text"`.
 - A guard chooses the screen and protects no data. The server must still check who asks before it answers.
 - If the guard reads a resource with `keep`, the last answer opens the guarded screen at the next launch and in a new window when the server cannot be reached. An answer 401 or 403 from the server deletes it, and the guard refuses. In an app without `partition account`, `reset` deletes it too. A state of the app, such as `locked`, does not: it starts at its declared value in the next window, which then opens the screen. Let the server or a sign-out with `reset` end the access.
 - Keep what a person types [where the next person cannot see it](forms.md).
+
+### Switch from one person to another
+
+`reset` clears what the root has loaded, on every host. Here Bo signs in directly after Ann. Bo sees "Loading…" until the new list arrives. Another search by the same person keeps the old list on the screen until then.
+
+```contract
+source orders(who: string, search: string) -> string[]:
+  url "https://shop.example/orders?who={who}&q={search}"
+
+routes nav:
+  orders "/"
+
+component App:
+  state who = "ann" persist
+  state search = ""
+  resource list = orders(who, search)
+  action find:
+    search = "tea"
+  action switch:
+    who = "bo"
+    nav = reset(nav, "/")
+  view:
+    column gap=8 padding=16:
+      text (pending(list) && list.length == 0 ? "Loading…" : list.join(", ")) role="status" testId="orders"
+      button "Find tea" press=find testId="find"
+      button "Switch to Bo" press=switch testId="switch"
+```
+
+To test it, hold the next person's reply:
+
+```contract-test
+answer fetch "https://shop.example/orders?who=ann" with 200 ["Green tea", "Cup"]
+answer fetch "https://shop.example/orders?who=bo" with 200 ["Coffee"]
+
+test "Bo never sees Ann's orders":
+  expect text "orders" == "Green tea, Cup"
+  defer fetch "https://shop.example/orders"
+  tap "find"
+  expect text "orders" == "Green tea, Cup"
+  tap "switch"
+  expect text "orders" == "Loading…"
+  release fetch "https://shop.example/orders"
+  expect text "orders" == "Coffee"
+```
 
 ### Drop the answer to a write at sign-out
 

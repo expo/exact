@@ -37,21 +37,40 @@ pub(super) fn item_or_fallback(plan: &Plan, body: Code, joined: bool) -> bool {
     fallback && ops.map(|i| i.op).eq([Return])
 }
 
-// A short status test reads the same flags as its cache key.
-pub(super) fn status_test(plan: &Plan, body: Code) -> bool {
+// A short status test can read its flags directly. A combined cache input
+// can also run outside the selected branch, so every flag must be global.
+pub(super) fn status_test(plan: &Plan, body: Code, combined: bool) -> bool {
     use Opcode::*;
-    let mut flag = false;
+    let mut flags = 0;
     for (i, op) in instructions(plan.code(body)).enumerate() {
         if i >= 16 {
             return false;
         }
-        match op.unwrap().op {
-            PendingResource | FailedResource | PendingMutation | FailedMutation => flag = true,
-            Bool | Not | JumpIfFalse | Jump | BindLocal | LoadLocal | DropLocal | Return => {}
+        let op = op.unwrap();
+        let id = op.args[0] as usize;
+        match op.op {
+            PendingResource | FailedResource => {
+                if combined && !plan.resources[id].each.is_empty() {
+                    return false;
+                }
+            }
+            PendingMutation | FailedMutation => {
+                if combined
+                    && plan.slots[plan.mutations[id].slot.0 as usize]
+                        .owner
+                        .is_some()
+                {
+                    return false;
+                }
+            }
+            Bool | Not | JumpIfFalse | Jump | BindLocal | LoadLocal | DropLocal | Return => {
+                continue
+            }
             _ => return false,
         }
+        flags += 1;
     }
-    flag
+    flags >= if combined { 2 } else { 1 }
 }
 
 // A short scalar expression can cost less than comparing its enclosing list.
