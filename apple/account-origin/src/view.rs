@@ -92,7 +92,7 @@ pub(crate) struct View {
     error: String,
     output: Vec<u8>,
     #[cfg(all(feature = "account-modules", exact_host_appkit))]
-    released: Vec<exact_engine_api::Ticket>,
+    input_tickets: exact_apple_session::app_modules::InputTickets,
     #[cfg(feature = "windows")]
     window: exact_apple_session::window::WindowIo,
     /// The host's clock reading where the engine's session clock reads zero.
@@ -130,7 +130,7 @@ impl View {
             error: String::new(),
             output: Vec::new(),
             #[cfg(all(feature = "account-modules", exact_host_appkit))]
-            released: Vec::new(),
+            input_tickets: Default::default(),
             #[cfg(feature = "windows")]
             window: Default::default(),
             base: 0.,
@@ -184,19 +184,18 @@ impl View {
 
     /// Forget every turn the engine recorded: the host reads none back.
     fn prune(&mut self) {
-        // AppKit reports activation just after running the input. A timer can have
-        // released other calls before that input in the same run.
         #[cfg(all(feature = "account-modules", exact_host_appkit))]
-        {
-            self.released = self
-                .shown()
-                .map(|e| crate::modules::input_tickets(e).to_vec())
-                .unwrap_or_default();
-        }
+        let mut tickets = std::mem::take(&mut self.input_tickets);
         let _ = self.call(|engine| {
+            #[cfg(all(feature = "account-modules", exact_host_appkit))]
+            tickets.record(engine.engine());
             engine.forget_turns(engine.next_turn_index());
             Ok(())
         });
+        #[cfg(all(feature = "account-modules", exact_host_appkit))]
+        {
+            self.input_tickets = tickets;
+        }
     }
 
     fn input(&mut self, target: Target, input: Event) -> bool {
@@ -276,16 +275,15 @@ pub(crate) mod modules {
         v.output.as_ptr()
     });
 
-    entry!(exact_origin_modules_take(v, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
+    entry!(exact_origin_modules_take(v, owner: *mut c_void, _activated: bool, receive: Receive, cancel: Cancel) -> () {
         // UIKit shows the answer of a press beside its element, which the door does not keep.
         #[cfg(exact_host_appkit)]
-        let released = std::mem::take(&mut v.released);
+        let tickets = v.input_tickets.take(_activated, false);
         #[cfg(not(exact_host_appkit))]
-        let released = [];
-        let tickets = if activated { &released[..] } else { &[] };
+        let tickets = [];
         let mount = v.mount;
         if let Some(m) = v.modules() {
-            for notice in m.take(mount, tickets) {
+            for notice in m.take(mount, &tickets) {
                 notice.send(owner, receive, cancel);
             }
         }

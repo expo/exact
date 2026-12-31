@@ -60,15 +60,15 @@ fn with_login_setting(app: tempfile::TempDir) -> tempfile::TempDir {
     let import = format!("use loginItem, setLoginItem, LoginItem from \"{PACKAGE_ID}\"\n");
     let setting = r#"  resource opens = loginItem() as shape LoginItem
   mutation opening as shape LoginItem
-  action toggle:
-    send opening = setLoginItem(enabled=!opens.enabled)
+  action toggle(enabled: bool):
+    send opening = setLoginItem(enabled=enabled)
 "#;
-    let button =
-        "      button \"Open at login\" aria-checked=opens.enabled press=toggle testId=\"toggle\"\n";
+    let control = r#"      input type="checkbox" switch checked=opens.enabled input=toggle aria-label="Open at login" testId="toggle"
+"#;
     for (at, added) in [
         ("type Note", import.as_str()),
         ("  action ", setting),
-        ("      if account.state", button),
+        ("      if account.state", control),
     ] {
         let place = source.find(at).unwrap();
         source.insert_str(place, added);
@@ -181,23 +181,28 @@ final class OneModule: ExactModule {
 }
 
 #[test]
-fn a_collection_never_asks_a_standalone_session_about_document_edits() {
-    let notes = login_notes();
-    let dir = notes.path();
-    let manifest = dir.join("app.json");
-    let mut json: serde_json::Value =
-        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    json["host"]["macos"]["document"] =
-        serde_json::json!({"name":"Note","type":"dev.exact.login.note","extension":"note"});
-    fs::write(manifest, json.to_string()).unwrap();
-    let presented = compile_presented_app(dir, None, false).unwrap();
-    let mut config = MacosAppConfig::load(dir).unwrap();
-    let selected = presented.select(&mut config, false);
-    assert!(selected.origin && selected.document && selected.archive_plan.app_modules);
-    let (header, swift) = emit_links(&selected);
-    assert!(swift.contains("macModulesSettled"));
-    assert!(!header.contains("exact_app_modules_settled"));
-    assert!(!swift.contains("exact_app_modules_settled"));
+fn a_login_setting_does_not_admit_document_windows_in_a_collection() {
+    for app in [login_notes(), with_login_setting(account_app("controls"))] {
+        let dir = app.path();
+        let manifest = dir.join("app.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        json["host"]["macos"]["document"] =
+            serde_json::json!({"name":"Note","type":"dev.exact.login.note","extension":"note"});
+        fs::write(manifest, json.to_string()).unwrap();
+        let (plan, map, origin, account) = compile_mapped_app(None, dir, None).unwrap();
+        assert!(origin.is_some());
+        let refusal =
+            crate::admit::check_build_plan(&plan, dir, &map, true, account.is_some(), false)
+                .unwrap_err();
+        assert_eq!(refusal[0].key.as_deref(), Some("host.macos.document"));
+        assert!(
+            refusal[0]
+                .message
+                .contains("needs a Swift module that calls openDocument"),
+            "{refusal:?}"
+        );
+    }
 }
 
 #[test]

@@ -13,6 +13,10 @@ fn part(from: &str, to: &str) -> &'static str {
 
 /// The release editor with the setting above its sign-in.
 fn world() -> World {
+    world_with_control(false)
+}
+
+fn world_with_control(switch: bool) -> World {
     let mut world = World::local();
     let mut calls = part("  resource login", "  action add:").replace("saved", "setting");
     calls.push_str(
@@ -27,8 +31,17 @@ fn world() -> World {
     send settings = openLoginItemSettings()
 "#,
     );
-    let shown = part("      if current(login):", "      button \"Add a note\"")
+    if switch {
+        calls.push_str(
+            "  action set(enabled: bool):\n    send setting = setLoginItem(enabled=enabled)\n",
+        );
+    }
+    let mut shown = part("      if current(login):", "      button \"Add a note\"")
         .replace("press=toggle", "press=toggle testId=\"toggle\"");
+    if switch {
+        shown.push_str(r#"        input type="checkbox" switch checked=login.enabled input=set aria-label="Open at login" testId="switch"
+"#);
+    }
     let shown = shown + "      button \"Later\" press=schedule testId=\"later\"\n";
     let mut source = support::source(world.port, true);
     for (at, added) in [
@@ -75,12 +88,11 @@ impl App {
     }
 
     fn started(&mut self, id: u64, activated: bool) -> Vec<Started> {
-        let released = if activated {
-            crate::modules::input_tickets(self.engine(id)).to_vec()
-        } else {
-            Vec::new()
-        };
-        let taken = self.origin.take(self.views[&id], &released);
+        let mut tickets = exact_apple_session::app_modules::InputTickets::default();
+        tickets.record(self.engine(id).engine());
+        let taken = self
+            .origin
+            .take(self.views[&id], &tickets.take(activated, false));
         taken
             .into_iter()
             .filter_map(|notice| match notice {
@@ -231,30 +243,64 @@ fn closing_a_window_drops_its_module_notices() {
 
 #[test]
 fn only_appkit_passes_the_press_through_the_account_view() {
-    use crate::view::modules::exact_origin_modules_take;
+    check_view_control("toggle", |view, target| unsafe {
+        assert!(crate::exact_account_view_press(view, target));
+        assert!(exact_account_view_run(view));
+    });
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_switch_input_keeps_its_login_call_through_change() {
+    use exact_scene::NativeEvent;
+    check_view_control("switch", |view, target| unsafe {
+        let value = b"true";
+        for kind in [NativeEvent::ControlInput, NativeEvent::ControlChange] {
+            assert!(crate::exact_account_view_native(
+                view,
+                target,
+                kind as u32,
+                0,
+                value.as_ptr(),
+                value.len()
+            ));
+            assert!(exact_account_view_run(view));
+        }
+    });
+}
+
+fn check_view_control(test_id: &str, send: impl FnOnce(*mut c_void, &exact_scene::Target)) {
+    use crate::view::modules::{
+        exact_origin_modules_live, exact_origin_modules_reply, exact_origin_modules_take,
+    };
     use exact_engine_api::{Answered, Question, Verdict};
     use exact_scene::{Acknowledgement, Target};
     use std::ptr::NonNull;
 
     unsafe extern "C" fn receive(
         context: *mut c_void,
-        _: u64,
+        id: u64,
         _: u64,
         _: u64,
         _: u64,
         gesture: bool,
         _: u32,
         _: u32,
-        _: *const u8,
-        _: usize,
+        name: *const u8,
+        len: usize,
         _: *const u8,
         _: usize,
     ) {
-        (*context.cast::<Vec<bool>>()).push(gesture);
+        let name = std::str::from_utf8(std::slice::from_raw_parts(name, len)).unwrap();
+        (*context.cast::<Vec<Started>>()).push((
+            id,
+            name.rsplit('.').next().unwrap().into(),
+            gesture,
+        ));
     }
     extern "C" fn cancel(_: *mut c_void, _: u64) {}
 
-    let world = world();
+    let world = world_with_control(test_id == "switch");
     let mut host = world.launch(Startup::Active);
     let mount = host.origin.mount();
     let notices = host.origin.take(mount, &[]);
@@ -273,7 +319,7 @@ fn only_appkit_passes_the_press_through_the_account_view() {
     let ack = Acknowledgement::new(shown.session, shown.revision, shown.generation);
     assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
     let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
-        test_id: "toggle".into(),
+        test_id: test_id.into(),
     }) else {
         panic!("the setting is missing");
     };
@@ -282,19 +328,29 @@ fn only_appkit_passes_the_press_through_the_account_view() {
         revision: shown.revision,
         generation: engine.engine().node_generation(node).unwrap(),
     };
-    let mut gestures = Vec::<bool>::new();
-    let context = std::ptr::from_mut(&mut gestures).cast();
+    let mut started = Vec::<Started>::new();
+    let context = std::ptr::from_mut(&mut started).cast();
     // Each view borrows the origin only until the host frees it.
     unsafe {
         let view = AccountOrigin::view(NonNull::from(&mut host.origin));
-        assert!(crate::exact_account_view_press(view, &target));
-        assert!(exact_account_view_run(view));
+        send(view, &target);
         exact_origin_modules_take(view, context, true, receive, cancel);
         exact_account_view_free(view);
         host.settle();
         let view = AccountOrigin::view(NonNull::from(&mut host.origin));
         exact_origin_modules_take(view, context, false, receive, cancel);
+        let [(id, name, gesture)] = started.as_slice() else {
+            panic!("expected one call, got {started:?}");
+        };
+        assert_eq!(name, "setLoginItem");
+        assert_eq!(*gesture, cfg!(exact_host_appkit));
+        assert!(exact_origin_modules_live(view, *id));
+        let reply = setting("enabled");
+        let answer = || exact_origin_modules_reply(view, *id, true, reply.as_ptr(), reply.len());
+        assert!(answer());
+        assert!(!answer());
+        exact_origin_modules_take(view, context, false, receive, cancel);
         exact_account_view_free(view);
     }
-    assert_eq!(gestures, [cfg!(exact_host_appkit)]);
+    assert_eq!(started.len(), 1);
 }

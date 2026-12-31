@@ -124,19 +124,6 @@ impl Providers {
     }
 }
 
-#[cfg(any(test, exact_host_appkit))]
-pub(crate) fn input_tickets(engine: &AccountEngine) -> &[Ticket] {
-    use exact_engine_api::Cause;
-    match engine.engine().latest_turn() {
-        Some(turn)
-            if turn.verdict == Verdict::Accepted && matches!(turn.cause, Cause::Event(_)) =>
-        {
-            &turn.released
-        }
-        _ => &[],
-    }
-}
-
 pub(crate) enum Operation<'a> {
     Live,
     Sample(&'a [u8]),
