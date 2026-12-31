@@ -123,12 +123,19 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
             }
         }
     }
-    let is_table_ret = matches!(f.ret, DirectReturnIr::Table { .. });
-    if is_table_ret {
+    let is_bytes_ret = matches!(f.ret, DirectReturnIr::Table { .. } | DirectReturnIr::String);
+    let is_unit_ret = matches!(f.ret, DirectReturnIr::Unit);
+    if is_bytes_ret {
         sig_params.push("outMeta: LongArray".into());
         let _ = writeln!(
             out,
             "    @JvmStatic fun direct_{idx}({}): ByteArray? {{",
+            sig_params.join(", ")
+        );
+    } else if is_unit_ret {
+        let _ = writeln!(
+            out,
+            "    @JvmStatic fun direct_{idx}({}): Int {{",
             sig_params.join(", ")
         );
     } else {
@@ -166,7 +173,7 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
                     let _ = writeln!(
                         out,
                         "            val a{i} = Table.fromDirect({rty}, h{i}, SlabAccess.fromDirectBuffer(bb{i})) ?: {}",
-                        if is_table_ret {
+                        if is_bytes_ret {
                             "run { outMeta[0] = EXACT_ERR_TABLE.toLong(); return null }"
                         } else {
                             "return EXACT_ERR_TABLE"
@@ -177,7 +184,7 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
                         out,
                         "            val a{i} = Rows.openDirect({rty}, SlabAccess.fromDirectBuffer(bb{i})) ?: {}\n\
                          \x20           _rows{i} = a{i}",
-                        if is_table_ret {
+                        if is_bytes_ret {
                             "run { outMeta[0] = EXACT_ERR_TABLE.toLong(); return null }"
                         } else {
                             "return EXACT_ERR_TABLE"
@@ -231,6 +238,16 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
             }
             out.push_str("            0\n");
         }
+        DirectReturnIr::Unit => {
+            out.push_str("            0\n");
+        }
+        DirectReturnIr::String => {
+            out.push_str(
+                "            outMeta[0] = 0L\n\
+                 \x20           outMeta[1] = 0L\n\
+                 \x20           rv.encodeToByteArray()\n",
+            );
+        }
         DirectReturnIr::Table { .. } => {
             out.push_str(
                 "            outMeta[0] = 0L\n\
@@ -246,7 +263,7 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
         }
     }
 
-    if is_table_ret {
+    if is_bytes_ret {
         out.push_str(
             "        } catch (e: DirectError) {\n\
              \x20           outMeta[0] = (if (e.code != 0) e.code else EXACT_ERR_INVALID).toLong()\n\
@@ -279,13 +296,16 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
 
 fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
     let raw = raw_ident(&f.name);
+    let is_unit_ret = matches!(f.ret, DirectReturnIr::Unit);
     let _ = writeln!(
         out,
         "@WasmExport(\"exact_function_{}\")\n\
-         fun exactDirect_{raw}(argsPtr: Int, outPtr: Int): Int {{\n\
-         \x20   if (outPtr == 0) return EXACT_ERR_INVALID",
+         fun exactDirect_{raw}(argsPtr: Int, outPtr: Int): Int {{",
         f.name
     );
+    if !is_unit_ret {
+        out.push_str("    if (outPtr == 0) return EXACT_ERR_INVALID\n");
+    }
     if !f.params.is_empty() {
         out.push_str("    if (argsPtr == 0) return EXACT_ERR_INVALID\n");
     }
@@ -377,6 +397,15 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
                 }
             }
             out.push_str("        0\n");
+        }
+        DirectReturnIr::Unit => {
+            out.push_str("        0\n");
+        }
+        DirectReturnIr::String => {
+            out.push_str(
+                "        if (!WasmDirect.writeString(outPtr, rv)) return EXACT_ERR_INVALID\n\
+                 \x20       0\n",
+            );
         }
         DirectReturnIr::Table { .. } => {
             out.push_str(

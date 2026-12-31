@@ -435,16 +435,10 @@ fn parse_swift_return(
 ) -> Result<DirectReturn, String> {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.is_empty() || matches!(compact.as_str(), "()" | "Void" | "Swift.Void") {
-        return Err(sig_err(
-            fn_name,
-            "cannot return nothing (`Void`); direct functions must return `Double`, `Bool`, a flat Contract record, or `Table<Record>`",
-        ));
+        return Ok(DirectReturn::Unit);
     }
     if matches!(compact.as_str(), "String" | "Swift.String") {
-        return Err(sig_err(
-            fn_name,
-            "cannot return `String`; direct functions return `Double`, `Bool`, a flat Contract record, or `Table<Record>` (export it as a source to return text)",
-        ));
+        return Ok(DirectReturn::String);
     }
     if matches!(compact.as_str(), "Double" | "Swift.Double") {
         return Ok(DirectReturn::Number);

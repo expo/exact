@@ -926,4 +926,21 @@ object WasmDirect {
         (out + 12).storeInt(bytes.size)
         return true
     }
+
+    fun writeString(outPtr: Int, text: String): Boolean {
+        val out = Pointer(outPtr.toUInt())
+        if (text.isEmpty()) {
+            out.storeLong(0L)
+            (out + 8).storeInt(0)
+            (out + 12).storeInt(0)
+            return true
+        }
+        val bytes = text.encodeToByteArray()
+        val (handle, ptr) = WasmArena.allocView(bytes)
+        if (handle == 0L) return false
+        out.storeLong(handle)
+        (out + 8).storeInt(ptr)
+        (out + 12).storeInt(bytes.size)
+        return true
+    }
 }

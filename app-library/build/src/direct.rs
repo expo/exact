@@ -700,7 +700,7 @@ fn parse_return(
     unit_fields: &BTreeMap<String, String>,
 ) -> Result<(DirectReturn, bool), String> {
     let syn::ReturnType::Type(_, ty) = output else {
-        return Err(sig_err(fn_name, "must return `f64`, `bool`, `Table<Record>`, a flat record of numbers and booleans, or `Result<T, i32>`."));
+        return Ok((DirectReturn::Unit, false));
     };
     let (inner_ty, is_fallible) = match ty.as_ref() {
         syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Result") => {
@@ -723,16 +723,19 @@ fn parse_return(
         }
         other => (other, false),
     };
+    if matches!(inner_ty, syn::Type::Tuple(t) if t.elems.is_empty()) {
+        return Ok((DirectReturn::Unit, is_fallible));
+    }
     let syn::Type::Path(p) = inner_ty else {
         return Err(sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         ));
     };
     let seg = p.path.segments.last().ok_or_else(|| {
         sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         )
     })?;
     if seg.ident == "Table" {
@@ -756,12 +759,13 @@ fn parse_return(
     if !seg.arguments.is_empty() {
         return Err(sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         ));
     }
     let ret = match seg.ident.to_string().as_str() {
         "f64" => DirectReturn::Number,
         "bool" => DirectReturn::Bool,
+        "String" => DirectReturn::String,
         name => {
             if let Some(field) = unit_fields.get(name) {
                 return Err(format!(
@@ -1169,94 +1173,104 @@ fn sneaky() -> exact_types::Best {
     }
 
     #[test]
-    fn swift_and_kotlin_direct_refuse_string_and_nothing_returns_explicitly() {
+    fn direct_returns_unit_and_string_for_rust_c_swift_kotlin() {
         let shapes = classify_shapes(&contract_syntax::parse(CONTRACT).unwrap().shapes).unwrap();
+        let rs_src = r#"
+exact_app::export!(direct: ping, ping_res, greet, greet_res);
+fn ping(_x: f64) {}
+fn ping_res(_x: f64) -> Result<(), i32> { Ok(()) }
+fn greet(name: &str) -> String { format!("hi {name}") }
+fn greet_res(name: &str) -> Result<String, i32> { Ok(name.to_owned()) }
+"#;
+        let rs = inspect_sources_with_shapes(&shapes, rs_src).unwrap();
+        assert_eq!(
+            rs.functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+        assert_eq!(rs.fallible, vec![false, true, false, true]);
 
-        // Swift direct functions returning String or nothing (omitted, `()`, `Void`).
-        for (src, expect_a, expect_b) in [
-            (
-                "let exactApp = exactExport(direct: \"greet\")\nfunc greet() -> String { \"hi\" }\n",
-                "String",
-                "cannot return",
-            ),
-            (
-                "let exactApp = exactExport(direct: \"greet\")\nfunc greet() -> Swift.String { \"hi\" }\n",
-                "String",
-                "cannot return",
-            ),
-            (
-                "let exactApp = exactExport(direct: \"ping\")\nfunc ping() {}\n",
-                "nothing",
-                "Void",
-            ),
-            (
-                "let exactApp = exactExport(direct: \"ping\")\nfunc ping() throws {}\n",
-                "nothing",
-                "Void",
-            ),
-            (
-                "let exactApp = exactExport(direct: \"ping\")\nfunc ping() -> Void {}\n",
-                "nothing",
-                "Void",
-            ),
-            (
-                "let exactApp = exactExport(direct: \"ping\")\nfunc ping() -> () {}\n",
-                "nothing",
-                "Void",
-            ),
-        ] {
-            let decl = crate::direct_swift::parse_swift_export_header(src).unwrap();
-            let err = crate::direct_swift::inspect_swift_direct(src, &decl, &shapes)
-                .err()
-                .expect("Swift direct returning String/Void must fail");
-            assert!(
-                err.contains(expect_a)
-                    && err.contains(expect_b)
-                    && !err.contains("not a flat Contract record")
-                    && !err.contains("``"),
-                "unexpected Swift error for `{src}`: {err}"
-            );
-        }
+        let c_src = r#"
+EXACT_EXPORT_DIRECT(ping, ping_err, greet, greet_err);
+void ping(double x) { (void)x; }
+int32_t ping_err(double x) { return x < 0 ? 1 : 0; }
+exact_str greet(exact_str name) { return name; }
+int32_t greet_err(exact_str name, exact_str *out) { *out = name; return 0; }
+"#;
+        let c_decl = crate::direct_c::parse_c_export_header(c_src).unwrap();
+        let c_surf = crate::direct_c::inspect_c_direct(&shapes, c_src, &c_decl).unwrap();
+        assert_eq!(
+            c_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+        assert_eq!(c_surf.fallible, vec![false, true, false, true]);
 
-        // Kotlin direct functions returning String or nothing (omitted, `Unit`).
-        for (src, expect_a, expect_b) in [
-            (
-                "val exactApp = exactExport(direct = listOf(\"greet\"))\nfun greet(): String = \"hi\"\n",
-                "String",
-                "cannot return",
-            ),
-            (
-                "val exactApp = exactExport(direct = listOf(\"greet\"))\nfun greet(): kotlin.String = \"hi\"\n",
-                "String",
-                "cannot return",
-            ),
-            (
-                "val exactApp = exactExport(direct = listOf(\"ping\"))\nfun ping() {}\n",
-                "nothing",
-                "Unit",
-            ),
-            (
-                "val exactApp = exactExport(direct = listOf(\"ping\"))\nfun ping(): Unit {}\n",
-                "nothing",
-                "Unit",
-            ),
-            (
-                "val exactApp = exactExport(direct = listOf(\"ping\"))\nfun ping(): kotlin.Unit {}\n",
-                "nothing",
-                "Unit",
-            ),
-        ] {
-            let decl = crate::direct_kotlin::parse_kotlin_export_header(src).unwrap();
-            let err = crate::direct_kotlin::inspect_kotlin_direct(src, &decl, &shapes)
-                .err()
-                .expect("Kotlin direct returning String/Unit must fail");
-            assert!(
-                err.contains(expect_a)
-                    && err.contains(expect_b)
-                    && !err.contains("not a flat Contract record")
-                    && !err.contains("``"),
-                "unexpected Kotlin error for `{src}`: {err}"
-            );
-        }
+        let sw_src = r#"
+let exactApp = exactExport(direct: "ping", "pingVoid", "pingUnit", "greet", "greetQual")
+func ping(_ x: Double) {}
+func pingVoid() throws -> Void {}
+func pingUnit() -> () {}
+func greet(_ name: String) -> String { "hi \(name)" }
+func greetQual() -> Swift.String { "ok" }
+"#;
+        let sw_decl = crate::direct_swift::parse_swift_export_header(sw_src).unwrap();
+        let (sw_surf, _) =
+            crate::direct_swift::inspect_swift_direct(sw_src, &sw_decl, &shapes).unwrap();
+        assert_eq!(
+            sw_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
+
+        let kt_src = r#"
+val exactApp = exactExport(direct = listOf("ping", "pingUnit", "pingQual", "greet", "greetQual"))
+fun ping(x: Double) {}
+fun pingUnit(): Unit {}
+fun pingQual(): kotlin.Unit {}
+fun greet(name: String): String = "hi $name"
+fun greetQual(): kotlin.String = "ok"
+"#;
+        let kt_decl = crate::direct_kotlin::parse_kotlin_export_header(kt_src).unwrap();
+        let kt_surf =
+            crate::direct_kotlin::inspect_kotlin_direct(kt_src, &kt_decl, &shapes).unwrap();
+        assert_eq!(
+            kt_surf
+                .functions
+                .iter()
+                .map(|f| f.ret.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::Unit,
+                DirectReturn::String,
+                DirectReturn::String,
+            ]
+        );
     }
 }

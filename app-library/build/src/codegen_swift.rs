@@ -1229,11 +1229,16 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
 fn emit_direct_trampoline(out: &mut String, f: &DirectFnIr, labels: &[Option<String>]) {
     let raw = raw_ident(&f.name);
     let call_name = swift_ident(&f.name);
+    let is_unit = matches!(f.ret, DirectReturnIr::Unit);
     let _ = writeln!(
         out,
-        "private let exactDirect_{raw}: @convention(c) (UnsafePointer<exact_direct_arg>?, UnsafeMutableRawPointer?) -> Int32 = {{ args, out in\n\
-         \x20 guard let out else {{ return exactErrInvalid }}"
+        "private let exactDirect_{raw}: @convention(c) (UnsafePointer<exact_direct_arg>?, UnsafeMutableRawPointer?) -> Int32 = {{ args, out in"
     );
+    if !is_unit {
+        out.push_str("  guard let out else { return exactErrInvalid }\n");
+    } else {
+        out.push_str("  _ = out\n");
+    }
     if !f.params.is_empty() {
         out.push_str("  guard let args else { return exactErrInvalid }\n");
     }
@@ -1280,14 +1285,30 @@ fn emit_direct_trampoline(out: &mut String, f: &DirectFnIr, labels: &[Option<Str
     let invoke = format!("{call_name}({})", call_args.join(", "));
     let indent = if f.fallible {
         out.push_str("  do {\n");
-        let _ = writeln!(out, "    let rv = try {invoke}");
+        if is_unit {
+            let _ = writeln!(out, "    try {invoke}");
+        } else {
+            let _ = writeln!(out, "    let rv = try {invoke}");
+        }
         "    "
     } else {
-        let _ = writeln!(out, "  let rv = {invoke}");
+        if is_unit {
+            let _ = writeln!(out, "  {invoke}");
+        } else {
+            let _ = writeln!(out, "  let rv = {invoke}");
+        }
         "  "
     };
 
     match &f.ret {
+        DirectReturnIr::Unit => {}
+        DirectReturnIr::String => {
+            let _ = writeln!(
+                out,
+                "{indent}let view = intoDirectStringView(rv)\n\
+                 {indent}out.storeBytes(of: view, toByteOffset: 0, as: exact_view.self)"
+            );
+        }
         DirectReturnIr::Number => {
             let _ = writeln!(
                 out,

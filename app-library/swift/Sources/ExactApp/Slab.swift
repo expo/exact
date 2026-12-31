@@ -1246,3 +1246,20 @@ public func readDirectString(_ bytes: exact_bytes) -> String? {
   guard let data = bytes.data else { return nil }
   return decodeValidUTF8(UnsafeRawBufferPointer(start: data, count: bytes.length))
 }
+
+/// Transfers an owned UTF-8 `String` into an `exact_view` released by `exactDropViewCallback`.
+public func intoDirectStringView(_ text: String) -> exact_view {
+  if text.isEmpty {
+    return exact_view(handle: 0, bytes: exact_bytes(data: nil, length: 0))
+  }
+  let box = SlabBox(copying: Array(text.utf8))
+  let ptr = Unmanaged.passRetained(box).toOpaque()
+  let handle = UInt64(UInt(bitPattern: ptr))
+  return exact_view(
+    handle: handle,
+    bytes: exact_bytes(
+      data: UnsafePointer(box.pointer.assumingMemoryBound(to: UInt8.self)),
+      length: box.length
+    )
+  )
+}

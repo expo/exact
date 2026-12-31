@@ -408,16 +408,10 @@ fn parse_kotlin_return(
 ) -> Result<DirectReturn, String> {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.is_empty() || matches!(compact.as_str(), "Unit" | "kotlin.Unit") {
-        return Err(sig_err(
-            fn_name,
-            "cannot return nothing (`Unit`); direct functions must return `Double`, `Boolean`, a flat Contract record, or `Table<Record>`",
-        ));
+        return Ok(DirectReturn::Unit);
     }
     if matches!(compact.as_str(), "String" | "kotlin.String") {
-        return Err(sig_err(
-            fn_name,
-            "cannot return `String`; direct functions return `Double`, `Boolean`, a flat Contract record, or `Table<Record>` (export it as a source to return text)",
-        ));
+        return Ok(DirectReturn::String);
     }
     if matches!(compact.as_str(), "Double" | "kotlin.Double") {
         return Ok(DirectReturn::Number);
