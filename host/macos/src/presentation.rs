@@ -147,8 +147,6 @@ impl PresentedApp {
                 selected.archive_plan.account_windows = account.windows;
                 selected.account = Some(account);
                 selected.transport = false;
-                selected.archive_plan.wall_clock = false;
-                selected.archive_plan.localized = self.plan.locale.is_some();
                 "account-origin".into()
             } else {
                 "origin".into()

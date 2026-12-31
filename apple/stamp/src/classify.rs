@@ -1069,7 +1069,7 @@ fn uikit_carries(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
         // A zoomable scroll uses this value to turn off double-tap zoom.
         return node_bindings(plan, node).any(|b| b.is_prop(exact_schema::PropId::MaxZoom));
     }
-    exact_core_plan::presentation::carries(plan, binding)
+    exact_core_plan::presentation::uikit_carries(plan, binding)
 }
 
 /// Keep the binding so a host refusal can replace the engine's generic computed-style error.
