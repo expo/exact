@@ -962,6 +962,9 @@ export function declaredSplitTests({ test, afterAll }) {
   }
 
   homeTest('empty-tabs', 900, 'keeps the resized detail in place in an inactive tab', async page => {
+    await page.getByRole('separator').press('End');
+    const empty = page.locator('#panel-one > [data-route-split-empty]');
+    assert.equal(await empty.evaluate(node => node.offsetLeft), 400);
     await press(page, 'Open');
     await page.getByRole('separator').press('End');
     const detail = page.locator('#panel-one > [data-route-split-detail]');

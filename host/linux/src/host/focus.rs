@@ -7,6 +7,10 @@ use std::hash::BuildHasherDefault;
 pub(super) type NodeSet =
     std::collections::HashSet<u32, BuildHasherDefault<exact_schema::IdHasher>>;
 
+/// A node and its generation.
+#[cfg(any(feature = "dialogs", feature = "focus-groups"))]
+pub(super) type Mount = (u32, u32);
+
 pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
     !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
 }
@@ -20,10 +24,18 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
+    #[cfg(any(feature = "dialogs", feature = "focus-groups"))]
+    pub(super) fn mount(&self, node: u32) -> Option<Mount> {
+        Some((node, self.snapshot.item(node)?.node.generation))
+    }
+
     pub(super) fn focused_control(&self) -> Option<&Control> {
-        let focus = self.focus?;
+        self.control(self.focus?)
+    }
+
+    fn control(&self, node: u32) -> Option<&Control> {
         let shown = self.presented.as_ref()?;
-        shown.controls.iter().find(|c| c.node == focus)
+        shown.controls.iter().find(|c| c.node == node)
     }
 
     /// The focus, if the presented frame shows it and it is enabled: the control a key
@@ -218,11 +230,14 @@ impl<
     }
 
     /// An arrow: the focus moves to the nearest stop that way, which is scrolled into
-    /// view. From no focus it takes the first stop; from a container, the first stop in
-    /// it. With no stop that way the focus stays, and up or down scrolls the page a line.
+    /// view. From no focus it goes on from where the last one was, with `dialogs`, or takes
+    /// the first stop; from a container, the first stop in it. With no stop that way the focus stays, and up or down scrolls the page a line.
     pub(super) fn step(&mut self, direction: Direction) {
         let mut stops = self.stops(false);
-        let next = if let Some(control) = self.focused_control() {
+        let from = self.focus;
+        #[cfg(feature = "dialogs")]
+        let from = from.or_else(|| Some(self.tab_start()?.0));
+        let next = if let Some(control) = from.and_then(|node| self.control(node)) {
             let focus = control.node;
             if self.container(focus) {
                 if let Some(&(child, _)) = stops.iter().find(|&&(id, _)| self.inside(id, focus)) {
