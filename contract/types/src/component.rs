@@ -8,7 +8,10 @@ use super::{
 };
 mod captures;
 mod derives;
-use captures::{reads_state, revisit_initializers, share_captures, state_scope, untyped_capture};
+use captures::{
+    reads_state, refine_framed_tasks, revisit_initializers, share_captures, state_scope,
+    untyped_capture,
+};
 
 use crate::calls::{Handlers, CAPTURE};
 pub(super) use contract_syntax::first_free;
@@ -426,28 +429,15 @@ pub(crate) fn check_component_expanded(
                 handlers.refine_siblings(ai, &c.actions[ai].body, &scope, shapes, &mut ct);
             }
         }
-        if let Some(calls) = expansion
-            .expanded
-            .map(|e| &e.framed_task_calls)
-            .filter(|calls| !calls.is_empty())
-        {
-            let task_owners: Vec<_> = calls.iter().map(|(_, _, owner)| *owner).collect();
-            let task_arms = checks::owned_scopes(c, &ct, types, &task_owners);
-            for (action, args, owner) in calls {
-                let Some(&ai) = handlers.actions.get(action.as_str()) else {
-                    continue;
-                };
-                let Some(call_scope) = (match *owner {
-                    Owner::Root | Owner::Instance => Some(&scope),
-                    Owner::Arm { tag, arm } => task_arms.get(&(tag, arm)),
-                }) else {
-                    continue;
-                };
-                sink.keep_unit(refine_call_args(
-                    action, ai, args, call_scope, c, &handlers, &mut ct, shapes,
-                ));
-            }
-        }
+        refine_framed_tasks(
+            c,
+            expansion.expanded,
+            &scope,
+            &handlers,
+            &mut ct,
+            types,
+            sink,
+        );
         // Then the calls in action bodies (LLP 1089 D8), before any body is checked.
         crate::calls::refine(c, &mut ct, types, &handlers);
         share_captures(c, &mut ct);
@@ -482,6 +472,15 @@ pub(crate) fn check_component_expanded(
                 shapes,
                 &mut miscounted,
             ));
+            refine_framed_tasks(
+                c,
+                expansion.expanded,
+                &scope,
+                &handlers,
+                &mut ct,
+                types,
+                sink,
+            );
             refuse(&miscounted[seen..], &ct, sink);
             settle(&mut ct, sink);
             if ct.slots == slots {

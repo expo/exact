@@ -869,3 +869,47 @@ component Row(onDone: action):
         "type-argument"
     );
 }
+
+/// The handler of a `select` can type the subject of the `match` that owns a row's task.
+#[test]
+fn framed_task_takes_a_capture_that_a_select_types_late() {
+    let src = r#"type Deck = { id: Id<Deck> }
+component App:
+  state deck = parseId<Deck>("a")
+  state picked = none
+  state kept = ""
+  action init(id):
+    picked = some(id)
+  action choose(value):
+    deck = value
+  action keep(id: Id<Deck>):
+    kept = formatId(id)
+  view:
+    column:
+      text kept testId="kept"
+      match picked:
+        some(id):
+          column:
+            select value=id change=choose aria-label="Deck":
+              option "A" value=parseId<Deck>("a")
+            for row in ["one"] key=row:
+              Row(onDone=keep(id))
+      button "Go" press=init(parseId<Deck>("a")) testId="go"
+
+component Row(onDone: action):
+  state done = false
+  task arm mount:
+    after(50, go)
+  action go:
+    done = true
+    onDone()
+  view:
+    text (done ? "ok" : "-")
+"#;
+    let mut r = boot(contract::compile(src).unwrap()).unwrap();
+    let go = find_by_test_id(&r, "go").unwrap();
+    r.dispatch(go, Event::Press).unwrap();
+    assert_eq!(texts(&r, ["kept"]), [Some("".into())]);
+    r.advance(50.).unwrap();
+    assert_eq!(texts(&r, ["kept"]), [Some("a".into())]);
+}
