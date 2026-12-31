@@ -29,7 +29,9 @@ fn repeated_ranges_share_one_scan_and_keep_the_first_refusal() {
         &mut scratch,
     )
     .unwrap();
-    assert_eq!(scratch.scans, 8192);
+    // The fixed text product has a single leaf and needs only the small cache.
+    let expected_scans = if cfg!(exact_text_root) { 65536 } else { 8192 };
+    assert_eq!(scratch.scans, expected_scans);
 
     // The same start with a shorter range loses its return. A later
     // invalid reference must not hide that first error.

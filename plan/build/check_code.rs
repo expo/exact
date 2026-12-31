@@ -34,7 +34,7 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
         let key = (u64::from(c.offset) << 32) | u64::from(c.len);
         let hash = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let slot = &mut scratch.validated[(hash >> 55) as usize];
-        #[cfg(not(exact_flat_code))]
+        #[cfg(not(any(exact_flat_code, exact_text_root)))]
         let slot = if scratch.wide.is_empty() {
             slot
         } else {

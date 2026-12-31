@@ -319,7 +319,7 @@ pub mod generated {
     #[cfg(all(test, not(exact_flat_code), not(exact_core_no_std)))]
     mod validation_tests;
 
-    #[cfg(not(exact_flat_code))]
+    #[cfg(not(any(exact_flat_code, exact_text_root)))]
     fn validation_slot(slots: &mut [u64], key: u64, hash: u64) -> &mut u64 {
         // Bound work on colliding input. Replacing a checked range costs a
         // rescan on its next use. Only a full range match can skip a check.
@@ -345,7 +345,7 @@ pub mod generated {
         jumps: Vec<(u32, u32)>,
         bodies: Vec<usize>,
         validated: [u64; 512],
-        #[cfg(not(exact_flat_code))]
+        #[cfg(not(any(exact_flat_code, exact_text_root)))]
         wide: Vec<u64>,
     }
 
@@ -356,7 +356,7 @@ pub mod generated {
                 jumps: Vec::new(),
                 bodies: Vec::new(),
                 validated: [0; 512],
-                #[cfg(not(exact_flat_code))]
+                #[cfg(not(any(exact_flat_code, exact_text_root)))]
                 wide: Vec::new(),
                 #[cfg(test)]
                 scans: 0,
