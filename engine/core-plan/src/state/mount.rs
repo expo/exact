@@ -342,7 +342,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .map(|k| Box::new(k.clone())),
         ..State::default()
     };
-    #[cfg(exact_visibility_motion)]
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
     if let Some(columns) = links
         .selected_columns::<SELECT>()
         .filter(|c| c.projects_visibility())

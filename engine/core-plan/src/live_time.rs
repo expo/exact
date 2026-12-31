@@ -328,7 +328,7 @@ impl Interval {
     }
 }
 
-#[cfg(exact_visibility_motion)]
+#[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
 mod panels;
 
 /// Staged with the turn so a refusal preserves the committed presentation and deadlines.
@@ -342,7 +342,7 @@ pub(crate) struct LiveTimes {
     nodes: Ordered<SlotId, LiveNode>,
     intervals: Rc<BTreeMap<SlotId, Interval>>,
     next_due: Option<f64>,
-    #[cfg(exact_visibility_motion)]
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
     panels: Option<alloc::boxed::Box<panels::Panels>>,
 }
 
@@ -363,12 +363,12 @@ impl LiveTimes {
             nodes: Ordered::default(),
             intervals: Rc::new(BTreeMap::new()),
             next_due: None,
-            #[cfg(exact_visibility_motion)]
+            #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
             panels: None,
         }
     }
 
-    #[cfg(exact_visibility_motion)]
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
     pub(crate) fn with_panels(
         mut self,
         p: &exact_plan::Plan,
@@ -382,7 +382,7 @@ impl LiveTimes {
     }
 
     pub(crate) fn due(&self) -> Option<f64> {
-        #[cfg(exact_visibility_motion)]
+        #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
         if let Some(at) = self.panels.as_ref().and_then(|panels| panels.due()) {
             return Some(self.text_due().map_or(at, |other| at.min(other)));
         }
@@ -427,7 +427,7 @@ impl LiveTimes {
         }
         let mut next = self.clone();
         let mut mutated = false;
-        #[cfg(exact_visibility_motion)]
+        #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
         if let Some(panels) = &mut next.panels {
             mutated = panels.stage(turn, self.columns, now_ms)?;
         }
