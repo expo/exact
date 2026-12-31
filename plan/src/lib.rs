@@ -359,11 +359,6 @@ pub mod generated {
             }
             &mut self.validated
         }
-
-        #[inline]
-        fn remember(&mut self, slot: usize, key: u64) {
-            self.validated()[slot] = key;
-        }
     }
 
     impl Default for JumpChecks {

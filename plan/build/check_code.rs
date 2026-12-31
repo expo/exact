@@ -50,13 +50,13 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
             let valid = self.check_instructions_in::<PAGES>(code, shape, scratch).is_ok()
                 && self.check_body::<PAGES>(&changed, scratch).is_ok();
             if valid {
-                scratch.remember(slot, key);
+                scratch.validated()[slot] = key;
                 return Ok(());
             }
         }
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
         self.check_body::<PAGES>(&bytes, scratch)?;
-        scratch.remember(slot, key);
+        scratch.validated()[slot] = key;
         Ok(())
     }
     fn check_body<const PAGES: bool>(&self, bytes: &[u8], scratch: &mut JumpChecks) -> Result<(), CodeError> {
