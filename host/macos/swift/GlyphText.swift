@@ -72,6 +72,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   func resetForRecycle(keeping wire: String? = nil) {
+    removeMacTextShadow(self)
     bindMacNumber(self, 0)
     setBoxPaint(nil)
     textMark = MacGlyphMark()

@@ -713,6 +713,43 @@ fn a_delivery_a_solver_refuses_keeps_the_refusals_name() {
     );
 }
 
+/// The layout is accepted, and the warning names the box whose own inset moves it, once. A column
+/// that its insets widen until they are the whole band has settled.
+#[test]
+fn a_box_that_its_inset_moves_is_named_in_a_warning() {
+    let plan = contract::compile(
+        r#"component App:
+  state narrow = false
+  action squeeze:
+    narrow = !narrow
+  view:
+    main width="100%" height="100%" viewport-fit="cover" position="relative":
+      row position="absolute" top=0 left=0 right=0 height=232 flex-wrap="wrap" align-items="flex-start":
+        column width=(narrow ? "50%" : "0%") height=220
+        column testId="wrapping-chip" width="calc(40% + var(--exact-safe-area-inset-top) * 200)" max-width="100%" height=12
+      column width=300 padding-top="var(--exact-safe-area-inset-top)" padding-right="var(--exact-safe-area-inset-right)":
+        button "Squeeze" press=squeeze
+"#,
+    )
+    .unwrap();
+    let mut engine = failure_tests::grid_engine(&plan, 7, 640.);
+    let mut sample = engine.viewport_sample();
+    (sample.safe_area.top, sample.safe_area.right) = (62., 21.);
+    engine.resize_with_sample(sample);
+    engine.open("/").unwrap();
+    assert_eq!(engine.next_limit(), None);
+    // Beside a column of half the width the chip fits on the first line only without its inset, and
+    // the second line has none.
+    engine.act_by_name("squeeze", &[]).unwrap();
+    assert_eq!(
+        engine.next_limit().as_deref(),
+        Some("layout.unstable-insets: Layout did not settle. If a local inset moves the box that reads it, use the inset as padding on a stationary parent. Reader `wrapping-chip` top 62 → 0 pt.")
+    );
+    assert_eq!(engine.next_limit(), None);
+    engine.act_by_name("squeeze", &[]).unwrap();
+    assert_eq!(engine.next_limit(), None);
+}
+
 /// A pressed action that grows the same grid past 4,096 rows is refused, and its turn keeps
 /// the solver's name, as a delivery's does.
 #[test]

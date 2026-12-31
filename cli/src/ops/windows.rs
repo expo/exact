@@ -235,6 +235,8 @@ pub(super) fn check(
 
 pub(super) struct Package {
     testing: bool,
+    #[cfg(any(windows, test))]
+    display_calls: BTreeSet<String>,
     pub(super) app: api::App,
     pub(super) runner: api::Runner,
     /// It has a folder, which one process holds at a time.
@@ -424,6 +426,12 @@ pub(super) fn compile_with(
     };
     Ok(Package {
         testing,
+        #[cfg(any(windows, test))]
+        display_calls: if testing {
+            receipt::display_calls(&plan, &map)
+        } else {
+            BTreeSet::new()
+        },
         app,
         runner,
         keeps,

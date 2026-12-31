@@ -1214,10 +1214,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                                             if matched > 0 {
                                                 self.state.txn.pending_obs.remove(&node);
                                             }
-                                            if self.state.txn.active
-                                                && !self.state.txn.inserted(node)
-                                                && !self.state.txn.observed_saved.contains(&node)
-                                            {
+                                            if self.state.txn.saves_observed_field(node) {
                                                 self.state.txn.undo.push(TxnUndo::ObservedHeader {
                                                     key: node,
                                                     parent_epoch: old_epoch,

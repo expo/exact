@@ -33,6 +33,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "accessibility",
     "appearance",
     "backdrop",
+    "bar-customization",
     "calendar",
     "uniform",
     "confirmation",

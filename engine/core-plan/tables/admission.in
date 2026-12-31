@@ -29,6 +29,7 @@ admission! {
         // Each has a row in tests/awaited.tsv that says what the current engine does
         // with it beyond holding its value.
         Virtualized,
+        EstimatedItemWidth,
         InitialItemCount,
         ReachMargin,
         // Screen requests stay refused unless the target links their respective consumers.
@@ -518,6 +519,7 @@ admission! {
     lists {
         ("node.List", Node(LayoutKind::Scroll)),
         ("prop.virtualized", Metadata),
+        ("prop.estimatedItemWidth", Metadata),
         ("prop.initialItemCount", Metadata),
         ("prop.reachMargin", Metadata),
         ("prop.keepMounted", Metadata),

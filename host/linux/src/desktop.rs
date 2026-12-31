@@ -15,7 +15,7 @@ pub mod documents;
     all(feature = "providers", feature = "origin"),
     all(feature = "app-code", feature = "origin")
 ))]
-mod script;
+pub mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
 #[cfg(feature = "script")]

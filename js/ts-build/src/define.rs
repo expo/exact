@@ -2,6 +2,7 @@
 use crate::{bundle_error, BuildError, BuildMode};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// Explicit public configuration embedded in the bundle. Never supply secrets.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -29,21 +30,21 @@ impl PublicEnv {
     }
 
     /// Count settings used by a second entry without bundling it into this one.
-    pub fn include_reads(&mut self, app: &std::path::Path, entry: &str) -> Result<(), BuildError> {
+    pub fn include_reads(&mut self, app: &Path, entry: &str) -> Result<(), BuildError> {
         if !self.settings.is_empty() && app.join(entry).is_file() {
-            let mut roots = crate::snapshot::PackageRoots::default();
-            let other = crate::snapshot::stage(app, entry, None, Some(&mut roots), None)?;
-            self.contract_reads.extend(other.work.env_reads);
+            let reads = entry_reads(app, entry)?;
+            self.contract_reads.extend(reads);
         }
         Ok(())
     }
 
     pub(super) fn declarations<'a>(
         &self,
+        app: &Path,
         reads: &BTreeSet<String>,
         types: &'a str,
     ) -> Result<Cow<'a, str>, BuildError> {
-        check_settings(&self.settings, reads, |key| {
+        check_settings(app, &self.settings, reads, |key| {
             self.contract_reads.contains(key)
         })?;
         let mut types = Cow::Borrowed(types);
@@ -103,6 +104,12 @@ impl PublicEnv {
     }
 }
 
+fn entry_reads(app: &Path, entry: &str) -> Result<BTreeSet<String>, BuildError> {
+    let mut roots = crate::snapshot::PackageRoots::default();
+    let staged = crate::snapshot::stage(app, entry, None, Some(&mut roots), None)?;
+    Ok(staged.work.env_reads)
+}
+
 /// Replace only environment property reads, preserving `typeof process` probes.
 pub fn define_args(mode: BuildMode, public_env: &PublicEnv) -> Vec<String> {
     let mode = match mode {
@@ -132,6 +139,7 @@ pub(super) fn declare_settings(types: &mut String, settings: &BTreeMap<String, O
 }
 
 pub(super) fn check_settings(
+    app: &Path,
     settings: &BTreeMap<String, Option<String>>,
     reads: &BTreeSet<String>,
     contract_read: impl Fn(&str) -> bool,
@@ -144,10 +152,17 @@ pub(super) fn check_settings(
     if let Some(key) = reads.iter().find(|key| !settings.contains_key(*key)) {
         return Err(bundle_error(format!("Declare {key} in app.json env")));
     }
-    if let Some(key) = settings
+    let mut unread = settings
         .keys()
-        .find(|key| !reads.contains(*key) && !contract_read(key))
-    {
+        .filter(|key| !reads.contains(*key) && !contract_read(key))
+        .peekable();
+    // Every host builds from one app.json, and only the iPhone build has the watch entry.
+    let watch = if unread.peek().is_some() && app.join("watchos.ts").is_file() {
+        entry_reads(app, "watchos.ts")?
+    } else {
+        BTreeSet::new()
+    };
+    if let Some(key) = unread.find(|key| !watch.contains(*key)) {
         return Err(bundle_error(format!(
             "Remove unused {key} from app.json env"
         )));
