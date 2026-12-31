@@ -128,7 +128,7 @@ pub(super) fn parse_core_gesture_commit(
     parse_commit(kind, value, edge, names, false, |_| Vec::new())
 }
 
-const ANDROID_FACTS: bool = cfg!(all(exact_android_canvas, exact_event_facts));
+const ANDROID_FACTS: bool = cfg!(all(exact_android_canvas, exact_android_pointer_facts));
 
 struct PointerFacts {
     hit: Option<[f64; 2]>,
@@ -702,7 +702,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let node = facts.holder.unwrap_or(target.node);
             let inner = || {
                 // Only a down, move and end together capture a drag.
-                #[cfg(all(exact_native, exact_android_canvas, exact_event_facts))]
+                #[cfg(all(exact_native, exact_android_canvas, exact_android_pointer_facts))]
                 if facts.crossed
                     && self
                         .view
@@ -711,9 +711,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .row::<exact_scene::PointerTarget>(node)
                         .is_some_and(|(row, _)| row.down & row.motion & row.up != 0)
                 {
-                    return Self::event_target(&self.view, session, node, None);
+                    return Self::event_target::<false>(&self.view, session, node, None);
                 }
-                Self::event_target(&self.view, session, node, facts.hit)
+                Self::event_target::<ANDROID_FACTS>(&self.view, session, node, facts.hit)
             };
             return self
                 .plan

@@ -637,6 +637,12 @@ fn pointer_measurements_are_optional_even_in_a_pointer_app() {
             selected
         );
         assert_eq!(
+            features
+                .link_flags
+                .contains(&"--cfg=exact_android_pointer_facts"),
+            selected
+        );
+        assert_eq!(
             sources.contains(&root.join("press/PointerFacts.kt")),
             selected
         );

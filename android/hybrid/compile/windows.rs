@@ -150,6 +150,7 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
+        flags.extend(pointer_facts.then_some("--cfg=exact_android_pointer_facts"));
         flags.extend((event_facts || pointer_facts).then_some("--cfg=exact_event_facts"));
         flags.extend(link::plan_uses_resize(plan).then_some("--cfg=exact_geometry_observers"));
         flags.extend(link::plan_uses_set_range_text(plan).then_some("--cfg=exact_set_range_text"));

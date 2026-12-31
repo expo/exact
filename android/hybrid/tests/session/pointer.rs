@@ -346,7 +346,7 @@ fn hover_leave_reaches_only_a_mounted_handler() {
 
 #[cfg(all(
     exact_android_canvas,
-    exact_event_facts,
+    exact_android_pointer_facts,
     exact_context_events,
     exact_pointer_events
 ))]
@@ -449,4 +449,70 @@ fn pen_secondary_button_opens_a_menu_without_optional_fields() {
     let pad = app.node("pad");
     assert!(app.send(pad, NativeEvent::Contextmenu, "10,10,10,10,0,2,32"));
     assert_eq!(app.text("log"), "pen 2");
+}
+
+#[cfg(all(exact_android_canvas, exact_pointer_events, exact_event_facts))]
+#[test]
+fn pointer_suffix_requires_pointer_facts() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action drag(e: PointerEvent):
+    log = e.pointerType
+  action key(key: string, e: KeyboardEvent):
+    log = e.target
+  view:
+    column keydown=key:
+      box testId="pad" width=160 height=80 pointerdown=drag
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    assert_eq!(
+        app.send(pad, DOWN, "1,1,1,1,0.5,1,16|6,9,0,0"),
+        cfg!(exact_android_pointer_facts)
+    );
+}
+
+#[cfg(all(
+    exact_android_canvas,
+    exact_pointer_events,
+    exact_android_pointer_facts
+))]
+#[test]
+fn before_capture_the_mouse_hits_visible_boxes() {
+    let plan = contract::compile(r#"component App:
+  state log = ""
+  action drag(e: PointerEvent):
+    log = e.target
+  view:
+    column:
+      row:
+        box id="card" testId="pad" width=160 height=80 pointerdown=drag pointermove=drag pointerup=drag:
+          box width=60 height=40 border-radius=20 overflow="hidden":
+            box id="child" width=60 height=40
+        box id="next" width=60 height=80
+      text log testId="log"
+"#).unwrap();
+    let mut app = App::boot(&plan);
+    let pad = app.node("pad");
+    let mut hits = Vec::new();
+    for (kind, x) in [
+        (DOWN, 1),
+        (UP, 1),
+        (DOWN, 20),
+        (UP, 20),
+        (DOWN, 159),
+        (MOVE, 161),
+    ] {
+        assert!(app.send(
+            pad,
+            kind,
+            &format!("{x},1,{x},1,0,{},0", u8::from(kind != UP))
+        ));
+        hits.push(app.text("log"));
+    }
+    assert_eq!(hits, ["card", "card", "child", "child", "card", "next"]);
 }
