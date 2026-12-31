@@ -961,7 +961,12 @@ extension MacTextBox {
     swift_sources!(swift; selected.scroll && selected.scroll_positions => [
         include_str!("../../../apple/swift/ScrollPositionAxes.swift"),
         include_str!("../swift/MacDeferredWrites.swift"),
-        include_str!("../swift/ScrollPositions.swift")
+        include_str!("../swift/ScrollPositions.swift"),
+        if selected.smooth_positions {
+            include_str!("../swift/SmoothPosition.swift")
+        } else {
+            "@MainActor func movePosition(_ scroll: SceneScrollView, _ point: CGPoint, _: Bool) { scroll.moveClip(to: point) }\n"
+        }
     ] else r#"struct MacDeferredWrites {
   @inline(__always) func remove(_ view: NSView) {}
   @inline(__always) func resume(_ view: NSView) {}

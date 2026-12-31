@@ -552,7 +552,7 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
             own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-            let photos = reload || listener.contains(r#"? "image/*""#);
+            let photos = reload || listener.contains(r#""image/*""#);
             let folders = reload || listener.contains("webkitdirectory");
             for (flag, source, expected) in [
                 ("exact_file_photos", "FilePhotos.swift", photos),

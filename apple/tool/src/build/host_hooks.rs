@@ -135,6 +135,7 @@ impl SwiftHooks {
             ];
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
+                swift(self.shortcut_only, include_str!("../../../keyboard/ShortcutOnly.swift"), ""),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 swift(self.find_button, include_str!("../../../keyboard/FindButton.swift"), ""),
                 swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
@@ -149,7 +150,12 @@ impl SwiftHooks {
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
                 " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
-                swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
+                match (self.shortcut_only, self.selection_actions) {
+                    (true, true) => "scene.isShortcutOnly(id) || scene.isMenuOnly(id)",
+                    (true, false) => "scene.isShortcutOnly(id)",
+                    (false, true) => "scene.isMenuOnly(id)",
+                    (false, false) => "false",
+                },
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
                 swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
@@ -235,6 +241,7 @@ impl SwiftHooks {
         let record = swift(keeps, "exact_session_keep_turns(session)", "");
         writeln!(out, "@inline(__always) func keepTurnRecords(_ session: UnsafeMutableRawPointer) {{ {record} }}").unwrap();
         out.when(self.typography, "@MainActor @inline(__always) func clearAttributedForTypography(_ view: SessionView, _ label: UILabel) { view.clearAttributedWithoutKernScan(label) }\n");
+        out.when(self.typography && self.button, "@inline(__always) func titleWhiteSpace(_ style: ExactSceneTextStyle) -> UInt32 { style.whitespace }\n");
         out.when(self.typography && self.row_recycle, "@MainActor @inline(__always) func resetRecycledLabel(_ view: SessionView, _ child: UIView) { view.resetRecycledTypography(child) }\n");
         if self.typography && (self.button || self.field || self.select_control) {
             // A native control draws its own title; a label it holds draws nothing.

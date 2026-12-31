@@ -389,6 +389,7 @@ const STANDARD: &[&str] = &[
     "appearance none on a radiogroup",
     "appearance none on a list",
     "a color input and a select in showPicker, and showPicker from a key",
+    "web pages that ask the app before each step",
 ];
 
 struct Report<'a> {
