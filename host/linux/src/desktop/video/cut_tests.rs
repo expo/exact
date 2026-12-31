@@ -106,19 +106,6 @@ fn seeded_a_move_in_a_list_goes_to_a_second_of_the_file() {
     });
     window.until("the first cut", |w| w.frames.last().unwrap().1 == 30);
 
-    // A list that opens behind its last cut stands at the end, and Play starts it again.
-    let mut window = Window::open(paused(list, Some(5.)));
-    window.until("frame 104", |w| {
-        w.frames.len() == 1 && w.heard(Timeupdate) > 0
-    });
-    assert_eq!(window.frames[0].1, 104);
-    assert_eq!(window.events.last(), Some(&(Timeupdate, Some(3.5))));
-    window.player.follow(VideoFacts {
-        time: Some(5.),
-        ..cuts(list)
-    });
-    window.until("the first cut", |w| w.frames.last().unwrap().1 == 30);
-
     // A move while the list plays leaves out what lies between and tells no end for it.
     let mut window = Window::open(cuts("0:1,1.5:2,3:4"));
     window.past(5);
@@ -126,6 +113,33 @@ fn seeded_a_move_in_a_list_goes_to_a_second_of_the_file() {
     window.until("the end", |w| w.heard(Pause) > 0 && w.heard(Ended) > 0);
     assert_eq!(window.runs().last(), Some(&(105, 119)));
     assert_eq!(ends(&window), [4.]);
+}
+
+#[test]
+fn seeded_opening_at_or_past_the_last_cut_holds_the_last_frame() {
+    let list = "1:2,3:3.5";
+    for (stopped, time) in [(true, Some(5.)), (false, Some(3.5)), (false, Some(3.75))] {
+        let mut window = Window::open(VideoFacts {
+            paused: stopped,
+            time,
+            ..cuts(list)
+        });
+        window.until("the last frame and its time", |w| {
+            !w.frames.is_empty() && w.heard(Timeupdate) > 0
+        });
+        assert_eq!(window.runs(), [(104, 104)]);
+        assert_eq!(
+            window.events,
+            [(Durationchange, Some(4.)), (Timeupdate, Some(3.5))]
+        );
+        window.player.follow(paused(list, time));
+        window.player.follow(VideoFacts { time, ..cuts(list) });
+        window.until("play from the first cut", |w| {
+            w.heard(Playing) > 0 && w.frames.len() > 1
+        });
+        assert_eq!(window.story(), [Play, Playing]);
+        assert_eq!(window.runs()[1].0, 30);
+    }
 }
 
 #[test]
@@ -158,7 +172,7 @@ fn seeded_a_list_that_the_player_cannot_use_sends_an_error() {
         window.until(&format!("error for {list:?}"), |w| w.heard(Error) > 0);
         while window.next(Duration::from_millis(100)) {}
         assert!(window.frames.is_empty(), "{list:?}");
-        assert_eq!(window.story(), [Error], "{list:?}");
+        assert_eq!(window.events, [(Error, None)], "{list:?}");
     }
 }
 
@@ -256,17 +270,22 @@ fn sounds_through(encoder: &str) {
 fn seeded_a_cut_with_sound_alone_ends_too() {
     gst::init().unwrap();
     let (_folder, file) = with_tone("audio/x-raw,format=S16LE", 7);
-    let (sink, heard) = microphone();
-    let mut guide = Guide::default();
-    guide.sound = Some(sink);
-    let facts = cuts("3.5:3.8,4.5:6,6.2:6.5");
-    let mut window = Window::guided(&file, guide, facts, |_, _| false);
-    window.until("the last end", |w| w.heard(Pause) > 0 && w.heard(Ended) > 2);
-    assert_eq!(ends(&window), [3.8, 6., 6.5]);
-    let heard = heard.lock().unwrap();
-    let waves: usize = heard.iter().map(|piece| piece.1.len()).sum();
-    let seconds = waves as f64 / 48_000.;
-    assert!((2.05..2.15).contains(&seconds), "{seconds}");
+    for (list, expected, duration) in [
+        ("3.5:3.8,4.5:6,6.2:6.5", [3.8, 6., 6.5], 2.1),
+        ("3.5:3.8,4.5:5.5,5.5:6.5", [3.8, 5.5, 6.5], 2.3),
+    ] {
+        let (sink, heard) = microphone();
+        let mut guide = Guide::default();
+        guide.sound = Some(sink);
+        let facts = cuts(list);
+        let mut window = Window::guided(&file, guide, facts, |_, _| false);
+        window.until("the last end", |w| w.heard(Pause) > 0 && w.heard(Ended) > 2);
+        assert_eq!(ends(&window), expected);
+        let heard = heard.lock().unwrap();
+        let waves: usize = heard.iter().map(|piece| piece.1.len()).sum();
+        let seconds = waves as f64 / 48_000.;
+        assert!((seconds - duration).abs() < 0.05, "{list}: {seconds}");
+    }
 }
 
 #[cfg(all(feature = "reads", feature = "context-menus"))]

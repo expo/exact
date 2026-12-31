@@ -156,13 +156,19 @@ impl Span {
     }
 }
 
+/// Keep the rounded seek inside the cut even when it lasts less than a millisecond.
+fn segment_bounds(start: f64, end: f64) -> (f64, f64) {
+    let inset = ROUNDING.min((end - start) / 4.);
+    (start + inset, end - inset)
+}
+
 /// The parts of `list`, which has the form `1:5,7:10`, if they are in order and in the file.
 fn cuts(list: &str, length: f64) -> Option<Vec<Span>> {
     let mut last = 0.;
     let cut = |pair: &str| {
         let (start, end) = pair.split_once(':')?;
-        let (start, end) = (start.parse().ok()?, end.parse().ok()?);
-        let ordered = start >= last && end > start;
+        let (start, end): (f64, f64) = (start.parse().ok()?, end.parse().ok()?);
+        let ordered = start >= last && end.is_finite() && end > start;
         let fits = ordered && start < length && end <= length + ROUNDING;
         last = end;
         fits.then(|| Span::of([start, end], length))
@@ -393,7 +399,11 @@ impl Run {
         if at != self.still.0 {
             self.still = (at, Instant::now());
         }
-        self.still.1.elapsed() > STILL
+        // The demuxer can already have finished later cuts while this one still plays.
+        let elapsed = self.still.1.elapsed();
+        elapsed > STILL
+            && (self.cuts.is_empty()
+                || elapsed.as_secs_f64() * self.facts.rate >= self.span.end - at)
     }
 
     /// Keeps the first segment back, because the app wants another part while the video opens.
@@ -422,9 +432,6 @@ impl Run {
                 let length = self.pipe.query_duration::<gst::ClockTime>();
                 let length = length.map_or(f64::INFINITY, seconds);
                 self.length = Some(length);
-                if length.is_finite() {
-                    self.say(EventKind::Durationchange, Some(length));
-                }
                 self.span = Span::of(self.facts.part, length);
                 if let Some(list) = &self.facts.cuts {
                     let Some(cuts) = cuts(list, length) else {
@@ -433,6 +440,9 @@ impl Run {
                     };
                     self.cuts = cuts;
                     self.span = self.cuts[0];
+                }
+                if length.is_finite() {
+                    self.say(EventKind::Durationchange, Some(length));
                 }
                 let time = self.early.take().or(self.facts.time);
                 if let Some(second) = time {
@@ -447,8 +457,9 @@ impl Run {
                     Some(first) => (self.seek, self.arrived) = (Some(first), true),
                     None => self.jump(self.within(time.unwrap_or(self.span.start))),
                 }
-                self.rests = self.facts.paused && time.is_some_and(|time| time >= self.span.end);
-                if !self.facts.paused {
+                self.rests = (self.facts.paused || !self.cuts.is_empty())
+                    && time.is_some_and(|time| time >= self.span.end);
+                if !self.facts.paused && !self.rests {
                     self.play();
                 }
             }
@@ -680,6 +691,7 @@ impl Run {
             self.tell(self.span.end);
             self.say(EventKind::Ended, None);
             (self.span, self.next) = (next, None);
+            self.still = (next.start, Instant::now());
         }
     }
 
@@ -712,18 +724,15 @@ impl Run {
     }
 
     fn segment(&self, flags: gst::SeekFlags, start: f64, end: f64) -> gst::Event {
+        let (start, end) = segment_bounds(start, end);
         let time = |second: f64| gst::ClockTime::from_nseconds((second * 1e9) as u64);
         // An open end would keep the one of the segment before.
-        let stop = match end.is_finite() {
-            // A segment has a length, however short its part is.
-            true => Some(time((end - ROUNDING).max(start + 3. * ROUNDING))),
-            false => gst::ClockTime::NONE,
-        };
+        let stop = end.is_finite().then(|| time(end));
         gst::event::Seek::new(
             self.facts.rate,
             flags | gst::SeekFlags::ACCURATE,
             gst::SeekType::Set,
-            time(start + ROUNDING),
+            time(start),
             gst::SeekType::Set,
             stop,
         )
@@ -817,4 +826,47 @@ pub(super) fn picture(sample: gst::Sample, opens: bool) -> Option<Picture> {
         rgbx: glib::Bytes::from_owned(Plane(frame)),
         opens,
     })
+}
+
+#[test]
+fn seeded_cuts_need_a_finite_end_even_before_the_duration_is_known() {
+    assert!(cuts("0:inf", f64::INFINITY).is_none());
+}
+
+#[test]
+fn seeded_a_short_segment_stays_inside_its_cut() {
+    for start in [3.999, 3.9999] {
+        let (from, to) = segment_bounds(start, 4.);
+        assert!(start <= from && from < to && to <= 4., "{from}..{to}");
+    }
+}
+
+#[test]
+fn seeded_a_decoder_stall_does_not_end_a_cut_early() {
+    use super::tests::{part, NUMBERS};
+
+    let facts = VideoFacts {
+        cuts: Some("0:1.5,1.5:2.5".into()),
+        paused: true,
+        ..part(0., f64::INFINITY)
+    };
+    let (tx, rx) = channel();
+    let uri = glib::filename_to_uri(NUMBERS, None).unwrap();
+    let mut run = Run::open(&uri, Guide::default(), facts, tx, Arc::new(|_| {})).unwrap();
+    while !run.arrived {
+        run.hear(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+    }
+    // Keep the pipeline at preroll while the player waits for its next picture.
+    run.plays = true;
+    let next = Seqnum::next();
+    run.queued.push_back((next, run.cuts[1]));
+    run.done = Some(next);
+    run.still = (run.position(), Instant::now() - STILL);
+    run.step();
+    assert_eq!(run.span, run.cuts[0]);
+
+    // The first cut ends where the second starts. Its wait belongs to it alone.
+    run.still = (run.span.end, Instant::now() - PICTURE);
+    run.reach();
+    assert!(!run.stands());
 }
