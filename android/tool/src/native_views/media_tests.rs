@@ -1,6 +1,4 @@
-use super::{
-    activity_types, android_plan, compile_generated_calls, run_staged, stage_package, tools,
-};
+use super::{activity_types, android_plan, run_staged, stage_package};
 use std::path::{Path, PathBuf};
 
 fn tests() -> PathBuf {
@@ -59,6 +57,8 @@ fn only_an_app_that_records_video_links_the_camera() {
         assert!(calls.contains(part), "{part}\n{calls}");
     }
     assert!(read("MovieTake.kt").contains("camera2"));
+    assert!(!read("MovieRecorder.kt").is_empty());
+    assert!(read("MutingRecorder.kt").is_empty());
     for file in ["MovieTake.kt", "VideoProvider.kt", "calls.kt"] {
         let source = read(file);
         for shared in ["PreviewLease", "borrow", "sharedSession"] {
@@ -79,10 +79,13 @@ fn only_an_app_that_records_video_links_the_camera() {
 
     // One app records both. Each call goes to its own recorder, and a type is declared once.
     let both = records_both(dir.path());
+    add_mute(&both);
     let read = stage(&both, "both-out");
+    assert!(read("MovieRecorder.kt").is_empty());
+    assert!(!read("MutingRecorder.kt").is_empty());
     let calls = read("calls.kt");
     for part in [
-        r#"if (operation.endsWith("VideoRecording")) camera.invokeExact("#,
+        r#"if (operation == "startVideoRecording" || operation == "stopVideoRecording" || operation == "setVideoRecordingMuted") camera.invokeExact("#,
         "else recorder.invokeExact(",
         r#"if (operation == "startAudioRecording") camera.busy"#,
         r#"startAudioRecording" -> setOf("android.permission.RECORD_AUDIO")"#,
@@ -101,6 +104,25 @@ fn only_an_app_that_records_video_links_the_camera() {
         let error = crate::native_views::check_manifests(&plan, &both, 29).unwrap_err();
         assert!(error.contains("Explain android.permission."), "{error}");
     }
+}
+
+fn add_mute(app: &Path) {
+    let file = app.join("app.contract");
+    let source = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace(
+            "startVideoRecording,",
+            "setVideoRecordingMuted, startVideoRecording,",
+        )
+        .replace(
+            "  action finish:",
+            "  action mute:\n    setVideoRecordingMuted(muted=true)\n  action finish:",
+        )
+        .replace(
+            "press=begin",
+            "press=begin\n      button \"Mute\" press=mute",
+        );
+    std::fs::write(file, source).unwrap();
 }
 
 fn add_counter(app: &Path) {
@@ -179,17 +201,9 @@ fn a_movie_through_generated_calls() {
         .replace("press=begin", "press=begin\n      button \"Arm\" press=arm\n      button \"Detach\" press=detach");
     std::fs::write(source, preview).unwrap();
     stage_package(&app, &staged);
-    // The doubles of the test take the place of these classes of the SDK.
-    let jdk = tools::Jdk::resolve(&["java"]);
-    let output = compile_generated_calls(&jdk, &staged, &[activity_types(dir.path())])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        tools::diagnostic(&output.stderr)
-    );
-    std::fs::remove_dir_all(dir.path().join("classes")).unwrap();
+    add_mute(&app);
+    let muted = dir.path().join("muted");
+    stage_package(&app, &muted);
     let doubles = [
         tests().join("android-video"),
         tests().join("android-still/Views.kt"),
@@ -198,8 +212,17 @@ fn a_movie_through_generated_calls() {
         tests().join("android-still/Factory.kt"),
         tests().join("android-still/Reader.kt"),
         tests().join("../../barcode-scanner/tests/android/Json.kt"),
-        dir.path().join("Host.kt"),
+        activity_types(dir.path()),
     ];
+    let mut codecs = doubles.to_vec();
+    codecs.push(tests().join("clip/MovieSoundTest.kt"));
+    codecs.push(tests().join("clip/Codecs.kt"));
+    run_staged(
+        &muted,
+        "exact.modules.exact_media.MovieSoundTestKt",
+        &codecs,
+    );
+    std::fs::remove_dir_all(dir.path().join("classes")).unwrap();
     run_staged(&staged, "exact.modules.exact_media.VideoTestKt", &doubles);
 }
 

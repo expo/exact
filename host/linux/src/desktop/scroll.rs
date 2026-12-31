@@ -5,6 +5,9 @@ pub(super) use crate::snap::{stops, Stops};
 #[path = "scroll/action_tests.rs"]
 mod action_tests;
 #[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/end_tests.rs"]
+mod end_tests;
+#[cfg(all(test, feature = "context-menus"))]
 #[path = "scroll/fixed_tests.rs"]
 mod fixed_tests;
 #[cfg(all(test, feature = "context-menus"))]
@@ -182,6 +185,10 @@ struct Rows {
     across: Cell<bool>,
     /// How far the control layer is moved along that axis.
     shift: Cell<i32>,
+    /// The list has gone to the end that it opens at.
+    opened: Cell<bool>,
+    /// Where the content of the last frame ended. GTK has yet to measure the first one.
+    end: Cell<Option<f64>>,
     pins: RefCell<Vec<Pin>>,
 }
 
@@ -452,6 +459,33 @@ impl Scroll {
         self.rows.pins.borrow_mut().push(pin);
     }
 
+    /// Where the axis goes with content that ends at `end`, or none if it stays. Its values count
+    /// from the left, so leftward content ends at 0. A list follows its end only when that or its
+    /// rows moved (`shifted`). Any other frame would stop a scroll that has just left the end.
+    fn next_end(
+        &self,
+        port: &worker::Port,
+        axis: &Adjustment,
+        end: f64,
+        shifted: bool,
+    ) -> Option<f64> {
+        let old = self.rows.end.replace(Some(end));
+        let opens = port.end.opens
+            && match port.rows {
+                Some(_) => !self.rows.opened.replace(true),
+                None => old.unwrap_or(0.) <= 0. && end > 0.,
+            };
+        let follows = port.end.follows
+            && (shifted || old != Some(end))
+            && old.is_some_and(|old| old - axis.value() < 1.);
+        let end = if port.across && port.leftward {
+            0.
+        } else {
+            end
+        };
+        (opens || follows).then_some(end)
+    }
+
     pub fn apply(&self, port: &worker::Port) {
         self.rows.pins.borrow_mut().clear();
         let policy = if port.hide_bars {
@@ -480,11 +514,22 @@ impl Scroll {
         } else {
             (self.window.vadjustment(), port.extent.1)
         };
+        let page = f64::from(port.end.page);
         self.rows.local.set(false);
         self.rows.joins_press.set(port.joins_press);
         let next = port.rows.as_deref().copied();
         let old = self.rows.bounds.replace(next);
-        if let Some(start) = crate::host::scroll::corrected_top(
+        let shifted = old.map(|rows| rows.shift) != next.map(|rows| rows.shift);
+        let end = (f64::from(extent) - page).max(0.);
+        let end = self.next_end(port, &axis, end, shifted);
+        if let Some(end) = end {
+            if let Some(view) = self.window.child().and_downcast::<Viewport>() {
+                stop_kinetic(&view);
+            }
+            let upper = f64::from(extent).max(page);
+            let steps = [axis.step_increment(), axis.page_increment()];
+            axis.configure(end, axis.lower(), upper, steps[0], steps[1], page);
+        } else if let Some(start) = crate::host::scroll::corrected_top(
             old.map(|rows| rows.shift),
             next.map(|rows| rows.shift),
             axis.value(),

@@ -710,6 +710,33 @@ component App:
           text(`Row ${r}`)
 ```
 
+On a page with a list, read a changing value only where you show it. Here the clock reads `ticks` above the grouped list. On each tick the engine updates that text and skips the bindings of all 240 rows. If each row shows the time too, each row needs an update.
+
+```contract
+routes nav:
+  home "/"
+  notfound render=build
+
+component App:
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+  task clock when true key=ticks:
+    after(1000, tick)
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column position="absolute" inset=0:
+          text `Updated ${ticks}s ago` testId="clock"
+          list height=400 listStyle="inset-grouped":
+            for g in range(40) key=g:
+              section:
+                header:
+                  text `Group ${g}`
+                for r in range(6) key=r:
+                  text `Item ${r}` testId=`item-${g}-${r}`
+```
+
 ## Components, providers and slots
 
 A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent. Give it the default `noop` if a use can leave it out.
