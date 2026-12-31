@@ -357,6 +357,7 @@ const STANDARD: &[&str] = &[
     "what a transformed box holds",
     "inputmode on a surface",
     "scrollMetrics",
+    "setMode",
     "transitions",
     "keyframes",
     "headers on a page GET",
@@ -368,17 +369,17 @@ const STANDARD: &[&str] = &[
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
-pub(crate) fn digest(_runner: Runner, decorations: bool) -> String {
+pub(crate) fn digest(runner: Runner, decorations: bool) -> String {
+    runner_digest(runner, STANDARD, decorations)
+}
+
+fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> String {
+    let fields = if decorations { "field decorations" } else { "" };
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}{fields}");
     #[cfg(feature = "video")]
     let lists = if _runner == Runner::Video {
         format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
-    } else {
-        lists
-    };
-    let lists = if decorations {
-        format!("{lists}field decorations")
     } else {
         lists
     };
@@ -606,10 +607,8 @@ impl Report<'_> {
                         self.controls |= !["button", "submit"].contains(&name);
                         if kind == NodeType::TextInput
                             && !matches!(name, "text" | "search" | "email" | "url" | "tel")
-                            && node
-                                .bindings
-                                .iter()
-                                .any(|id| self.plan.binding(id).is_prop(PropId::Decorations))
+                            && exact_core_plan::node_bindings(self.plan, node)
+                                .any(|b| b.is_prop(PropId::Decorations))
                         {
                             self.refuse(format!("Windows cannot draw `decorations` on a `{name}` input. Remove `decorations` or use a plain `textarea`."), Some(site));
                         }
@@ -1490,5 +1489,17 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let sites = found.into_iter().map(|(_, at)| at).collect();
             Err(vec![Refusal { message, sites }])
         }
+    }
+}
+
+#[test]
+fn runners_that_refuse_set_mode_have_a_different_protocol() {
+    let mut earlier = STANDARD.to_vec();
+    earlier.retain(|&rule| rule != "setMode");
+    for runner in [Runner::Plain, Runner::Standard] {
+        assert_ne!(
+            digest(runner, false),
+            runner_digest(runner, &earlier, false)
+        );
     }
 }

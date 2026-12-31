@@ -31,6 +31,12 @@ pub(super) fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Opt
     ])
     .then_some(())?;
     let item = scope.item(plan, depth)?;
+    // A presenter stays inert when its tab goes away, but its dialog must close.
+    if split::stacked_sheets(plan) {
+        return Some(format!(
+            "({item}[0]===routeTop()[0]?2:+routeSheetBelow({item}[0]))"
+        ));
+    }
     Some(format!("({item}[0]===routeTop()[0])"))
 }
 

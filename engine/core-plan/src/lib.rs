@@ -45,10 +45,10 @@ pub use code::bubbling_keys;
 #[cfg(not(exact_core_no_std))]
 pub use code::declares_text_export;
 pub use code::{
-    active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
-    closed_string_words, closed_values, closed_words, display_toggles, external_slot,
-    fixed_template, has_press_action, literal_numbers, literal_values, optional_displays,
-    plain_list_border, result_has, result_literals, written_results,
+    active_press_cue, any_word, binding_closed_values, binding_closed_values_with,
+    binding_literal_value, closed_string_words, closed_values, closed_words, display_toggles,
+    external_slot, fixed_template, has_press_action, literal_numbers, literal_values,
+    optional_displays, plain_list_border, result_has, result_literals, written_results,
 };
 mod computed;
 pub mod paint;
@@ -78,7 +78,7 @@ pub mod modes;
 pub use field::style_refusal;
 pub mod live_time;
 mod panels;
-pub use panels::{native_bar, tabs};
+pub use panels::{native_bar, tabs, visit_native_tab_bars};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextMethod {
@@ -875,8 +875,10 @@ impl Links {
         let appkit = host == AdmissionHost::AppKit;
         let uikit = native_tables::uikit_scene(host, self.style_column);
         let apple = appkit || uikit;
+        let windows_surfaces =
+            self.windows_display() && self.property_mask & links::SURFACE_ERRORS != 0;
         let capture = support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas)
-            || self.windows_display() && self.property_mask & links::SURFACE_ERRORS != 0;
+            || windows_surfaces;
         let canvas_styles = apple || preview || host == AdmissionHost::AndroidCanvas;
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
@@ -1027,6 +1029,7 @@ impl Links {
             if key == "table.surface_colors" {
                 return metadata(
                     authored
+                        || windows_surfaces
                         || apple
                         || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk),
                 );

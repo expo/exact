@@ -46,7 +46,8 @@ pub(super) fn compile_loaded_once(
             .tests
             .iter()
             .filter(|test| test.hosts.is_empty() || test.hosts.iter().any(|h| h == host))
-            .flat_map(|test| &test.steps);
+            .flat_map(|test| &test.steps)
+            .flat_map(|step| step.flat_on(host));
         if let Some(step) =
             steps.find(|s| matches!(s, contract_syntax::Step::ScreenshotRegion { .. }))
         {

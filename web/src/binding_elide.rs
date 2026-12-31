@@ -59,6 +59,13 @@ fn scalar_leaf(plan: &Plan, code: Code, cached_condition: bool) -> Option<()> {
         use Opcode as Op;
         let literal = |op| matches!(op, Op::Bool | Op::Number | Op::Str | Op::None);
         let (end, body) = ops[1..].split_last()?;
+        // Formatting a cached boolean depends only on that flag.
+        if matches!(body, [call] if call.op == Op::Call
+            && call.args[0] == Stdlib::ToString as u64 && end.op == Op::Return
+            && plan.type_(plan.derives[ops[0].args[0] as usize].ty).kind == TypeKind::Bool)
+        {
+            return Some(());
+        }
         let choice = match body {
             // An inlined function can bind its argument to a local.
             [bind, read, inner @ .., drop]

@@ -47,6 +47,11 @@ impl Held {
         }
     }
 
+    /// Shift, Control, Alt and Meta, as the engine takes them.
+    pub(crate) fn modifiers(self) -> [bool; 4] {
+        [self.shift, self.control, self.alt, self.meta]
+    }
+
     /// No modifier but Shift, which types a key's other character.
     pub fn types(self) -> bool {
         !(self.control || self.alt || self.meta)

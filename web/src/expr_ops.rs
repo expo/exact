@@ -263,16 +263,29 @@ pub(super) fn lower_ops(
                     let empty = item.empty || filter && body.value == Some(Value::Bool(false));
                     locals.truncate(at);
                     stack = caller;
-                    let result = if !scope.page
+                    let simple = !scope.page
                         && statements.len() == start
-                        && !(ordered && call.starts_with("$range("))
-                    {
-                        format!("{call}(a{at},a{})=>{})", at + 1, body.js)
+                        && !(ordered && call.starts_with("$range("));
+                    let value = if simple {
+                        body.js
                     } else {
                         let effects = statements.split_off(start);
-                        let callback =
-                            format!("(a{at},a{})=>{{{effects}return {};}}", at + 1, body.js);
-                        let call = format!("{call}{callback})");
+                        format!("{{{effects}return {};}}", body.js)
+                    };
+                    let mut callback = format!("(a{at},a{})=>{value}", at + 1);
+                    if action && callbacks.is_empty() && !callback_reads.is_empty() {
+                        // The outer scan owns these locals. Keep them inside its
+                        // branch so repeated branches can still share a function.
+                        let names = std::mem::take(&mut callback_reads)
+                            .into_iter()
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        callback = format!("(({names})=>{callback})()");
+                    }
+                    let call = format!("{call}{callback})");
+                    let result = if simple {
+                        call
+                    } else {
                         // An effectful callback runs once even if its result is discarded.
                         let result = format!("callback{}", i.pc);
                         statements.push_str(&format!("var {result}={call};"));
@@ -313,6 +326,13 @@ pub(super) fn lower_ops(
         let unlowered = || format!("resource {:?} lowering", i.op);
         let frame = scope.frame(i.args[0]);
         let is_option = |ty| plan.type_(ty).kind == TypeKind::Option;
+        let in_derive_callback = scope.pending_derives.is_some() && !callbacks.is_empty();
+        let index_list = |ty| {
+            in_derive_callback
+                && !counted
+                && !plan.facts.development
+                && plan.type_(ty).kind == TypeKind::List
+        };
         let next = (|| -> Checked<Option<Entry>> {
             let length =
                 crate::derive::length_input(plan, &ops[at..], callbacks.last().map(|c| c.0));
@@ -476,6 +496,24 @@ pub(super) fn lower_ops(
                         remaining.next();
                         return Ok(Some(count));
                     }
+                    if !plan.facts.development && !scope.page && !scope.inherits_steps {
+                        if let Some((end, mut hit)) = printer::indexed_search(
+                            plan,
+                            ops,
+                            at,
+                            locals.len(),
+                            &source,
+                            counted,
+                            &mut callback_reads,
+                        ) {
+                            if counted {
+                                *traps = true;
+                                save(&mut hit, &mut statements);
+                            }
+                            while remaining.next_if(|(_, i)| i.pc <= end).is_some() {}
+                            return Ok(Some(hit));
+                        }
+                    }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
                     let call = if scope.page {
@@ -533,7 +571,12 @@ pub(super) fn lower_ops(
                     Some(entry("nav".into(), false))
                 }
                 Opcode::LoadSlot => {
-                    Some(printer::load_slot(plan, scope, code, id, format_numbers)?)
+                    let mut value = printer::load_slot(plan, scope, code, id, format_numbers)?;
+                    let slot = &plan.slots[id as usize];
+                    if slot.owner.is_none() && index_list(slot.ty) {
+                        value.callback_list = Some(('s', id));
+                    }
+                    Some(value)
                 }
                 Opcode::LoadDerive
                     if scope.visit.is_some() && plan.derives[id as usize].owner.is_some() =>
@@ -570,13 +613,23 @@ pub(super) fn lower_ops(
                     // A callback changes its arguments but keeps the enclosing
                     // row. Read lazily so an empty list or skipped branch cannot
                     // refuse. Development charges each read of a row's list steps.
-                    if scope.pending_derives.is_some()
+                    let action_root = action
                         && !callbacks.is_empty()
-                        && (d.owner.is_none() || !plan.facts.development)
-                        && !option
+                        && !plan.facts.development
+                        && !scope.page
+                        && d.owner.is_none();
+                    let derive_read =
+                        in_derive_callback && (d.owner.is_none() || !plan.facts.development);
+                    if (derive_read || action_root)
+                        && (!option || d.owner.is_none() && !plan.facts.development)
                     {
                         let name = format!("$d{id}");
-                        read = format!("({name}??={read})");
+                        // A missing option (null) is a completed read too.
+                        read = if option {
+                            format!("({name}??=[{read}])[0]")
+                        } else {
+                            format!("({name}??={read})")
+                        };
                         callback_reads.insert(name);
                     } else if let Some(reads) = &scope.range_reads {
                         if d.owner.is_none() && !option {
@@ -586,6 +639,7 @@ pub(super) fn lower_ops(
                     }
                     Some(Entry {
                         option,
+                        callback_list: (d.owner.is_none() && index_list(d.ty)).then_some(('d', id)),
                         ..entry(read, false)
                     })
                 }
@@ -1024,18 +1078,33 @@ pub(super) fn lower_ops(
                         .and_then(|list| list.value.clone());
                     let short_encode = id == Stdlib::EncodeRouteSegment as u32
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
-                    let mut printed = Entry {
-                        forwards,
-                        among,
-                        ..call(
-                            plan,
-                            stack.arguments(function.arity()),
-                            function,
-                            traps,
-                            ordered,
-                            budget,
-                            known.as_ref(),
-                        )?
+                    let membership = list
+                        .filter(|_| function == Stdlib::Includes)
+                        .and_then(|list| list.callback_list);
+                    let mut printed = if let Some((kind, source)) = membership {
+                        let key = pop(&mut stack)?;
+                        let list = pop(&mut stack)?;
+                        let name = format!("$members{kind}{source}");
+                        callback_reads.insert(name.clone());
+                        Helper::Membership.require(plan);
+                        entry(
+                            format!("({name}??=$membership({}))({})", list.js, key.js),
+                            true,
+                        )
+                    } else {
+                        Entry {
+                            forwards,
+                            among,
+                            ..call(
+                                plan,
+                                stack.arguments(function.arity()),
+                                function,
+                                traps,
+                                ordered,
+                                budget,
+                                known.as_ref(),
+                            )?
+                        }
                     };
                     // An immediate mapping checks the range and produces the
                     // final list at this same point, even for a discarded result.

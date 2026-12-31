@@ -3,8 +3,10 @@ use super::*;
 
 impl SolverRegistry {
     #[inline]
-    pub(crate) fn is_default(&self) -> bool {
-        self.configured.is_none() || self.configured_active.as_ref().is_some_and(|a| !a())
+    pub(crate) fn is_default(&self, state: &JobState) -> bool {
+        self.configured.is_none()
+            || self.configured_resizes && state.deferred.resizes
+            || self.configured_active.as_ref().is_some_and(|a| !a())
     }
     #[inline]
     pub(crate) fn has_leaf_factory(&self) -> bool {
@@ -22,6 +24,7 @@ impl SolverRegistry {
             balance: |_, _| Err(LayoutRefusal::UnlinkedSolver("balance")),
             configured: None,
             configured_active: None,
+            configured_resizes: false,
             leaf: None,
         }
     }
@@ -32,6 +35,19 @@ impl SolverRegistry {
     ) -> Self {
         self.configured = Some(Box::new(factory));
         self
+    }
+
+    /// As [`Self::with_configured_factory`], for frames that answer as the built-in ones do where
+    /// the fast paths take a box. A resize then runs the fast paths and asks these frames for the
+    /// boxes that they leave.
+    pub fn with_resizing_configured_factory(
+        self,
+        factory: impl Fn(&Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> + 'static,
+    ) -> Self {
+        Self {
+            configured_resizes: true,
+            ..self.with_configured_factory(factory)
+        }
     }
 
     pub fn register_measured_leaves(&mut self) {

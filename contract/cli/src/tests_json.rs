@@ -809,6 +809,10 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str(",\"value\":");
             state_literal(value, s);
         }
+        Step::On { hosts, steps, .. } => {
+            s.push_str(&format!(r#"{{"op":"on","hosts":{hosts:?},"steps":"#));
+            steps_json(steps, s);
+        }
         Step::Burst { steps, .. } => {
             s.push_str(r#"{"op":"burst","steps":"#);
             steps_json(steps, s);
