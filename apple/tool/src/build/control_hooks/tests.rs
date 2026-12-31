@@ -218,6 +218,8 @@ fn a_control_description_links_just_the_hint_reader() {
             "-exact-input-labels",
             "-exact-accessibility-value",
             "-exact-accessibility-activation-point",
+            "-exact-accessibility-drag-points",
+            "-exact-accessibility-drop-points",
         ];
         let used = options.iter().any(|option| element.contains(option));
         assert_eq!(names, reloadable || used);
@@ -247,6 +249,12 @@ fn a_control_description_links_just_the_hint_reader() {
         r#"button "Favorites" -exact-accessibility-activation-point="80% 50%""#,
         false
     ));
+    for kind in ["drag", "drop"] {
+        assert!(reader(
+            &format!(r#"button "Favorites" -exact-accessibility-{kind}-points="center: Clip""#),
+            false
+        ));
+    }
     assert!(!reader(r#"button "Favorites" title="Favorites""#, false));
 }
 

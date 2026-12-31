@@ -605,6 +605,16 @@ final class AccessibilityChecks {
       }
     }
     let before = points()
+    let drags = wave.accessibilityDragSourceDescriptors ?? []
+    let drops = wave.accessibilityDropPointDescriptors ?? []
+    if drags.map(\.name) != (step < 2 ? ["Clip", "Handle"] : [])
+      || drops.map(\.name) != ["Insert before", "Insert after"]
+      || !(drags + drops).allSatisfy({ $0.view === wave })
+      || drags.map(\.point) != (step < 2 ? [CGPoint(x: 120, y: 30), CGPoint(x: 120, y: 0)] : [])
+      || drops.map(\.point) != [0.05, 0.95].map({ CGPoint(x: wave.bounds.width * $0, y: 30) })
+    {
+      failures.append("incorrect drag or drop locations at step \(step)")
+    }
     let top = wave.accessibilityActivationPoint.y
     page.contentOffset.y += 20
     if points() != before || abs(wave.accessibilityActivationPoint.y - top + 20) > 0.1 {

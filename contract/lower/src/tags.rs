@@ -735,6 +735,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-accessibility-action" => Prop(AccessibilityAction),
         "-exact-rotor" => Prop(ListRotor),
         "-exact-input-labels" => Prop(AccessibilityInputLabels),
+        "-exact-accessibility-drag-points" => Prop(AccessibilityDragPoints),
+        "-exact-accessibility-drop-points" => Prop(AccessibilityDropPoints),
         "-exact-accessibility-activation-point" => Prop(AccessibilityActivationPoint),
         "-exact-accessibility-value" => Prop(AccessibilityValue),
         "action" => Prop(Action),

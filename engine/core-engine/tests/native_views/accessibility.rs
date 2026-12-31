@@ -141,7 +141,14 @@ fn the_start_of_a_touch_follows_the_page() {
             let row = scene.row::<exact_scene::AdvisoryTitle>(node);
             row.map(|r| r.1.to_string())
         };
-        let wave = format!("\u{1}\u{1}{share} 0 0.4 0");
+        let drags = if share == "0.8" {
+            "\ndrag 0.5 0 0.5 0 Clip\ndrag 0.5 0 0 0 Handle"
+        } else {
+            ""
+        };
+        let wave = format!(
+            "\u{1}\u{1}{share} 0 0.4 0{drags}\ndrop 0.05 0 0.5 0 Insert before\ndrop 0.95 0 0.5 0 Insert after"
+        );
         assert_eq!(row(nodes[0]), Some(wave));
         assert_eq!(row(nodes[1]).as_deref(), Some("\u{1}\u{1}1 0 0 8"));
         assert_eq!(row(nodes[2]), None);
