@@ -283,6 +283,40 @@ fn the_hyphens_of_a_divided_text_are_no_part_of_it() {
 }
 
 #[test]
+fn a_line_that_is_a_little_too_wide_has_its_letters_closer_together() {
+    let closer = (P::ALLOWS_TIGHTENING, V::Keyword(2));
+    let width = |points: i32| (P::WIDTH, V::Length(points * 64));
+    let rtl = (P::DIRECTION, V::Direction(Direction::Rtl));
+    // 10 letters of 16 points.
+    let shown = |rules: &[(P, V)]| {
+        let rules = [&ONE_LINE[..], rules].concat();
+        let (mut session, root) = label_session_with(Every);
+        let slot = label(&mut session, root, "Wednesdays", rules);
+        let line = lines(&session, slot).lines.remove(0);
+        let glyphs = line.runs.iter().flat_map(|run| &run.glyphs);
+        let places: Vec<_> = glyphs.map(|glyph| glyph.x).collect();
+        (
+            line.used,
+            places,
+            session.layout_driver().unwrap().cuts_text(slot),
+        )
+    };
+    for rules in [&[closer, width(153)][..], &[closer, width(153), rtl]] {
+        let (used, places, cut) = shown(rules);
+        assert_eq!((used, places.len(), cut), (153., 10, false));
+        for (at, x) in places.into_iter().enumerate() {
+            let wanted = at as f32 * (153. - 16.) / 9.;
+            assert!((x - wanted).abs() < 0.02, "{x} and not {wanted}: {rules:?}");
+        }
+    }
+    // More than a twentieth too wide, or not asked for.
+    for rules in [&[closer, width(150)][..], &[width(153)]] {
+        let (_, places, cut) = shown(rules);
+        assert!(cut && places.len() < 10, "{places:?}");
+    }
+}
+
+#[test]
 fn a_text_that_shrinks_has_lines_of_glyphs_at_the_size_that_fits() {
     let shaper = Rc::new(RefCell::new(Every));
     let driver = crate::with_text_fit(driver_all_with_inline(shaper)).unwrap();

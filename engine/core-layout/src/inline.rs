@@ -407,6 +407,35 @@ pub(crate) struct ClampedEllipsis {
     width: f32,
 }
 
+/// Whether the letters of a line that is too wide are moved closer together instead of cut, by the
+/// rule of AppKit's `tighteningFactorForTruncation`.
+pub(crate) fn tightens(style: &ComputedStyle, line: &LineRecord, width: i32) -> bool {
+    let asked = style.text.face.numeric >> 4 & 3 == 2;
+    asked && i64::from(line.used.raw()) * 100 <= i64::from(width) * 105
+}
+
+/// A line whose letters are as much closer together as it is wider than its box. A letter stays with
+/// its marks.
+fn tightened(line: &LineRecord, width: i32, rtl: bool) -> LineRecord {
+    let over = line.used.raw() - width;
+    let mut line = line.clone();
+    let starts = |pair: &[LineGlyph]| pair[0].source != pair[1].source;
+    let gaps = line.glyphs.windows(2).filter(|pair| starts(pair)).count();
+    // The start of a right-to-left line is at its right.
+    let shift = if rtl { over } else { 0 };
+    let (mut gap, mut last) = (0, None);
+    for glyph in &mut line.glyphs {
+        gap += i64::from(last.is_some_and(|last| last != glyph.source));
+        last = Some(glyph.source.clone());
+        let closer = gap * i64::from(over) / gaps.max(1) as i64;
+        let x = glyph.position.x.raw() + shift - closer as i32;
+        glyph.position.x = LayoutUnit::from_raw(x);
+    }
+    line.origin.x = LayoutUnit::from_raw(line.origin.x.raw() + shift);
+    line.used = LayoutUnit::from_raw(width);
+    line
+}
+
 /// A line without the letters around its middle that have to give way to the ellipsis there. A letter
 /// stays with its marks.
 fn cut_middle(line: &LineRecord, marker: &ClampedEllipsis, rtl: bool) -> LineRecord {
@@ -1071,6 +1100,12 @@ impl CoreLayoutDriver {
                 && width > 0.
                 && records.len() == 1
                 && records[0].used.raw() as f32 / 64. > width;
+            let units = (width * 64.) as i32;
+            if single_line_overflow && tightens(&meta.style, &records[0], units) {
+                let line = [tightened(&records[0], units, rtl)];
+                let marks = default_decorations;
+                return encode_glyph_lines(&line, size, marks, source_text, rtl, &run_styles, None);
+            }
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let lang = self.language(meta.style.typography().language);
                 let style = text_style(meta.kind, &meta.style, lang);

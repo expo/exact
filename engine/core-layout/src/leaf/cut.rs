@@ -96,7 +96,11 @@ impl CoreLayoutDriver {
         };
         let [width, height] = room.map(LayoutUnit::raw);
         self.job.with_lines(lines, |lines| {
-            if ellipsis && lines.iter().any(|l| l.used.raw() > line_offer(width)) {
+            let cut = |line: &LineRecord| {
+                line.used.raw() > line_offer(width)
+                    && !crate::inline::tightens(&meta.style, line, width)
+            };
+            if ellipsis && lines.iter().any(cut) {
                 return true;
             }
             let Some(last) = lines.last().filter(|_| clamp > 0) else {
