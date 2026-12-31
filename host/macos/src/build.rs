@@ -394,6 +394,7 @@ fn compile_presentation(
                 "macos",
                 &plan,
                 &actor,
+                &app_code::sources(app_dir)?,
                 provider.ibc.as_deref(),
             )
             .map_err(BuildError::Admission)?;

@@ -657,7 +657,7 @@ preview "Task row":
   TaskRow(label="Buy apples")
 ```
 
-Run `exact dev macos --preview "Task row"` or `exact dev ios --preview "Task row"` to see “Buy apples” without connecting to Convex. Keep `tasks` and `add` in `dataActor.sources`. Exact checks the app’s types, then opens the row with the sample label. To see the live list, omit `--preview "Task row"`.
+Run `exact dev macos --preview "Task row"` or `exact dev ios --preview "Task row"` to see “Buy apples” without connecting to Convex. Keep `tasks` and `add` in `dataActor.sources`. Exact checks the app’s types, then opens the row with the sample label. Pass values as props even if a helper in the same `app.ts` could supply them. The preview leaves out the whole module that defines the actor. To see the live list, omit `--preview "Task row"`.
 
 **When a result no longer fits its shape, Exact names the field.** Suppose the table's `text` becomes `title`. `exact check`, `exact build`, `exact test` and `exact dev web` then report `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` You also get this message in `exact dev macos` and `exact dev ios` on the simulator. Run the two commands again, then change the places that read `task.text` to read `task.title`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
 
