@@ -136,12 +136,13 @@ impl WatchApp {
             .as_ref()
             .map(|bundle| bundle.join(&given.executable_name));
         let app_code_files: Vec<std::path::PathBuf> = if carried.is_none() && plan.app_code {
-            let mut files =
-                crate::build::app_code::detect_for(app, crate::build::app_code::Host::Watchos)
+            let mut files: Vec<std::path::PathBuf> =
+                crate::build::app_code::detect_all_for(app, crate::build::app_code::Host::Watchos)
                     .ok()
+                    .into_iter()
                     .flatten()
-                    .map(|(_, path)| vec![path])
-                    .unwrap_or_default();
+                    .map(|(_, path)| path)
+                    .collect();
             let cargo = app.join("Cargo.toml");
             if cargo.is_file() {
                 files.push(cargo);

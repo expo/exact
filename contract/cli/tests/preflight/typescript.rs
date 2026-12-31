@@ -179,7 +179,7 @@ fn an_apple_host_refuses_a_recording_started_from_typescript() {
 }
 
 #[test]
-fn linux_and_windows_refuse_a_reminder_sent_from_typescript() {
+fn linux_and_windows_accept_reminders_but_not_badges_from_typescript() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -190,9 +190,16 @@ fn linux_and_windows_refuse_a_reminder_sent_from_typescript() {
     for source in [
         "import { scheduleLocal } from '@exact/notifications';\n",
         "import { cancelLocal } from '@exact/notifications';\n",
+        "import * as n from '@exact/notifications';\nexport const go = () => n.scheduleLocal({ id: 'a', title: 'b' });\n",
+    ] {
+        app.write("app.ts", source);
+        for host in ["linux", "windows"] {
+            assert_eq!(refusal(&app, host), None, "{host}: {source}");
+        }
+    }
+    for source in [
         "import { setAppBadge } from '@exact/notifications';\n",
         "import { clearAppBadge } from '@exact/notifications';\n",
-        "import * as n from '@exact/notifications';\nexport const go = () => n.scheduleLocal({ id: 'a', title: 'b' });\n",
     ] {
         app.write("app.ts", source);
         for host in ["linux", "windows"] {
@@ -205,7 +212,6 @@ fn linux_and_windows_refuse_a_reminder_sent_from_typescript() {
         "import { scheduleLocal } from '@exact/notifications';\n",
     );
     assert_eq!(refusal(&app, "macos"), None);
-    // The refusal is about TypeScript. Contract can still send a reminder.
     app.write("app.ts", "export const count = () => 1;\n");
     app.write(
         "app.contract",

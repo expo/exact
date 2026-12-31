@@ -110,7 +110,7 @@ pub fn check_ios_bundles(
         refusals.push(app_error(Some("rust.module.package".into()), message, None));
     }
     let gpu = build::draws_with_gpu(&manifest, plan);
-    let standalone_drawing = build::standalone_drawing(&manifest.json, gpu);
+    let standalone_drawing = build::standalone_drawing(&manifest.json);
     let canvas = !gpu && selection::app_drawers_requested(plan, app_dir, false);
     if let Err(message) = build::app_code::check_ios(app_dir, plan, &manifest, is_origin, canvas) {
         let key = build::app_code::file_name_in(app_dir).to_owned();
@@ -326,6 +326,7 @@ pub fn check_ios_bundles(
                     format!("Remove {attr} from this node or use a product without a Canvas drawer.")
                 }
                 "rotate" | "rotate_axis" => ROTATION_HINT.into(),
+                "visibility" => VISIBILITY_HINT.into(),
                 "transition" => {
                     transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
                 }
@@ -490,6 +491,13 @@ pub fn check_ios_bundles(
             refusals.push(app_error(Some("prop.atomFaces".into()), message, None));
         }
     }
+    let intents = !is_origin
+        && (gpu || check_links)
+        && build::lower_app_intents(&manifest, plan, standalone, app_dir)
+            .is_ok_and(|v| v.is_some());
+    if gpu && !is_origin {
+        refusals.extend(unlinked_drawing(plan, DRAWING_LINKS, intents, !check_links));
+    }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(advice).ok_or(refusals));
     let images = build::images::uses_images(plan) || selection::native(plan, "Svg");
     let scene_admission = selection::native(plan, "Head")
@@ -510,7 +518,7 @@ pub fn check_ios_bundles(
         exact_core_plan::AdmissionHost::UIKit,
         native_hints.then_some(scene_admission),
         link::Reach::Plan,
-        build::lower_app_intents(&manifest, plan, standalone, app_dir).is_ok_and(|v| v.is_some()),
+        intents,
         &mut paint_gaps,
     ) {
         reject_if!(collect_product_refusals(plan, &paint_gaps, &mut refusals) => refusals);
@@ -523,4 +531,69 @@ pub fn check_ios_bundles(
     }
 
     refusals.is_empty().then_some(advice).ok_or(refusals)
+}
+
+/// The archive of an app that draws with the GPU, with the readers that the build selects for each
+/// plan. The checks above answer for those.
+pub(crate) const DRAWING_LINKS: exact_core_plan::Links =
+    link::drawing_window(exact_core_plan::StyleColumn::Ios, true)
+        .with_clipboard_writer(true)
+        .with_wakelock(true)
+        .with_orientationlock(true);
+
+/// What a GPU session cannot open. Every app with a GPU canvas has the same links, so the links
+/// that Exact generates for the plan do not answer for it.
+pub(crate) fn unlinked_drawing(
+    plan: &Plan,
+    links: exact_core_plan::Links,
+    intents: bool,
+    shared_refused: bool,
+) -> Vec<IosAdmissionRefusal> {
+    let refusal = |key: Option<&str>, message, site| IosAdmissionRefusal {
+        guidance: key
+            .and_then(|key| format_refusal_guidance(key).1)
+            .or_else(|| Some("Remove its use or the canvas.".into())),
+        key: key.map(Into::into),
+        message,
+        site,
+        ..Default::default()
+    };
+    let mut sites = BTreeMap::<String, BTreeSet<AdmissionSite>>::new();
+    let host = exact_core_plan::AdmissionHost::UIKit;
+    let mut admission = match links.admit_on(host, plan, |site, key| {
+        sites.entry(key.to_owned()).or_default().insert(site);
+    }) {
+        Ok(admission) => admission,
+        Err(message) => return vec![refusal(None, message, None)],
+    };
+    // Swift consumes these descriptors before the session opens the plan.
+    if intents {
+        admission.missing.remove("table.tools");
+    }
+    // The target check already reports its own gaps. Keep the extra sites that only the GPU lacks.
+    if shared_refused && !admission.missing.is_empty() {
+        let (target, host) = contract::target_links("ios", plan);
+        if let Ok(shared) = target.admit_on(host, plan, |site, key| {
+            if let Some(uses) = sites.get_mut(key) {
+                uses.remove(&site);
+            }
+        }) {
+            admission.missing.retain(|key, _| {
+                !shared.missing.contains_key(key) || sites.get(key).is_some_and(|s| !s.is_empty())
+            });
+        }
+    }
+    let mut errors = Vec::new();
+    for key in admission.missing.keys() {
+        let at = |site| {
+            let message = format!("An iOS app with a GPU canvas does not support `{key}`.");
+            refusal(Some(key), message, site)
+        };
+        if let Some(uses) = sites.get(key).filter(|s| !s.is_empty()) {
+            errors.extend(uses.iter().map(|&site| at(Some(site))));
+        } else {
+            errors.push(at(None));
+        }
+    }
+    errors
 }
