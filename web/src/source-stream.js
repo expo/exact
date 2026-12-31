@@ -9,11 +9,11 @@
 /*}else{*//*}owned*/// Readers belong to committed requests. Retire after commit so rollback leaves
 // the previous reader live. A late module may return a stream after retirement.
 const $readers=new Map();
-function $retireSources(all=false){
+function $retireSources(all=false){/*script{*/
   if(all){
-    hidden=true;/*script{*/
-    $retireScopes();/*}else{*//*}script*/
-  }
+    hidden=true;
+    $retireScopes();
+  }/*}else{*//*}script*/
   for (const [i,{seq,reader}] of $readers) {
     if (all||resources[i]?.seq!==seq) {
       $readers.delete(i);
@@ -22,17 +22,18 @@ function $retireSources(all=false){
   }
 }
 addEventListener('pagehide',e=>{if(!e.persisted)$retireSources(true)});
-r.addEventListener('exact-retire',()=>$retireSources(true));
+r.addEventListener('exact-retire',()=>{hidden=true;$retireSources(true)});
 async function $sourceResult(i, seq, value, settle){
   /*script{*/const iterator=typeof value?.next==='function';
   if(!iterator)return settle(true,value);
   const source=value;
+  let cancel=false;
   value={read:()=>source.next(),async cancel(){await source.return?.();}};
   /*}else{*//*client{*/const iterator=value instanceof $clientReader;
   if(!iterator&&!(value instanceof ReadableStream))return settle(true,value);
   /*}else{*/if (!(value instanceof ReadableStream)) return settle(true,value);/*}client*//*}script*/
   if (hidden || resources[i]?.seq!==seq) return value.cancel().catch(()=>{});
-  let reader/*iterator{*/, cancel=false/*}else{*//*}iterator*/;
+  let reader;
   try {
     reader=/*script{*/value/*}else{*//*client{*/iterator?value.getReader(i):/*}else{*//*}client*/value.getReader()/*}script*/;
     $readers.set(i,{seq,reader});/*client{*/
@@ -47,7 +48,7 @@ async function $sourceResult(i, seq, value, settle){
       settle(true,value);/*iterator{*/
       if($readers.get(i)?.reader!==reader)break;
       if(iterator&&resources[i]?.failed){
-        cancel=true;
+        /*script{*/cancel=true;/*}else{*/reader.cancel().catch(()=>{});/*}script*/
         break;
       }/*}else{*//*}iterator*//*script{*/
       // An always-ready generator must let the browser paint and handle input.
@@ -57,15 +58,15 @@ async function $sourceResult(i, seq, value, settle){
   } catch (e) {
     /*iterator{*/if(iterator){
       if($readers.get(i)?.reader!==reader)return;
-      cancel=true;
+      /*script{*/cancel=true;/*}else{*/reader.cancel().catch(()=>{});/*}script*/
     }
     /*}else{*//*}iterator*/settle(false,e);
   } finally {
-    /*script{*//*}else{*/reader?.releaseLock();/*}script*/
-    if ($readers.get(i)?.reader===reader) {
-      $readers.delete(i);/*script{*/
-      $retireScopes();/*}else{*//*}script*//*iterator{*/
-      if(cancel)reader.cancel().catch(()=>{});/*}else{*//*}iterator*/
-    }
+    /*script{*/if ($readers.get(i)?.reader===reader) {
+      $readers.delete(i);
+      $retireScopes();
+      if(cancel)reader.cancel().catch(()=>{});
+    }/*}else{*/reader?.releaseLock();
+    if ($readers.get(i)?.reader===reader) $readers.delete(i);/*}script*/
   }
 }
