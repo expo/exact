@@ -135,6 +135,7 @@ const PROPS: &[PropId] = {
         Step,
         AccessibilitySelected,
         AccessibilityActions,
+        AccessibilityActiveDescendant,
         AccessibilityExpanded,
         AccessibilityPressed,
         AccessibilityBusy,
@@ -1398,7 +1399,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     #[cfg(feature = "picture-cache")]
-    if let Err(message) = app.check_picture_cache(plan, calls, frames || video) {
+    if let Err(message) = app.check_picture_cache(plan) {
         report.refuse(message, None);
     }
     if let Err(message) = app.check_id(plan) {

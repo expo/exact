@@ -196,3 +196,106 @@ fn a_plain_box_a_label_and_a_dialog_offer_what_they_name() {
     }
     state.window.destroy();
 }
+
+/// GTK tells AT-SPI only of the click of a `GtkButton`, so such an element has another widget, with the
+/// button in it.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_button_and_a_link_offer_their_click_and_what_they_name() {
+    const APP: &str = r#"component App:
+  state step = 0
+  state open = false
+  action advance:
+    step = step + 1
+  action turn:
+    open = !open
+  view:
+    column width=240 height=400:
+      button "Plain" testId="plain" press=advance
+      button "Play" testId="play" press=advance aria-actions="share"
+      button "Raised" testId="raised" press=advance appearance="auto" aria-actions="share"
+      link "Album" testId="album" href="https://example.com/" aria-actions="share"
+      button testId="card" aria-label="Card" press=advance aria-actions="share":
+        text "Sleeve"
+        text "Notes"
+      view role="listbox" aria-label="Songs":
+        button "Song" testId="song" role="option" aria-selected=true press=advance aria-actions="share"
+      details open=open toggle=turn:
+        summary "More" testId="more" aria-actions="share"
+        text "Words"
+      if step != 1:
+        button "Share" id="share" testId="share" press=advance
+"#;
+    let plan = contract::compile(APP).unwrap();
+    exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+    let host = Host::boot(plan, "/", (), (), (240, 400)).unwrap();
+    let ids = ["play", "raised", "album", "card", "song", "more"];
+    let owners = ids.map(|id| target(&host, id));
+    let plain = target(&host, "plain");
+    let advance = |step| [Action::Presented(step), Action::Press(plain)];
+    let actions = [advance(1), advance(2)].into_iter().flatten();
+    let frames = replies(host, actions.chain([Action::Presented(3), Action::End]));
+    assert_eq!(frames.len(), 3);
+    let (tx, pressed) = mpsc::channel();
+    let mut state = button_window(tx);
+    state.window.present();
+    let context = glib::MainContext::default();
+    let mut first = None;
+    for (step, frame) in frames.into_iter().enumerate() {
+        // The button that comes back is another element.
+        let share = frame.controls.iter().find(|c| c.title == "Share");
+        let share = share.map(|c| c.target);
+        state.present(frame).unwrap();
+        let button = &state.widgets[&plain].widget;
+        assert!(button.is::<Button>(), "an element without actions");
+        let widgets = owners.map(|owner| state.widgets[&owner].widget.clone());
+        // The element keeps its widget, and so the focus, while the button that it names is away.
+        let kept = first.get_or_insert_with(|| widgets.clone());
+        assert_eq!(*kept, widgets);
+        for ((id, owner), widget) in ids.into_iter().zip(owners).zip(&widgets) {
+            assert_eq!(native::spoken(widget), *widget, "{id}");
+            assert!(!widget.is::<Button>(), "{id}");
+            let offered = state.actions.names(widget);
+            let named: &[&str] = if share.is_some() { &["Share."] } else { &[] };
+            assert_eq!(offered, named, "{id}");
+            if share.is_none() {
+                assert_eq!(step, 1);
+                continue;
+            }
+            // GTK shows the button pressed for a moment before it clicks it.
+            widget.activate_action("click", None).unwrap();
+            let click = loop {
+                match pressed.try_recv() {
+                    Ok(action) => break action,
+                    Err(_) => context.iteration(true),
+                };
+            };
+            assert!(matches!(click, Action::Press(t) if t == owner), "{id}");
+            widget.activate_action("Share.", None).unwrap();
+            let sent: Vec<_> = pressed.try_iter().collect();
+            assert!(
+                matches!(sent[..], [Action::Press(t)] if Some(t) == share),
+                "{id}"
+            );
+
+            assert!(widget.grab_focus(), "{id}");
+            let focus = gtk4::prelude::GtkWindowExt::focus(&state.window).unwrap();
+            assert_eq!(focus.parent().as_ref(), Some(widget), "{id}");
+            let focused = gtk4::AccessiblePlatformState::Focused;
+            assert!(widget.platform_state(focused), "{id}");
+        }
+        use gtk4::AccessibleRole as Ar;
+        let roles = widgets.each_ref().map(|widget| widget.accessible_role());
+        let [link, option] = [Ar::Link, Ar::Option];
+        assert_eq!(
+            roles,
+            [Ar::Button, Ar::Button, link, Ar::Button, option, Ar::Button]
+        );
+        let has = |at: usize, state| gtk4::test_accessible_has_state(&widgets[at], state);
+        assert!(has(4, gtk4::AccessibleState::Selected));
+        assert!(has(5, gtk4::AccessibleState::Expanded));
+        // What a button holds stays in the tree of a screen reader.
+        assert!(widgets[3].first_accessible_child().is_some());
+    }
+    state.window.destroy();
+}

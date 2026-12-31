@@ -347,11 +347,17 @@ const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTables {
 
 #[cfg(any(
     feature = "range-text",
-    all(feature = "text-export", not(feature = "outside")),
+    feature = "text-export",
     feature = "before-unload"
 ))]
 const fn display_tables<C: Sources>() -> NativeTables {
-    let tables = window_tables::<C>(NativeTables::DYNAMIC);
+    #[cfg(any(feature = "artwork", feature = "surfaces"))]
+    let window = *exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+        .native
+        .unwrap();
+    #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
+    let window = NativeTables::DYNAMIC;
+    let tables = window_tables::<C>(window);
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -672,12 +678,10 @@ impl Program {
                     "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
                 );
             }
-            #[cfg(not(feature = "outside"))]
-            let links = Links {
+            Links {
                 native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
-            };
-            links
+            }
         } else {
             links
         };

@@ -16,6 +16,11 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #define OUT_SHRINK_THRESHOLD 262144
 
@@ -110,6 +115,36 @@ static jmethodID get_static_method_id(JNIEnv *env, jclass cls, const char *name,
     return clear_if_exception(env) ? NULL : mid;
 }
 
+/* Reference-counted 8-byte-aligned IBSL v1 slab allocated for `EXACT_ANSWER_VIEW` and direct
+ * `Table<R>` returns, allowing zero-copy passback and O(1) `drop_view`. */
+typedef struct {
+    _Atomic(size_t) refs;
+    size_t length;
+    _Alignas(8) uint8_t data[];
+} exact_kt_slab_t;
+
+static exact_kt_slab_t *exact_kt_slab_alloc(const uint8_t *src, size_t len) {
+    exact_kt_slab_t *s = NULL;
+    size_t total = offsetof(exact_kt_slab_t, data) + (len ? len : 1u);
+    if (posix_memalign((void **)&s, 8, total) != 0 || s == NULL) return NULL;
+    atomic_init(&s->refs, 1);
+    s->length = len;
+    if (len > 0 && src != NULL) memcpy(s->data, src, len);
+    return s;
+}
+
+static inline void exact_kt_slab_retain(exact_kt_slab_t *s) {
+    if (s != NULL) atomic_fetch_add_explicit(&s->refs, 1, memory_order_relaxed);
+}
+
+static void kotlin_drop_view(uint64_t handle) {
+    exact_kt_slab_t *s = (exact_kt_slab_t *)(uintptr_t)handle;
+    if (s == NULL) return;
+    if (atomic_fetch_sub_explicit(&s->refs, 1, memory_order_acq_rel) == 1) {
+        free(s);
+    }
+}
+
 static void JNICALL jni_native_wake(
     JNIEnv *env, jclass cls, jlong wake_fn, jlong ctx, jlong opening
 ) {
@@ -119,6 +154,30 @@ static void JNICALL jni_native_wake(
     if (fn) {
         fn((void *)(uintptr_t)ctx, (uint64_t)opening);
     }
+}
+
+static void JNICALL jni_native_close_fd(JNIEnv *env, jclass cls, jint fd) {
+    (void)env;
+    (void)cls;
+    if (fd >= 0) {
+#ifdef _WIN32
+        _close((int)fd);
+#else
+        close((int)fd);
+#endif
+    }
+}
+
+static void JNICALL jni_native_retain_view(JNIEnv *env, jclass cls, jlong handle) {
+    (void)env;
+    (void)cls;
+    exact_kt_slab_retain((exact_kt_slab_t *)(uintptr_t)(uint64_t)handle);
+}
+
+static void JNICALL jni_native_drop_view(JNIEnv *env, jclass cls, jlong handle) {
+    (void)env;
+    (void)cls;
+    kotlin_drop_view((uint64_t)handle);
 }
 
 /* Per-library platform state holding this library's own GlobalRef to its ClassLoader. */
@@ -221,12 +280,13 @@ static jclass find_app_class(
 }
 
 static bool register_bridge_natives(JNIEnv *env, jclass bridge_cls) {
-    static const JNINativeMethod method = {
-        "nativeWake",
-        "(JJJ)V",
-        (void *)jni_native_wake,
+    static const JNINativeMethod methods[4] = {
+        {"nativeWake", "(JJJ)V", (void *)jni_native_wake},
+        {"nativeCloseFd", "(I)V", (void *)jni_native_close_fd},
+        {"nativeRetainView", "(J)V", (void *)jni_native_retain_view},
+        {"nativeDropView", "(J)V", (void *)jni_native_drop_view},
     };
-    if ((*env)->RegisterNatives(env, bridge_cls, &method, 1) != JNI_OK) {
+    if ((*env)->RegisterNatives(env, bridge_cls, methods, 4) != JNI_OK) {
         clear_if_exception(env);
         return false;
     }
@@ -421,36 +481,6 @@ static uint32_t read_u32_le(const uint8_t *p) {
     uint32_t v;
     memcpy(&v, p, sizeof(v));
     return v;
-}
-
-/* Reference-counted 8-byte-aligned IBSL v1 slab allocated for `EXACT_ANSWER_VIEW` and direct
- * `Table<R>` returns, allowing zero-copy passback and O(1) `drop_view`. */
-typedef struct {
-    _Atomic(size_t) refs;
-    size_t length;
-    _Alignas(8) uint8_t data[];
-} exact_kt_slab_t;
-
-static exact_kt_slab_t *exact_kt_slab_alloc(const uint8_t *src, size_t len) {
-    exact_kt_slab_t *s = NULL;
-    size_t total = offsetof(exact_kt_slab_t, data) + (len ? len : 1u);
-    if (posix_memalign((void **)&s, 8, total) != 0 || s == NULL) return NULL;
-    atomic_init(&s->refs, 1);
-    s->length = len;
-    if (len > 0 && src != NULL) memcpy(s->data, src, len);
-    return s;
-}
-
-static inline void exact_kt_slab_retain(exact_kt_slab_t *s) {
-    if (s != NULL) atomic_fetch_add_explicit(&s->refs, 1, memory_order_relaxed);
-}
-
-static void kotlin_drop_view(uint64_t handle) {
-    exact_kt_slab_t *s = (exact_kt_slab_t *)(uintptr_t)handle;
-    if (s == NULL) return;
-    if (atomic_fetch_sub_explicit(&s->refs, 1, memory_order_acq_rel) == 1) {
-        free(s);
-    }
 }
 
 static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *work) {

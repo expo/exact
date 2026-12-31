@@ -3,8 +3,8 @@
 
 use super::protocol::literal;
 use super::{
-    language_model, libraries::Libraries, library, maps, scanner, sharing, vision, webkit, write,
-    Result,
+    age, language_model, libraries::Libraries, library, maps, scanner, sharing, vision, webkit,
+    write, Result,
 };
 use exact_module_schema::{local, ModuleKind, ModuleSchema, Target};
 use exact_pkg_clipboard as clipboard;
@@ -130,6 +130,7 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend(crate::lends_files(plan).then_some(sharing::SHOWN_ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(language_model::provider(plan).map(|_| language_model::ID));
+    ids.extend(age::provider(plan).map(|_| age::ID));
     ids.extend(vision::provider(plan).map(|_| vision::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
     ids.extend(passkey_manager(plan).map(|_| passkeys::PACKAGE_ID));
@@ -260,6 +261,17 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     }
     if let (Some(id), Some(project)) = (model, shared) {
         linked.push(language_model::record(plan, id, project)?);
+    }
+    if let Some(id) = age::provider(plan) {
+        let inputs = age::project(plan, credentials)
+            .map(|(_, text)| text)
+            .into_iter()
+            .chain(shared.into_iter().flatten().map(|(_, text)| *text))
+            .chain([age::MANIFEST, age::KOTLIN]);
+        linked.push((
+            local::age_range::android(plan, id)?,
+            host_record(age::ID, inputs).1,
+        ));
     }
     if let Some(id) = vision::provider(plan) {
         let sources = vision::sources(app, plan)?;

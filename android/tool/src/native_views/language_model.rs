@@ -1,5 +1,5 @@
 //! The on-device prompt client and its locked ML Kit libraries (LLP 1133.016).
-use super::{libraries::Libraries, maps, push, push::Credentials, vision, Result};
+use super::{age, libraries::Libraries, maps, push, push::Credentials, vision, Result};
 use exact_module_schema::{
     local::{self, language_model},
     ModuleSchema, Target,
@@ -185,6 +185,24 @@ pub(super) fn project<'a>(
         (true, false, true) => partners!("push", "push.lockfile"),
         (true, true, true) => partners!("both", "both.lockfile"),
         (false, true, true) => partners!("map-push", "map-push.lockfile"),
+        (false, maps, false) if !faces && age::provider(plan).is_some() => {
+            match (maps, credentials) {
+                (true, None) => (
+                    "partner=map-age",
+                    files!["prompt/": "map-age.lockfile"][0].1,
+                ),
+                (true, Some(Credentials::Immediate)) => (
+                    "partner=map-age\npasskeys=immediate",
+                    files!["prompt/": "map-age-immediate.lockfile"][0].1,
+                ),
+                (false, Some(Credentials::Immediate)) => (
+                    "partner=age\npasskeys=immediate",
+                    files!["prompt/": "age-immediate.lockfile"][0].1,
+                ),
+                (true, _) => variant!("prompt/", "", "map-credentials"),
+                (false, _) => return None,
+            }
+        }
         (false, true, false) if faces => variant!(
             "prompt/faces/",
             "faces=true\n",
@@ -282,6 +300,10 @@ pub(super) fn link_shared(
         return Ok(false);
     };
     let mut packages = Vec::new();
+    if age::provider(plan).is_some() {
+        // Play services contributes its version metadata from this classpath.
+        packages.push((age::MANIFEST, None));
+    }
     if push::used(plan) {
         packages.push((
             notifications::ANDROID_PUSH_MANIFEST,
@@ -306,6 +328,8 @@ pub(super) fn link_shared(
         ID
     } else if faces {
         vision::ID
+    } else if !maps::used(plan) {
+        age::ID
     } else {
         maps::ID
     };

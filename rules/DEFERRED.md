@@ -171,7 +171,8 @@ than the beta still needs that reason answered.
 
 - **`@exact/age-range`** (LLP 1172.008.000 §3.7). Under the owner waiver of
   2026-12-23 for requested improvements, the owner released the two Declared
-  Age Range checks and the sharing request for standalone iOS apps.
+  Age Range checks and the sharing request for standalone iOS apps,
+  and the Play Age Signals request for Android.
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps. On Linux it covers the autostart entry of an app.
 - **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer. The same waiver covers macOS camera capture and Vision estimates of facial weights, head rotation and eye rotations. It also covers Android front camera capture and tracking from app-supplied frames.

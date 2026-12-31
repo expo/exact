@@ -1209,7 +1209,10 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.background_tasks {
         sources.push(root().join("apple/background/BackgroundHost.swift"));
-        sources.swift(hooks.ibex_carrier, "background/BackgroundIbex");
+        sources.swift(
+            hooks.ibex_carrier && hooks.has_script_background_handlers(),
+            "background/BackgroundIbex",
+        );
         sources.swift(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",

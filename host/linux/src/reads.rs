@@ -139,6 +139,11 @@ impl Http for Reads {
         Some(&self.pictures)
     }
 
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        self.pictures.submit_source(work, answer, source);
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         if work.capability.picture.is_some() {
             return self.pictures.submit(work, answer);
@@ -187,6 +192,14 @@ impl Http for Option<Reads> {
         self.as_ref()?.pictures()
     }
 
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        match self {
+            Some(reads) => reads.submit_picture(work, answer, source),
+            None => answer.give(refused("this session has no read provider")),
+        }
+    }
+
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         match self {
             Some(reads) => reads.submit(work, answer),
@@ -200,6 +213,14 @@ impl Http for Option<Reads> {
 impl Http for Option<Box<dyn Http>> {
     fn pictures(&self) -> Option<&Arc<SourcePictures>> {
         self.as_ref()?.pictures()
+    }
+
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(&mut self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
+        match self {
+            Some(http) => http.submit_picture(work, answer, source),
+            None => answer.give(refused("this session has no HTTP provider")),
+        }
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {

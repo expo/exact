@@ -1454,6 +1454,18 @@ Press Wave while the character waits. At the end of that pass, the player
 skips to second 5 and sends `ended`. The `idle` action queues the return
 to second 0 while the wave plays.
 
+On the web, set the next part early. For one file the browser can load
+its first picture while the current part plays. For an HTTPS URL, serve
+the file with byte ranges and put a key frame at each start. If the
+picture is ready and the browser allows playback, the player switches
+without seeking at the join. A late change or a slow download can still
+leave the last picture on screen. If the browser refuses sound on the
+second element, the first one seeks to the new part and resumes.
+A video with `source` children or picture-in-picture events,
+and a page with picture-in-picture commands or a video with
+`canStartPictureInPictureAutomaticallyFromInline`, use the same player
+for both parts and seek at a jump.
+
 `startTime` and `endTime` are positions in the file, in seconds.
 The first picture is the one at `startTime`. The last is the one just
 before `endTime`. Omit either bound to use the start or end of the file.

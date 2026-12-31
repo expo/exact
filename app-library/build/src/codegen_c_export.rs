@@ -328,8 +328,10 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
     for f in &ir.direct_functions {
         let cf = c_ident(&f.name);
         let ret_ty = match &f.ret {
+            DirectReturnIr::Unit => "void".to_owned(),
             DirectReturnIr::Number => "double".to_owned(),
             DirectReturnIr::Bool => "bool".to_owned(),
+            DirectReturnIr::String => "exact_str".to_owned(),
             DirectReturnIr::Record { name, .. } => c_type_name(name),
             DirectReturnIr::Table { record, .. } => format!("{}Table", c_type_name(record)),
         };
@@ -387,6 +389,12 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
             }
         }
         let write_out = match &f.ret {
+            DirectReturnIr::Unit => format!("{cleanups}return 0; \\"),
+            DirectReturnIr::String => format!(
+                "exact_view view_; \\\n        \
+                 if (!exact_str_into_direct_view_(result_, &view_)) {{ {cleanups}return EXACT_ERR_UTF8; }} \\\n        \
+                 {cleanups}memcpy(out, &view_, sizeof(view_)); return 0; \\"
+            ),
             DirectReturnIr::Table {
                 schema_id,
                 stride,
@@ -402,12 +410,47 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
             }
             _ => format!("{cleanups}memcpy(out, &result_, sizeof(result_)); return 0; \\"),
         };
-        let null_check = if f.params.is_empty() {
+        let is_unit = matches!(f.ret, DirectReturnIr::Unit);
+        let null_check = if is_unit {
+            if f.params.is_empty() {
+                "false"
+            } else {
+                "!args"
+            }
+        } else if f.params.is_empty() {
             "!out"
         } else {
             "!args || !out"
         };
-        let (fn_sig, call_block) = if f.fallible {
+        let (fn_sig, call_block) = if is_unit && f.fallible {
+            let ps = if sig_params.is_empty() {
+                "void".to_owned()
+            } else {
+                sig_params.join(", ")
+            };
+            (
+                format!("int32_t (*const exact_check_direct_{cf}_)({ps}) = {cf};"),
+                format!(
+                    "        int32_t rc_ = exact_check_direct_{cf}_({}); \\\n        \
+                     {cleanups}return rc_; \\",
+                    call_args.join(", ")
+                ),
+            )
+        } else if is_unit {
+            let ps = if sig_params.is_empty() {
+                "void".to_owned()
+            } else {
+                sig_params.join(", ")
+            };
+            (
+                format!("void (*const exact_check_direct_{cf}_)({ps}) = {cf};"),
+                format!(
+                    "        exact_check_direct_{cf}_({}); \\\n        \
+                     {cleanups}return 0; \\",
+                    call_args.join(", ")
+                ),
+            )
+        } else if f.fallible {
             let mut ps = sig_params.clone();
             ps.push(format!("{ret_ty} *"));
             let mut ca = call_args.clone();
@@ -444,7 +487,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
             body,
             "    static int32_t exact_direct_wrap_{cf}_(const exact_direct_arg *args, void *out) {{ \\\n        \
                  {fn_sig} \\\n        \
-                 (void)args; if ({null_check}) return EXACT_ERR_INVALID; \\\n        \
+                 (void)args; (void)out; if ({null_check}) return EXACT_ERR_INVALID; \\\n        \
                  {reads}\
                  {call_block}\n    \
              }} \\"

@@ -333,3 +333,211 @@ fn a_key_says_whether_its_handlers_prevented_the_editors_action() {
     }
     assert_eq!(engine.take_prevented_key(), None);
 }
+
+#[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+#[test]
+fn local_commands_run_in_the_frame_that_received_the_event() {
+    use exact_core_engine::{CoreEngine, HostCommand};
+    use exact_engine_api::{DialogAction, DialogCommands};
+    let source = r#"component App:
+  state heard = ""
+  action bubble(key: string):
+    heard = key
+  view:
+    column keydown=bubble gap=12 padding=16:
+      text `parent:${heard}` testId="heard"
+      Item(name="one", panel="alpha")
+      Item(name="two", panel="beta")
+      column id="alpha" popover="manual" testId="alpha":
+        text "First menu"
+      column id="beta" popover="manual" testId="beta":
+        text "Second menu"
+
+component Item(name: string, panel: string):
+  state last = ""
+  action open:
+    last = "Opened"
+    showPopover(panel)
+  action closePanel:
+    last = "Closed"
+    hidePopover(panel)
+  action copy(value: string):
+    last = value
+    copyText(`${name}-${value}`)
+  action jump:
+    last = "Moved"
+    scrollIntoView(`end-${name}`, block="end", behavior="instant")
+  action handle(key: string):
+    last = key
+    if key == "x":
+      preventDefault()
+    if key == "y":
+      stopPropagation()
+  view:
+    column gap=4:
+      text `${name} ${last}` role="status" testId=`result-${name}`
+      row gap=12:
+        button "Open" press=open testId=`open-${name}` appearance="none"
+        button "Close" press=closePanel testId=`close-${name}` appearance="none"
+        button "Jump" press=jump testId=`jump-${name}` appearance="none"
+      for value in ["a", "b"] key=value:
+        row:
+          button `Copy ${value}` press=copy(value) testId=`copy-${name}-${value}` appearance="none"
+      input placeholder=name aria-label=name testId=`field-${name}` keydown=handle
+      scroll height=60 testId=`pane-${name}`:
+        view height=140
+        text name id=`end-${name}` testId=name
+"#;
+    let shared = contract::compile(source).unwrap();
+    assert_eq!(shared.component_defs.len(), 1);
+    assert_eq!(shared.component_uses.len(), 2);
+    for plan in [shared, contract::compile_inline(source).unwrap()] {
+        let host = host(VIEWPORT);
+        let links = exact_core_link::dynamic(host.column).with_clipboard_writer(true);
+        let mut engine = CoreEngine::selected(plan, 1, host, links).unwrap();
+        engine.install_key_receiver();
+        assert!(engine.select_dialog_commands().unwrap());
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        let mut open = Vec::new();
+        for (name, panel, show) in [
+            ("two", "beta", true),
+            ("one", "alpha", true),
+            ("two", "beta", false),
+            ("one", "alpha", false),
+        ] {
+            let button = if show { "open" } else { "close" };
+            let node = find(&mut engine, &format!("{button}-{name}")).unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let shown = received(&mut engine, &mut scene);
+            let commands = engine.acknowledge_dialogs(shown).unwrap();
+            let target = find(&mut engine, panel).unwrap();
+            assert_eq!(commands.len(), 1);
+            assert_eq!(commands[0].target, target);
+            if show {
+                assert_eq!(commands[0].action, DialogAction::Show);
+                open.push(target);
+            } else {
+                assert_eq!(commands[0].action, DialogAction::Hide);
+                open.retain(|&id| id != target);
+            }
+            engine.set_presented_dialogs(&open);
+        }
+        for (name, row) in [("one", "b"), ("two", "a")] {
+            let node = find(&mut engine, &format!("copy-{name}-{row}")).unwrap();
+            engine.post(Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let mut copies = Vec::new();
+            engine.take_clipboard_writes(|s| copies.push(s.to_owned()));
+            assert_eq!(copies, [format!("{name}-{row}")]);
+            present(&mut engine, &mut scene);
+            let node = find(&mut engine, &format!("jump-{name}")).unwrap();
+            engine.post(Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+            let commands = engine.take_acknowledged_host_commands(receipt(scene.header));
+            let target = find(&mut engine, name).unwrap();
+            assert!(
+                matches!(commands.as_slice(), [HostCommand::Reveal(id, _)] if *id == target),
+                "{commands:?}"
+            );
+        }
+        let heard = find(&mut engine, "heard").unwrap();
+        for (request, name, key) in [(1, "one", "x"), (2, "two", "y")] {
+            let node = find(&mut engine, &format!("field-{name}")).unwrap();
+            let target = Target::new(
+                scene.header.revision,
+                node,
+                scene.item(node).unwrap().node.generation,
+            );
+            engine.post(Event::Native {
+                target,
+                kind: NativeEvent::Key,
+                request,
+                value: format!("{key}\n{key}\nfalse\nfalse"),
+            });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            assert_eq!(engine.take_prevented_key(), (key == "x").then_some(request));
+            present(&mut engine, &mut scene);
+            let status = find(&mut engine, &format!("result-{name}")).unwrap();
+            assert_eq!(
+                scene.row::<Text>(status).unwrap().1,
+                format!("{name} {key}")
+            );
+            assert_eq!(scene.row::<Text>(heard).unwrap().1, "parent:x");
+        }
+    }
+}
+
+#[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+#[test]
+fn a_shared_jump_targets_the_visible_tab() {
+    use exact_core_engine::{CoreEngine, HostCommand};
+    let source = r#"routes nav:
+  tab home "/" render=build
+  tab other "/other" render=build
+  notfound render=build
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` display="flex" flex-direction="column" gap=12 height=480:
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="tab-home"
+        button "Other" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") testId="tab-other"
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=`panel-${t.name}` flex=1 min-height=0:
+          for e in t.stack key=e.id:
+            column navigationKey=`${e.id}` flex=1 min-height=0:
+              Jump(name="one", tab=t.name)
+              scroll height=70 testId=`pane-one-${t.name}`:
+                view height=240
+                text t.name id="one" testId=`end-one-${t.name}`
+              Jump(name="two", tab=t.name)
+              scroll height=70 testId=`pane-two-${t.name}`:
+                view height=240
+                text t.name id="two" testId=`end-two-${t.name}`
+
+component Jump(name: string, tab: string):
+  action go:
+    scrollIntoView(name, block="end", behavior="instant")
+  view:
+    button name press=go testId=`jump-${name}-${tab}` appearance="none"
+"#;
+    let shared = contract::compile(source).unwrap();
+    assert_eq!(shared.component_uses.len(), 2);
+    for plan in [shared, contract::compile_inline(source).unwrap()] {
+        let mut engine = CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        for (button, target) in [
+            ("jump-one-home", Some("end-one-home")),
+            ("tab-other", None),
+            ("jump-two-other", Some("end-two-other")),
+            ("tab-home", None),
+            ("jump-two-home", Some("end-two-home")),
+        ] {
+            let node = find(&mut engine, button).unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let commands = if let Some(revision) = engine.take_revision().unwrap() {
+                scene.apply(&revision).unwrap();
+                let shown = receipt(scene.header);
+                assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+                engine.take_acknowledged_host_commands(shown)
+            } else {
+                engine.take_host_commands()
+            };
+            if let Some(id) = target {
+                let end = find(&mut engine, id).unwrap();
+                assert!(
+                    matches!(commands.as_slice(), [HostCommand::Reveal(node, _)] if *node == end),
+                    "{button} should reveal {id} ({end}), got {commands:?}"
+                );
+            }
+        }
+    }
+}
