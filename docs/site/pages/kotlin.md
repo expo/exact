@@ -142,12 +142,18 @@ test "Adds a trip and refuses an empty name":
 | `bool` | `Boolean` |
 | `unit` | `Unit` |
 | `T?` | `T?` |
-| `type Trip = { .. }` | `data class Trip(...)` plus a zero-copy `TripRow` cursor |
+| `type Trip = { .. }` | `class Trip(...)` with `copy`, `equals`, `hashCode`, destructuring, and zero-copy lazy slab getters |
 | `enum Size = "small" \| "large"` | `enum class Size` |
-| `enum Draft = Clean \| Editing(text: string)` | `sealed interface Draft` with `data object Clean` and `data class Editing(val text: String)` |
-| `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans, and strings, otherwise `List<T>` |
+| `enum Draft = Clean \| Editing(text: string)` | `sealed class Draft` with `data object Clean` and `data class Editing(val text: String)` |
+| `T[]` | `Table<T>` (implements `List<T>, RandomAccess`) if `T` is a flat record of numbers, booleans, and strings, otherwise `List<T>` |
 
-On Android and in hostless `exact test`, a `Table<T>` wraps Exact's memory in a direct read-only `ByteBuffer` without copying rows. Iterating `for (trip in trips)` yields a lazy row cursor (`TripRow`) that reads only the columns you access. Call `row.toOwned()` to materialize an owned `Trip`, `trips.toList()` to copy all rows, `TableBuilder(Trip, capacity)` + `finish()` to build a table, or `val editor = trips.edit(); editor.set(0, trip); editor.finish()` to edit one.
+On Android and in hostless `exact test`, both `Table<T>` and `Rows<T>` implement `List<T>` and `RandomAccess` over Exact's memory in a direct read-only `ByteBuffer` without copying rows up front. Standard `kotlin.collections` chains work directly on the table:
+
+```kotlin
+val longTrips = trips.filter { it.km > 5.0 }.sortedBy { it.name }
+```
+
+Each element reads only the columns you access, caches decoded strings on first read so sorting decodes each surviving string once, supports `copy(...)`, destructuring, `equals`, and `hashCode`, and keeps the backing slab valid until `table.close()` or session close. Call `row.toOwned()` or `trips.toList()` to detach owned copies, `TableBuilder(Trip, capacity)` + `finish()` or `Table.fromList(Trip, list)` to build a table (copying untouched strings directly between slabs without decoding), or `val editor = trips.edit(); editor.set(0, trip); editor.finish()` to edit one.
 
 Passing a received `Table<T>` straight back returns its handle without copying bytes. On Android, a table can be up to 2 GiB (JVM `ByteBuffer` limit); on the web, each turn batch is capped at 16 MiB and 256 MiB kept per opening.
 
@@ -269,9 +275,9 @@ If a call had already sent a write before a library failure, Exact reports `E_UN
 
 On Android, `app.kt` is an ordinary Android Kotlin file:
 
-- **Android SDK:** `import android.*` (for example `android.os.Build`, `android.util.Base64`, `android.net.Uri`, `android.graphics.Color`, `android.location.Location`) resolves automatically against the installed Android platform `android.jar` in `exact check android`, `exact dev android`, and `exact build android`. Access to the live `Application` and current `Activity` instances awaits step 5c's platform handles.
+- **Android SDK:** `import android.*` (for example `android.os.Build`, `android.util.Base64`, `android.net.Uri`, `android.graphics.Color`, `android.location.Location`) resolves automatically against the installed Android platform `android.jar` in `exact check android`, `exact dev android`, and `exact build android`. Call `androidContext<android.content.Context>()` (or `androidContextOrNull()`) to obtain the app's `Application` `Context`; current `Activity` handles await step 5c.
 - **Sibling `.kt` files:** Place helper `.kt` files beside `app.kt`; Exact discovers and compiles them automatically, or list explicit relative paths under `code.kotlin.sources` in `app.json`.
-- **Maven packages without Gradle:** Declare Maven coordinates and optional repositories under `code.kotlin` in `app.json`:
+- **Maven and Android AAR packages without Gradle:** Declare Maven coordinates and optional repositories under `code.kotlin` in `app.json`:
 
 ```json app.json
 {
@@ -280,8 +286,8 @@ On Android, `app.kt` is an ordinary Android Kotlin file:
   "code": {
     "kotlin": {
       "dependencies": [
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2",
-        "com.squareup.okio:okio-jvm:3.10.2"
+        "com.squareup.okhttp3:okhttp:5.5.1",
+        "androidx.room:room-runtime:2.8.5"
       ],
       "repositories": [
         "https://repo1.maven.org/maven2",
@@ -293,9 +299,107 @@ On Android, `app.kt` is an ordinary Android Kotlin file:
 }
 ```
 
-Exact resolves transitive POM dependencies (`<parent>`, `<properties>`, `<dependencyManagement>` BOMs, `<exclusions>`), unpacks `.jar` and `.aar` artifacts (staging `classes.jar`, `libs/*.jar`, consumer ProGuard rules from `proguard.txt` / `META-INF/proguard/*.pro`, and `jni/<abi>/*.so` native libraries into the APK), and writes SHA-256 checksums to `kotlin.lock.json` beside `app.kt`. Commit `kotlin.lock.json`; `--release` builds refuse to run if it is missing or out of sync.
+Exact resolves transitive dependencies using Gradle `.module` variant metadata (`android-runtime-elements` / `android-api-elements` / `jvm-runtime`) and Maven POMs (`<parent>`, `<properties>`, `<dependencyManagement>` BOMs, version ranges, Maven version ordering, and `<exclusions>`, dropping dependencies of versions that lose conflict resolution), merges full `.aar` packages (`AndroidManifest.xml` providers/services/activities/permissions with `${applicationId}` substitution, `res/` compiled with `aapt2` and per-package `R.java`, `assets/`, `classes.jar`, `libs/*.jar`, consumer ProGuard rules, and `jni/<abi>/*.so`, deduplicating classes when a dependency overlaps Exact's own Android libraries), and writes SHA-256 checksums to `kotlin.lock.json` beside `app.kt`. Commit `kotlin.lock.json`; `--release` builds refuse to run if it is missing or out of sync.
 
 - **Compiler plugins:** `code.kotlin.plugins` accepts bundled zero-cost compiler plugins shipped with `kotlinc` (`serialization`, `parcelize`, `allopen`, `noarg`, `sam-with-receiver`, `atomicfu`, `power-assert`). KSP is not included because it requires a separate annotation-processing compiler pass and runtime toolchain.
+
+## Timers, clock, and randomness
+
+Any number of timers can run at once on Android (`timerfd_create(CLOCK_MONOTONIC)`) and on the web without a coarse shared tick, and follow `clock +N` in `exact test` and `exact test web`:
+
+```kotlin
+import exact.app.*
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+val start = ExactInstant.now()
+sleep(50.milliseconds)
+val elapsed = start.elapsed()
+
+val ticks = interval(250.milliseconds)
+ticks.next()
+
+val value = withTimeout(5.seconds) { loadData() }
+val timestampMs = nowMs()
+val token = randomBytes(32)
+```
+
+## Follow the app's life
+
+Read `Life.state()` or consume `Life.events()` (or `Life.eventsFlow()` when `kotlinx.coroutines` is linked) to observe `LifeEvent.Foreground`, `LifeEvent.Background`, `LifeEvent.MemoryWarning`, and `LifeEvent.TaskExpiring`:
+
+```kotlin
+spawn {
+    Life.events().use { events ->
+        while (true) {
+            when (events.next() ?: break) {
+                LifeEvent.Background -> flushState()
+                LifeEvent.Foreground -> refresh()
+                LifeEvent.MemoryWarning -> clearCaches()
+                is LifeEvent.TaskExpiring -> stopWork()
+            }
+        }
+    }
+}
+```
+
+On Android 12+ and the web, `Life.beginBackgroundTask` is refused with `E_UNSUPPORTED`; use `Background` (`JobScheduler`) for deferred work.
+
+## Keep secrets and hardware keys
+
+Declare each secret or key name under `grants` in `app.json` (`"secret.keep api.token"`). Native stores enforce no 64 KiB cap (and are refused at build time on the web):
+
+```kotlin
+val opts = Secrets.Options(
+    accessible = Secrets.Accessible.WHEN_PASSCODE_SET_THIS_DEVICE_ONLY,
+    unlock = Secrets.UnlockPolicy.USER_PRESENCE,
+    prompt = "Confirm your identity to read your token",
+)
+Secrets.write("api.token", "opaque".encodeToByteArray(), opts)
+val token = Secrets.read("api.token", opts)
+Secrets.delete("api.token", opts)
+
+val keyOpts = Secrets.Keys.KeyOptions(accessible = Secrets.Accessible.WHEN_UNLOCKED_THIS_DEVICE_ONLY)
+val key = Secrets.Keys.make("device_key", keyOpts)
+val sig = Secrets.Keys.sign("device_key", payload, keyOpts)
+val shared = Secrets.Keys.agree("device_key", peerPub, keyOpts)
+```
+
+On Android, secrets are sealed in Android Keystore AES-256-GCM (with RSA-OAEP + `BiometricPrompt` for biometric unlock policies), and `Secrets.Keys` backs P-256 keys in StrongBox with TEE fallback (`agree` requires Android 12 / API 31+; `decrypt` returns `E_UNSUPPORTED` on Android, where you use `agree` + AES-GCM).
+
+## Read and write files
+
+On Android, use `java.io.File` / `java.nio` directly inside `blocking { ... }` so slow I/O runs on the per-opening worker pool off Exact's turn thread, and ask `Files` for app folders, bundled assets, SAF picked files, `inotify` watches, and cross-platform private files:
+
+```kotlin
+val dirs = Files.dirs()
+val welcome = Files.assetString("welcome.txt")
+val bytes = blocking { java.io.File(dirs.data, "cache.bin").readBytes() }
+
+Files.watch(dirs.data, recursive = false).use { watcher ->
+    val change = watcher.next()
+}
+
+Files.Private.write("draft.txt", "hello")
+val draft = Files.Private.readString("draft.txt")
+```
+
+`Files.pick` and `Files.openPicked` open user-chosen files via Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor). `Files.Private` also works on the web over Origin Private File System (OPFS).
+
+## Run work in the background
+
+Declare `"background.sync"` in `grants` and list each zero-argument Contract source under `background_tasks` in `app.json` (returning `unit`, `bool`, or `string`):
+
+```kotlin
+val avail = Background.availability()
+Background.register(
+    "sync",
+    Background.TaskSpec.refresh("syncNow", earliestMs = 15L * 60L * 1000L, requiresNetwork = true),
+)
+Background.request("sync", Background.RequestSpec(earliestMs = 60_000L))
+```
+
+On Android, Exact schedules tasks through `JobScheduler` (`LibraryBackgroundService`, honoring Android's 15-minute recurring minimum) and wakes `app.kt` headlessly without opening an activity or JavaScript engine.
 
 ## Call Kotlin from TypeScript
 
@@ -372,4 +476,4 @@ To export both sources and direct functions from one file, write `val exactApp =
 | `exact test` (hostless) | Yes | Runs via `dlopen(libjvm)` with an isolated class loader per opening |
 | macOS, iOS, watchOS, Linux, Windows | Gap (2026-12-31) | Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped on macOS (1.30 MB static archive on `ios_simulator_arm64`) with 3.9–4.2 ms warm `dlopen` and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a separate ~1.0 GB `konanc` + LLVM distribution beyond `kotlinc`, and lacks JVM/Android APIs. Use [`app.swift`](swift.md), [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) on those hosts |
 
-Current limits for `app.kt` follow [the compiled-code limits](rust.md#current-limits). Exact's timers, app life, secrets, files and background work are complete in [`app.rs`](rust.md) and [`app.c`](c.md) and not yet in `app.kt`; until then use Kotlin's own `delay` and the Android SDK for these. Sockets and `Application`/`Activity` handles (step 5c) remain open.
+Current limits for `app.kt` follow [the compiled-code limits](rust.md#current-limits). Sockets and current `Activity` handles (step 5c) remain open.

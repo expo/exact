@@ -150,7 +150,7 @@ A test answers the requests of `app.swift` as it does those of `app.ts`. See [An
 | `enum Draft = Clean \| Editing(text: string)` | `enum Draft { case clean; case editing(text: String) }` |
 | `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans, and strings, otherwise `[T]` |
 
-A `Table<T>` shares rows with Exact without a copy. Iterate it with `for row in trips`, index with `trips[0]`, or copy rows with `trips.toArray()`. Build a table on any thread with `TableBuilder<T>(capacity:)` and `finish()`. Edit an existing table with `var editor = trips.edit(); try editor.set(0, row); editor.finish()`, which mutates in place when this library holds the only reference.
+A `Table<T>` and `Rows<T>` both conform to `RandomAccessCollection` and share rows with Exact without a copy. Iterate with `for row in trips`, index with `trips[0]`, chain standard collection methods such as `trips.filter { $0.km > 5 }.sorted { $0.name < $1.name }`, or materialize owned copies with `trips.toArray()`. Each element returned from a `Table<T>` retains the backing slab so escaped results stay valid even if the temporary `Table<T>` drops, and `table.edit()` copies on write whenever any copy or row reference shares the slab (or mutates in place when uniquely owned). Build a table on any thread with `TableBuilder<T>(capacity:)` or `try Table(rows)`.
 
 You can keep a `Table<T>` across an `await`, in a property of your `App` class, or read it on another thread. Passing a received `Table<T>` straight back returns its handle without copying any bytes. A table holds up to 4 GiB, limited only by IBSL v1's 32-bit offsets and device memory.
 
@@ -298,9 +298,116 @@ To use Swift packages, add either a standard `Package.swift` beside `app.swift` 
 ```
 
 - `exact check` and `exact dev` resolve packages and write `Package.resolved` beside `app.swift`. Commit `Package.resolved`; `--release` builds refuse to run without it.
+- Local SwiftPM packages are inspected via `swift package dump-package`, so edits inside custom target `path:` directories, resources, headers, or binary artifacts trigger rebuilds.
+- SwiftPM packages with resources (`Bundle.module` `.bundle`s), multi-slice dynamic or static `.xcframework` binary targets, C/C++ targets, and Swift macro compiler plugins are built, embedded, signed, and linked automatically. `-lc++` is linked only when a package contains C++ sources.
 - System frameworks listed in `code.swift.frameworks` (plus optional `libraries` and `flags`, with optional `ios`, `macos`, and `watchos` overrides) link into the app and into hostless `exact test`.
 - `code.swift.infoPlist` and `code.swift.entitlements` (top-level or under `ios` / `macos`) merge into the app's `Info.plist` and code-signing entitlements on iOS and macOS, while preserving Exact's required keys.
 - You can `import UIKit`, `import SwiftUI`, `import CoreML`, `import HealthKit`, `import CryptoKit`, `import Accelerate`, or any other Apple SDK framework directly in `app.swift`. Presenting native `SwiftUI` or `UIKit` views from `app.swift` waits for platform window and view-controller handles (step 5c).
+
+## Timers, clock, and randomness
+
+Any number of timers can run at once on Apple `kqueue` (`EVFILT_TIMER`, `NOTE_NSECONDS | NOTE_CRITICAL`) without rounding or a coarse tick, and follow `clock +N` in `exact test`:
+
+```swift
+import ExactApp
+
+let t0 = ExactInstant.now()
+try await sleep(for: .milliseconds(50))
+let elapsed = t0.elapsed()
+
+for try await _ in interval(.milliseconds(250)) {
+  break
+}
+
+let value = try await withTimeout(.seconds(5)) {
+  try await loadData()
+}
+let timestampMs = nowMs()
+let token = randomBytes(32)
+```
+
+## Follow the app's life
+
+Read `Life.state()` or iterate `Life.events()` (`AsyncSequence` of `LifeEvent`: `.foreground`, `.background`, `.memoryWarning`, `.taskExpiring(UInt64)`), and request brief background finish time with `Life.beginBackgroundTask(name:)`:
+
+```swift
+try ExactApp.spawn {
+  guard let stream = try? Life.events() else { return }
+  for await event in stream {
+    switch event {
+    case .background: await flushState()
+    case .foreground: await refresh()
+    case .memoryWarning: clearCaches()
+    case .taskExpiring: stopWork()
+    }
+  }
+}
+
+let task = try await Life.beginBackgroundTask(name: "flush")
+defer { task.end() }
+```
+
+On iOS this calls `UIApplication.beginBackgroundTask`; on macOS it calls `ProcessInfo.beginActivity`.
+
+## Keep secrets and hardware keys
+
+Declare each secret or key name under `grants` in `app.json` (`"secret.keep api.token"`). Native stores enforce no 64 KiB cap:
+
+```swift
+let opts = Secrets.Options(
+  accessible: .whenPasscodeSetThisDeviceOnly,
+  unlock: .userPresence,
+  prompt: "Confirm your identity to read your token"
+)
+try await Secrets.write("api.token", bytes: Array("opaque".utf8), options: opts)
+let token = try await Secrets.read("api.token", options: opts)
+try await Secrets.delete("api.token", options: opts)
+
+let keyOpts = Secrets.Keys.KeyOptions(accessible: .whenUnlockedThisDeviceOnly)
+let key = try await Secrets.Keys.make("device_key", options: keyOpts)
+let sig = try await Secrets.Keys.sign("device_key", data: payload, options: keyOpts)
+let shared = try await Secrets.Keys.agree("device_key", peerPublicKey: peerPub, options: keyOpts)
+```
+
+Biometric unlock policies on iOS require `apple.permissions.NSFaceIDUsageDescription` in `app.json`, and `.accessGroup` requires `host.ios.keychainGroups`; `exact check` reports missing grants or keys before a build starts. `Secrets.Keys` backs P-256 keys (`make`, `publicKey`, `sign`, `decrypt` ECIES, `agree` ECDH, `delete`) in Apple Secure Enclave (or Keychain P-256 on Simulators).
+
+## Read and write files
+
+Use Foundation or Darwin file I/O directly inside `ExactApp.blocking { ... }` so slow I/O never stalls Exact's turn thread, and ask `Files` for app folders, bundled assets, user-picked files, OS watches, and private storage:
+
+```swift
+let dirs = try await Files.dirs()
+let welcome = try await Files.assetString("welcome.txt")
+let path = dirs.data + "/cache.bin"
+let bytes: [UInt8] = try await ExactApp.blocking {
+  Array(try Data(contentsOf: URL(fileURLWithPath: path)))
+}
+
+let watcher = try await Files.watch(dirs.data, recursive: false)
+for await change in watcher {
+  handleChange(change)
+}
+
+try await Files.Private.write("draft.txt", string: "hello")
+let draft = try await Files.Private.readString("draft.txt")
+```
+
+`Files.pick` and `Files.openPicked` open user-chosen files or folders through security-scoped URL bookmarks. App Group `dirs.shared` requires `host.ios.appGroups` or `host.macos.appGroups`.
+
+## Run work in the background
+
+Declare `"background.sync"` in `grants` and list each zero-argument Contract source under `background_tasks` in `app.json` (returning `unit`, `bool`, or `string`):
+
+```swift
+let avail = try await Background.availability()
+try await Background.register(
+  "sync",
+  spec: .refresh("syncNow", earliestMs: 15 * 60 * 1000, requiresNetwork: true)
+)
+try await Background.request("sync", spec: Background.RequestSpec(earliestMs: 60_000))
+```
+
+On iOS, Exact registers `BGTaskScheduler` slots at launch and wakes `app.swift` headlessly without opening a screen or JavaScript engine.
 
 ## Use threads and the system
 
@@ -390,4 +497,4 @@ To export both sources and direct functions from one file, write `let exactApp =
 | Web (`exact test web`) | Gap (2026-12-31) | Official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain, standard `wasm32-unknown-wasip1` links 11 MB `libswiftCore.a` + 1.1 MB `libswift_Concurrency.a` + 3.9 MB `libc`/`libc++`, and Embedded Swift forbids untyped `throws` and existential protocols used by `ExactApp`. Use [`app.kt`](kotlin.md), [`app.rs`](rust.md), or [`app.c`](c.md) on the web |
 | Linux, Windows | Gap (2026-12-31) | Neither OS ships the Swift runtime, so standalone releases must bundle ~8.3 MB stripped core (~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux or Windows build hosts. Use [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) |
 
-Current limits for `app.swift` follow [the compiled-code limits](rust.md#current-limits). Exact's timers, app life, secrets, files and background work are complete in [`app.rs`](rust.md) and [`app.c`](c.md) and not yet in `app.swift`; until then use Swift's own `Task.sleep`, Foundation and Security for these. Sockets and platform handles for presenting SwiftUI/UIKit views remain open.
+Current limits for `app.swift` follow [the compiled-code limits](rust.md#current-limits). Sockets and platform handles for presenting SwiftUI/UIKit views remain open.
