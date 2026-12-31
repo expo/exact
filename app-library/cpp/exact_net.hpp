@@ -8,12 +8,6 @@ namespace exact {
 
 namespace http {
 
-struct Progress {
-    bool upload = false;
-    uint64_t bytes_done = 0;
-    std::optional<uint64_t> bytes_total;
-};
-
 struct SavedFile {
     uint16_t status = 0;
     std::vector<Header> headers;
@@ -21,6 +15,23 @@ struct SavedFile {
 };
 
 namespace detail_net {
+
+inline std::optional<std::string_view> find_header(
+    const std::vector<Header> &headers, std::string_view name
+) noexcept {
+    for (const auto &h : headers) {
+        if (h.name.size() != name.size()) continue;
+        bool eq = true;
+        for (size_t i = 0; i < name.size(); i++) {
+            char a = h.name[i], b = name[i];
+            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+            if (a != b) { eq = false; break; }
+        }
+        if (eq) return std::string_view(h.value);
+    }
+    return std::nullopt;
+}
 
 inline std::vector<Header> copy_headers(const exact_header *hdrs, size_t n) {
     std::vector<Header> out;
@@ -125,6 +136,7 @@ struct StreamState {
     std::optional<Error> error;
     exact::detail::Queue<std::vector<uint8_t>> chunks;
     BodyChannelState *body_chan = nullptr;
+    ProgressCb progress_cb{};
     bool collect_whole = false;
     bool save_file = false;
     exact::detail::WaitList waiters;
@@ -209,6 +221,17 @@ struct StreamState {
     static void on_body_want(exact_call *, uint64_t req_id, size_t, void *ud) {
         auto *st = static_cast<StreamState *>(ud);
         if (st->body_chan) st->body_chan->on_want(st->rt, req_id);
+    }
+    static void on_progress(exact_call *, uint64_t, const exact_http_progress *p, void *ud) {
+        auto *st = static_cast<StreamState *>(ud);
+        if (!p || !st->progress_cb) return;
+        Progress out{};
+        out.upload = p->upload;
+        out.bytes_done = p->bytes_done;
+        if (p->has_total) out.bytes_total = p->bytes_total;
+        st->retain();
+        st->progress_cb.invoke(out);
+        st->release();
     }
     static void on_file_done(exact_call *, uint64_t, uint64_t written, void *ud) {
         auto *st = static_cast<StreamState *>(ud);
@@ -434,6 +457,18 @@ inline Request &&Request::body_stream(BodyStream stream) && {
     if (body_stream_) body_stream_->release();
     body_stream_ = stream.release_state();
     body_kind_ = EXACT_HTTP_BODY_STREAM;
+    has_stream_len_ = false;
+    stream_len_ = 0;
+    has_body_ = false;
+    return std::move(*this);
+}
+
+inline Request &&Request::body_stream(BodyStream stream, uint64_t length) && {
+    if (body_stream_) body_stream_->release();
+    body_stream_ = stream.release_state();
+    body_kind_ = EXACT_HTTP_BODY_STREAM;
+    has_stream_len_ = true;
+    stream_len_ = length;
     has_body_ = false;
     return std::move(*this);
 }
@@ -444,7 +479,7 @@ inline Request::~Request() noexcept {
 
 namespace detail_net {
 inline uint64_t start_stream(
-    exact_runtime *rt, uint64_t call_id, const Request &req, int response_kind,
+    exact_runtime *rt, uint64_t call_id, Request &req, int response_kind,
     const char *save_path, StreamState *st
 ) {
     exact_http_req creq = exact_http_request(req.method_.c_str(), req.url_.c_str());
@@ -461,6 +496,9 @@ inline uint64_t start_stream(
     if (req.body_kind_ == EXACT_HTTP_BODY_BYTES && req.has_body_) {
         opts.body_data = req.body_.data();
         opts.body_len = req.body_.size();
+    } else if (req.body_kind_ == EXACT_HTTP_BODY_STREAM) {
+        opts.has_stream_len = req.has_stream_len_;
+        opts.stream_len = req.stream_len_;
     } else if (req.body_kind_ == EXACT_HTTP_BODY_FILE) {
         opts.body_file_path = req.body_file_path_.c_str();
         opts.body_file_start = req.body_file_start_;
@@ -469,12 +507,14 @@ inline uint64_t start_stream(
     }
     opts.response_kind = response_kind;
     opts.save_file_path = save_path;
-    opts.report_progress = false;
+    st->progress_cb = std::move(req.progress_cb_);
+    opts.report_progress = static_cast<bool>(st->progress_cb);
 
     exact_http_stream_cbs cbs{};
     cbs.on_head = &StreamState::on_head;
     cbs.on_chunk = &StreamState::on_chunk;
     cbs.on_body_want = &StreamState::on_body_want;
+    cbs.on_progress = st->progress_cb ? &StreamState::on_progress : nullptr;
     cbs.on_file_done = &StreamState::on_file_done;
     cbs.on_failed = &StreamState::on_failed;
     cbs.on_drop = &StreamState::on_drop;
@@ -543,7 +583,9 @@ struct HttpAwaitable {
             }
             return h;
         }
-        if (req.body_kind_ == EXACT_HTTP_BODY_STREAM || req.body_kind_ == EXACT_HTTP_BODY_FILE) {
+        if (req.body_kind_ == EXACT_HTTP_BODY_STREAM
+            || req.body_kind_ == EXACT_HTTP_BODY_FILE
+            || static_cast<bool>(req.progress_cb_)) {
             auto *st = new detail_net::StreamState();
             st->collect_whole = true;
             st->reply_out = &outcome;
@@ -733,6 +775,10 @@ struct TransferInfo {
     std::optional<std::string> error;
     std::vector<Header> headers;
     std::optional<std::string> body_b64;
+
+    std::optional<std::string_view> header(std::string_view name) const noexcept {
+        return detail_net::find_header(headers, name);
+    }
 };
 
 struct TransferEvent {
@@ -741,9 +787,14 @@ struct TransferEvent {
     std::string id;
     uint64_t bytes_done = 0;
     std::optional<uint64_t> bytes_total;
-    uint16_t status = 0;
+    std::optional<uint16_t> status;
     std::string error;
     std::vector<Header> headers;
+    std::optional<std::string> body_b64;
+
+    std::optional<std::string_view> header(std::string_view name) const noexcept {
+        return detail_net::find_header(headers, name);
+    }
 };
 
 namespace detail_xfer {
@@ -854,6 +905,7 @@ struct EventSubState {
         if (ev->has_status) out.status = ev->status;
         if (ev->has_error) out.error = std::string(exact::detail::from_exact_str(ev->error));
         out.headers = detail_net::copy_headers(ev->headers, ev->header_count);
+        if (ev->has_body_b64) out.body_b64 = std::string(exact::detail::from_exact_str(ev->body_b64));
         if (ev->kind == EXACT_TRANSFER_EVENT_COMPLETED) out.kind = TransferEvent::Kind::Completed;
         else if (ev->kind == EXACT_TRANSFER_EVENT_FAILED) out.kind = TransferEvent::Kind::Failed;
         else if (ev->kind == EXACT_TRANSFER_EVENT_CANCELLED) out.kind = TransferEvent::Kind::Cancelled;
@@ -1065,371 +1117,6 @@ using http::cancel_background_transfer;
 using http::forget_background_transfer;
 using http::transfer_events;
 } /* namespace transfers */
-
-/* --- WebSockets (`exact::socket::*`) --- */
-namespace socket {
-
-using ErrorKind = exact::NetErrorKind;
-
-struct Message {
-    bool is_binary = false;
-    std::string text;
-    std::vector<uint8_t> bytes;
-};
-
-struct ClosedInfo {
-    uint16_t code = 1000;
-    std::string reason;
-    bool clean = true;
-};
-
-namespace detail_ws {
-
-inline Error ws_error_to_err(const exact_ws_error *e) {
-    return Error::network(
-        exact_ws_error_code(e->kind),
-        static_cast<NetErrorKind>(e->kind),
-        exact::detail::from_exact_str(e->message),
-        e->has_status ? std::optional<uint16_t>(e->status) : std::nullopt,
-        http::detail_net::copy_headers(e->headers, e->header_count));
-}
-
-struct WsState {
-    size_t refs = 2; /* 1 for Socket / ConnectBuilder, 1 for C callbacks */
-    exact_runtime *rt = nullptr;
-    uint64_t sock_id = 0;
-    bool opened = false;
-    bool closed = false;
-    std::string protocol;
-    std::vector<http::Header> headers;
-    ClosedInfo closed_info;
-    std::optional<Error> error;
-    exact::detail::Queue<Message> msgs;
-
-    exact::detail::WaitList open_waiters;
-    exact::detail::WaitList recv_waiters;
-    exact::detail::WaitList send_waiters;
-    exact::detail::WaitList close_waiters;
-
-    void retain() noexcept { refs++; }
-    void release() noexcept { if (--refs == 0) delete this; }
-
-    static void on_open(
-        exact_runtime *, uint64_t, exact_str proto,
-        const exact_header *hdrs, size_t hcount, void *ud
-    ) {
-        auto *st = static_cast<WsState *>(ud);
-        st->opened = true;
-        st->protocol = std::string(exact::detail::from_exact_str(proto));
-        st->headers = http::detail_net::copy_headers(hdrs, hcount);
-        st->retain();
-        st->open_waiters.wake_all();
-        st->release();
-    }
-    static void on_message(
-        exact_runtime *, uint64_t, int kind, exact_bytes payload, void *ud
-    ) {
-        auto *st = static_cast<WsState *>(ud);
-        Message m;
-        if (kind == EXACT_WS_BINARY) {
-            m.is_binary = true;
-            if (payload.length > 0 && payload.data) {
-                m.bytes = std::vector<uint8_t>(payload.data, payload.data + payload.length);
-            }
-        } else {
-            m.is_binary = false;
-            if (payload.length > 0 && payload.data) {
-                m.text.assign(reinterpret_cast<const char *>(payload.data), payload.length);
-            }
-        }
-        st->msgs.push(std::move(m));
-        st->retain();
-        st->recv_waiters.wake_one();
-        st->release();
-    }
-    static void on_sent(
-        exact_runtime *, uint64_t, uint64_t seq, bool ok, exact_str reason, void *ud
-    ) {
-        auto *st = static_cast<WsState *>(ud);
-        st->retain();
-        if (ok) {
-            st->send_waiters.wake_tag(seq);
-        } else {
-            Error err = Error::code("E_SOCKET", exact::detail::from_exact_str(reason));
-            st->send_waiters.fail_tag(seq, err);
-        }
-        st->release();
-    }
-    static void on_closed(
-        exact_runtime *, uint64_t, uint16_t code, exact_str reason, bool clean, void *ud
-    ) {
-        auto *st = static_cast<WsState *>(ud);
-        st->closed = true;
-        st->closed_info = ClosedInfo{
-            code, std::string(exact::detail::from_exact_str(reason)), clean
-        };
-        Error closed_err = Error::code("E_CLOSED", "websocket closed");
-        st->retain();
-        st->open_waiters.fail_all(closed_err);
-        st->recv_waiters.wake_all();
-        st->send_waiters.fail_all(closed_err);
-        st->close_waiters.wake_all();
-        st->release();
-        st->release();
-    }
-    static void on_failed(
-        exact_runtime *, uint64_t, const exact_ws_error *err, void *ud
-    ) {
-        auto *st = static_cast<WsState *>(ud);
-        st->closed = true;
-        st->error = ws_error_to_err(err);
-        Error copy = *st->error;
-        st->retain();
-        st->open_waiters.fail_all(copy);
-        st->recv_waiters.fail_all(copy);
-        st->send_waiters.fail_all(copy);
-        st->close_waiters.wake_all();
-        st->release();
-        st->release();
-    }
-    static void on_drop(void *ud) {
-        auto *st = static_cast<WsState *>(ud);
-        st->closed = true;
-        Error closed_err = Error::code("E_CLOSED", "websocket closed");
-        st->retain();
-        st->open_waiters.fail_all(closed_err);
-        st->recv_waiters.wake_all();
-        st->send_waiters.fail_all(closed_err);
-        st->close_waiters.wake_all();
-        st->release();
-        st->release();
-    }
-};
-
-} /* namespace detail_ws */
-
-class Socket {
-    detail_ws::WsState *st_ = nullptr;
-public:
-    Socket() noexcept = default;
-    explicit Socket(detail_ws::WsState *st) noexcept : st_(st) {}
-    Socket(const Socket &) = delete;
-    Socket &operator=(const Socket &) = delete;
-    Socket(Socket &&o) noexcept : st_(std::exchange(o.st_, nullptr)) {}
-    Socket &operator=(Socket &&o) noexcept {
-        if (this != &o) { drop_now(); st_ = std::exchange(o.st_, nullptr); }
-        return *this;
-    }
-    ~Socket() noexcept { drop_now(); }
-
-    const std::string &protocol() const noexcept { return st_->protocol; }
-    const std::vector<http::Header> &headers() const noexcept { return st_->headers; }
-
-    void drop_now() noexcept {
-        if (!st_) return;
-        auto *st = std::exchange(st_, nullptr);
-        if (!st->closed && st->rt && st->sock_id) exact_ws_drop(st->rt, st->sock_id);
-        st->release();
-    }
-
-    struct RecvAwaitable {
-        detail_ws::WsState *st;
-        exact::detail::WaitNode wait;
-
-        explicit RecvAwaitable(detail_ws::WsState *s) noexcept : st(s) {}
-        bool await_ready() const noexcept {
-            return !st || !st->msgs.empty() || (st->closed && !st->error);
-        }
-        std::coroutine_handle<> await_suspend(
-            std::coroutine_handle<> h, exact::detail::PromiseBase *p
-        ) {
-            if (!st->msgs.empty()) return h;
-            if (st->closed) {
-                if (st->error) {
-                    p->error = *st->error;
-                    return p->complete_or_propagate();
-                }
-                return h;
-            }
-            st->recv_waiters.push(&wait, h, p, 0u, true);
-            exact_ws_read(st->rt, st->sock_id, 1u);
-            return std::noop_coroutine();
-        }
-        std::optional<Message> await_resume() {
-            if (!st || st->msgs.empty()) return std::nullopt;
-            return st->msgs.pop();
-        }
-    };
-    RecvAwaitable recv() const noexcept { return RecvAwaitable(st_); }
-
-    struct SendAwaitable {
-        detail_ws::WsState *st;
-        int kind;
-        std::vector<uint8_t> payload;
-        exact::detail::WaitNode wait;
-
-        SendAwaitable(detail_ws::WsState *s, int k, std::vector<uint8_t> p)
-            : st(s), kind(k), payload(std::move(p)) {}
-        bool await_ready() const noexcept { return false; }
-        std::coroutine_handle<> await_suspend(
-            std::coroutine_handle<> h, exact::detail::PromiseBase *p
-        ) {
-            if (!st || st->closed) {
-                p->error = Error::code("E_CLOSED", "websocket closed");
-                return p->complete_or_propagate();
-            }
-            uint64_t seq = exact_ws_send(
-                st->rt, st->sock_id, kind, payload.data(), payload.size());
-            st->send_waiters.push(&wait, h, p, seq, true);
-            return std::noop_coroutine();
-        }
-        void await_resume() const noexcept {}
-    };
-
-    SendAwaitable send_text(std::string_view text) const {
-        std::vector<uint8_t> bytes(
-            reinterpret_cast<const uint8_t *>(text.data()),
-            reinterpret_cast<const uint8_t *>(text.data()) + text.size());
-        return SendAwaitable(st_, EXACT_WS_TEXT, std::move(bytes));
-    }
-    SendAwaitable send_binary(const std::vector<uint8_t> &bytes) const {
-        return SendAwaitable(st_, EXACT_WS_BINARY, bytes);
-    }
-
-    struct CloseAwaitable {
-        detail_ws::WsState *st;
-        uint16_t code;
-        std::string reason;
-        exact::detail::WaitNode wait;
-
-        CloseAwaitable(detail_ws::WsState *s, uint16_t c, std::string r)
-            : st(s), code(c), reason(std::move(r)) {}
-        bool await_ready() const noexcept { return !st || st->closed; }
-        std::coroutine_handle<> await_suspend(
-            std::coroutine_handle<> h, exact::detail::PromiseBase *p
-        ) {
-            if (!st || st->closed) return h;
-            st->close_waiters.push(&wait, h, p, 0u, false);
-            exact_ws_close(st->rt, st->sock_id, code, reason.c_str());
-            return std::noop_coroutine();
-        }
-        ClosedInfo await_resume() {
-            return st ? st->closed_info : ClosedInfo{ code, reason, true };
-        }
-    };
-    CloseAwaitable close(uint16_t code = 1000, std::string_view reason = "") const {
-        return CloseAwaitable(st_, code, std::string(reason));
-    }
-};
-
-struct TryConnectAwaiter;
-
-class ConnectBuilder {
-    std::string url_;
-    std::vector<http::Header> headers_;
-    std::vector<std::string> protocols_;
-    bool unwrap_error_ = true;
-    detail_ws::WsState *st_ = nullptr;
-    exact::detail::WaitNode wait_;
-    friend struct TryConnectAwaiter;
-public:
-    explicit ConnectBuilder(std::string url) : url_(std::move(url)) {}
-    ConnectBuilder(const ConnectBuilder &) = delete;
-    ConnectBuilder(ConnectBuilder &&o) noexcept
-        : url_(std::move(o.url_)), headers_(std::move(o.headers_)),
-          protocols_(std::move(o.protocols_)), unwrap_error_(o.unwrap_error_),
-          st_(std::exchange(o.st_, nullptr)), wait_(std::move(o.wait_)) {}
-    ~ConnectBuilder() noexcept {
-        wait_.unlink();
-        if (st_) {
-            if (!st_->closed && !st_->opened && st_->rt && st_->sock_id) {
-                exact_ws_drop(st_->rt, st_->sock_id);
-            }
-            st_->release();
-        }
-    }
-
-    ConnectBuilder &&header(std::string_view k, std::string_view v) && {
-        headers_.push_back(http::Header{ std::string(k), std::string(v) });
-        return std::move(*this);
-    }
-    ConnectBuilder &&protocol(std::string_view p) && {
-        protocols_.emplace_back(p);
-        return std::move(*this);
-    }
-
-    TryConnectAwaiter try_connect() &&;
-
-    bool await_ready() const noexcept { return false; }
-    std::coroutine_handle<> await_suspend(std::coroutine_handle<> h, exact::detail::PromiseBase *p) {
-        st_ = new detail_ws::WsState();
-        st_->rt = p->rt;
-        st_->open_waiters.push(&wait_, h, p, 0u, unwrap_error_);
-        std::vector<exact_header> ch;
-        ch.reserve(headers_.size());
-        for (const auto &hdr : headers_) {
-            ch.push_back(exact_header{
-                exact::detail::to_exact_str(hdr.name),
-                exact::detail::to_exact_str(hdr.value),
-            });
-        }
-        std::vector<const char *> cp;
-        cp.reserve(protocols_.size());
-        for (const auto &pr : protocols_) cp.push_back(pr.c_str());
-
-        exact_ws_cbs cbs{};
-        cbs.on_open = &detail_ws::WsState::on_open;
-        cbs.on_message = &detail_ws::WsState::on_message;
-        cbs.on_sent = &detail_ws::WsState::on_sent;
-        cbs.on_closed = &detail_ws::WsState::on_closed;
-        cbs.on_failed = &detail_ws::WsState::on_failed;
-        cbs.on_drop = &detail_ws::WsState::on_drop;
-
-        /* Bind connecting sockets to the opening call; `exact_net.h` promotes opened sockets to
-         * `EXACT_SESSION` at `EXACT_WS_OPENED` so an opened `Socket` outlives its call. */
-        st_->sock_id = exact_ws_connect(
-            p->rt, p->call_id, url_.c_str(),
-            ch.empty() ? nullptr : ch.data(), ch.size(),
-            cp.empty() ? nullptr : cp.data(), cp.size(),
-            &cbs, st_);
-        return std::noop_coroutine();
-    }
-    Socket await_resume() { return Socket(std::exchange(st_, nullptr)); }
-};
-
-struct TryConnectAwaiter {
-    ConnectBuilder builder;
-    bool await_ready() const noexcept { return false; }
-    std::coroutine_handle<> await_suspend(
-        std::coroutine_handle<> h, exact::detail::PromiseBase *p
-    ) {
-        builder.unwrap_error_ = false;
-        return builder.await_suspend(h, p);
-    }
-    Result<Socket> await_resume() {
-        auto *s = std::exchange(builder.st_, nullptr);
-        if (builder.wait_.error) {
-            Error e = std::move(*builder.wait_.error);
-            if (s) s->release();
-            return e;
-        }
-        if (!s) return Error::code("E_SOCKET", "websocket failed");
-        if (s->error) {
-            Error e = *s->error;
-            s->release();
-            return e;
-        }
-        return Socket(s);
-    }
-};
-
-inline TryConnectAwaiter ConnectBuilder::try_connect() && {
-    return TryConnectAwaiter{ std::move(*this) };
-}
-
-inline ConnectBuilder connect(std::string_view url) { return ConnectBuilder(std::string(url)); }
-
-} /* namespace socket */
 
 } /* namespace exact */
 

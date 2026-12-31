@@ -279,6 +279,166 @@ public:
     }
 };
 
+enum class EventKind : int {
+    Foreground = EXACT_LIFE_FOREGROUND,
+    Background = EXACT_LIFE_BACKGROUND,
+    MemoryWarning = EXACT_LIFE_MEMORY_WARNING,
+    TaskExpiring = EXACT_LIFE_TASK_EXPIRING,
+};
+
+struct Event {
+    EventKind kind = EventKind::Foreground;
+    uint64_t task_id = 0;
+};
+
+namespace detail_life {
+
+struct LifeSub;
+
+struct LifeHub {
+    exact_runtime *rt = nullptr;
+    size_t refs = 1;
+    bool closed = false;
+    LifeSub *subs = nullptr;
+
+    void retain() noexcept { refs++; }
+    void release() noexcept { if (--refs == 0) delete this; }
+    static void on_event(exact_runtime *, int kind, uint64_t task_id, void *ud);
+    static void on_drop(void *ud);
+};
+
+struct LifeSub {
+    LifeHub *hub = nullptr;
+    LifeSub *prev = nullptr;
+    LifeSub *next = nullptr;
+    bool ended = false;
+    exact::detail::Queue<Event> queue;
+    exact::detail::WaitList waiters;
+
+    void unlink() noexcept {
+        if (!hub) return;
+        if (prev) prev->next = next;
+        else if (hub->subs == this) hub->subs = next;
+        if (next) next->prev = prev;
+        prev = nullptr;
+        next = nullptr;
+        auto *h = std::exchange(hub, nullptr);
+        h->release();
+    }
+};
+
+inline void LifeHub::on_event(exact_runtime *, int kind, uint64_t task_id, void *ud) {
+    auto *hub = static_cast<LifeHub *>(ud);
+    Event ev{ static_cast<EventKind>(kind), task_id };
+    std::vector<LifeSub *> targets;
+    for (LifeSub *s = hub->subs; s; s = s->next) targets.push_back(s);
+    hub->retain();
+    for (LifeSub *s : targets) {
+        /* Confirm subscriber is still linked before touching it. */
+        bool alive = false;
+        for (LifeSub *c = hub->subs; c; c = c->next) {
+            if (c == s) { alive = true; break; }
+        }
+        if (!alive) continue;
+        s->queue.push(ev);
+        s->waiters.wake_one();
+    }
+    hub->release();
+}
+
+inline void LifeHub::on_drop(void *ud) {
+    auto *hub = static_cast<LifeHub *>(ud);
+    if (auto *cs = exact::detail::cpp_state(hub->rt)) {
+        if (cs->life_hub == hub) cs->life_hub = nullptr;
+    }
+    hub->closed = true;
+    hub->retain();
+    while (hub->subs) {
+        LifeSub *s = hub->subs;
+        s->ended = true;
+        s->unlink();
+        s->waiters.wake_all();
+    }
+    hub->release();
+    hub->release();
+}
+
+inline LifeHub *ensure_hub(exact_runtime *rt) {
+    auto *cs = exact::detail::cpp_state(rt);
+    if (!rt || !cs) return nullptr;
+    if (cs->life_hub) return static_cast<LifeHub *>(cs->life_hub);
+    auto *hub = new LifeHub();
+    hub->rt = rt;
+    hub->refs = 1;
+    cs->life_hub = hub;
+    exact_life_on_event_with_drop(rt, &LifeHub::on_event, &LifeHub::on_drop, hub);
+    return hub;
+}
+
+} /* namespace detail_life */
+
+class LifeEvents {
+    detail_life::LifeSub *sub_ = nullptr;
+public:
+    LifeEvents() noexcept = default;
+    explicit LifeEvents(detail_life::LifeSub *sub) noexcept : sub_(sub) {}
+    LifeEvents(const LifeEvents &) = delete;
+    LifeEvents &operator=(const LifeEvents &) = delete;
+    LifeEvents(LifeEvents &&o) noexcept : sub_(std::exchange(o.sub_, nullptr)) {}
+    LifeEvents &operator=(LifeEvents &&o) noexcept {
+        if (this != &o) { close(); sub_ = std::exchange(o.sub_, nullptr); }
+        return *this;
+    }
+    ~LifeEvents() noexcept { close(); }
+
+    void close() noexcept {
+        if (!sub_) return;
+        auto *s = std::exchange(sub_, nullptr);
+        s->ended = true;
+        s->unlink();
+        s->waiters.wake_all();
+        delete s;
+    }
+
+    struct NextAwaitable {
+        detail_life::LifeSub *sub;
+        exact::detail::WaitNode wait;
+
+        explicit NextAwaitable(detail_life::LifeSub *s) noexcept : sub(s) {}
+        bool await_ready() const noexcept { return !sub || !sub->queue.empty() || sub->ended; }
+        std::coroutine_handle<> await_suspend(
+            std::coroutine_handle<> h, exact::detail::PromiseBase *p
+        ) {
+            if (!sub || !sub->queue.empty() || sub->ended) return h;
+            sub->waiters.push(&wait, h, p, 0u, false);
+            return std::noop_coroutine();
+        }
+        std::optional<Event> await_resume() {
+            if (!sub || sub->queue.empty()) return std::nullopt;
+            return sub->queue.pop();
+        }
+    };
+
+    NextAwaitable next() noexcept { return NextAwaitable(sub_); }
+};
+
+inline LifeEvents events() {
+    auto *hub = detail_life::ensure_hub(detail::active_rt_slot());
+    if (!hub) return LifeEvents();
+    auto *sub = new detail_life::LifeSub();
+    hub->retain();
+    sub->hub = hub;
+    sub->next = hub->subs;
+    if (hub->subs) hub->subs->prev = sub;
+    hub->subs = sub;
+    return LifeEvents(sub);
+}
+
+inline Task<std::optional<Event>> next() {
+    auto evs = events();
+    co_return co_await evs.next();
+}
+
 inline Task<BackgroundTask> begin_background_task(std::string_view name) {
     std::string nm(name);
     auto rep = co_await detail::make_svc_await(
@@ -465,19 +625,351 @@ struct Dirs {
 
 namespace detail_files {
 inline Task<detail::SvcReply> send_op(
-    int action, std::string arg, std::optional<std::vector<uint8_t>> data = std::nullopt
+    int action, std::string arg, std::optional<std::vector<uint8_t>> data = std::nullopt,
+    std::optional<std::vector<uint8_t>> extra = std::nullopt
 ) {
     co_return co_await detail::make_svc_await(
-        [action, arg = std::move(arg), data = std::move(data)](
+        [action, arg = std::move(arg), data = std::move(data), extra = std::move(extra)](
             exact_call *c, exact_svc_cb cb, exact_drop_cb dr, void *ud
         ) {
             static const uint8_t empty_byte = 0;
             const uint8_t *dp = data ? (data->empty() ? &empty_byte : data->data()) : nullptr;
             size_t dl = data ? data->size() : 0u;
-            exact_file_send(c, action, arg.c_str(), dp, dl, nullptr, 0u, cb, dr, ud);
+            const uint8_t *ep = (extra && !extra->empty()) ? extra->data() : nullptr;
+            size_t el = extra ? extra->size() : 0u;
+            exact_file_send(c, action, arg.c_str(), dp, dl, ep, el, cb, dr, ud);
         });
 }
+
+inline void send_session_extra(exact_runtime *rt, int action, const uint8_t *extra, size_t len) {
+    if (!rt) return;
+    exact_call sc{};
+    sc.rt = rt;
+    sc.id = EXACT_SESSION;
+    exact_file_send(&sc, action, "", nullptr, 0u, extra, len, nullptr, nullptr, nullptr);
+}
 } /* namespace detail_files */
+
+struct PickOptions {
+    bool directory = false;
+    bool multiple = false;
+    bool writable = false;
+    std::vector<std::string> types;
+};
+
+struct Picked {
+    std::string token;
+    std::string name;
+    bool is_dir = false;
+    std::optional<std::string> path;
+};
+
+inline Task<std::vector<Picked>> pick(const PickOptions &opts = {}) {
+    exact_buf extra;
+    exact_buf_init(&extra);
+    exact_val_w_list(&extra, 4u);
+    exact_val_w_bool(&extra, opts.directory);
+    exact_val_w_bool(&extra, opts.multiple);
+    exact_val_w_list(&extra, static_cast<uint32_t>(opts.types.size()));
+    for (const auto &t : opts.types) exact_val_w_str(&extra, detail::to_exact_str(t));
+    exact_val_w_bool(&extra, opts.writable);
+    std::vector<uint8_t> eb(extra.data, extra.data + extra.len);
+    exact_buf_free(&extra);
+
+    auto rep = co_await detail_files::send_op(EXACT_FILE_PICK, "", std::nullopt, std::move(eb));
+    exact_val_r r{ rep.meta.data(), rep.meta.size(), 0u };
+    uint32_t n = 0u;
+    if (!exact_val_r_list(&r, &n)) co_return Error::code("E_PROTOCOL", "invalid pick reply");
+    std::vector<Picked> out;
+    out.reserve(n);
+    for (uint32_t i = 0u; i < n; i++) {
+        uint32_t fc = 0u;
+        exact_str tok{}, name{};
+        bool is_dir = false, has_path = false;
+        if (!exact_val_r_list(&r, &fc) || fc != 4u
+            || !exact_val_r_str(&r, &tok) || !exact_val_r_str(&r, &name)
+            || !exact_val_r_bool(&r, &is_dir) || !exact_val_r_opt_tag(&r, &has_path)) {
+            co_return Error::code("E_PROTOCOL", "invalid picked item");
+        }
+        Picked item;
+        item.token = std::string(detail::from_exact_str(tok));
+        item.name = std::string(detail::from_exact_str(name));
+        item.is_dir = is_dir;
+        if (has_path) {
+            exact_str ps{};
+            if (!exact_val_r_str(&r, &ps)) co_return Error::code("E_PROTOCOL", "invalid picked path");
+            item.path = std::string(detail::from_exact_str(ps));
+        }
+        out.push_back(std::move(item));
+    }
+    co_return out;
+}
+
+class PickedHandle {
+    exact_runtime *rt_ = nullptr;
+    uint64_t lease_id_ = 0;
+public:
+    std::optional<std::string> path;
+    std::optional<int32_t> fd;
+
+    PickedHandle() noexcept = default;
+    PickedHandle(
+        exact_runtime *rt, uint64_t lease, std::optional<std::string> p, std::optional<int32_t> f
+    ) noexcept : rt_(rt), lease_id_(lease), path(std::move(p)), fd(f) {}
+    PickedHandle(const PickedHandle &) = delete;
+    PickedHandle &operator=(const PickedHandle &) = delete;
+    PickedHandle(PickedHandle &&o) noexcept
+        : rt_(std::exchange(o.rt_, nullptr)), lease_id_(std::exchange(o.lease_id_, 0u)),
+          path(std::move(o.path)), fd(o.fd) {}
+    PickedHandle &operator=(PickedHandle &&o) noexcept {
+        if (this != &o) {
+            close();
+            rt_ = std::exchange(o.rt_, nullptr);
+            lease_id_ = std::exchange(o.lease_id_, 0u);
+            path = std::move(o.path);
+            fd = o.fd;
+        }
+        return *this;
+    }
+    ~PickedHandle() noexcept { close(); }
+
+    uint64_t lease_id() const noexcept { return lease_id_; }
+    void close() noexcept {
+        if (!rt_ || lease_id_ == 0u) return;
+        exact_runtime *rt = std::exchange(rt_, nullptr);
+        uint64_t id = std::exchange(lease_id_, 0u);
+        exact_buf extra;
+        exact_buf_init(&extra);
+        exact_val_w_f64(&extra, static_cast<double>(id));
+        detail_files::send_session_extra(rt, EXACT_FILE_CLOSE_PICKED, extra.data, extra.len);
+        exact_buf_free(&extra);
+    }
+};
+
+inline Task<PickedHandle> open_picked(std::string_view token, bool writable = false) {
+    exact_buf extra;
+    exact_buf_init(&extra);
+    exact_val_w_bool(&extra, writable);
+    std::vector<uint8_t> eb(extra.data, extra.data + extra.len);
+    exact_buf_free(&extra);
+
+    auto rep = co_await detail_files::send_op(
+        EXACT_FILE_OPEN_PICKED, std::string(token), std::nullopt, std::move(eb));
+    exact_val_r r{ rep.meta.data(), rep.meta.size(), 0u };
+    uint32_t fc = 0u;
+    double lease_f = 0.0;
+    bool has_path = false, has_fd = false;
+    if (!exact_val_r_list(&r, &fc) || fc != 3u || !exact_val_r_f64(&r, &lease_f)
+        || !exact_val_r_opt_tag(&r, &has_path)) {
+        co_return Error::code("E_PROTOCOL", "invalid open_picked reply");
+    }
+    std::optional<std::string> path;
+    if (has_path) {
+        exact_str ps{};
+        if (!exact_val_r_str(&r, &ps)) co_return Error::code("E_PROTOCOL", "invalid open_picked path");
+        path = std::string(detail::from_exact_str(ps));
+    }
+    if (!exact_val_r_opt_tag(&r, &has_fd)) {
+        co_return Error::code("E_PROTOCOL", "invalid open_picked fd tag");
+    }
+    std::optional<int32_t> fd;
+    if (has_fd) {
+        double fdf = 0.0;
+        if (!exact_val_r_f64(&r, &fdf)) co_return Error::code("E_PROTOCOL", "invalid open_picked fd");
+        fd = static_cast<int32_t>(fdf);
+    }
+    uint64_t lease = lease_f > 0.0 ? static_cast<uint64_t>(lease_f) : 0u;
+    co_return PickedHandle(detail::active_rt_slot(), lease, std::move(path), fd);
+}
+
+enum class ChangeKind : int {
+    Created = EXACT_FILE_CHANGE_CREATED,
+    Modified = EXACT_FILE_CHANGE_MODIFIED,
+    Removed = EXACT_FILE_CHANGE_REMOVED,
+    Renamed = EXACT_FILE_CHANGE_RENAMED,
+    Rescan = EXACT_FILE_CHANGE_RESCAN,
+};
+
+struct Change {
+    uint64_t watch_id = 0;
+    ChangeKind kind = ChangeKind::Modified;
+    std::string path;
+};
+
+namespace detail_watch {
+
+struct WatchSub;
+
+struct WatchHub {
+    exact_runtime *rt = nullptr;
+    size_t refs = 1;
+    bool closed = false;
+    WatchSub *subs = nullptr;
+
+    void retain() noexcept { refs++; }
+    void release() noexcept { if (--refs == 0) delete this; }
+    static void on_change(
+        exact_runtime *, uint64_t watch_id, int change_kind, exact_str path, void *ud);
+    static void on_drop(void *ud);
+};
+
+struct WatchSub {
+    WatchHub *hub = nullptr;
+    uint64_t watch_id = 0;
+    WatchSub *prev = nullptr;
+    WatchSub *next = nullptr;
+    bool ended = false;
+    exact::detail::Queue<Change> queue;
+    exact::detail::WaitList waiters;
+
+    void unlink() noexcept {
+        if (!hub) return;
+        if (prev) prev->next = next;
+        else if (hub->subs == this) hub->subs = next;
+        if (next) next->prev = prev;
+        prev = nullptr;
+        next = nullptr;
+        auto *h = std::exchange(hub, nullptr);
+        h->release();
+    }
+};
+
+inline void WatchHub::on_change(
+    exact_runtime *, uint64_t watch_id, int change_kind, exact_str path, void *ud
+) {
+    auto *hub = static_cast<WatchHub *>(ud);
+    Change ch{
+        watch_id,
+        static_cast<ChangeKind>(change_kind),
+        std::string(detail::from_exact_str(path)),
+    };
+    WatchSub *hit = nullptr;
+    for (WatchSub *s = hub->subs; s; s = s->next) {
+        if (s->watch_id == watch_id) { hit = s; break; }
+    }
+    if (!hit) return;
+    hub->retain();
+    hit->queue.push(std::move(ch));
+    hit->waiters.wake_one();
+    hub->release();
+}
+
+inline void WatchHub::on_drop(void *ud) {
+    auto *hub = static_cast<WatchHub *>(ud);
+    if (auto *cs = exact::detail::cpp_state(hub->rt)) {
+        if (cs->watch_hub == hub) cs->watch_hub = nullptr;
+    }
+    hub->closed = true;
+    hub->retain();
+    while (hub->subs) {
+        WatchSub *s = hub->subs;
+        s->ended = true;
+        s->unlink();
+        s->waiters.wake_all();
+    }
+    hub->release();
+    hub->release();
+}
+
+inline WatchHub *ensure_hub(exact_runtime *rt) {
+    auto *cs = exact::detail::cpp_state(rt);
+    if (!rt || !cs) return nullptr;
+    if (cs->watch_hub) return static_cast<WatchHub *>(cs->watch_hub);
+    auto *hub = new WatchHub();
+    hub->rt = rt;
+    hub->refs = 1;
+    cs->watch_hub = hub;
+    exact_file_on_change_with_drop(rt, &WatchHub::on_change, &WatchHub::on_drop, hub);
+    return hub;
+}
+
+} /* namespace detail_watch */
+
+class Watcher {
+    detail_watch::WatchSub *sub_ = nullptr;
+public:
+    Watcher() noexcept = default;
+    explicit Watcher(detail_watch::WatchSub *sub) noexcept : sub_(sub) {}
+    Watcher(const Watcher &) = delete;
+    Watcher &operator=(const Watcher &) = delete;
+    Watcher(Watcher &&o) noexcept : sub_(std::exchange(o.sub_, nullptr)) {}
+    Watcher &operator=(Watcher &&o) noexcept {
+        if (this != &o) { stop(); sub_ = std::exchange(o.sub_, nullptr); }
+        return *this;
+    }
+    ~Watcher() noexcept { stop(); }
+
+    uint64_t id() const noexcept { return sub_ ? sub_->watch_id : 0u; }
+
+    void stop() noexcept {
+        if (!sub_) return;
+        auto *s = std::exchange(sub_, nullptr);
+        exact_runtime *rt = (s->hub && !s->hub->closed) ? s->hub->rt : nullptr;
+        uint64_t wid = s->watch_id;
+        s->ended = true;
+        s->unlink();
+        s->waiters.wake_all();
+        delete s;
+        if (rt && wid != 0u) {
+            exact_buf extra;
+            exact_buf_init(&extra);
+            exact_val_w_f64(&extra, static_cast<double>(wid));
+            detail_files::send_session_extra(rt, EXACT_FILE_WATCH_STOP, extra.data, extra.len);
+            exact_buf_free(&extra);
+        }
+    }
+
+    struct NextAwaitable {
+        detail_watch::WatchSub *sub;
+        exact::detail::WaitNode wait;
+
+        explicit NextAwaitable(detail_watch::WatchSub *s) noexcept : sub(s) {}
+        bool await_ready() const noexcept { return !sub || !sub->queue.empty() || sub->ended; }
+        std::coroutine_handle<> await_suspend(
+            std::coroutine_handle<> h, exact::detail::PromiseBase *p
+        ) {
+            if (!sub || !sub->queue.empty() || sub->ended) return h;
+            sub->waiters.push(&wait, h, p, 0u, false);
+            return std::noop_coroutine();
+        }
+        std::optional<Change> await_resume() {
+            if (!sub || sub->queue.empty()) return std::nullopt;
+            return sub->queue.pop();
+        }
+    };
+
+    NextAwaitable next() noexcept { return NextAwaitable(sub_); }
+};
+
+inline Task<Watcher> watch(std::string_view path, bool recursive = false) {
+    exact_runtime *rt = detail::active_rt_slot();
+    auto *hub = detail_watch::ensure_hub(rt);
+    exact_buf extra;
+    exact_buf_init(&extra);
+    exact_val_w_bool(&extra, recursive);
+    std::vector<uint8_t> eb(extra.data, extra.data + extra.len);
+    exact_buf_free(&extra);
+
+    auto rep = co_await detail_files::send_op(
+        EXACT_FILE_WATCH_START, std::string(path), std::nullopt, std::move(eb));
+    exact_val_r r{ rep.meta.data(), rep.meta.size(), 0u };
+    double widf = 0.0;
+    if (!exact_val_r_f64(&r, &widf) || widf <= 0.0) {
+        co_return Error::code("E_PROTOCOL", "invalid watch id");
+    }
+    auto *sub = new detail_watch::WatchSub();
+    sub->watch_id = static_cast<uint64_t>(widf);
+    if (hub) {
+        hub->retain();
+        sub->hub = hub;
+        sub->next = hub->subs;
+        if (hub->subs) hub->subs->prev = sub;
+        hub->subs = sub;
+    } else {
+        sub->ended = true;
+    }
+    co_return Watcher(sub);
+}
 
 inline Task<Dirs> dirs() {
     auto rep = co_await detail_files::send_op(EXACT_FILE_DIRS, "");

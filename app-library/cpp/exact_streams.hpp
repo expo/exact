@@ -144,6 +144,21 @@ template <class T> struct PkgCodec<std::vector<T>> {
     }
 };
 
+template <> struct PkgCodec<RawReply> {
+    static bool read(
+        exact_runtime *, exact_val_r *r, const std::vector<std::vector<uint8_t>> &views,
+        RawReply *out
+    ) {
+        out->value.clear();
+        if (r && r->data && r->len > r->pos) {
+            out->value = std::vector<uint8_t>(r->data + r->pos, r->data + r->len);
+            r->pos = r->len;
+        }
+        out->views = views;
+        return true;
+    }
+};
+
 using PkgEmptyFn = void (*)(exact_call *, exact_pkg_cb, exact_drop_cb, void *);
 using PkgArgsFn = void (*)(
     exact_call *, const uint8_t *, size_t, const exact_bytes *, size_t,
@@ -250,6 +265,50 @@ struct PkgCallAwaitable {
             slot->release();
             slot = nullptr;
         }
+        return std::move(*outcome);
+    }
+};
+
+struct RawPkgCallAwaitable {
+    std::string pkg;
+    std::string op;
+    std::vector<uint8_t> args;
+    std::vector<std::vector<uint8_t>> views;
+    PkgSlot *slot = nullptr;
+    std::optional<RawReply> outcome;
+
+    RawPkgCallAwaitable(
+        std::string p, std::string o, std::vector<uint8_t> a, std::vector<std::vector<uint8_t>> v
+    ) noexcept : pkg(std::move(p)), op(std::move(o)), args(std::move(a)), views(std::move(v)) {}
+    RawPkgCallAwaitable(const RawPkgCallAwaitable &) = delete;
+    RawPkgCallAwaitable(RawPkgCallAwaitable &&o) noexcept
+        : pkg(std::move(o.pkg)), op(std::move(o.op)), args(std::move(o.args)),
+          views(std::move(o.views)), slot(std::exchange(o.slot, nullptr)),
+          outcome(std::move(o.outcome)) {
+        if (slot) slot->outcome = &outcome;
+    }
+    ~RawPkgCallAwaitable() noexcept {
+        if (slot) { slot->active = false; slot->release(); slot = nullptr; }
+    }
+    bool await_ready() const noexcept { return false; }
+    std::coroutine_handle<> await_suspend(std::coroutine_handle<> h, exact::detail::PromiseBase *p) {
+        slot = new PkgSlot{ 2, true, p, h, &outcome };
+        exact_call scratch{};
+        exact_call *call = exact::detail::resolve_call(p->rt, p->call_id, &scratch);
+        std::vector<exact_bytes> cviews;
+        cviews.reserve(views.size());
+        for (const auto &v : views) {
+            cviews.push_back(exact_bytes{ v.empty() ? nullptr : v.data(), v.size() });
+        }
+        exact_package_call(
+            call, pkg.c_str(), op.c_str(),
+            args.empty() ? nullptr : args.data(), args.size(),
+            cviews.empty() ? nullptr : cviews.data(), cviews.size(),
+            &pkg_on_reply_, &pkg_on_drop_, slot);
+        return std::noop_coroutine();
+    }
+    RawReply await_resume() {
+        if (slot) { slot->active = false; slot->release(); slot = nullptr; }
         return std::move(*outcome);
     }
 };
@@ -401,6 +460,64 @@ template <class T> Subscription<T> subscribe_c(
     return Subscription<T>(st);
 }
 } /* namespace detail */
+
+inline detail::RawPkgCallAwaitable call(
+    std::string_view pkg, std::string_view op,
+    std::vector<uint8_t> args_encoded = {},
+    std::vector<std::vector<uint8_t>> views = {}
+) {
+    return detail::RawPkgCallAwaitable(
+        std::string(pkg), std::string(op), std::move(args_encoded), std::move(views));
+}
+
+template <class T = RawReply> inline Subscription<T> subscribe(
+    std::string_view pkg, std::string_view event_name,
+    const std::vector<uint8_t> &args_encoded = {},
+    const std::vector<std::vector<uint8_t>> &views = {}
+) {
+    exact_runtime *rt = exact::detail::active_rt_slot();
+    auto *st = new detail::SubState<T>();
+    st->rt = rt;
+    if (!rt) {
+        st->ended = true;
+        st->refs = 1;
+        return Subscription<T>(st);
+    }
+    exact_call scratch{};
+    exact_call *call = exact::detail::resolve_call(rt, EXACT_SESSION, &scratch);
+    std::vector<exact_bytes> cviews;
+    cviews.reserve(views.size());
+    for (const auto &v : views) {
+        cviews.push_back(exact_bytes{ v.empty() ? nullptr : v.data(), v.size() });
+    }
+    std::string p(pkg), e(event_name);
+    st->sub_id = exact_package_subscribe(
+        call, p.c_str(), e.c_str(),
+        args_encoded.empty() ? nullptr : args_encoded.data(), args_encoded.size(),
+        cviews.empty() ? nullptr : cviews.data(), cviews.size(),
+        &detail::SubState<T>::on_event, &detail::SubState<T>::on_drop, st);
+    return Subscription<T>(st);
+}
+
+inline std::optional<std::vector<uint8_t>> resolve_bytes(
+    std::string_view text, const std::vector<std::vector<uint8_t>> &views = {}
+) {
+    exact_runtime *rt = exact::detail::active_rt_slot();
+    if (!rt) return std::nullopt;
+    std::vector<exact_bytes> cviews;
+    cviews.reserve(views.size());
+    for (const auto &v : views) {
+        cviews.push_back(exact_bytes{ v.empty() ? nullptr : v.data(), v.size() });
+    }
+    exact_bytes out{};
+    if (!exact_pkg_resolve_bytes(
+            rt, exact::detail::to_exact_str(text),
+            cviews.empty() ? nullptr : cviews.data(), cviews.size(), &out)) {
+        return std::nullopt;
+    }
+    if (out.length == 0u || !out.data) return std::vector<uint8_t>{};
+    return std::vector<uint8_t>(out.data, out.data + out.length);
+}
 
 } /* namespace packages */
 
@@ -777,20 +894,95 @@ inline void refresh_many(const std::vector<std::string> &sources) {
 }
 
 class Refresher {
-    exact_runtime *rt_ = nullptr;
+    exact_refresher *raw_ = nullptr;
 public:
-    explicit Refresher(exact_runtime *rt) noexcept : rt_(rt) {}
+    Refresher() noexcept = default;
+    explicit Refresher(exact_runtime *rt) noexcept
+        : raw_(rt ? exact_refresher_new(rt) : nullptr) {}
+    Refresher(const Refresher &o) noexcept
+        : raw_(o.raw_ ? exact_refresher_clone(o.raw_) : nullptr) {}
+    Refresher &operator=(const Refresher &o) noexcept {
+        if (this != &o) {
+            if (raw_) exact_refresher_free(raw_);
+            raw_ = o.raw_ ? exact_refresher_clone(o.raw_) : nullptr;
+        }
+        return *this;
+    }
+    Refresher(Refresher &&o) noexcept : raw_(std::exchange(o.raw_, nullptr)) {}
+    Refresher &operator=(Refresher &&o) noexcept {
+        if (this != &o) {
+            if (raw_) exact_refresher_free(raw_);
+            raw_ = std::exchange(o.raw_, nullptr);
+        }
+        return *this;
+    }
+    ~Refresher() noexcept {
+        if (raw_) { exact_refresher_free(raw_); raw_ = nullptr; }
+    }
+
     void refresh(std::string_view source) const {
-        if (!rt_) return;
+        if (!raw_) return;
         std::string s(source);
-        exact_refresh(rt_, s.c_str());
+        exact_refresher_refresh(raw_, s.c_str());
+    }
+    void refresh_many(const std::vector<std::string> &sources) const {
+        if (!raw_) return;
+        std::vector<const char *> ptrs;
+        ptrs.reserve(sources.size());
+        for (const auto &s : sources) ptrs.push_back(s.c_str());
+        exact_refresher_refresh_many(raw_, ptrs.empty() ? nullptr : ptrs.data(), ptrs.size());
     }
     void refresh_all() const noexcept {
-        if (rt_) exact_refresh_all(rt_);
+        if (raw_) exact_refresher_refresh_all(raw_);
+    }
+    void wake() const noexcept {
+        if (raw_) exact_refresher_wake(raw_);
     }
 };
 
 inline Refresher refresher() noexcept { return Refresher(detail::active_rt_slot()); }
+
+class WakeGuard {
+    exact_runtime *rt_ = nullptr;
+    uint64_t sub_id_ = 0;
+public:
+    WakeGuard() noexcept = default;
+    WakeGuard(exact_runtime *rt, uint64_t id) noexcept : rt_(rt), sub_id_(id) {}
+    WakeGuard(const WakeGuard &) = delete;
+    WakeGuard &operator=(const WakeGuard &) = delete;
+    WakeGuard(WakeGuard &&o) noexcept
+        : rt_(std::exchange(o.rt_, nullptr)), sub_id_(std::exchange(o.sub_id_, 0u)) {}
+    WakeGuard &operator=(WakeGuard &&o) noexcept {
+        if (this != &o) {
+            cancel();
+            rt_ = std::exchange(o.rt_, nullptr);
+            sub_id_ = std::exchange(o.sub_id_, 0u);
+        }
+        return *this;
+    }
+    ~WakeGuard() noexcept { cancel(); }
+
+    void cancel() noexcept {
+        if (rt_ && sub_id_ != 0u) {
+            exact_off_wake(rt_, sub_id_);
+            rt_ = nullptr;
+            sub_id_ = 0u;
+        }
+    }
+};
+
+template <class Fn> inline WakeGuard on_wake(Fn &&fn) {
+    exact_runtime *rt = detail::active_rt_slot();
+    if (!rt) return WakeGuard();
+    using F = std::remove_cvref_t<Fn>;
+    auto *box = new F(std::forward<Fn>(fn));
+    uint64_t id = exact_on_wake(
+        rt,
+        [](exact_runtime *, void *ud) { (*static_cast<F *>(ud))(); },
+        [](void *ud) { delete static_cast<F *>(ud); },
+        box);
+    return WakeGuard(rt, id);
+}
 
 } /* namespace exact */
 

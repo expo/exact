@@ -16,7 +16,7 @@ struct TransferApp {
             while (auto ev = co_await events.next()) {
                 if (ev->id != "bg-1") continue;
                 if (ev->kind == exact::http::TransferEvent::Kind::Completed) {
-                    co_return ev->id + ":" + std::to_string(ev->status) + ":"
+                    co_return ev->id + ":" + std::to_string(ev->status.value_or(200u)) + ":"
                         + std::to_string(ev->bytes_done);
                 }
                 if (ev->kind == exact::http::TransferEvent::Kind::Failed) {

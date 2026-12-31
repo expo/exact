@@ -151,6 +151,8 @@ struct CppRtState {
     bool fatal = false;
     SpawnNode *spawns = nullptr;
     PendingTimeoutNode *pending_timeouts = nullptr;
+    void *life_hub = nullptr;
+    void *watch_hub = nullptr;
     void *user_app = nullptr;
     void (*destroy_app)(void *) = nullptr;
 
@@ -898,7 +900,7 @@ namespace detail_net {
 struct BodyChannelState;
 struct StreamState;
 uint64_t start_stream(
-    exact_runtime *, uint64_t, const Request &, int, const char *, StreamState *);
+    exact_runtime *, uint64_t, Request &, int, const char *, StreamState *);
 }
 class BodyStream;
 struct SendAwaiter;
@@ -907,6 +909,53 @@ struct OpenAwaiter;
 struct SaveToFileAwaiter;
 struct HttpAwaitable;
 
+struct Progress {
+    bool upload = false;
+    uint64_t bytes_done = 0;
+    std::optional<uint64_t> bytes_total;
+};
+
+struct ProgressCb {
+    void (*call)(void *, const Progress &) = nullptr;
+    void (*destroy)(void *) = nullptr;
+    void *ctx = nullptr;
+
+    ProgressCb() noexcept = default;
+    ProgressCb(const ProgressCb &) = delete;
+    ProgressCb &operator=(const ProgressCb &) = delete;
+    ProgressCb(ProgressCb &&o) noexcept
+        : call(std::exchange(o.call, nullptr)),
+          destroy(std::exchange(o.destroy, nullptr)),
+          ctx(std::exchange(o.ctx, nullptr)) {}
+    ProgressCb &operator=(ProgressCb &&o) noexcept {
+        if (this != &o) {
+            reset();
+            call = std::exchange(o.call, nullptr);
+            destroy = std::exchange(o.destroy, nullptr);
+            ctx = std::exchange(o.ctx, nullptr);
+        }
+        return *this;
+    }
+    ~ProgressCb() noexcept { reset(); }
+    void reset() noexcept {
+        if (destroy && ctx) destroy(ctx);
+        call = nullptr;
+        destroy = nullptr;
+        ctx = nullptr;
+    }
+    explicit operator bool() const noexcept { return call != nullptr; }
+    void invoke(const Progress &p) const { if (call) call(ctx, p); }
+
+    template <class Fn> static ProgressCb make(Fn &&fn) {
+        using F = std::remove_cvref_t<Fn>;
+        ProgressCb out;
+        out.ctx = new F(std::forward<Fn>(fn));
+        out.call = [](void *c, const Progress &p) { (*static_cast<F *>(c))(p); };
+        out.destroy = [](void *c) { delete static_cast<F *>(c); };
+        return out;
+    }
+};
+
 class Request {
     std::string method_;
     std::string url_;
@@ -914,11 +963,14 @@ class Request {
     std::vector<uint8_t> body_;
     bool has_body_ = false;
     int body_kind_ = EXACT_HTTP_BODY_NONE;
+    bool has_stream_len_ = false;
+    uint64_t stream_len_ = 0;
     std::string body_file_path_;
     uint64_t body_file_start_ = 0;
     bool has_body_file_len_ = false;
     uint64_t body_file_len_ = 0;
     detail_net::BodyChannelState *body_stream_ = nullptr;
+    ProgressCb progress_cb_{};
     bool has_timeout_ = false;
     uint64_t timeout_ms_ = 0;
     std::optional<Error> build_err_;
@@ -926,7 +978,7 @@ class Request {
     friend struct OpenAwaiter;
     friend struct SaveToFileAwaiter;
     friend uint64_t detail_net::start_stream(
-        exact_runtime *, uint64_t, const Request &, int, const char *,
+        exact_runtime *, uint64_t, Request &, int, const char *,
         detail_net::StreamState *);
 
 public:
@@ -938,11 +990,13 @@ public:
         : method_(std::move(o.method_)), url_(std::move(o.url_)),
           headers_(std::move(o.headers_)), body_(std::move(o.body_)),
           has_body_(o.has_body_), body_kind_(o.body_kind_),
+          has_stream_len_(o.has_stream_len_), stream_len_(o.stream_len_),
           body_file_path_(std::move(o.body_file_path_)),
           body_file_start_(o.body_file_start_),
           has_body_file_len_(o.has_body_file_len_),
           body_file_len_(o.body_file_len_),
           body_stream_(std::exchange(o.body_stream_, nullptr)),
+          progress_cb_(std::move(o.progress_cb_)),
           has_timeout_(o.has_timeout_), timeout_ms_(o.timeout_ms_),
           build_err_(std::move(o.build_err_)) {}
     ~Request() noexcept;
@@ -990,6 +1044,11 @@ public:
         return std::move(*this);
     }
     Request &&body_stream(BodyStream stream) &&;
+    Request &&body_stream(BodyStream stream, uint64_t length) &&;
+    template <class Fn> Request &&on_progress(Fn &&fn) && {
+        progress_cb_ = ProgressCb::make(std::forward<Fn>(fn));
+        return std::move(*this);
+    }
     template <class T> Request &&json(const T &v) && {
         auto enc = exact::json::encode(v);
         if (!enc) {
@@ -1378,5 +1437,6 @@ template <class Fn> inline int32_t exact_cpp_try_direct_(Fn &&fn) noexcept {
 #include "exact_services.hpp"
 #include "exact_streams.hpp"
 #include "exact_net.hpp"
+#include "exact_ws.hpp"
 
 #endif /* EXACT_APP_HPP */
