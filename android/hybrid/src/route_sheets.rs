@@ -191,7 +191,7 @@ impl DialogHostState {
                 #[cfg(exact_dialog_backdrop)]
                 backdrop: None,
                 grabber: sheet.grabber,
-                radius_written: crate::dialogs::radius_written(engine, sheet.page),
+                radius_written: engine.dialog_radius_written(sheet.page),
                 panel_dark: crate::material::scoped_dark(snapshot, sheet.page),
                 #[cfg(any(exact_route_sheets, not(exact_core_product)))]
                 root: sheet.root,

@@ -131,7 +131,7 @@ pub struct DialogTailRow {
     pub grabber: u8,
     /// None follows the window's colour scheme.
     pub panel_dark: Option<bool>,
-    /// A declared radius overrides the platform corners even when it resolves to zero.
+    /// A declared top radius overrides the platform corners even when it resolves to zero.
     pub radius_written: bool,
     /// The first page of a modal route's group, or zero for a dialog.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
@@ -160,6 +160,17 @@ pub struct DialogTail {
 }
 
 impl DialogHostState {
+    /// Switching between zero and no radius can leave every scene row unchanged.
+    pub(crate) fn sync_radius(&mut self, engine: &crate::core_engine::CoreEngine) {
+        if let Some(tail) = &self.last_tail {
+            self.pending_tail_sync |= tail.dialogs.iter().any(|row| {
+                row.open
+                    && matches!(row.kind, 1 | 3)
+                    && row.radius_written != engine.dialog_radius_written(row.node)
+            });
+        }
+    }
+
     /// Remember whether the app took the text that a person left in a field.
     pub(crate) fn note_text(&mut self, snapshot: &Snapshot, node: u32, accepted: bool) {
         if !accepted {
@@ -584,13 +595,6 @@ fn backdrop(
     Some([color, backdrop.blur.to_bits()])
 }
 
-pub(crate) fn radius_written(engine: &crate::core_engine::CoreEngine, node: u32) -> bool {
-    // Only the declaration matters here. The canvas receives the resolved lengths with the node.
-    engine
-        .painted_motion(node, [0.; 2])
-        .is_some_and(|(_, paint)| paint.corners_written)
-}
-
 fn build_dialog_tail(
     engine: &crate::core_engine::CoreEngine,
     snapshot: &Snapshot,
@@ -638,7 +642,7 @@ fn build_dialog_tail(
             #[cfg(exact_dialog_backdrop)]
             backdrop: backdrop(engine, snapshot, id, _dark),
             grabber: dlg.grabber.min(2) as u8,
-            radius_written: matches!(dlg.kind, 1 | 3) && radius_written(engine, id),
+            radius_written: matches!(dlg.kind, 1 | 3) && engine.dialog_radius_written(id),
             panel_dark: crate::material::scoped_dark(snapshot, id),
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root: 0,

@@ -40,7 +40,7 @@ exact-layout = { path = "../../layout/api", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core = { path = "../../engine/core" }
-exact-core-engine = { path = "../../engine/core-engine", features = ["painted-motion"] }
+exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }

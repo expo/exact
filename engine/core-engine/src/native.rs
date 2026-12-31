@@ -189,6 +189,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         popover_default_closedby(props.get(PropId::Popover as u16))
     }
 
+    /// Android takes the shared radius of a dialog card from its two top corners.
+    #[cfg(exact_dialogs)]
+    pub fn dialog_radius_written(&self, node: u32) -> bool {
+        use exact_core_plan::vocab::StyleId::{BorderRadiusTopLeft, BorderRadiusTopRight};
+        let Some((session, slot)) = self.mounted_node(node) else {
+            return false;
+        };
+        [BorderRadiusTopLeft, BorderRadiusTopRight]
+            .into_iter()
+            .any(|corner| {
+                !matches!(
+                    session.mounted_style(slot, corner),
+                    None | Some(exact_plan::Value::Option(None))
+                )
+            })
+    }
+
     /// The area of a popover with a `position-area` or a `position-anchor`, as [`anchors::area`]
     /// writes it.
     #[cfg(all(exact_android_canvas, exact_popover_anchor))]
