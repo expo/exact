@@ -404,7 +404,7 @@ component App:
       if(pathname==='/'+reader)return new Response(altered??found.body,{headers:{'Content-Type':'application/wasm','Cache-Control':'no-store'}});
       expect(found.policy).toContain("'wasm-unsafe-eval'");
       const html=found.body.toString();
-      expect(html.match(/<link rel="preload"[^>]*>/g)).toBeNull();
+      expect(html.match(/<link rel="preload"[^>]*>/g)).toEqual([`<link rel="preload" as="fetch" href="/${reader}" crossorigin>`]);
       expect(html).not.toContain('atob(');
       return new Response(found.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':found.policy}});
     }});
@@ -419,7 +419,7 @@ component App:
       await page.getByTestId('preview').getByText(path,{exact:true}).waitFor();
       expect(await page.getByTestId('preview').textContent()).toBe('a '+path+' b');
     }
-    // Each page fetches the shared reader only when live Markdown runs.
+    // The script takes what the head asked for.
     expect(asked).toEqual(['/','/'+reader,'/notes/7','/'+reader]);
     expect(errors).toEqual([]);
     // An empty custom section leaves a reader that would run, but has another digest.
@@ -450,11 +450,14 @@ test('a client shell loads the Markdown reader on first use, deduplicates reques
     writeFileSync(join(app,'app.contract'),`routes nav:
   home "/"
     note "/note"
+    write "/write"
 component App:
   state draft = "**first**"
   state count = 0
   action open:
     nav = push(nav, "/note")
+  action compose:
+    nav = push(nav, "/write")
   action bump:
     count = count + 1
   action edit(text: string):
@@ -465,10 +468,13 @@ component App:
         button "Count" press=bump
         text count testId="count"
         button "Open note" press=open
+        button "Write" press=compose
       if top(nav).name == "note":
         input value=draft input=edit aria-label="Draft"
         text draft markup="markdown" testId="preview-a"
         text draft markup="markdown" testId="preview-b"
+      if top(nav).name == "write":
+        textarea bind=draft markup="markdown" aria-label="Source"
 `);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
     expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
@@ -516,6 +522,11 @@ component App:
     await until(async()=>await page.getByTestId('preview-b').textContent()==='final','formatted b');
     expect(Number(await page.getByTestId('preview-a').locator('span').evaluate(el=>getComputedStyle(el).fontWeight))).toBeGreaterThan(500);
     expect(asked.filter(p=>p==='/'+reader)).toEqual(['/'+reader]);
+    // A field asks as it mounts, so its first Enter can continue a list.
+    await page.goto(server.url.href);
+    asked.length=0;
+    await page.getByRole('button',{name:'Write'}).click();
+    await until(()=>asked.includes('/'+reader),'reader for a field without focus');
     expect(errors).toEqual([]);
   }finally{
     release.resolve();

@@ -95,8 +95,7 @@ if(matchMedia('(any-hover:hover)').matches){
   const resize=new ResizeObserver(place),observe=new MutationObserver(place);
   function show(n,y,selectionChange=false){
     if(drag)return;
-    if(touch||!n?._styled||!n.hasAttribute('data-exact-block-handles')||!canMove(n))return hide();
-    if(!liveReader){ensureReader();return hide();}
+    if(touch||!n?._styled||!n.hasAttribute('data-exact-block-handles')||!canMove(n)||!liveReader)return hide();
     const at=n.selectionDirection==='backward'?n.selectionStart:n.selectionEnd;
     if(field!==n||source!==n.value){
       reset();

@@ -1,14 +1,16 @@
 // Only the module loads asynchronously. Never capture a node or a source
 // across that boundary. The new turn reads the current document.
-let liveReader,readerLoading,readerWarning=false/*dev{*/,linkWarning=false/*}else{*//*}dev*/;
+let liveReader,readerWarning=false/*dev{*/,linkWarning=false/*}else{*//*}dev*/;
 function readerUnavailable(){
   liveReader=null;
   if(!readerWarning)console.warn('Exact could not load live Markdown. Showing literal text.');
   readerWarning=true;
 }
+// Undefined until something needs the reader, and null while it loads or after it failed.
 function ensureReader(){
-  if(liveReader!==undefined||readerLoading)return;
-  readerLoading=/*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.ok?reply.arrayBuffer():Promise.reject()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
+  if(liveReader!==undefined)return;
+  liveReader=null;
+  /*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.arrayBuffer()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
     .then(({instance})=>{
       if(hidden)return;
       liveReader=instance.exports;
@@ -58,7 +60,7 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
     if(node._atoms?.join()!==atoms.join())node._markdown=null;
     node._atoms=atoms;
   }/*}else{*//*}atoms*/
-  if(!liveReader&&text)ensureReader();
+  if(text)ensureReader();
   if(liveReader&&node._markdown===text)return;/*preview{*/
   // Markdown delimiters can change without changing any rendered text.
   const preview=node.parentElement,range=preview?._sourceRange;

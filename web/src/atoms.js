@@ -26,7 +26,7 @@ function tokenRuns(n){
   const {kinds,roles,keys,faces/*press{*/,atompress/*}else{*//*}press*/}=n._atoms,source=n.value;
   const runs=editorRuns(n);
   n._atoms.tokens=null;
-  if(!liveReader||!source){if(!liveReader&&source)ensureReader();return runs;}
+  if(!liveReader||!source)return runs;
   const tokens=n._atoms.tokens=editorFacts(n,kinds,keys,true);
   if(!tokens?.length)return runs;
   const result=[];
