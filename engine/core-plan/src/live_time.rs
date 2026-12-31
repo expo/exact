@@ -422,6 +422,13 @@ impl LiveTimes {
         Some((node.datetime?, format?))
     }
 
+    pub(crate) fn interval(&self, id: SlotId) -> Option<(f64, f64, bool)> {
+        let interval = self.intervals.get(&id)?;
+        // An invalid pair keeps its inputs for a later edit but publishes no value.
+        interval.value?;
+        Some((interval.start?, interval.end?, interval.countdown))
+    }
+
     pub(crate) fn stage(
         &self,
         turn: &mut Turn<'_>,

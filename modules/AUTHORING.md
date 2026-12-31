@@ -291,8 +291,12 @@ call fails or the user declines.
   ```
 
   Copy the 64 floats before returning. Jaw opening is at 24. The head turns
-  relative to the camera. Eye rotations stay at identity and tongue weight
-  stays zero. The provider opens the front camera, drops stale frames and
+  relative to the camera. Use slots 56–59 and 60–63 for the left and right
+  eye joints relative to the head. Android estimates these turns from iris
+  positions. A narrow or missing eye returns to identity. Tongue weight
+  stays zero. To update an existing install, copy `AvatarFrames.kt` and
+  `AvatarVideo.kt` from a fresh install into the module’s Android folder.
+  The provider opens the front camera, drops stale frames and
   releases it when the activity stops. Start again from a press on return.
   If your app already owns the camera, [feed the adapter directly](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#feed-the-renderer).
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`

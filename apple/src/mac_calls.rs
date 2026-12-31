@@ -833,20 +833,51 @@ pub unsafe extern "C" fn exact_http_sender_install(
 #[no_mangle]
 pub unsafe extern "C" fn exact_library_http_install(
     raw: *mut c_void,
-    open: crate::library_http::OpenPool,
-    start: crate::library_http::StartHop,
-    cancel: crate::library_http::CancelHop,
-    close: crate::library_http::ClosePool,
+    http: *const crate::library_http::ExactLibraryHttpHooks,
+    transfers: *const crate::library_http::ExactLibraryTransferHooks,
+    data_dir: *const u8,
+    data_dir_len: usize,
+    caches_dir: *const u8,
+    caches_dir_len: usize,
 ) -> bool {
-    let Some(worker) = raw.cast::<Worker>().as_ref() else {
+    let (Some(worker), Some(http)) = (raw.cast::<Worker>().as_ref(), http.as_ref()) else {
         return false;
     };
-    worker.libraries.send_with(crate::library_http::Hooks {
-        open,
-        start,
-        cancel,
-        close,
-    });
+    let read_path = |ptr: *const u8, len: usize| -> Option<String> {
+        if ptr.is_null() || len == 0 {
+            None
+        } else {
+            let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+            std::str::from_utf8(slice).ok().map(str::to_owned)
+        }
+    };
+    worker.libraries.send_with(
+        crate::library_http::Hooks {
+            http: *http,
+            transfers: transfers.as_ref().copied(),
+        },
+        read_path(data_dir, data_dir_len),
+        read_path(caches_dir, caches_dir_len),
+    );
+    true
+}
+
+/// Installs the per-session Apple WebSocket pool (`LibrarySocketsPool`) for compiled app code
+/// (LLP 1279 step 5b, P9).
+///
+/// # Safety
+/// The owner exclusively borrows a live worker before installing libraries. The callbacks live
+/// for the process lifetime and follow the `LibrarySocketsPool` ownership contract.
+#[cfg(all(exact_app_library, exact_app_sockets))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_library_sockets_install(
+    raw: *mut c_void,
+    hooks: *const crate::library_sockets::ExactLibrarySocketsHooks,
+) -> bool {
+    let (Some(worker), Some(hooks)) = (raw.cast::<Worker>().as_ref(), hooks.as_ref()) else {
+        return false;
+    };
+    worker.libraries.sockets_with(*hooks);
     true
 }
 

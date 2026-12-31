@@ -127,6 +127,7 @@ fn only_an_app_that_can_do_without_vulkan_installs_without_it() {
                 optional,
                 "0",
                 "0",
+                "0",
             ])
             .status();
         assert!(status.unwrap().success());
