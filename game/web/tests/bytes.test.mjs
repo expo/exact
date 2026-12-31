@@ -72,6 +72,7 @@ import { pictureCheck } from './inject.mjs';
 test('the shared walk preserves the separate embed and tagged feature rules', () => {
   const embed = "if (EMBED) drop(); else keep(); const label = 'EMBED', x = !EMBED, y = EMBED ? a : b;";
   assert.equal(withoutEmbed(embed), "keep(); const label = 'EMBED', x = true, y = false ? a : b;");
+  assert.equal(withoutEmbed('if (BRIDGE) a(); else if (EMBED) b();\nc();'), 'if (BRIDGE) a(); else ;\nc();');
   for (const [strip, flag, tag] of [[withoutTimestamps, 'gpuTimestamps', 'TIMESTAMPS'], [withoutCompute, 'computeCommands', 'COMPUTE']]) {
     const source = `/* ${tag} */ sideEffect(); /* ${tag}_END */ export const ${flag} = true; if (!${flag}) keep(); const x = ${flag} ? a : b, y = ${flag} || c;`;
     assert.equal(strip(source), `export const ${flag} = false; keep(); const x = b, y = c;`);

@@ -297,9 +297,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
-        // Android paints radial gradients and several layers, and the Apple hosts every form.
+        // Android paints radial gradients and several layers. The Apple hosts and the uniform renderer
+        // paint every form.
         if paint::LAYERS
-            && !apple
+            && !(apple || links.uniform_renderer())
             && b.is_style(StyleId::BackgroundImage)
             && styles.is_some_and(|s| {
                 let refused = match host {
@@ -622,8 +623,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let leaf = |id: NodesId| is_leaf(id.0 as usize);
     let apple_visibility = opt_outs.mounts.apple_visibility(uikit);
     let hidden_content = opt_outs.mounts.hidden_content(&leaf);
-    let filters =
-        filters.filter(|_| (styled || controls()) && matches!(host, UIKit | AndroidCanvas));
+    let filters = filters.filter(|_| {
+        (styled || controls())
+            && (matches!(host, UIKit | AndroidCanvas) || links.uniform_renderer())
+    });
     let has_semantic_tag = words && has_prop(PropId::SemanticTag);
     #[cfg(not(exact_core_no_std))]
     let check_page_height = uikit && (ignores_looks || has_prop(PropId::NavigationDetent));

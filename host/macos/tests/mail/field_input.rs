@@ -7,10 +7,9 @@ pub(super) fn text_comparison() -> &'static str {
 
 #[test]
 fn accessibility_edits_and_composition_reach_the_field_once() {
-    run(
-        include_str!("fields.contract"),
-        include_str!("FieldInput.swift"),
-    );
+    let contract =
+        include_str!("fields.contract").replacen("input(", "input(-exact-writing-tools=false, ", 1);
+    run(&contract, include_str!("FieldInput.swift"));
 }
 
 #[test]
@@ -155,7 +154,11 @@ fn output(contract: &str, script: &str, seed: &dyn Fn(String) -> String) -> Outp
         text_comparison(),
         include_str!("../../swift/ActualSize.swift"),
         include_str!("../FieldSelectionStub.swift"),
-        include_str!("../../swift/WritingSuggestionsStub.swift"),
+        if selected.archive_plan.writing_suggestions {
+            include_str!("../../swift/WritingSuggestions.swift")
+        } else {
+            include_str!("../../swift/WritingSuggestionsStub.swift")
+        },
         include_str!("../../swift/CompositionStartStub.swift"),
         include_str!("../../swift/Composition.swift")
             .split("extension SessionView")

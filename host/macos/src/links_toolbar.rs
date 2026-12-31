@@ -91,6 +91,11 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
     if (search || tokens) && selected.archive_plan.field_length {
         swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
     }
+    if !selected.field || !selected.archive_plan.field_length {
+        swift.push_str(
+            "@inline(__always) func limitedText(_: NSView?, _ text: String) -> String { text }\n",
+        );
+    }
     let navigation = selected.nav_chrome && selected.native_hints;
     let toolbar = navigation || selected.tab_sidebar;
     let fullscreen = navigation && selected.fullscreen_toolbar;

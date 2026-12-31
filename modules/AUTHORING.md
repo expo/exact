@@ -178,6 +178,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
+| [`alarms`](#ring-an-alarm-on-ios) | Standalone iOS 26+, development builds without another widget extension | `device.alarms` | `NSAlarmKitUsageDescription` |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `face-tracking` | Standalone iOS, Android | `media.camera` | `NSCameraUsageDescription` |
@@ -791,6 +792,64 @@ On iOS, Android and the web, `start + shift` is also the start of the take for
 [keyframes](https://exact.expo.dev/docs/learn/motion#start-with-a-sound). A note whose
 animation reaches the playhead after one second takes
 `-exact-animation-start-time=(start + shift + beatMs - 1000)`. macOS refuses it.
+
+### Ring an alarm on iOS
+
+Run `exact module install alarms` in a standalone iOS app. Add
+`device.alarms` to `grants` and say why the app rings in
+`apple.permissions.NSAlarmKitUsageDescription`. This app starts a
+ten-minute countdown and lists its current alarms.
+
+```contract
+use alarmReport, scheduleAlarm, cancelAlarm, AlarmReport from "local/alarms"
+
+component App:
+  resource report = alarmReport() as shape AlarmReport
+  action start:
+    scheduleAlarm(tag="practice", title="Practice", duration=600000, snooze=60000)
+  action stop:
+    cancelAlarm(tag="practice")
+  view:
+    scroll width="100%" height="100%":
+      column padding=16 gap=12:
+        if report.available:
+          for alarm in report.alarms key=alarm.tag:
+            text `${alarm.title}: ${alarm.state}`
+          button "Start 10 minutes" press=start
+          button "Cancel" press=stop
+        else:
+          text "Alarms need iOS 26."
+```
+
+- Call `scheduleAlarm`, `resumeAlarm` and `requestAlarmPermission` from a
+  press while the app is in front. The first `scheduleAlarm` asks for
+  permission if the person has not answered yet.
+- Give `scheduleAlarm` either a `duration` in milliseconds or a future time
+  `at` in milliseconds since the epoch. With `snooze`, also in milliseconds,
+  the alert adds a Repeat button to a countdown and a Snooze button to an
+  alarm at a time. Either button starts a countdown of `snooze`
+  milliseconds. `duration` and `snooze` must be at least 1000.
+- Each alarm has a `tag`. Scheduling the same tag again replaces its alarm.
+  `cancelAlarm` takes the tag. So do `pauseAlarm`, which needs a running
+  countdown, and `resumeAlarm`, which needs a paused one.
+- `alarmReport()` never asks for permission. While `available` is `true`,
+  `state` in the report is `"prompt"`, `"granted"` or `"denied"`, and the
+  alarms are listed only once it is `"granted"`. An alarm's `state` is
+  `"scheduled"`, `"countdown"`, `"paused"` or `"alerting"`.
+- Before iOS 26 `available` is `false`, `state` is `"unknown"` and the calls
+  fail, so show another way to keep time there.
+
+The build adds the Live Activity that shows the countdown. It takes the
+app's one WidgetKit bundle, so `exact check ios` refuses an app that uses
+the module beside `widgets`, `live_activities`, `controls` or
+`host.ios.widgetBundle`. Release builds and builds that link the whole app
+from source refuse it too.
+
+For a phone, build with `exact build ios --sdk device --unsigned`. With a
+CLI built from an Exact checkout, also pass a device host pack with
+`--host-pack`. Sign `PlugIns/ExactWidgets.appex` with its own profile and
+`widgets-entitlements.plist`, then [sign the app](#sign-externally). Exact
+cannot sign this app for a phone with `--sign-identity`.
 
 ### Read notes from a MIDI keyboard
 
@@ -2846,7 +2905,7 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail. On Android, a
-  command fails while its view is scrolled off the screen or covered, and
+  command fails while its view is scrolled off the screen or on a covered page, and
   `adb logcat -s Exact:W` shows `View command target is gone`.
 - On iOS, macOS, Android, Linux and the web, a command can answer its caller.
   Declare the type before `once`, as in `command undo() -> UndoResult once`,
@@ -5345,9 +5404,12 @@ component App:
 Resources that read a `latest-value` stream with the same arguments share one
 call of your provider and take each value together. This holds on iOS, macOS,
 tvOS, Android, Windows and the web, and in `exact test`. Linux has no module
-streams. The list and the count below both ask for every bird, so Exact calls
-`observeDeck` once. A search gives the list a call of its own, and the count
-keeps the first one. The first call ends when neither reads it.
+streams.
+
+In this example, the app defines the `observeDeck` stream and its result type
+`DeckPage` in `modules/cards`. The list and the count both ask for every bird,
+so Exact calls `observeDeck` once. A search gives the list a call of its own,
+and the count keeps the first one. The first call ends when neither reads it.
 
 Declare the stream in `modules/cards/module.contract`.
 
@@ -6366,6 +6428,30 @@ Start it from an operation of the module rather than from a view.
 
 The views `barcode-scanner`, `Viewfinder` and the installed `camera-preview`
 stop and start their camera in this way.
+
+### Show a video in a picture of a Mac page
+
+A picture from `--exact-snapshot-png` or the `snapshot` command of the control
+socket leaves an [`AVPlayerLayer`](https://developer.apple.com/documentation/avfoundation/avplayerlayer)
+out, although the video plays on the screen. Reply with the current frame from
+the view's `ExactNativeInstance`:
+
+```swift
+override func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+  guard let player = surface.player, let asset = player.currentItem?.asset else {
+    return reply(nil)
+  }
+  let size = surface.bounds.size
+  let frames = AVAssetImageGenerator(asset: asset)
+  frames.appliesPreferredTrackTransform = true
+  frames.generateCGImageAsynchronously(for: player.currentTime()) { frame, _, _ in
+    Task { @MainActor in reply(frame.map { NSImage(cgImage: $0, size: size) }) }
+  }
+}
+```
+
+Exact stretches the image over the view, so add the bars yourself if the video
+has another shape. After two seconds Exact takes the picture without the frame.
 
 ### Put the AirPlay button beside a player
 
@@ -7884,6 +7970,10 @@ text for each name, is for the [standard packages](PACKAGES.md).
 Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.
+
+`exact check android` refuses a call that names a permission which the module
+does not declare. If the name is in a variable, the call fails, and
+`adb logcat -s Exact:W` says which permission to declare and where.
 
 In Kotlin, `requestPermission` returns `false` when access is denied. It
 throws `SecurityException` if Android interrupts the request without an
