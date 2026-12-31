@@ -35,7 +35,7 @@ pub(super) fn display_calls(
         {
             for name in &import.names {
                 if name.name == "captureScreens" {
-                    calls.insert(name.local().into());
+                    calls.extend(name.alias.iter().cloned());
                 }
             }
         }
