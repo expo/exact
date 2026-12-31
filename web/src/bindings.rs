@@ -4,6 +4,9 @@ use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "binding-comparisons.rs"]
+mod comparisons;
+use comparisons::{mode_test, ModeTest};
 #[path = "binding-constants.rs"]
 mod constants;
 pub(crate) use constants::{
@@ -541,7 +544,14 @@ fn row_choice(
         Some(operator) if selection.is_some() => format!("{value}{operator}{row}"),
         Some(operator) => format!("{row}{operator}{value}"),
         // A longer list stays an input, so that a check of one row is never a long search.
-        None if includes => format!("{value}.length>32?{value}:{value}.includes({row})"),
+        None if includes => {
+            let key = |list: &str| format!("{list}.length>32?{list}:{list}.includes({row})");
+            if read.op == LoadSlot && !plan.instance_value(id) {
+                key(&value)
+            } else {
+                format!("(a=>{})({value})", key("a"))
+            }
+        }
         // Equality and inequality in either order change together.
         None => format!("{row}==={value}"),
     };
@@ -554,82 +564,6 @@ fn row_choice(
             len: derive.body.len - consumed,
         },
     ))
-}
-
-#[derive(PartialEq)]
-enum ModeTest {
-    Comparison(String),
-    Position(Vec<exact_plan::StrId>),
-}
-
-impl ModeTest {
-    fn is_text(&self) -> bool {
-        matches!(self, Self::Comparison(test) if test.starts_with("===\""))
-    }
-}
-
-// A leading list of literals cannot take its items from another branch.
-// For both includes and indexOf keep the first match, so a hit at a
-// different position still checks the new amount of list work.
-fn mode_test(
-    plan: &Plan,
-    field: bool,
-    before: &[u8],
-    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
-) -> Option<ModeTest> {
-    use exact_plan::{
-        Opcode::{Call, List, Number, Str},
-        Stdlib, StrId,
-    };
-    let next = ops.peek()?;
-    // Reading a numeric field can check finiteness, so retain its value.
-    if matches!(next.op, Str | Opcode::None) || (!field && next.op == Number) {
-        return comparison_key(plan, ops.next()?, ops.peek()?.op).map(ModeTest::Comparison);
-    }
-    if next.op != Call
-        || !matches!(
-            Stdlib::from_wire(next.args[0] as u8),
-            Some(Stdlib::Includes | Stdlib::IndexOf)
-        )
-    {
-        return None;
-    }
-    let mut items = exact_plan::bytecode::instructions(before)
-        .map(Result::unwrap)
-        .peekable();
-    let mut words = Vec::new();
-    while let Some(word) = items.next_if(|i| i.op == Str) {
-        if words.len() == 4 {
-            return None;
-        }
-        words.push(StrId(word.args[0] as u32));
-    }
-    let list = items.next()?;
-    (list.op == List && list.args[0] as usize == words.len() && items.next().is_none())
-        .then_some(ModeTest::Position(words))
-}
-
-// Equality and inequality change together. Keep the direction and boundary
-// of an ordered comparison so distinct tests fall back to the input.
-fn comparison_key(
-    plan: &Plan,
-    literal: exact_plan::bytecode::Instruction,
-    op: Opcode,
-) -> Option<String> {
-    use exact_plan::bytecode::{js_binary_operator, js_number_literal};
-    use Opcode::{Eq, Ge, Gt, Le, Lt, Ne, Number, Str};
-    match (literal.op, op) {
-        (Opcode::None, Eq | Ne) => Some("===null".into()),
-        (Str, Eq | Ne) => {
-            let text = plan.str(exact_plan::StrId(literal.args[0] as u32));
-            Some(format!("==={}", crate::resource::quote(text)))
-        }
-        (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
-            let operator = js_binary_operator(op).unwrap_or("===");
-            Some(format!("{operator}{}", js_number_literal(literal.number)?))
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn instance_version(index: usize) -> String {

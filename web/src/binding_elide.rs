@@ -139,7 +139,7 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
             Opcode::LoadSlot => stack.push(scalar(plan.slots.get(id)?.ty)),
             // A computed binding already reads an eager derive to check its key.
             // Conditional keys can omit that read and repeated uses can share it.
-            // A derive that a row owns has an entry for each row, whatever its key reads.
+            // A row caches its own derives, but a captured argument runs inline.
             Opcode::LoadDerive if allow_derive && ops.len() > 2 => {
                 let derive = plan.derives.get(id)?;
                 if !scalar(derive.ty)
@@ -150,6 +150,7 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
                             Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::CountScalars
                         )
                     })
+                    || crate::expr::capture_thunk(plan, derive)
                     || derive.owner.is_none() && !crate::derive::eager_input(plan, id as u32)
                 {
                     return None;

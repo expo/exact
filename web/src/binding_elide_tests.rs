@@ -299,6 +299,11 @@ fn scalar_work_can_use_one_eager_derive_without_another_cache() {
         text ("Item " + code)
         text (code + " remaining")
         text (code + code)
+        Badge(total=names.filter(n => n == name).length)
+
+component Badge(total: number):
+  view:
+    text `${total + 1}`
 "#;
     let compiled = contract::compile(src).unwrap();
     let mut plan = Plan::new(&compiled);
@@ -313,12 +318,12 @@ fn scalar_work_can_use_one_eager_derive_without_another_cache() {
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
-    // A label can add fixed text to the derive of its row. A shared root value keeps its entry.
+    // Fixed text can share the row's cached result. An inlined argument would rerun the filter.
     assert_eq!(
         decisions(&scope, false),
-        [true, true, true, false, false, false, false, false, false, true, true, false]
+        [true, true, true, false, false, false, false, false, false, true, true, false, false]
     );
-    assert_eq!(decisions(&scope, true), [false; 12]);
+    assert_eq!(decisions(&scope, true), [false; 13]);
     scope.visit = Some("visit");
-    assert_eq!(decisions(&scope, false), [false; 12]);
+    assert_eq!(decisions(&scope, false), [false; 13]);
 }

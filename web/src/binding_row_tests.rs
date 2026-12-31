@@ -163,3 +163,52 @@ assert.ok(tracks.every((n,i) => n._row !== atLimit[i]));
 "#,
     );
 }
+
+#[test]
+fn membership_reads_a_local_or_derived_selection_once() {
+    let compiled = contract::compile(
+        r#"component App:
+  state size = 2
+  derive selected = range(size)
+  action more:
+    size = size + 1
+  view:
+    column:
+      button "More" press=more
+      for n in [1, 2] key=n:
+        Queue(start=n, selected=selected)
+
+component Queue(start: number, selected: number[]):
+  state picked = [start]
+  action add(id: number):
+    picked = picked.concat([id])
+  view:
+    column:
+      for track in [1, 2, 3] key=track:
+        let local = picked.includes(track)
+        let shared = selected.includes(track)
+        button press=add(track):
+          text `${local} ${shared}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let arm = plan.regions[1].arms.iter().next().unwrap();
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    scope.instances = true;
+    let (codes, _) = codes(&plan, None, Some(arm));
+    let deps = inputs(&plan, codes, &scope).unwrap();
+    assert_eq!(deps.len(), 2, "{deps:?}");
+    let inputs = deps.join(",");
+    crate::tests::run_js(&format!(
+        r#"import assert from 'node:assert/strict';
+let local = 0, shared = 0;
+const k = '', v1 = 2;
+const routeLocal = () => (local++, {{value:[1]}});
+const d0 = () => (shared++, [2]);
+assert.deepEqual([{inputs}].sort(), [false, true]);
+assert.deepEqual([local, shared], [1, 1]);
+"#
+    ));
+}
