@@ -461,6 +461,12 @@ impl Labels {
         let height = lead
             .and_then(|p| p.line_height)
             .filter(|&h| h > 0. || body && h < 0.);
+        #[cfg(all(feature = "forms", feature = "field-markdown"))]
+        let height = if label.field(view) && meta.is_some_and(|m| m.markup_markdown) {
+            crate::forms::line_height(height, face.size, true)
+        } else {
+            height
+        };
         // Only a field of several lines keeps its spaces and still wraps.
         #[cfg(feature = "forms")]
         let (label, scrolled) = match label.field(view) && label.white_space == WhiteSpace::PreWrap

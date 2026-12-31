@@ -11,7 +11,7 @@ pub mod share;
 #[cfg(windows)]
 pub mod tsf;
 #[cfg(feature = "markdown")]
-pub use markdown::{Format, Heading, Markdown, Outline};
+pub use markdown::{Format, Formatting, Heading, Markdown, Outline};
 
 /// UTF-16 offsets in the document, relative to one hard paragraph during layout.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -29,6 +29,9 @@ pub struct Decoration {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceStyle {
     pub underline: bool,
+    pub monospace: bool,
+    #[cfg(feature = "markdown")]
+    pub heading: u8,
     pub background: u32,
     pub weight: Option<u16>,
     /// Override an italic field with upright text.
@@ -102,7 +105,7 @@ pub struct Document {
     #[cfg(feature = "decorations")]
     runs: Option<std::sync::Arc<Vec<Decoration>>>,
     #[cfg(feature = "markdown")]
-    markdown: Option<markdown::Index>,
+    markdown: Option<Box<markdown::Index>>,
     selection: Range<usize>,
     marked: Option<Range<usize>>,
     baseline: Option<Baseline>,
@@ -615,7 +618,7 @@ impl Document {
             }
             #[cfg(feature = "markdown")]
             if self.markdown.is_some() {
-                self.markdown = Some(markdown::Index::new(&self.text));
+                self.markdown = Some(Box::new(markdown::Index::new(&self.text)));
             }
             self.selection = end..end;
             self.revision += 1;

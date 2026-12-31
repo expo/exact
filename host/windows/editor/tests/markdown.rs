@@ -1096,3 +1096,50 @@ fn seeded_cached_groups_keep_plain_carets_and_heading_weight() {
         );
     }
 }
+
+#[test]
+fn japanese_composition_waits_for_commit() {
+    let mut doc = Document::new(FIELD, 1, "**日本**\n\n*other*")
+        .unwrap()
+        .with_markdown();
+    doc.mark(Some(2..4)).unwrap();
+    let mut view = doc.markdown().unwrap();
+    assert!(view.line(0).is_empty());
+    assert!(view.line(2).iter().any(|r| r.italic));
+    assert!(doc.toolbar("bold", "").is_none());
+    doc.mark(None).unwrap();
+    assert!(doc
+        .markdown()
+        .unwrap()
+        .line(0)
+        .iter()
+        .any(|r| r.bold && r.range == (2..4)));
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_form_keeps_source_offsets_when_the_field_loses_focus() {
+    let source = "# 🦊\n- **a** *b* `c` [d](url)";
+    let mut doc = Document::new(FIELD, 1, source).unwrap().with_markdown();
+    let mut view = doc.markdown().unwrap();
+    let runs = view.field_runs();
+    let at = |n| runs.iter().find(|run| run.range.contains(&n)).unwrap();
+    assert!(at(2).bold);
+    assert_eq!(at(2).source.as_ref().unwrap().heading, 1);
+    assert_ne!(at(5).rgba, at(9).rgba);
+    assert!(at(9).bold);
+    assert!(at(14).italic);
+    assert!(at(18).source.as_ref().unwrap().monospace);
+    assert!(at(22).source.as_ref().unwrap().underline);
+    let mut line = view.field_line(1);
+    for run in &mut line {
+        run.range = run.range.start + 5..run.range.end + 5;
+    }
+    assert!(runs.ends_with(&line));
+    doc.set_limit(doc.units());
+    doc.select(7..8).unwrap();
+    assert!(doc.toolbar("italic", "").is_none());
+    let plain = Document::new(FIELD, 1, source).unwrap();
+    assert!(plain.toolbar("bold", "").is_none());
+    assert!(plain.markdown().is_none());
+}

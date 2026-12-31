@@ -109,6 +109,7 @@ const PROPS: &[PropId] = {
         Type,
         Id,
         TestId,
+        RetainFocus,
         SemanticTag,
         Lang,
         Disabled,
@@ -296,6 +297,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("focus", 1),
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
+    ("format", 2),
+    ("format", 3),
     ("setRangeText", 2),
     ("setRangeText", 4),
     ("setRangeText", 5),
@@ -659,6 +662,12 @@ impl Report<'_> {
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if kind == NodeType::TextInput && binding.is_prop(PropId::Markup) {
+                if !matches!(binding.direct_text(self.plan), Some("markdown" | "none")) {
+                    self.refuse("On Windows use literal `markup=\"markdown\"` on a `textarea` or omit `markup`.".into(), Some(site));
+                }
+                continue;
+            }
             if binding.is_prop(PropId::Decorations) {
                 if kind != NodeType::TextInput {
                     self.refuse("Windows draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web.".into(), Some(site));
@@ -1107,6 +1116,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
     });
     exact_core_plan::any_command(plan, |name, arity| {
+        if name == "format"
+            && !plan
+                .nodes
+                .iter()
+                .any(|n| exact_core_plan::markdown_field(plan, &n).is_some())
+        {
+            report.refuse("Windows needs a `textarea` with `markup=\"markdown\"` for `format`. Add the field or remove the command.".into(), None);
+        }
         if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
             report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);
         }

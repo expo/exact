@@ -701,6 +701,12 @@ impl Editor {
                 control.set_limit(open.active.borrow().face.max_length);
                 replaced
             },
+            |_words| {
+                #[cfg(feature = "field-markdown")]
+                return control.toolbar(&Window { port, editor: self }, _words);
+                #[cfg(not(feature = "field-markdown"))]
+                Ok(false)
+            },
         )
     }
 

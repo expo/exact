@@ -173,7 +173,7 @@ pub struct Contrast {
 
 pub struct Line {
     contrast: Cell<Option<Contrast>>,
-    own_colors: Cell<bool>,
+    pub(super) own_colors: Cell<bool>,
     clip: Cell<Option<(i32, i32)>>,
     #[cfg(feature = "gpu-fields")]
     device: Option<FieldDevice>,

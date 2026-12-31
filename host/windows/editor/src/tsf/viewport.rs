@@ -313,6 +313,10 @@ impl<'a> Builder<'a> {
         let mut decorations = LazyCell::new(|| {
             #[cfg(feature = "markdown")]
             if let Some(markdown) = &mut self.markdown {
+                #[cfg(feature = "decorations")]
+                if self.renderer.own_colors.get() {
+                    return markdown.field_line(number);
+                }
                 return markdown.line(number);
             }
             #[cfg(feature = "decorations")]

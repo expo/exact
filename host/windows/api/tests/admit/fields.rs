@@ -205,3 +205,40 @@ fn a_decorated_package_needs_a_runner_that_knows_ranges() {
         .unwrap_err()
         .contains("protocol"));
 }
+
+#[test]
+fn markdown_toolbar() {
+    let page = plan(
+        r##"component App:
+  state note = "# Plan\n\nSome **bold** text\n\n[Site](https://expo.dev)"
+  action bold:
+    format("note", "bold")
+  action link:
+    format("note", "link", "https://expo.dev")
+  view:
+    column:
+      button "Bold" press=bold retainFocus=true
+      button "Link" press=link retainFocus=true
+      textarea id="note" bind=note aria-label="Note" markup="markdown"
+"##,
+    );
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+}
+
+#[test]
+fn format_needs_a_markdown_editor() {
+    let message = refused(&plan(
+        r#"component App:
+  action bold:
+    format("note", "bold")
+  view:
+    column:
+      button "Bold" press=bold
+      textarea id="note" aria-label="Note"
+"#,
+    ));
+    assert!(
+        message.contains("format") && message.contains("markup=\"markdown\""),
+        "{message}"
+    );
+}

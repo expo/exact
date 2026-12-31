@@ -17,6 +17,14 @@ use std::{borrow::Cow, collections::HashMap, sync::Arc};
 /// The text a field holds when its author sets no limit.
 pub const MOST: usize = 1 << 20;
 
+// The caret, hit testing and scrolling share a uniform pitch. Leave room
+// for a first-level heading even on a line that starts out empty.
+pub(crate) fn line_height(height: Option<f32>, size: f32, markdown: bool) -> Option<f32> {
+    height
+        .filter(|&h| h > 0.)
+        .or_else(|| markdown.then_some(2.1 * size))
+}
+
 /// The font and line box of a field's text, as the painter resolves them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
@@ -61,6 +69,8 @@ pub struct Shown {
 #[cfg(windows)]
 pub(crate) struct FieldPaint {
     pub top: Top,
+    #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
+    markdown: Option<Box<(Field, u64, u64)>>,
     #[cfg(feature = "field-decorations")]
     pub runs: Option<Box<[exact_windows_editor::Decoration]>>,
 }
@@ -318,10 +328,40 @@ impl Forms {
     /// Only scrolled or decorated fields need anything beyond their label.
     #[cfg(windows)]
     pub fn paint_fields<C: Sources>(&self, _host: &Host<C>, fields: &mut HashMap<u32, FieldPaint>) {
-        fields.clear();
+        fields.retain(|node, _| self.fields.contains_key(node));
         for (&node, form) in &self.fields {
+            #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
+            if self.focus.is_none_or(|f| f.node != node)
+                && _host
+                    .companion()
+                    .node(node)
+                    .is_some_and(|m| m.markup_markdown)
+            {
+                let version = (form.field, form.ledger.serial(), form.ledger.applied());
+                if let Some(paint) = fields
+                    .get_mut(&node)
+                    .filter(|p| p.markdown.as_deref() == Some(&version))
+                {
+                    paint.top = form.top;
+                    continue;
+                }
+                let doc = exact_windows_editor::Document::new(form.field, 0, form.ledger.text())
+                    .expect("field text fits the editor")
+                    .with_markdown();
+                fields.insert(
+                    node,
+                    FieldPaint {
+                        top: form.top,
+                        markdown: Some(Box::new(version)),
+                        runs: Some(doc.markdown().unwrap().field_runs()),
+                    },
+                );
+                continue;
+            }
             let paint = FieldPaint {
                 top: form.top,
+                #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
+                markdown: None,
                 #[cfg(feature = "field-decorations")]
                 runs: decorations::field(_host, node, form.ledger.text()),
             };
@@ -332,6 +372,8 @@ impl Forms {
             }
             if form.top != Top::default() {
                 fields.insert(node, paint);
+            } else {
+                fields.remove(&node);
             }
         }
     }
@@ -376,19 +418,20 @@ impl Forms {
         let paper = covers.and_then(|c| c.paper).map(|argb| argb << 8 | 255);
         face.colors = Some((paper.unwrap_or(palette.canvas()), host.text_ink(node)));
         let facts = meta.paragraph.unwrap_or_default();
+        let size = if facts.size > 0. { facts.size } else { 16. };
         Some(Active {
             writing_suggestions: !face.secure
                 && mode.and_then(|p| p.writing_suggestions).unwrap_or(true),
             face,
             style: Style {
                 family: facts.family,
-                size: if facts.size > 0. { facts.size } else { 16. },
+                size,
                 weight: if facts.weight > 0 { facts.weight } else { 400 },
                 italic: meta.font_slant != 0,
                 spacing: facts.spacing,
                 tabular: facts.numeric != 0,
                 rtl: wrap.is_some() && facts.rtl.unwrap_or(false),
-                line_height: facts.line_height.filter(|&h| h > 0.),
+                line_height: line_height(facts.line_height, size, meta.markup_markdown),
                 wrap,
             },
             #[cfg(feature = "field-decorations")]
@@ -424,7 +467,10 @@ pub(crate) fn append(kept: &mut Vec<EditorCommand>, mut next: Vec<EditorCommand>
     if kept.is_empty() {
         *kept = next;
     } else if !next.is_empty() {
-        if kept.iter().any(|c| matches!(c, EditorCommand::Replace(_))) {
+        if kept
+            .iter()
+            .any(|c| matches!(c, EditorCommand::Replace(_) | EditorCommand::Format(_)))
+        {
             forget_places(&mut next);
         }
         kept.append(&mut next);
@@ -433,7 +479,11 @@ pub(crate) fn append(kept: &mut Vec<EditorCommand>, mut next: Vec<EditorCommand>
 
 #[cfg(any(windows, test))]
 fn forget_places(commands: &mut Vec<EditorCommand>) {
-    commands.retain(|c| matches!(c, EditorCommand::Replace(edit) if edit.range.is_none()));
+    commands.retain(|c| match c {
+        EditorCommand::Replace(edit) => edit.range.is_none(),
+        EditorCommand::Format(_) => true,
+        _ => false,
+    });
 }
 
 /// Commands wait for the field's draft and its keyboard focus. Take the queue
@@ -482,12 +532,18 @@ impl Commands {
         follow: &std::cell::Cell<bool>,
         mut select: impl FnMut([u32; 2], bool) -> Result<(), E>,
         mut replace: impl FnMut(&display::TextReplacement) -> Result<bool, E>,
+        mut format: impl FnMut(&[String; 2]) -> Result<bool, E>,
     ) -> Result<(), E> {
         for command in self.pending.take() {
             match command {
                 EditorCommand::Range {
                     offsets, backward, ..
                 } => select(offsets, backward)?,
+                EditorCommand::Format(words) => {
+                    if !format(&words)? {
+                        continue;
+                    }
+                }
                 EditorCommand::Replace(edit) => {
                     if !replace(&edit)? {
                         continue;
@@ -603,12 +659,13 @@ mod tests {
     }
 
     #[test]
-    fn only_replacements_without_offsets_survive_composition() {
+    fn edits_at_the_live_selection_survive_composition() {
+        let bold = || EditorCommand::Format(Box::new(["bold".into(), String::new()]));
         for already_composing in [false, true] {
             let commands = Commands::default();
             commands.held.set(true);
             commands.install(
-                vec![replace("old", Some([0, 1])), replace("live", None)],
+                vec![replace("old", Some([0, 1])), replace("live", None), bold()],
                 already_composing,
             );
             if !already_composing {
@@ -618,7 +675,7 @@ mod tests {
             assert!(commands.can_settle(false));
             commands.held.take();
             assert!(commands.ready());
-            assert_eq!(commands.pending.take(), [replace("live", None)]);
+            assert_eq!(commands.pending.take(), [replace("live", None), bold()]);
         }
     }
 
@@ -644,6 +701,7 @@ mod tests {
                             doc.replacement(edit.range, &edit.text, AfterReplacement::Preserve);
                         Ok::<_, ()>(result.is_ok())
                     },
+                    |_| panic!(),
                 )
                 .unwrap();
             assert_eq!(follow.get(), accepted);
