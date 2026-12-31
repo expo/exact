@@ -6341,7 +6341,7 @@ component App:
 
 ```text
 a `…` on the slot's chain in `…`: …, and the slot's fill would not show
-… and hides the slot fill. Choose a turn away from edge-on.
+… and hides the slot fill. Choose a transform that leaves the slot visible.
 ```
 
 ### `lower-anatomy-slot-placement`
