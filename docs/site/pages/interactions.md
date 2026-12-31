@@ -208,6 +208,25 @@ On macOS, a chord with Command or Control, such as `Mod+D`, can still press a bu
 
 On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A dialog on Linux does the same. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
 
+On iPhone and iPad, put `-exact-menu="shortcut only"` on a separate button outside a toolbar that becomes inert. The button has no box, touch target or accessibility element. It keeps its shortcut while the toolbar is hidden. Give both buttons the same action and disabled condition. Put the shortcut on the page button alone.
+
+```contract
+component App:
+  state hidden = false
+  state changed = true
+  action undo:
+    changed = false
+  action toggle:
+    hidden = !hidden
+  view:
+    column:
+      button "Undo" -exact-menu="shortcut only" aria-keyshortcuts="Meta+z" disabled=(!changed) press=undo
+      row inert=hidden aria-hidden=hidden opacity=(hidden ? 0 : 1):
+        button "Undo" disabled=(!changed) press=undo
+      button "Toggle toolbar" press=toggle
+      text (changed ? "Changed" : "Restored")
+```
+
 On Android, the shortcuts work with a hardware keyboard:
 
 - A text field that has the focus keeps the keys that edit it, such as the arrows, Ctrl+A and Ctrl+Z. If it has `keydown`, the action also hears each chord that presses a button, before the button. A `canvas` or `view` with `keydown` that has the focus hears every key first.
@@ -1099,9 +1118,24 @@ On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both
 
 ## Scrolling
 
-On iOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
+On iOS, macOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
 `scrollLeft` and `scrollTop`. The initial position and `"auto"` apply the offset
-immediately, as Reduce Motion does on iOS. To reveal a mounted date by its id,
+immediately, as Reduce Motion does on iOS and macOS.
+
+```contract
+component App:
+  state top = 0
+  action next:
+    top = top + 100
+  view:
+    column:
+      button "Next row" press=next
+      scroll height=100 scrollTop=top scroll-behavior="smooth":
+        for n in range(10) key=n:
+          text `Row ${n}` height=100 flex-shrink=0
+```
+
+To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
 In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.
@@ -1296,7 +1330,7 @@ In an app that also runs on Linux or Windows, put the list with these handlers u
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over. On iPadOS this also covers keyboard paging and wheel pans between two calls to `scrollIntoView`.
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over. On iPadOS, keyboard paging and wheel pans can take over even while a row is moving into view. If the gesture only bounces at the edge, the reveal continues.
 
 ```contract
 component Transcript:

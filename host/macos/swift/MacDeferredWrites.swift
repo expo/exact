@@ -3,7 +3,10 @@ struct MacDeferredWrites {
   final class Write {
     let generation, axes: UInt32
 
-    init(_ generation: UInt32, _ axes: UInt32) {
+    let smooth: Bool
+
+    init(_ generation: UInt32, _ axes: UInt32, _ smooth: Bool) {
+      self.smooth = smooth
       self.generation = generation
       self.axes = axes
     }
@@ -13,9 +16,11 @@ struct MacDeferredWrites {
 
   subscript(_ scroll: SceneScrollView) -> Write? { views?.object(forKey: scroll) }
 
-  mutating func hold(_ scroll: SceneScrollView, generation: UInt32, axes: UInt32) {
+  mutating func hold(
+    _ scroll: SceneScrollView, generation: UInt32, axes: UInt32, smooth: Bool = false
+  ) {
     if views == nil { views = .weakToStrongObjects() }
-    views?.setObject(Write(generation, axes), forKey: scroll)
+    views?.setObject(Write(generation, axes, smooth), forKey: scroll)
   }
 
   func remove(_ scroll: SceneScrollView) { views?.removeObject(forKey: scroll) }
@@ -28,7 +33,7 @@ struct MacDeferredWrites {
     guard host.views[scroll.nodeId] === scroll,
       snapshot.node(scroll.nodeId)?.generation == write.generation
     else { return }
-    ScrollPositionWrites.move(scroll, write.axes)
+    ScrollPositionWrites.move(scroll, write.axes, smooth: write.smooth)
     scroll.reportResumedClip()
   }
 }
