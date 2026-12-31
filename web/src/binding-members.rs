@@ -24,11 +24,8 @@ pub(super) fn visit_inputs(
     scope: &Scope,
     all: Vec<Code>,
 ) -> Result<VersionInputs, String> {
-    let item = plan.node(node);
-    let version = if item.node_type == exact_kernel_style::NodeType::Text as u8 {
+    let version = if plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8 {
         Version::Text
-    } else if let Some(row) = crate::binding_elide::written_row(plan, scope, &item) {
-        Version::Row(node, row)
     } else {
         Version::Full
     };

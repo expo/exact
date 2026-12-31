@@ -823,7 +823,7 @@ pub(crate) fn smart_typing(plan: &Plan) -> bool {
 }
 
 pub fn writing_suggestions(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::WritingSuggestions])
+    native_property(plan, &[PropId::WritingSuggestions, PropId::WritingTools])
 }
 
 pub(crate) fn next_on_pad(plan: &Plan) -> bool {

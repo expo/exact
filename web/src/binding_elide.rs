@@ -69,7 +69,18 @@ pub(crate) fn elide_value_binding(
     if development {
         return Ok(false);
     }
+    let cached =
+        scope.flat && plan.facts.derive_cache.get() && !scope.alternatives && scope.visit.is_none();
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
+        // The row owns the element and the local derive supplies its string.
+        if let Some(op) =
+            crate::plan::direct(plan, code).filter(|op| cached && op.op == Opcode::LoadDerive)
+        {
+            let derive = &plan.derives[op.args[0] as usize];
+            if derive.owner.is_some() && plan.type_(derive.ty).kind == TypeKind::String {
+                return Ok(true);
+            }
+        }
         // A row can compare the entire viewport while this binding reads only its width.
         let norm = if crate::resource::sources::platforms(plan)
             && crate::derive::effects(plan, code).resource
@@ -83,8 +94,6 @@ pub(crate) fn elide_value_binding(
             return Ok(true);
         }
     }
-    let cached =
-        scope.flat && plan.facts.derive_cache.get() && !scope.alternatives && scope.visit.is_none();
     Ok(scalar_leaf(plan, code, cached).is_some())
 }
 
@@ -400,32 +409,6 @@ pub(crate) fn compare_own_state(
             *input = scope.slot(plan, slot, index);
         }
     }
-}
-
-// History can restore locals without a write. A control can already compare
-// its own initialized scalar values. Leave those and reply lists on their
-// existing paths so they need no invalidation table.
-pub(crate) fn written_row(
-    plan: &Plan,
-    scope: &Scope,
-    item: &exact_plan::NodesRow,
-) -> Option<exact_plan::RegionsId> {
-    if !scope.instances
-        || !scope.qualified_keys
-        || item.parent.is_some()
-        || item.handlers.len != 0
-        || scope.component_def.is_some()
-        || scope.visit.is_some()
-        || plan.facts.development
-        || plan.router.is_some()
-        || plan.in_keyed_fill(item.arm)
-        || crate::admission::auth::declared(plan)
-    {
-        return None;
-    }
-    let row = plan.repeat_regions(item.arm).next()?;
-    let list = plan.region(row);
-    (plan.repeated(list.arm) || !crate::derive::effects(plan, list.subject).resource).then_some(row)
 }
 
 pub(crate) fn enter_row(

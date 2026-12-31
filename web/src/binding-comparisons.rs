@@ -1,56 +1,6 @@
-use crate::{expr::Scope, plan::Plan};
-use exact_plan::{ArmsId, NodesId, Opcode};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Version<'a> {
-    Full,
-    Row(NodesId, exact_plan::RegionsId),
-    Text,
-    Visit { text: bool },
-    Membership(&'a [String]),
-    Resource,
-}
-
-impl Version<'_> {
-    pub(super) fn is_view(self) -> bool {
-        matches!(
-            self,
-            Self::Full | Self::Row(..) | Self::Text | Self::Visit { .. }
-        )
-    }
-}
-
-pub(super) fn projects_rows(plan: &Plan, scope: &Scope, kind: Version) -> bool {
-    kind.is_view()
-        && !plan.facts.development
-        && scope.flat
-        && !scope.root_text
-        && scope.component_def.is_none()
-}
-
-// A row that reads a root list near its own position compares just that entry.
-pub(super) fn row_entry(
-    plan: &Plan,
-    scope: &Scope,
-    arm: Option<ArmsId>,
-    kind: Version,
-    read: &[u8],
-) -> Option<String> {
-    if !projects_rows(plan, scope, kind) {
-        return None;
-    }
-    let mut read = exact_plan::bytecode::instructions(read).map(Result::unwrap);
-    let index = read.next().filter(|i| i.op == Opcode::LoadIndex)?;
-    let offset = crate::derive::row_offset(&mut read)?;
-    let owner = scope.owner(plan, Some(arm?)).ok()?;
-    if plan.region(owner.frame_region(index.args[0])?).kind != exact_plan::RegionKind::Each {
-        return None;
-    }
-    Some(crate::derive::row_lookup(
-        &owner.index(plan, index.args[0])?,
-        offset,
-    ))
-}
+use super::{Plan, Scope, Version};
+use exact_plan::{ArmsId, Code, Opcode};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(PartialEq)]
 pub(super) enum ModeTest {
@@ -135,6 +85,73 @@ fn comparison_key(
     }
 }
 
+/// Compare the leading selections separately, keeping the guard and all
+/// remaining reads as inputs. A test cannot take operands across a join.
+pub(super) fn row_choices(
+    plan: &Plan,
+    scope: &Scope,
+    (owner, body): (Option<ArmsId>, Code),
+    kind: Version,
+    inline: bool,
+    mut record: impl FnMut((String, String)),
+    mut enqueue: impl FnMut(Code),
+) -> Option<Code> {
+    use Opcode::{Bool, Jump, JumpIfFalse, LoadDerive, LoadSlot};
+    if !super::projects_rows(plan, scope, kind) {
+        return None;
+    }
+    let arm = owner?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(body))
+        .map(Result::unwrap)
+        .peekable();
+    let mut end = u64::from(body.len);
+    let mut first = ops.next()?;
+    if let Some(branch) =
+        ops.next_if(|i| matches!(first.op, LoadSlot | LoadDerive) && i.op == JumpIfFalse)
+    {
+        end = branch.args[0];
+        first = ops.next()?;
+    }
+    let start = first.pc as u32;
+    let mut consumed = None;
+    while let Some(choice) = super::row_choice(plan, scope, arm, inline, first, &mut ops) {
+        let next = ops.peek()?.pc;
+        if next as u64 > end {
+            break;
+        }
+        record(choice);
+        consumed = Some(next as u32);
+        if inline {
+            break;
+        }
+        // A disjunction skips a literal arm before its next comparison.
+        let Some(branch) = ops.next_if(|i| i.op == JumpIfFalse) else {
+            break;
+        };
+        let jump = if ops.next_if(|i| i.op == Bool).is_some() {
+            let Some(jump) = ops.next_if(|i| i.op == Jump) else {
+                break;
+            };
+            if ops.peek()?.pc as u64 != branch.args[0] {
+                break;
+            }
+            jump
+        } else {
+            branch
+        };
+        end = end.min(jump.args[0]);
+        first = ops.next()?;
+    }
+    let n = consumed?;
+    if start != 0 {
+        enqueue(Code { len: start, ..body });
+    }
+    Some(Code {
+        offset: body.offset + n,
+        len: body.len - n,
+    })
+}
+
 pub(super) fn derived_label<'a>(
     plan: &'a Plan,
     id: u32,
@@ -147,4 +164,24 @@ pub(super) fn derived_label<'a>(
         && plan.type_(plan.derives[id as usize].ty).kind == exact_plan::TypeKind::String
         && crate::derive::validates(plan, id))
     .then_some(label)
+}
+
+pub(super) fn project_labels(
+    plan: &Plan,
+    scope: &Scope,
+    kind: Version,
+    labels: BTreeMap<u32, &str>,
+    values: &mut BTreeSet<String>,
+    choices: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    for (id, label) in labels {
+        let value = crate::derive::call(plan, id, scope)?;
+        if matches!(kind, Version::Membership(view) if view.contains(&value)) {
+            values.insert(value);
+        } else {
+            let test = format!("{}==={value}", crate::resource::quote(label));
+            choices.push((test, value));
+        }
+    }
+    Ok(())
 }

@@ -156,7 +156,13 @@ internal class LocalCalls(context: Activity) {
         }
         lease.onStop { releasePresentation(id, activity) }
         lease.permissions = { requested ->
-            check(permissions.containsAll(requested)) { "Undeclared Android permission" }
+            val missing = requested - permissions
+            if (missing.isNotEmpty()) {
+                // The app learns only that the call failed.
+                val why = "Undeclared Android permission ${missing.joinToString()}. Declare it as uses-permission in the module's android/AndroidManifest.xml and approve it in app.json android.permissions"
+                android.util.Log.w("Exact", why)
+                error(why)
+            }
             suspendCoroutine { callback ->
                 lease.postMain {
                     runCatching {

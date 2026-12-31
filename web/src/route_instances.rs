@@ -117,17 +117,6 @@ pub(crate) fn instances(
     let graph = plan.facts.binding_graph.get();
     let observers = !mutations.is_empty();
     if graph {
-        let readers = plan.facts.row_readers.borrow();
-        if !readers.is_empty() {
-            // Keep the declaration version for the list. Remove only the affected row
-            // entries. A refused turn restores them from the cache journal, or clears
-            // the whole cache on a page that keeps no journal.
-            head.push_str(&format!("const rowReaders={};", json!(*readers)));
-            runtime.after(
-                "local.value=value;$bv[slot]++;",
-                "if(Object.hasOwn(rowReaders,slot)){const path=JSON.parse(key||'[]');for(const [row,depth]of rowReaders[slot])bindingCache.delete('n'+row+'|'+JSON.stringify(path.slice(0,depth)));}",
-            )?;
-        }
         runtime = crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()));
         if observers {
             runtime.patch("routeLocals.delete(k);", "detachMutation(k);")?;

@@ -201,6 +201,7 @@ fn computed_image_spellings_share_the_published_file() {
     column:
       image `./assets/${k}.png?v=1#top` alt="Relative"
       image `assets/${k}.png?v=1#top` alt="Plain"
+      image (k=="red" ? "assets/red.png?v=1#top" : "/assets/red.png?v=1#top") alt="Alias"
       button "Swap" press=swap
 "#;
     let (_dir, mut request) = crate::regressions_tests::fixture(source);
@@ -216,25 +217,30 @@ fn computed_image_spellings_share_the_published_file() {
     );
     assert_eq!(
         html.matches(&format!(r#"src="/{file}?v=1#top""#)).count(),
-        2
+        3
     );
     assert_eq!(std::fs::read(request.out.join(&file)).unwrap(), b"red");
 
-    // A live update resolves the same spellings in the page.
-    let at = html.find("const $imageAssets=").unwrap();
-    let (guard, _) = html[at..].split_once(":s;}").unwrap();
-    let run = crate::tests::bun::run(&format!(
-        r#"{guard}:s;}}
-for (const source of ['./assets/red.png', 'assets/red.png', '/assets/red.png']) {{
-  const found = $image(source + '?v=1#top');
-  if (found !== '/{file}?v=1#top') throw Error(source + ' gives ' + found);
-}}"#
+    // Compare with the published URL, including its query and fragment.
+    let js = crate::component_factories::component_dom::extract_scripts(&html);
+    crate::tests::run_js(&format!(
+        r#"const writes = [], nodes = [];
+const root = {{querySelector() {{
+  const node = {{complete:true, naturalWidth:20,
+    getAttribute: () => '/{file}?v=1#top', setAttribute: (_, url) => writes.push(url)}};
+  nodes.push(node);
+  return node;
+}}}};
+const document = {{currentScript:{{parentElement:root, parentNode:root, remove(){{}}}}}};
+{js}
+const button = nodes.find(node => node.onclick);
+button.onclick({{stopPropagation(){{}}}});
+if (writes.length !== 2 || writes.some(url => !url.endsWith('blue.png?v=1#top'))) throw Error(writes);
+writes.length = 0;
+for (const node of nodes) node.naturalWidth = 0;
+button.onclick({{stopPropagation(){{}}}});
+if (!writes.includes('/{file}?v=1#top')) throw Error('Missing retry');"#
     ));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
 }
 
 #[test]

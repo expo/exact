@@ -248,6 +248,8 @@ component App:
         text (available ? product.name : "Sold")
         text (available ? "" : product.price)
         text (available ? product.price : label)
+        let status = badge(product.name == label)
+        text status
 "##,
     )
     .unwrap();
@@ -261,14 +263,20 @@ component App:
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(elides(&scope, false), [false; 10]);
+    assert_eq!(elides(&scope, false), [false; 11]);
     plan.facts.derive_cache.set(true);
-    assert_eq!(elides(&Scope::default(), false), [false; 10]);
-    assert_eq!(elides(&scope, true), [false; 10]);
+    assert_eq!(elides(&Scope::default(), false), [false; 11]);
+    assert_eq!(elides(&scope, true), [false; 11]);
     assert_eq!(
         elides(&scope, false),
-        [true, true, true, true, false, true, true, true, true, false]
+        [true, true, true, true, false, true, true, true, true, false, false]
     );
+    let mut row = Scope::at_arm(&plan, plan.derives.last().unwrap().owner);
+    row.flat = true;
+    row.enclosing_kept = Some("[s0,s1,items]".into());
+    let code = plan.bindings.iter().last().unwrap().expr;
+    assert!(elide_value_binding(&plan, code, &row, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &row, true).unwrap());
 }
 
 #[test]
@@ -477,47 +485,4 @@ if(draw(['a',0,'red',0])[0]===old)throw Error('viewport change');
         census.view_functions.take(),
         rows.join(",")
     ));
-}
-
-#[test]
-fn a_local_write_updates_its_enclosing_rows_and_keeps_their_siblings() {
-    use crate::component_factories::component_dom;
-
-    let page = crate::expr_tests::build(
-        r#"component App:
-  view:
-    column:
-      for shelf in ["a", "b"] key=shelf:
-        column:
-          for item in [1, 2] key=item:
-            column:
-              Counter(label=`${shelf}${item}`)
-
-component Counter(label: string):
-  state count = 0
-  action add:
-    count = count + 1
-  view:
-    button press=add:
-      text `${label}: ${count}`
-"#,
-    )
-    .unwrap();
-    component_dom::run(
-        &component_dom::extract_scripts(&page),
-        r#"
-const assert = require('node:assert/strict');
-const [a1, a2, b1, b2] = buttons(root);
-const shelf = a1.parentElement.parentElement, sibling = b1.parentElement;
-const first = shelf._row, third = sibling._row;
-assert.ok(first && third);
-b2.onclick(ev());
-assert.deepEqual(walk(root), ['a1: 0', 'a2: 0', 'b1: 0', 'b2: 1']);
-assert.equal(shelf._row, first);
-assert.equal(sibling._row, third);
-a2.onclick(ev());
-b2.onclick(ev());
-assert.deepEqual(walk(root), ['a1: 0', 'a2: 1', 'b1: 0', 'b2: 2']);
-"#,
-    );
 }
