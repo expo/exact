@@ -90,6 +90,31 @@ public func exactMacLocale(
     } else {
         ""
     };
+    let mut observer = observer.to_owned();
+    if selected.fades {
+        if selected.animation_start {
+            let prefix = selected.view_prefix();
+            header.push_str(&format!("double {prefix}clock_origin(void *);\n"));
+            swift.push_str(&format!("let macAnimationOrigin = {prefix}clock_origin\n"));
+            swift.push_str(include_str!("../swift/AnimationStart.swift"));
+            observer.push_str(
+                r#"
+  NSWorkspace.shared.notificationCenter.addObserver(
+    host, selector: #selector(SessionView.resumeTimedAnimations),
+    name: NSWorkspace.didWakeNotification, object: nil)"#,
+            );
+        } else {
+            swift.push_str(
+                r#"
+struct MacAnimationStart {
+  init(_: ExactSceneKeyframeAnim) {}
+  var ms: UInt32? { nil }
+  func elapsed(_: SessionView) -> Double? { nil }
+}
+"#,
+            );
+        }
+    }
     let frame_paced = selected.frame_timers;
     swift_sources!(swift; selected.clock => [&format!(r#"@MainActor func installAppClock(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
   {observer}

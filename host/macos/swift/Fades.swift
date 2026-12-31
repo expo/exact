@@ -46,6 +46,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   private struct State {
     weak var layer: CALayer?
     let generation: UInt32
+    let start: MacAnimationStart
     let wire: String
     let enter: [MotionAnimSpec]
     let exit: [MotionAnimSpec]
@@ -186,12 +187,14 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     }
   }
 
-  func apply(_ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32]) {
+  func apply(
+    _ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32], afterSleep: Bool = false
+  ) {
     guard !states.isEmpty || snapshot.hasTable(.keyframeanim) else { return }
     lazy var reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     for id in updates {
       if states[id]?.moves != nil { host.place(id, in: snapshot) }
-      guard snapshot.row(id, .keyframeanim) as ExactSceneKeyframeAnim? != nil,
+      guard let row: ExactSceneKeyframeAnim = snapshot.row(id, .keyframeanim),
         let view = host.views[id], let layer = view.layer, let node = snapshot.node(id)
       else {
         timelines.remove(id)
@@ -221,7 +224,9 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         previous?.scale = basis.scale
         previous?.scaleY = basis.scaleY
       }
-      if let old, old.wire == wire, previous == basis { continue }
+      let start = MacAnimationStart(row)
+      let changed = old?.start.ms != start.ms
+      if !afterSleep, !changed, let old, old.wire == wire, previous == basis { continue }
       guard let decoded = MotionWire.decode(wire) else {
         timelines.remove(id)
         states.removeValue(forKey: id)?.clear()
@@ -232,12 +237,16 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let now = (host.layer ?? layer).convertTime(CACurrentMediaTime(), from: nil)
       let wasDriven = timelines.drives(id)
       let driven = timelines.update(id, decoded.timeline, decoded.enter)
+      let restart = start.ms != nil && (changed || afterSleep)
+      lazy var sinceStart = start.elapsed(host)
       let clocks =
         driven
         ? []
         : decoded.enter.enumerated().map { i, spec -> Clock in
-          var elapsed = 0.0
+          var elapsed = sinceStart ?? 0
           if !wasDriven, let old, old.enter.indices.contains(i),
+            !changed || start.ms == nil,
+            start.ms == nil || (spec.paused && old.clocks[i].pause != nil),
             Self.sameSpecIgnoringPaused(old.enter[i], spec)
           {
             elapsed = old.clocks[i].pause ?? (now - old.clocks[i].start)
@@ -247,20 +256,20 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       var channels = Channels(decoded.enter)
       let moves = driven ? channels.translate : nil
       if driven { channels.translate = nil }
-      if driven || wasDriven || old?.enter != decoded.enter || previous != basis {
+      if restart || driven || wasDriven || old?.enter != decoded.enter || previous != basis {
         old?.clear()
         if !driven {
           play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels) {
             animation, key, i in
             watchEntry(
               host, id, animation, key,
-              !wasDriven && old?.enter.indices.contains(i) == true
+              !changed && !wasDriven && old?.enter.indices.contains(i) == true
                 && old?.enter[i] == decoded.enter[i])
           }
         }
       }
       states[id] = State(
-        layer: layer, generation: node.generation, wire: wire, enter: decoded.enter,
+        layer: layer, generation: node.generation, start: start, wire: wire, enter: decoded.enter,
         exit: decoded.exit, channels: channels, clocks: clocks, basis: basis, moves: moves)
     }
     timelines.sync(host, snapshot)

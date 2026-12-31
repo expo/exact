@@ -1475,3 +1475,25 @@ fn focused_lists_paste_cards() {
         );
     }
 }
+
+#[test]
+#[ignore = "renders AppKit keyframes at three times on the session clock"]
+fn notes_cross_on_the_session_clock() {
+    exercise_list_fixture(
+        false,
+        "Take",
+        r#"keyframes pass:
+  from translate="200px 0px"
+  to translate="-200px 0px"
+component Take:
+  state beat = 60000
+  view:
+    column:
+      box testId="note" width=10 height=10 animation="pass 2s linear both" -exact-animation-start-time=(beat - 1000)
+"#,
+        concat!(
+            include_str!("TakeWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
+    );
+}
