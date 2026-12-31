@@ -474,14 +474,21 @@ fn sources(args: &[String]) -> ExitCode {
     }
 }
 
-fn write_source_files(plan: &exact_plan::Plan, dir: &Path) -> Result<(), String> {
+fn write_source_files(
+    plan: &exact_plan::Plan,
+    dir: &Path,
+    rust: Option<(&Path, &[u8])>,
+) -> Result<(), String> {
     let schema = plan.app_source_signatures().map_err(|e| format!("{e:?}"))?;
     let names = exact_core_plan::app_sources(&schema);
     let schema = schema.encode();
     let names = serde_json::to_vec(&names).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let index = dir.join("sources.json");
-    let records = [(index.as_path(), Some(names.as_slice()))];
+    let records = [(index.as_path(), names.as_slice())]
+        .into_iter()
+        .chain(rust)
+        .map(|(path, bytes)| (path, Some(bytes)));
     contract::publish_plan(&dir.join("sources.plan"), &schema, records).map_err(|e| e.to_string())
 }
 
@@ -500,8 +507,7 @@ fn declarations(
     path: &Path,
     command: &str,
     sources: bool,
-    dir: Option<&Path>,
-) -> Result<String, String> {
+) -> Result<(exact_plan::Plan, String), String> {
     if command == "rust" {
         let (plan, records) = contract::compile_path_for_rust_advised(path, advice)
             .map_err(|mut all| all.swap_remove(0).to_string())?;
@@ -510,12 +516,7 @@ fn declarations(
             options.value_crate = contract::ValueCrate::Plan;
             options.emit_sources = true;
         }
-        contract::rust_with_options(&plan, &records, &options).and_then(|text| {
-            if let Some(dir) = dir {
-                write_source_files(&plan, dir)?;
-            }
-            Ok(text)
-        })
+        contract::rust_with_options(&plan, &records, &options).map(|text| (plan, text))
     } else {
         let advised = contract::compile_path_advised(path, true, contract_lower::Profile::Web);
         advice(advised.surfaces.ok(), advised.clocks);
@@ -525,7 +526,7 @@ fn declarations(
             .map_err(|mut all| all.swap_remove(0).to_string())?;
         map.expect("requested source map")
             .publication_declarations(&plan, true, false)
-            .map(|decl| decl.expect("requested TypeScript declarations").text)
+            .map(|decl| (plan, decl.expect("requested TypeScript declarations").text))
     }
     .map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -551,7 +552,9 @@ fn types(command: &str, args: &[String]) -> ExitCode {
         .map(|i| args.remove(i));
     let dir = if option == Some("--sources") {
         args.windows(2)
-            .position(|pair| pair[0] == "--source-dir" && !pair[1].starts_with('-'))
+            .position(|pair| {
+                pair[0] == "--source-dir" && !pair[1].is_empty() && !pair[1].starts_with('-')
+            })
             .map(|i| {
                 args.remove(i);
                 Path::new(args.remove(i))
@@ -574,8 +577,8 @@ fn types(command: &str, args: &[String]) -> ExitCode {
         }
     };
     let path = Path::new(input);
-    let text = match declarations(path, command, option == Some("--sources"), dir) {
-        Ok(text) => text,
+    let (plan, text) = match declarations(path, command, option == Some("--sources")) {
+        Ok(declarations) => declarations,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::from(1);
@@ -591,11 +594,21 @@ fn types(command: &str, args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
         eprintln!("types: {output} is current");
+        return ExitCode::SUCCESS;
+    }
+    if let Some(dir) = dir {
+        let rust = output.map(|path| (Path::new(path), text.as_bytes()));
+        if let Err(error) = write_source_files(&plan, dir, rust) {
+            eprintln!("{error}");
+            return ExitCode::from(1);
+        }
     } else if let Some(output) = output {
-        if let Err(error) = std::fs::write(output, text) {
+        if let Err(error) = std::fs::write(output, &text) {
             eprintln!("{output}: {error}");
             return ExitCode::from(1);
         }
+    }
+    if let Some(output) = output {
         eprintln!("{command}: wrote {output}");
     } else {
         print!("{text}");

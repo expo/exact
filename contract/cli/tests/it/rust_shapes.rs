@@ -445,13 +445,33 @@ component App:
 
     std::fs::remove_dir(&index).unwrap();
     std::fs::write(&index, "stale").unwrap();
-    assert!(rust(&with_dir).status.success());
+    let with_output = |path: &str| rust(&[&with_dir[..], &["-o", path]].concat());
+    for path in [
+        "missing/shapes.rs",
+        "out/worker/sources.json",
+        "out/worker/sources.plan",
+    ] {
+        let refused = with_output(path);
+        assert_eq!(refused.status.code(), Some(1), "{path}: {refused:?}");
+        assert_eq!(written("sources.plan"), b"stale", "{path}");
+        assert_eq!(written("sources.json"), b"stale", "{path}");
+    }
+    let retry = with_output("shapes.rs");
+    assert!(
+        retry.status.success() && retry.stdout.is_empty(),
+        "{retry:?}"
+    );
+    assert_eq!(
+        std::fs::read(app.0.join("shapes.rs")).unwrap(),
+        printed.as_bytes()
+    );
     assert_eq!(written("sources.plan"), bytes);
     assert_eq!(written("sources.json"), br#"["listRows","loadStats"]"#);
 
     for args in [
         &["--source-dir", "other"][..],
         &["--sources", "--source-dir"],
+        &["--sources", "--source-dir", ""],
         &[
             "--sources",
             "--source-dir",
@@ -463,4 +483,5 @@ component App:
         assert_eq!(rust(args).status.code(), Some(2), "{args:?}");
     }
     assert!(!app.0.join("other").exists());
+    assert!(!app.0.join("sources.plan").exists());
 }
