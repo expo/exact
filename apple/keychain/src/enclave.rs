@@ -6,8 +6,8 @@
 //! (`eciesEncryptionStandardX963SHA256AESGCM`), `agree` (ECDH), and `delete`.
 
 use crate::native_secrets::{
-    cf_data, cf_dict, cf_string, make_access_control, map_os_status, unlock_flags, LaAuthHost,
-    Owned,
+    LaAuthHost, Owned, cf_data, cf_dict, cf_string, make_access_control, map_os_status,
+    unlock_flags,
 };
 use exact_service_secrets::native::{
     Accessible, HardwareKeyStore, KeyInfo, KeyOptions, SecretError, UnlockPolicy,

@@ -577,9 +577,67 @@ With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG fr
 
 When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share. If the file or the reply could not be read, the parameter is `error`.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). To reuse a thumbnail across launches and token changes, set `host.linux.pictureCache` and install `exact-linux-picture-cache` as in that example. Give the app its own `app.id`.
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header).
 
-The cache works only in a plain window whose declared HTTP sources all use GET. For example, `exact check linux` refuses it in an app that also has a POST source, a `contextmenu`, a `transition`, `openURL` or `exactViewport()`. Without `pictureCache`, the resource asks the server again on each launch.
+## Keep pictures between launches
+
+Without `pictureCache`, a [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) asks the server again on each launch. With it, the app reads each picture that it has already fetched from a file. A new token does not matter, and signing out deletes the files. This app shows a grid of thumbnails behind a header, and a press on "Like" sends a POST.
+
+```contract
+source thumb(id: string, token: string) -> Image:
+  url "https://photos.example.com/api/{id}/thumb"
+  header "Authorization" "Bearer {token}"
+
+source like(id: string) -> bool:
+  url "https://photos.example.com/api/{id}/like"
+  method "POST"
+
+component App:
+  state userId = "one"
+  state token = "demo"
+  state menu = false
+  derive shown = userId == "" ? [] : ["a1", "a2", "a3", "a4"]
+  resource pictures = thumb(id, token) for id in shown
+  mutation liked as shape bool
+  action likeFirst:
+    send liked = like("a1")
+  action openMenu:
+    menu = true
+  action help:
+    openURL("https://photos.example.com/help")
+  action leave:
+    userId = ""
+    token = ""
+  view:
+    column gap=12:
+      row gap=8 contextmenu=openMenu opacity=(menu ? 0.6 : 1) transition="opacity 200ms":
+        text "Photos"
+        button "Like" press=likeFirst
+        button "Help" press=help
+        button "Sign out" press=leave
+      row gap=8 flex-wrap="wrap":
+        for id, i in shown key=id:
+          image (pictures.at(i)?.src ?? "") alt=id width=120 height=120
+```
+
+```json
+{
+  "app": { "id": "org.example.photos", "name": "Photos" },
+  "host": {
+    "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
+  }
+}
+```
+
+[The settings](../contract.md#show-a-picture-that-needs-a-header) say which sources can be kept, for how long and for whom. The store needs presenters with the `picture-cache` feature. Install the core presenters again with it. `web-links` runs `openURL`.
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,web-links,picture-cache,wayland-desktop --bins
+```
+
+An app that [signs in](../sign-in.md) with an account partition leaves out `account`, and needs `account` among the features. Its sources send `{secret:…}` in `Authorization`.
+
+`exact check linux` refuses `pictureCache` in an app with sample rows, a collection or an `app.ts` without sign-in, compiled app code, native modules, the clipboard, live activities, `exactDelivery()`, signed updates, server regions or a game.
 
 ## Show a picture that a module saved
 

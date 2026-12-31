@@ -18,7 +18,7 @@ mod login;
 #[cfg(feature = "login-item")]
 #[path = "account_tests/login_setting.rs"]
 mod login_setting;
-#[cfg(feature = "picture-cache")]
+#[cfg(all(feature = "picture-cache", feature = "commands"))]
 #[path = "account_tests/pictures.rs"]
 mod pictures;
 #[cfg(feature = "videos")]
