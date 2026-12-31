@@ -541,6 +541,26 @@ pub(super) fn prefer_style_refusals(
     }
 }
 
+/// iOS opens a header's menu from the navigation bar only if each button there is the platform's
+/// own. Name the buttons that a style made a box, in place of the refusals of the menu.
+pub(super) fn name_bar_buttons(
+    ctx: &AdmissionContext<'_>,
+    refusals: &mut Vec<exact_apple_tool::IosAdmissionRefusal>,
+) {
+    let popover = Some("host.ios.unpresented-popover");
+    let menu = refusals.iter_mut().find(|r| r.key.as_deref() == popover);
+    let Some(menu) = menu else { return };
+    let boxed = ctx.map.boxed_bar_buttons(ctx.plan, &menu.nodes);
+    let Some((_, style)) = boxed.first() else {
+        return;
+    };
+    menu.message = format!("iOS opens this header's menu from the navigation bar only if each button in the header is the platform's own. This one is not: {style}.");
+    menu.guidance = Some("Take that style off, or write `appearance=\"none\"` on the `header` to draw it in the page.".into());
+    menu.nodes = boxed.into_iter().map(|(id, _)| id).collect();
+    let menus = |k: &String| k.starts_with("host.ios.unpresented-role.menu");
+    refusals.retain(|r| !r.key.as_ref().is_some_and(menus));
+}
+
 fn ios_module_refusal(
     plan: &Plan,
     ids: &BTreeSet<AdmissionSite>,

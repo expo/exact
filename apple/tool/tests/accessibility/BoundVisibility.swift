@@ -8,6 +8,10 @@ final class Observe: XCTestCase {
     defer { app.terminate() }
     let tip = app.staticTexts["Tooltip"]
     XCTAssertTrue(tip.waitForExistence(timeout: 5), app.debugDescription)
+    let revealed = app.staticTexts["Revealed"]
+    XCTAssertFalse(revealed.exists)
+    let restored = app.staticTexts["Restored"]
+    XCTAssertFalse(restored.exists)
     let front = app.buttons["Settings"]
     let stays = app.buttons["Stays"]
     let count = app.staticTexts["Count 0"]
@@ -46,6 +50,10 @@ final class Observe: XCTestCase {
     XCTAssertEqual(front.frame, frame)
     XCTAssertTrue(try panelIsRed())
     XCTAssertTrue(tip.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(revealed.waitForExistence(timeout: 5))
+    XCTAssertTrue(restored.waitForExistence(timeout: 5))
+    app.buttons["Toggle"].tap()
+    XCTAssertTrue(restored.waitForNonExistence(timeout: 5))
     print("BoundVisibility Settings \(frame), neighbour \(neighbour)")
   }
 }

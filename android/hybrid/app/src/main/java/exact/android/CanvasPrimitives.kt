@@ -15,6 +15,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR
 import android.text.TextUtils
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -753,8 +754,10 @@ internal class CanvasPrimitives(
             if (text.indexOf('\n') < 0 && (!oneLine || text.indexOf('\r') < 0)) {
                 val tw = paint.measureText(text)
                 if (tw <= wPx || (!oneLine && tw <= wPx + 1.5f)) {
-                    // The layout places a line that a glyph of another font makes higher.
-                    node.singleLineState = if (grows) 3 else 1
+                    // drawText takes the direction of the first letter. The layout takes the authored one, and
+                    // places a line that a glyph of another font makes higher.
+                    val turns = node.flags and FLAG_LAYOUT_RTL != 0 && !FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+                    node.singleLineState = if (grows || turns) 3 else 1
                     node.singleLineWidthPx = tw
                 }
             }
@@ -846,7 +849,7 @@ internal class CanvasPrimitives(
         val layout = measurer.layout(
             text, drawPaint, lineWidth, if (plain is String && !grows) drawnLine(node, drawPaint) else line, node.maxLines, align, node.ellipsize,
             if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END, lineRoom(node.lineHeight),
-            wraps = !node.singleLine,
+            wraps = !node.singleLine, rtl = node.flags and FLAG_LAYOUT_RTL != 0,
         )
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt
