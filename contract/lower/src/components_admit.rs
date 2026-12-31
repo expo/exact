@@ -49,7 +49,7 @@ const PLAIN: &[&str] = &[
 ];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
 /// whether it is a paragraph, which [`ContextKey::in_text`] tells.
-const ROOTS: &[&str] = &["view", "column", "row", "text", "svg", "progress"];
+const ROOTS: &[&str] = &["view", "column", "row", "text", "image", "svg", "progress"];
 /// Attributes whose lowering reads an ancestor, a sibling or the document root.
 const PLACED_ATTRS: &[&str] = &[
     "-exact-menu-keys",
@@ -1246,6 +1246,7 @@ pub(crate) fn prepare_with_expanded_tier(
             // Without an enclosing element, the nested call inherits its
             // caller's placement. Its shared body assumes a plain parent.
             let forwards_root = c.is_some_and(|c| matches!(c.view.as_slice(), [Node::Use { .. }]));
+            let image_root = c.is_some_and(|c| crate::components_frames::has_image_root(&c.view));
             let mut by_ctx: BTreeMap<ContextKey, Vec<(Span, u32)>> = BTreeMap::new();
             for &(span, chain, ctx, _) in all {
                 let Some(ctx) = ctx else {
@@ -1253,6 +1254,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 };
                 if (ctx.a11y_merged && !has_a11y_tmpl)
                     || (forwards_root && ctx != ContextKey::default())
+                    || (image_root && ctx.in_text)
                 {
                     continue;
                 }

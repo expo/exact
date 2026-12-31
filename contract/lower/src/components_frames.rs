@@ -23,7 +23,7 @@ const FRAMED_BODY_TAGS: &[&str] = &[
 
 /// Root tags allowed for a Slice-B framed component.
 const FRAMED_ROOTS: &[&str] = &[
-    "view", "column", "row", "text", "svg", "progress", "button", "link", "list", "scroll",
+    "view", "column", "row", "text", "image", "svg", "progress", "button", "link", "list", "scroll",
 ];
 
 pub(crate) fn is_scroller(tag: &str) -> bool {
@@ -396,6 +396,23 @@ pub(crate) fn min_uses(c: &Component, nested: bool) -> usize {
         Some("if") => 4,
         _ if nested => 1,
         _ => 2,
+    }
+}
+
+/// Whether any root element (including through `with style` or a root `if`) is an `image`.
+/// `core-plan` only admits `NodeType::Text` arm roots inside paragraphs (`regions::paragraphs`),
+/// so image-root calls inside paragraphs stay inline.
+pub(crate) fn has_image_root(view: &[Node]) -> bool {
+    if view.len() != 1 {
+        return false;
+    }
+    match &view[0] {
+        Node::Element { tag, .. } => tag == "image",
+        Node::WithStyle { body, .. } => has_image_root(body),
+        Node::When {
+            then, otherwise, ..
+        } => has_image_root(then) || has_image_root(otherwise),
+        _ => false,
     }
 }
 
