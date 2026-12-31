@@ -6,6 +6,7 @@
 #![cfg_attr(not(exact_lent_fonts), forbid(unsafe_code))]
 #![deny(unsafe_code)]
 mod outline;
+mod pairs;
 mod shaper;
 
 pub use outline::{
