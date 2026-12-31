@@ -77,6 +77,8 @@ struct ExactSceneTransform {
   var matrix: (Float, Float, Float, Float, Float, Float) = (1, 0, 0, 1, 0, 0)
   var pivot_x: Float = 0
   var pivot_y: Float = 0
+  var turn_y: Float = 0
+  var perspective: Float = 0
 }
 extension ExactSceneTransform {
   init() { self.init(node: 0, tx: 0, ty: 0, tx_pct: 0, ty_pct: 0, tz: 0) }

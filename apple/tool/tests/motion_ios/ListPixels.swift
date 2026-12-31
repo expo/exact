@@ -80,6 +80,22 @@
     precondition(hit(CGPoint(x: 20 + shift / 2, y: y)))
     precondition(!hit(CGPoint(x: 220 + shift / 2, y: y)))
   }
+  #if os(iOS)
+    row.matrix = (1, 0, 0, 1, 0, 0)
+    row.pivot_x = 50
+    row.pivot_y = 0
+    let pivot = CGPoint(x: 170, y: 60)
+    for (angle, distance, scale) in [(90, 0, 1), (90, 800, 1), (6, 800, 0)] {
+      row.turn_y = Float(angle)
+      row.perspective = Float(distance)
+      layer.transform = boxListMatrix(
+        row, CATransform3DMakeScale(CGFloat(scale), CGFloat(scale), 1))
+      check(boxPoint(box, pivot, parent) == nil, "collapsed turn \(angle) scale \(scale)")
+    }
+    row.turn_y = 89.99
+    layer.transform = boxListMatrix(row, CATransform3DIdentity)
+    check(hit(pivot), "a narrow card still takes a press at its pivot")
+  #endif
   CATransaction.commit()
 }
 
