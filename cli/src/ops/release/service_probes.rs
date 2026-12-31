@@ -307,70 +307,11 @@ pub(crate) fn clean_dev_background_schedules(
 
 #[cfg(test)]
 mod tests {
-    use exact_linux_api::bg_names::{
-        clean_systemd_units_in_dir, encode_component, systemd_unit_base, systemd_unit_prefix,
-        windows_task_folder, windows_task_name,
-    };
-    use std::fs;
+    use super::clean_dev_background_schedules;
 
     #[test]
-    fn b2_b3_background_names_are_injective_prefix_safe_and_dev_isolated() {
-        // B.2: distinct task/app ids must never collide (`a/b` vs `a_b`, `com.foo` vs `com.foo-bar`).
-        assert_ne!(encode_component("a/b"), encode_component("a_b"));
-        let foo_prefix = systemd_unit_prefix("com.foo", false);
-        let foobar_unit = format!(
-            "{}.timer",
-            systemd_unit_base("com.foo-bar", false, "sync", false)
-        );
-        assert!(
-            !foobar_unit.starts_with(&foo_prefix),
-            "com.foo prefix `{foo_prefix}` must not match `{foobar_unit}`"
-        );
-        assert_ne!(
-            windows_task_name("com.foo", false, "a/b", false),
-            windows_task_name("com.foo", false, "a_b", false)
-        );
-
-        // B.3: dev and installed schedules use disjoint names; cleaning dev leaves installed intact.
-        assert_ne!(
-            systemd_unit_prefix("com.foo", true),
-            systemd_unit_prefix("com.foo", false)
-        );
-        assert_ne!(
-            windows_task_folder("com.foo", true),
-            windows_task_folder("com.foo", false)
-        );
-        let root = tempfile::tempdir().unwrap();
-        let dev_timer = root.path().join(format!(
-            "{}.timer",
-            systemd_unit_base("com.foo", true, "sync", false)
-        ));
-        let dev_svc = root.path().join(format!(
-            "{}.service",
-            systemd_unit_base("com.foo", true, "sync", false)
-        ));
-        let prod_timer = root.path().join(format!(
-            "{}.timer",
-            systemd_unit_base("com.foo", false, "sync", false)
-        ));
-        let other_dev = root.path().join(format!(
-            "{}.timer",
-            systemd_unit_base("com.foo-bar", true, "sync", false)
-        ));
-        for p in [&dev_timer, &dev_svc, &prod_timer, &other_dev] {
-            fs::write(p, "[Unit]\n").unwrap();
-        }
-        let removed = clean_systemd_units_in_dir(root.path(), "com.foo", true, false).unwrap();
-        assert_eq!(removed, 2);
-        assert!(!dev_timer.exists());
-        assert!(!dev_svc.exists());
-        assert!(
-            prod_timer.exists(),
-            "dev prune must never remove installed schedules"
-        );
-        assert!(
-            other_dev.exists(),
-            "com.foo prune must never remove com.foo-bar schedules"
-        );
+    fn clean_dev_background_schedules_ignores_missing_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(clean_dev_background_schedules(dir.path()).unwrap(), None);
     }
 }

@@ -970,5 +970,379 @@ const _: fn() = || {
 };
 
 #[cfg(test)]
-#[path = "app_code_tests.rs"]
-mod platform_main_tests;
+mod platform_main_tests {
+    use super::*;
+    use std::ffi::c_void;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    static CLOSURE_RAN: AtomicBool = AtomicBool::new(false);
+
+    struct RawProbe {
+        records: Vec<u8>,
+        closure: Vec<u8>,
+        views: Vec<abi::View>,
+    }
+
+    unsafe extern "C" fn run_cb(_: *mut c_void, _: *const abi::PlatformHandles) {
+        CLOSURE_RAN.store(true, Ordering::SeqCst);
+    }
+    unsafe extern "C" fn drop_cb(_: *mut c_void) {}
+
+    unsafe extern "C" fn open_probe(_: *const abi::Host) -> *mut c_void {
+        Box::into_raw(Box::new(RawProbe {
+            records: Vec::new(),
+            closure: Vec::new(),
+            views: Vec::new(),
+        }))
+        .cast()
+    }
+
+    unsafe extern "C" fn turn_probe(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        let state = &mut *app.cast::<RawProbe>();
+        state.records.clear();
+        state.views.clear();
+        let ev = &*events;
+        let bytes = if ev.records.data.is_null() {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(ev.records.data, ev.records.length)
+        };
+        let mut out_items: Vec<Value> = Vec::new();
+        if let Ok(Value::List(events_list)) = Value::from_bytes(bytes) {
+            for val in events_list.iter() {
+                let Value::List(fields) = val else { continue };
+                let Some(Value::Number(kind)) = fields.first() else {
+                    continue;
+                };
+                let k = *kind as u8;
+                if k == abi::event::CALL {
+                    let call_id = match fields.get(1) {
+                        Some(Value::Number(n)) => *n,
+                        _ => 1.0,
+                    };
+                    let raw = abi::MainClosureRaw {
+                        run: run_cb,
+                        drop_ctx: drop_cb,
+                        user_data: std::ptr::null_mut(),
+                    };
+                    state.closure = std::slice::from_raw_parts(
+                        (&raw as *const abi::MainClosureRaw).cast::<u8>(),
+                        std::mem::size_of::<abi::MainClosureRaw>(),
+                    )
+                    .to_vec();
+                    state.views.push(abi::View {
+                        handle: 0,
+                        bytes: abi::Bytes {
+                            data: state.closure.as_ptr(),
+                            length: state.closure.len(),
+                        },
+                    });
+                    out_items.push(Value::list(vec![
+                        Value::Number(f64::from(abi::work::PLATFORM_MAIN)),
+                        Value::Number(call_id),
+                        Value::Number(1.0),
+                        Value::Number(0.0),
+                    ]));
+                } else if k == abi::event::PLATFORM_MAIN_RESULT {
+                    let ok = matches!(fields.get(2), Some(Value::Bool(true)));
+                    if ok {
+                        out_items.push(Value::list(vec![
+                            Value::Number(f64::from(abi::work::ANSWER)),
+                            Value::Number(1.0),
+                            Value::Unit,
+                        ]));
+                    } else {
+                        let code = fields.get(3).and_then(|v| v.as_str()).unwrap_or("E_ERR");
+                        let msg = fields.get(4).and_then(|v| v.as_str()).unwrap_or("failed");
+                        out_items.push(Value::list(vec![
+                            Value::Number(f64::from(abi::work::FAIL)),
+                            Value::Number(1.0),
+                            Value::str(code),
+                            Value::str(msg),
+                        ]));
+                    }
+                }
+            }
+        }
+        state.records = Value::list(out_items).to_bytes();
+        (*work).records = abi::Bytes {
+            data: state.records.as_ptr(),
+            length: state.records.len(),
+        };
+        (*work).views = state.views.as_ptr();
+        (*work).view_count = state.views.len();
+        0
+    }
+
+    unsafe extern "C" fn release_probe(_: *mut c_void) {}
+    unsafe extern "C" fn close_probe(app: *mut c_void) {
+        drop(Box::from_raw(app.cast::<RawProbe>()));
+    }
+
+    extern "C" fn probe_entry(_: *const abi::Platform) -> *const abi::Library {
+        static EXPORTS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let exports = EXPORTS.get_or_init(|| {
+            Value::list(vec![Value::list(vec![
+                Value::Number(f64::from(abi::export::SOURCE)),
+                Value::str("run_main"),
+                Value::str(""),
+            ])])
+            .to_bytes()
+        });
+        static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+        LIB.get_or_init(|| abi::Library {
+            version: abi::VERSION,
+            size: std::mem::size_of::<abi::Library>() as u32,
+            exports: abi::Bytes {
+                data: exports.as_ptr(),
+                length: exports.len(),
+            },
+            functions: std::ptr::null(),
+            function_count: 0,
+            open: open_probe,
+            turn: turn_probe,
+            release: release_probe,
+            close: close_probe,
+            drop_view: None,
+        })
+    }
+
+    #[test]
+    fn desktop_platform_main_without_hook_refuses_and_stop_cancels_queued() {
+        static ENTRIES: [abi::Entry; 1] = [probe_entry];
+        let app = AppLibraries::linked(&ENTRIES, "");
+
+        // 1. Fault #4: without a main-loop hook, MUST refuse with E_UNAVAILABLE instead of running.
+        CLOSURE_RAN.store(false, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel::<()>();
+        let mut libs = Libraries::<u64>::new(move || {
+            let _ = tx.send(());
+        });
+        let empty_slot: DesktopPlatformMainSlot = Arc::default();
+        unsafe {
+            libs.install(&app, &abi::Platform::NONE, |_| {
+                let s = empty_slot.clone();
+                Ok((
+                    move |replies: Replies| {
+                        ServiceBundle::new(NoNetwork(replies.clone()), replies)
+                            .with_platform_main(DesktopPlatformMainBackend::new(s))
+                    },
+                    (),
+                ))
+            })
+            .unwrap();
+        }
+        assert!(libs.ask(1, 1, "run_main", Value::list(vec![]).to_bytes()));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut reply = None;
+        while reply.is_none() && Instant::now() < deadline {
+            for (id, rep) in libs.answers() {
+                if id == 1 {
+                    reply = Some(rep);
+                }
+            }
+            if reply.is_none() {
+                let _ = rx.recv_timeout(Duration::from_millis(10));
+            }
+        }
+        drop(libs);
+        assert!(
+            !CLOSURE_RAN.load(Ordering::SeqCst),
+            "DesktopPlatformMainBackend without hook MUST NOT run closure on turn thread"
+        );
+        match reply.expect("expected refusal reply") {
+            Reply::Called(Err(fail)) => assert_eq!(fail.failure_code(), "E_UNAVAILABLE"),
+            other => panic!("expected E_UNAVAILABLE, got {other:?}"),
+        }
+
+        // 2. Fault #9: stop(token) must prevent a queued closure from running.
+        CLOSURE_RAN.store(false, Ordering::SeqCst);
+        let queued: Arc<Mutex<Vec<(MainClosure, DesktopPlatformMainDone)>>> = Arc::default();
+        let (q_tx, q_rx) = mpsc::channel::<()>();
+        let q_c = queued.clone();
+        let hook: DesktopPlatformMainHook = Arc::new(move |c, done| {
+            q_c.lock().unwrap().push((c, done));
+            let _ = q_tx.send(());
+        });
+        let slot: DesktopPlatformMainSlot = Arc::new(Mutex::new(Some(hook)));
+        let (tx2, _rx2) = mpsc::channel::<()>();
+        let mut libs2 = Libraries::<u64>::new(move || {
+            let _ = tx2.send(());
+        });
+        unsafe {
+            libs2
+                .install(&app, &abi::Platform::NONE, |_| {
+                    let s = slot.clone();
+                    Ok((
+                        move |replies: Replies| {
+                            ServiceBundle::new(NoNetwork(replies.clone()), replies)
+                                .with_platform_main(DesktopPlatformMainBackend::new(s))
+                        },
+                        (),
+                    ))
+                })
+                .unwrap();
+        }
+        assert!(libs2.ask(1, 1, "run_main", Value::list(vec![]).to_bytes()));
+        q_rx.recv_timeout(Duration::from_secs(2))
+            .expect("closure should queue on desktop hook");
+        libs2.retain(|_| false);
+        std::thread::sleep(Duration::from_millis(50));
+        for (c, done) in queued.lock().unwrap().drain(..) {
+            let handles = abi::PlatformHandles::empty(abi::platform_kind::LINUX);
+            c.run_with(&handles);
+            done(Ok(()));
+        }
+        drop(libs2);
+        assert!(
+            !CLOSURE_RAN.load(Ordering::SeqCst),
+            "DesktopPlatformMainBackend::stop must stop a queued closure from running"
+        );
+    }
+
+    #[test]
+    fn desktop_ordinary_poll_holds_latest_stream_samples_until_frame_flush() {
+        // Build a minimal raw library that opens a latest-value stream and emits a sample on CALL.
+        unsafe extern "C" fn open_s(_: *const abi::Host) -> *mut c_void {
+            Box::into_raw(Box::new(Vec::<u8>::new())).cast()
+        }
+        unsafe extern "C" fn turn_s(
+            app: *mut c_void,
+            events: *const abi::Batch,
+            work: *mut abi::Batch,
+        ) -> i32 {
+            let records = &mut *app.cast::<Vec<u8>>();
+            records.clear();
+            let ev = &*events;
+            let bytes = if ev.records.data.is_null() {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(ev.records.data, ev.records.length)
+            };
+            let mut out = Vec::new();
+            if let Ok(Value::List(list)) = Value::from_bytes(bytes) {
+                for item in list.iter() {
+                    if let Value::List(f) = item {
+                        if matches!(f.first(), Some(Value::Number(k)) if *k as u8 == abi::event::CALL)
+                        {
+                            let id = f.get(1).cloned().unwrap_or(Value::Number(1.0));
+                            out.push(Value::list(vec![
+                                Value::Number(f64::from(abi::work::STREAM_OPEN)),
+                                id.clone(),
+                                Value::Number(f64::from(abi::stream_kind::LATEST)),
+                                Value::Number(1.0),
+                            ]));
+                            out.push(Value::list(vec![
+                                Value::Number(f64::from(abi::work::STREAM_EMIT)),
+                                id,
+                                Value::Number(42.0),
+                            ]));
+                        }
+                    }
+                }
+            }
+            *records = Value::list(out).to_bytes();
+            (*work).records = abi::Bytes {
+                data: records.as_ptr(),
+                length: records.len(),
+            };
+            (*work).views = std::ptr::null();
+            (*work).view_count = 0;
+            0
+        }
+        unsafe extern "C" fn rel_s(_: *mut c_void) {}
+        unsafe extern "C" fn close_s(app: *mut c_void) {
+            drop(Box::from_raw(app.cast::<Vec<u8>>()));
+        }
+        extern "C" fn stream_entry(_: *const abi::Platform) -> *const abi::Library {
+            static EXPORTS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            let exports = EXPORTS.get_or_init(|| {
+                Value::list(vec![Value::list(vec![
+                    Value::Number(f64::from(abi::export::SOURCE)),
+                    Value::str("prices"),
+                    Value::str(""),
+                ])])
+                .to_bytes()
+            });
+            static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+            LIB.get_or_init(|| abi::Library {
+                version: abi::VERSION,
+                size: std::mem::size_of::<abi::Library>() as u32,
+                exports: abi::Bytes {
+                    data: exports.as_ptr(),
+                    length: exports.len(),
+                },
+                functions: std::ptr::null(),
+                function_count: 0,
+                open: open_s,
+                turn: turn_s,
+                release: rel_s,
+                close: close_s,
+                drop_view: None,
+            })
+        }
+        static ENTRIES: [abi::Entry; 1] = [stream_entry];
+        let app: &'static AppLibraries = Box::leak(Box::new(AppLibraries::linked(&ENTRIES, "")));
+        let plan = exact_plan::builder::PlanBuilder::new(0, 0)
+            .finish()
+            .unwrap();
+        let mb = Arc::new(Mailbox::default());
+        let (wake_tx, wake_rx) = mpsc::channel::<()>();
+        mb.wake_with(Box::new(move || {
+            let _ = wake_tx.send(());
+        }));
+        let mut app_code = AppCode::open_linked(
+            app,
+            &plan,
+            false,
+            AppIdentity::new("test.desktop.streams", false),
+        )
+        .unwrap();
+        let ans = Answer::to(1, mb.clone());
+        assert!(app_code
+            .dispatch_bytes("prices", &Value::list(vec![]).to_bytes(), ans)
+            .is_none());
+
+        // Wait for the library to emit StreamOpen + StreamEmit, then run ordinary `poll()`.
+        let _ = wake_rx.recv_timeout(Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(30));
+        app_code.poll();
+        let items = mb.take(true);
+        let saw_opened = items.iter().any(|m| {
+            matches!(
+                m,
+                Mail::Compiled(CompiledMail::StreamOpened { call: 1, .. })
+            )
+        });
+        let saw_sample = items.iter().any(|m| {
+            matches!(
+                m,
+                Mail::Compiled(CompiledMail::StreamSample { call: 1, .. })
+            )
+        });
+        assert!(
+            saw_opened,
+            "StreamOpened must go immediately on ordinary poll"
+        );
+        assert!(
+            !saw_sample,
+            "latest-value sample MUST NOT flush on ordinary poll() before a display frame"
+        );
+        assert!(app_code.has_pending_latest_streams());
+        app_code.poll_frame();
+        let frame_items = mb.take(true);
+        assert!(
+            frame_items.iter().any(|m| matches!(
+                m,
+                Mail::Compiled(CompiledMail::StreamSample { call: 1, .. })
+            )),
+            "poll_frame() must flush the coalesced latest-value sample"
+        );
+        assert!(!app_code.has_pending_latest_streams());
+    }
+}
