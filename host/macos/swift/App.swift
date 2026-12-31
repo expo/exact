@@ -436,6 +436,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
         ("Close", #selector(NSWindow.performClose(_:)), "w"),
         ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
       ])
+    addMacWindowZoom(to: windowMenu)
     addMacSidebarCommand(to: mainMenu as NSMenu)
     (NSApp.mainMenu, NSApp.windowsMenu) = (mainMenu, windowMenu)
   }
@@ -446,6 +447,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   window.contentView = page
 }
 @inline(__always) private func addMacSidebarCommand<T>(to _: T) {}
+@inline(__always) private func addMacWindowZoom<T>(to _: T) {}
 
 @MainActor func showMacDocument(_ document: NSDocument) {
   document.showWindows()

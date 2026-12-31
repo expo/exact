@@ -38,13 +38,14 @@ fn live_choices_share_their_colours_across_different_conditions() {
     let mut source = String::from(
         r#"component App:
   state query = ""
+  derive wide = query != ""
   action edit(next: string):
     query = next
   view:
     column:
       input type="text" value=query input=edit aria-label="Filter"
       for i in range(1) key=i:
-        text query
+        text query width=(wide ? 88 : 70) height=(wide ? 36 : 28)
 "#,
     );
     for i in 0..48 {
@@ -54,6 +55,8 @@ fn live_choices_share_their_colours_across_different_conditions() {
     }
     let page = document(&app(&source), false);
     let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert!(js.contains(r#""width:88px;"+"height:36px;""#));
+    assert!(js.contains(r#""width:70px;"+"height:28px;""#));
     assert_eq!(js.matches("color:#113355").count(), 1);
     assert_eq!(js.matches("color:#bbccdd").count(), 1);
     assert!(js.contains("\"k47\""));

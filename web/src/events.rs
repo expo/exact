@@ -920,6 +920,12 @@ fn runtime_for(
         hooks.text_input,
         "if(n._control&&row.event[0]==='input')return;",
     );
+    const HOVER: &str = "if(row.event[1]==='Hover'){attachHover(n,row);return;}";
+    if hover {
+        removal.push_str(include_str!("hover.js"));
+        removal.push_if(hooks.hover_record, include_str!("hover-box.js"));
+        out.push_if(!hooks.native_views, HOVER);
+    }
     // A window scroll callback belongs to the list state the continuation replaces.
     // Its own key leaves the continuation to install its callback.
     let handoff = owned && hooks.window_scroll;
@@ -1042,6 +1048,8 @@ fn runtime_for(
         Press, Change, Hover, Focus, Blur, Key, Submit, Load, Message,
     ];
     out.push_if(hooks.native_views && kinds.iter().any(|kind| MODULE_EVENTS.contains(kind)), "const mv=row.press.moduleEvent?'exact:event:'+row.press.moduleEvent:{click:'press',change:'change',pointerenter:'hover',focus:'focus',blur:'blur',keydown:'key',submit:'submit',load:'load',message:'message'}[row.event[0]];if(mv)(n._modEvents??={})[mv]=row.press;");
+    // Native views also need the handler in their module event table.
+    out.push_if(hover && hooks.native_views, HOVER);
     if hooks.text_input && controls == Some(true) {
         out.push_str(&format!("{attach}const run=e=>{guard}{dispatch};"));
     } else {
@@ -1292,11 +1300,6 @@ fn runtime_for(
         intersect,
         "if(row.event[1]==='Intersection'){observeIntersection(n,run);return;}",
     );
-    if hover {
-        removal.push_str(include_str!("hover.js"));
-        removal.push_if(hooks.hover_record, include_str!("hover-box.js"));
-        out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>queueHover(n,deliver,e);n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
-    }
     removal.push_if(
         hooks.layout_pan || kinds.contains(&EventKind::Heightrelease),
         include_str!("drag-velocity.js"),
